@@ -1,17 +1,22 @@
 import { computed, defineComponent, reactive, ref } from "vue"
 import {
-  ElButton,
-  ElCheckbox,
-  ElDialog,
-  ElIcon,
-  ElMessage,
-  ElOption,
-  ElProgress,
-  ElSelect,
-  ElSpace,
-  ElTag,
-  ElText,
-} from "element-plus"
+  UiButton,
+  UiCheckbox,
+  UiDialog,
+  UiDialogBackdrop,
+  UiDialogBody,
+  UiDialogPopup,
+  UiDialogPortal,
+  UiDialogTitle,
+  UiDialogHeader,
+  UiIcon,
+  UiProgress,
+  UiSelect,
+  UiSelectOption,
+  UiSpace,
+  UiTag,
+  toast,
+} from "~/ui"
 import { Document, FolderAdd, RefreshRight } from "@element-plus/icons-vue"
 import { t } from "~/i18n"
 import { humanSize } from "~/utils/format"
@@ -178,7 +183,7 @@ export default defineComponent({
         res.push(...(await traverseFileTree(entry)))
       }
       if (res.length === 0) {
-        ElMessage.warning(t("home.upload.no_files_drag"))
+        toast.warning(t("home.upload.no_files_drag"))
         return
       }
       void handleAddFiles(res)
@@ -187,141 +192,142 @@ export default defineComponent({
     const close = () => emit("update:visible", false)
 
     return () => (
-      <ElDialog
-        modelValue={props.visible}
-        title={t("home.upload.upload_files")}
-        width="560px"
-        closeOnClickModal={false}
-        onUpdate:modelValue={(v: boolean) => emit("update:visible", v)}
+      <UiDialog
+        open={props.visible}
+        onOpenChange={(open: boolean) => emit("update:visible", open)}
+        // 上传中误点遮罩会中断整批任务，只能显式关闭
+        dismissible={false}
       >
-        {!started.value ? (
-          <div
-            class="ol-upload-drop"
-            style={{
-              borderColor: drag.value ? "var(--el-color-primary)" : undefined,
-            }}
-            onDragover={(e: DragEvent) => {
-              e.preventDefault()
-              drag.value = true
-            }}
-            onDragleave={() => (drag.value = false)}
-            onDrop={(e: DragEvent) => void onDrop(e)}
-          >
-            {drag.value ? (
-              <p class="ol-upload-hint">{t("home.upload.release")}</p>
-            ) : (
-              <>
-                <p class="ol-upload-hint">{t("home.upload.upload-tips")}</p>
-                <ElSpace size={16} wrap={true}>
-                  <ElButton
-                    size="large"
-                    onClick={() => fileInput.value?.click()}
-                  >
-                    <ElIcon style={{ marginRight: "6px" }}><Document /></ElIcon>
-                    {t("home.upload.upload_files")}
-                  </ElButton>
-                  <ElButton
-                    size="large"
-                    type="primary"
-                    plain={true}
-                    onClick={() => folderInput.value?.click()}
-                  >
-                    <ElIcon style={{ marginRight: "6px" }}><FolderAdd /></ElIcon>
-                    {t("home.upload.upload_folder")}
-                  </ElButton>
-                </ElSpace>
-                <div class="ol-upload-options">
-                  <ElSelect
-                    modelValue={curUploaderName.value}
-                    size="small"
-                    style={{ width: "180px" }}
-                    onUpdate:modelValue={(v: string) => (curUploaderName.value = v)}
-                  >
-                    {availableUploaders.value.map((u) => (
-                      <ElOption key={u.name} label={u.name} value={u.name} />
-                    ))}
-                  </ElSelect>
-                  <ElCheckbox
-                    modelValue={config.overwrite}
-                    onUpdate:modelValue={(v) => { config.overwrite = v === true; saveConfig() }}
-                  >
-                    {t("home.conflict_policy.overwrite_existing")}
-                  </ElCheckbox>
-                  <ElCheckbox
-                    modelValue={config.rapid}
-                    onUpdate:modelValue={(v) => { config.rapid = v === true; saveConfig() }}
-                  >
-                    {t("home.upload.try_rapid")}
-                  </ElCheckbox>
+        <UiDialogPortal>
+          <UiDialogBackdrop />
+          <UiDialogPopup style={{ "--ui-dialog-width": "560px" }}>
+            <UiDialogHeader>
+              <UiDialogTitle>{t("home.upload.upload_files")}</UiDialogTitle>
+            </UiDialogHeader>
+            <UiDialogBody>
+              {!started.value ? (
+                <div
+                  class="ol-upload-drop"
+                  style={{
+                    borderColor: drag.value ? "var(--ui-primary)" : undefined,
+                  }}
+                  onDragover={(e: DragEvent) => {
+                    e.preventDefault()
+                    drag.value = true
+                  }}
+                  onDragleave={() => (drag.value = false)}
+                  onDrop={(e: DragEvent) => void onDrop(e)}
+                >
+                  {drag.value ? (
+                    <p class="ol-upload-hint">{t("home.upload.release")}</p>
+                  ) : (
+                    <>
+                      <p class="ol-upload-hint">{t("home.upload.upload-tips")}</p>
+                      <UiSpace size={16} wrap={true}>
+                        <UiButton size="lg" variant="outline" onClick={() => fileInput.value?.click()}>
+                          <UiIcon style={{ marginRight: "6px" }}><Document /></UiIcon>
+                          {t("home.upload.upload_files")}
+                        </UiButton>
+                        <UiButton size="lg" onClick={() => folderInput.value?.click()}>
+                          <UiIcon style={{ marginRight: "6px" }}><FolderAdd /></UiIcon>
+                          {t("home.upload.upload_folder")}
+                        </UiButton>
+                      </UiSpace>
+                      <div class="ol-upload-options">
+                        <UiSelect
+                          modelValue={curUploaderName.value}
+                          size="xs"
+                          style={{ width: "180px" }}
+                          onUpdate:modelValue={(v: string) => (curUploaderName.value = v)}
+                        >
+                          {availableUploaders.value.map((u) => (
+                            <UiSelectOption key={u.name} label={u.name} value={u.name} />
+                          ))}
+                        </UiSelect>
+                        <UiCheckbox
+                          modelValue={config.overwrite}
+                          onUpdate:modelValue={(v) => { config.overwrite = v === true; saveConfig() }}
+                        >
+                          {t("home.conflict_policy.overwrite_existing")}
+                        </UiCheckbox>
+                        <UiCheckbox
+                          modelValue={config.rapid}
+                          onUpdate:modelValue={(v) => { config.rapid = v === true; saveConfig() }}
+                        >
+                          {t("home.upload.try_rapid")}
+                        </UiCheckbox>
+                      </div>
+                    </>
+                  )}
                 </div>
-              </>
-            )}
-          </div>
-        ) : (
-          <div class="ol-upload-list">
-            <ElSpace size={8} style={{ marginBottom: "8px" }}>
-              <ElButton size="small" disabled={!allDone.value} onClick={close}>
-                {t("home.upload.back")}
-              </ElButton>
-              <ElButton
-                size="small"
-                disabled={!uploads.value.some((u) => u.status === "success" || u.status === "error")}
-                onClick={clearDone}
-              >
-                {t("home.upload.clear_done")}
-              </ElButton>
-            </ElSpace>
-            {uploads.value.map((u) => (
-              <div key={u.path} class="ol-upload-row">
-                <div class="ol-upload-row-head">
-                  <ElText class="ol-upload-name" truncated={true}>{u.path}</ElText>
-                  <ElSpace size={8}>
-                    <ElTag size="small" type={StatusBadge[u.status] as "info" | "warning" | "primary" | "success" | "danger"}>
-                      {t(STATUS_LABEL[u.status])}
-                    </ElTag>
-                    {u.status === "uploading" && (
-                      <span class="ol-upload-speed">{humanSize(u.speed)}/s</span>
-                    )}
-                    {u.status === "error" && (
-                      <ElButton text={true} size="small" type="primary" onClick={() => retryFile(u.path)}>
-                        <ElIcon style={{ marginRight: "4px" }}><RefreshRight /></ElIcon>
-                        {t("home.upload.retry")}
-                      </ElButton>
-                    )}
-                    <span class="ol-upload-size">{humanSize(u.size)}</span>
-                  </ElSpace>
+              ) : (
+                <div class="ol-upload-list">
+                  <UiSpace size={8} style={{ marginBottom: "8px" }}>
+                    <UiButton size="sm" variant="outline" disabled={!allDone.value} onClick={close}>
+                      {t("home.upload.back")}
+                    </UiButton>
+                    <UiButton
+                      size="sm"
+                      variant="outline"
+                      disabled={!uploads.value.some((u) => u.status === "success" || u.status === "error")}
+                      onClick={clearDone}
+                    >
+                      {t("home.upload.clear_done")}
+                    </UiButton>
+                  </UiSpace>
+                  {uploads.value.map((u) => (
+                    <div key={u.path} class="ol-upload-row">
+                      <div class="ol-upload-row-head">
+                        <span class="ol-upload-name" title={u.path}>{u.path}</span>
+                        <UiSpace size={8}>
+                          <UiTag size="small" type={StatusBadge[u.status] as "info" | "warning" | "primary" | "success" | "danger"}>
+                            {t(STATUS_LABEL[u.status])}
+                          </UiTag>
+                          {u.status === "uploading" && (
+                            <span class="ol-upload-speed">{humanSize(u.speed)}/s</span>
+                          )}
+                          {u.status === "error" && (
+                            <UiButton variant="ghost" size="sm" onClick={() => retryFile(u.path)}>
+                              <UiIcon style={{ marginRight: "4px" }}><RefreshRight /></UiIcon>
+                              {t("home.upload.retry")}
+                            </UiButton>
+                          )}
+                          <span class="ol-upload-size">{humanSize(u.size)}</span>
+                        </UiSpace>
+                      </div>
+                      <UiProgress
+                        percentage={Math.min(100, Math.round(u.progress))}
+                        status={u.status === "error" ? "error" : u.status === "success" ? "success" : "default"}
+                        strokeWidth={6}
+                        showText={false}
+                      />
+                      {u.msg && <div class="ol-upload-err">{u.msg}</div>}
+                    </div>
+                  ))}
                 </div>
-                <ElProgress
-                  percentage={Math.min(100, Math.round(u.progress))}
-                  status={u.status === "error" ? "exception" : u.status === "success" ? "success" : undefined}
-                  strokeWidth={6}
-                  showText={false}
-                />
-                {u.msg && <div class="ol-upload-err">{u.msg}</div>}
-              </div>
-            ))}
-          </div>
-        )}
+              )}
 
-        {/* 隐藏的文件选择器 */}
-        <input
-          ref={fileInput}
-          type="file"
-          multiple={true}
-          style={{ display: "none" }}
-          onChange={onPickFiles}
-        />
-        <input
-          ref={folderInput}
-          type="file"
-          multiple={true}
-          // @ts-expect-error 目录选择专有属性
-          webkitdirectory={true}
-          style={{ display: "none" }}
-          onChange={onPickFiles}
-        />
-
-      </ElDialog>
+              {/* 隐藏的文件选择器 */}
+              <input
+                ref={fileInput}
+                type="file"
+                multiple={true}
+                style={{ display: "none" }}
+                onChange={onPickFiles}
+              />
+              <input
+                ref={folderInput}
+                type="file"
+                multiple={true}
+                // @ts-expect-error 目录选择专有属性
+                webkitdirectory={true}
+                style={{ display: "none" }}
+                onChange={onPickFiles}
+              />
+            </UiDialogBody>
+          </UiDialogPopup>
+        </UiDialogPortal>
+      </UiDialog>
     )
   },
 })

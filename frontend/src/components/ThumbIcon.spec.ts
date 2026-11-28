@@ -36,7 +36,7 @@ describe("ThumbIcon", () => {
     const wrapper = mount(ThumbIcon, { props: { obj: obj({ thumb: "" }) } })
     expect(wrapper.find("img").exists()).toBe(false)
     expect(wrapper.find(".ol-thumb.is-icon").exists()).toBe(true)
-    expect(wrapper.find(".el-icon").exists()).toBe(true)
+    expect(wrapper.find("[data-slot=icon]").exists()).toBe(true)
   })
 
   it("目录即使带 thumb 也不用图（目录恒图标）", () => {

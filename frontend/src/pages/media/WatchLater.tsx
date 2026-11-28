@@ -1,6 +1,6 @@
 import { computed, defineComponent, onMounted, ref } from "vue"
 import { useRouter } from "vue-router"
-import { ElEmpty, ElMessage } from "element-plus"
+import { UiEmpty, toast } from "~/ui"
 import { mediaBatchStates, mediaListWatchLater, mediaUpdateState, type MediaItem } from "~/api/media"
 import MediaGrid from "~/components/MediaGrid"
 import FilePager from "~/pages/home/Pager"
@@ -85,7 +85,7 @@ export default defineComponent({
       if (resp.code !== 200) {
         items.value = before
         total.value = before.length
-        ElMessage.error(resp.message)
+        toast.error(resp.message)
         return
       }
       if (items.value.length === 0 && page.value > 1) page.value -= 1
@@ -102,7 +102,7 @@ export default defineComponent({
         </div>
 
         {items.value.length === 0 && !loading.value ? (
-          <ElEmpty description={t("media.no_later")} />
+          <UiEmpty description={t("media.no_later")} />
         ) : (
           <>
             <MediaGrid

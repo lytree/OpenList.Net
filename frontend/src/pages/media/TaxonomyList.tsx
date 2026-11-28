@@ -1,6 +1,7 @@
 import { computed, defineComponent, onMounted, ref, watch } from "vue"
 import { useRoute, useRouter } from "vue-router"
-import { ElButton, ElEmpty, ElIcon, ElInput } from "element-plus"
+import { ElInput } from "element-plus"
+import { UiButton, UiEmpty, UiIcon } from "~/ui"
 import { ArrowLeft, Search } from "@element-plus/icons-vue"
 import {
   mediaListTaxonomies,
@@ -98,12 +99,12 @@ export default defineComponent({
       <div class="ol-media">
         <div class="ol-media-toolbar">
           <div class="ol-media-title-row">
-            <ElButton size="small" text={true} onClick={() => router.push({ name: "media-library" })}>
-              <ElIcon style={{ marginRight: "4px" }}>
+            <UiButton size="small" text={true} onClick={() => router.push({ name: "media-library" })}>
+              <UiIcon style={{ marginRight: "4px" }}>
                 <ArrowLeft />
-              </ElIcon>
+              </UiIcon>
               {t("media.back_to_library")}
-            </ElButton>
+            </UiButton>
             <span class="ol-media-page-title">{t(labelKey.value)}</span>
             <span class="ol-media-page-sub">{t("media.taxonomy_count", { count: total.value })}</span>
           </div>
@@ -121,7 +122,7 @@ export default defineComponent({
         </div>
 
         {rows.value.length === 0 && !loading.value ? (
-          <ElEmpty
+          <UiEmpty
             description={kind.value === "series" ? t("media.no_series") : t("media.no_studios")}
           />
         ) : (

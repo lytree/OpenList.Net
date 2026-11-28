@@ -77,7 +77,7 @@ await page.waitForTimeout(1500)
 const h2 = await page.locator(".ol-manage-h2").textContent().catch(() => "")
 check("管理台菜单与标题", h2?.includes("Media Libraries"), h2 || "(无)")
 
-const emptyTip = await page.locator(".el-alert__title", { hasText: "No media library yet" }).count()
+const emptyTip = await page.locator("[data-slot=alert-title]", { hasText: "No media library yet" }).count()
 check("空库提示出现", emptyTip === 1)
 
 // ---------- 2. 建库 ----------
@@ -119,7 +119,7 @@ check("扫描最终 completed", finalState === "completed", finalState)
 
 // UI 侧：任务轮询（2.5s 周期）+ running→结束边沿刷新，最终应显示 Completed 徽标
 await page.waitForTimeout(3200)
-const stateTag = await row.locator("td").nth(3).locator(".el-tag").first().textContent().catch(() => "")
+const stateTag = await row.locator("td").nth(3).locator("[data-slot=tag]").first().textContent().catch(() => "")
 check("UI 状态徽标最终 Completed", /completed/i.test(stateTag || ""), stateTag || "")
 
 // 扫描按目录聚合：根目录 1 条 + fillers 目录 1 条
@@ -167,7 +167,7 @@ await page.waitForTimeout(500)
 await page.locator(".el-message-box__btns .el-button--primary").click()
 await page.waitForTimeout(1000)
 check("删除后主表格为空（隐藏对话框的 DOM 不算）",
-  (await page.locator(".ol-manage-page .el-card .vxe-body--row").count()) === 0)
+  (await page.locator(".ol-manage-page [data-slot=card] .vxe-body--row").count()) === 0)
 const libsFinal = await api("get", "/media/libraries")
 check("服务端库已删除", (libsFinal.data ?? []).length === 0, JSON.stringify(libsFinal.data ?? []))
 

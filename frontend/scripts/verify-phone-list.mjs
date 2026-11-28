@@ -21,6 +21,7 @@ import { chromium } from "playwright"
 const BASE = process.env.BASE ?? "http://127.0.0.1:5177"
 const ADMIN = process.env.ADMIN ?? "admin"
 const PASSWORD = process.env.ADMIN_PASSWORD ?? "admin123"
+
 const MOUNT = process.env.MOUNT ?? "/e2e-phone"
 const MOUNT_ROOT = process.env.MOUNT_ROOT ?? "F:/Code/github/OpenList.Net/.e2e/phone/storage"
 const SHOT_DIR = process.env.SHOT_DIR ?? "F:/Code/github/OpenList.Net/.e2e/phone/shots"
@@ -142,8 +143,7 @@ try {
   check("副信息含分隔符与时间", firstMeta.includes("·") && /\d{4}-\d{2}-\d{2}/.test(firstMeta), firstMeta)
 
   // ---- 交互：勾选框只选中、不打开 ----
-  // 点外层：Element Plus 的 `.el-checkbox__original` 是隐藏的原生 input，
-  // Playwright 会判定为不可见（真实用户点的也是这层视觉勾选框）。
+  // 点外层（`.ol-row-check` 包着自研的 UiCheckbox，整块都是可点区域）。
   await page.locator(".ol-row-check").first().click()
   await page.waitForTimeout(300)
   const stillOnList = await page.locator(".ol-row").count()
@@ -154,9 +154,13 @@ try {
   // 每行的 dropdown 都会预渲染在 popper 里，只数「可见」的那一份。
   await page.locator('.ol-row:has-text("readme.txt") .ol-row-more').click()
   await page.waitForTimeout(400)
-  const menuItems = await page.locator(".el-dropdown-menu__item:visible").count()
+  const menuItems = await page
+    .locator(".ui-dropdown__item:visible, .el-dropdown-menu__item:visible")
+    .count()
   check("文件行更多菜单 7 项", menuItems === 7, `${menuItems} 项`)
-  const hasDanger = await page.locator(".el-dropdown-menu__item.is-danger:visible").count()
+  const hasDanger = await page
+    .locator(".ui-dropdown__item.is-danger:visible, .el-dropdown-menu__item.is-danger:visible")
+    .count()
   check("删除项标红", hasDanger === 1)
   await page.keyboard.press("Escape")
   await page.waitForTimeout(200)

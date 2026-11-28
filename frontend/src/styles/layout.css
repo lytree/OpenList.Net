@@ -516,10 +516,10 @@
   gap: var(--ol-space-4);
 }
 
-/* antd Card：1px 次级描边 + 8px 圆角，默认不带投影。
- * 层级完全靠「白容器 / #f6f4fb 淡紫布局底」的明度差，这是 antd 最核心的一条观感规则。 */
-.ol-view-body .el-card {
-  border: 1px solid var(--el-border-color-light);
+/* 文件视图里的容器：1px 极淡描边 + 8px 圆角，不带投影。
+ * 层级完全靠「白容器 / #f6f4fb 淡紫布局底」的明度差。 */
+.ol-view-body .ui-card {
+  border: 1px solid var(--ui-border-subtle);
   border-radius: var(--ol-radius-lg);
   box-shadow: none;
   background: var(--ol-bg-surface);
@@ -555,7 +555,8 @@
 }
 
 /* 排序下拉的常态：主文字是当前字段（不是「排序」两个字），方向用尾部箭头表达 */
-.ol-sort-btn > .el-icon:first-child {
+.ol-sort-btn > .el-icon:first-child,
+.ol-sort-btn > [data-slot="icon"]:first-child {
   color: var(--ol-text-secondary);
 }
 
@@ -564,6 +565,14 @@
   --el-tag-bg-color: transparent;
   --el-tag-border-color: transparent;
   --el-tag-text-color: var(--ol-text-secondary);
+}
+
+/* UiTag 不吃 --el-tag-* 变量，这里给同一颗标签补上等价声明，
+ * 等全站 `.ol-count-tag` 的写法统一后再删掉上一段。 */
+.ol-count-tag[data-slot="tag"] {
+  border-color: transparent;
+  background: transparent;
+  color: var(--ol-text-secondary);
 }
 
 /* 空目录：自绘（图标 + 标题 + 说明 + CTA），不用 ElEmpty 那张大灰盒子 ——
@@ -662,41 +671,8 @@
   color: var(--ol-text);
 }
 
-/* 表格排版对齐 antd Table：表头 14px/600、底色 #fafafa、行高 12px 内边距、
- * 行分隔线 #f0f0f0、hover 一行淡填充。不做大写字距处理 —— 那是编辑风，不是 antd。 */
-.ol-files .el-table {
-  --el-table-border-color: var(--el-border-color-light);
-  --el-table-header-text-color: var(--ol-text);
-  --el-table-row-hover-bg-color: var(--ol-bg-subtle);
-  --el-table-tr-bg-color: transparent;
-  --el-table-bg-color: transparent;
-  --el-table-header-bg-color: var(--ol-bg-subtle);
-  background: transparent;
-  font-size: 14px;
-}
-
-.ol-files .el-table th.el-table__cell {
-  background: var(--ol-bg-subtle);
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--ol-text);
-  padding: 12px 0;
-  border-bottom: 1px solid var(--el-border-color-light);
-}
-
-.ol-files .el-table td.el-table__cell {
-  padding: 12px 0;
-  border-bottom: 1px solid var(--el-border-color-light);
-}
-
-/* 最后一行不再画分隔线：卡片自己的描边已经是边界了 */
-.ol-files .el-table__body tr:last-child td.el-table__cell {
-  border-bottom: none;
-}
-
-.ol-files .el-table tr {
-  background: transparent;
-}
+/* 文件列表用 vxe（components/table/VexTable），排版/分隔线/hover 全在
+ * styles/vxe-theme.scss（shadcn 皮），这一层不再覆盖第三方表格变量。 */
 
 .ol-files-center {
   display: flex;
@@ -832,7 +808,10 @@
 .ol-upload-name {
   flex: 1;
   min-width: 0;
+  overflow: hidden;
   font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .ol-upload-speed,
@@ -2073,9 +2052,11 @@ html.dark .ol-grid-check {
   color: var(--ol-text-muted);
 }
 
+/* 当前页是**实心主色**按钮，文字必须用主色前景 —— 之前写的是主色本身，
+ * 在 UiButton 的 primary 变体上就成了「紫底紫字」。 */
 .ol-pager-current {
   font-weight: 600;
-  color: var(--el-color-primary);
+  color: var(--ui-primary-foreground, #fff);
   text-decoration: none;
 }
 
@@ -2386,6 +2367,15 @@ html.dark .ol-grid-check {
   gap: var(--ol-space-2);
   padding: 6px var(--ol-space-3);
   font-size: 12.5px;
+}
+
+/* 预览列表：几十项的批量重命名会超出弹窗高度，这里自己滚。
+   表头留在滚动区外（sticky 在 overflow 容器里要配合 border-collapse 才行，
+   直接把表头提到容器外面更省事）。 */
+.ol-rename-scroll {
+  max-height: 280px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .ol-rename-head {
@@ -2733,7 +2723,10 @@ html.dark .ol-grid-check {
   font-size: 12px;
 }
 
-.ol-media-poster-fallback .el-icon {
+/* 图标尺寸：媒体卡占位图里的图标已迁到自研 UiIcon，两类都匹配，
+   等 Element Plus 全部移除后再删掉 .el-icon 那一半。 */
+.ol-media-poster-fallback .el-icon,
+.ol-media-poster-fallback .ui-icon {
   font-size: 28px;
 }
 
@@ -2974,14 +2967,8 @@ html.dark .ol-grid-check {
  * 全部走 token，深浅色自动跟随；不改任何 DOM 结构。
  * ========================================================================== */
 
-.el-card {
-  border-radius: var(--ol-radius-lg);
-  border-color: var(--el-border-color-light);
-}
-
-.el-card__header {
-  border-bottom-color: var(--el-border-color-light);
-}
+/* Card 已迁到自研 UiCard：圆角与描边由 ui/card/card.scss 里的 token 负责，
+ * 这里不再覆写 —— 保留 .el-card 一半只会让「到底哪套样式生效」变得难查。 */
 
 /* antd 的主按钮是纯色扁平块：不加高光、不加投影，hover 只换底色 */
 .el-button--primary:not(.is-text):not(.is-link) {
@@ -3037,6 +3024,6 @@ html.dark .ol-grid-check {
 }
 
 /* 空态与提示文字统一压到次级灰，避免每页各写一套颜色 */
-.el-empty__description p {
+.ui-empty__description {
   color: var(--ol-text-muted);
 }

@@ -1,15 +1,7 @@
 import { defineComponent, ref, watch } from "vue"
 import { RouterLink, RouterView, useRoute, useRouter } from "vue-router"
-import {
-  ElButton,
-  ElDropdown,
-  ElDropdownItem,
-  ElDropdownMenu,
-  ElIcon,
-  ElMenu,
-  ElMenuItem,
-  ElTooltip,
-} from "element-plus"
+import { ElDropdown, ElDropdownItem, ElDropdownMenu, ElMenu, ElMenuItem, ElTooltip } from "element-plus"
+import { UiButton, UiIcon } from "~/ui"
 import {
   Coin,
   Collection,
@@ -92,9 +84,9 @@ export default defineComponent({
       const Icon = item.icon as typeof Setting
       return (
         <ElMenuItem index={item.path}>
-          <ElIcon class="ol-manage-item-icon">
+          <UiIcon class="ol-manage-item-icon">
             <Icon />
-          </ElIcon>
+          </UiIcon>
           <span>{t(`manage.sidemenu.${item.key}`)}</span>
         </ElMenuItem>
       )
@@ -104,16 +96,16 @@ export default defineComponent({
       <div class="ol-manage">
         <header class="ol-manage-header">
           <div class="ol-manage-header-left">
-            <ElButton
+            <UiButton
               class="ol-manage-burger"
               text={true}
               circle={true}
               onClick={() => (asideOpen.value = !asideOpen.value)}
             >
-              <ElIcon>
+              <UiIcon>
                 <Menu />
-              </ElIcon>
-            </ElButton>
+              </UiIcon>
+            </UiButton>
             <h1 class="ol-manage-title" onClick={() => router.push("/@manage")}>
               {t("manage.title")}
             </h1>
@@ -127,9 +119,9 @@ export default defineComponent({
               onCommand={(code: string) => setLocale(code)}
               v-slots={{
                 default: () => (
-                  <ElButton text={true} size="small" class="ol-manage-lang">
+                  <UiButton text={true} size="small" class="ol-manage-lang">
                     {availableLanguages.find((l) => l.code === locale.value)?.name ?? locale.value}
-                  </ElButton>
+                  </UiButton>
                 ),
                 dropdown: () => (
                   <ElDropdownMenu>
@@ -143,16 +135,16 @@ export default defineComponent({
               }}
             />
             <ElTooltip content={t("home.toolbar.toggle_theme")} placement="bottom">
-              <ElButton text={true} circle={true} onClick={toggle}>
-                <ElIcon>{isDark.value ? <Sunny /> : <Moon />}</ElIcon>
-              </ElButton>
+              <UiButton text={true} circle={true} onClick={toggle}>
+                <UiIcon>{isDark.value ? <Sunny /> : <Moon />}</UiIcon>
+              </UiButton>
             </ElTooltip>
             <ElTooltip content={t("global.logout")} placement="bottom">
-              <ElButton text={true} circle={true} onClick={() => void onLogout()}>
-                <ElIcon>
+              <UiButton text={true} circle={true} onClick={() => void onLogout()}>
+                <UiIcon>
                   <SwitchButton />
-                </ElIcon>
-              </ElButton>
+                </UiIcon>
+              </UiButton>
             </ElTooltip>
           </div>
         </header>
@@ -180,9 +172,9 @@ export default defineComponent({
                   注意与菜单里的「媒体库」（`/@manage/media`，管库的增删刮削）区分：
                   那一条是改配置，这几条是去看东西。外链「文档」已移除。 */}
               <RouterLink to="/media" class="ol-manage-item" title={t("media.tab_home")}>
-                <ElIcon class="ol-manage-item-icon">
+                <UiIcon class="ol-manage-item-icon">
                   <HomeFilled />
-                </ElIcon>
+                </UiIcon>
                 <span>{t("media.tab_home")}</span>
               </RouterLink>
               <RouterLink
@@ -190,15 +182,15 @@ export default defineComponent({
                 class="ol-manage-item"
                 title={t("media.tab_libraries")}
               >
-                <ElIcon class="ol-manage-item-icon">
+                <UiIcon class="ol-manage-item-icon">
                   <Film />
-                </ElIcon>
+                </UiIcon>
                 <span>{t("media.tab_libraries")}</span>
               </RouterLink>
               <RouterLink to="/files" class="ol-manage-item" title={t("media.tab_resources")}>
-                <ElIcon class="ol-manage-item-icon">
+                <UiIcon class="ol-manage-item-icon">
                   <FolderOpened />
-                </ElIcon>
+                </UiIcon>
                 <span>{t("media.tab_resources")}</span>
               </RouterLink>
             </div>

@@ -1,5 +1,6 @@
 import { defineComponent, ref, type PropType } from "vue"
-import { ElAlert, ElButton, ElDescriptions, ElDescriptionsItem, ElIcon } from "element-plus"
+import { ElDescriptions, ElDescriptionsItem } from "element-plus"
+import { UiAlert, UiButton, UiIcon } from "~/ui"
 import { Iphone } from "@element-plus/icons-vue"
 import { t } from "~/i18n"
 import type { PreviewChildProps } from "./types"
@@ -34,7 +35,7 @@ export default defineComponent({
 
     return () => (
       <div class="ol-install-preview">
-        <ElAlert
+        <UiAlert
           type="info"
           showIcon={true}
           closable={false}
@@ -45,26 +46,26 @@ export default defineComponent({
           <ElDescriptionsItem label={t("home.preview.path")}>{props.obj.name}</ElDescriptionsItem>
         </ElDescriptions>
         <div class="ol-install-actions">
-          <ElButton
+          <UiButton
             type="primary"
             onClick={() => {
               installing.value = true
               window.location.href = `itms-services://?action=download-manifest&url=${encodeURIComponent(manifestUrl())}`
             }}
           >
-            <ElIcon style={{ marginRight: "4px" }}>
+            <UiIcon style={{ marginRight: "4px" }}>
               <Iphone />
-            </ElIcon>
+            </UiIcon>
             {t(`home.preview.${installing.value ? "installing" : "install"}`)}
-          </ElButton>
-          <ElButton
+          </UiButton>
+          <UiButton
             onClick={() => {
               trInstalling.value = true
               window.location.href = `apple-magnifier://install?url=${encodeURIComponent(props.src)}`
             }}
           >
             {t(`home.preview.${trInstalling.value ? "tr-installing" : "tr-install"}`)}
-          </ElButton>
+          </UiButton>
         </div>
       </div>
     )

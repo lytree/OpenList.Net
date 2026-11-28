@@ -1,0 +1,243 @@
+@use "../styles/mixins" as *;
+
+// ============================================================================
+// Button —— shadcn/ui 的视觉，base-ui 的形态
+// ----------------------------------------------------------------------------
+// 实现要点：
+//   · 所有变体只改「局部自定义属性」(--ui-button-*)，规则本身只有一条 ——
+//     加变体不用复制样式块；
+//   · 状态走 data-* 属性（data-plain / data-loading / data-disabled），
+//     不靠 is-xxx 类名；
+//   · 用 :where() 之外的普通选择器，保证任何页面级样式都能覆盖它
+//     （迁移期 layout.css 里还有 42 处 .el-* 覆写，不能让新组件更"硬"）。
+// ============================================================================
+
+/// 浅色底 + 同色字（Element Plus 的 plain 语义）。
+@mixin plain-tone($color) {
+  --ui-button-bg: color-mix(in srgb, #{$color} 12%, transparent);
+  --ui-button-fg: #{$color};
+  --ui-button-border: color-mix(in srgb, #{$color} 32%, transparent);
+  --ui-button-hover-bg: color-mix(in srgb, #{$color} 20%, transparent);
+  --ui-button-hover-fg: #{$color};
+  --ui-button-hover-border: color-mix(in srgb, #{$color} 45%, transparent);
+}
+
+.ui-button {
+  --ui-button-bg: transparent;
+  --ui-button-fg: var(--ui-foreground);
+  --ui-button-border: transparent;
+  --ui-button-hover-bg: var(--ui-accent);
+  --ui-button-hover-fg: var(--ui-accent-foreground);
+  --ui-button-hover-border: var(--ui-button-border);
+
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: var(--ui-control-md);
+  margin: 0;
+  padding: 0 14px;
+  border: 1px solid var(--ui-button-border);
+  border-radius: var(--ui-radius);
+  background-color: var(--ui-button-bg);
+  color: var(--ui-button-fg);
+  font-family: inherit;
+  font-size: var(--ui-font-md);
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  text-decoration: none;
+  vertical-align: middle;
+  cursor: pointer;
+  user-select: none;
+  -webkit-appearance: none;
+  appearance: none;
+
+  @include color-transition;
+  @include focus-ring;
+  @include disabled-state;
+
+  &:hover:not(:disabled):not([data-disabled="true"]) {
+    border-color: var(--ui-button-hover-border);
+    background-color: var(--ui-button-hover-bg);
+    color: var(--ui-button-hover-fg);
+  }
+
+  /* ---- 形态 ---- */
+
+  // 主色实心（shadcn 的 default）
+  &--default {
+    --ui-button-bg: var(--ui-primary);
+    --ui-button-fg: var(--ui-primary-foreground);
+    --ui-button-border: var(--ui-primary);
+    --ui-button-hover-bg: var(--ui-primary-hover);
+    --ui-button-hover-fg: var(--ui-primary-foreground);
+    --ui-button-hover-border: var(--ui-primary-hover);
+
+    box-shadow: var(--ui-shadow-sm);
+
+    &[data-plain="true"] {
+      @include plain-tone(var(--ui-primary));
+    }
+  }
+
+  // 次级填充（shadcn 的 secondary）
+  &--secondary {
+    --ui-button-bg: var(--ui-muted);
+    --ui-button-fg: var(--ui-foreground);
+    --ui-button-border: var(--ui-border);
+    --ui-button-hover-bg: var(--ui-accent);
+  }
+
+  // 描边（shadcn 的 outline）= Element Plus 的默认按钮
+  &--outline {
+    --ui-button-bg: var(--ui-card);
+    --ui-button-border: var(--ui-border);
+    --ui-button-fg: var(--ui-foreground);
+    --ui-button-hover-bg: var(--ui-accent);
+    --ui-button-hover-border: var(--ui-border-strong);
+  }
+
+  // 幽灵（shadcn 的 ghost）= Element Plus 的 text
+  &--ghost {
+    --ui-button-bg: transparent;
+    --ui-button-border: transparent;
+    --ui-button-fg: var(--ui-foreground);
+  }
+
+  // 链接（shadcn 的 link）
+  &--link {
+    --ui-button-bg: transparent;
+    --ui-button-border: transparent;
+    --ui-button-fg: var(--ui-primary);
+    --ui-button-hover-bg: transparent;
+    --ui-button-hover-fg: var(--ui-primary);
+    --ui-button-hover-border: transparent;
+
+    height: auto;
+    padding: 0;
+
+    &:hover:not(:disabled):not([data-disabled="true"]) {
+      text-decoration: underline;
+      text-underline-offset: 3px;
+    }
+  }
+
+  // 危险（shadcn 的 destructive）
+  &--destructive {
+    --ui-button-bg: var(--ui-destructive);
+    --ui-button-fg: var(--ui-destructive-foreground);
+    --ui-button-border: var(--ui-destructive);
+    --ui-button-hover-bg: var(--ui-destructive-hover);
+    --ui-button-hover-fg: var(--ui-destructive-foreground);
+    --ui-button-hover-border: var(--ui-destructive-hover);
+
+    &[data-plain="true"] {
+      @include plain-tone(var(--ui-destructive));
+    }
+  }
+
+  &--success {
+    --ui-button-bg: var(--ui-success);
+    --ui-button-fg: var(--ui-success-foreground);
+    --ui-button-border: var(--ui-success);
+    --ui-button-hover-bg: color-mix(in srgb, var(--ui-success) 88%, #000);
+    --ui-button-hover-fg: var(--ui-success-foreground);
+    --ui-button-hover-border: color-mix(in srgb, var(--ui-success) 88%, #000);
+
+    &[data-plain="true"] {
+      @include plain-tone(var(--ui-success));
+    }
+  }
+
+  &--warning {
+    --ui-button-bg: var(--ui-warning);
+    --ui-button-fg: var(--ui-warning-foreground);
+    --ui-button-border: var(--ui-warning);
+    --ui-button-hover-bg: color-mix(in srgb, var(--ui-warning) 88%, #000);
+    --ui-button-hover-fg: var(--ui-warning-foreground);
+    --ui-button-hover-border: color-mix(in srgb, var(--ui-warning) 88%, #000);
+
+    &[data-plain="true"] {
+      @include plain-tone(var(--ui-warning));
+    }
+  }
+
+  /* ---- 尺寸 ---- */
+
+  &--sm {
+    height: var(--ui-control-sm);
+    padding: 0 10px;
+    border-radius: var(--ui-radius-sm);
+    font-size: var(--ui-font-sm);
+  }
+
+  &--md {
+    height: var(--ui-control-md);
+  }
+
+  &--lg {
+    height: var(--ui-control-lg);
+    padding: 0 18px;
+    font-size: 15px;
+  }
+
+  &--icon {
+    width: var(--ui-control-md);
+    height: var(--ui-control-md);
+    padding: 0;
+  }
+
+  // 图标按钮跟随尺寸：.ui-button--sm.ui-button--icon 这种双类选择器
+  // 比在 --icon 里写 @each 更直观，也避免尺寸维度与形状维度互相覆盖。
+  &--sm.ui-button--icon {
+    width: var(--ui-control-sm);
+    height: var(--ui-control-sm);
+  }
+
+  &--lg.ui-button--icon {
+    width: var(--ui-control-lg);
+    height: var(--ui-control-lg);
+  }
+
+  &--pill {
+    border-radius: var(--ui-radius-full);
+  }
+
+  /* ---- 内部元素 ---- */
+
+  &__icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1.15em;
+    line-height: 1;
+  }
+
+  &__spinner {
+    box-sizing: border-box;
+    width: 1em;
+    height: 1em;
+    border: 2px solid currentColor;
+    border-radius: 50%;
+    border-right-color: transparent;
+    animation: ui-button-spin 620ms linear infinite;
+  }
+
+  &[data-loading="true"] {
+    cursor: progress;
+  }
+}
+
+@keyframes ui-button-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-button__spinner {
+    animation-duration: 1.6s;
+  }
+}

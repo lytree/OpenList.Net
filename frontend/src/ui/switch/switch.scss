@@ -1,0 +1,109 @@
+@use "../styles/mixins" as *;
+
+// ============================================================================
+// Switch —— shadcn/ui 的 Switch（轨道 + 滑块，选中主色、左进右出）
+// ----------------------------------------------------------------------------
+// 结构：button > span__track > span__thumb。位移全部写在 thumb 的 transform
+// 上，轨道只管底色；这样改尺寸只动两个变量，动画曲线只写一处。
+// ============================================================================
+
+.ui-switch {
+  --ui-switch-track-w: 40px;
+  --ui-switch-track-h: 22px;
+
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ui-foreground);
+  font-family: inherit;
+  font-size: var(--ui-font-sm);
+  line-height: 1.4;
+  cursor: pointer;
+
+  @include color-transition;
+
+  &__track {
+    position: relative;
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    width: var(--ui-switch-track-w);
+    height: var(--ui-switch-track-h);
+    border: 1px solid transparent;
+    border-radius: 999px;
+    background-color: var(--ui-input);
+    // shadcn 的开关是暗轨白块，这里用输入色（比 muted 更接近边框的灰）
+    // 而不是纯灰 —— 深浅两套主题下对比都够。
+    box-shadow: inset 0 1px 1px rgb(0 0 0 / 6%);
+
+    @include color-transition;
+  }
+
+  &__thumb {
+    position: absolute;
+    top: 50%;
+    left: 2px;
+    width: calc(var(--ui-switch-track-h) - 6px);
+    height: calc(var(--ui-switch-track-h) - 6px);
+    border-radius: 999px;
+    background-color: var(--ui-background);
+    // 轻微外投影让白块在浅色主题的浅灰轨上也立得住
+    box-shadow: 0 1px 2px rgb(0 0 0 / 20%);
+    transform: translateY(-50%);
+    transition: transform 0.18s cubic-bezier(0.4, 0, 0.2, 1);
+  }
+
+  // 深色下 --ui-background 是深灰，灰块贴灰轨会看不清；shadcn 的做法是
+  // 滑块在两套主题里都保持亮色（轨道自己换深浅），这里照搬。
+  html.dark & .ui-switch__thumb {
+    background-color: #f4f4f5;
+  }
+
+  &:hover:not([data-disabled="true"]) &__track {
+    background-color: var(--ui-border-strong);
+  }
+
+  &[data-state="checked"] &__track {
+    background-color: var(--ui-primary);
+
+    .ui-switch__thumb {
+      // 轨宽 - 右边距 2px - 滑块宽
+      transform: translate(calc(var(--ui-switch-track-w) - var(--ui-switch-track-h)), -50%);
+    }
+  }
+
+  &:active:not([data-disabled="true"]) &__thumb {
+    // 按下时滑块略胀，给「吃进去了」的手感
+    width: calc(var(--ui-switch-track-h) - 2px);
+  }
+
+  @include focus-ring(3px, 2px);
+  @include disabled-state;
+
+  &[data-disabled="true"] {
+    cursor: not-allowed;
+
+    .ui-switch__track {
+      opacity: 0.55;
+    }
+  }
+
+  &__label {
+    min-width: 0;
+  }
+
+  /* ---- 尺寸 ---- */
+
+  &--sm {
+    font-size: var(--ui-font-sm);
+
+    .ui-switch__track {
+      --ui-switch-track-w: 32px;
+      --ui-switch-track-h: 18px;
+    }
+  }
+}

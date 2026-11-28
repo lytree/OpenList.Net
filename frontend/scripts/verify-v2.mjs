@@ -10,6 +10,7 @@ import { chromium } from "playwright"
  */
 
 const BASE = process.env.BASE || "http://127.0.0.1:5000"
+
 const SHOT = process.env.SHOT_DIR || "F:/Code/Dotnet/OpenList.Net/.tmp"
 const TARGET = process.env.TARGET || "/e2e"
 /** 目标目录的条目总数（用于分页断言）；默认 44 对应 `verify-ops.mjs` 造的固定装置。 */
@@ -41,7 +42,13 @@ const token = await page.request
   .then((body) => body.data.token)
 await page.addInitScript((value) => localStorage.setItem("token", value), token)
 
-const modeBtn = (label) => page.locator(`.el-button-group .el-button:has-text('${label}')`).first()
+// 视图切换已迁到自研的 UiToggleGroup（分段控件）：`.el-button-group .el-button` 只剩历史兜底。
+const modeBtn = (label) =>
+  page
+    .locator(
+      `.ui-toggle-group [data-slot="toggle-group-item"]:has-text('${label}'), .el-button-group .el-button:has-text('${label}')`,
+    )
+    .first()
 
 await page.goto(`${BASE}/files?path=${encodeURIComponent(TARGET)}`, { waitUntil: "networkidle" })
 await page.waitForTimeout(1500)
@@ -54,7 +61,7 @@ check("目录树渲染", treeNodes > 0, `nodes=${treeNodes}`)
 const rows = await page.locator(".vxe-body--row").count()
 check(`列表按每页 ${PAGE_SIZE} 条分页`, rows === PAGE_SIZE, `rows=${rows}`)
 
-const totalTag = await page.locator(".ol-files-bar .el-tag").last().textContent().catch(() => "")
+const totalTag = await page.locator(".ol-files-bar [data-slot=tag]").last().textContent().catch(() => "")
 check("总数标签", new RegExp(`共 ${TOTAL} 项`).test(totalTag || ""), `tag="${totalTag}"`)
 
 const pagerCount = await page.locator(".ol-pager").count()
@@ -62,11 +69,12 @@ const pagerTotal = await page.locator(".ol-pager-total").first().textContent().c
 check("分页条出现且总数正确", pagerCount > 0 && pagerTotal.includes(String(TOTAL)), `total="${pagerTotal}"`)
 
 if (pagerCount > 0) {
-  await page.locator(".ol-pager-actions .el-button", { hasText: "2" }).first().click()
+  // 分页按钮已迁到 UiButton（.ui-button），保留 EP 的类名兜底
+  await page.locator(".ol-pager-actions .ui-button, .ol-pager-actions .el-button", { hasText: "2" }).first().click()
   await page.waitForTimeout(500)
   const rowsP2 = await page.locator(".vxe-body--row").count()
   check(`第 2 页只剩 ${TOTAL - PAGE_SIZE} 条`, rowsP2 === TOTAL - PAGE_SIZE, `rows=${rowsP2}`)
-  await page.locator(".ol-pager-actions .el-button", { hasText: "1" }).first().click()
+  await page.locator(".ol-pager-actions .ui-button, .ol-pager-actions .el-button", { hasText: "1" }).first().click()
   await page.waitForTimeout(400)
 }
 
@@ -102,7 +110,7 @@ if (await searchInput.count()) {
   await searchInput.fill("file-1")
   await page.waitForTimeout(500)
   const rowsFiltered = await page.locator(".vxe-body--row").count()
-  const tagFiltered = await page.locator(".ol-files-bar .el-tag").last().textContent().catch(() => "")
+  const tagFiltered = await page.locator(".ol-files-bar [data-slot=tag]").last().textContent().catch(() => "")
   check("过滤命中 file-1* 10 条（file-10..file-19）", rowsFiltered === 10, `rows=${rowsFiltered}`)
   check(
     "过滤时标签切换口径",
@@ -112,7 +120,7 @@ if (await searchInput.count()) {
 
   await searchInput.fill("zzz-not-exist")
   await page.waitForTimeout(500)
-  const emptyMsg = await page.locator(".el-empty__description").first().textContent().catch(() => "")
+  const emptyMsg = await page.locator("[data-slot=empty-description]").first().textContent().catch(() => "")
   check("过滤无命中显示空态", /没有匹配/.test(emptyMsg || ""), `msg=${emptyMsg}`)
   await searchInput.fill("")
   await page.waitForTimeout(400)

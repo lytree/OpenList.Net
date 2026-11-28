@@ -1,13 +1,7 @@
 import { defineComponent, ref, watch } from "vue"
 import { RouterLink, RouterView, useRoute, useRouter } from "vue-router"
-import {
-  ElButton,
-  ElDropdown,
-  ElDropdownItem,
-  ElDropdownMenu,
-  ElIcon,
-  ElTooltip,
-} from "element-plus"
+import { ElDropdown, ElDropdownItem, ElDropdownMenu, ElTooltip } from "element-plus"
+import { UiButton, UiIcon } from "~/ui"
 import { Menu, Moon, Setting, Sunny } from "@element-plus/icons-vue"
 import { availableLanguages, locale, setLocale, t } from "~/i18n"
 import { useSettingsStore } from "~/stores/settings"
@@ -77,9 +71,9 @@ export default defineComponent({
               {/* 底部只放「管理」：它是去改配置，和左栏那条「去看内容」（首页 / 资源库 /
                   媒体库…）不同类。资源库已回到导航列、挨着首页，见 MediaNav。 */}
               <RouterLink to="/@manage" class="olm-side-link" title={t("global.nav_manage")}>
-                <ElIcon class="olm-nav-icon">
+                <UiIcon class="olm-nav-icon">
                   <Setting />
-                </ElIcon>
+                </UiIcon>
                 <span class="olm-nav-label">{t("global.nav_manage")}</span>
               </RouterLink>
             </div>
@@ -89,16 +83,16 @@ export default defineComponent({
         <div class="olm-main">
           <header class="olm-header">
             <div class="olm-header-inner">
-              <ElButton
+              <UiButton
                 class="olm-menu-btn"
                 text={true}
                 circle={false}
                 onClick={() => (navOpen.value = !navOpen.value)}
               >
-                <ElIcon>
+                <UiIcon>
                   <Menu />
-                </ElIcon>
-              </ElButton>
+                </UiIcon>
+              </UiButton>
 
               {/* 窄屏左栏是抽屉，品牌在这条工具条上补一份（桌面隐藏）。 */}
               <span class="olm-header-brand">{settings.siteTitle}</span>
@@ -109,10 +103,10 @@ export default defineComponent({
                   onCommand={(code: string) => setLocale(code)}
                   v-slots={{
                     default: () => (
-                      <ElButton text={true} size="small" class="olm-lang">
+                      <UiButton text={true} size="small" class="olm-lang">
                         {availableLanguages.find((l) => l.code === locale.value)?.name ??
                           locale.value}
-                      </ElButton>
+                      </UiButton>
                     ),
                     dropdown: () => (
                       <ElDropdownMenu>
@@ -127,19 +121,19 @@ export default defineComponent({
                 />
 
                 <ElTooltip content={t("home.toolbar.toggle_theme")} placement="bottom">
-                  <ElButton text={true} circle={true} onClick={toggle} class="olm-icon-btn">
-                    <ElIcon>{isDark.value ? <Sunny /> : <Moon />}</ElIcon>
-                  </ElButton>
+                  <UiButton text={true} circle={true} onClick={toggle} class="olm-icon-btn">
+                    <UiIcon>{isDark.value ? <Sunny /> : <Moon />}</UiIcon>
+                  </UiButton>
                 </ElTooltip>
 
                 {!user.isLogin && (
-                  <ElButton
+                  <UiButton
                     type="primary"
                     size="small"
                     onClick={() => router.push({ name: "login", query: { redirect: "/media" } })}
                   >
                     {t("login.login")}
-                  </ElButton>
+                  </UiButton>
                 )}
               </div>
             </div>

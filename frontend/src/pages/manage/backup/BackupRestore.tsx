@@ -1,14 +1,6 @@
 import { computed, defineComponent, ref } from "vue"
-import {
-  ElAlert,
-  ElButton,
-  ElCard,
-  ElIcon,
-  ElInput,
-  ElMessage,
-  ElMessageBox,
-  ElSwitch,
-} from "element-plus"
+import { ElInput, ElMessageBox, ElSwitch } from "element-plus"
+import { UiAlert, UiButton, UiCard, UiIcon, toast } from "~/ui"
 import { Download, Upload } from "@element-plus/icons-vue"
 import {
   createStorage,
@@ -176,7 +168,7 @@ export default defineComponent({
 
     function pickFile(file: File) {
       if (!/\.json$/i.test(file.name)) {
-        ElMessage.warning(t("backup.only_json"))
+        toast.warning(t("backup.only_json"))
         return
       }
       restoreFile.value = file
@@ -204,7 +196,7 @@ export default defineComponent({
       if (restoring.value) return
       const file = restoreFile.value
       if (!file) {
-        ElMessage.warning(t("backup.no_file"))
+        toast.warning(t("backup.no_file"))
         return
       }
       restoring.value = true
@@ -383,14 +375,14 @@ export default defineComponent({
           <h2 class="ol-manage-h2">{t("manage.sidemenu.backup-restore")}</h2>
           <div class="ol-manage-actions">
             {logs.value.length > 0 ? (
-              <ElButton size="small" text={true} onClick={() => (logs.value = [])}>
+              <UiButton size="small" text={true} onClick={() => (logs.value = [])}>
                 {t("backup.clear_log")}
-              </ElButton>
+              </UiButton>
             ) : null}
           </div>
         </div>
 
-        <ElAlert
+        <UiAlert
           class="ol-br-alert"
           type="info"
           showIcon={false}
@@ -399,7 +391,7 @@ export default defineComponent({
         />
 
         <div class="ol-br-grid">
-          <ElCard shadow="never" class="ol-br-card">
+          <UiCard shadow="never" class="ol-br-card">
             <div class="ol-br-card-head">
               <span class="ol-br-card-title">{t("backup.backup_title")}</span>
               <span class="ol-br-card-note">{t("backup.backup_note")}</span>
@@ -418,7 +410,7 @@ export default defineComponent({
               <div class="ol-field-help">{t("backup.encrypt_hint")}</div>
             </div>
 
-            <ElAlert
+            <UiAlert
               class="ol-br-inline-alert"
               type="warning"
               showIcon={true}
@@ -426,15 +418,15 @@ export default defineComponent({
               title={t("backup.secret_warning")}
             />
 
-            <ElButton type="primary" loading={backingUp.value} onClick={() => void doBackup()}>
-              <ElIcon style={{ marginRight: "4px" }}>
+            <UiButton type="primary" loading={backingUp.value} onClick={() => void doBackup()}>
+              <UiIcon style={{ marginRight: "4px" }}>
                 <Download />
-              </ElIcon>
+              </UiIcon>
               {t("backup.backup")}
-            </ElButton>
-          </ElCard>
+            </UiButton>
+          </UiCard>
 
-          <ElCard shadow="never" class="ol-br-card">
+          <UiCard shadow="never" class="ol-br-card">
             <div class="ol-br-card-head">
               <span class="ol-br-card-title">{t("backup.restore_title")}</span>
               <span class="ol-br-card-note">{t("backup.restore_note")}</span>
@@ -456,13 +448,13 @@ export default defineComponent({
                 {restoreFile.value ? fileInfo.value : t("backup.drop_hint")}
               </div>
               <div class="ol-br-drop-actions">
-                <ElButton size="small" onClick={() => fileInput.value?.click()}>
+                <UiButton size="small" onClick={() => fileInput.value?.click()}>
                   {t("backup.choose_file")}
-                </ElButton>
+                </UiButton>
                 {restoreFile.value ? (
-                  <ElButton size="small" text={true} onClick={() => (restoreFile.value = null)}>
+                  <UiButton size="small" text={true} onClick={() => (restoreFile.value = null)}>
                     {t("backup.clear_file")}
-                  </ElButton>
+                  </UiButton>
                 ) : null}
               </div>
               <input
@@ -497,17 +489,17 @@ export default defineComponent({
               </div>
             </div>
 
-            <ElButton type="primary" loading={restoring.value} onClick={() => void doRestore()}>
-              <ElIcon style={{ marginRight: "4px" }}>
+            <UiButton type="primary" loading={restoring.value} onClick={() => void doRestore()}>
+              <UiIcon style={{ marginRight: "4px" }}>
                 <Upload />
-              </ElIcon>
+              </UiIcon>
               {t("backup.restore")}
-            </ElButton>
-          </ElCard>
+            </UiButton>
+          </UiCard>
         </div>
 
         {summary.value.length > 0 ? (
-          <ElCard shadow="never" class="ol-br-card ol-br-summary">
+          <UiCard shadow="never" class="ol-br-card ol-br-summary">
             <div class="ol-br-card-head">
               <span class="ol-br-card-title">{t("backup.summary_title")}</span>
             </div>
@@ -530,10 +522,10 @@ export default defineComponent({
                 </div>
               ))}
             </div>
-          </ElCard>
+          </UiCard>
         ) : null}
 
-        <ElCard shadow="never" class="ol-br-card">
+        <UiCard shadow="never" class="ol-br-card">
           <div class="ol-br-card-head">
             <span class="ol-br-card-title">{t("backup.log_title")}</span>
             <span class="ol-br-card-note">
@@ -554,7 +546,7 @@ export default defineComponent({
               ))
             )}
           </div>
-        </ElCard>
+        </UiCard>
       </div>
     )
   },

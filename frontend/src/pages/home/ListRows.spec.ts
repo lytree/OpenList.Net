@@ -69,7 +69,8 @@ describe("FileListRows", () => {
 
   it("点勾选框只发 toggle，不触发打开", async () => {
     const wrapper = mountRows()
-    await wrapper.findAll(".ol-row-check input")[1]!.setValue(true)
+    // UiCheckbox 是 button[role=checkbox]（不是原生 input），所以点它而不是 setValue。
+    await wrapper.findAll('.ol-row-check [role="checkbox"]')[1]!.trigger("click")
     expect(wrapper.emitted("open")).toBeUndefined()
     const toggled = wrapper.emitted("toggle")
     expect(toggled).toHaveLength(1)
@@ -87,7 +88,9 @@ describe("FileListRows", () => {
     const items = wrapper.findAll(".ol-row")
     expect(items[0]!.classes()).toContain("is-selected")
     expect(items[1]!.classes()).not.toContain("is-selected")
-    expect((wrapper.findAll(".ol-row-check input")[0]!.element as HTMLInputElement).checked).toBe(true)
+    expect(
+      wrapper.findAll('.ol-row-check [role="checkbox"]')[0]!.attributes("aria-checked"),
+    ).toBe("true")
   })
 
   it("「更多」按钮不会把点击透传给行", async () => {

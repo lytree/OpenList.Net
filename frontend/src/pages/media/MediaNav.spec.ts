@@ -11,9 +11,9 @@ import MediaNav from "~/pages/media/MediaNav"
  * 媒体左栏导航的条目集合。
  *
  * 守两件事：
- * 1. **「资源库」只在登录后出现，且紧挨首页**。它指向 `/files`，文件门面默认要登录；
- *    位置在首页之后、媒体库之前 —— 既满足"出去看内容的第一跳就在首页旁边"，也保证
- *    它与媒体库（同一批内容的两种视角）仍然相邻。
+ * 1. **「资源库」（`/files`）不出现在这条导航里**，登录与否都一样。文件门面是另一套外壳，
+ *    摆在媒体左栏会被读成「同一批内容的另一种视角」，点下去却是整页换版式、左栏消失。
+ *    入口留在管理台的「看内容」组。
  * 2. **登录后才出现按用户的栏目**。想看 / 历史 / 播放列表 / 口味 / 任务都要求登录；
  *    给游客摆一个点进去就被弹回登录页的入口，比没有入口更让人困惑。
  *
@@ -28,7 +28,6 @@ function makeRouter(): Router {
     routes: [
       { path: "/media", component: Blank },
       { path: "/@login", name: "login", component: Blank },
-      { path: "/files", component: Blank },
       { path: "/:pathMatch(.*)*", component: Blank },
     ],
   })
@@ -53,7 +52,7 @@ describe("媒体左栏导航", () => {
     setLocale("en")
   })
 
-  it("游客：只有五个浏览入口，没有资源库", async () => {
+  it("游客：只有五个浏览入口", async () => {
     const wrapper = await mountNav(false)
     const labels = labelsOf(wrapper)
 
@@ -81,13 +80,12 @@ describe("媒体左栏导航", () => {
     expect(router.currentRoute.value.query.redirect).toBe("/media")
   })
 
-  it("登录后：资源库紧挨首页，排在媒体库之前，指向 /files", async () => {
+  it("登录后：七个入口，跨门面的资源库仍然不在其中", async () => {
     const wrapper = await mountNav(true)
     const labels = labelsOf(wrapper)
 
     expect(labels).toEqual([
       "Media home",
-      "File library",
       "Libraries",
       "People",
       "Studios",
@@ -96,8 +94,10 @@ describe("媒体左栏导航", () => {
       "History",
     ])
 
-    const links = wrapper.findAll(".olm-nav a.olm-nav-link")
-    expect(links[1]!.attributes("href")).toBe("/files")
+    // 登录与否都不出现 `/files` 入口：文件门面换的是整套外壳，不是这一栏的兄弟页面。
+    expect(labels).not.toContain("File library")
+    const hrefs = wrapper.findAll(".olm-nav a.olm-nav-link").map((link) => link.attributes("href"))
+    expect(hrefs).not.toContain("/files")
   })
 
   it("登录后第二组只有按用户的三项", async () => {

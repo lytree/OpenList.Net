@@ -1,6 +1,6 @@
 import { computed, defineComponent, h, onErrorCaptured, ref, watch, type PropType } from "vue"
 import { useRoute, useRouter } from "vue-router"
-import { ElAlert, ElButton, ElIcon, ElOption, ElSelect, ElTag } from "element-plus"
+import { UiAlert, UiButton, UiIcon, UiSelect, UiSelectOption, UiTag } from "~/ui"
 import { Download, FullScreen, Link, Refresh } from "@element-plus/icons-vue"
 import { useSettingsStore } from "~/stores/settings"
 import { humanSize, formatTime } from "~/utils/format"
@@ -203,36 +203,36 @@ export default defineComponent({
                 {humanSize(props.obj.size)} · {formatTime(props.obj.modified)}
               </span>
               {props.provider && (
-                <ElTag size="small" type="info">
+                <UiTag size="small" type="info">
                   {props.provider}
-                </ElTag>
+                </UiTag>
               )}
             </div>
 
             <div class="ol-preview-actions">
               {entries.value.length > 1 && (
-                <ElSelect
+                <UiSelect
                   modelValue={entry?.key ?? ""}
-                  size="small"
+                  size="xs"
                   style={{ width: "180px" }}
                   onUpdate:modelValue={(value: string | number | boolean) => select(String(value))}
                 >
                   {entries.value.map((item) => (
-                    <ElOption key={item.key} label={item.name} value={item.key} />
+                    <UiSelectOption key={item.key} label={item.name} value={item.key} />
                   ))}
-                </ElSelect>
+                </UiSelect>
               )}
-              <ElButton size="small" onClick={reload}>
-                <ElIcon>
+              <UiButton size="small" onClick={reload}>
+                <UiIcon>
                   <Refresh />
-                </ElIcon>
-              </ElButton>
-              <ElButton size="small" onClick={() => window.open(mediaUrl.value, "_blank", "noopener")}>
-                <ElIcon>
+                </UiIcon>
+              </UiButton>
+              <UiButton size="small" onClick={() => window.open(mediaUrl.value, "_blank", "noopener")}>
+                <UiIcon>
                   <Link />
-                </ElIcon>
-              </ElButton>
-              <ElButton
+                </UiIcon>
+              </UiButton>
+              <UiButton
                 size="small"
                 onClick={() => {
                   // 用隐藏链接触发浏览器原生下载，避免 window.open 被拦截
@@ -245,22 +245,22 @@ export default defineComponent({
                   a.remove()
                 }}
               >
-                <ElIcon style={{ marginRight: "4px" }}>
+                <UiIcon style={{ marginRight: "4px" }}>
                   <Download />
-                </ElIcon>
+                </UiIcon>
                 {t("home.toolbar.download")}
-              </ElButton>
-              <ElButton size="small" onClick={toggleFullscreen}>
-                <ElIcon>
+              </UiButton>
+              <UiButton size="small" onClick={toggleFullscreen}>
+                <UiIcon>
                   <FullScreen />
-                </ElIcon>
-              </ElButton>
+                </UiIcon>
+              </UiButton>
             </div>
           </div>
 
           <div class="ol-preview-stage" ref={stageRef}>
             {error.value ? (
-              <ElAlert
+              <UiAlert
                 type="error"
                 showIcon={true}
                 title={t("home.preview.failed_to_render", { message: error.value })}

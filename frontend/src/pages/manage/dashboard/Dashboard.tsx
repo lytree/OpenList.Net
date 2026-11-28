@@ -1,13 +1,6 @@
 import { computed, defineComponent, onMounted, ref } from "vue"
-import {
-  ElAlert,
-  ElButton,
-  ElEmpty,
-  ElIcon,
-  ElSkeleton,
-  ElTag,
-  ElTooltip,
-} from "element-plus"
+import { ElTooltip } from "element-plus"
+import { UiAlert, UiButton, UiEmpty, UiIcon, UiSkeleton, UiTag } from "~/ui"
 import { VexTable, VexColumn } from "~/components/table"
 import { Refresh } from "@element-plus/icons-vue"
 import { getIndexProgress, getScanProgress, listStorages } from "~/api/admin"
@@ -126,13 +119,13 @@ export default defineComponent({
         <div class="ol-dash-sys-row">
           <span class="ol-dash-sys-label">{label}</span>
           {running === null ? (
-            <ElTag size="small" type="info">
+            <UiTag size="small" type="info">
               {t("manage.dashboard.unknown")}
-            </ElTag>
+            </UiTag>
           ) : (
-            <ElTag size="small" type={running ? "primary" : "success"}>
+            <UiTag size="small" type={running ? "primary" : "success"}>
               {running ? t("manage.dashboard.running") : t("manage.dashboard.idle")}
-            </ElTag>
+            </UiTag>
           )}
           <span class="ol-dash-sys-note">{note}</span>
           {error ? (
@@ -194,17 +187,17 @@ export default defineComponent({
                   {t("manage.dashboard.updated_at", { time: formatTime(loadedAt.value) })}
                 </span>
               ) : null}
-              <ElButton size="small" loading={loading.value} onClick={() => void load()}>
-                <ElIcon>
+              <UiButton size="small" loading={loading.value} onClick={() => void load()}>
+                <UiIcon>
                   <Refresh />
-                </ElIcon>
+                </UiIcon>
                 {t("manage.dashboard.refresh")}
-              </ElButton>
+              </UiButton>
             </div>
           </div>
 
           {failed.value.length > 0 ? (
-            <ElAlert
+            <UiAlert
               class="ol-dash-alert"
               type="warning"
               showIcon={true}
@@ -218,7 +211,7 @@ export default defineComponent({
           ) : null}
 
           {firstLoad.value ? (
-            <ElSkeleton rows={10} animated={true} />
+            <UiSkeleton rows={10} animated={true} />
           ) : (
             <>
               <div class="ol-dash-cards">
@@ -244,7 +237,7 @@ export default defineComponent({
                   </span>
                 </div>
                 {scrape.value.length === 0 ? (
-                  <ElEmpty description={t("manage.dashboard.no_library")} imageSize={60} />
+                  <UiEmpty description={t("manage.dashboard.no_library")} imageSize={60} />
                 ) : (
                   <VexTable data={scrape.value} size="small" rowKey="library_id" border={false}>
                     <VexColumn label={t("manage.dashboard.col_library")} minWidth={160}>
@@ -295,9 +288,9 @@ export default defineComponent({
                           const r = row as MediaScrapeStatus
                           const state = libraryState(r)
                           const tag = (
-                            <ElTag size="small" type={libraryStateTagType(state)}>
+                            <UiTag size="small" type={libraryStateTagType(state)}>
                               {t(`manage.dashboard.state_${state}`)}
-                            </ElTag>
+                            </UiTag>
                           )
                           // 运行中补一条「本轮进度」；失败补错误原文的 tooltip。
                           // 其余状态不需要额外信息 —— 表格左侧的计数就是全部内容。
@@ -335,7 +328,7 @@ export default defineComponent({
                     </span>
                   </div>
                   {storage.value.byDriver.length === 0 ? (
-                    <ElEmpty description={t("manage.dashboard.no_data")} imageSize={50} />
+                    <UiEmpty description={t("manage.dashboard.no_data")} imageSize={50} />
                   ) : (
                     <div class="ol-dash-bars">
                       {storage.value.byDriver.map((bucket) => (
@@ -364,7 +357,7 @@ export default defineComponent({
                     </span>
                   </div>
                   {genres.value.length === 0 ? (
-                    <ElEmpty description={t("manage.dashboard.no_data")} imageSize={50} />
+                    <UiEmpty description={t("manage.dashboard.no_data")} imageSize={50} />
                   ) : (
                     <div class="ol-dash-bars">
                       {genres.value.map((bucket) => (

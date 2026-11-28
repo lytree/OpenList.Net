@@ -1,6 +1,6 @@
 import { computed, defineComponent, onMounted, ref, watch } from "vue"
 import { useRoute, useRouter } from "vue-router"
-import { ElButton, ElEmpty, ElIcon, ElTag } from "element-plus"
+import { UiButton, UiEmpty, UiIcon, UiTag } from "~/ui"
 import { ArrowLeft } from "@element-plus/icons-vue"
 import {
   mediaGetPerson,
@@ -131,12 +131,12 @@ export default defineComponent({
         <div class="ol-media">
           <div class="ol-media-toolbar">
             <div class="ol-media-title-row">
-              <ElButton size="small" text={true} onClick={() => router.push({ name: "media-persons" })}>
-                <ElIcon style={{ marginRight: "4px" }}>
+              <UiButton size="small" text={true} onClick={() => router.push({ name: "media-persons" })}>
+                <UiIcon style={{ marginRight: "4px" }}>
                   <ArrowLeft />
-                </ElIcon>
+                </UiIcon>
                 {t("media.back_to_persons")}
-              </ElButton>
+              </UiButton>
             </div>
           </div>
 
@@ -150,21 +150,21 @@ export default defineComponent({
             <div class="ol-media-person-head-meta">
               <h2 class="ol-media-detail-title-plain">{current?.name ?? t("media.no_person")}</h2>
               <div class="ol-media-detail-tags">
-                <ElTag size="small" type="info">
+                <UiTag size="small" type="info">
                   {t("media.item_count", { count: total.value })}
-                </ElTag>
+                </UiTag>
                 {roles.value.map((role) => (
-                  <ElTag key={role} size="small">
+                  <UiTag key={role} size="small">
                     {roleLabel(role)}
-                  </ElTag>
+                  </UiTag>
                 ))}
-                {current?.tmdb_id ? <ElTag size="small" type="info">TMDB {current.tmdb_id}</ElTag> : null}
+                {current?.tmdb_id ? <UiTag size="small" type="info">TMDB {current.tmdb_id}</UiTag> : null}
               </div>
             </div>
           </div>
 
           {items.value.length === 0 && !loading.value ? (
-            <ElEmpty description={t("media.no_person_items")} />
+            <UiEmpty description={t("media.no_person_items")} />
           ) : (
             <MediaGrid
               items={items.value}

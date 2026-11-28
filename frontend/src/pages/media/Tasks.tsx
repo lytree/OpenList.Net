@@ -1,6 +1,7 @@
 import { computed, defineComponent, onMounted, onUnmounted, ref } from "vue"
 import { useRouter } from "vue-router"
-import { ElButton, ElEmpty, ElIcon, ElProgress, ElTag, ElTooltip } from "element-plus"
+import { ElProgress, ElTooltip } from "element-plus"
+import { UiButton, UiEmpty, UiIcon, UiTag } from "~/ui"
 import { Refresh } from "@element-plus/icons-vue"
 import {
   mediaListScanTasks,
@@ -102,18 +103,18 @@ export default defineComponent({
             </span>
           </div>
           <div class="ol-media-tools">
-            <ElTag size="small" type={anyRunning.value ? "warning" : "info"}>
+            <UiTag size="small" type={anyRunning.value ? "warning" : "info"}>
               {anyRunning.value ? t("media.tasks_busy") : t("media.tasks_idle")}
-            </ElTag>
-            <ElButton size="small" text={true} loading={loading.value} onClick={() => void load()}>
-              <ElIcon style={{ marginRight: "4px" }}>
+            </UiTag>
+            <UiButton size="small" text={true} loading={loading.value} onClick={() => void load()}>
+              <UiIcon style={{ marginRight: "4px" }}>
                 <Refresh />
-              </ElIcon>
+              </UiIcon>
               {t("global.refresh")}
-            </ElButton>
-            <ElButton size="small" text={true} onClick={() => router.push("/@manage/media")}>
+            </UiButton>
+            <UiButton size="small" text={true} onClick={() => router.push("/@manage/media")}>
               {t("media.tasks_manage")}
-            </ElButton>
+            </UiButton>
           </div>
         </div>
 
@@ -122,7 +123,7 @@ export default defineComponent({
             <div class="ol-media-section-title">{t("media.tasks_scan")}</div>
           </div>
           {scans.value.length === 0 ? (
-            <ElEmpty description={t("media.tasks_empty")} />
+            <UiEmpty description={t("media.tasks_empty")} />
           ) : (
             <div class="olm-task-list">
               {scans.value.map((scan) => {
@@ -132,9 +133,9 @@ export default defineComponent({
                     <div class="olm-task-main">
                       <div class="olm-task-title">
                         {scan.library_name}
-                        <ElTag size="small" type={tag.type}>
+                        <UiTag size="small" type={tag.type}>
                           {tag.text}
-                        </ElTag>
+                        </UiTag>
                       </div>
                       <div class="olm-task-sub">
                         {scan.is_running
@@ -171,7 +172,7 @@ export default defineComponent({
             <div class="ol-media-section-title">{t("media.tasks_scrape")}</div>
           </div>
           {scrapes.value.length === 0 ? (
-            <ElEmpty description={t("media.tasks_empty")} />
+            <UiEmpty description={t("media.tasks_empty")} />
           ) : (
             <div class="olm-task-list">
               {scrapes.value.map((status) => (
@@ -180,9 +181,9 @@ export default defineComponent({
                     <div class="olm-task-title">
                       {status.library_name}
                       {status.running ? (
-                        <ElTag size="small" type="warning">
+                        <UiTag size="small" type="warning">
                           {t("media.tasks_running")}
-                        </ElTag>
+                        </UiTag>
                       ) : null}
                     </div>
                     <div class="olm-task-sub">

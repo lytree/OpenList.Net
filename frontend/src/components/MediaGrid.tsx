@@ -1,6 +1,6 @@
 import { defineComponent, ref, type PropType } from "vue"
-import { ElEmpty, ElIcon, ElTag } from "element-plus"
 import { Star, StarFilled, VideoCamera } from "@element-plus/icons-vue"
+import { UiEmpty, UiIcon, UiTag } from "~/ui"
 import { MediaItemStatus, mediaImageLink, type MediaItem } from "~/api/media"
 import { t } from "~/i18n"
 
@@ -58,7 +58,7 @@ export default defineComponent({
 
     return () => {
       if (props.items.length === 0) {
-        return <ElEmpty description={props.emptyText || t("media.no_items")} />
+        return <UiEmpty description={props.emptyText || t("media.no_items")} />
       }
       const favoriteSet = new Set(props.favoriteIds)
       const strip = props.layout === "strip"
@@ -82,9 +82,9 @@ export default defineComponent({
                     />
                   ) : (
                     <div class="ol-media-poster-fallback">
-                      <ElIcon>
+                      <UiIcon size={28}>
                         <VideoCamera />
-                      </ElIcon>
+                      </UiIcon>
                       <span>{t("media.no_poster")}</span>
                     </div>
                   )}
@@ -110,7 +110,7 @@ export default defineComponent({
                         emit("favorite", item)
                       }}
                     >
-                      <ElIcon>{fav ? <StarFilled /> : <Star />}</ElIcon>
+                      <UiIcon size={13}>{fav ? <StarFilled /> : <Star />}</UiIcon>
                     </span>
                   ) : null}
                 </div>
@@ -121,9 +121,9 @@ export default defineComponent({
                   {item.year ? <span>{item.year}</span> : null}
                   {item.code ? <span class="ol-media-code">{item.code}</span> : null}
                   {statusTag(item) ? (
-                    <ElTag size="small" type="warning">
+                    <UiTag size="sm" type="warning">
                       {statusTag(item)}
-                    </ElTag>
+                    </UiTag>
                   ) : null}
                 </div>
               </div>

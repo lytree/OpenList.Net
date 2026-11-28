@@ -1,0 +1,97 @@
+@use "../styles/mixins" as *;
+
+// ============================================================================
+// Checkbox —— shadcn/ui 的 Checkbox（16px 方框 + 4px 圆角 + 主色实心勾）
+// ----------------------------------------------------------------------------
+// 整个控件是一个 button：方框是它的第一个子元素，文案是第二个。
+// 没有「隐藏的原生 input」—— 那层间接在自定义外观下只会多出一份对齐问题
+// （不同浏览器给 input 的基线、行高、box-sizing 各不相同）。
+// ============================================================================
+
+.ui-checkbox {
+  --ui-checkbox-box: 16px;
+
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ui-foreground);
+  font-family: inherit;
+  font-size: var(--ui-font-sm);
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+
+  @include color-transition;
+
+  &__indicator {
+    box-sizing: border-box;
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: var(--ui-checkbox-box);
+    height: var(--ui-checkbox-box);
+    border: 1px solid var(--ui-input);
+    border-radius: 4px;
+    background-color: var(--ui-card);
+    color: var(--ui-primary-foreground);
+
+    @include color-transition;
+
+    svg {
+      width: 12px;
+      height: 12px;
+      // 勾比框粗一档，16px 下才看得清（shadcn 也是 stroke-width 3）
+      stroke-width: 3;
+    }
+  }
+
+  &__label {
+    min-width: 0;
+  }
+
+  &:hover:not([data-disabled="true"]) &__indicator {
+    border-color: var(--ui-primary);
+  }
+
+  @include focus-ring(3px, 2px);
+  @include disabled-state;
+
+  // 方框本身不接收焦点环，焦点环画在 button 上（否则离文案太远）
+  &:focus-visible .ui-checkbox__indicator {
+    border-color: var(--ui-primary);
+  }
+
+  &[data-state="checked"],
+  &[data-state="indeterminate"] {
+    .ui-checkbox__indicator {
+      border-color: var(--ui-primary);
+      background-color: var(--ui-primary);
+    }
+  }
+
+  &[data-state="indeterminate"] .ui-checkbox__indicator svg {
+    // 一横不需要那么粗
+    stroke-width: 3.5;
+  }
+
+  /* ---- 尺寸：md 是表单里的默认档，sm 给列表/表格这种密集场景 ---- */
+
+  &--md {
+    gap: 9px;
+    font-size: var(--ui-font-md);
+
+    .ui-checkbox__indicator {
+      --ui-checkbox-box: 18px;
+    }
+
+    .ui-checkbox__indicator svg {
+      width: 13px;
+      height: 13px;
+    }
+  }
+}

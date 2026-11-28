@@ -1,7 +1,6 @@
 import { computed, defineComponent, type PropType } from "vue"
-import { ElAlert, ElButton, ElIcon, ElSkeleton } from "element-plus"
+import { UiAlert, UiButton, UiIcon, UiSkeleton, toast } from "~/ui"
 import { CopyDocument, Link } from "@element-plus/icons-vue"
-import { ElMessage } from "element-plus"
 import { t } from "~/i18n"
 import { parseUrlShortcut } from "~/utils/ini"
 import { useTextContent } from "./useTextContent"
@@ -28,18 +27,18 @@ export default defineComponent({
       if (!url.value) return
       try {
         await navigator.clipboard.writeText(url.value)
-        ElMessage.success(t("home.toolbar.copy_link"))
+        toast.success(t("home.toolbar.copy_link"))
       } catch (e) {
-        ElMessage.error(String((e as Error)?.message ?? e))
+        toast.error(String((e as Error)?.message ?? e))
       }
     }
 
     return () => (
       <div class="ol-url-preview">
         {loading.value ? (
-          <ElSkeleton rows={3} animated={true} />
+          <UiSkeleton rows={3} animated={true} />
         ) : error.value ? (
-          <ElAlert type="error" showIcon={true} closable={false} title={error.value} />
+          <UiAlert type="error" showIcon={true} closable={false} title={error.value} />
         ) : url.value ? (
           <>
             <div class="ol-preview-toolbar">
@@ -48,29 +47,29 @@ export default defineComponent({
                 {url.value}
               </a>
               <div class="ol-preview-toolbar-right">
-                <ElButton size="small" onClick={copy}>
-                  <ElIcon style={{ marginRight: "4px" }}>
+                <UiButton size="small" onClick={copy}>
+                  <UiIcon style={{ marginRight: "4px" }}>
                     <CopyDocument />
-                  </ElIcon>
+                  </UiIcon>
                   {t("home.toolbar.copy_link")}
-                </ElButton>
-                <ElButton
+                </UiButton>
+                <UiButton
                   size="small"
                   type="primary"
                   onClick={() => window.open(url.value, "_blank", "noopener")}
                 >
-                  <ElIcon style={{ marginRight: "4px" }}>
+                  <UiIcon style={{ marginRight: "4px" }}>
                     <Link />
-                  </ElIcon>
+                  </UiIcon>
                   {t("home.preview.open_in_new_window")}
-                </ElButton>
+                </UiButton>
               </div>
             </div>
             <div class="ol-preview-empty">{t("home.preview.url_hint")}</div>
           </>
         ) : (
           <>
-            <ElAlert
+            <UiAlert
               type="warning"
               showIcon={true}
               closable={false}

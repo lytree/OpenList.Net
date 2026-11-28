@@ -1,13 +1,21 @@
 import { computed, defineComponent, ref, watch } from "vue"
 import {
-  ElAlert,
-  ElButton,
-  ElDialog,
-  ElInput,
-  ElMessage,
-  ElOption,
-  ElSelect,
-} from "element-plus"
+  UiAlert,
+  UiButton,
+  UiDialog,
+  UiDialogBackdrop,
+  UiDialogBody,
+  UiDialogClose,
+  UiDialogFooter,
+  UiDialogHeader,
+  UiDialogPopup,
+  UiDialogPortal,
+  UiDialogTitle,
+  UiInput,
+  UiSelect,
+  UiSelectOption,
+  toast,
+} from "~/ui"
 import { DeletePolicy, fetchOfflineDownloadTools, fsAddOfflineDownload } from "~/api/fs"
 
 /**
@@ -88,21 +96,21 @@ export default defineComponent({
 
     async function submit() {
       if (!tool.value) {
-        ElMessage.warning("站点未启用任何离线下载工具")
+        toast.warning("站点未启用任何离线下载工具")
         return
       }
       if (urls.value.length === 0) {
-        ElMessage.warning("请至少填写一个链接")
+        toast.warning("请至少填写一个链接")
         return
       }
       busy.value = true
       try {
         const resp = await fsAddOfflineDownload(props.dir, urls.value, tool.value, policy.value)
         if (resp.code !== 200) {
-          ElMessage.error(resp.message || "提交失败")
+          toast.error(resp.message || "提交失败")
           return
         }
-        ElMessage.success("已提交离线下载任务")
+        toast.success("已提交离线下载任务")
         emit("done")
         close()
       } finally {
@@ -111,84 +119,91 @@ export default defineComponent({
     }
 
     return () => (
-      <ElDialog
-        modelValue={props.visible}
-        title="离线下载"
-        width="560px"
-        onUpdate:modelValue={(v: boolean) => emit("update:visible", v)}
-        v-slots={{
-          default: () => (
-            <div class="ol-dialog-col">
-              {!loading.value && tools.value.length === 0 && (
-                <ElAlert
-                  type="warning"
-                  showIcon={true}
-                  closable={false}
-                  title="当前站点没有启用任何离线下载工具（aria2 / qBittorrent / Transmission），请先在管理台设置里启用。"
-                />
-              )}
-              <div class="ol-dialog-field">
-                <span class="ol-dialog-label">下载工具</span>
-                <ElSelect
-                  modelValue={tool.value}
-                  size="small"
-                  disabled={tools.value.length === 0}
-                  style={{ width: "220px" }}
-                  onUpdate:modelValue={(v: string) => {
-                    tool.value = v
-                    if (v !== "SimpleHttp") policy.value = DeletePolicy.DeleteOnUploadSucceed
-                  }}
-                >
-                  {tools.value.map((name) => (
-                    <ElOption key={name} label={name} value={name} />
-                  ))}
-                </ElSelect>
+      <UiDialog
+        open={props.visible}
+        onOpenChange={(open: boolean) => emit("update:visible", open)}
+      >
+        <UiDialogPortal>
+          <UiDialogBackdrop />
+          <UiDialogPopup style={{ "--ui-dialog-width": "560px" }}>
+            <UiDialogHeader>
+              <UiDialogTitle>离线下载</UiDialogTitle>
+            </UiDialogHeader>
+            <UiDialogBody>
+              <div class="ol-dialog-col">
+                {!loading.value && tools.value.length === 0 && (
+                  <UiAlert
+                    type="warning"
+                    showIcon={true}
+                    closable={false}
+                    title="当前站点没有启用任何离线下载工具（aria2 / qBittorrent / Transmission），请先在管理台设置里启用。"
+                  />
+                )}
+                <div class="ol-dialog-field">
+                  <span class="ol-dialog-label">下载工具</span>
+                  <UiSelect
+                    modelValue={tool.value}
+                    size="sm"
+                    disabled={tools.value.length === 0}
+                    style={{ width: "220px" }}
+                    onUpdate:modelValue={(value: string | number) => {
+                      tool.value = String(value)
+                      if (tool.value !== "SimpleHttp") policy.value = DeletePolicy.DeleteOnUploadSucceed
+                    }}
+                  >
+                    {tools.value.map((name) => (
+                      <UiSelectOption key={name} label={name} value={name} />
+                    ))}
+                  </UiSelect>
+                </div>
+                <div class="ol-dialog-field">
+                  <span class="ol-dialog-label">链接（每行一个，支持 http / 磁力链接）</span>
+                  <UiInput
+                    modelValue={urlsText.value}
+                    type="textarea"
+                    rows={6}
+                    placeholder={"https://example.com/file.iso\nmagnet:?xt=urn:btih:..."}
+                    onUpdate:modelValue={(value: string) => (urlsText.value = value)}
+                  />
+                </div>
+                <div class="ol-dialog-field">
+                  <span class="ol-dialog-label">下载完成后</span>
+                  <UiSelect
+                    modelValue={policy.value}
+                    size="sm"
+                    style={{ width: "260px" }}
+                    onUpdate:modelValue={(value: string | number) =>
+                      (policy.value = Number(value) as DeletePolicy)
+                    }
+                  >
+                    {POLICIES.filter(
+                      (p) => p.value !== DeletePolicy.UploadDownloadStream || tool.value === "SimpleHttp",
+                    ).map((p) => (
+                      <UiSelectOption key={p.value} label={p.label} value={p.value} />
+                    ))}
+                  </UiSelect>
+                </div>
+                <span class="ol-dialog-hint">
+                  保存目录：{props.dir}。任务在后台执行，可到管理台「任务」查看进度。
+                </span>
               </div>
-              <div class="ol-dialog-field">
-                <span class="ol-dialog-label">链接（每行一个，支持 http / 磁力链接）</span>
-                <ElInput
-                  modelValue={urlsText.value}
-                  type="textarea"
-                  rows={6}
-                  placeholder={"https://example.com/file.iso\nmagnet:?xt=urn:btih:..."}
-                  onUpdate:modelValue={(v: string) => (urlsText.value = v)}
-                />
-              </div>
-              <div class="ol-dialog-field">
-                <span class="ol-dialog-label">下载完成后</span>
-                <ElSelect
-                  modelValue={policy.value}
-                  size="small"
-                  style={{ width: "260px" }}
-                  onUpdate:modelValue={(v: number) => (policy.value = Number(v) as DeletePolicy)}
-                >
-                  {POLICIES.filter((p) => p.value !== DeletePolicy.UploadDownloadStream || tool.value === "SimpleHttp").map(
-                    (p) => (
-                      <ElOption key={p.value} label={p.label} value={p.value} />
-                    ),
-                  )}
-                </ElSelect>
-              </div>
-              <span class="ol-dialog-hint">
-                保存目录：{props.dir}。任务在后台执行，可到管理台「任务」查看进度。
-              </span>
-            </div>
-          ),
-          footer: () => (
-            <div class="ol-dialog-footer">
-              <ElButton onClick={close}>取消</ElButton>
-              <ElButton
-                type="primary"
+            </UiDialogBody>
+            <UiDialogFooter>
+              <UiDialogClose asChild>
+                <UiButton>取消</UiButton>
+              </UiDialogClose>
+              <UiButton
+                variant="default"
                 loading={busy.value}
                 disabled={tools.value.length === 0}
                 onClick={submit}
               >
                 提交任务
-              </ElButton>
-            </div>
-          ),
-        }}
-      />
+              </UiButton>
+            </UiDialogFooter>
+          </UiDialogPopup>
+        </UiDialogPortal>
+      </UiDialog>
     )
   },
 })

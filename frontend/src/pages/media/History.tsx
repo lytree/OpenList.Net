@@ -1,6 +1,6 @@
 import { computed, defineComponent, onMounted, ref, watch } from "vue"
 import { useRouter } from "vue-router"
-import { ElButton, ElEmpty, ElIcon, ElOption, ElSelect, ElTag } from "element-plus"
+import { UiButton, UiEmpty, UiIcon, UiSelect, UiSelectOption, UiTag } from "~/ui"
 import { VideoPlay } from "@element-plus/icons-vue"
 import { mediaImageLink, mediaWatchHistory, type WatchHistoryEntry } from "~/api/media"
 import { formatTime } from "~/utils/format"
@@ -116,21 +116,21 @@ export default defineComponent({
             <span class="ol-media-page-sub">{summary.value}</span>
           </div>
           <div class="ol-media-tools">
-            <ElSelect
+            <UiSelect
               modelValue={days.value}
-              size="small"
+              size="xs"
               style={{ width: "150px" }}
               onUpdate:modelValue={(value: number) => (days.value = value)}
             >
               {WINDOWS.map((item) => (
-                <ElOption key={item.value} label={t(item.key)} value={item.value} />
+                <UiSelectOption key={item.value} label={t(item.key)} value={item.value} />
               ))}
-            </ElSelect>
+            </UiSelect>
           </div>
         </div>
 
         {entries.value.length === 0 && !loading.value ? (
-          <ElEmpty description={t("media.no_watch_history")} />
+          <UiEmpty description={t("media.no_watch_history")} />
         ) : (
           <div class="olm-history">
             {groups.value.map((group) => (
@@ -149,9 +149,9 @@ export default defineComponent({
                         <img src={mediaImageLink(entry.item_id)} alt={entry.title} loading="lazy" />
                       ) : (
                         <div class="olm-history-thumb-fallback">
-                          <ElIcon>
+                          <UiIcon>
                             <VideoPlay />
-                          </ElIcon>
+                          </UiIcon>
                         </div>
                       )}
                     </div>
@@ -177,26 +177,26 @@ export default defineComponent({
                         <span>·</span>
                         <span>{t("media.history_progress", { percent: percentOf(entry) })}</span>
                         {entry.completed ? (
-                          <ElTag size="small" type="success">
+                          <UiTag size="small" type="success">
                             {t("media.history_completed")}
-                          </ElTag>
+                          </UiTag>
                         ) : (
-                          <ElTag size="small" type="info">
+                          <UiTag size="small" type="info">
                             {t("media.history_unfinished")}
-                          </ElTag>
+                          </UiTag>
                         )}
                         {entry.skimmed ? (
                           <span title={skimHint(entry)}>
-                            <ElTag size="small" type="warning">
+                            <UiTag size="small" type="warning">
                               {t("media.history_skimmed")}
-                            </ElTag>
+                            </UiTag>
                           </span>
                         ) : null}
                       </div>
                     </div>
-                    <ElButton size="small" text={true} class="olm-history-play">
+                    <UiButton size="small" text={true} class="olm-history-play">
                       {t("media.history_continue")}
-                    </ElButton>
+                    </UiButton>
                   </div>
                 ))}
               </section>

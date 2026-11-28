@@ -1,6 +1,6 @@
 import { computed, defineComponent, onMounted, ref, watch } from "vue"
 import { useRouter } from "vue-router"
-import { ElButton, ElEmpty, ElIcon, ElOption, ElSelect, ElTag } from "element-plus"
+import { UiButton, UiEmpty, UiIcon, UiSelect, UiSelectOption, UiTag } from "~/ui"
 import { ArrowLeft } from "@element-plus/icons-vue"
 import {
   mediaListLibraries,
@@ -170,24 +170,24 @@ export default defineComponent({
         <div class="ol-media">
           <div class="ol-media-toolbar">
             <div class="ol-media-title-row">
-              <ElButton size="small" text={true} onClick={() => router.push({ name: "media-library" })}>
-                <ElIcon style={{ marginRight: "4px" }}>
+              <UiButton size="small" text={true} onClick={() => router.push({ name: "media-library" })}>
+                <UiIcon style={{ marginRight: "4px" }}>
                   <ArrowLeft />
-                </ElIcon>
+                </UiIcon>
                 {t("media.back_to_library")}
-              </ElButton>
+              </UiButton>
               <span class="ol-media-page-title">{t("media.tab_taste")}</span>
             </div>
             <div class="ol-media-tools">
-              <ElSelect
+              <UiSelect
                 modelValue={tasteDays.value}
-                size="small"
+                size="xs"
                 style={{ width: "130px" }}
                 placeholder={t("media.taste_window")}
                 onUpdate:modelValue={(value: number) => (tasteDays.value = Number(value))}
               >
                 {WINDOW_OPTIONS.map((days) => (
-                  <ElOption
+                  <UiSelectOption
                     key={days}
                     value={days}
                     label={days === 0
@@ -195,23 +195,23 @@ export default defineComponent({
                       : t("media.taste_window_days", { days })}
                   />
                 ))}
-              </ElSelect>
-              <ElSelect
+              </UiSelect>
+              <UiSelect
                 modelValue={libraryId.value}
-                size="small"
+                size="xs"
                 style={{ width: "160px" }}
                 onUpdate:modelValue={(value: number) => (libraryId.value = Number(value))}
               >
-                <ElOption label={t("media.all_libraries")} value={0} />
+                <UiSelectOption label={t("media.all_libraries")} value={0} />
                 {libraries.value.map((library) => (
-                  <ElOption key={library.id} label={library.name} value={library.id} />
+                  <UiSelectOption key={library.id} label={library.name} value={library.id} />
                 ))}
-              </ElSelect>
+              </UiSelect>
             </div>
           </div>
 
           {!overview && !loading.value ? (
-            <ElEmpty description={t("media.no_taste_data")} />
+            <UiEmpty description={t("media.no_taste_data")} />
           ) : (
             <>
               <div class="ol-media-stat-cards">
@@ -292,17 +292,17 @@ export default defineComponent({
                   ) : (
                     <>
                       <div class="ol-media-taste-summary">
-                        <ElTag size="small" type="warning">
+                        <UiTag size="small" type="warning">
                           {t("media.favorite_count")}: {taste.value?.favoriteCount ?? 0}
-                        </ElTag>
-                        <ElTag size="small" type="success">
+                        </UiTag>
+                        <UiTag size="small" type="success">
                           {t("media.watched_count")}: {taste.value?.watchedCount ?? 0}
-                        </ElTag>
-                        <ElTag size="small" type="info">
+                        </UiTag>
+                        <UiTag size="small" type="info">
                           {t("media.hours_value", {
                             hours: hoursOf(taste.value?.totalWatchSeconds ?? 0),
                           })}
-                        </ElTag>
+                        </UiTag>
                       </div>
                       {tasteGenres.value.length === 0 ? (
                         <div class="ol-dialog-hint">{emptyTasteHint.value}</div>

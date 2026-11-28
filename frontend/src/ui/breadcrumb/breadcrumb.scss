@@ -1,0 +1,53 @@
+@use "../styles/mixins" as *;
+
+// ============================================================================
+// Breadcrumb —— shadcn/ui 的 Breadcrumb（12px 次级文字 + `/` 分隔）
+// ----------------------------------------------------------------------------
+// 这里只负责「排布与分隔符」，每一项内部的文字样式仍由调用方的 `.ol-crumb`
+// 决定（首页是 15px、当前层加粗）—— 迁移不改变既有观感。
+// ============================================================================
+
+.ui-breadcrumb {
+  min-width: 0;
+  font-size: var(--ui-font-sm);
+  color: var(--ui-muted-foreground);
+
+  &__list {
+    display: flex;
+    align-items: center;
+    flex-wrap: nowrap;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  &__item {
+    display: inline-flex;
+    align-items: center;
+    min-width: 0;
+    white-space: nowrap;
+  }
+
+  &__text {
+    display: inline-flex;
+    align-items: center;
+    min-width: 0;
+  }
+
+  &__separator {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    margin: 0 8px;
+    color: var(--ui-muted-foreground);
+    // 分隔符比文字再淡一档，路径长的时候不会抢视线
+    opacity: 0.72;
+    user-select: none;
+  }
+
+  // 最后一项后面不再跟分隔符：路径末尾挂一个 `/` 看起来像「还有一层」
+  &__item:last-child &__separator {
+    display: none;
+  }
+}

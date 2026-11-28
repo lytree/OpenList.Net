@@ -51,7 +51,7 @@ async function openFile(name, wait = 2500) {
 }
 
 async function selectedPreview() {
-  const select = page.locator(".ol-preview-actions .el-select").first()
+  const select = page.locator(".ol-preview-actions .ui-select, .ol-preview-actions .el-select").first()
   if ((await select.count()) === 0) return ""
   return (await select.textContent())?.trim() ?? ""
 }
@@ -93,7 +93,7 @@ check("种子走 Torrent 预览器", /Torrent/i.test(await selectedPreview()), a
 const title = (await page.locator(".ol-torrent-title").textContent().catch(() => "")) || ""
 check("种子名称", title === expected.multi.name, `title="${title}"`)
 
-const tags = await page.locator(".ol-torrent-tags .el-tag").allTextContents()
+const tags = await page.locator(".ol-torrent-tags [data-slot=tag]").allTextContents()
 // 体积按 UI 的 humanSize 口径算：<1 KB 时单位是 B 且不留小数。
 // （原先这里写死 `${total/1024} KB`，装置一小就永远对不上 —— 80 B 会渲染成 "80 B"。）
 const KB = 1024

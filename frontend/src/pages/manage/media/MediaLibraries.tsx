@@ -1,21 +1,5 @@
 import { defineComponent, computed, onMounted, onUnmounted, reactive, ref } from "vue"
-import {
-  ElAlert,
-  ElButton,
-  ElCard,
-  ElDialog,
-  ElForm,
-  ElFormItem,
-  ElIcon,
-  ElInput,
-  ElMessage,
-  ElMessageBox,
-  ElOption,
-  ElProgress,
-  ElSelect,
-  ElSwitch,
-  ElTag,
-} from "element-plus"
+import { UiAlert, UiButton, UiCard, UiDialog, UiDialogBackdrop, UiDialogBody, UiDialogClose, UiDialogFooter, UiDialogHeader, UiDialogPopup, UiDialogPortal, UiDialogTitle, UiForm, UiFormField, UiIcon, UiInput, UiProgress, UiSelect, UiSelectOption, UiSwitch, UiTag, confirm, toast } from "~/ui"
 import { VexTable, VexColumn } from "~/components/table"
 import { Close, Delete, Edit, List, MagicStick, Plus, Refresh, VideoPause, VideoPlay } from "@element-plus/icons-vue"
 import {
@@ -185,11 +169,11 @@ export default defineComponent({
 
     async function onSave() {
       if (!form.name.trim()) {
-        ElMessage.warning(t("media.name_required"))
+        toast.warning(t("media.name_required"))
         return
       }
       if (!form.path.startsWith("/")) {
-        ElMessage.warning(t("media.path_required"))
+        toast.warning(t("media.path_required"))
         return
       }
       const payload = {
@@ -205,10 +189,10 @@ export default defineComponent({
         : await mediaCreateLibrary({ ...payload, path: form.path.trim() })
       saving.value = false
       if (resp.code !== 200) {
-        ElMessage.error(resp.message)
+        toast.error(resp.message)
         return
       }
-      ElMessage.success(t(editing.value ? "media.saved" : "media.created"))
+      toast.success(t(editing.value ? "media.saved" : "media.created"))
       dialogVisible.value = false
       await load()
     }
@@ -216,17 +200,17 @@ export default defineComponent({
     async function onScan(row: MediaLibrary) {
       const resp = await mediaScanLibrary(row.id)
       if (resp.code !== 200) {
-        ElMessage.error(resp.message)
+        toast.error(resp.message)
         return
       }
-      ElMessage.success(t("media.scan_started", { name: row.name }))
+      toast.success(t("media.scan_started", { name: row.name }))
       await loadTasks()
     }
 
     async function onStop(row: MediaLibrary) {
       const resp = await mediaStopScan(row.id)
       if (resp.code !== 200) {
-        ElMessage.error(resp.message)
+        toast.error(resp.message)
         return
       }
       await loadTasks()
@@ -236,36 +220,30 @@ export default defineComponent({
       const status = scrapeOf(row)
       // 按钮此时应当已置灰，这里兜一层：别人刚刮完的竞态下，不该弹出一个必然失败的确认框
       if (!status || status.pending === 0) {
-        ElMessage.warning(t("media.manage.scrape_nothing"))
+        toast.warning(t("media.manage.scrape_nothing"))
         return
       }
-      try {
-        await ElMessageBox.confirm(
-          t("media.manage.scrape_confirm", { name: row.name, count: status.pending }),
-          t("media.manage.scrape"),
-          {
-            type: "info",
-            confirmButtonText: t("media.manage.scrape_start"),
-            cancelButtonText: t("media.cancel"),
-          },
-        )
-      } catch {
-        return
-      }
+      const ok = await confirm({
+        title: t("media.manage.scrape"),
+        description: t("media.manage.scrape_confirm", { name: row.name, count: status.pending }),
+        confirmText: t("media.manage.scrape_start"),
+        cancelText: t("media.cancel"),
+      })
+      if (!ok) return
       const resp = await mediaScrapeLibrary(row.id)
       if (resp.code === 409) {
         // 已有一轮在跑：不是失败，改成提示并刷新，让进度列接管
-        ElMessage.warning(t("media.manage.scrape_running"))
+        toast.warning(t("media.manage.scrape_running"))
         await loadTasks()
         return
       }
       if (resp.code !== 200) {
         // provider 未配置时后端会带上要配哪个设置项（media_tmdb_api_key），
         // 原样透出比这里另造一句「刮削失败」有用得多
-        ElMessage.error(resp.message)
+        toast.error(resp.message)
         return
       }
-      ElMessage.success(t("media.manage.scrape_started", { name: row.name }))
+      toast.success(t("media.manage.scrape_started", { name: row.name }))
       await loadTasks()
     }
 
@@ -280,11 +258,11 @@ export default defineComponent({
       const resp = await mediaCancelScrape(row.id)
       if (resp.code !== 200) {
         // 400＝这一轮刚好自己跑完了：不是错误，刷新即可
-        ElMessage.warning(resp.message)
+        toast.warning(resp.message)
         await loadTasks()
         return
       }
-      ElMessage.success(t("media.manage.scrape_cancelled", { name: row.name }))
+      toast.success(t("media.manage.scrape_cancelled", { name: row.name }))
       await loadTasks()
     }
 
@@ -298,50 +276,51 @@ export default defineComponent({
     }
 
     async function onDelete(row: MediaLibrary) {
-      try {
-        await ElMessageBox.confirm(t("media.confirm_delete", { name: row.name }), t("media.delete"), {
-          type: "warning",
-        })
-      } catch {
-        return
-      }
+      const ok = await confirm({
+        title: t("media.delete"),
+        description: t("media.confirm_delete", { name: row.name }),
+        danger: true,
+        confirmText: t("media.delete"),
+        cancelText: t("media.cancel"),
+      })
+      if (!ok) return
       const resp = await mediaDeleteLibrary(row.id)
       if (resp.code !== 200) {
-        ElMessage.error(resp.message)
+        toast.error(resp.message)
         return
       }
-      ElMessage.success(t("media.deleted"))
+      toast.success(t("media.deleted"))
       await Promise.all([load(), loadTasks()])
     }
 
     return () => (
       <div class="ol-manage-page">
-        <ElCard shadow="never">
+        <UiCard shadow="never">
           <div class="ol-manage-toolbar">
             <h2 class="ol-manage-h2">{t("media.manage.title")}</h2>
             <div class="ol-manage-actions">
-              <ElButton
+              <UiButton
                 size="small"
                 loading={loading.value}
                 onClick={() => Promise.all([load(), loadTasks()])}
               >
-                <ElIcon>
+                <UiIcon>
                   <Refresh />
-                </ElIcon>
+                </UiIcon>
                 {t("global.refresh")}
-              </ElButton>
+              </UiButton>
               {user.isLogin && (
-                <ElButton size="small" type="primary" onClick={openCreate}>
-                  <ElIcon>
+                <UiButton size="small" type="primary" onClick={openCreate}>
+                  <UiIcon>
                     <Plus />
-                  </ElIcon>
+                  </UiIcon>
                   {t("media.new_library")}
-                </ElButton>
+                </UiButton>
               )}
             </div>
           </div>
 
-          <ElAlert
+          <UiAlert
             type="info"
             showIcon={true}
             closable={false}
@@ -349,9 +328,9 @@ export default defineComponent({
             title={t("media.manage.hint")}
           />
 
-          {error.value && <ElAlert type="error" showIcon={true} title={error.value} closable={false} />}
+          {error.value && <UiAlert type="error" showIcon={true} title={error.value} closable={false} />}
           {!error.value && !loading.value && rows.value.length === 0 && (
-            <ElAlert type="warning" showIcon={true} closable={false} title={t("media.no_libraries")} />
+            <UiAlert type="warning" showIcon={true} closable={false} title={t("media.no_libraries")} />
           )}
 
           <VexTable data={rows.value} size="small" style={{ width: "100%" }}>
@@ -375,7 +354,7 @@ export default defineComponent({
               {{
                 default: ({ row }) => {
                   const r = row as MediaLibrary
-                  return <ElTag size="small">{t(`media.type_${libraryTypeKey(r.type)}`)}</ElTag>
+                  return <UiTag size="small">{t(`media.type_${libraryTypeKey(r.type)}`)}</UiTag>
                 },
               }}
             </VexColumn>
@@ -387,13 +366,13 @@ export default defineComponent({
                 default: ({ row }) => {
                   const r = row as MediaLibrary
                   return r.private ? (
-                    <ElTag size="small" type="warning">
+                    <UiTag size="small" type="warning">
                       {t("media.manage.visibility_private")}
-                    </ElTag>
+                    </UiTag>
                   ) : (
-                    <ElTag size="small" type="success">
+                    <UiTag size="small" type="success">
                       {t("media.manage.visibility_public")}
-                    </ElTag>
+                    </UiTag>
                   )
                 },
               }}
@@ -406,9 +385,9 @@ export default defineComponent({
                   const state = normalizeScanState(task?.state)
                   return (
                     <div class="ol-media-manage-state">
-                      <ElTag size="small" type={scanTagType(task?.state)}>
+                      <UiTag size="small" type={scanTagType(task?.state)}>
                         {t(`media.manage.state_${state}`)}
-                      </ElTag>
+                      </UiTag>
                       {state === "running" && (
                         <span class="ol-field-help" title={task?.current_path ?? ""}>
                           {task?.found ?? 0} …
@@ -438,7 +417,7 @@ export default defineComponent({
                   if (s.running) {
                     return (
                       <div class="ol-media-scrape-progress">
-                        <ElProgress percentage={scrapeProgress(s)} strokeWidth={6} showText={false} />
+                        <UiProgress percentage={scrapeProgress(s)} strokeWidth={6} showText={false} />
                         <span class="ol-field-help">
                           {scrapeProgress(s)}% ·{" "}
                           {t("media.manage.scrape_left", {
@@ -457,20 +436,20 @@ export default defineComponent({
                   return (
                     <div class="ol-media-manage-state">
                       {showMatched && (
-                        <ElTag size="small" type="success">
+                        <UiTag size="small" type="success">
                           {t("media.manage.scrape_matched", { count: s.matched })}
-                        </ElTag>
+                        </UiTag>
                       )}
                       {!showMatched && s.pending > 0 && (
-                        <ElTag size="small" type="warning">
+                        <UiTag size="small" type="warning">
                           {t("media.manage.scrape_pending", { count: s.pending })}
-                        </ElTag>
+                        </UiTag>
                       )}
                       {s.unmatched > 0 && (
                         <span title={t("media.manage.scrape_unmatched_hint")}>
-                          <ElTag size="small" type="danger">
+                          <UiTag size="small" type="danger">
                             {t("media.manage.scrape_unmatched", { count: s.unmatched })}
-                          </ElTag>
+                          </UiTag>
                         </span>
                       )}
                       {isEmpty && <span class="ol-muted">0</span>}
@@ -510,34 +489,34 @@ export default defineComponent({
                     <div class="ol-manage-row-ops">
                       {running ? (
                         <span title={t("media.manage.stop_scan")}>
-                          <ElButton size="small" text={true} type="warning" onClick={() => onStop(r)}>
-                            <ElIcon>
+                          <UiButton size="small" text={true} type="warning" onClick={() => onStop(r)}>
+                            <UiIcon>
                               <VideoPause />
-                            </ElIcon>
-                          </ElButton>
+                            </UiIcon>
+                          </UiButton>
                         </span>
                       ) : (
                         <span title={t("media.scan")}>
-                          <ElButton size="small" text={true} type="primary" onClick={() => onScan(r)}>
-                            <ElIcon>
+                          <UiButton size="small" text={true} type="primary" onClick={() => onScan(r)}>
+                            <UiIcon>
                               <VideoPlay />
-                            </ElIcon>
-                          </ElButton>
+                            </UiIcon>
+                          </UiButton>
                         </span>
                       )}
                       {/* 刮削中复用同一个按钮位：显示「取消」而不是置灰的刮削按钮 ——
                           批量刮削要跑好几分钟，没有停止入口时用户只能干等。 */}
                       {scrapeOf(r)?.running === true ? (
                         <span title={t("media.manage.scrape_cancel")}>
-                          <ElButton size="small" text={true} type="warning" onClick={() => void onCancelScrape(r)}>
-                            <ElIcon>
+                          <UiButton size="small" text={true} type="warning" onClick={() => void onCancelScrape(r)}>
+                            <UiIcon>
                               <Close />
-                            </ElIcon>
-                          </ElButton>
+                            </UiIcon>
+                          </UiButton>
                         </span>
                       ) : (
                         <span title={scrapeTitle(r)}>
-                          <ElButton
+                          <UiButton
                             class="ol-manage-scrape"
                             size="small"
                             text={true}
@@ -545,32 +524,32 @@ export default defineComponent({
                             disabled={scrapeDisabled(r)}
                             onClick={() => void onScrape(r)}
                           >
-                            <ElIcon>
+                            <UiIcon>
                               <MagicStick />
-                            </ElIcon>
-                          </ElButton>
+                            </UiIcon>
+                          </UiButton>
                         </span>
                       )}
                       <span title={t("media.manage.logs")}>
-                        <ElButton size="small" text={true} onClick={() => openLogs(r)}>
-                          <ElIcon>
+                        <UiButton size="small" text={true} onClick={() => openLogs(r)}>
+                          <UiIcon>
                             <List />
-                          </ElIcon>
-                        </ElButton>
+                          </UiIcon>
+                        </UiButton>
                       </span>
                       <span title={t("global.edit")}>
-                        <ElButton size="small" text={true} type="primary" onClick={() => openEdit(r)}>
-                          <ElIcon>
+                        <UiButton size="small" text={true} type="primary" onClick={() => openEdit(r)}>
+                          <UiIcon>
                             <Edit />
-                          </ElIcon>
-                        </ElButton>
+                          </UiIcon>
+                        </UiButton>
                       </span>
                       <span title={t("media.delete")}>
-                        <ElButton size="small" text={true} type="danger" onClick={() => onDelete(r)}>
-                          <ElIcon>
+                        <UiButton size="small" text={true} type="danger" onClick={() => onDelete(r)}>
+                          <UiIcon>
                             <Delete />
-                          </ElIcon>
-                        </ElButton>
+                          </UiIcon>
+                        </UiButton>
                       </span>
                     </div>
                   )
@@ -578,169 +557,161 @@ export default defineComponent({
               }}
             </VexColumn>
           </VexTable>
-        </ElCard>
+        </UiCard>
 
         {/* 建/编对话框：编辑时后端不允许改 path（UpdateMediaLibraryReq 没有该字段），输入框置灰 */}
-        <ElDialog
-          modelValue={dialogVisible.value}
-          title={t(editing.value ? "media.manage.edit_title" : "media.manage.create_title")}
-          width="560px"
-          onUpdate:modelValue={(v: boolean) => (dialogVisible.value = v)}
+        <UiDialog
+          open={dialogVisible.value}
+          onOpenChange={(open: boolean) => (dialogVisible.value = open)}
         >
-          {{
-            default: () => (
-              <ElForm labelWidth="160px">
-                <ElFormItem label={t("media.field_name")} required={true}>
-                  {{
-                    default: () => (
-                      <ElInput
-                        modelValue={form.name}
-                        placeholder={t("media.field_name_placeholder")}
-                        onUpdate:modelValue={(v: string) => (form.name = v)}
+          <UiDialogPortal>
+            <UiDialogBackdrop />
+            <UiDialogPopup style={{ "--ui-dialog-width": "560px" }}>
+              <UiDialogHeader>
+                <UiDialogTitle>
+                  {t(editing.value ? "media.manage.edit_title" : "media.manage.create_title")}
+                </UiDialogTitle>
+              </UiDialogHeader>
+              <UiDialogBody>
+                <UiForm labelWidth="160px">
+                  <UiFormField label={t("media.field_name")} required={true}>
+                    <UiInput
+                      modelValue={form.name}
+                      placeholder={t("media.field_name_placeholder")}
+                      data-autofocus=""
+                      onUpdate:modelValue={(v: string) => (form.name = v)}
+                    />
+                  </UiFormField>
+                  <UiFormField
+                    label={t("media.field_path")}
+                    required={!editing.value}
+                    description={t(editing.value ? "media.manage.edit_path_locked" : "media.field_path_hint")}
+                  >
+                    <UiInput
+                      modelValue={form.path}
+                      disabled={!!editing.value}
+                      placeholder="/media/movies"
+                      onUpdate:modelValue={(v: string) => (form.path = v)}
+                    />
+                  </UiFormField>
+                  <UiFormField label={t("media.field_type")}>
+                    <UiSelect modelValue={form.type} onUpdate:modelValue={(v: number) => (form.type = v)}>
+                      <UiSelectOption label={t("media.type_movie")} value={0} />
+                      <UiSelectOption label={t("media.type_tv")} value={1} />
+                      <UiSelectOption label={t("media.type_mixed")} value={2} />
+                    </UiSelect>
+                  </UiFormField>
+                  <UiFormField label={t("media.manage.field_auto_scan")}>
+                    <div class="ol-field-col">
+                      <UiSwitch
+                        modelValue={form.autoScan}
+                        onUpdate:modelValue={(v: boolean | string | number) => (form.autoScan = !!v)}
                       />
-                    ),
-                  }}
-                </ElFormItem>
-                <ElFormItem label={t("media.field_path")} required={!editing.value}>
-                  {{
-                    default: () => (
-                      <div class="ol-field-col">
-                        <ElInput
-                          modelValue={form.path}
-                          disabled={!!editing.value}
-                          placeholder="/media/movies"
-                          onUpdate:modelValue={(v: string) => (form.path = v)}
-                        />
-                        <span class="ol-field-help">
-                          {t(editing.value ? "media.manage.edit_path_locked" : "media.field_path_hint")}
-                        </span>
-                      </div>
-                    ),
-                  }}
-                </ElFormItem>
-                <ElFormItem label={t("media.field_type")}>
-                  {{
-                    default: () => (
-                      <ElSelect modelValue={form.type} onUpdate:modelValue={(v: number) => (form.type = v)}>
-                        <ElOption label={t("media.type_movie")} value={0} />
-                        <ElOption label={t("media.type_tv")} value={1} />
-                        <ElOption label={t("media.type_mixed")} value={2} />
-                      </ElSelect>
-                    ),
-                  }}
-                </ElFormItem>
-                <ElFormItem label={t("media.manage.field_auto_scan")}>
-                  {{
-                    default: () => (
-                      <div class="ol-field-col">
-                        <ElSwitch
-                          modelValue={form.autoScan}
-                          onUpdate:modelValue={(v: boolean | string | number) => (form.autoScan = !!v)}
-                        />
-                        <span class="ol-field-help">{t("media.manage.field_auto_scan_hint")}</span>
-                      </div>
-                    ),
-                  }}
-                </ElFormItem>
-                <ElFormItem label={t("media.manage.field_private")}>
-                  {{
-                    default: () => (
-                      <div class="ol-field-col">
-                        <ElSwitch
-                          modelValue={form.isPrivate}
-                          onUpdate:modelValue={(v: boolean | string | number) => (form.isPrivate = !!v)}
-                        />
-                        <span class="ol-field-help">{t("media.manage.field_private_hint")}</span>
-                      </div>
-                    ),
-                  }}
-                </ElFormItem>
-                <ElFormItem label={t("media.manage.field_language")}>
-                  {{
-                    default: () => (
-                      <div class="ol-field-col">
-                        <ElInput
-                          modelValue={form.language}
-                          placeholder="zh-CN"
-                          onUpdate:modelValue={(v: string) => (form.language = v)}
-                        />
-                        <span class="ol-field-help">{t("media.manage.field_language_hint")}</span>
-                      </div>
-                    ),
-                  }}
-                </ElFormItem>
-              </ElForm>
-            ),
-            footer: () => (
-              <div class="ol-manage-form-actions">
-                <ElButton onClick={() => (dialogVisible.value = false)}>{t("media.cancel")}</ElButton>
-                <ElButton type="primary" loading={saving.value} onClick={onSave}>
+                      <span class="ol-field-help">{t("media.manage.field_auto_scan_hint")}</span>
+                    </div>
+                  </UiFormField>
+                  <UiFormField label={t("media.manage.field_private")}>
+                    <div class="ol-field-col">
+                      <UiSwitch
+                        modelValue={form.isPrivate}
+                        onUpdate:modelValue={(v: boolean | string | number) => (form.isPrivate = !!v)}
+                      />
+                      <span class="ol-field-help">{t("media.manage.field_private_hint")}</span>
+                    </div>
+                  </UiFormField>
+                  <UiFormField
+                    label={t("media.manage.field_language")}
+                    description={t("media.manage.field_language_hint")}
+                  >
+                    <UiInput
+                      modelValue={form.language}
+                      placeholder="zh-CN"
+                      onUpdate:modelValue={(v: string) => (form.language = v)}
+                    />
+                  </UiFormField>
+                </UiForm>
+              </UiDialogBody>
+              <UiDialogFooter>
+                <UiDialogClose asChild>
+                  <UiButton>{t("media.cancel")}</UiButton>
+                </UiDialogClose>
+                <UiButton
+                  variant="default"
+                  loading={saving.value}
+                  onClick={onSave}
+                >
                   {t(editing.value ? "global.save" : "media.create")}
-                </ElButton>
-              </div>
-            ),
-          }}
-        </ElDialog>
+                </UiButton>
+              </UiDialogFooter>
+            </UiDialogPopup>
+          </UiDialogPortal>
+        </UiDialog>
 
         {/* 扫描历史 */}
-        <ElDialog
-          modelValue={logsVisible.value}
-          title={t("media.manage.logs_title", { name: logsFor.value?.name ?? "" })}
-          width="720px"
-          onUpdate:modelValue={(v: boolean) => (logsVisible.value = v)}
+        <UiDialog
+          open={logsVisible.value}
+          onOpenChange={(open: boolean) => (logsVisible.value = open)}
         >
-          {{
-            default: () => (
-              <div>
-                {logs.value.length === 0 && !logsLoading.value && (
-                  <ElAlert type="info" showIcon={true} closable={false} title={t("media.manage.no_logs")} />
-                )}
-                <VexTable data={logs.value} size="small" style={{ width: "100%" }} v-loading={logsLoading.value}>
-                  <VexColumn label={t("media.manage.col_started")} width={150}>
-                    {{
-                      default: ({ row }) => {
-                        const r = row as MediaScanLog
-                        return <span class="ol-field-help">{formatTime(r.started_at)}</span>
-                      },
-                    }}
-                  </VexColumn>
-                  <VexColumn label={t("media.manage.col_finished")} width={150}>
-                    {{
-                      default: ({ row }) => {
-                        const r = row as MediaScanLog
-                        return r.finished_at ? (
-                          <span class="ol-field-help">{formatTime(r.finished_at)}</span>
-                        ) : (
-                          <span class="ol-muted">…</span>
-                        )
-                      },
-                    }}
-                  </VexColumn>
-                  <VexColumn label={t("media.manage.col_result")} width={120}>
-                    {{
-                      default: ({ row }) => {
-                        const r = row as MediaScanLog
-                        return <span class="ol-mono">{scanLogSummary(r)}</span>
-                      },
-                    }}
-                  </VexColumn>
-                  <VexColumn label={t("media.manage.col_error")} minWidth={180} showOverflowTooltip={true}>
-                    {{
-                      default: ({ row }) => {
-                        const r = row as MediaScanLog
-                        return r.error ? (
-                          <span style={{ color: "var(--el-color-danger)" }}>{r.error}</span>
-                        ) : (
-                          <span class="ol-muted">-</span>
-                        )
-                      },
-                    }}
-                  </VexColumn>
-                </VexTable>
-              </div>
-            ),
-          }}
-        </ElDialog>
+          <UiDialogPortal>
+            <UiDialogBackdrop />
+            <UiDialogPopup style={{ "--ui-dialog-width": "720px" }}>
+              <UiDialogHeader>
+                <UiDialogTitle>
+                  {t("media.manage.logs_title", { name: logsFor.value?.name ?? "" })}
+                </UiDialogTitle>
+              </UiDialogHeader>
+              <UiDialogBody>
+                <div>
+                  {logs.value.length === 0 && !logsLoading.value && (
+                    <UiAlert type="info" showIcon={true} closable={false} title={t("media.manage.no_logs")} />
+                  )}
+                  <VexTable data={logs.value} size="small" style={{ width: "100%" }} v-loading={logsLoading.value}>
+                    <VexColumn label={t("media.manage.col_started")} width={150}>
+                      {{
+                        default: ({ row }) => {
+                          const r = row as MediaScanLog
+                          return <span class="ol-field-help">{formatTime(r.started_at)}</span>
+                        },
+                      }}
+                    </VexColumn>
+                    <VexColumn label={t("media.manage.col_finished")} width={150}>
+                      {{
+                        default: ({ row }) => {
+                          const r = row as MediaScanLog
+                          return r.finished_at ? (
+                            <span class="ol-field-help">{formatTime(r.finished_at)}</span>
+                          ) : (
+                            <span class="ol-muted">…</span>
+                          )
+                        },
+                      }}
+                    </VexColumn>
+                    <VexColumn label={t("media.manage.col_result")} width={120}>
+                      {{
+                        default: ({ row }) => {
+                          const r = row as MediaScanLog
+                          return <span class="ol-mono">{scanLogSummary(r)}</span>
+                        },
+                      }}
+                    </VexColumn>
+                    <VexColumn label={t("media.manage.col_error")} minWidth={180} showOverflowTooltip={true}>
+                      {{
+                        default: ({ row }) => {
+                          const r = row as MediaScanLog
+                          return r.error ? (
+                            <span style={{ color: "var(--el-color-danger)" }}>{r.error}</span>
+                          ) : (
+                            <span class="ol-muted">-</span>
+                          )
+                        },
+                      }}
+                    </VexColumn>
+                  </VexTable>
+                </div>
+              </UiDialogBody>
+            </UiDialogPopup>
+          </UiDialogPortal>
+        </UiDialog>
       </div>
     )
   },

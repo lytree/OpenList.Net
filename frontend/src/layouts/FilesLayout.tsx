@@ -1,17 +1,7 @@
 import { computed, defineComponent, ref, watch } from "vue"
 import { RouterLink, RouterView, useRoute, useRouter } from "vue-router"
-import {
-  ElAvatar,
-  ElButton,
-  ElDialog,
-  ElDropdown,
-  ElDropdownItem,
-  ElDropdownMenu,
-  ElIcon,
-  ElInput,
-  ElMessage,
-  ElTooltip,
-} from "element-plus"
+import { ElAvatar, ElDropdown, ElDropdownItem, ElDropdownMenu, ElTooltip } from "element-plus"
+import { UiButton, UiDialog, UiDialogBackdrop, UiDialogBody, UiDialogClose, UiDialogFooter, UiDialogHeader, UiDialogPopup, UiDialogPortal, UiDialogTitle, UiIcon, UiInput, toast } from "~/ui"
 import { ArrowDown, Menu, Moon, Sunny, SwitchButton } from "@element-plus/icons-vue"
 import { availableLanguages, locale, setLocale, t } from "~/i18n"
 import { updateMe } from "~/api/auth"
@@ -31,7 +21,8 @@ import { useTheme } from "~/composables/useTheme"
  * 顶栏只留 logo / 语言 / 主题 / 账户。文件树是需要登录的私人门面，媒体是对外的公开
  * 门面，两者的导航语义不同 —— 把「媒体」摆进文件页的顶栏，等于在管理界面里塞一个
  * 内容消费入口，只会让人误以为两者是同一个板块的兄弟页面。媒体门面仍可通过 `/media`
- * 深链直达（`MediaLayout` 侧那个「文件管理」链接也保留），只是文件页不再主动引流。
+ * 深链直达；反向同理，媒体左栏里也不再挂「资源库」，文件树的入口只在管理台
+ * （`layouts/ManageLayout` 的「看内容」组）与直接地址。
  */
 export default defineComponent({
   name: "FilesLayout",
@@ -80,22 +71,22 @@ export default defineComponent({
 
     async function submitPassword() {
       if (password.value.length < 4) {
-        ElMessage.warning(t("global.password_too_short"))
+        toast.warning(t("global.password_too_short"))
         return
       }
       if (password.value !== confirmPassword.value) {
-        ElMessage.warning(t("global.password_mismatch"))
+        toast.warning(t("global.password_mismatch"))
         return
       }
       passwordSaving.value = true
       const resp = await updateMe({ password: password.value })
       passwordSaving.value = false
       if (resp.code !== 200) {
-        ElMessage.error(resp.message)
+        toast.error(resp.message)
         return
       }
       passwordVisible.value = false
-      ElMessage.success(t("global.password_updated"))
+      toast.success(t("global.password_updated"))
     }
 
     function goManage() {
@@ -107,16 +98,16 @@ export default defineComponent({
       <div class="ol-view">
         <header class="ol-view-header el-header">
           <div class="ol-view-header-inner">
-            <ElButton
+            <UiButton
               class="ol-view-menu-btn"
               text={true}
               circle={true}
               onClick={() => (navOpen.value = !navOpen.value)}
             >
-              <ElIcon>
+              <UiIcon>
                 <Menu />
-              </ElIcon>
-            </ElButton>
+              </UiIcon>
+            </UiButton>
 
             <RouterLink to="/files" class="ol-view-brand" title={settings.siteTitle}>
               {settings.logo ? (
@@ -138,9 +129,9 @@ export default defineComponent({
                 onCommand={(code: string) => setLocale(code)}
                 v-slots={{
                   default: () => (
-                    <ElButton text={true} size="small" class="ol-view-lang">
+                    <UiButton text={true} size="small" class="ol-view-lang">
                       {availableLanguages.find((l) => l.code === locale.value)?.name ?? locale.value}
-                    </ElButton>
+                    </UiButton>
                   ),
                   dropdown: () => (
                     <ElDropdownMenu>
@@ -155,9 +146,9 @@ export default defineComponent({
               />
 
               <ElTooltip content={t("home.toolbar.toggle_theme")} placement="bottom">
-                <ElButton text={true} circle={true} onClick={toggle}>
-                  <ElIcon>{isDark.value ? <Sunny /> : <Moon />}</ElIcon>
-                </ElButton>
+                <UiButton text={true} circle={true} onClick={toggle}>
+                  <UiIcon>{isDark.value ? <Sunny /> : <Moon />}</UiIcon>
+                </UiButton>
               </ElTooltip>
 
               {user.isLogin ? (
@@ -171,9 +162,9 @@ export default defineComponent({
                           {(user.username || "?").slice(0, 1).toUpperCase()}
                         </ElAvatar>
                         <span class="ol-user-name">{user.username}</span>
-                        <ElIcon size={12}>
+                        <UiIcon size={12}>
                           <ArrowDown />
-                        </ElIcon>
+                        </UiIcon>
                       </span>
                     ),
                     dropdown: () => (
@@ -183,9 +174,9 @@ export default defineComponent({
                           {t("global.change_password")}
                         </ElDropdownItem>
                         <ElDropdownItem command="logout" divided={true}>
-                          <ElIcon>
+                          <UiIcon>
                             <SwitchButton />
-                          </ElIcon>
+                          </UiIcon>
                           {t("global.logout")}
                         </ElDropdownItem>
                       </ElDropdownMenu>
@@ -193,13 +184,13 @@ export default defineComponent({
                   }}
                 />
               ) : (
-                <ElButton
+                <UiButton
                   type="primary"
                   size="small"
                   onClick={() => router.push({ name: "login", query: { redirect: encodeURIComponent(route.fullPath) } })}
                 >
                   {t("login.login")}
-                </ElButton>
+                </UiButton>
               )}
             </div>
           </div>
@@ -248,9 +239,9 @@ export default defineComponent({
 
           <div class="ol-view-drawer-row" style={{ padding: "10px 12px" }}>
             <span style={{ fontSize: "14px", color: "var(--ol-text)" }}>{t("home.toolbar.toggle_theme")}</span>
-            <ElButton text={true} circle={true} onClick={toggle}>
-              <ElIcon>{isDark.value ? <Sunny /> : <Moon />}</ElIcon>
-            </ElButton>
+            <UiButton text={true} circle={true} onClick={toggle}>
+              <UiIcon>{isDark.value ? <Sunny /> : <Moon />}</UiIcon>
+            </UiButton>
           </div>
 
           <div class="ol-view-drawer-sep" />
@@ -284,7 +275,7 @@ export default defineComponent({
               </div>
             </>
           ) : (
-            <ElButton
+            <UiButton
               type="primary"
               onClick={() => {
                 navOpen.value = false
@@ -292,45 +283,54 @@ export default defineComponent({
               }}
             >
               {t("login.login")}
-            </ElButton>
+            </UiButton>
           )}
         </aside>
 
-        <ElDialog
-          v-model={passwordVisible.value}
-          title={t("global.change_password")}
-          width="360px"
+        <UiDialog
+          open={passwordVisible.value}
+          onOpenChange={(open: boolean) => (passwordVisible.value = open)}
         >
-          <ElInput
-            v-model={password.value}
-            type="password"
-            showPassword={true}
-            placeholder={t("global.new_password")}
-          />
-          <div style={{ height: "10px" }} />
-          <ElInput
-            v-model={confirmPassword.value}
-            type="password"
-            showPassword={true}
-            placeholder={t("global.confirm_password")}
-          />
-          {{
-            footer: () => (
-              <div>
-                <ElButton onClick={() => (passwordVisible.value = false)}>
-                  {t("global.cancel")}
-                </ElButton>
-                <ElButton
-                  type="primary"
+          <UiDialogPortal>
+            <UiDialogBackdrop />
+            <UiDialogPopup style={{ "--ui-dialog-width": "360px" }}>
+              <UiDialogHeader>
+                <UiDialogTitle>{t("global.change_password")}</UiDialogTitle>
+              </UiDialogHeader>
+              <UiDialogBody>
+                <div class="ol-dialog-col">
+                  <UiInput
+                    modelValue={password.value}
+                    type="password"
+                    showPassword={true}
+                    placeholder={t("global.new_password")}
+                    data-autofocus=""
+                    onUpdate:modelValue={(value: string) => (password.value = value)}
+                  />
+                  <UiInput
+                    modelValue={confirmPassword.value}
+                    type="password"
+                    showPassword={true}
+                    placeholder={t("global.confirm_password")}
+                    onUpdate:modelValue={(value: string) => (confirmPassword.value = value)}
+                  />
+                </div>
+              </UiDialogBody>
+              <UiDialogFooter>
+                <UiDialogClose asChild>
+                  <UiButton>{t("global.cancel")}</UiButton>
+                </UiDialogClose>
+                <UiButton
+                  variant="default"
                   loading={passwordSaving.value}
                   onClick={() => void submitPassword()}
                 >
                   {t("global.confirm")}
-                </ElButton>
-              </div>
-            ),
-          }}
-        </ElDialog>
+                </UiButton>
+              </UiDialogFooter>
+            </UiDialogPopup>
+          </UiDialogPortal>
+        </UiDialog>
       </div>
     )
   },

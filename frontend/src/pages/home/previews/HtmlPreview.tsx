@@ -1,5 +1,6 @@
 import { computed, defineComponent, type PropType } from "vue"
-import { ElAlert, ElSkeleton } from "element-plus"
+
+import { UiAlert, UiSkeleton } from "~/ui"
 import { t } from "~/i18n"
 import { useTextContent } from "./useTextContent"
 import type { PreviewChildProps } from "./types"
@@ -38,11 +39,11 @@ export default defineComponent({
     return () => (
       <div class="ol-html-preview">
         {tooLarge.value ? (
-          <ElAlert type="info" showIcon={true} closable={false} title={t("home.preview.too_large")} />
+          <UiAlert type="info" showIcon={true} closable={false} title={t("home.preview.too_large")} />
         ) : error.value ? (
-          <ElAlert type="error" showIcon={true} closable={false} title={error.value} />
+          <UiAlert type="error" showIcon={true} closable={false} title={error.value} />
         ) : loading.value ? (
-          <ElSkeleton rows={10} animated={true} />
+          <UiSkeleton rows={10} animated={true} />
         ) : (
           <iframe
             class="ol-frame-el"

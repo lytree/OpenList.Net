@@ -1,0 +1,126 @@
+@use "../styles/mixins" as *;
+
+// ============================================================================
+// Form / FormField —— 接替 ElForm + ElFormItem
+// ----------------------------------------------------------------------------
+// 两列 grid 而不是 flex：标签宽度由容器一处设定（--ui-form-label-width），
+// 所有字段天然同一条竖线对齐；EP 是每个 item 内联 width，改宽度要改一圈。
+//
+// 标签与「首行控件」垂直对齐：标签 min-height 取控件高度（32px），文字在里头居中。
+// 控件比 32px 高（textarea、多行说明）时标签停在顶部 —— 与 EP 的 flex-start 一致。
+// ============================================================================
+
+.ui-form {
+  --ui-form-label-width: 160px;
+  --ui-form-gap: 18px;
+
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-form-gap);
+  min-width: 0;
+}
+
+.ui-form-field {
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: var(--ui-form-label-width) minmax(0, 1fr);
+  align-items: start;
+  column-gap: 12px;
+  min-width: 0;
+
+  // 没有标签的字段（整行内容、按钮行）占满整行，不留出空标签列
+  &--labelless {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  &__label {
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    min-width: 0;
+    // 与 32px 的首行控件对齐；控件更高时标签停在顶部
+    min-height: var(--ui-control-sm);
+    font-size: var(--ui-font-md);
+    line-height: 1.4;
+    color: var(--ui-subtle-foreground);
+    text-align: right;
+    justify-content: flex-end;
+
+    @include truncate;
+
+    // 必填星号：EP 是 `label:before` 的 *，位置与间距保持一致
+    &[data-required="true"]::before {
+      content: "*";
+      margin-right: 4px;
+      color: var(--ui-destructive);
+      line-height: 1;
+    }
+
+    &[data-required="true"][data-asterisk="right"]::before {
+      content: none;
+    }
+
+    &[data-required="true"][data-asterisk="right"]::after {
+      content: "*";
+      margin-left: 4px;
+      color: var(--ui-destructive);
+      line-height: 1;
+    }
+  }
+
+  &__control {
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+    // 控件本身可能不像输入框那样自带 32px 行高（开关、复选框），
+    // 这里给一个最小高度，保证单行字段的标签与控件仍然齐平
+    min-height: var(--ui-control-sm);
+    justify-content: center;
+  }
+
+  &__description,
+  &__error {
+    margin: 0;
+    font-size: 12px;
+    line-height: 1.5;
+  }
+
+  &__description {
+    color: var(--ui-muted-foreground);
+  }
+
+  &__error {
+    color: var(--ui-destructive);
+  }
+}
+
+/* ---- 标签位置 ---- */
+
+.ui-form--left .ui-form-field__label {
+  text-align: left;
+  justify-content: flex-start;
+}
+
+// 标签在上：单列，标签不再限宽，间距收到 6px
+.ui-form--top {
+  .ui-form-field {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 6px;
+  }
+
+  .ui-form-field__label {
+    min-height: 0;
+    text-align: left;
+    justify-content: flex-start;
+    overflow: visible;
+    white-space: normal;
+  }
+
+  .ui-form-field__control {
+    min-height: 0;
+    justify-content: flex-start;
+  }
+}

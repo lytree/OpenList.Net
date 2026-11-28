@@ -1,0 +1,128 @@
+@use "../styles/mixins" as *;
+
+// ============================================================================
+// RadioGroup —— shadcn/ui 的 RadioGroup（16px 圆 + 选中时主色圆点）
+// ----------------------------------------------------------------------------
+// 与 Checkbox 同构：整个选项是一个 button，圆圈是第一个子元素、文案是第二个。
+// 区别只在圆点：它是常驻的 span，靠 `data-state="checked"` 把 transform 从
+// scale(0) 拉到 scale(1) —— 用缩放而不是切换 display，圆点才有「弹出来」的观感，
+// 也不会因为节点增删让整行文字重排。
+// ============================================================================
+
+.ui-radio-group {
+  display: flex;
+  gap: 16px;
+  min-width: 0;
+
+  &--vertical {
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  &[data-disabled="true"] {
+    cursor: not-allowed;
+  }
+}
+
+.ui-radio {
+  --ui-radio-size: 16px;
+
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ui-foreground);
+  font-family: inherit;
+  font-size: var(--ui-font-sm);
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+
+  @include color-transition;
+
+  &__indicator {
+    box-sizing: border-box;
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: var(--ui-radio-size);
+    height: var(--ui-radio-size);
+    border: 1px solid var(--ui-input);
+    border-radius: var(--ui-radius-full);
+    background-color: var(--ui-card);
+
+    @include color-transition;
+  }
+
+  &__dot {
+    width: 6px;
+    height: 6px;
+    border-radius: var(--ui-radius-full);
+    background-color: var(--ui-primary);
+    // 未选中时缩成一点，避免「先画出来再消失」的闪动
+    transform: scale(0);
+    transition: transform var(--ui-dur) var(--ui-ease);
+  }
+
+  &__label {
+    min-width: 0;
+  }
+
+  &:hover:not([data-disabled="true"]) &__indicator {
+    border-color: var(--ui-primary);
+  }
+
+  @include focus-ring(3px, 2px);
+  @include disabled-state;
+
+  &:focus-visible .ui-radio__indicator {
+    border-color: var(--ui-primary);
+  }
+
+  &[data-state="checked"] {
+    .ui-radio__indicator {
+      border-color: var(--ui-primary);
+    }
+
+    .ui-radio__dot {
+      transform: scale(1);
+    }
+  }
+
+  /* ---- 尺寸：md 是表单默认档，sm 给列表/工具栏这类密集场景 ---- */
+
+  &[data-size="sm"] {
+    font-size: var(--ui-font-sm);
+  }
+}
+
+.ui-radio-group--sm .ui-radio {
+  --ui-radio-size: 14px;
+
+  gap: 7px;
+
+  .ui-radio__dot {
+    width: 5px;
+    height: 5px;
+  }
+}
+
+.ui-radio-group--md .ui-radio {
+  font-size: var(--ui-font-md);
+}
+
+.ui-radio-group--lg .ui-radio {
+  --ui-radio-size: 18px;
+
+  gap: 9px;
+  font-size: var(--ui-font-md);
+
+  .ui-radio__dot {
+    width: 7px;
+    height: 7px;
+  }
+}

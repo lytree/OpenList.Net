@@ -1,19 +1,6 @@
 import { defineComponent, ref, computed, onMounted, onUnmounted, watch } from "vue"
-import {
-  ElAlert,
-  ElButton,
-  ElCard,
-  ElIcon,
-  ElMessage,
-  ElMessageBox,
-  ElProgress,
-  ElRadioButton,
-  ElRadioGroup,
-  ElSelect,
-  ElOption,
-  ElSwitch,
-  ElTag,
-} from "element-plus"
+import { ElMessageBox, ElProgress, ElRadioButton, ElRadioGroup, ElSwitch } from "element-plus"
+import { UiAlert, UiButton, UiCard, UiIcon, UiSelect, UiSelectOption, UiTag, toast } from "~/ui"
 import { VexTable, VexColumn } from "~/components/table"
 import { Delete, Refresh, RefreshRight, VideoPause } from "@element-plus/icons-vue"
 import {
@@ -115,10 +102,10 @@ export default defineComponent({
       const resp = await taskAction(type.value, action, row.id)
       busy.value = ""
       if (resp.code !== 200) {
-        ElMessage.error(resp.message)
+        toast.error(resp.message)
         return
       }
-      ElMessage.success(t("indexes.action_success"))
+      toast.success(t("indexes.action_success"))
       await load()
     }
 
@@ -136,10 +123,10 @@ export default defineComponent({
       const resp = await taskBulkAction(type.value, action)
       busy.value = ""
       if (resp.code !== 200) {
-        ElMessage.error(resp.message)
+        toast.error(resp.message)
         return
       }
-      ElMessage.success(t("indexes.action_success"))
+      toast.success(t("indexes.action_success"))
       await load()
     }
 
@@ -159,22 +146,22 @@ export default defineComponent({
 
     return () => (
       <div class="ol-manage-page">
-        <ElCard shadow="never">
+        <UiCard shadow="never">
           <div class="ol-manage-toolbar">
             <h2 class="ol-manage-h2">{t("manage.sidemenu.tasks")}</h2>
             <div class="ol-manage-actions">
-              <ElSelect
+              <UiSelect
                 modelValue={type.value}
-                size="small"
+                size="xs"
                 style={{ width: "220px" }}
                 onUpdate:modelValue={(v: string | number | boolean) =>
                   (type.value = String(v) as TaskTypeKey)
                 }
               >
                 {TASK_TYPES.map((key) => (
-                  <ElOption key={key} label={typeLabel(key)} value={key} />
+                  <UiSelectOption key={key} label={typeLabel(key)} value={key} />
                 ))}
-              </ElSelect>
+              </UiSelect>
               <ElRadioGroup
                 size="small"
                 modelValue={listState.value}
@@ -195,42 +182,42 @@ export default defineComponent({
                 />
                 <span class="ol-field-help">{t("tasks.auto_refresh")}</span>
               </span>
-              <ElButton size="small" loading={loading.value} onClick={load}>
-                <ElIcon>
+              <UiButton size="small" loading={loading.value} onClick={load}>
+                <UiIcon>
                   <Refresh />
-                </ElIcon>
+                </UiIcon>
                 {t("global.refresh")}
-              </ElButton>
+              </UiButton>
             </div>
           </div>
 
           {error.value && (
-            <ElAlert type="error" showIcon={true} title={error.value} closable={false} />
+            <UiAlert type="error" showIcon={true} title={error.value} closable={false} />
           )}
 
           <div class="ol-manage-actions ol-manage-bulk">
-            <ElButton
+            <UiButton
               size="small"
               loading={busy.value === "retry_failed"}
               onClick={() => onBulk("retry_failed")}
             >
-              <ElIcon>
+              <UiIcon>
                 <RefreshRight />
-              </ElIcon>
+              </UiIcon>
               {t("tasks.retry_failed")}
-            </ElButton>
-            <ElButton
+            </UiButton>
+            <UiButton
               size="small"
               type="danger"
               plain={true}
               loading={busy.value === "clear_succeeded"}
               onClick={() => onBulk("clear_succeeded")}
             >
-              <ElIcon>
+              <UiIcon>
                 <Delete />
-              </ElIcon>
+              </UiIcon>
               {t("tasks.clear_succeeded")}
-            </ElButton>
+            </UiButton>
           </div>
 
           <VexTable data={rows.value} size="small" style={{ width: "100%" }} emptyText={emptyText.value}>
@@ -253,9 +240,9 @@ export default defineComponent({
                 default: ({ row }) => {
                   const r = row as unknown as TaskInfo
                   return (
-                    <ElTag size="small" type={stateType(r.state)}>
+                    <UiTag size="small" type={stateType(r.state)}>
                       {t(`tasks.state.${r.state}`)}
-                    </ElTag>
+                    </UiTag>
                   )
                 },
               }}
@@ -312,50 +299,50 @@ export default defineComponent({
                   return (
                     <div class="ol-manage-row-ops">
                       {!done && (
-                        <ElButton
+                        <UiButton
                           size="small"
                           text={true}
                           loading={busy.value === r.id}
                           onClick={() => onSingle(r, "cancel")}
                         >
-                          <ElIcon>
+                          <UiIcon>
                             <VideoPause />
-                          </ElIcon>
+                          </UiIcon>
                           {t("global.cancel")}
-                        </ElButton>
+                        </UiButton>
                       )}
                       {done && (
-                        <ElButton
+                        <UiButton
                           size="small"
                           text={true}
                           type="primary"
                           loading={busy.value === r.id}
                           onClick={() => onSingle(r, "retry")}
                         >
-                          <ElIcon>
+                          <UiIcon>
                             <RefreshRight />
-                          </ElIcon>
+                          </UiIcon>
                           {t("tasks.retry")}
-                        </ElButton>
+                        </UiButton>
                       )}
-                      <ElButton
+                      <UiButton
                         size="small"
                         text={true}
                         type="danger"
                         onClick={() => onSingle(r, "delete")}
                       >
-                        <ElIcon>
+                        <UiIcon>
                           <Delete />
-                        </ElIcon>
+                        </UiIcon>
                         {t("global.delete")}
-                      </ElButton>
+                      </UiButton>
                     </div>
                   )
                 },
               }}
             </VexColumn>
           </VexTable>
-        </ElCard>
+        </UiCard>
       </div>
     )
   },

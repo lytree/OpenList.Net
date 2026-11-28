@@ -1,0 +1,159 @@
+// ============================================================================
+// vxe-table 主题 —— 把 vxe 画成 shadcn/ui 的表格观感
+// ----------------------------------------------------------------------------
+// vxe 仍是表格引擎（管理台的虚拟滚动 / 固定列都靠它），这里只负责「换皮」：
+//   · 表头：muted 底 + 次级文字 + 500 字重 + 一条 1px 下边线（shadcn 的口径，
+//     不做 vxe 默认的 700 字重大标题）；
+//   · 行：1px 下边线 + hover 一层 accent 填充；选中行一层主色淡染（--ui-selected，
+//     值与设计系统一致）；
+//   · 复选框：画成 UiCheckbox 同款（16px 方框 + 4px 圆角 + 主色实心勾）——
+//     vxe 的勾选框是图标字体字形，藏掉字形自己画方框，两套表格的勾选框才一致。
+//
+// vxe 4.6 的调色板挂在 `[data-vxe-ui-theme=light|dark]` 上（useTheme 写到 <html>），
+// 值全部引用 --ui-* 语义层：换肤只改 tokens，这里一行不用动。
+// ============================================================================
+
+[data-vxe-ui-theme] {
+  --vxe-ui-font-color: var(--ui-foreground);
+  --vxe-ui-font-primary-color: var(--ui-primary);
+  --vxe-ui-layout-background-color: var(--ui-card);
+  --vxe-ui-input-border-color: var(--ui-input);
+  --vxe-ui-border-radius: var(--ui-radius-sm);
+  --vxe-ui-font-size: 14px;
+
+  --vxe-font-color: var(--ui-foreground);
+  --vxe-primary-color: var(--ui-primary);
+  --vxe-font-disabled-color: var(--ui-muted-foreground);
+  --vxe-input-border-color: var(--ui-input);
+  --vxe-input-disabled-color: var(--ui-border);
+  --vxe-input-disabled-background-color: var(--ui-muted);
+  --vxe-input-placeholder-color: var(--ui-muted-foreground);
+
+  /* ---- 表格框线：只留横向分隔线，竖线交给容器边界（shadcn 的口径） ---- */
+  --vxe-table-border-color: var(--ui-border);
+  --vxe-table-border-width: 1px;
+  --vxe-table-border-radius: var(--ui-radius-sm);
+  --vxe-table-popup-border-color: var(--ui-border);
+
+  /* ---- 表头：muted 底 + 次级文字 ---- */
+  --vxe-table-header-background-color: var(--ui-muted);
+  --vxe-table-header-font-color: var(--ui-muted-foreground);
+  --vxe-table-header-font-weight: 500;
+  --vxe-table-footer-background-color: var(--ui-muted);
+  --vxe-table-footer-font-color: var(--ui-muted-foreground);
+  --vxe-table-body-background-color: transparent;
+
+  /* ---- 行状态：hover 一层 accent，勾选/当前行一层主色淡染 ---- */
+  --vxe-table-row-hover-background-color: var(--ui-accent);
+  --vxe-table-row-striped-background-color: var(--ui-muted);
+  --vxe-table-row-hover-striped-background-color: var(--ui-accent);
+  --vxe-table-row-checkbox-checked-background-color: var(--ui-selected);
+  --vxe-table-row-hover-checkbox-checked-background-color: var(--ui-selected);
+  --vxe-table-row-radio-checked-background-color: var(--ui-selected);
+  --vxe-table-row-hover-radio-checked-background-color: var(--ui-selected);
+  --vxe-table-row-current-background-color: var(--ui-selected);
+  --vxe-table-column-hover-background-color: transparent;
+  --vxe-table-column-current-background-color: transparent;
+
+  /* ---- 行高：size="small" 映射到 vxe mini = 32px ---- */
+  --vxe-table-row-height-small: 36px;
+  --vxe-table-column-padding-small: 7px 0;
+  --vxe-table-row-height-mini: 32px;
+  --vxe-table-column-padding-mini: 5px 0;
+
+  /* ---- 固定列滚动时的分界阴影：一层轻投影，别做成硬竖线 ---- */
+  --vxe-table-fixed-left-scrolling-box-shadow: -8px 0 8px -8px rgb(0 0 0 / 0.15);
+  --vxe-table-fixed-right-scrolling-box-shadow: 8px 0 8px -8px rgb(0 0 0 / 0.15);
+
+  /* ---- 复选框方框（字形被藏掉，方框在下面手画） ---- */
+  --vxe-checkbox-border-radius: 4px;
+  --vxe-checkbox-border-width: 1px;
+}
+
+/* 表格文字基线：13px */
+.vxe-table {
+  font-size: var(--ui-font-sm);
+  color: var(--ui-foreground);
+}
+
+/* vxe 自带的白底在深色下会漏出来：底色交给容器/卡片 */
+.vxe-table--render-default .vxe-table--body-wrapper,
+.vxe-table--render-default .vxe-table--header-wrapper,
+.vxe-table--render-default .vxe-table--footer-wrapper {
+  background-color: transparent;
+}
+
+/* 空态文案：跟随 muted，深浅色都不刺眼 */
+.vxe-table--empty-block,
+.vxe-table--empty-placeholder,
+.vxe-table--empty-content {
+  color: var(--ui-muted-foreground);
+}
+
+/* 加载遮罩：半透明表面色，深色下不再是一层白雾 */
+.vxe-loading {
+  background-color: color-mix(in srgb, var(--ui-card) 60%, transparent);
+  color: var(--ui-muted-foreground);
+}
+
+/* ---------------------------------------------------------------------------
+ * 勾选框：画成 UiCheckbox 同款
+ * vxe 的勾选框是 `<i class="vxe-checkbox--icon vxe-icon-checkbox-*">` 的图标字形，
+ * 选中态类（is--checked / is--indeterminate）挂在 `.vxe-cell--checkbox` 上。
+ * ------------------------------------------------------------------------- */
+.vxe-cell--checkbox {
+  .vxe-checkbox--icon {
+    box-sizing: border-box;
+    position: relative;
+    display: inline-block;
+    width: 16px;
+    height: 16px;
+    // 字形置零：vxe-icon-checkbox-* 的 ::before 内容随之消失，方框自己画
+    font-size: 0;
+    line-height: 1;
+    border: 1px solid var(--ui-input);
+    border-radius: 4px;
+    background-color: var(--ui-card);
+    transition:
+      color var(--ui-dur) var(--ui-ease),
+      background-color var(--ui-dur) var(--ui-ease),
+      border-color var(--ui-dur) var(--ui-ease);
+  }
+
+  &:not(.is--disabled):hover .vxe-checkbox--icon {
+    border-color: var(--ui-primary);
+  }
+
+  &.is--checked,
+  &.is--indeterminate {
+    .vxe-checkbox--icon {
+      border-color: var(--ui-primary);
+      background-color: var(--ui-primary);
+    }
+  }
+
+  // 勾：旋转边框拼出来的对钩（不引图标字体，与 UiCheckbox 的 svg 视觉等价）
+  &.is--checked .vxe-checkbox--icon::after {
+    content: "";
+    position: absolute;
+    top: 1px;
+    left: 4px;
+    width: 5px;
+    height: 9px;
+    border: solid var(--ui-primary-foreground);
+    border-width: 0 2px 2px 0;
+    transform: rotate(43deg);
+  }
+
+  // 半选：一横
+  &.is--indeterminate .vxe-checkbox--icon::after {
+    content: "";
+    position: absolute;
+    top: 6.5px;
+    left: 3px;
+    width: 8px;
+    height: 2px;
+    border-radius: 1px;
+    background-color: var(--ui-primary-foreground);
+  }
+}

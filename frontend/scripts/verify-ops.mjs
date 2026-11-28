@@ -14,6 +14,7 @@ import { execFileSync } from "node:child_process"
 const BASE = process.env.BASE || "http://127.0.0.1:5001"
 const USER = process.env.ADMIN_USER || "admin"
 const PASS = process.env.ADMIN_PASS || "e2e12345"
+
 const SHOT = process.env.SHOT_DIR || "F:/Code/Dotnet/OpenList.Net/.e2e"
 const ROOT = process.env.E2E_ROOT || "G:\\Share\\ol-v2-ops"
 
@@ -105,7 +106,12 @@ async function moreMenu(item) {
   await ensureNoDialog()
   await page.locator("button:has-text('更多')").first().click()
   await page.waitForTimeout(250)
-  await page.locator(".el-dropdown-menu__item").filter({ hasText: item }).first().click()
+  // 「更多」菜单已迁到 UiDropdown（role=menu）；保留 EP 的类名做兜底。
+  await page
+    .locator('.ui-dropdown__item, .el-dropdown-menu__item')
+    .filter({ hasText: item })
+    .first()
+    .click()
   await page.waitForTimeout(350)
 }
 
@@ -129,7 +135,7 @@ const token = await page.evaluate(() => localStorage.getItem("token"))
 // ---------- 进入挂载点 ----------
 await page.goto(`${BASE}/files?path=/e2e`, { waitUntil: "networkidle" })
 await waitList()
-const totalTag = await page.locator(".ol-files-bar .el-tag").last().textContent().catch(() => "")
+const totalTag = await page.locator(".ol-files-bar [data-slot=tag]").last().textContent().catch(() => "")
 check("挂载点列出 44 项", /共 44 项/.test(totalTag || ""), `tag="${totalTag}"`)
 check("可写（工具栏出现「更多」）", (await page.locator("button:has-text('更多')").count()) > 0)
 
@@ -240,7 +246,7 @@ check(
 // ---------- 7. 离线下载（未配置工具 → 禁用）----------
 await moreMenu("离线下载")
 check("离线下载对话框打开", (await page.locator(".el-dialog:visible .el-dialog__title:has-text('离线下载')").count()) > 0)
-const offlineAlert = await page.locator(".el-dialog:visible .el-alert").innerText().catch(() => "")
+const offlineAlert = await page.locator(".el-dialog:visible [data-slot=alert]").innerText().catch(() => "")
 const submitDisabled = await page
   .locator(".el-dialog:visible button:has-text('提交任务')")
   .first()

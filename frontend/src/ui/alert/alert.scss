@@ -1,0 +1,142 @@
+@use "../styles/mixins" as *;
+
+// ============================================================================
+// Alert —— shadcn 的 Alert 结构 + Element Plus 的 ElAlert 语义
+// ----------------------------------------------------------------------------
+// 结构：icon / body(title+description) / close 三段，flex 布局。
+// 颜色只靠 --ui-alert-* 三个变量，effect 用 data-effect 覆盖同一组变量。
+// ============================================================================
+
+@mixin alert-tone($color) {
+  --ui-alert-bg: color-mix(in srgb, #{$color} 8%, var(--ui-card));
+  --ui-alert-fg: #{$color};
+  --ui-alert-border: color-mix(in srgb, #{$color} 30%, transparent);
+
+  &[data-effect="dark"] {
+    --ui-alert-bg: #{$color};
+    --ui-alert-fg: #fff;
+    --ui-alert-border: #{$color};
+
+    .ui-alert__description {
+      color: color-mix(in srgb, #fff 82%, transparent);
+    }
+  }
+}
+
+.ui-alert {
+  --ui-alert-bg: var(--ui-card);
+  --ui-alert-fg: var(--ui-foreground);
+  --ui-alert-border: var(--ui-border);
+
+  box-sizing: border-box;
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  padding: 12px 14px;
+  border: 1px solid var(--ui-alert-border);
+  border-radius: var(--ui-radius);
+  background-color: var(--ui-alert-bg);
+  color: var(--ui-alert-fg);
+  font-size: var(--ui-font-md);
+  line-height: 1.5;
+
+  @include color-transition;
+
+  &--default {
+    --ui-alert-bg: var(--ui-card);
+    --ui-alert-fg: var(--ui-foreground);
+    --ui-alert-border: var(--ui-border);
+  }
+
+  &--info {
+    @include alert-tone(var(--ui-primary));
+  }
+
+  &--success {
+    @include alert-tone(var(--ui-success));
+  }
+
+  &--warning {
+    @include alert-tone(var(--ui-warning));
+  }
+
+  &--destructive {
+    @include alert-tone(var(--ui-destructive));
+  }
+
+  // ---- 内部 ----
+
+  &__icon {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 22px;
+
+    svg {
+      width: 18px;
+      height: 18px;
+    }
+  }
+
+  &__body {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  &__title {
+    font-weight: 600;
+    line-height: 1.5;
+  }
+
+  &__description {
+    color: var(--ui-subtle-foreground);
+    font-size: var(--ui-font-sm);
+    line-height: 1.55;
+
+    // EP 把 description 当默认 slot 用；两者混排时不要多出空隙
+    > :first-child {
+      margin-top: 0;
+    }
+  }
+
+  &__close {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--ui-radius-sm);
+    background: transparent;
+    color: currentColor;
+    font-size: 14px;
+    line-height: 1;
+    opacity: 0.6;
+    cursor: pointer;
+
+    @include color-transition;
+
+    &:hover {
+      background-color: color-mix(in srgb, currentColor 14%, transparent);
+      opacity: 1;
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--ui-ring);
+      outline-offset: 1px;
+    }
+  }
+
+  &--center {
+    align-items: center;
+  }
+}

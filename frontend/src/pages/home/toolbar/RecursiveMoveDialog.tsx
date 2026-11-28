@@ -1,12 +1,20 @@
 import { computed, defineComponent, ref, watch, type PropType } from "vue"
 import {
-  ElAlert,
-  ElButton,
-  ElDialog,
-  ElMessage,
-  ElOption,
-  ElSelect,
-} from "element-plus"
+  UiAlert,
+  UiButton,
+  UiDialog,
+  UiDialogBackdrop,
+  UiDialogBody,
+  UiDialogClose,
+  UiDialogFooter,
+  UiDialogHeader,
+  UiDialogPopup,
+  UiDialogPortal,
+  UiDialogTitle,
+  UiSelect,
+  UiSelectOption,
+  toast,
+} from "~/ui"
 import { fsRecursiveMove } from "~/api/fs"
 import FolderPickerDialog from "~/components/FolderPickerDialog"
 import { pathJoin } from "~/utils/path"
@@ -59,21 +67,21 @@ export default defineComponent({
     async function submit() {
       if (!props.target) return
       if (!dstDir.value) {
-        ElMessage.warning("请先选择目标目录")
+        toast.warning("请先选择目标目录")
         return
       }
       if (dstDir.value === props.dir) {
-        ElMessage.warning("目标目录不能是当前目录")
+        toast.warning("目标目录不能是当前目录")
         return
       }
       busy.value = true
       try {
         const resp = await fsRecursiveMove(srcPath.value, dstDir.value, policy.value)
         if (resp.code !== 200) {
-          ElMessage.error(resp.message || "移动失败")
+          toast.error(resp.message || "移动失败")
           return
         }
-        ElMessage.success("已移动")
+        toast.success("已移动")
         emit("done")
         close()
       } finally {
@@ -83,57 +91,62 @@ export default defineComponent({
 
     return () => (
       <>
-        <ElDialog
-          modelValue={props.visible}
-          title="递归移动"
-          width="520px"
-          onUpdate:modelValue={(v: boolean) => emit("update:visible", v)}
-          v-slots={{
-            default: () => (
-              <div class="ol-dialog-col">
-                <div class="ol-dialog-field">
-                  <span class="ol-dialog-label">源目录</span>
-                  <span class="ol-dialog-path">{srcPath.value || "-"}</span>
-                </div>
-                <div class="ol-dialog-field">
-                  <span class="ol-dialog-label">目标目录</span>
-                  <div class="ol-dialog-row">
-                    <span class="ol-dialog-path">{dstDir.value || "未选择"}</span>
-                    <ElButton size="small" onClick={() => (pickerVisible.value = true)}>
-                      选择
-                    </ElButton>
+        <UiDialog
+          open={props.visible}
+          onOpenChange={(open: boolean) => emit("update:visible", open)}
+        >
+          <UiDialogPortal>
+            <UiDialogBackdrop />
+            <UiDialogPopup style={{ "--ui-dialog-width": "520px" }}>
+              <UiDialogHeader>
+                <UiDialogTitle>递归移动</UiDialogTitle>
+              </UiDialogHeader>
+              <UiDialogBody>
+                <div class="ol-dialog-col">
+                  <div class="ol-dialog-field">
+                    <span class="ol-dialog-label">源目录</span>
+                    <span class="ol-dialog-path">{srcPath.value || "-"}</span>
                   </div>
+                  <div class="ol-dialog-field">
+                    <span class="ol-dialog-label">目标目录</span>
+                    <div class="ol-dialog-row">
+                      <span class="ol-dialog-path">{dstDir.value || "未选择"}</span>
+                      <UiButton size="sm" onClick={() => (pickerVisible.value = true)}>
+                        选择
+                      </UiButton>
+                    </div>
+                  </div>
+                  <div class="ol-dialog-field">
+                    <span class="ol-dialog-label">冲突处理</span>
+                    <UiSelect
+                      modelValue={policy.value}
+                      size="sm"
+                      style={{ width: "200px" }}
+                      onUpdate:modelValue={(value: string | number) => (policy.value = Number(value))}
+                    >
+                      <UiSelectOption label="跳过已存在的文件" value={0} />
+                      <UiSelectOption label="覆盖已存在的文件" value={1} />
+                    </UiSelect>
+                  </div>
+                  <UiAlert
+                    type="warning"
+                    showIcon={true}
+                    closable={false}
+                    title="整棵树会被搬到目标目录，源目录随后被移除。大目录耗时较长，请勿关闭页面。"
+                  />
                 </div>
-                <div class="ol-dialog-field">
-                  <span class="ol-dialog-label">冲突处理</span>
-                  <ElSelect
-                    modelValue={policy.value}
-                    size="small"
-                    style={{ width: "200px" }}
-                    onUpdate:modelValue={(v: number) => (policy.value = Number(v))}
-                  >
-                    <ElOption label="跳过已存在的文件" value={0} />
-                    <ElOption label="覆盖已存在的文件" value={1} />
-                  </ElSelect>
-                </div>
-                <ElAlert
-                  type="warning"
-                  showIcon={true}
-                  closable={false}
-                  title="整棵树会被搬到目标目录，源目录随后被移除。大目录耗时较长，请勿关闭页面。"
-                />
-              </div>
-            ),
-            footer: () => (
-              <div class="ol-dialog-footer">
-                <ElButton onClick={close}>取消</ElButton>
-                <ElButton type="primary" loading={busy.value} onClick={submit}>
+              </UiDialogBody>
+              <UiDialogFooter>
+                <UiDialogClose asChild>
+                  <UiButton>取消</UiButton>
+                </UiDialogClose>
+                <UiButton variant="default" loading={busy.value} onClick={submit}>
                   开始移动
-                </ElButton>
-              </div>
-            ),
-          }}
-        />
+                </UiButton>
+              </UiDialogFooter>
+            </UiDialogPopup>
+          </UiDialogPortal>
+        </UiDialog>
         <FolderPickerDialog
           visible={pickerVisible.value}
           title="选择目标目录"

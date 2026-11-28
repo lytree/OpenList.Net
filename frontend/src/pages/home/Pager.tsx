@@ -1,5 +1,5 @@
 import { computed, defineComponent } from "vue"
-import { ElButton, ElIcon, ElOption, ElSelect } from "element-plus"
+import { UiButton, UiIcon, UiSelect, UiSelectOption } from "~/ui"
 import { ArrowLeft, ArrowRight } from "@element-plus/icons-vue"
 import { pageList, PAGE_SIZES } from "~/utils/list"
 
@@ -37,33 +37,33 @@ export default defineComponent({
       <div class="ol-pager">
         <span class="ol-pager-total">共 {props.total} 项</span>
         <div class="ol-pager-actions">
-          <ElSelect
+          <UiSelect
             modelValue={props.pageSize}
             size="small"
             style={{ width: "104px" }}
-            onUpdate:modelValue={(v: number) => emit("update:pageSize", Number(v))}
+            onUpdate:modelValue={(v: unknown) => emit("update:pageSize", Number(v))}
           >
             {PAGE_SIZES.map((size) => (
-              <ElOption key={size} label={`${size} 条/页`} value={size} />
+              <UiSelectOption key={size} label={`${size} 条/页`} value={size} />
             ))}
-          </ElSelect>
-          <ElButton
+          </UiSelect>
+          <UiButton
             size="small"
             text={true}
             disabled={props.page <= 1}
             onClick={() => goto(props.page - 1)}
           >
-            <ElIcon>
+            <UiIcon>
               <ArrowLeft />
-            </ElIcon>
-          </ElButton>
+            </UiIcon>
+          </UiButton>
           {items.value.map((item, index) =>
             item === "…" ? (
               <span key={`gap-${index}`} class="ol-pager-gap">
                 …
               </span>
             ) : (
-              <ElButton
+              <UiButton
                 key={item}
                 size="small"
                 text={item !== props.page}
@@ -72,19 +72,19 @@ export default defineComponent({
                 onClick={() => goto(item)}
               >
                 {item}
-              </ElButton>
+              </UiButton>
             ),
           )}
-          <ElButton
+          <UiButton
             size="small"
             text={true}
             disabled={props.page >= props.pages}
             onClick={() => goto(props.page + 1)}
           >
-            <ElIcon>
+            <UiIcon>
               <ArrowRight />
-            </ElIcon>
-          </ElButton>
+            </UiIcon>
+          </UiButton>
         </div>
       </div>
     )

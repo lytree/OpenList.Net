@@ -1,5 +1,5 @@
 import { defineComponent, onUnmounted, ref, watch, type PropType } from "vue"
-import { ElButton, ElIcon, ElOption, ElSelect, ElTag } from "element-plus"
+import { UiButton, UiIcon, UiSelect, UiSelectOption, UiTag } from "~/ui"
 import { Close } from "@element-plus/icons-vue"
 import { t } from "~/i18n"
 
@@ -102,12 +102,12 @@ export default defineComponent({
       <div class="ol-mediaplayer">
         <div class="ol-mediaplayer-bar">
           <span class="ol-mediaplayer-title">{props.title}</span>
-          <ElTag size="small" type="info">
+          <UiTag size="small" type="info">
             {t("media.resume_hint")}
-          </ElTag>
-          <ElSelect
+          </UiTag>
+          <UiSelect
             modelValue={rate.value}
-            size="small"
+            size="xs"
             style={{ width: "90px" }}
             onUpdate:modelValue={(value: string) => {
               rate.value = Number(value)
@@ -115,13 +115,13 @@ export default defineComponent({
             }}
           >
             {RATES.map((value) => (
-              <ElOption key={value} label={`${value}x`} value={value} />
+              <UiSelectOption key={value} label={`${value}x`} value={value} />
             ))}
-          </ElSelect>
-          <ElButton size="small" onClick={() => emit("close")}>
-            <ElIcon style={{ marginRight: "4px" }}><Close /></ElIcon>
+          </UiSelect>
+          <UiButton size="small" onClick={() => emit("close")}>
+            <UiIcon style={{ marginRight: "4px" }}><Close /></UiIcon>
             {t("media.stop")}
-          </ElButton>
+          </UiButton>
         </div>
         {failed.value ? (
           <div class="ol-mediaplayer-failed">{t("media.play_failed")}</div>

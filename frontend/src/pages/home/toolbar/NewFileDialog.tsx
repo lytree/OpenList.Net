@@ -1,5 +1,19 @@
 import { defineComponent, ref, watch } from "vue"
-import { ElButton, ElCheckbox, ElDialog, ElInput, ElMessage } from "element-plus"
+import {
+  UiButton,
+  UiCheckbox,
+  UiDialog,
+  UiDialogBackdrop,
+  UiDialogBody,
+  UiDialogClose,
+  UiDialogFooter,
+  UiDialogHeader,
+  UiDialogPopup,
+  UiDialogPortal,
+  UiDialogTitle,
+  UiInput,
+  toast,
+} from "~/ui"
 import { fsPutFile } from "~/api/fs"
 import { pathJoin } from "~/utils/path"
 
@@ -46,11 +60,11 @@ export default defineComponent({
     async function submit() {
       const trimmed = name.value.trim()
       if (!trimmed) {
-        ElMessage.warning("请输入文件名")
+        toast.warning("请输入文件名")
         return
       }
       if (trimmed.includes("/") || trimmed.includes("\\")) {
-        ElMessage.warning("文件名不能包含路径分隔符")
+        toast.warning("文件名不能包含路径分隔符")
         return
       }
       saving.value = true
@@ -61,10 +75,10 @@ export default defineComponent({
           overwrite.value,
         )
         if (resp.code !== 200) {
-          ElMessage.error(resp.message || "创建失败")
+          toast.error(resp.message || "创建失败")
           return
         }
-        ElMessage.success("已创建")
+        toast.success("已创建")
         emit("saved")
         close()
       } finally {
@@ -72,45 +86,53 @@ export default defineComponent({
       }
     }
 
+    // 弹窗是「零件」拼的：Root 管状态、Portal 决定去哪、Popup 才是那张卡片。
+    // 调用方仍然只写 `visible` / `onUpdate:visible`，页面代码不用跟着改。
     return () => (
-      <ElDialog
-        modelValue={props.visible}
-        title="新建文件"
-        width="420px"
-        onUpdate:modelValue={(v: boolean) => emit("update:visible", v)}
-        v-slots={{
-          default: () => (
-            <div
-              class="ol-dialog-col"
-              onKeydown={(e: KeyboardEvent) => {
-                if (e.key === "Enter") void submit()
-              }}
-            >
-              <ElInput
-                modelValue={name.value}
-                placeholder="文件名（含扩展名，如 notes.md）"
-                onUpdate:modelValue={(v: string) => (name.value = v)}
-              />
-              <ElCheckbox
-                modelValue={overwrite.value}
-                onUpdate:modelValue={(v: string | number | boolean) =>
-                  (overwrite.value = Boolean(v))
-                }
-              >
-                覆盖同名文件
-              </ElCheckbox>
-            </div>
-          ),
-          footer: () => (
-            <div class="ol-dialog-footer">
-              <ElButton onClick={close}>取消</ElButton>
-              <ElButton type="primary" loading={saving.value} onClick={submit}>
+      <UiDialog
+        open={props.visible}
+        onOpenChange={(open: boolean) => emit("update:visible", open)}
+      >
+        <UiDialogPortal>
+          <UiDialogBackdrop />
+          <UiDialogPopup
+            style={{ "--ui-dialog-width": "420px" }}
+            onKeydown={(event: KeyboardEvent) => {
+              if (event.key === "Enter" && !event.isComposing) void submit()
+            }}
+          >
+            <UiDialogHeader>
+              <UiDialogTitle>新建文件</UiDialogTitle>
+            </UiDialogHeader>
+            <UiDialogBody>
+              <div class="ol-dialog-col">
+                <UiInput
+                  modelValue={name.value}
+                  placeholder="文件名（含扩展名，如 notes.md）"
+                  data-autofocus=""
+                  onUpdate:modelValue={(value: string) => (name.value = value)}
+                />
+                <UiCheckbox
+                  modelValue={overwrite.value}
+                  onUpdate:modelValue={(value: string | number | boolean) =>
+                    (overwrite.value = Boolean(value))
+                  }
+                >
+                  覆盖同名文件
+                </UiCheckbox>
+              </div>
+            </UiDialogBody>
+            <UiDialogFooter>
+              <UiDialogClose asChild>
+                <UiButton>取消</UiButton>
+              </UiDialogClose>
+              <UiButton variant="default" loading={saving.value} onClick={submit}>
                 创建
-              </ElButton>
-            </div>
-          ),
-        }}
-      />
+              </UiButton>
+            </UiDialogFooter>
+          </UiDialogPopup>
+        </UiDialogPortal>
+      </UiDialog>
     )
   },
 })

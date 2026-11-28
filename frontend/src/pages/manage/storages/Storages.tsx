@@ -1,14 +1,7 @@
 import { defineComponent, ref, onMounted } from "vue"
 import { useRouter } from "vue-router"
-import {
-  ElAlert,
-  ElButton,
-  ElCard,
-  ElIcon,
-  ElMessage,
-  ElMessageBox,
-  ElTag,
-} from "element-plus"
+import { ElMessageBox } from "element-plus"
+import { UiAlert, UiButton, UiCard, UiIcon, UiTag, toast } from "~/ui"
 import { VexTable, VexColumn } from "~/components/table"
 import { Delete, Edit, Plus, Refresh, VideoPause, VideoPlay } from "@element-plus/icons-vue"
 import {
@@ -60,17 +53,17 @@ export default defineComponent({
       }
       const resp = await deleteStorage(row.id)
       if (resp.code !== 200) {
-        ElMessage.error(resp.message)
+        toast.error(resp.message)
         return
       }
-      ElMessage.success(t("global.delete_success"))
+      toast.success(t("global.delete_success"))
       await load()
     }
 
     async function onToggle(row: StorageWithDriver) {
       const resp = row.disabled ? await enableStorage(row.id) : await disableStorage(row.id)
       if (resp.code !== 200) {
-        ElMessage.error(resp.message)
+        toast.error(resp.message)
         return
       }
       await load()
@@ -79,40 +72,40 @@ export default defineComponent({
     async function onReloadAll() {
       const resp = await loadAllStorages()
       if (resp.code !== 200) {
-        ElMessage.error(resp.message)
+        toast.error(resp.message)
         return
       }
-      ElMessage.success(t("storages.other.start_load_success"))
+      toast.success(t("storages.other.start_load_success"))
       await load()
     }
 
     return () => (
       <div class="ol-manage-page">
-        <ElCard shadow="never">
+        <UiCard shadow="never">
           <div class="ol-manage-toolbar">
             <h2 class="ol-manage-h2">{t("manage.sidemenu.storages")}</h2>
             <div class="ol-manage-actions">
-              <ElButton size="small" onClick={onReloadAll}>
-                <ElIcon>
+              <UiButton size="small" onClick={onReloadAll}>
+                <UiIcon>
                   <Refresh />
-                </ElIcon>
+                </UiIcon>
                 {t("storages.other.load_all")}
-              </ElButton>
-              <ElButton
+              </UiButton>
+              <UiButton
                 size="small"
                 type="primary"
                 onClick={() => router.push("/@manage/storages/edit")}
               >
-                <ElIcon>
+                <UiIcon>
                   <Plus />
-                </ElIcon>
+                </UiIcon>
                 {t("global.add")}
-              </ElButton>
+              </UiButton>
             </div>
           </div>
 
           {error.value && (
-            <ElAlert type="error" showIcon={true} title={error.value} closable={false} />
+            <UiAlert type="error" showIcon={true} title={error.value} closable={false} />
           )}
 
           <VexTable data={list.value} size="small" style={{ width: "100%" }}>
@@ -125,7 +118,7 @@ export default defineComponent({
               {{
                 default: ({ row }) => {
                   const r = row as unknown as StorageWithDriver
-                  return <ElTag size="small" type="info">{r.driver_name || r.driver}</ElTag>
+                  return <UiTag size="small" type="info">{r.driver_name || r.driver}</UiTag>
                 },
               }}
             </VexColumn>
@@ -136,9 +129,9 @@ export default defineComponent({
                   const r = row as unknown as StorageWithDriver
                   const off = r.disabled || r.status === "disabled"
                   return (
-                    <ElTag size="small" type={off ? "info" : "success"}>
+                    <UiTag size="small" type={off ? "info" : "success"}>
                       {t(`storages.table_fields.status.${off ? "disabled" : "work"}`)}
-                    </ElTag>
+                    </UiTag>
                   )
                 },
               }}
@@ -155,39 +148,39 @@ export default defineComponent({
                   const r = row as unknown as StorageWithDriver
                   return (
                     <div class="ol-manage-row-ops">
-                      <ElButton
+                      <UiButton
                         size="small"
                         text={true}
                         type="primary"
                         onClick={() => router.push(`/@manage/storages/edit/${r.id}`)}
                       >
-                        <ElIcon>
+                        <UiIcon>
                           <Edit />
-                        </ElIcon>
+                        </UiIcon>
                         {t("global.edit")}
-                      </ElButton>
-                      <ElButton size="small" text={true} onClick={() => onToggle(r)}>
-                        <ElIcon>{r.disabled ? <VideoPlay /> : <VideoPause />}</ElIcon>
+                      </UiButton>
+                      <UiButton size="small" text={true} onClick={() => onToggle(r)}>
+                        <UiIcon>{r.disabled ? <VideoPlay /> : <VideoPause />}</UiIcon>
                         {r.disabled ? t("global.enable") : t("global.disable")}
-                      </ElButton>
-                      <ElButton
+                      </UiButton>
+                      <UiButton
                         size="small"
                         text={true}
                         type="danger"
                         onClick={() => onDelete(r)}
                       >
-                        <ElIcon>
+                        <UiIcon>
                           <Delete />
-                        </ElIcon>
+                        </UiIcon>
                         {t("global.delete")}
-                      </ElButton>
+                      </UiButton>
                     </div>
                   )
                 },
               }}
             </VexColumn>
           </VexTable>
-        </ElCard>
+        </UiCard>
       </div>
     )
   },

@@ -1,0 +1,118 @@
+@use "../styles/mixins" as *;
+
+// ============================================================================
+// Progress —— 8px 轨道 + 主色条（shadcn 的 Progress 就是「一条圆角槽 + 一条填充」）
+// ----------------------------------------------------------------------------
+// 斜纹用 repeating-linear-gradient 画在填充条上，而不是叠一层伪元素：
+// 条纹要跟着条的宽度走（宽度变了条纹不该被拉伸），画在条自己身上最省事。
+// ============================================================================
+
+.ui-progress {
+  --ui-progress-h: 8px;
+
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+
+  &__track {
+    position: relative;
+    flex: 1 1 auto;
+    // 同 Input：flex 里不给 min-width:0 就会被长内容撑破
+    min-width: 0;
+    height: var(--ui-progress-h);
+    overflow: hidden;
+    border-radius: var(--ui-radius-full);
+    background-color: var(--ui-muted);
+  }
+
+  &__bar {
+    height: 100%;
+    border-radius: inherit;
+    background-color: var(--ui-primary);
+    transition: width 200ms var(--ui-ease);
+  }
+
+  &__text {
+    flex: none;
+    min-width: 34px;
+    color: var(--ui-muted-foreground);
+    font-size: var(--ui-font-sm);
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+  }
+
+  /* ---- 语义色：进度条也会表达结果（扫描失败 / 部分成功） ---- */
+
+  &--success &__bar {
+    background-color: var(--ui-success);
+  }
+
+  &--warning &__bar {
+    background-color: var(--ui-warning);
+  }
+
+  &--error &__bar {
+    background-color: var(--ui-destructive);
+  }
+
+  /* ---- 斜纹：45°，两色相间，向右滚动 ---- */
+
+  &.is-striped &__bar {
+    background-image: linear-gradient(
+      45deg,
+      rgb(255 255 255 / 0.22) 25%,
+      transparent 25%,
+      transparent 50%,
+      rgb(255 255 255 / 0.22) 50%,
+      rgb(255 255 255 / 0.22) 75%,
+      transparent 75%
+    );
+    background-size: 16px 16px;
+    animation: ui-progress-stripe 900ms linear infinite;
+  }
+
+  /* ---- 不定长：条自己来回跑，宽度不表示进度 ---- */
+
+  &.is-indeterminate &__bar {
+    width: 40% !important;
+    animation: ui-progress-slide 1.4s var(--ui-ease) infinite;
+  }
+
+  &.is-indeterminate &__text {
+    display: none;
+  }
+}
+
+@keyframes ui-progress-stripe {
+  from {
+    background-position: 0 0;
+  }
+
+  to {
+    // 位移一个「条纹周期」，循环处才看不出接缝
+    background-position: 16px 0;
+  }
+}
+
+@keyframes ui-progress-slide {
+  from {
+    margin-left: -40%;
+  }
+
+  to {
+    margin-left: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-progress__bar {
+    transition: none;
+  }
+
+  .ui-progress.is-striped .ui-progress__bar,
+  .ui-progress.is-indeterminate .ui-progress__bar {
+    animation: none;
+  }
+}

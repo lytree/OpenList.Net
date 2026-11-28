@@ -1,5 +1,6 @@
 import { computed, defineComponent, ref, type PropType } from "vue"
-import { ElAlert, ElOption, ElSelect, ElSkeleton, ElSwitch } from "element-plus"
+import { ElSwitch } from "element-plus"
+import { UiAlert, UiSelect, UiSelectOption, UiSkeleton } from "~/ui"
 import { t } from "~/i18n"
 import { TEXT_ENCODINGS, useTextContent, type TextEncoding } from "./useTextContent"
 import type { PreviewChildProps } from "./types"
@@ -36,16 +37,16 @@ export default defineComponent({
     return () => (
       <div class="ol-text-preview">
         <div class="ol-preview-toolbar">
-          <ElSelect
+          <UiSelect
             modelValue={encoding.value}
-            size="small"
+            size="xs"
             style={{ width: "150px" }}
             onUpdate:modelValue={onEncodingChange}
           >
             {TEXT_ENCODINGS.map((item) => (
-              <ElOption key={item.value} label={item.label} value={item.value} />
+              <UiSelectOption key={item.value} label={item.label} value={item.value} />
             ))}
-          </ElSelect>
+          </UiSelect>
           <span class="ol-preview-hint">{t("home.preview.word_wrap")}</span>
           <ElSwitch modelValue={wrap.value} size="small" onUpdate:modelValue={onWrapChange} />
           <span class="ol-preview-hint">
@@ -57,11 +58,11 @@ export default defineComponent({
 
         <div class="ol-text-scroll">
           {tooLarge.value ? (
-            <ElAlert type="info" showIcon={true} closable={false} title={t("home.preview.too_large")} />
+            <UiAlert type="info" showIcon={true} closable={false} title={t("home.preview.too_large")} />
           ) : error.value ? (
-            <ElAlert type="error" showIcon={true} closable={false} title={error.value} />
+            <UiAlert type="error" showIcon={true} closable={false} title={error.value} />
           ) : loading.value ? (
-            <ElSkeleton rows={12} animated={true} />
+            <UiSkeleton rows={12} animated={true} />
           ) : (
             <pre class={wrap.value ? "ol-plain-text is-wrap" : "ol-plain-text"}>
               {text.value}

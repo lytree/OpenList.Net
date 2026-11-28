@@ -1,0 +1,47 @@
+@use "../styles/mixins" as *;
+
+// ============================================================================
+// Space / Stack —— flex 布局的间距组件（Element Plus 的 ElSpace 语义）
+// ----------------------------------------------------------------------------
+// 只做一件事：把 gap / 方向 / 换行 / 对齐暴露成 props，避免 1900 处调用点里
+// 到处写 `style="display:flex;gap:8px"`。EP 的 small/default/large 三档保留。
+// ============================================================================
+
+.ui-space {
+  display: inline-flex;
+  gap: var(--ui-space-gap);
+
+  &--vertical {
+    flex-direction: column;
+  }
+
+  &--wrap {
+    flex-wrap: wrap;
+  }
+
+  &--fill {
+    display: flex;
+    width: 100%;
+  }
+
+  &--inline {
+    display: inline-flex;
+  }
+
+  // EP 的 alignment 语义
+  &--align-start {
+    align-items: flex-start;
+  }
+
+  &--align-center {
+    align-items: center;
+  }
+
+  &--align-end {
+    align-items: flex-end;
+  }
+
+  &--align-baseline {
+    align-items: baseline;
+  }
+}

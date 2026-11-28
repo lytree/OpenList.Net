@@ -1,16 +1,7 @@
 import { defineComponent, computed, reactive, ref, onMounted } from "vue"
 import { onBeforeRouteLeave } from "vue-router"
-import {
-  ElAlert,
-  ElButton,
-  ElCard,
-  ElIcon,
-  ElInput,
-  ElMessage,
-  ElMessageBox,
-  ElTabPane,
-  ElTabs,
-} from "element-plus"
+import { ElInput, ElMessageBox, ElTabPane, ElTabs } from "element-plus"
+import { UiAlert, UiButton, UiCard, UiIcon, toast } from "~/ui"
 import { Refresh, RefreshLeft, Select } from "@element-plus/icons-vue"
 import { listSettings, resetSettingsGroup, resetToken, saveSettings } from "~/api/admin"
 import { SettingGroups, type SettingItem } from "~/api/types"
@@ -106,11 +97,11 @@ export default defineComponent({
       const resp = await saveSettings(changed)
       saving.value = false
       if (resp.code !== 200) {
-        ElMessage.error(resp.message)
+        toast.error(resp.message)
         return
       }
       for (const item of changed) baseline[item.key] = item.value
-      ElMessage.success(t("global.save_success"))
+      toast.success(t("global.save_success"))
       // 站点名 / logo / 主题色等都在公开设置里，必须强制重拉
       await settingsStore.load(true)
     }
@@ -129,10 +120,10 @@ export default defineComponent({
       }
       const resp = await resetSettingsGroup(group)
       if (resp.code !== 200) {
-        ElMessage.error(resp.message)
+        toast.error(resp.message)
         return
       }
-      ElMessage.success(t("global.update_success"))
+      toast.success(t("global.update_success"))
       await load()
       await settingsStore.load(true)
     }
@@ -147,10 +138,10 @@ export default defineComponent({
       }
       const resp = await resetToken()
       if (resp.code !== 200) {
-        ElMessage.error(resp.message)
+        toast.error(resp.message)
         return
       }
-      ElMessage.success(t("settings.reset_token_success"))
+      toast.success(t("settings.reset_token_success"))
     }
 
     function onDiscard() {
@@ -165,7 +156,7 @@ export default defineComponent({
 
     return () => (
       <div class="ol-manage-page">
-        <ElCard shadow="never">
+        <UiCard shadow="never">
           <div class="ol-manage-toolbar">
             <h2 class="ol-manage-h2">{t("manage.sidemenu.settings")}</h2>
             <div class="ol-manage-actions">
@@ -177,36 +168,36 @@ export default defineComponent({
                 modelValue={keyword.value}
                 onUpdate:modelValue={(v: string) => (keyword.value = v)}
               />
-              <ElButton size="small" loading={loading.value} onClick={load}>
-                <ElIcon>
+              <UiButton size="small" loading={loading.value} onClick={load}>
+                <UiIcon>
                   <Refresh />
-                </ElIcon>
+                </UiIcon>
                 {t("global.refresh")}
-              </ElButton>
-              <ElButton size="small" disabled={!dirtyCount.value} onClick={onDiscard}>
-                <ElIcon>
+              </UiButton>
+              <UiButton size="small" disabled={!dirtyCount.value} onClick={onDiscard}>
+                <UiIcon>
                   <RefreshLeft />
-                </ElIcon>
+                </UiIcon>
                 {t("settings.discard")}
-              </ElButton>
-              <ElButton
+              </UiButton>
+              <UiButton
                 size="small"
                 type="primary"
                 loading={saving.value}
                 disabled={!dirtyCount.value}
                 onClick={onSave}
               >
-                <ElIcon>
+                <UiIcon>
                   <Select />
-                </ElIcon>
+                </UiIcon>
                 {t("settings.save_changes")}
                 {dirtyCount.value ? ` (${dirtyCount.value})` : ""}
-              </ElButton>
+              </UiButton>
             </div>
           </div>
 
           {error.value && (
-            <ElAlert type="error" showIcon={true} title={error.value} closable={false} />
+            <UiAlert type="error" showIcon={true} title={error.value} closable={false} />
           )}
 
           <ElTabs
@@ -227,7 +218,7 @@ export default defineComponent({
           {groupItems.value.length ? (
             <SettingForm items={groupItems.value} model={model} onChange={onChange} />
           ) : (
-            <ElAlert
+            <UiAlert
               type="info"
               showIcon={true}
               closable={false}
@@ -236,14 +227,14 @@ export default defineComponent({
           )}
 
           <div class="ol-manage-form-actions ol-settings-footer">
-            <ElButton size="small" onClick={onResetGroup}>
+            <UiButton size="small" onClick={onResetGroup}>
               {t("settings.reset_group")}
-            </ElButton>
-            <ElButton size="small" type="danger" plain={true} onClick={onResetToken}>
+            </UiButton>
+            <UiButton size="small" type="danger" plain={true} onClick={onResetToken}>
               {t("settings.reset_token")}
-            </ElButton>
+            </UiButton>
           </div>
-        </ElCard>
+        </UiCard>
       </div>
     )
   },

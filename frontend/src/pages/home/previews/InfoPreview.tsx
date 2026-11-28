@@ -1,5 +1,6 @@
 import { computed, defineComponent, type PropType } from "vue"
-import { ElButton, ElDescriptions, ElDescriptionsItem, ElMessage, ElSpace, ElTag } from "element-plus"
+import { ElDescriptions, ElDescriptionsItem } from "element-plus"
+import { UiButton, UiSpace, UiTag, toast } from "~/ui"
 import { ObjType } from "~/api/types"
 import { humanSize, formatTime } from "~/utils/format"
 import { t } from "~/i18n"
@@ -16,9 +17,9 @@ const KIND_KEY: Record<number, string> = {
 async function copy(text: string) {
   try {
     await navigator.clipboard.writeText(text)
-    ElMessage.success(t("global.copied"))
+    toast.success(t("global.copied"))
   } catch {
-    ElMessage.error(t("global.clipboard_denied"))
+    toast.error(t("global.clipboard_denied"))
   }
 }
 
@@ -40,7 +41,7 @@ export default defineComponent({
         <ElDescriptions column={1} border={true} size="small">
           <ElDescriptionsItem label={t("home.obj.name")}>{props.obj.name}</ElDescriptionsItem>
           <ElDescriptionsItem label={t("home.preview.kind_label")}>
-            <ElTag size="small">{kind.value}</ElTag>
+            <UiTag size="small">{kind.value}</UiTag>
           </ElDescriptionsItem>
           <ElDescriptionsItem label={t("home.obj.size")}>{humanSize(props.obj.size)}</ElDescriptionsItem>
           <ElDescriptionsItem label={t("home.obj.modified")}>
@@ -58,25 +59,25 @@ export default defineComponent({
             <ElDescriptionsItem label={t("home.preview.provider")}>{props.provider}</ElDescriptionsItem>
           )}
           <ElDescriptionsItem label={t("home.preview.raw_link")}>
-            <ElSpace size={6} wrap={true}>
+            <UiSpace size={6} wrap={true}>
               <span class="ol-mono ol-ellipsis">{props.src}</span>
-              <ElButton size="small" text={true} type="primary" onClick={() => void copy(props.src)}>
+              <UiButton size="small" text={true} type="primary" onClick={() => void copy(props.src)}>
                 {t("global.copy")}
-              </ElButton>
-            </ElSpace>
+              </UiButton>
+            </UiSpace>
           </ElDescriptionsItem>
           <ElDescriptionsItem label={t("home.preview.download_link")}>
-            <ElSpace size={6} wrap={true}>
+            <UiSpace size={6} wrap={true}>
               <span class="ol-mono ol-ellipsis">{props.download_url}</span>
-              <ElButton
+              <UiButton
                 size="small"
                 text={true}
                 type="primary"
                 onClick={() => void copy(props.download_url)}
               >
                 {t("global.copy")}
-              </ElButton>
-            </ElSpace>
+              </UiButton>
+            </UiSpace>
           </ElDescriptionsItem>
         </ElDescriptions>
       </div>

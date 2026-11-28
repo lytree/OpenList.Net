@@ -1,0 +1,120 @@
+@use "../styles/mixins" as *;
+
+// ============================================================================
+// Tooltip —— shadcn/ui 的 Tooltip（12px 字、6px 圆角、无箭头、一层极淡投影）
+// ----------------------------------------------------------------------------
+// 浮层是 Teleport 到 body 的 fixed 元素，位置由 useFloating 写进 style，
+// 这里只负责「长什么样」。进出场用 opacity + 2px 位移，120ms 就够 ——
+// 提示是附属信息，动效再长就会打断阅读。
+// ============================================================================
+
+/// 触发器包装：本身不产生视觉，只是定位锚点。
+.ui-tooltip-trigger {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: middle;
+  max-width: 100%;
+}
+
+.ui-tooltip {
+  position: fixed;
+  z-index: var(--ui-z-popover);
+  box-sizing: border-box;
+  max-width: 280px;
+  padding: 5px 8px;
+  border-radius: var(--ui-radius-sm);
+  background-color: var(--ui-tooltip);
+  box-shadow: var(--ui-shadow-md);
+  color: var(--ui-tooltip-foreground);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.45;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  animation: ui-tooltip-in 120ms var(--ui-ease);
+
+  @include dialog-layer;
+}
+
+// 位移方向跟着落位走：从 top 落下来就从下往上淡入，反之亦然。
+.ui-tooltip[data-placement^="top"] {
+  animation-name: ui-tooltip-in-y-up;
+}
+
+.ui-tooltip[data-placement^="bottom"] {
+  animation-name: ui-tooltip-in-y-down;
+}
+
+.ui-tooltip[data-placement^="left"] {
+  animation-name: ui-tooltip-in-x-left;
+}
+
+.ui-tooltip[data-placement^="right"] {
+  animation-name: ui-tooltip-in-x-right;
+}
+
+@keyframes ui-tooltip-in {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes ui-tooltip-in-y-up {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes ui-tooltip-in-y-down {
+  from {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes ui-tooltip-in-x-left {
+  from {
+    opacity: 0;
+    transform: translateX(3px);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes ui-tooltip-in-x-right {
+  from {
+    opacity: 0;
+    transform: translateX(-3px);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-tooltip {
+    animation: none;
+  }
+}

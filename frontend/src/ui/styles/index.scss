@@ -1,0 +1,3 @@
+// 自研组件库的全局样式入口：只有 token 层需要全局输出，
+// mixin 只在各组件 scss 里 @use（不产生 CSS），组件样式由组件自己 import。
+@use "./tokens";

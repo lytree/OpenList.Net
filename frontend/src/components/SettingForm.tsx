@@ -1,5 +1,6 @@
 import { defineComponent } from "vue"
-import { ElInput, ElInputNumber, ElOption, ElSelect, ElSwitch, ElTag } from "element-plus"
+import { ElInput, ElInputNumber, ElSwitch } from "element-plus"
+import { UiSelect, UiSelectOption, UiTag } from "~/ui"
 import { SettingFlag, type SettingItem } from "~/api/types"
 import { t } from "~/i18n"
 
@@ -81,22 +82,20 @@ export default defineComponent({
           )
         case "select":
           return (
-            <ElSelect
+            <UiSelect
               modelValue={value}
               disabled={locked}
               style={{ minWidth: "260px" }}
-              onUpdate:modelValue={(v: string | number | boolean | undefined) =>
-                emit(v == null ? "" : String(v))
-              }
+              onUpdate:modelValue={(v: unknown) => emit(v == null ? "" : String(v))}
             >
               {(item.options ?? "")
                 .split(",")
                 .map((o) => o.trim())
                 .filter(Boolean)
                 .map((o) => (
-                  <ElOption key={o} label={o} value={o} />
+                  <UiSelectOption key={o} label={o} value={o} />
                 ))}
-            </ElSelect>
+            </UiSelect>
           )
         case "text":
           return (
@@ -140,9 +139,9 @@ export default defineComponent({
               <div class="ol-setting-label">
                 <span>{labelOf(item.key)}</span>
                 {flagLabel && (
-                  <ElTag size="small" type={item.flag === SettingFlag.DEPRECATED ? "info" : "warning"}>
+                  <UiTag size="small" type={item.flag === SettingFlag.DEPRECATED ? "info" : "warning"}>
                     {t(flagLabel)}
-                  </ElTag>
+                  </UiTag>
                 )}
                 <span class="ol-mono ol-setting-key">{item.key}</span>
               </div>

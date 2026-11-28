@@ -1,6 +1,7 @@
 import { computed, defineComponent, ref, type PropType } from "vue"
 import { useRoute, useRouter } from "vue-router"
-import { ElButton, ElOption, ElSelect, ElSwitch, ElTag } from "element-plus"
+import { ElSwitch } from "element-plus"
+import { UiButton, UiSelect, UiSelectOption, UiTag } from "~/ui"
 import { pathDir, pathJoin } from "~/utils/path"
 import { humanSize } from "~/utils/format"
 import { useSettingsStore } from "~/stores/settings"
@@ -147,36 +148,36 @@ export default defineComponent({
               size="small"
               onUpdate:modelValue={onToggleAutoNext}
             />
-            <ElSelect
+            <UiSelect
               modelValue={rate.value}
-              size="small"
+              size="xs"
               style={{ width: "92px" }}
               onUpdate:modelValue={onRateChange}
             >
               {RATES.map((value) => (
-                <ElOption key={value} label={`${value}x`} value={value} />
+                <UiSelectOption key={value} label={`${value}x`} value={value} />
               ))}
-            </ElSelect>
-            <ElButton size="small" disabled={playlist.value.length <= 1} onClick={playPrev}>
+            </UiSelect>
+            <UiButton size="small" disabled={playlist.value.length <= 1} onClick={playPrev}>
               {t("home.preview.prev")}
-            </ElButton>
-            <ElButton size="small" disabled={playlist.value.length <= 1} onClick={playNext}>
+            </UiButton>
+            <UiButton size="small" disabled={playlist.value.length <= 1} onClick={playNext}>
               {t("home.preview.next")}
-            </ElButton>
+            </UiButton>
           </div>
         </div>
 
         {playlist.value.length > 1 && (
           <div class="ol-playlist">
             {playlist.value.map((item, index) => (
-              <ElTag
+              <UiTag
                 key={item.name}
                 size="small"
                 class="ol-playlist-item"
                 onClick={() => playAt(index)}
               >
                 <span title={`${item.name} · ${humanSize(item.size ?? 0)}`}>{item.name}</span>
-              </ElTag>
+              </UiTag>
             ))}
           </div>
         )}

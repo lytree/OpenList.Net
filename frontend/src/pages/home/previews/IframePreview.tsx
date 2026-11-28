@@ -1,5 +1,5 @@
 import { computed, defineComponent, type PropType } from "vue"
-import { ElAlert, ElButton, ElIcon } from "element-plus"
+import { UiAlert, UiButton, UiIcon } from "~/ui"
 import { Link } from "@element-plus/icons-vue"
 import { t } from "~/i18n"
 import { convertUrl } from "./registry"
@@ -37,7 +37,7 @@ export default defineComponent({
         {url.value ? (
           <iframe class="ol-frame-el" src={url.value} title={props.obj.name} />
         ) : (
-          <ElAlert
+          <UiAlert
             type="warning"
             showIcon={true}
             closable={false}
@@ -47,17 +47,17 @@ export default defineComponent({
         {url.value && (
           <div class="ol-preview-toolbar">
             <span class="ol-preview-hint ol-ellipsis">{url.value}</span>
-            <ElButton
+            <UiButton
               size="small"
               text={true}
               type="primary"
               onClick={() => window.open(url.value, "_blank", "noopener")}
             >
-              <ElIcon style={{ marginRight: "4px" }}>
+              <UiIcon style={{ marginRight: "4px" }}>
                 <Link />
-              </ElIcon>
+              </UiIcon>
               {t("home.preview.open_in_new_window")}
-            </ElButton>
+            </UiButton>
           </div>
         )}
       </div>

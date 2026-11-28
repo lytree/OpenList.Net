@@ -1,5 +1,6 @@
 import { defineComponent, onBeforeUnmount, onMounted, ref, type PropType } from "vue"
-import { ElAlert } from "element-plus"
+
+import { UiAlert } from "~/ui"
 import { t } from "~/i18n"
 import type { PreviewChildProps } from "./types"
 
@@ -138,7 +139,7 @@ export default defineComponent({
       <div class="ol-flash-preview">
         {error.value ? (
           <div class="ol-office-body">
-            <ElAlert
+            <UiAlert
               type="error"
               showIcon={true}
               closable={false}

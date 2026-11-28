@@ -1,5 +1,6 @@
 import { defineComponent, onBeforeUnmount, onMounted, ref, type PropType } from "vue"
-import { ElAlert, ElSkeleton } from "element-plus"
+
+import { UiAlert, UiSkeleton } from "~/ui"
 import { t } from "~/i18n"
 import "asciinema-player/dist/bundle/asciinema-player.css"
 import type { PreviewChildProps } from "./types"
@@ -47,7 +48,7 @@ export default defineComponent({
       <div class="ol-asciinema-preview">
         {error.value ? (
           <div class="ol-office-body">
-            <ElAlert
+            <UiAlert
               type="error"
               showIcon={true}
               closable={false}
@@ -58,7 +59,7 @@ export default defineComponent({
           <>
             {loading.value && (
               <div class="ol-office-body">
-                <ElSkeleton rows={5} animated={true} />
+                <UiSkeleton rows={5} animated={true} />
               </div>
             )}
             <div ref={host} class="ol-asciinema-host" />

@@ -1,16 +1,6 @@
 import { defineComponent, onMounted, ref } from "vue"
 import { useRouter } from "vue-router"
-import {
-  ElButton,
-  ElDialog,
-  ElEmpty,
-  ElForm,
-  ElFormItem,
-  ElIcon,
-  ElInput,
-  ElMessage,
-  ElMessageBox,
-} from "element-plus"
+import { UiButton, UiDialog, UiDialogBackdrop, UiDialogBody, UiDialogClose, UiDialogFooter, UiDialogHeader, UiDialogPopup, UiDialogPortal, UiDialogTitle, UiEmpty, UiIcon, UiInput, confirm, toast } from "~/ui"
 import { ArrowLeft, Delete, Edit, Plus } from "@element-plus/icons-vue"
 import {
   mediaCreatePlaylist,
@@ -52,7 +42,7 @@ export default defineComponent({
       try {
         const resp = await mediaListPlaylists()
         playlists.value = resp.code === 200 ? (resp.data ?? []) : []
-        if (resp.code !== 200) ElMessage.error(resp.message)
+        if (resp.code !== 200) toast.error(resp.message)
       } finally {
         loading.value = false
       }
@@ -75,7 +65,7 @@ export default defineComponent({
     async function onSave() {
       const name = form.value.name.trim()
       if (!name) {
-        ElMessage.warning(t("media.playlist_name_required"))
+        toast.warning(t("media.playlist_name_required"))
         return
       }
       saving.value = true
@@ -86,10 +76,10 @@ export default defineComponent({
             ? await mediaCreatePlaylist(name, description || undefined)
             : await mediaUpdatePlaylist(editingId.value, { name, description })
         if (resp.code !== 200) {
-          ElMessage.error(resp.message || t("global.failed"))
+          toast.error(resp.message || t("global.failed"))
           return
         }
-        ElMessage.success(
+        toast.success(
           editingId.value === null ? t("media.playlist_created") : t("media.saved"),
         )
         dialogVisible.value = false
@@ -100,21 +90,20 @@ export default defineComponent({
     }
 
     async function onDelete(playlist: MediaPlaylistSummary) {
-      try {
-        await ElMessageBox.confirm(
-          t("media.confirm_delete_playlist", { name: playlist.name }),
-          t("media.delete"),
-          { type: "warning" },
-        )
-      } catch {
-        return
-      }
+      const ok = await confirm({
+        title: t("media.delete"),
+        description: t("media.confirm_delete_playlist", { name: playlist.name }),
+        danger: true,
+        confirmText: t("media.delete"),
+        cancelText: t("media.cancel"),
+      })
+      if (!ok) return
       const resp = await mediaDeletePlaylist(playlist.id)
       if (resp.code !== 200) {
-        ElMessage.error(resp.message || t("global.failed"))
+        toast.error(resp.message || t("global.failed"))
         return
       }
-      ElMessage.success(t("media.playlist_deleted"))
+      toast.success(t("media.playlist_deleted"))
       await load()
     }
 
@@ -149,29 +138,29 @@ export default defineComponent({
       <div class="ol-media">
         <div class="ol-media-toolbar">
           <div class="ol-media-title-row">
-            <ElButton size="small" text={true} onClick={() => router.push({ name: "media-library" })}>
-              <ElIcon style={{ marginRight: "4px" }}>
+            <UiButton size="small" text={true} onClick={() => router.push({ name: "media-library" })}>
+              <UiIcon style={{ marginRight: "4px" }}>
                 <ArrowLeft />
-              </ElIcon>
+              </UiIcon>
               {t("media.back_to_library")}
-            </ElButton>
+            </UiButton>
             <span class="ol-media-page-title">{t("media.tab_playlists")}</span>
             <span class="ol-media-page-sub">
               {t("media.playlists_count", { count: playlists.value.length })}
             </span>
           </div>
           <div class="ol-media-tools">
-            <ElButton size="small" type="primary" onClick={openCreate}>
-              <ElIcon style={{ marginRight: "4px" }}>
+            <UiButton size="small" type="primary" onClick={openCreate}>
+              <UiIcon style={{ marginRight: "4px" }}>
                 <Plus />
-              </ElIcon>
+              </UiIcon>
               {t("media.new_playlist")}
-            </ElButton>
+            </UiButton>
           </div>
         </div>
 
         {playlists.value.length === 0 && !loading.value ? (
-          <ElEmpty description={t("media.no_playlists")} />
+          <UiEmpty description={t("media.no_playlists")} />
         ) : (
           <div class="ol-media-playlist-grid">
             {playlists.value.map((playlist) => (
@@ -193,19 +182,19 @@ export default defineComponent({
                     <span>{formatTime(playlist.updated_at)}</span>
                   </div>
                   <div class="ol-media-playlist-ops">
-                    <ElButton size="small" type="primary" plain={true} onClick={() => openDetail(playlist)}>
+                    <UiButton size="small" type="primary" plain={true} onClick={() => openDetail(playlist)}>
                       {t("media.open")}
-                    </ElButton>
-                    <ElButton size="small" text={true} onClick={() => openEdit(playlist)}>
-                      <ElIcon>
+                    </UiButton>
+                    <UiButton size="small" text={true} onClick={() => openEdit(playlist)}>
+                      <UiIcon>
                         <Edit />
-                      </ElIcon>
-                    </ElButton>
-                    <ElButton size="small" text={true} type="danger" onClick={() => void onDelete(playlist)}>
-                      <ElIcon>
+                      </UiIcon>
+                    </UiButton>
+                    <UiButton size="small" text={true} type="danger" onClick={() => void onDelete(playlist)}>
+                      <UiIcon>
                         <Delete />
-                      </ElIcon>
-                    </ElButton>
+                      </UiIcon>
+                    </UiButton>
                   </div>
                 </div>
               </div>
@@ -213,42 +202,51 @@ export default defineComponent({
           </div>
         )}
 
-        <ElDialog
-          modelValue={dialogVisible.value}
-          title={t(editingId.value === null ? "media.new_playlist" : "media.edit_playlist")}
-          width="480px"
-          onUpdate:modelValue={(value: boolean) => (dialogVisible.value = value)}
+        <UiDialog
+          open={dialogVisible.value}
+          onOpenChange={(open: boolean) => (dialogVisible.value = open)}
         >
-          {{
-            default: () => (
-              <ElForm labelWidth="110px">
-                <ElFormItem label={t("media.playlist_name")} required={true}>
-                  <ElInput
-                    modelValue={form.value.name}
-                    placeholder={t("media.playlist_name_placeholder")}
-                    onUpdate:modelValue={(value: string) => (form.value.name = value)}
-                  />
-                </ElFormItem>
-                <ElFormItem label={t("media.playlist_desc")}>
-                  <ElInput
-                    modelValue={form.value.description}
-                    type="textarea"
-                    rows={2}
-                    onUpdate:modelValue={(value: string) => (form.value.description = value)}
-                  />
-                </ElFormItem>
-              </ElForm>
-            ),
-            footer: () => (
-              <div class="ol-manage-form-actions">
-                <ElButton onClick={() => (dialogVisible.value = false)}>{t("media.cancel")}</ElButton>
-                <ElButton type="primary" loading={saving.value} onClick={onSave}>
+          <UiDialogPortal>
+            <UiDialogBackdrop />
+            <UiDialogPopup style={{ "--ui-dialog-width": "480px" }}>
+              <UiDialogHeader>
+                <UiDialogTitle>
+                  {t(editingId.value === null ? "media.new_playlist" : "media.edit_playlist")}
+                </UiDialogTitle>
+              </UiDialogHeader>
+              <UiDialogBody>
+                <div class="ol-dialog-col">
+                  <div class="ol-dialog-field">
+                    <span class="ol-dialog-label">{t("media.playlist_name")}</span>
+                    <UiInput
+                      modelValue={form.value.name}
+                      placeholder={t("media.playlist_name_placeholder")}
+                      data-autofocus=""
+                      onUpdate:modelValue={(value: string) => (form.value.name = value)}
+                    />
+                  </div>
+                  <div class="ol-dialog-field">
+                    <span class="ol-dialog-label">{t("media.playlist_desc")}</span>
+                    <UiInput
+                      modelValue={form.value.description}
+                      type="textarea"
+                      rows={2}
+                      onUpdate:modelValue={(value: string) => (form.value.description = value)}
+                    />
+                  </div>
+                </div>
+              </UiDialogBody>
+              <UiDialogFooter>
+                <UiDialogClose asChild>
+                  <UiButton>{t("media.cancel")}</UiButton>
+                </UiDialogClose>
+                <UiButton variant="default" loading={saving.value} onClick={onSave}>
                   {t(editingId.value === null ? "media.create" : "global.save")}
-                </ElButton>
-              </div>
-            ),
-          }}
-        </ElDialog>
+                </UiButton>
+              </UiDialogFooter>
+            </UiDialogPopup>
+          </UiDialogPortal>
+        </UiDialog>
       </div>
     )
   },

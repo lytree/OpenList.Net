@@ -1,5 +1,5 @@
 import { computed, defineComponent, onBeforeUnmount, onMounted, ref, type PropType } from "vue"
-import { ElAlert, ElButton, ElIcon, ElMessage, ElSkeleton, ElTag } from "element-plus"
+import { UiAlert, UiButton, UiIcon, UiSkeleton, UiTag, toast } from "~/ui"
 import { Check } from "@element-plus/icons-vue"
 import { Compartment, EditorState, type Extension } from "@codemirror/state"
 import {
@@ -193,19 +193,19 @@ export default defineComponent({
         if (resp.code === 200) {
           original = view.state.doc.toString()
           dirty.value = false
-          ElMessage.success(t("home.preview.editor_saved"))
+          toast.success(t("home.preview.editor_saved"))
         } else if (resp.code === 403) {
           // 只读目录/无写权限：把原因落到界面上，别只在 toast 里闪一下
           readOnlyReason.value = resp.message || t("home.preview.editor_readonly")
           view.dispatch({
             effects: readOnlyCompartment.reconfigure(EditorState.readOnly.of(true)),
           })
-          ElMessage.error(readOnlyReason.value)
+          toast.error(readOnlyReason.value)
         } else {
-          ElMessage.error(resp.message || `HTTP ${resp.code}`)
+          toast.error(resp.message || `HTTP ${resp.code}`)
         }
       } catch (e) {
-        ElMessage.error(String((e as Error)?.message ?? e))
+        toast.error(String((e as Error)?.message ?? e))
       } finally {
         saving.value = false
       }
@@ -237,9 +237,9 @@ export default defineComponent({
       <div class="ol-editor-preview">
         <div class="ol-preview-toolbar ol-preview-toolbar-wrap">
           <div class="ol-preview-toolbar-right">
-            <ElTag size="small" type="info">
+            <UiTag size="small" type="info">
               {language.value}
-            </ElTag>
+            </UiTag>
             <span class="ol-preview-hint">
               {t("home.preview.editor_position", {
                 line: position.value.line,
@@ -248,39 +248,39 @@ export default defineComponent({
             </span>
             <span class="ol-preview-hint">{t("home.preview.editor_chars", { count: chars.value })}</span>
             {dirty.value && (
-              <ElTag size="small" type="warning">
+              <UiTag size="small" type="warning">
                 {t("home.preview.editor_dirty")}
-              </ElTag>
+              </UiTag>
             )}
             {!canEdit.value && (
-              <ElTag size="small" type="info">
+              <UiTag size="small" type="info">
                 {t("home.preview.editor_readonly")}
-              </ElTag>
+              </UiTag>
             )}
           </div>
           <div class="ol-preview-toolbar-right">
-            <ElButton
+            <UiButton
               size="small"
               type="primary"
               disabled={!canEdit.value || !dirty.value}
               loading={saving.value}
               onClick={save}
             >
-              <ElIcon style={{ marginRight: "4px" }}>
+              <UiIcon style={{ marginRight: "4px" }}>
                 <Check />
-              </ElIcon>
+              </UiIcon>
               {t("home.preview.editor_save")}
-            </ElButton>
+            </UiButton>
           </div>
         </div>
 
         {tooLarge.value ? (
           <div class="ol-office-body">
-            <ElAlert type="info" showIcon={true} closable={false} title={t("home.preview.editor_unsupported")} />
+            <UiAlert type="info" showIcon={true} closable={false} title={t("home.preview.editor_unsupported")} />
           </div>
         ) : error.value ? (
           <div class="ol-office-body">
-            <ElAlert
+            <UiAlert
               type="error"
               showIcon={true}
               closable={false}
@@ -291,12 +291,12 @@ export default defineComponent({
           <>
             {readOnlyReason.value && (
               <div class="ol-office-body">
-                <ElAlert type="warning" showIcon={true} closable={false} title={readOnlyReason.value} />
+                <UiAlert type="warning" showIcon={true} closable={false} title={readOnlyReason.value} />
               </div>
             )}
             {loading.value && (
               <div class="ol-office-body">
-                <ElSkeleton rows={10} animated={true} />
+                <UiSkeleton rows={10} animated={true} />
               </div>
             )}
             <div ref={host} class="ol-editor-host" />

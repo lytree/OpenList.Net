@@ -1,5 +1,6 @@
 import { computed, defineComponent, onBeforeUnmount, onMounted, ref, type PropType } from "vue"
-import { ElAlert, ElSkeleton } from "element-plus"
+
+import { UiAlert, UiSkeleton } from "~/ui"
 import { t } from "~/i18n"
 import type { PreviewChildProps } from "./types"
 
@@ -62,11 +63,11 @@ export default defineComponent({
       <div class="ol-office-preview">
         {tooLarge.value ? (
           <div class="ol-office-body">
-            <ElAlert type="info" showIcon={true} closable={false} title={t("home.preview.office_too_large")} />
+            <UiAlert type="info" showIcon={true} closable={false} title={t("home.preview.office_too_large")} />
           </div>
         ) : error.value ? (
           <div class="ol-office-body">
-            <ElAlert
+            <UiAlert
               type="error"
               showIcon={true}
               closable={false}
@@ -77,7 +78,7 @@ export default defineComponent({
           <div class="ol-office-scroll">
             {loading.value && (
               <div class="ol-office-body">
-                <ElSkeleton rows={8} animated={true} />
+                <UiSkeleton rows={8} animated={true} />
                 <div class="ol-preview-hint">{t("home.preview.office_loading")}</div>
               </div>
             )}

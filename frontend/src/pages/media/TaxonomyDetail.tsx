@@ -1,6 +1,6 @@
 import { computed, defineComponent, onMounted, ref, watch } from "vue"
 import { useRoute, useRouter } from "vue-router"
-import { ElButton, ElEmpty, ElIcon, ElTag } from "element-plus"
+import { UiButton, UiEmpty, UiIcon, UiTag } from "~/ui"
 import { ArrowLeft } from "@element-plus/icons-vue"
 import {
   mediaListItems,
@@ -135,21 +135,21 @@ export default defineComponent({
       <div class="ol-media">
         <div class="ol-media-toolbar">
           <div class="ol-media-title-row">
-            <ElButton size="small" text={true} onClick={backToList}>
-              <ElIcon style={{ marginRight: "4px" }}>
+            <UiButton size="small" text={true} onClick={backToList}>
+              <UiIcon style={{ marginRight: "4px" }}>
                 <ArrowLeft />
-              </ElIcon>
+              </UiIcon>
               {t(kind.value === "series" ? "media.back_to_series" : "media.back_to_studios")}
-            </ElButton>
+            </UiButton>
             <span class="ol-media-page-title">{title.value}</span>
-            <ElTag size="small" type="info">
+            <UiTag size="small" type="info">
               {t("media.item_count", { count: detail.value?.item_count ?? total.value })}
-            </ElTag>
+            </UiTag>
           </div>
         </div>
 
         {items.value.length === 0 && !loading.value ? (
-          <ElEmpty description={t("media.no_items")} />
+          <UiEmpty description={t("media.no_items")} />
         ) : (
           <MediaGrid
             items={items.value}

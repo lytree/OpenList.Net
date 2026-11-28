@@ -106,6 +106,8 @@
     flex-wrap: nowrap;
   }
 
+  .ol-bar-left .ui-breadcrumb,
+  .ol-bar-left .ui-breadcrumb,
   .ol-bar-left .el-breadcrumb {
     white-space: nowrap;
   }

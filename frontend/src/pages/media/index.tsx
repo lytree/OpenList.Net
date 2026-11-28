@@ -1,6 +1,7 @@
 import { computed, defineComponent, onMounted, ref, watch } from "vue"
 import { useRoute, useRouter } from "vue-router"
-import { ElButton, ElEmpty, ElIcon, ElInput, ElOption, ElSelect, ElTag } from "element-plus"
+import { ElInput } from "element-plus"
+import { UiButton, UiEmpty, UiIcon, UiSelect, UiSelectOption, UiTag } from "~/ui"
 import { Lock, Search } from "@element-plus/icons-vue"
 import {
   mediaBatchStates,
@@ -253,15 +254,15 @@ export default defineComponent({
       <div class="ol-media">
         <div class="ol-media-toolbar">
           <div class="ol-media-libs">
-            <ElButton
+            <UiButton
               size="small"
               type={libraryId.value === 0 ? "primary" : "default"}
               onClick={() => (libraryId.value = 0)}
             >
               {t("media.all_libraries")}
-            </ElButton>
+            </UiButton>
             {libraries.value.map((lib) => (
-              <ElButton
+              <UiButton
                 key={lib.id}
                 size="small"
                 type={libraryId.value === lib.id ? "primary" : "default"}
@@ -272,11 +273,11 @@ export default defineComponent({
                     这一格的内容不是公开的那部分 —— 否则「同一个站点，换个设备就少了几个库」
                     会被当成同步出问题。 */}
                 {lib.private && (
-                  <ElIcon style={{ marginLeft: "4px" }}>
+                  <UiIcon style={{ marginLeft: "4px" }}>
                     <Lock />
-                  </ElIcon>
+                  </UiIcon>
                 )}
-              </ElButton>
+              </UiButton>
             ))}
           </div>
           <div class="ol-media-tools">
@@ -289,16 +290,16 @@ export default defineComponent({
               style={{ width: "200px" }}
               onUpdate:modelValue={(value: string) => (keyword.value = value)}
             />
-            <ElSelect
+            <UiSelect
               modelValue={sort.value}
-              size="small"
+              size="xs"
               style={{ width: "130px" }}
               onUpdate:modelValue={(value: string) => (sort.value = value as MediaSort)}
             >
               {SORTS.map((item) => (
-                <ElOption key={item.value} label={t(item.labelKey)} value={item.value} />
+                <UiSelectOption key={item.value} label={t(item.labelKey)} value={item.value} />
               ))}
-            </ElSelect>
+            </UiSelect>
           </div>
         </div>
 
@@ -309,14 +310,14 @@ export default defineComponent({
               <div class="ol-media-facet-row">
                 <span class="ol-media-facet-label">{t("media.filter_state")}</span>
                 {STATES.map((item) => (
-                  <ElTag
+                  <UiTag
                     key={item.value || "all"}
                     size="small"
                     class={state.value === item.value ? "ol-media-chip-tag is-on" : "ol-media-chip-tag"}
                     onClick={() => (state.value = item.value)}
                   >
                     {t(item.labelKey)}
-                  </ElTag>
+                  </UiTag>
                 ))}
               </div>
             ) : null}
@@ -324,63 +325,63 @@ export default defineComponent({
               <>
                 <div class="ol-media-facet-row">
                   <span class="ol-media-facet-label">{t("media.filter_genre")}</span>
-                  <ElTag
+                  <UiTag
                     size="small"
                     class={genre.value === "" ? "ol-media-chip-tag is-on" : "ol-media-chip-tag"}
                     onClick={() => (genre.value = "")}
                   >
                     {t("media.filter_all")}
-                  </ElTag>
+                  </UiTag>
                   {facets.value.genres.slice(0, 16).map((bucket) => (
-                    <ElTag
+                    <UiTag
                       key={bucket.value}
                       size="small"
                       class={genre.value === bucket.value ? "ol-media-chip-tag is-on" : "ol-media-chip-tag"}
                       onClick={() => (genre.value = genre.value === bucket.value ? "" : bucket.value)}
                     >
                       {bucket.value} <span class="ol-media-facet-count">{bucket.count}</span>
-                    </ElTag>
+                    </UiTag>
                   ))}
                 </div>
                 <div class="ol-media-facet-row">
                   <span class="ol-media-facet-label">{t("media.filter_year")}</span>
-                  <ElTag
+                  <UiTag
                     size="small"
                     class={year.value === 0 ? "ol-media-chip-tag is-on" : "ol-media-chip-tag"}
                     onClick={() => (year.value = 0)}
                   >
                     {t("media.filter_all")}
-                  </ElTag>
+                  </UiTag>
                   {facets.value.years.slice(0, 16).map((bucket) => {
                     const value = Number(bucket.value)
                     return (
-                      <ElTag
+                      <UiTag
                         key={bucket.value}
                         size="small"
                         class={year.value === value ? "ol-media-chip-tag is-on" : "ol-media-chip-tag"}
                         onClick={() => (year.value = year.value === value ? 0 : value)}
                       >
                         {bucket.value} <span class="ol-media-facet-count">{bucket.count}</span>
-                      </ElTag>
+                      </UiTag>
                     )
                   })}
                   <span class="ol-media-facet-label" style={{ marginLeft: "12px" }}>
                     {t("media.filter_rating")}
                   </span>
-                  <ElSelect
+                  <UiSelect
                     modelValue={ratingMin.value}
-                    size="small"
+                    size="xs"
                     style={{ width: "90px" }}
                     onUpdate:modelValue={(value: number) => (ratingMin.value = Number(value))}
                   >
                     {[0, 6, 7, 8, 9].map((value) => (
-                      <ElOption
+                      <UiSelectOption
                         key={value}
                         label={value === 0 ? t("media.filter_all") : `≥ ${value}`}
                         value={value}
                       />
                     ))}
-                  </ElSelect>
+                  </UiSelect>
                 </div>
               </>
             ) : null}
@@ -388,7 +389,7 @@ export default defineComponent({
         ) : null}
 
         {libraries.value.length === 0 && !loading.value ? (
-          <ElEmpty description={t("media.no_libraries")} />
+          <UiEmpty description={t("media.no_libraries")} />
         ) : (
           <>
             <MediaGrid

@@ -121,7 +121,7 @@ async function main() {
     ok(true, "Escape closes row ctx menu")
 
     // ---- 空白右键菜单（点工具栏卡片右下角空白；卡片 padding=0 时卡片底=表格行） ----
-    const barBox = await page.locator(".ol-files .el-card").first().boundingBox()
+    const barBox = await page.locator(".ol-files [data-slot=card]").first().boundingBox()
     await page.mouse.click(barBox.x + barBox.width - 30, barBox.y + barBox.height - 8, { button: "right" })
     await ctx.waitFor({ state: "visible", timeout: 5000 })
     ok(await ctx.getByText("New folder").isVisible(), "blank ctx: new folder")
@@ -145,7 +145,7 @@ async function main() {
 
     await page.keyboard.press("Control+c")
     await page.waitForTimeout(300)
-    ok(await page.locator(".ol-files-bar .el-tag", { hasText: "⧉" }).first().isVisible(), "Ctrl+C shows clipboard tag")
+    ok(await page.locator(".ol-files-bar [data-slot=tag]", { hasText: "⧉" }).first().isVisible(), "Ctrl+C shows clipboard tag")
 
     await page.keyboard.press("Escape")
     await page.waitForTimeout(300)

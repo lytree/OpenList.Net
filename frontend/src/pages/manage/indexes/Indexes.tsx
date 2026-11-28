@@ -1,17 +1,6 @@
 import { defineComponent, ref, computed, onMounted, onUnmounted } from "vue"
-import {
-  ElAlert,
-  ElButton,
-  ElCard,
-  ElForm,
-  ElFormItem,
-  ElIcon,
-  ElInput,
-  ElInputNumber,
-  ElMessage,
-  ElMessageBox,
-  ElTag,
-} from "element-plus"
+import { ElForm, ElFormItem, ElInput, ElInputNumber, ElMessageBox } from "element-plus"
+import { UiAlert, UiButton, UiCard, UiIcon, UiTag, toast } from "~/ui"
 import { Refresh, VideoPause, VideoPlay } from "@element-plus/icons-vue"
 import {
   buildIndex,
@@ -63,7 +52,7 @@ export default defineComponent({
       const resp = await getIndexProgress()
       if (resp.code !== 200) {
         stopIndexPolling()
-        ElMessage.error(resp.message)
+        toast.error(resp.message)
         return
       }
       index.value = resp.data
@@ -75,7 +64,7 @@ export default defineComponent({
       const resp = await getScanProgress()
       if (resp.code !== 200) {
         stopScanPolling()
-        ElMessage.error(resp.message)
+        toast.error(resp.message)
         return
       }
       scan.value = resp.data
@@ -131,10 +120,10 @@ export default defineComponent({
               : await stopIndex()
       busy.value = ""
       if (resp.code !== 200) {
-        ElMessage.error(resp.message)
+        toast.error(resp.message)
         return
       }
-      ElMessage.success(t("indexes.action_success"))
+      toast.success(t("indexes.action_success"))
       await loadIndex()
       if (!indexTimer) indexTimer = setInterval(loadIndex, POLL_MS)
     }
@@ -145,10 +134,10 @@ export default defineComponent({
         action === "start" ? await startScan({ path: scanPath.value || "/", limit: 0 }) : await stopScan()
       busy.value = ""
       if (resp.code !== 200) {
-        ElMessage.error(resp.message)
+        toast.error(resp.message)
         return
       }
-      ElMessage.success(t("indexes.action_success"))
+      toast.success(t("indexes.action_success"))
       await loadScan()
       if (!scanTimer) scanTimer = setInterval(loadScan, POLL_MS)
     }
@@ -158,25 +147,25 @@ export default defineComponent({
 
     return () => (
       <div class="ol-manage-page">
-        <ElCard shadow="never">
+        <UiCard shadow="never">
           <div class="ol-manage-toolbar">
             <h2 class="ol-manage-h2">{t("indexes.index_header")}</h2>
             <div class="ol-manage-actions">
-              <ElButton size="small" loading={busy.value === "refresh"} onClick={loadIndex}>
-                <ElIcon>
+              <UiButton size="small" loading={busy.value === "refresh"} onClick={loadIndex}>
+                <UiIcon>
                   <Refresh />
-                </ElIcon>
+                </UiIcon>
                 {t("global.refresh")}
-              </ElButton>
+              </UiButton>
             </div>
           </div>
 
           <div class="ol-stat-row">
             <div class="ol-stat">
               <span class="ol-stat-label">{t("indexes.task_status")}</span>
-              <ElTag size="small" type={indexRunning.value ? "warning" : "success"}>
+              <UiTag size="small" type={indexRunning.value ? "warning" : "success"}>
                 {indexRunning.value ? t("indexes.running") : t("indexes.idle")}
-              </ElTag>
+              </UiTag>
             </div>
             <div class="ol-stat">
               <span class="ol-stat-label">{t("indexes.obj_count")}</span>
@@ -193,7 +182,7 @@ export default defineComponent({
           </div>
 
           {index.value.error && (
-            <ElAlert
+            <UiAlert
               type="error"
               showIcon={true}
               closable={false}
@@ -230,31 +219,31 @@ export default defineComponent({
           </ElForm>
 
           <div class="ol-manage-form-actions">
-            <ElButton
+            <UiButton
               type="primary"
               loading={busy.value === "build"}
               disabled={indexRunning.value}
               onClick={() => runIndex("build")}
             >
               {t("indexes.rebuild")}
-            </ElButton>
-            <ElButton
+            </UiButton>
+            <UiButton
               loading={busy.value === "update"}
               disabled={indexRunning.value}
               onClick={() => runIndex("update")}
             >
               {t("indexes.update")}
-            </ElButton>
-            <ElButton loading={busy.value === "stop"} disabled={!indexRunning.value} onClick={() => runIndex("stop")}>
+            </UiButton>
+            <UiButton loading={busy.value === "stop"} disabled={!indexRunning.value} onClick={() => runIndex("stop")}>
               {t("indexes.stop")}
-            </ElButton>
-            <ElButton type="danger" plain={true} loading={busy.value === "clear"} disabled={indexRunning.value} onClick={() => runIndex("clear")}>
+            </UiButton>
+            <UiButton type="danger" plain={true} loading={busy.value === "clear"} disabled={indexRunning.value} onClick={() => runIndex("clear")}>
               {t("indexes.clear")}
-            </ElButton>
+            </UiButton>
           </div>
-        </ElCard>
+        </UiCard>
 
-        <ElCard shadow="never" class="ol-manage-card-gap">
+        <UiCard shadow="never" class="ol-manage-card-gap">
           <div class="ol-manage-toolbar">
             <h2 class="ol-manage-h2">{t("indexes.scan_header")}</h2>
           </div>
@@ -262,9 +251,9 @@ export default defineComponent({
           <div class="ol-stat-row">
             <div class="ol-stat">
               <span class="ol-stat-label">{t("indexes.task_status")}</span>
-              <ElTag size="small" type={scanRunning.value ? "warning" : "success"}>
+              <UiTag size="small" type={scanRunning.value ? "warning" : "success"}>
                 {scanRunning.value ? t("indexes.running") : t("indexes.idle")}
-              </ElTag>
+              </UiTag>
             </div>
             <div class="ol-stat">
               <span class="ol-stat-label">{t("indexes.obj_count")}</span>
@@ -287,29 +276,29 @@ export default defineComponent({
           </ElForm>
 
           <div class="ol-manage-form-actions">
-            <ElButton
+            <UiButton
               type="primary"
               loading={busy.value === "scan-start"}
               disabled={scanRunning.value}
               onClick={() => onScan("start")}
             >
-              <ElIcon>
+              <UiIcon>
                 <VideoPlay />
-              </ElIcon>
+              </UiIcon>
               {t("indexes.start")}
-            </ElButton>
-            <ElButton
+            </UiButton>
+            <UiButton
               loading={busy.value === "scan-stop"}
               disabled={!scanRunning.value}
               onClick={() => onScan("stop")}
             >
-              <ElIcon>
+              <UiIcon>
                 <VideoPause />
-              </ElIcon>
+              </UiIcon>
               {t("indexes.stop")}
-            </ElButton>
+            </UiButton>
           </div>
-        </ElCard>
+        </UiCard>
       </div>
     )
   },

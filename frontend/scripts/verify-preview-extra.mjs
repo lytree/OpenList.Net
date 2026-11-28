@@ -141,15 +141,15 @@ const openFile = async (name, wait = 3000) => {
 
 /** 当前预览器显示名（下拉只在有多个候选时出现）。 */
 async function selectedPreview() {
-  const select = page.locator(".ol-preview-actions .el-select").first()
+  const select = page.locator(".ol-preview-actions .ui-select, .ol-preview-actions .el-select").first()
   if ((await select.count()) === 0) return ""
   return (await select.textContent())?.trim() ?? ""
 }
 
 /** 从预览器下拉里切换到指定显示名。 */
 async function switchPreview(label) {
-  await page.locator(".ol-preview-actions .el-select").first().click()
-  await page.locator(".el-select-dropdown__item", { hasText: label }).first().click()
+  await page.locator(".ol-preview-actions .ui-select, .ol-preview-actions .el-select").first().click()
+  await page.locator(".ui-select__option, .el-select-dropdown__item", { hasText: label }).first().click()
   await page.waitForTimeout(3500)
 }
 
@@ -159,10 +159,10 @@ if (process.env.SKIP_360 !== "1") {
   check("视频默认选中普通播放器", /Video Player/i.test(await selectedPreview()), await selectedPreview())
 
   // 全景标记命中后，下拉里应多出 Video360
-  await page.locator(".ol-preview-actions .el-select").first().click()
-  const options = await page.locator(".el-select-dropdown__item").allInnerTexts()
+  await page.locator(".ol-preview-actions .ui-select, .ol-preview-actions .el-select").first().click()
+  const options = await page.locator(".ui-select__option, .el-select-dropdown__item").allInnerTexts()
   check("下拉里出现 Video360 Player", options.some((o) => /Video360/i.test(o)), options.join("|"))
-  await page.locator(".el-select-dropdown__item", { hasText: "Video360" }).first().click()
+  await page.locator(".ui-select__option, .el-select-dropdown__item", { hasText: "Video360" }).first().click()
   await page.waitForTimeout(4000)
 
   const canvas = page.locator(".ol-video360 canvas").first()
@@ -262,7 +262,7 @@ check(
   `${playerInfo.path} ${playerInfo.w}x${playerInfo.h}`,
 )
 
-const flashError = await page.locator(".ol-flash-preview .el-alert").count()
+const flashError = await page.locator(".ol-flash-preview [data-slot=alert]").count()
 check("未出现 Ruffle 加载失败提示", flashError === 0, `alerts=${flashError}`)
 
 // 区块内没有可见错误文案即可（Ruffle 的内容在 shadow root 里，innerText 取不到）

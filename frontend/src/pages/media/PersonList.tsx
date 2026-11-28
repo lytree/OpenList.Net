@@ -1,6 +1,7 @@
 import { computed, defineComponent, onMounted, ref, watch } from "vue"
 import { useRouter } from "vue-router"
-import { ElButton, ElEmpty, ElIcon, ElInput, ElOption, ElSelect, ElTag } from "element-plus"
+import { ElInput } from "element-plus"
+import { UiButton, UiEmpty, UiIcon, UiSelect, UiSelectOption, UiTag } from "~/ui"
 import { ArrowLeft, Search } from "@element-plus/icons-vue"
 import { mediaListPersons, type MediaPersonSummary } from "~/api/media"
 import PersonAvatar from "~/components/PersonAvatar"
@@ -85,12 +86,12 @@ export default defineComponent({
       <div class="ol-media">
         <div class="ol-media-toolbar">
           <div class="ol-media-title-row">
-            <ElButton size="small" text={true} onClick={() => router.push({ name: "media-library" })}>
-              <ElIcon style={{ marginRight: "4px" }}>
+            <UiButton size="small" text={true} onClick={() => router.push({ name: "media-library" })}>
+              <UiIcon style={{ marginRight: "4px" }}>
                 <ArrowLeft />
-              </ElIcon>
+              </UiIcon>
               {t("media.back_to_library")}
-            </ElButton>
+            </UiButton>
             <span class="ol-media-page-title">{t("media.persons")}</span>
             <span class="ol-media-page-sub">{t("media.person_count", { count: total.value })}</span>
           </div>
@@ -104,21 +105,21 @@ export default defineComponent({
               style={{ width: "200px" }}
               onUpdate:modelValue={(value: string) => (keyword.value = value)}
             />
-            <ElSelect
+            <UiSelect
               modelValue={role.value}
-              size="small"
+              size="xs"
               style={{ width: "140px" }}
               onUpdate:modelValue={(value: string) => (role.value = value)}
             >
               {ROLES.map((item) => (
-                <ElOption key={item.value || "all"} label={t(item.labelKey)} value={item.value} />
+                <UiSelectOption key={item.value || "all"} label={t(item.labelKey)} value={item.value} />
               ))}
-            </ElSelect>
+            </UiSelect>
           </div>
         </div>
 
         {persons.value.length === 0 && !loading.value ? (
-          <ElEmpty description={t("media.no_persons")} />
+          <UiEmpty description={t("media.no_persons")} />
         ) : (
           <>
             <div class="ol-media-person-grid">
@@ -143,9 +144,9 @@ export default defineComponent({
                   <div class="ol-media-person-meta">
                     <span>{t("media.item_count", { count: person.item_count })}</span>
                     {person.roles.map((role) => (
-                      <ElTag key={role} size="small" type="info">
+                      <UiTag key={role} size="small" type="info">
                         {role}
-                      </ElTag>
+                      </UiTag>
                     ))}
                   </div>
                 </div>

@@ -1,15 +1,6 @@
 import { defineComponent, type PropType } from "vue"
-import {
-  ElForm,
-  ElFormItem,
-  ElInput,
-  ElInputNumber,
-  ElOption,
-  ElSelect,
-  ElSwitch,
-  ElTooltip,
-  ElIcon,
-} from "element-plus"
+import { ElInput, ElInputNumber, ElTooltip } from "element-plus"
+import { UiForm, UiFormField, UiIcon, UiSelect, UiSelectOption, UiSwitch } from "~/ui"
 import { QuestionFilled } from "@element-plus/icons-vue"
 import type { DriverInfoItem } from "~/api/types"
 import { t } from "~/i18n"
@@ -19,7 +10,7 @@ import { t } from "~/i18n"
  *
  * 后端 `DriverInfoItem` 只有 6 种 `type` 字符串（`StorageService.MapTypeName`）：
  * `string` / `text` / `number` / `float` / `bool` / `select`。本组件按 `type`
- * 渲染对应 Element Plus 控件，不持有任何状态——值统一存在父级的 `model` 上，
+ * 渲染对应控件（自研 ui/ 组件库为主，`text`/`string` 暂用 ElInput），不持有任何状态——值统一存在父级的 `model` 上，
  * 变更通过 `onChange(name, value)` 回传（避免直接改 props 触发 readonly 警告）。
  *
  * 标签 / 帮助 / 选项文案都走 i18n，查找顺序是**驱动优先、通用兜底**：
@@ -114,7 +105,7 @@ export default defineComponent({
       switch (item.type) {
         case "bool":
           return (
-            <ElSwitch
+            <UiSwitch
               modelValue={Boolean(value)}
               disabled={props.disabled}
               onUpdate:modelValue={(v: boolean | string | number) => set(Boolean(v))}
@@ -135,15 +126,15 @@ export default defineComponent({
             .map((s) => s.trim())
             .filter(Boolean)
           return (
-            <ElSelect
+            <UiSelect
               modelValue={(value as string) ?? ""}
               disabled={props.disabled}
-              onUpdate:modelValue={(v: string | number | boolean) => set(v as string)}
+              onUpdate:modelValue={(v: unknown) => set(v == null ? "" : String(v))}
             >
               {opts.map((opt) => (
-                <ElOption key={opt} label={optionLabel(item, opt)} value={opt} />
+                <UiSelectOption key={opt} label={optionLabel(item, opt)} value={opt} />
               ))}
-            </ElSelect>
+            </UiSelect>
           )
         }
         case "text":
@@ -168,23 +159,16 @@ export default defineComponent({
     }
 
     return () => (
-      <ElForm labelWidth="220px" labelPosition="right">
+      <UiForm labelWidth="220px" labelPosition="right">
         {props.items.map((item) => (
-          <ElFormItem
-            key={item.name}
-            label={`${fieldLabel(item)}${item.required ? " *" : ""}`}
-          >
-            {{
-              default: () => (
-                <div class="ol-driver-field">
-                  {renderControl(item)}
-                  {fieldHelp(item) && <div class="ol-field-help">{fieldHelp(item)}</div>}
-                </div>
-              ),
-            }}
-          </ElFormItem>
+          <UiFormField key={item.name} label={fieldLabel(item)} required={item.required}>
+            <div class="ol-driver-field">
+              {renderControl(item)}
+              {fieldHelp(item) && <div class="ol-field-help">{fieldHelp(item)}</div>}
+            </div>
+          </UiFormField>
         ))}
-      </ElForm>
+      </UiForm>
     )
   },
 })

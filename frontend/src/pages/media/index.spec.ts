@@ -91,9 +91,8 @@ describe("媒体库页 接收首页预置筛选", () => {
     setToken("test-token")
     try {
       const wrapper = await mountLibrary({})
-      // 点内层 `.el-tag`：test-utils 默认把 Transition 换成 stub，`ol-media-chip-tag`
-      // 这个 class 落在 stub 上，而 ElTag 的 click 事件由内层 span 发出
-      const chips = wrapper.findAll(".ol-media-facet-row .el-tag")
+      // UiTag 直接渲染成单个 span，没有 Transition 包裹，class 与 click 都落在同一个节点上
+      const chips = wrapper.findAll(".ol-media-facet-row .ol-media-chip-tag")
       // 状态行：全部 / 收藏 / 继续观看
       await chips[1]!.trigger("click")
       await flush()

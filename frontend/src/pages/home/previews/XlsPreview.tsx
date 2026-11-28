@@ -1,5 +1,5 @@
 import { computed, defineComponent, onMounted, ref, type PropType } from "vue"
-import { ElAlert, ElOption, ElSelect, ElSkeleton } from "element-plus"
+import { UiAlert, UiSelect, UiSelectOption, UiSkeleton } from "~/ui"
 import { t } from "~/i18n"
 import type { PreviewChildProps } from "./types"
 
@@ -77,16 +77,16 @@ export default defineComponent({
       <div class="ol-office-preview">
         <div class="ol-preview-toolbar">
           {sheets.value.length > 1 && (
-            <ElSelect
+            <UiSelect
               modelValue={active.value}
-              size="small"
+              size="xs"
               style={{ width: "200px" }}
               onUpdate:modelValue={(value: string | number | boolean) => (active.value = Number(value))}
             >
               {sheets.value.map((sheet, index) => (
-                <ElOption key={sheet.name} label={sheet.name} value={index} />
+                <UiSelectOption key={sheet.name} label={sheet.name} value={index} />
               ))}
-            </ElSelect>
+            </UiSelect>
           )}
           {current.value && (
             <span class="ol-preview-hint">
@@ -100,11 +100,11 @@ export default defineComponent({
 
         {tooLarge.value ? (
           <div class="ol-office-body">
-            <ElAlert type="info" showIcon={true} closable={false} title={t("home.preview.office_too_large")} />
+            <UiAlert type="info" showIcon={true} closable={false} title={t("home.preview.office_too_large")} />
           </div>
         ) : error.value ? (
           <div class="ol-office-body">
-            <ElAlert
+            <UiAlert
               type="error"
               showIcon={true}
               closable={false}
@@ -113,7 +113,7 @@ export default defineComponent({
           </div>
         ) : loading.value ? (
           <div class="ol-office-body">
-            <ElSkeleton rows={8} animated={true} />
+            <UiSkeleton rows={8} animated={true} />
           </div>
         ) : (
           <div class="ol-office-scroll">

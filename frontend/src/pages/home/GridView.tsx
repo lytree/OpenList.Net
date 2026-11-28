@@ -1,5 +1,5 @@
 import { computed, defineComponent, ref, type PropType } from "vue"
-import { ElCheckbox, ElIcon } from "element-plus"
+import { UiCheckbox, UiIcon } from "~/ui"
 import { ObjType, type Obj } from "~/api/types"
 import { humanSize } from "~/utils/format"
 import { downloadLink } from "~/utils/link"
@@ -130,15 +130,15 @@ export default defineComponent({
                       onError={() => onImageError(obj)}
                     />
                   ) : (
-                    <ElIcon size={props.mode === "image" ? 44 : 34} color={kindColor(obj)}>
+                    <UiIcon size={props.mode === "image" ? 44 : 34} color={kindColor(obj)}>
                       <Icon />
-                    </ElIcon>
+                    </UiIcon>
                   )}
                   {props.selectable && (
                     <span class="ol-grid-check" onClick={(ev: MouseEvent) => ev.stopPropagation()}>
-                      <ElCheckbox
+                      <UiCheckbox
                         modelValue={checked}
-                        onChange={(v: string | number | boolean) => emit("toggle", obj, Boolean(v))}
+                        onChange={(v: boolean) => emit("toggle", obj, v)}
                       />
                     </span>
                   )}

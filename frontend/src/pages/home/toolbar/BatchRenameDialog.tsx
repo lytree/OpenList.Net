@@ -1,16 +1,23 @@
 import { computed, defineComponent, ref, type PropType } from "vue"
 import {
-  ElAlert,
-  ElButton,
-  ElDialog,
-  ElInput,
-  ElInputNumber,
-  ElMessage,
-  ElRadio,
-  ElRadioGroup,
-  ElScrollbar,
-  ElTag,
-} from "element-plus"
+  UiAlert,
+  UiButton,
+  UiDialog,
+  UiDialogBackdrop,
+  UiDialogBody,
+  UiDialogClose,
+  UiDialogFooter,
+  UiDialogHeader,
+  UiDialogPopup,
+  UiDialogPortal,
+  UiDialogTitle,
+  UiInput,
+  UiInputNumber,
+  UiRadioGroup,
+  UiRadioGroupItem,
+  UiTag,
+  toast,
+} from "~/ui"
 import { fsBatchRename } from "~/api/fs"
 import type { Obj } from "~/api/types"
 import {
@@ -105,163 +112,179 @@ export default defineComponent({
           plan.value.changed.map((item) => ({ src_name: item.src_name, new_name: item.new_name })),
         )
         if (resp.code === 200) {
-          ElMessage.success(`已重命名 ${plan.value.changed.length} 项`)
+          toast.success(`已重命名 ${plan.value.changed.length} 项`)
           first.value = ""
           second.value = ""
           emit("done")
         } else {
-          ElMessage.error(resp.message || `HTTP ${resp.code}`)
+          toast.error(resp.message || `HTTP ${resp.code}`)
         }
       } catch (e) {
-        ElMessage.error(String((e as Error)?.message ?? e))
+        toast.error(String((e as Error)?.message ?? e))
       } finally {
         saving.value = false
       }
     }
 
     return () => (
-      <ElDialog
-        modelValue={props.visible}
-        title={`批量重命名（${props.targets.length} 项）`}
-        width="760px"
-        onUpdate:modelValue={(value: boolean) => emit("update:visible", value)}
-        v-slots={{
-          default: () => (
-        <div class="ol-dialog-col">
-          <ElRadioGroup modelValue={mode.value} onUpdate:modelValue={switchMode}>
-            <ElRadio value="regex">正则替换</ElRadio>
-            <ElRadio value="sequence">序号命名</ElRadio>
-            <ElRadio value="replace">查找替换</ElRadio>
-          </ElRadioGroup>
+      <UiDialog open={props.visible} onOpenChange={(open: boolean) => emit("update:visible", open)}>
+        <UiDialogPortal>
+          <UiDialogBackdrop />
+          <UiDialogPopup style={{ "--ui-dialog-width": "760px" }}>
+            <UiDialogHeader>
+              <UiDialogTitle>批量重命名（{props.targets.length} 项）</UiDialogTitle>
+            </UiDialogHeader>
+            <UiDialogBody>
+              <div class="ol-dialog-col">
+                {/* 三种模式是一组单选：用 RadioGroup 而不是 Select，是因为它一眼能看全
+                    「还有哪两种规则可用」，切模式不用先展开一个下拉。 */}
+                <UiRadioGroup modelValue={mode.value} onUpdate:modelValue={switchMode}>
+                  <UiRadioGroupItem value="regex">正则替换</UiRadioGroupItem>
+                  <UiRadioGroupItem value="sequence">序号命名</UiRadioGroupItem>
+                  <UiRadioGroupItem value="replace">查找替换</UiRadioGroupItem>
+                </UiRadioGroup>
 
-          {mode.value === "regex" && (
-            <>
-              <div class="ol-dialog-field">
-                <span class="ol-dialog-label">正则表达式</span>
-                <ElInput
-                  modelValue={first.value}
-                  placeholder="如 ^IMG_(\d+)"
-                  onUpdate:modelValue={(value: string) => (first.value = value)}
-                />
-              </div>
-              <div class="ol-dialog-field">
-                <span class="ol-dialog-label">替换为（支持 $1 反向引用，以及 created_year 这类时间变量）</span>
-                <ElInput
-                  modelValue={second.value}
-                  placeholder="如 photo-$1"
-                  onUpdate:modelValue={(value: string) => (second.value = value)}
-                />
-              </div>
-            </>
-          )}
+                {mode.value === "regex" && (
+                  <>
+                    <div class="ol-dialog-field">
+                      <span class="ol-dialog-label">正则表达式</span>
+                      <UiInput
+                        modelValue={first.value}
+                        placeholder="如 ^IMG_(\d+)"
+                        onUpdate:modelValue={(value: string) => (first.value = value)}
+                      />
+                    </div>
+                    <div class="ol-dialog-field">
+                      <span class="ol-dialog-label">替换为（支持 $1 反向引用，以及 created_year 这类时间变量）</span>
+                      <UiInput
+                        modelValue={second.value}
+                        placeholder="如 photo-$1"
+                        onUpdate:modelValue={(value: string) => (second.value = value)}
+                      />
+                    </div>
+                  </>
+                )}
 
-          {mode.value === "sequence" && (
-            <>
-              <div class="ol-dialog-field">
-                <span class="ol-dialog-label">文件名模板（number 占位符为序号，ext 占位符为原扩展名）</span>
-                <ElInput
-                  modelValue={template.value}
-                  placeholder="如 ep{number}"
-                  onUpdate:modelValue={(value: string) => (template.value = value)}
-                />
-              </div>
-              <div class="ol-dialog-row">
-                <div class="ol-dialog-field">
-                  <span class="ol-dialog-label">起始序号</span>
-                  <ElInputNumber
-                    modelValue={start.value}
-                    min={1}
-                    step={1}
-                    controlsPosition="right"
-                    onUpdate:modelValue={(value: number | undefined) => (start.value = value ?? 1)}
+                {mode.value === "sequence" && (
+                  <>
+                    <div class="ol-dialog-field">
+                      <span class="ol-dialog-label">文件名模板（number 占位符为序号，ext 占位符为原扩展名）</span>
+                      <UiInput
+                        modelValue={template.value}
+                        placeholder="如 ep{number}"
+                        onUpdate:modelValue={(value: string) => (template.value = value)}
+                      />
+                    </div>
+                    <div class="ol-dialog-row">
+                      <div class="ol-dialog-field">
+                        <span class="ol-dialog-label">起始序号</span>
+                        <UiInputNumber
+                          modelValue={start.value}
+                          min={1}
+                          step={1}
+                          onUpdate:modelValue={(value: number | undefined) => (start.value = value ?? 1)}
+                        />
+                      </div>
+                      <div class="ol-dialog-field">
+                        <span class="ol-dialog-label">补零位数（0 = 不补）</span>
+                        <UiInputNumber
+                          modelValue={padding.value}
+                          min={0}
+                          max={10}
+                          step={1}
+                          precision={0}
+                          onUpdate:modelValue={(value: number | undefined) => (padding.value = value ?? 0)}
+                        />
+                      </div>
+                    </div>
+                  </>
+                )}
+
+                {mode.value === "replace" && (
+                  <>
+                    <div class="ol-dialog-field">
+                      <span class="ol-dialog-label">查找（区分大小写，替换全部出现位置）</span>
+                      <UiInput
+                        modelValue={first.value}
+                        placeholder="如 副本"
+                        onUpdate:modelValue={(value: string) => (first.value = value)}
+                      />
+                    </div>
+                    <div class="ol-dialog-field">
+                      <span class="ol-dialog-label">替换为（留空即删除）</span>
+                      <UiInput
+                        modelValue={second.value}
+                        onUpdate:modelValue={(value: string) => (second.value = value)}
+                      />
+                    </div>
+                  </>
+                )}
+
+                {plan.value.problems.length > 0 && (
+                  <UiAlert
+                    type="error"
+                    showIcon={true}
+                    closable={false}
+                    title={plan.value.problems.join("；")}
                   />
+                )}
+
+                <div class="ol-rename-preview">
+                  <div class="ol-rename-head">
+                    <span>原文件名</span>
+                    <span>新文件名</span>
+                  </div>
+                  <div class="ol-rename-scroll">
+                    {plan.value.items.map((item) => (
+                      <div
+                        class={
+                          item.error
+                            ? "ol-rename-row is-error"
+                            : item.unchanged
+                              ? "ol-rename-row is-same"
+                              : "ol-rename-row"
+                        }
+                        key={item.src_name}
+                      >
+                        <span class="ol-rename-name" title={item.src_name}>
+                          {item.src_name}
+                        </span>
+                        <span class="ol-rename-name" title={item.new_name}>
+                          {item.unchanged ? "（不变）" : item.new_name}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
                 </div>
-                <div class="ol-dialog-field">
-                  <span class="ol-dialog-label">补零位数（0 = 不补）</span>
-                  <ElInputNumber
-                    modelValue={padding.value}
-                    min={0}
-                    max={10}
-                    step={1}
-                    controlsPosition="right"
-                    onUpdate:modelValue={(value: number | undefined) => (padding.value = value ?? 0)}
-                  />
-                </div>
-              </div>
-            </>
-          )}
 
-          {mode.value === "replace" && (
-            <>
-              <div class="ol-dialog-field">
-                <span class="ol-dialog-label">查找（区分大小写，替换全部出现位置）</span>
-                <ElInput
-                  modelValue={first.value}
-                  placeholder="如 副本"
-                  onUpdate:modelValue={(value: string) => (first.value = value)}
-                />
-              </div>
-              <div class="ol-dialog-field">
-                <span class="ol-dialog-label">替换为（留空即删除）</span>
-                <ElInput
-                  modelValue={second.value}
-                  onUpdate:modelValue={(value: string) => (second.value = value)}
-                />
-              </div>
-            </>
-          )}
-
-          {plan.value.problems.length > 0 && (
-            <ElAlert
-              type="error"
-              showIcon={true}
-              closable={false}
-              title={plan.value.problems.join("；")}
-            />
-          )}
-
-          <div class="ol-rename-preview">
-            <div class="ol-rename-head">
-              <span>原文件名</span>
-              <span>新文件名</span>
-            </div>
-            <ElScrollbar maxHeight="280px">
-              {plan.value.items.map((item) => (
-                <div
-                  class={item.error ? "ol-rename-row is-error" : item.unchanged ? "ol-rename-row is-same" : "ol-rename-row"}
-                  key={item.src_name}
-                >
-                  <span class="ol-rename-name" title={item.src_name}>
-                    {item.src_name}
-                  </span>
-                  <span class="ol-rename-name" title={item.new_name}>
-                    {item.unchanged ? "（不变）" : item.new_name}
+                <div class="ol-rename-summary">
+                  <UiTag size="small" type={canSubmit.value ? "success" : "info"}>
+                    将重命名 {plan.value.changed.length} 项
+                  </UiTag>
+                  <span class="ol-preview-hint">
+                    共 {plan.value.items.length} 项，
+                    {plan.value.items.length - plan.value.changed.length} 项保持不变
                   </span>
                 </div>
-              ))}
-            </ElScrollbar>
-          </div>
-
-          <div class="ol-rename-summary">
-            <ElTag size="small" type={canSubmit.value ? "success" : "info"}>
-              将重命名 {plan.value.changed.length} 项
-            </ElTag>
-            <span class="ol-preview-hint">
-              共 {plan.value.items.length} 项，{plan.value.items.length - plan.value.changed.length} 项保持不变
-            </span>
-          </div>
-        </div>
-          ),
-          footer: () => (
-            <div class="ol-dialog-footer">
-              <ElButton onClick={close}>取消</ElButton>
-              <ElButton type="primary" loading={saving.value} disabled={!canSubmit.value} onClick={submit}>
+              </div>
+            </UiDialogBody>
+            <UiDialogFooter>
+              <UiDialogClose asChild>
+                <UiButton onClick={close}>取消</UiButton>
+              </UiDialogClose>
+              <UiButton
+                variant="default"
+                loading={saving.value}
+                disabled={!canSubmit.value}
+                data-autofocus=""
+                onClick={submit}
+              >
                 应用
-              </ElButton>
-            </div>
-          ),
-        }}
-      />
+              </UiButton>
+            </UiDialogFooter>
+          </UiDialogPopup>
+        </UiDialogPortal>
+      </UiDialog>
     )
   },
 })

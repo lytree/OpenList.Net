@@ -1,12 +1,20 @@
 import { computed, defineComponent, ref, watch, type PropType } from "vue"
 import {
-  ElAlert,
-  ElButton,
-  ElCheckbox,
-  ElDialog,
-  ElInput,
-  ElMessage,
-} from "element-plus"
+  UiAlert,
+  UiButton,
+  UiCheckbox,
+  UiDialog,
+  UiDialogBackdrop,
+  UiDialogBody,
+  UiDialogClose,
+  UiDialogFooter,
+  UiDialogHeader,
+  UiDialogPopup,
+  UiDialogPortal,
+  UiDialogTitle,
+  UiInput,
+  toast,
+} from "~/ui"
 import { fsArchiveDecompress } from "~/api/fs"
 import FolderPickerDialog from "~/components/FolderPickerDialog"
 import { ext, pathJoin } from "~/utils/path"
@@ -71,7 +79,7 @@ export default defineComponent({
     async function submit() {
       if (!props.target) return
       if (!supported.value) {
-        ElMessage.warning(`不支持解压 .${ext(props.target.name)} 文件`)
+        toast.warning(`不支持解压 .${ext(props.target.name)} 文件`)
         return
       }
       busy.value = true
@@ -87,10 +95,10 @@ export default defineComponent({
           overwrite: overwrite.value,
         })
         if (resp.code !== 200) {
-          ElMessage.error(resp.message || "解压失败")
+          toast.error(resp.message || "解压失败")
           return
         }
-        ElMessage.success("已提交解压")
+        toast.success("已提交解压")
         emit("done")
         close()
       } finally {
@@ -100,82 +108,87 @@ export default defineComponent({
 
     return () => (
       <>
-        <ElDialog
-          modelValue={props.visible}
-          title="解压"
-          width="520px"
-          onUpdate:modelValue={(v: boolean) => emit("update:visible", v)}
-          v-slots={{
-            default: () => (
-              <div class="ol-dialog-col">
-                <div class="ol-dialog-field">
-                  <span class="ol-dialog-label">归档文件</span>
-                  <span class="ol-dialog-path">{archivePath.value || "-"}</span>
-                </div>
-                <div class="ol-dialog-field">
-                  <span class="ol-dialog-label">解压到</span>
-                  <div class="ol-dialog-row">
-                    <span class="ol-dialog-path">{dstDir.value || "未选择"}</span>
-                    <ElButton size="small" onClick={() => (pickerVisible.value = true)}>
-                      选择
-                    </ElButton>
+        <UiDialog
+          open={props.visible}
+          onOpenChange={(open: boolean) => emit("update:visible", open)}
+        >
+          <UiDialogPortal>
+            <UiDialogBackdrop />
+            <UiDialogPopup style={{ "--ui-dialog-width": "520px" }}>
+              <UiDialogHeader>
+                <UiDialogTitle>解压</UiDialogTitle>
+              </UiDialogHeader>
+              <UiDialogBody>
+                <div class="ol-dialog-col">
+                  <div class="ol-dialog-field">
+                    <span class="ol-dialog-label">归档文件</span>
+                    <span class="ol-dialog-path">{archivePath.value || "-"}</span>
                   </div>
+                  <div class="ol-dialog-field">
+                    <span class="ol-dialog-label">解压到</span>
+                    <div class="ol-dialog-row">
+                      <span class="ol-dialog-path">{dstDir.value || "未选择"}</span>
+                      <UiButton size="sm" onClick={() => (pickerVisible.value = true)}>
+                        选择
+                      </UiButton>
+                    </div>
+                  </div>
+                  <div class="ol-dialog-field">
+                    <span class="ol-dialog-label">归档密码</span>
+                    <UiInput
+                      modelValue={password.value}
+                      size="sm"
+                      type="password"
+                      showPassword={true}
+                      placeholder="可选，加密归档才需要"
+                      style={{ maxWidth: "260px" }}
+                      onUpdate:modelValue={(value: string) => (password.value = value)}
+                    />
+                  </div>
+                  <div class="ol-dialog-col" style={{ gap: "6px" }}>
+                    <UiCheckbox
+                      modelValue={intoNewDir.value}
+                      onUpdate:modelValue={(value: string | number | boolean) =>
+                        (intoNewDir.value = Boolean(value))
+                      }
+                    >
+                      解压到同名新目录（避免文件散落在当前目录）
+                    </UiCheckbox>
+                    <UiCheckbox
+                      modelValue={overwrite.value}
+                      onUpdate:modelValue={(value: string | number | boolean) =>
+                        (overwrite.value = Boolean(value))
+                      }
+                    >
+                      覆盖同名文件
+                    </UiCheckbox>
+                  </div>
+                  {!supported.value && (
+                    <UiAlert
+                      type="error"
+                      showIcon={true}
+                      closable={false}
+                      title={`不支持解压该类型（支持：${ARCHIVE_EXTS.join(" / ")}）`}
+                    />
+                  )}
                 </div>
-                <div class="ol-dialog-field">
-                  <span class="ol-dialog-label">归档密码</span>
-                  <ElInput
-                    modelValue={password.value}
-                    size="small"
-                    type="password"
-                    showPassword={true}
-                    placeholder="可选，加密归档才需要"
-                    style={{ maxWidth: "260px" }}
-                    onUpdate:modelValue={(v: string) => (password.value = v)}
-                  />
-                </div>
-                <div class="ol-dialog-col" style={{ gap: "6px" }}>
-                  <ElCheckbox
-                    modelValue={intoNewDir.value}
-                    onUpdate:modelValue={(v: string | number | boolean) =>
-                      (intoNewDir.value = Boolean(v))
-                    }
-                  >
-                    解压到同名新目录（避免文件散落在当前目录）
-                  </ElCheckbox>
-                  <ElCheckbox
-                    modelValue={overwrite.value}
-                    onUpdate:modelValue={(v: string | number | boolean) =>
-                      (overwrite.value = Boolean(v))
-                    }
-                  >
-                    覆盖同名文件
-                  </ElCheckbox>
-                </div>
-                {!supported.value && (
-                  <ElAlert
-                    type="error"
-                    showIcon={true}
-                    closable={false}
-                    title={`不支持解压该类型（支持：${ARCHIVE_EXTS.join(" / ")}）`}
-                  />
-                )}
-              </div>
-            ),
-            footer: () => (
-              <div class="ol-dialog-footer">
-                <ElButton onClick={close}>取消</ElButton>
-                <ElButton
-                  type="primary"
+              </UiDialogBody>
+              <UiDialogFooter>
+                <UiDialogClose asChild>
+                  <UiButton>取消</UiButton>
+                </UiDialogClose>
+                <UiButton
+                  variant="default"
                   loading={busy.value}
                   disabled={!supported.value}
                   onClick={submit}
                 >
                   开始解压
-                </ElButton>
-              </div>
-            ),
-          }}
-        />
+                </UiButton>
+              </UiDialogFooter>
+            </UiDialogPopup>
+          </UiDialogPortal>
+        </UiDialog>
         <FolderPickerDialog
           visible={pickerVisible.value}
           title="选择解压目标目录"

@@ -254,8 +254,9 @@ await page.waitForSelector(".ol-media-facets", { timeout: 10000 })
 const facetChips = await page.locator(".ol-media-facets .ol-media-chip-tag").count()
 check("媒体库页渲染 facets 筛选条", facetChips > 3, `${facetChips} chips`)
 
-// 登录态下导航列是 8 项：首页 / 资源库 / 媒体库 / 演员 / 片商 / 系列 + 想看 / 历史
-// （游客只有前 5 项：资源库与想看/历史都要登录）。资源库紧挨首页、排在媒体库之前；
+// 登录态下导航列是 7 项：首页 / 媒体库 / 演员 / 片商 / 系列 + 想看 / 历史
+// （游客只有前 5 项：想看/历史要登录）。**资源库（/files）不在这条导航里**：文件门面
+// 换的是整套外壳，摆进媒体左栏会被读成「同一批内容的另一种视角」，入口留在管理台。
 // 左栏底部只剩「管理」（去管理台，与"看内容"不同类）。
 const navCount = await page.locator(".olm-nav .olm-nav-link").count()
 const navTexts = (await page.locator(".olm-nav .olm-nav-link").allTextContents()).map((s) =>
@@ -265,9 +266,10 @@ const footLinks = (await page.locator(".olm-side-foot .olm-side-link").allTextCo
   s.trim(),
 )
 check(
-  "媒体外壳导航 8 项，资源库紧跟首页，底部只有管理",
-  navCount === 8 &&
-    navTexts.slice(0, 3).join("|") === "Media home|File library|Libraries" &&
+  "媒体外壳导航 7 项，无跨门面的资源库，底部只有管理",
+  navCount === 7 &&
+    navTexts.slice(0, 3).join("|") === "Media home|Libraries|People" &&
+    !navTexts.includes("File library") &&
     footLinks.join("|") === "Management",
   `${navCount} links, head=${JSON.stringify(navTexts.slice(0, 3))}, foot=${JSON.stringify(footLinks)}`,
 )
@@ -336,7 +338,7 @@ const headName = await page.locator(".ol-media-detail-title-plain").textContent(
 check("人物详情标题", headName?.includes("Denis Villeneuve"), headName ?? "")
 const personItems = await page.locator(".ol-media-grid .ol-media-card").count()
 check("人物详情 2 部作品", personItems === 2, `${personItems}`)
-const roleTags = await page.locator(".ol-media-person-head .el-tag").allInnerTexts()
+const roleTags = await page.locator(".ol-media-person-head [data-slot=tag]").allInnerTexts()
 check("人物详情含 Director 角色标签", roleTags.some((tag) => tag.includes("Director")), roleTags.join("|"))
 
 // ---------- 6. 片商 / 系列 ----------
@@ -427,15 +429,15 @@ check("口味页条形图有数据", barRows >= 3, `${barRows} rows`)
 // 时间范围下拉：切换必须真的带 days=30 重新请求（只看下拉里的字会漏掉"选完没生效"）
 check(
   "口味页有 2 个下拉（时间范围 + 媒体库）",
-  (await page.locator(".ol-media-tools .el-select").count()) === 2,
-  `${await page.locator(".ol-media-tools .el-select").count()}`,
+  (await page.locator(".ol-media-tools .ui-select, .ol-media-tools .el-select").count()) === 2,
+  `${await page.locator(".ol-media-tools .ui-select, .ol-media-tools .el-select").count()}`,
 )
 const tasteReq = page.waitForResponse(
   (r) => r.url().includes("/api/media/taste") && r.url().includes("days=30"),
   { timeout: 10000 },
 )
-await page.locator(".ol-media-tools .el-select").first().click()
-await page.locator(".el-select-dropdown__item", { hasText: "Last 30 days" }).first().click()
+await page.locator(".ol-media-tools .ui-select, .ol-media-tools .el-select").first().click()
+await page.locator(".ui-select__option, .el-select-dropdown__item", { hasText: "Last 30 days" }).first().click()
 const tasteResp = await tasteReq.catch(() => null)
 check("切到「近 30 天」会带 days=30 重新请求", tasteResp !== null)
 const summary = ((await page.locator(".ol-media-taste-summary").innerText().catch(() => "")) ?? "")
@@ -462,10 +464,10 @@ check(
   (await page.locator(".ol-media-detail-actions .el-button", { hasText: "Add to playlist" }).count()) === 1,
 )
 await page.locator(".ol-media-detail-actions .el-button", { hasText: "Add to playlist" }).click()
-await page.waitForSelector(".el-dialog .el-select", { timeout: 5000 })
+await page.waitForSelector(".el-dialog .ui-select, .el-dialog .el-select", { timeout: 5000 })
 // 选中已有列表（select 选项带条目数后缀）
-await page.locator(".el-dialog .el-select").click()
-await page.locator(".el-select-dropdown__item", { hasText: PLAYLIST_NAME }).first().click()
+await page.locator(".el-dialog .ui-select, .el-dialog .el-select").click()
+await page.locator(".ui-select__option, .el-select-dropdown__item", { hasText: PLAYLIST_NAME }).first().click()
 await page.locator(".el-dialog__footer .el-button--primary").click()
 await page.waitForTimeout(800)
 
@@ -474,9 +476,9 @@ await page.goto(`${BASE}/media/library`, { waitUntil: "networkidle" })
 await page.locator(".ol-media-grid .ol-media-card", { hasText: "Blade Runner 2049" }).first().click()
 await page.waitForSelector(".ol-media-detail-actions", { timeout: 10000 })
 await page.locator(".ol-media-detail-actions .el-button", { hasText: "Add to playlist" }).click()
-await page.waitForSelector(".el-dialog .el-select", { timeout: 5000 })
-await page.locator(".el-dialog .el-select").click()
-await page.locator(".el-select-dropdown__item", { hasText: PLAYLIST_NAME }).first().click()
+await page.waitForSelector(".el-dialog .ui-select, .el-dialog .el-select", { timeout: 5000 })
+await page.locator(".el-dialog .ui-select, .el-dialog .el-select").click()
+await page.locator(".ui-select__option, .el-select-dropdown__item", { hasText: PLAYLIST_NAME }).first().click()
 await page.locator(".el-dialog__footer .el-button--primary").click()
 await page.waitForTimeout(800)
 

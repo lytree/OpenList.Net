@@ -1,0 +1,89 @@
+@use "../styles/mixins" as *;
+
+// ============================================================================
+// ToggleGroup —— 分段控件（shadcn 的 ToggleGroup / TabsList 视觉）
+// ----------------------------------------------------------------------------
+// 一条 1px 描边的「槽」，里面并排若干项；选中项实心主色、未选中透明。
+// 项与项之间不留缝 —— 只有首尾圆外侧角，中间共享竖直边线，看起来才是一段。
+// ============================================================================
+
+.ui-toggle-group {
+  display: inline-flex;
+  align-items: stretch;
+  box-sizing: border-box;
+  height: var(--ui-control-sm);
+  padding: 2px;
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-sm);
+  background-color: var(--ui-muted);
+  overflow: hidden;
+
+  &__item {
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    min-width: 0;
+    height: 100%;
+    padding: 0 10px;
+    border: 0;
+    border-radius: calc(var(--ui-radius-sm) - 2px);
+    background: transparent;
+    color: var(--ui-muted-foreground);
+    font-family: inherit;
+    font-size: var(--ui-font-sm);
+    font-weight: 500;
+    line-height: 1;
+    white-space: nowrap;
+    cursor: pointer;
+
+    @include color-transition;
+
+    &:hover:not(:disabled):not([data-state="on"]) {
+      background-color: var(--ui-accent);
+      color: var(--ui-accent-foreground);
+    }
+
+    @include focus-ring(2px, -1px);
+    @include disabled-state;
+
+    &[data-state="on"] {
+      background-color: var(--ui-primary);
+      color: var(--ui-primary-foreground);
+      box-shadow: var(--ui-shadow-sm);
+    }
+  }
+
+  /* ---- 描边变体：槽本身透明，靠一条边线把各项圈起来 ---- */
+
+  &--outline {
+    background-color: transparent;
+
+    .ui-toggle-group__item + .ui-toggle-group__item {
+      border-left: 1px solid var(--ui-border-subtle);
+      border-top-left-radius: 0;
+      border-bottom-left-radius: 0;
+    }
+
+    .ui-toggle-group__item:not(:last-child) {
+      border-top-right-radius: 0;
+      border-bottom-right-radius: 0;
+    }
+  }
+
+  /* ---- 尺寸 ---- */
+
+  &--md {
+    height: var(--ui-control-md);
+
+    .ui-toggle-group__item {
+      padding: 0 14px;
+      font-size: var(--ui-font-md);
+    }
+  }
+}
+
+[data-disabled="true"] > .ui-toggle-group__item {
+  pointer-events: none;
+}

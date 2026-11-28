@@ -56,10 +56,10 @@ await page.addInitScript((value) => localStorage.setItem("token", value), token)
 async function openInEditor(name) {
   await page.goto(`${BASE}/files?path=${encodeURIComponent(`/e2e/${name}`)}`, { waitUntil: "networkidle" })
   await page.waitForTimeout(1500)
-  const select = page.locator(".ol-preview-actions .el-select").first()
+  const select = page.locator(".ol-preview-actions .ui-select, .ol-preview-actions .el-select").first()
   await select.click()
   await page.waitForTimeout(300)
-  await page.locator(".el-select-dropdown__item", { hasText: "Text Editor" }).first().click()
+  await page.locator(".ui-select__option, .el-select-dropdown__item", { hasText: "Text Editor" }).first().click()
   await page.waitForTimeout(2000)
 }
 
@@ -76,7 +76,7 @@ await page.keyboard.press("Control+End")
 await page.keyboard.type("\nsecond line")
 await page.waitForTimeout(500)
 
-const dirtyTag = await page.locator(".ol-preview-toolbar .el-tag", { hasText: "Unsaved" }).count()
+const dirtyTag = await page.locator(".ol-preview-toolbar [data-slot=tag]", { hasText: "Unsaved" }).count()
 check("改动后出现「未保存」标记", dirtyTag > 0, `tags=${dirtyTag}`)
 
 const saveButton = page.locator(".ol-preview-toolbar button", { hasText: "Save" }).first()
@@ -89,18 +89,18 @@ await page.waitForTimeout(1800)
 const onDisk = readFileSync(`${ROOT}\\note.txt`, "utf8")
 check("文件已写回磁盘", /second line/.test(onDisk), JSON.stringify(onDisk))
 
-const dirtyAfter = await page.locator(".ol-preview-toolbar .el-tag", { hasText: "Unsaved" }).count()
+const dirtyAfter = await page.locator(".ol-preview-toolbar [data-slot=tag]", { hasText: "Unsaved" }).count()
 check("保存后「未保存」标记消失", dirtyAfter === 0)
 
 // ---------- 3. 撤销回原样也不再算脏 ----------
 await page.locator(".ol-editor-host .cm-content").click()
 await page.keyboard.press("Control+z")
 await page.waitForTimeout(600)
-check("撤销后未保存标记重新出现", (await page.locator(".ol-preview-toolbar .el-tag", { hasText: "Unsaved" }).count()) > 0)
+check("撤销后未保存标记重新出现", (await page.locator(".ol-preview-toolbar [data-slot=tag]", { hasText: "Unsaved" }).count()) > 0)
 
 // ---------- 4. 非 UTF-8 降级只读 ----------
 await openInEditor("legacy.txt")
-const warning = await page.locator(".ol-office-body .el-alert").first().innerText().catch(() => "")
+const warning = await page.locator(".ol-office-body [data-slot=alert]").first().innerText().catch(() => "")
 check("非 UTF-8 给出明确提示", /not valid UTF-8|UTF-8/.test(warning), warning.replace(/\s+/g, " ").slice(0, 60))
 check(
   "非 UTF-8 时保存按钮禁用",

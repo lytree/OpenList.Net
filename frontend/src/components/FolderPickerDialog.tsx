@@ -1,14 +1,21 @@
 import { defineComponent, computed, ref, watch } from "vue"
 import {
-  ElBreadcrumb,
-  ElBreadcrumbItem,
-  ElButton,
-  ElDialog,
-  ElEmpty,
-  ElIcon,
-  ElMessage,
-  ElSpace,
-} from "element-plus"
+  UiBreadcrumb,
+  UiBreadcrumbItem,
+  UiButton,
+  UiDialog,
+  UiDialogBackdrop,
+  UiDialogBody,
+  UiDialogClose,
+  UiDialogFooter,
+  UiDialogHeader,
+  UiDialogPopup,
+  UiDialogPortal,
+  UiDialogTitle,
+  UiEmpty,
+  UiIcon,
+  toast,
+} from "~/ui"
 import { Folder, FolderOpened } from "@element-plus/icons-vue"
 import { fsDirs } from "~/api/fs"
 import { pathSegments } from "~/utils/path"
@@ -49,7 +56,7 @@ const FolderPickerDialog = defineComponent({
       try {
         const resp = await fsDirs(root)
         if (resp.code !== 200) {
-          ElMessage.error(resp.message || "error")
+          toast.error(resp.message || "error")
           return
         }
         allDirs.value = resp.data?.dirs ?? []
@@ -84,7 +91,7 @@ const FolderPickerDialog = defineComponent({
 
     function confirm() {
       if (dir.value === props.sourceDir) {
-        ElMessage.warning("same directory")
+        toast.warning("不能选择源目录本身")
         return
       }
       emit("chosen", dir.value)
@@ -92,56 +99,65 @@ const FolderPickerDialog = defineComponent({
     }
 
     return () => (
-      <ElDialog
-        modelValue={props.visible}
-        title={props.title}
-        width="420px"
-        onUpdate:modelValue={(v: boolean) => emit("update:visible", v)}
+      <UiDialog
+        open={props.visible}
+        onOpenChange={(open: boolean) => emit("update:visible", open)}
       >
-        <ElBreadcrumb separator="/" style={{ marginBottom: "12px" }}>
-          {segments().map((seg, index) => (
-            <ElBreadcrumbItem>
-              <span
-                class={index === segments().length - 1 ? "ol-crumb ol-crumb-current" : "ol-crumb"}
-                onClick={() => {
-                  if (index !== segments().length - 1) void load(seg.path)
-                }}
-              >
-                {seg.name}
-              </span>
-            </ElBreadcrumbItem>
-          ))}
-        </ElBreadcrumb>
+        <UiDialogPortal>
+          <UiDialogBackdrop />
+          <UiDialogPopup style={{ "--ui-dialog-width": "420px" }}>
+            <UiDialogHeader>
+              <UiDialogTitle>{props.title}</UiDialogTitle>
+            </UiDialogHeader>
+            <UiDialogBody>
+              <UiBreadcrumb separator="/" style={{ marginBottom: "12px" }}>
+                {segments().map((seg, index) => (
+                  <UiBreadcrumbItem key={seg.path}>
+                    <span
+                      class={index === segments().length - 1 ? "ol-crumb ol-crumb-current" : "ol-crumb"}
+                      onClick={() => {
+                        if (index !== segments().length - 1) void load(seg.path)
+                      }}
+                    >
+                      {seg.name}
+                    </span>
+                  </UiBreadcrumbItem>
+                ))}
+              </UiBreadcrumb>
 
-        <div class="ol-picker-list">
-          {loading.value && (
-            <div class="ol-files-center" style={{ padding: "16px 0" }}>
-              <ElIcon class="is-loading">
-                <FolderOpened />
-              </ElIcon>
-            </div>
-          )}
-          {!loading.value && children.value.length === 0 && (
-            <ElEmpty description={t("ops.no_subfolder")} imageSize={64} />
-          )}
-          {!loading.value &&
-            children.value.map((name) => (
-              <div key={name} class="ol-picker-item" onClick={() => enter(name)}>
-                <ElIcon size={16} color="#e6a23c">
-                  <Folder />
-                </ElIcon>
-                <span>{name}</span>
+              <div class="ol-picker-list">
+                {loading.value && (
+                  <div class="ol-files-center" style={{ padding: "16px 0" }}>
+                    <UiIcon class="is-loading">
+                      <FolderOpened />
+                    </UiIcon>
+                  </div>
+                )}
+                {!loading.value && children.value.length === 0 && (
+                  <UiEmpty description={t("ops.no_subfolder")} imageSize={64} />
+                )}
+                {!loading.value &&
+                  children.value.map((name) => (
+                    <div key={name} class="ol-picker-item" onClick={() => enter(name)}>
+                      <UiIcon size={16} color="#e6a23c">
+                        <Folder />
+                      </UiIcon>
+                      <span>{name}</span>
+                    </div>
+                  ))}
               </div>
-            ))}
-        </div>
-
-        <ElSpace style={{ marginTop: "12px", display: "flex", justifyContent: "flex-end" }}>
-          <ElButton onClick={() => emit("update:visible", false)}>{t("global.cancel")}</ElButton>
-          <ElButton type="primary" onClick={confirm}>
-            {t("ops.choose_here")}
-          </ElButton>
-        </ElSpace>
-      </ElDialog>
+            </UiDialogBody>
+            <UiDialogFooter>
+              <UiDialogClose asChild>
+                <UiButton>{t("global.cancel")}</UiButton>
+              </UiDialogClose>
+              <UiButton variant="default" onClick={confirm}>
+                {t("ops.choose_here")}
+              </UiButton>
+            </UiDialogFooter>
+          </UiDialogPopup>
+        </UiDialogPortal>
+      </UiDialog>
     )
   },
 })

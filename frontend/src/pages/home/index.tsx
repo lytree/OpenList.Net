@@ -1,23 +1,25 @@
 import { defineComponent, computed, nextTick, onUnmounted, ref, watch } from "vue"
 import {
-  ElAlert,
-  ElBreadcrumb,
-  ElBreadcrumbItem,
-  ElButton,
-  ElButtonGroup,
-  ElCard,
-  ElDropdown,
-  ElDropdownItem,
-  ElDropdownMenu,
-  ElEmpty,
-  ElIcon,
-  ElInput,
-  ElMessage,
-  ElMessageBox,
-  ElSpace,
-  ElTag,
-  ElTooltip,
-} from "element-plus"
+  UiAlert,
+  UiBreadcrumb,
+  UiBreadcrumbItem,
+  UiButton,
+  UiCard,
+  UiDropdown,
+  UiDropdownItem,
+  UiDropdownMenu,
+  UiEmpty,
+  UiIcon,
+  UiInput,
+  UiSpace,
+  UiTag,
+  UiToggleGroup,
+  UiToggleGroupItem,
+  UiTooltip,
+  confirm,
+  prompt,
+  toast,
+} from "~/ui"
 import { VexTable, VexColumn } from "~/components/table"
 import {
   ArrowDown,
@@ -64,11 +66,6 @@ import { downloadLink } from "~/utils/link"
 import { pathJoin, pathSegments } from "~/utils/path"
 import { t } from "~/i18n"
 import type { Obj } from "~/api/types"
-
-/** ElMessageBox 的取消是 reject，这里统一吞掉 cancel。 */
-function dismissCancel(e: unknown) {
-  if (e !== "cancel" && e !== "close") ElMessage.error(String((e as Error)?.message ?? e))
-}
 
 /**
  * 文件浏览器（M1 第二片）。
@@ -241,7 +238,7 @@ export default defineComponent({
       onEscape: () => {
         if (ops.selected.value.length > 0) {
           // 走表格的 clearSelection 让勾选框与状态同步；网格视图直接清数组。
-          if (mode.value === "list") tableRef.value?.clearSelection()
+          if (mode.value === "list" && !isPhone.value) tableRef.value?.clearSelection()
           ops.selected.value = []
         } else clipboard.value = null
       },
@@ -303,7 +300,7 @@ export default defineComponent({
       const dropped = Array.from(event.dataTransfer?.files ?? [])
       if (dropped.length === 0) return // 拖的是目录：浏览器不会给 files，交给默认行为
       if (!dropped.every((file) => isTorrentName(file.name))) {
-        ElMessage.warning(t("home.preview.torrent_drop_only"))
+        toast.warning(t("home.preview.torrent_drop_only"))
         return
       }
       try {
@@ -314,7 +311,7 @@ export default defineComponent({
         }
         openDialog("offline-download", [], magnets)
       } catch (e) {
-        ElMessage.error(String((e as Error)?.message ?? e))
+        toast.error(String((e as Error)?.message ?? e))
       }
     }
 
@@ -375,48 +372,47 @@ export default defineComponent({
     async function copyRawUrl(url: string) {
       try {
         await navigator.clipboard.writeText(url)
-        ElMessage.success(t("global.copied"))
+        toast.success(t("global.copied"))
       } catch {
-        ElMessage.error(t("global.clipboard_denied"))
+        toast.error(t("global.clipboard_denied"))
       }
     }
 
     async function promptMkdir() {
-      try {
-        const { value } = await ElMessageBox.prompt(t("ops.folder_name"), t("ops.new_folder"), {
-          confirmButtonText: t("global.confirm"),
-          cancelButtonText: t("global.cancel"),
-        })
-        await ops.mkdir(value ?? "")
-      } catch (e) {
-        dismissCancel(e)
-      }
+      const name = await prompt({
+        title: t("ops.new_folder"),
+        description: t("ops.folder_name"),
+        // 新建文件夹允许空名（后端会用默认名），所以不拦空值。
+        allowEmpty: true,
+        confirmText: t("global.confirm"),
+        cancelText: t("global.cancel"),
+      })
+      if (name === null) return
+      await ops.mkdir(name)
     }
 
     async function promptRename(obj: Obj) {
-      try {
-        const { value } = await ElMessageBox.prompt(t("ops.new_name"), t("ops.rename"), {
-          inputValue: obj.name,
-          confirmButtonText: t("global.confirm"),
-          cancelButtonText: t("global.cancel"),
-        })
-        await ops.rename(obj, value ?? "")
-      } catch (e) {
-        dismissCancel(e)
-      }
+      const name = await prompt({
+        title: t("ops.rename"),
+        description: t("ops.new_name"),
+        defaultValue: obj.name,
+        confirmText: t("global.confirm"),
+        cancelText: t("global.cancel"),
+      })
+      if (name === null) return
+      await ops.rename(obj, name)
     }
 
     async function confirmRemove(targets: Obj[]) {
-      try {
-        await ElMessageBox.confirm(
-          t("ops.delete_confirm", { count: targets.length }),
-          t("ops.delete"),
-          { type: "warning", confirmButtonText: t("global.confirm"), cancelButtonText: t("global.cancel") },
-        )
-        await ops.remove(targets)
-      } catch (e) {
-        dismissCancel(e)
-      }
+      const ok = await confirm({
+        title: t("ops.delete"),
+        description: t("ops.delete_confirm", { count: targets.length }),
+        danger: true,
+        confirmText: t("global.confirm"),
+        cancelText: t("global.cancel"),
+      })
+      if (!ok) return
+      await ops.remove(targets)
     }
 
     function openPicker(mode: "move" | "copy", targets: Obj[]) {
@@ -484,13 +480,13 @@ export default defineComponent({
                 也少了一个「收起树」的落点 —— 工具栏里那个折叠键在列表很长时会滚出视野。 */}
             <div class="ol-aside-head">
               <span class="ol-aside-title">{t("home.tree_title")}</span>
-              <ElTooltip content={t("home.tree_hide")} placement="right">
-                <ElButton text={true} size="small" onClick={() => (treeVisible.value = false)}>
-                  <ElIcon>
+              <UiTooltip content={t("home.tree_hide")} placement="right">
+                <UiButton text={true} size="small" onClick={() => (treeVisible.value = false)}>
+                  <UiIcon>
                     <Fold />
-                  </ElIcon>
-                </ElButton>
-              </ElTooltip>
+                  </UiIcon>
+                </UiButton>
+              </UiTooltip>
             </div>
             <FolderTree
               current={files.path.value}
@@ -503,18 +499,18 @@ export default defineComponent({
       <div class="ol-home-nav">
           <div class="ol-files-bar">
             <div class="ol-bar-left">
-              <ElTooltip content={treeVisible.value ? "隐藏目录树" : "显示目录树"} placement="bottom">
-                <ElButton
+              <UiTooltip content={treeVisible.value ? "隐藏目录树" : "显示目录树"} placement="bottom">
+                <UiButton
                   text={true}
                   size="small"
                   onClick={() => (treeVisible.value = !treeVisible.value)}
                 >
-                  <ElIcon>{treeVisible.value ? <Fold /> : <Expand />}</ElIcon>
-                </ElButton>
-              </ElTooltip>
-              <ElBreadcrumb separator="/">
+                  <UiIcon>{treeVisible.value ? <Fold /> : <Expand />}</UiIcon>
+                </UiButton>
+              </UiTooltip>
+              <UiBreadcrumb separator="/">
                 {segments.value.map((seg, index) => (
-                  <ElBreadcrumbItem>
+                  <UiBreadcrumbItem key={seg.path}>
                     <span
                       class={index === segments.value.length - 1 ? "ol-crumb ol-crumb-current" : "ol-crumb"}
                       onClick={() => {
@@ -523,9 +519,9 @@ export default defineComponent({
                     >
                       {seg.name}
                     </span>
-                  </ElBreadcrumbItem>
+                  </UiBreadcrumbItem>
                 ))}
-              </ElBreadcrumb>
+              </UiBreadcrumb>
             </div>
 
             {/* 右半区按「找 → 建 → 看」分三段，段间一条 1px 竖线：
@@ -533,106 +529,109 @@ export default defineComponent({
                 分组之后主按钮只剩一个（上传），其余是图标或菜单。 */}
             <div class="ol-bar-right">
               {files.state.value === "folder" && (
-                <ElInput
+                <UiInput
                   v-model={files.keyword.value}
                   class="ol-files-search"
                   size="small"
                   placeholder="在当前目录筛选"
                   clearable={true}
-                  v-slots={{ prefix: () => <ElIcon><Search /></ElIcon> }}
+                  v-slots={{ prefix: () => <UiIcon><Search /></UiIcon> }}
                 />
               )}
               {/*
-                视图切换用 ElButtonGroup 而不是 ElRadioGroup：
-                Element Plus 2.9 的 ElRadioGroup 在 Vue 3.6-rc 运行时下渲染期抛
-                `TypeError: e.scope.on is not a function`（整个组件树渲染中断）。
-                已知的双 RC 风险（见 docs/unified-media-product-plan.md 第 9 节），
-                按钮组语义等价、零兼容风险。
+                视图切换用自研的 UiToggleGroup（分段控件）而不是 ElButtonGroup：
+                语义上它是一组互斥选项，读屏应该念「radiogroup / 已选中」，
+                视觉上首尾圆外侧角、中间共享边线，是一段而不是一堆按钮。
+                （Element Plus 2.9 的 ElRadioGroup 在 Vue 3.6-rc 下渲染期会抛
+                `e.scope.on is not a function`，见 docs/unified-media-product-plan.md 第 9 节。）
               */}
               {files.state.value === "folder" && (
-                <ElButtonGroup size="small">
+                <UiToggleGroup
+                  size="sm"
+                  label={t("home.toolbar.view")}
+                  modelValue={mode.value}
+                  onUpdate:modelValue={(value: string | number | string[] | null) => {
+                    if (typeof value === "string") mode.value = value as ViewMode
+                  }}
+                >
                   {VIEW_MODES.map((item) => (
-                    <ElButton
-                      key={item.value}
-                      type={mode.value === item.value ? "primary" : "default"}
-                      onClick={() => (mode.value = item.value)}
-                    >
+                    <UiToggleGroupItem key={item.value} value={item.value}>
                       {item.label}
-                    </ElButton>
+                    </UiToggleGroupItem>
                   ))}
-                </ElButtonGroup>
+                </UiToggleGroup>
               )}
 
               {writable.value && files.state.value === "folder" && <span class="ol-bar-sep" />}
 
               {writable.value && files.state.value === "folder" && (
-                <ElTooltip content={t("ops.new_folder")} placement="bottom">
-                  <ElButton size="small" onClick={promptMkdir}>
-                    <ElIcon>
+                <UiTooltip content={t("ops.new_folder")} placement="bottom">
+                  <UiButton size="small" onClick={promptMkdir}>
+                    <UiIcon>
                       <FolderAdd />
-                    </ElIcon>
-                  </ElButton>
-                </ElTooltip>
+                    </UiIcon>
+                  </UiButton>
+                </UiTooltip>
               )}
               {writable.value && files.state.value === "folder" && (
-                <ElButton size="small" type="primary" onClick={() => (uploadVisible.value = true)}>
-                  <ElIcon style={{ marginRight: "4px" }}>
+                <UiButton size="small" type="primary" onClick={() => (uploadVisible.value = true)}>
+                  <UiIcon style={{ marginRight: "4px" }}>
                     <Upload />
-                  </ElIcon>
+                  </UiIcon>
                   {t("home.upload.upload_files")}
-                </ElButton>
+                </UiButton>
               )}
               {writable.value && files.state.value === "folder" && (
-                <ElDropdown
+                <UiDropdown
                   trigger="click"
                   onCommand={(cmd: string) => openDialog(cmd as DialogKey)}
                   v-slots={{
                     default: () => (
-                      <ElButton size="small">
+                      <UiButton size="small">
                         {t("home.toolbar.more")}
-                        <ElIcon class="el-icon--right">
+                        <UiIcon class="ui-icon--right">
                           <ArrowDown />
-                        </ElIcon>
-                      </ElButton>
+                        </UiIcon>
+                      </UiButton>
                     ),
                     dropdown: () => (
-                      <ElDropdownMenu>
-                        <ElDropdownItem command="new-file">新建文件</ElDropdownItem>
-                        <ElDropdownItem command="offline-download">离线下载</ElDropdownItem>
-                        <ElDropdownItem command="remove-empty-dir" divided={true}>
+                      <UiDropdownMenu>
+                        <UiDropdownItem command="new-file">新建文件</UiDropdownItem>
+                        <UiDropdownItem command="offline-download">离线下载</UiDropdownItem>
+                        <UiDropdownItem command="remove-empty-dir" divided={true}>
                           删除空目录
-                        </ElDropdownItem>
-                      </ElDropdownMenu>
+                        </UiDropdownItem>
+                      </UiDropdownMenu>
                     ),
                   }}
                 />
               )}
 
-              <ElTooltip content={t("home.up")} placement="bottom">
-                <ElButton
+              <UiTooltip content={t("home.up")} placement="bottom">
+                <UiButton
                   size="small"
                   disabled={files.path.value === "/"}
                   onClick={() => void files.goUp()}
                 >
-                  <ElIcon>
+                  <UiIcon>
                     <ArrowLeft />
-                  </ElIcon>
-                </ElButton>
-              </ElTooltip>
-              <ElTooltip content={t("home.toolbar.refresh")} placement="bottom">
-                <ElButton size="small" onClick={() => void files.refresh()}>
-                  <ElIcon>
+                  </UiIcon>
+                </UiButton>
+              </UiTooltip>
+              <UiTooltip content={t("home.toolbar.refresh")} placement="bottom">
+                <UiButton size="small" onClick={() => void files.refresh()}>
+                  <UiIcon>
                     <Refresh />
-                  </ElIcon>
-                </ElButton>
-              </ElTooltip>
+                  </UiIcon>
+                </UiButton>
+              </UiTooltip>
 
               {files.state.value === "folder" && <span class="ol-bar-sep" />}
 
               {/* 排序：字段 + 方向合成一个下拉（原来是「下拉 + 一个箭头按钮」两件套，
                   两个控件的状态互相依赖，却长得像两件不相干的事）。 */}
               {files.state.value === "folder" && (
-                <ElDropdown
+                <UiDropdown
                   trigger="click"
                   onCommand={(cmd: string) => {
                     const [key, order] = cmd.split(":")
@@ -641,21 +640,21 @@ export default defineComponent({
                   }}
                   v-slots={{
                     default: () => (
-                      <ElButton size="small" class="ol-sort-btn">
-                        <ElIcon style={{ marginRight: "4px" }}>
+                      <UiButton size="small" class="ol-sort-btn">
+                        <UiIcon style={{ marginRight: "4px" }}>
                           <Sort />
-                        </ElIcon>
+                        </UiIcon>
                         {sortOptions.find((opt) => opt.value === files.sortKey.value)?.label}
-                        <ElIcon class="el-icon--right">
+                        <UiIcon class="ui-icon--right">
                           {files.sortOrder.value === "asc" ? <SortUp /> : <SortDown />}
-                        </ElIcon>
-                      </ElButton>
+                        </UiIcon>
+                      </UiButton>
                     ),
                     dropdown: () => (
-                      <ElDropdownMenu>
+                      <UiDropdownMenu>
                         {sortOptions.flatMap((opt, index) =>
                           (["asc", "desc"] as const).map((order, sub) => (
-                            <ElDropdownItem
+                            <UiDropdownItem
                               key={`${opt.value}:${order}`}
                               command={`${opt.value}:${order}`}
                               divided={index > 0 && sub === 0}
@@ -667,10 +666,10 @@ export default defineComponent({
                               }
                             >
                               {opt.label} {order === "asc" ? "升序" : "降序"}
-                            </ElDropdownItem>
+                            </UiDropdownItem>
                           )),
                         )}
-                      </ElDropdownMenu>
+                      </UiDropdownMenu>
                     ),
                   }}
                 />
@@ -679,21 +678,21 @@ export default defineComponent({
               {/* 挂载点驱动信息（Local/S3/…）不再单列一个标签：参考前端这一行只有
                   面包屑 + 计数，多一个标签就会把控件挤到第二行。 */}
               {files.state.value === "folder" && (
-                <ElTag size="small" class="ol-count-tag">
+                <UiTag size="small" class="ol-count-tag">
                   {files.pagedObjs.value.total === files.total.value
                     ? `共 ${files.total.value} 项`
                     : `显示 ${files.pagedObjs.value.total} / ${files.total.value} 项`}
-                </ElTag>
+                </UiTag>
               )}
               {clipboard.value && (
-                <ElTag
+                <UiTag
                   size="small"
                   type={clipboard.value.mode === "move" ? "warning" : "success"}
                   style={{ cursor: "pointer" }}
                   onClick={() => void pasteClipboard()}
                 >
                   {clipboard.value.mode === "move" ? "✂" : "⧉"} {clipboard.value.objs.length}
-                </ElTag>
+                </UiTag>
               )}
             </div>
           </div>
@@ -703,45 +702,45 @@ export default defineComponent({
               <span class="ol-batch-count">
                 {t("ops.selected_count", { count: ops.selected.value.length })}
               </span>
-              <ElSpace size={8}>
+              <UiSpace size={8}>
                 {packageDownloadEnabled.value && (
-                  <ElButton
+                  <UiButton
                     size="small"
                     onClick={() => openDialog("package-download", ops.selected.value)}
                   >
                     打包下载
-                  </ElButton>
+                  </UiButton>
                 )}
                 {writable.value && (
                 <>
-                <ElButton
+                <UiButton
                   size="small"
                   disabled={ops.busy.value}
                   onClick={() => openPicker("move", ops.selected.value)}
                 >
-                  <ElIcon style={{ marginRight: "4px" }}>
+                  <UiIcon style={{ marginRight: "4px" }}>
                     <ArrowRight />
-                  </ElIcon>
+                  </UiIcon>
                   {t("ops.move_to")}
-                </ElButton>
-                <ElButton
+                </UiButton>
+                <UiButton
                   size="small"
                   disabled={ops.busy.value}
                   onClick={() => openDialog("batch-rename", ops.selected.value)}
                 >
                   重命名
-                </ElButton>
-                <ElButton
+                </UiButton>
+                <UiButton
                   size="small"
                   disabled={ops.busy.value}
                   onClick={() => openPicker("copy", ops.selected.value)}
                 >
-                  <ElIcon style={{ marginRight: "4px" }}>
+                  <UiIcon style={{ marginRight: "4px" }}>
                     <DocumentCopy />
-                  </ElIcon>
+                  </UiIcon>
                   {t("ops.copy_to")}
-                </ElButton>
-                <ElButton
+                </UiButton>
+                <UiButton
                   size="small"
                   type="danger"
                   plain={true}
@@ -749,17 +748,17 @@ export default defineComponent({
                   onClick={() => void confirmRemove(ops.selected.value)}
                 >
                   {t("ops.delete")}
-                </ElButton>
+                </UiButton>
                 </>
                 )}
-              </ElSpace>
+              </UiSpace>
             </div>
           )}
         </div>
 
         <AnnouncementCard />
 
-        <ElCard
+        <UiCard
           shadow="never"
           bodyStyle={{
             // 列表/网格自己贴边（表格自带分割线，网格自带 padding）；空态与预览要留白。
@@ -769,36 +768,38 @@ export default defineComponent({
         >
           {files.state.value === "loading" && (
             <div class="ol-files-center">
-              <ElIcon class="is-loading" size={22}>
+              <UiIcon class="is-loading" size={22}>
                 <Refresh />
-              </ElIcon>
+              </UiIcon>
             </div>
           )}
 
           {files.state.value === "need-password" && (
             <div class="ol-files-center">
-              <ElIcon size={32}>
+              <UiIcon size={32}>
                 <Folder />
-              </ElIcon>
+              </UiIcon>
               <p style={{ color: "var(--ol-text-secondary)", fontSize: "13px" }}>
                 {t("home.input_password")}
               </p>
-              <ElSpace>
-                <ElInput
+              <UiSpace>
+                <UiInput
                   v-model={passwordInput.value}
                   type="password"
                   showPassword={true}
+                  size="md"
                   style={{ width: "200px" }}
+                  placeholder={t("home.input_password")}
                 />
-                <ElButton type="primary" onClick={submitPassword}>
+                <UiButton type="primary" onClick={submitPassword}>
                   {t("global.confirm")}
-                </ElButton>
-              </ElSpace>
+                </UiButton>
+              </UiSpace>
             </div>
           )}
 
           {files.state.value === "error" && (
-            <ElAlert type="error" showIcon={true} title={files.errorMessage.value} closable={false} />
+            <UiAlert type="error" showIcon={true} title={files.errorMessage.value} closable={false} />
           )}
 
           {files.state.value === "file" && files.current.value && (
@@ -812,9 +813,9 @@ export default defineComponent({
           {isEmpty.value && (
             <div class="ol-files-empty">
               <div class="ol-files-empty-art">
-                <ElIcon size={26}>
+                <UiIcon size={26}>
                   <FolderOpened />
-                </ElIcon>
+                </UiIcon>
               </div>
               <div class="ol-files-empty-title">{t("home.empty_dir")}</div>
               <div class="ol-files-empty-hint">
@@ -822,30 +823,31 @@ export default defineComponent({
               </div>
               {writable.value && (
                 <div class="ol-files-empty-actions">
-                  <ElButton type="primary" onClick={() => (uploadVisible.value = true)}>
-                    <ElIcon style={{ marginRight: "4px" }}>
+                  <UiButton type="primary" onClick={() => (uploadVisible.value = true)}>
+                    <UiIcon style={{ marginRight: "4px" }}>
                       <Upload />
-                    </ElIcon>
+                    </UiIcon>
                     {t("home.empty_upload")}
-                  </ElButton>
-                  <ElButton onClick={promptMkdir}>
-                    <ElIcon style={{ marginRight: "4px" }}>
+                  </UiButton>
+                  <UiButton onClick={promptMkdir}>
+                    <UiIcon style={{ marginRight: "4px" }}>
                       <FolderAdd />
-                    </ElIcon>
+                    </UiIcon>
                     {t("home.empty_mkdir")}
-                  </ElButton>
+                  </UiButton>
                 </div>
               )}
             </div>
           )}
 
           {noMatch.value && (
-            <ElEmpty description={`没有匹配「${files.keyword.value}」的条目`} />
+            <UiEmpty description={`没有匹配「${files.keyword.value}」的条目`} />
           )}
 
           {files.state.value === "folder" && !isEmpty.value && !noMatch.value && mode.value === "list" && !isPhone.value && (
             <VexTable
               ref={tableRef}
+              class="ol-files-table"
               data={files.viewObjs.value}
               rowKey="name"
               size="small"
@@ -861,7 +863,7 @@ export default defineComponent({
                   default: ({ row }) => {
                     const obj = row as unknown as Obj
                     return (
-                      <span class="ol-file-name" onClick={() => void files.open(obj)}>
+                      <span class="ol-file-name" onClick={() => openObj(obj)}>
                         <ThumbIcon obj={obj} size={40} iconSize={18} />
                         <span>{obj.name}</span>
                       </span>
@@ -887,30 +889,30 @@ export default defineComponent({
                   default: ({ row }) => {
                     const obj = row as unknown as Obj
                     return (
-                      <ElDropdown
+                      <UiDropdown
                         trigger="click"
                         onCommand={(command: string) => void onRowCommand(command, obj)}
                         v-slots={{
                           default: () => (
-                            <ElButton text={true} size="small" onClick={(e: MouseEvent) => e.stopPropagation()}>
-                              <ElIcon>
+                            <UiButton text={true} size="small" onClick={(e: MouseEvent) => e.stopPropagation()}>
+                              <UiIcon>
                                 <MoreFilled />
-                              </ElIcon>
-                            </ElButton>
+                              </UiIcon>
+                            </UiButton>
                           ),
                           dropdown: () => (
-                            <ElDropdownMenu>
+                            <UiDropdownMenu>
                               {rowActions(obj).map((item) => (
-                                <ElDropdownItem
+                                <UiDropdownItem
                                   key={item.command}
                                   command={item.command}
                                   divided={item.divided}
                                   class={item.danger ? "is-danger" : undefined}
                                 >
                                   {item.label}
-                                </ElDropdownItem>
+                                </UiDropdownItem>
                               ))}
-                            </ElDropdownMenu>
+                            </UiDropdownMenu>
                           ),
                         }}
                       />
@@ -957,7 +959,7 @@ export default defineComponent({
               onUpdate:pageSize={(s: number) => (files.pageSize.value = s)}
             />
           )}
-        </ElCard>
+        </UiCard>
 
         {files.state.value === "folder" && (
           <ReadmeCard

@@ -1,5 +1,5 @@
 import { defineComponent, type PropType } from "vue"
-import { ElButton, ElIcon } from "element-plus"
+import { UiButton, UiIcon } from "~/ui"
 import { Document, Download } from "@element-plus/icons-vue"
 import { humanSize } from "~/utils/format"
 import { t } from "~/i18n"
@@ -30,23 +30,23 @@ export default defineComponent({
 
     return () => (
       <div class="ol-download-preview">
-        <ElIcon size={64} class="ol-download-icon">
+        <UiIcon size={64} class="ol-download-icon">
           <Document />
-        </ElIcon>
+        </UiIcon>
         <div class="ol-download-name" title={props.obj.name}>
           {props.obj.name}
         </div>
         <div class="ol-preview-hint">{humanSize(props.obj.size)}</div>
         <div class="ol-download-actions">
-          <ElButton type="primary" onClick={download}>
-            <ElIcon style={{ marginRight: "4px" }}>
+          <UiButton type="primary" onClick={download}>
+            <UiIcon style={{ marginRight: "4px" }}>
               <Download />
-            </ElIcon>
+            </UiIcon>
             {t("home.preview.download")}
-          </ElButton>
-          <ElButton onClick={() => window.open(props.download_url, "_blank", "noopener")}>
+          </UiButton>
+          <UiButton onClick={() => window.open(props.download_url, "_blank", "noopener")}>
             {t("home.preview.open_in_new_window")}
-          </ElButton>
+          </UiButton>
         </div>
         <p class="ol-preview-hint">{t("home.preview.no_inline_preview")}</p>
       </div>

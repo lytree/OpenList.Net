@@ -4106,3 +4106,68 @@ public bool CanSeeLibrary(User user, MediaLibrary library) => !library.Private |
   `/api/fs/get`，而该端点默认要登录。也就是说游客今天能看到公开库的海报和元数据，但点播
   会失败。要打通得给媒体域加一个「按条目 id 取流」的匿名端点（校验条目可见性后再读 VFS），
   属于下一步，不在本轮范围内。
+
+## 62. 表格两套合一：文件列表换自研 UiTable、vxe 换 shadcn 皮（2026-11-28）
+
+### 62.1 背景与分工
+
+自研组件库（`src/ui`）落地后，表格是最后一块没对齐的地方。这里刻意分成两层而不是二选一：
+
+- **文件首页**（`pages/home/index.tsx`）：行数 = 当前页文件数（有前端分页），不需要虚拟滚动，
+  迁到自研 **UiTable**（`src/ui/table`）—— 真 `<table>` 语义，读屏、Ctrl+A 复制、打印都对。
+- **管理台**（users/storages/tasks/metas/dashboard/media）：行数不可控且要用固定列，继续跑
+  vxe（`components/table/VexTable` 适配层不动），只把**观感**换成 shadcn/ui —— 引擎和皮分离。
+
+### 62.2 UiTable：base-ui 的零件形式 + shadcn 视觉 + SCSS
+
+- 零件：`UiTable > UiTableHeader/UiTableBody/UiTableFooter > UiTableRow > UiTableHead/UiTableCell`
+  （另有 `UiTableCaption`），列长什么样由调用方直接写，不再有「列定义 + 插槽回调」的中间层。
+- 约定与其它自研组件一致：视觉全在 `table.scss`，组件只输出 `ui-table__*` 类与
+  `data-slot` / `data-state`；行/单元格支持 `as` / `asChild`；**UiTable 本体不给多态**
+  —— 它的根是「滚动容器 + table」两个元素，换掉任何一个都会破坏结构。
+- 列宽：`UiTableHead` 的 `width` 走 CSS 变量 `--ui-table-col-w`（`table-layout: fixed`
+  下列宽只认第一行），表格 `minWidth` 走 `--ui-table-min-w`，窄屏由容器横向滚动。
+- 选中态：行上的 `data-state="selected"`，底色是全局 token `--ui-selected`
+  （主色 10% 压卡片底），vxe 主题用同一个值 —— 两套表格的选中态不会一深一浅。
+
+### 62.3 首页迁移：删掉一层状态同步
+
+- 选择态唯一真源就是 `ops.selected`：列表/网格/手机卡片行读写同一个数组，
+  **`tableRef` 及其「切视图时按名字回填勾选」的 watch 整段删除**（VexTable 不读外部状态才需要它）。
+- 表头勾选框承担全选（部分选中显示半选），Ctrl+A 与右键菜单「全选」共用 `toggleAll()`；
+  口径是**当前页**（表格只渲染 `viewObjs`，勾选框必须和眼睛看到的一致）。
+- 点行即打开；勾选框与「更多」菜单所在单元格 `stopPropagation`，不再像 vxe 那样在按钮上拦。
+- 死代码清理：`layout.css` 里整段 `.ol-files .el-table` 覆盖删除（el-table 早已不在渲染树里）。
+
+### 62.4 vxe 换 shadcn 皮：`vxe-theme.css` → `vxe-theme.scss`
+
+- 值全部引用 `--ui-*` 语义层：表头 muted 底 + 次级文字 + 500 字重、行 1px 分隔线、
+  hover 一层 `--ui-accent`、勾选/当前行 `--ui-selected`；vxe 4.6 的调色板挂在
+  `[data-vxe-ui-theme]` 上，深浅色仍由 `html.dark` 驱动，主题文件不用维护两套。
+- **勾选框画成 UiCheckbox 同款**（16px 方框 + 4px 圆角 + 主色实心勾/横）：
+  vxe 的勾选框是图标字体字形，`font-size: 0` 藏掉后用 ::after 画勾与横，
+  选中态类（`is--checked` / `is--indeterminate`）挂在 `.vxe-cell--checkbox` 上。
+- 固定列滚动阴影从硬竖线换成一层轻投影；加载遮罩改半透明表面色（深色不再泛白雾）。
+
+### 62.5 验收
+
+- `pnpm typecheck` / `pnpm test`（新增 `src/ui/table/Table.spec.ts` 9 条）/ `pnpm build` 全绿。
+- 表格的视觉用独立页真核过（浅色/深色/悬停三张截图）：表头带、复选框三态、选中淡染、
+  长文件名省略号都符合预期，深色下没有白底漏出。
+- e2e 选择器换成 data-slot 口径（`verify-ops` / `verify-v2` / `verify-rename` / `verify-phone-list`）；
+  管理页相关脚本（`verify-common` 的 users 段等）继续走 `.vxe-body--row`，互不影响。
+
+### 62.6 决策反转：撤掉自研 UiTable，表格统一走 vxe（2026-11-28 补）
+
+实践一轮后推翻 62.1 的「两层分工」：文件首页的 UiTable 撤掉，`src/ui/table` 整个目录删除，
+首页列表回到 VexTable（vxe 引擎 + `tableRef` + 切视图回填勾选的 watch 也一并恢复）。
+理由是两套表格要维护两套行为口径（选择态真源、全选语义、行点击/右键），收益撑不起成本；
+shadcn 观感由 `vxe-theme.scss` 一层承担即可，全站表格的视觉与交互从此只有一个口径。
+
+- `pages/home/index.tsx`：VexTable/VexColumn 回归；「更多」菜单、提示等仍用自研 Ui 组件
+  （`UiDropdown` 塞进 vxe 单元格没问题），行内「更多」按钮自带 `stopPropagation`。
+- e2e 选择器回到 `.vxe-body--row` / `.vxe-table` / `.vxe-header--column .vxe-cell--checkbox`。
+- `--ui-selected` 等 token 保留，vxe 主题继续引用；首页全选/半选由 vxe 表头勾选框自带。
+- 顺手修了 ImagePreview.spec 的旧选择器（`.el-button-group` → `.ol-preview-toolbar .ui-space`，
+  组件早迁到 UiSpace 了，测试没跟上）。
+- 验证：typecheck 0 error、371 测试全绿、vite build 通过。

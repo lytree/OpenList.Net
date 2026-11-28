@@ -1,5 +1,5 @@
 import { computed, defineComponent, onMounted, ref } from "vue"
-import { ElAlert, ElButton, ElCard, ElEmpty, ElIcon, ElTag } from "element-plus"
+import { UiAlert, UiButton, UiCard, UiEmpty, UiIcon, UiTag } from "~/ui"
 import { Refresh } from "@element-plus/icons-vue"
 import { systemInfo, type SystemInfo } from "~/api/system"
 import { formatTime } from "~/utils/format"
@@ -89,21 +89,21 @@ export default defineComponent({
 
     return () => (
       <div class="ol-manage-page">
-        <ElCard shadow="never" v-loading={loading.value}>
+        <UiCard shadow="never" v-loading={loading.value}>
           <div class="ol-manage-toolbar">
             <h2 class="ol-manage-h2">{t("about.title")}</h2>
             <div class="ol-manage-actions">
-              <ElButton size="small" loading={loading.value} onClick={() => void load()}>
-                <ElIcon>
+              <UiButton size="small" loading={loading.value} onClick={() => void load()}>
+                <UiIcon>
                   <Refresh />
-                </ElIcon>
+                </UiIcon>
                 {t("global.refresh")}
-              </ElButton>
+              </UiButton>
             </div>
           </div>
 
           {error.value && (
-            <ElAlert
+            <UiAlert
               type="error"
               showIcon={true}
               closable={false}
@@ -113,7 +113,7 @@ export default defineComponent({
           )}
 
           {!info.value && !loading.value && !error.value && (
-            <ElEmpty description={t("about.load_failed")} />
+            <UiEmpty description={t("about.load_failed")} />
           )}
 
           {info.value && (
@@ -126,9 +126,9 @@ export default defineComponent({
                       #{commitShort.value}
                     </span>
                   )}
-                  <ElTag size="small" type="info">
+                  <UiTag size="small" type="info">
                     {info.value.configuration || "-"}
-                  </ElTag>
+                  </UiTag>
                 </div>
                 <p class="ol-about-sub">{t("about.subtitle")}</p>
               </section>
@@ -213,11 +213,11 @@ export default defineComponent({
                 <h3 class="ol-about-h3">{t("about.section_features")}</h3>
                 <div class="ol-about-tags">
                   {capabilities.value.map((c) => (
-                    <ElTag key={c.key} size="small" type={c.enabled ? "success" : "info"}>
+                    <UiTag key={c.key} size="small" type={c.enabled ? "success" : "info"}>
                       {c.label}
                       {" · "}
                       {c.enabled ? t("about.state_on") : t("about.state_off")}
-                    </ElTag>
+                    </UiTag>
                   ))}
                 </div>
                 <AboutRow
@@ -249,7 +249,7 @@ export default defineComponent({
               </section>
             </>
           )}
-        </ElCard>
+        </UiCard>
       </div>
     )
   },

@@ -1,5 +1,5 @@
 import { computed, defineComponent, ref, watch, type PropType } from "vue"
-import { ElButton, ElButtonGroup, ElIcon } from "element-plus"
+import { UiButton, UiIcon, UiSpace } from "~/ui"
 import { RefreshLeft, RefreshRight, ZoomIn, ZoomOut } from "@element-plus/icons-vue"
 import { t } from "~/i18n"
 import type { Obj } from "~/api/types"
@@ -110,34 +110,34 @@ export default defineComponent({
     return () => (
       <div class="ol-image-preview">
         <div class="ol-preview-toolbar">
-          <ElButtonGroup size="small">
-            <ElButton onClick={() => zoomBy(1 / 1.2)}>
-              <ElIcon>
+          <UiSpace size="small">
+            <UiButton onClick={() => zoomBy(1 / 1.2)}>
+              <UiIcon>
                 <ZoomOut />
-              </ElIcon>
-            </ElButton>
-            <ElButton onClick={() => zoomBy(1.2)}>
-              <ElIcon>
+              </UiIcon>
+            </UiButton>
+            <UiButton onClick={() => zoomBy(1.2)}>
+              <UiIcon>
                 <ZoomIn />
-              </ElIcon>
-            </ElButton>
-            <ElButton onClick={() => (rotate.value -= 90)}>
-              <ElIcon>
+              </UiIcon>
+            </UiButton>
+            <UiButton onClick={() => (rotate.value -= 90)}>
+              <UiIcon>
                 <RefreshLeft />
-              </ElIcon>
-            </ElButton>
-            <ElButton onClick={() => (rotate.value += 90)}>
-              <ElIcon>
+              </UiIcon>
+            </UiButton>
+            <UiButton onClick={() => (rotate.value += 90)}>
+              <UiIcon>
                 <RefreshRight />
-              </ElIcon>
-            </ElButton>
-            <ElButton onClick={reset}>{t("home.preview.reset_zoom")}</ElButton>
-          </ElButtonGroup>
+              </UiIcon>
+            </UiButton>
+            <UiButton onClick={reset}>{t("home.preview.reset_zoom")}</UiButton>
+          </UiSpace>
           {currentIndex.value >= 0 && props.playlist.length > 1 && (
-            <ElButtonGroup size="small">
-              <ElButton onClick={playPrev}>{t("home.preview.prev")}</ElButton>
-              <ElButton onClick={playNext}>{t("home.preview.next")}</ElButton>
-            </ElButtonGroup>
+            <UiSpace size="small">
+              <UiButton onClick={playPrev}>{t("home.preview.prev")}</UiButton>
+              <UiButton onClick={playNext}>{t("home.preview.next")}</UiButton>
+            </UiSpace>
           )}
           {currentIndex.value >= 0 && props.playlist.length > 1 && (
             <span class="ol-preview-hint">

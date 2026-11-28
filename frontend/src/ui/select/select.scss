@@ -1,0 +1,226 @@
+@use "../styles/mixins" as *;
+
+// ============================================================================
+// Select —— shadcn/ui 的 Select（触发器 32px + 浮层 1px 描边 + 6px 圆角）
+// ----------------------------------------------------------------------------
+// 触发器沿用 Input 的描边/高度/聚焦环，两者并排时天然对齐；浮层与 Dropdown
+// 共用「白底 + 6px 圆角 + 4px 内边距 + 阴影」的观感，只是内容换成 listbox。
+// ============================================================================
+
+.ui-select {
+  --ui-select-h: var(--ui-control-sm);
+
+  box-sizing: border-box;
+  display: inline-flex;
+  width: 100%;
+  min-width: 0;
+
+  &__trigger {
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    height: var(--ui-select-h);
+    padding: 0 9px;
+    border: 1px solid var(--ui-input);
+    border-radius: var(--ui-radius-sm);
+    background-color: var(--ui-card);
+    color: var(--ui-foreground);
+    font-family: inherit;
+    font-size: var(--ui-font-sm);
+    line-height: 1.4;
+    text-align: left;
+    cursor: pointer;
+
+    @include color-transition;
+
+    &:hover:not(:disabled) {
+      border-color: var(--ui-border-strong);
+    }
+
+    @include focus-ring(3px, 0);
+    @include disabled-state;
+
+    &:focus-visible,
+    &[aria-expanded="true"] {
+      border-color: var(--ui-primary);
+    }
+
+    &[aria-expanded="true"] .ui-select__chevron {
+      transform: rotate(180deg);
+    }
+
+    &:disabled {
+      background-color: var(--ui-muted);
+      color: var(--ui-muted-foreground);
+    }
+  }
+
+  &__value {
+    flex: 1 1 auto;
+    min-width: 0;
+    @include truncate;
+
+    &.is-placeholder {
+      color: var(--ui-muted-foreground);
+    }
+  }
+
+  &__chevron {
+    display: inline-flex;
+    flex: none;
+    color: var(--ui-muted-foreground);
+
+    // 只过渡旋转与颜色，不跟按钮的其他属性混在一起
+    transition:
+      transform var(--ui-dur) var(--ui-ease),
+      color var(--ui-dur) var(--ui-ease);
+
+    svg {
+      width: 14px;
+      height: 14px;
+    }
+  }
+
+  /* ---- 浮层 ---- */
+
+  &__content {
+    z-index: var(--ui-z-popover);
+    box-sizing: border-box;
+    max-height: min(280px, 60vh);
+    overflow-y: auto;
+    padding: 4px;
+    border: 1px solid var(--ui-border);
+    border-radius: var(--ui-radius-sm);
+    background-color: var(--ui-popover);
+    color: var(--ui-popover-foreground);
+    box-shadow: var(--ui-shadow-md);
+    animation: ui-select-in 120ms var(--ui-ease);
+
+    @include dialog-layer;
+  }
+
+  &__option {
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 8px;
+    border-radius: calc(var(--ui-radius-sm) - 2px);
+    font-size: var(--ui-font-sm);
+    line-height: 1.4;
+    cursor: pointer;
+    user-select: none;
+
+    @include color-transition;
+
+    &[data-highlighted="true"] {
+      background-color: var(--ui-accent);
+      color: var(--ui-accent-foreground);
+    }
+
+    &[data-state="checked"] {
+      font-weight: 500;
+    }
+
+    &[data-disabled="true"] {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+  }
+
+  &__check {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 14px;
+    height: 14px;
+    color: var(--ui-primary);
+
+    svg {
+      width: 13px;
+      height: 13px;
+      stroke-width: 2.5;
+    }
+  }
+  &__option-label {
+    flex: 1 1 auto;
+    min-width: 0;
+    @include truncate;
+  }
+
+  &__empty {
+    padding: 8px;
+    color: var(--ui-muted-foreground);
+    font-size: var(--ui-font-sm);
+    text-align: center;
+  }
+
+  /* ---- 尺寸 ---- */
+
+  // xs：与 Element Plus 的 size="small"（24px）等高，供迁移期共存的密集工具行使用
+  &--xs {
+    --ui-select-h: var(--ui-control-xs);
+
+    .ui-select__trigger {
+      gap: 5px;
+      padding: 0 7px;
+    }
+
+    .ui-select__chevron svg {
+      width: 13px;
+      height: 13px;
+    }
+  }
+
+  &--md {
+    --ui-select-h: var(--ui-control-md);
+
+    .ui-select__trigger {
+      padding: 0 11px;
+      font-size: var(--ui-font-md);
+    }
+
+    .ui-select__option {
+      font-size: var(--ui-font-md);
+    }
+  }
+
+  &--lg {
+    --ui-select-h: var(--ui-control-lg);
+
+    .ui-select__trigger {
+      padding: 0 12px;
+      font-size: var(--ui-font-md);
+    }
+
+    .ui-select__option {
+      padding: 8px 10px;
+      font-size: var(--ui-font-md);
+    }
+  }
+}
+
+@keyframes ui-select-in {
+  from {
+    opacity: 0;
+    transform: translateY(-2px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+// 深色下浮层的描边要提亮一档，否则与页面底色糊在一起
+html.dark .ui-select__content {
+  border-color: var(--ol-border-strong);
+}
+
+// 深色主题的主色本身很暗（用作按钮底），直接拿来画勾几乎看不见 —— 混白提亮。
+html.dark .ui-select__check {
+  color: color-mix(in srgb, var(--ui-primary) 55%, #ffffff);
+}

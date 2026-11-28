@@ -1,6 +1,6 @@
 import { computed, defineComponent, onMounted, ref } from "vue"
 import { useRouter } from "vue-router"
-import { ElButton, ElEmpty } from "element-plus"
+import { UiButton, UiEmpty } from "~/ui"
 import {
   mediaBatchStates,
   mediaHome,
@@ -145,9 +145,9 @@ export default defineComponent({
           <div class="ol-media-section-head">
             <div class="ol-media-section-title">{title}</div>
             {onMore ? (
-              <ElButton size="small" text={true} onClick={onMore}>
+              <UiButton size="small" text={true} onClick={onMore}>
                 {t("media.view_all")}
-              </ElButton>
+              </UiButton>
             ) : null}
           </div>
           <MediaGrid
@@ -165,7 +165,7 @@ export default defineComponent({
     return () => (
       <div class="ol-media">
         {!loading.value && !hasContent.value ? (
-          <ElEmpty description={t("media.home_empty")} />
+          <UiEmpty description={t("media.home_empty")} />
         ) : (
           <>
             {/* 「继续观看」用横滑条：它是「接着上次看」的临时状态，不该占满整屏 */}

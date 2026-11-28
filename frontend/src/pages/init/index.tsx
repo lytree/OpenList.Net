@@ -1,15 +1,7 @@
 import { computed, defineComponent, onMounted, reactive, ref } from "vue"
 import { useRouter } from "vue-router"
-import {
-  ElAlert,
-  ElButton,
-  ElForm,
-  ElFormItem,
-  ElIcon,
-  ElInput,
-  ElLink,
-  ElMessage,
-} from "element-plus"
+import { ElForm, ElFormItem, ElInput, ElLink } from "element-plus"
+import { UiAlert, UiButton, UiIcon, toast } from "~/ui"
 import { CircleCheckFilled, Lock, User as UserIcon } from "@element-plus/icons-vue"
 import { t } from "~/i18n"
 import { useSettingsStore } from "~/stores/settings"
@@ -65,11 +57,11 @@ export default defineComponent({
     async function submit() {
       error.value = ""
       if (form.password.length < 4) {
-        ElMessage.error(t("init.password_too_short"))
+        toast.error(t("init.password_too_short"))
         return
       }
       if (form.password !== form.confirm) {
-        ElMessage.error(t("init.password_mismatch"))
+        toast.error(t("init.password_mismatch"))
         return
       }
       loading.value = true
@@ -81,7 +73,7 @@ export default defineComponent({
         })
         if (resp.code !== 200) {
           error.value = resp.message || t("init.failed")
-          ElMessage.error(error.value)
+          toast.error(error.value)
           return
         }
         init.markInitialized()
@@ -90,7 +82,7 @@ export default defineComponent({
         done.value = true
       } catch (e) {
         error.value = String((e as Error)?.message ?? e)
-        ElMessage.error(error.value)
+        toast.error(error.value)
       } finally {
         loading.value = false
       }
@@ -141,7 +133,7 @@ export default defineComponent({
           {!done.value ? (
             <ElForm labelPosition="top">
               {error.value && (
-                <ElAlert
+                <UiAlert
                   class="ol-init-alert"
                   type="error"
                   showIcon={true}
@@ -188,14 +180,14 @@ export default defineComponent({
                 />
               </ElFormItem>
 
-              <ElButton
+              <UiButton
                 type="primary"
                 style={{ width: "100%" }}
                 loading={loading.value}
                 onClick={() => void submit()}
               >
                 {t("init.setup")}
-              </ElButton>
+              </UiButton>
 
               <div class="ol-init-foot">
                 <ElLink type="info" underline="never" onClick={() => go("/")}>
@@ -205,9 +197,9 @@ export default defineComponent({
             </ElForm>
           ) : (
             <div class="ol-init-done">
-              <ElIcon class="ol-init-done-icon" size={40}>
+              <UiIcon class="ol-init-done-icon" size={40}>
                 <CircleCheckFilled />
-              </ElIcon>
+              </UiIcon>
               <h2 class="ol-init-done-title">{t("init.done_title")}</h2>
               <p class="ol-init-sub">{t("init.done_subtitle")}</p>
 
@@ -225,10 +217,10 @@ export default defineComponent({
               </div>
 
               <div class="ol-init-done-actions">
-                <ElButton onClick={() => go("/")}>{t("init.done_go_home")}</ElButton>
-                <ElButton type="primary" onClick={() => go("/@login")}>
+                <UiButton onClick={() => go("/")}>{t("init.done_go_home")}</UiButton>
+                <UiButton type="primary" onClick={() => go("/@login")}>
                   {t("init.done_go_login")}
-                </ElButton>
+                </UiButton>
               </div>
             </div>
           )}

@@ -1,0 +1,178 @@
+@use "../styles/mixins" as *;
+
+// ============================================================================
+// Toast —— shadcn/ui 的 sonner（右下角堆叠，卡片式，语义色图标）
+// ----------------------------------------------------------------------------
+// 与 Element Plus 的 ElMessage 的差别只有位置与形状：
+//   · 顶部居中 → 右下角：文件页顶部是一整条工具栏，提示压在上面会挡住操作；
+//   · 纯色条 → 卡片：一条提示里可能有两行（标题 + 说明），纯色条放不下。
+// 层级最高（--ui-z-toast），被弹窗盖住的提示等于没提示。
+// ============================================================================
+
+.ui-toaster {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: var(--ui-z-toast);
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(340px, calc(100vw - 32px));
+  // 容器本身不吃点击：右下角常有悬浮按钮/滚动条，透传过去。
+  pointer-events: none;
+  font-size: var(--ui-font-sm);
+}
+
+.ui-toast {
+  --ui-toast-accent: var(--ui-primary);
+
+  box-sizing: border-box;
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  width: 100%;
+  padding: 11px 12px;
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius);
+  background-color: var(--ui-popover);
+  color: var(--ui-popover-foreground);
+  box-shadow: var(--ui-shadow-lg);
+  pointer-events: auto;
+
+  &[data-variant="success"] {
+    --ui-toast-accent: var(--ui-success);
+  }
+
+  &[data-variant="warning"] {
+    --ui-toast-accent: var(--ui-warning);
+  }
+
+  &[data-variant="error"] {
+    --ui-toast-accent: var(--ui-destructive);
+  }
+
+  &[data-variant="info"] {
+    --ui-toast-accent: var(--ui-primary);
+  }
+}
+
+.ui-toast__icon {
+  display: inline-flex;
+  flex: none;
+  // 图标与第一行文字对齐（不是与整块对齐）。
+  margin-top: 1px;
+  color: var(--ui-toast-accent);
+
+  svg {
+    width: 16px;
+    height: 16px;
+  }
+}
+
+.ui-toast__content {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ui-toast__message {
+  font-weight: 500;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.ui-toast__desc {
+  font-size: 12.3px;
+  line-height: 1.5;
+  color: var(--ui-muted-foreground);
+  overflow-wrap: anywhere;
+}
+
+.ui-toast__x {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  margin: -2px -4px 0 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  color: var(--ui-muted-foreground);
+  opacity: 0;
+  cursor: pointer;
+
+  @include color-transition;
+
+  svg {
+    width: 13px;
+    height: 13px;
+  }
+
+  &:hover {
+    background-color: var(--ui-accent);
+    color: var(--ui-foreground);
+  }
+
+  @include focus-ring(2px, 1px);
+}
+
+// 关闭按钮只在悬停时露出来 —— 提示是「看一眼就走」的信息，不该有常驻按钮抢注意力。
+.ui-toast:hover .ui-toast__x {
+  opacity: 1;
+}
+
+.ui-toast:focus-within .ui-toast__x {
+  opacity: 1;
+}
+
+// ---------------------------------------------------------------------------
+// 进出场（TransitionGroup）：右上角滑入，消失时向右滑出并淡掉。
+// `.ui-toast-move` 负责「上一条走掉后，下面几条往上补位」的位移过渡。
+// ---------------------------------------------------------------------------
+
+.ui-toast-enter-active,
+.ui-toast-leave-active {
+  transition:
+    opacity 180ms var(--ui-ease),
+    transform 180ms var(--ui-ease);
+}
+
+.ui-toast-enter-from,
+.ui-toast-leave-to {
+  opacity: 0;
+  transform: translateX(12px) scale(0.98);
+}
+
+.ui-toast-leave-active {
+  // 退场时脱离文档流，补位的条目不会先跳一下再动。
+  position: absolute;
+  right: 0;
+  width: 100%;
+}
+
+.ui-toast-move {
+  transition: transform 200ms var(--ui-ease);
+}
+
+@media (max-width: 640px) {
+  .ui-toaster {
+    right: 12px;
+    bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+    left: 12px;
+    width: auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-toast-enter-active,
+  .ui-toast-leave-active,
+  .ui-toast-move {
+    transition: none;
+  }
+}

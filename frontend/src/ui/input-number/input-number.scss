@@ -1,0 +1,122 @@
+@use "../styles/mixins" as *;
+
+// ============================================================================
+// InputNumber —— 与 Input 同壳（同高、同描边、同 focus 环），右侧多一列步进键
+// ----------------------------------------------------------------------------
+// 步进键做成「两个 12px 高的半边按钮」而不是一个按钮加分割线：
+// 上/下是两个独立目标（点上半加、下半减），热区比单个 ± 按钮更准，
+// 也省掉「点了没反应要猜是加还是减」的问题。
+// ============================================================================
+
+.ui-input-number {
+  --ui-input-h: var(--ui-control-sm);
+  --ui-input-pad: 10px;
+
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: stretch;
+  gap: 2px;
+  width: 100%;
+  height: var(--ui-input-h);
+  padding: 0 4px 0 var(--ui-input-pad);
+  border: 1px solid var(--ui-input);
+  border-radius: var(--ui-radius-sm);
+  background-color: var(--ui-card);
+  color: var(--ui-foreground);
+
+  @include color-transition;
+
+  &:hover:not([data-disabled="true"]) {
+    border-color: var(--ui-border-strong);
+  }
+
+  &[data-focus="true"] {
+    border-color: var(--ui-primary);
+    outline: 2px solid var(--ui-ring);
+    outline-offset: 0;
+  }
+
+  &[data-disabled="true"] {
+    background-color: var(--ui-muted);
+    color: var(--ui-muted-foreground);
+    cursor: not-allowed;
+  }
+
+  &__control {
+    flex: 1 1 auto;
+    // 同 Input：flex 子项不给 min-width:0，原生 input 的默认宽度会撑破壳
+    min-width: 0;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font-family: inherit;
+    font-size: var(--ui-font-sm);
+    line-height: 1.4;
+    // 数字列对齐（选择决定观感：位数不同的数字上下对齐才像表格）
+    font-variant-numeric: tabular-nums;
+    outline: none;
+    appearance: textfield;
+
+    &::-webkit-outer-spin-button,
+    &::-webkit-inner-spin-button {
+      margin: 0;
+      appearance: none;
+    }
+  }
+
+  &__steppers {
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    justify-content: center;
+    gap: 1px;
+    padding: 2px 0;
+  }
+
+  &__step {
+    box-sizing: border-box;
+    display: inline-flex;
+    flex: 1 1 0;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    min-height: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 3px;
+    background: transparent;
+    color: var(--ui-muted-foreground);
+    cursor: pointer;
+
+    @include color-transition;
+
+    svg {
+      width: 12px;
+      height: 12px;
+      stroke-width: 2.5;
+    }
+
+    &:hover:not(:disabled) {
+      background-color: var(--ui-accent);
+      color: var(--ui-foreground);
+    }
+
+    &:disabled {
+      opacity: 0.4;
+      cursor: not-allowed;
+    }
+  }
+
+  /* ---- 尺寸：与 UiInput 一一对应，同一行里的按钮/输入框必然等高 ---- */
+
+  &--md {
+    --ui-input-h: var(--ui-control-md);
+  }
+
+  &--lg {
+    --ui-input-h: var(--ui-control-lg);
+  }
+}

@@ -1,0 +1,158 @@
+@use "../styles/mixins" as *;
+
+// ============================================================================
+// Input —— shadcn/ui 的 Input（1px 描边 + 6px 圆角 + focus 时主色环）
+// ----------------------------------------------------------------------------
+// 结构是「壳 + 原生控件」：壳负责描边/圆角/高度，控件负责撑满剩余宽度。
+// 前缀图标、清除键、密码眼睛都在壳里当 flex 子项，所以不需要绝对定位叠层。
+//
+// 高度与 UiButton 的 sm/md/lg 一一对应 —— 同一行里的按钮与输入框必然等高，
+// 这正是截图里工具条看起来「一条线」的原因。
+// ============================================================================
+
+.ui-input {
+  --ui-input-h: var(--ui-control-sm);
+  --ui-input-pad: 10px;
+
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  height: var(--ui-input-h);
+  padding: 0 var(--ui-input-pad);
+  border: 1px solid var(--ui-input);
+  border-radius: var(--ui-radius-sm);
+  background-color: var(--ui-card);
+  color: var(--ui-foreground);
+
+  @include color-transition;
+
+  // hover 只提亮描边，focus 才给环 —— shadcn 的 hover/focus 强度差是这里的关键。
+  &:hover:not([data-disabled="true"]) {
+    border-color: var(--ui-border-strong);
+  }
+
+  &:focus-within {
+    border-color: var(--ui-primary);
+    outline: 2px solid var(--ui-ring);
+    outline-offset: 0;
+  }
+
+  &[data-disabled="true"] {
+    background-color: var(--ui-muted);
+    color: var(--ui-muted-foreground);
+    cursor: not-allowed;
+  }
+
+  &__control {
+    flex: 1 1 auto;
+    // min-width: 0 是 flex 里的省略前提：否则 input 的默认宽度会撑破壳
+    min-width: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font-family: inherit;
+    font-size: var(--ui-font-sm);
+    line-height: 1.4;
+    outline: none;
+    appearance: none;
+
+    &::placeholder {
+      color: var(--ui-muted-foreground);
+    }
+
+    // Chrome 的搜索框自带清除键，和 clearable 的按钮会并排出现两个 ×
+    &::-webkit-search-decoration,
+    &::-webkit-search-cancel-button {
+      appearance: none;
+    }
+
+    &:disabled {
+      cursor: not-allowed;
+    }
+  }
+
+  &__prefix,
+  &__suffix {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 4px;
+    color: var(--ui-muted-foreground);
+    font-size: var(--ui-font-sm);
+  }
+
+  // 清除 / 显示密码：一个不带背景的小图标按钮，hover 才浮出来
+  &__action {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 16px;
+    height: 16px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--ui-radius-full);
+    background: transparent;
+    color: var(--ui-muted-foreground);
+    font-size: 12px;
+    cursor: pointer;
+    opacity: 0.75;
+
+    @include color-transition;
+
+    &:hover {
+      color: var(--ui-foreground);
+      opacity: 1;
+    }
+
+    svg {
+      width: 12px;
+      height: 12px;
+    }
+  }
+
+  /* ---- 尺寸：与 button 的 sm/md/lg 同高 ---- */
+
+  &--sm {
+    --ui-input-h: var(--ui-control-sm);
+    --ui-input-pad: 9px;
+  }
+
+  &--md {
+    --ui-input-h: var(--ui-control-md);
+    --ui-input-pad: 11px;
+
+    .ui-input__control {
+      font-size: var(--ui-font-md);
+    }
+  }
+
+  &--lg {
+    --ui-input-h: var(--ui-control-lg);
+    --ui-input-pad: 12px;
+
+    .ui-input__control {
+      font-size: var(--ui-font-md);
+    }
+  }
+
+  /* ---- 多行：高度交给 rows/内容，壳只保留内边距 ---- */
+
+  &--textarea {
+    height: auto;
+    padding: var(--ui-input-pad);
+
+    .ui-input__control {
+      height: auto;
+      min-height: 48px;
+      line-height: 1.6;
+      resize: vertical;
+    }
+  }
+}

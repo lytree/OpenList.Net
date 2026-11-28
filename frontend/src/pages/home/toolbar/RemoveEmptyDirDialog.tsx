@@ -1,5 +1,18 @@
 import { defineComponent, ref } from "vue"
-import { ElAlert, ElButton, ElDialog, ElMessage } from "element-plus"
+import {
+  UiAlert,
+  UiButton,
+  UiDialog,
+  UiDialogBackdrop,
+  UiDialogBody,
+  UiDialogClose,
+  UiDialogFooter,
+  UiDialogHeader,
+  UiDialogPopup,
+  UiDialogPortal,
+  UiDialogTitle,
+  toast,
+} from "~/ui"
 import { fsRemoveEmptyDirectory } from "~/api/fs"
 
 /**
@@ -30,10 +43,10 @@ export default defineComponent({
       try {
         const resp = await fsRemoveEmptyDirectory(props.dir)
         if (resp.code !== 200) {
-          ElMessage.error(resp.message || "操作失败")
+          toast.error(resp.message || "操作失败")
           return
         }
-        ElMessage.success("已清理空目录")
+        toast.success("已清理空目录")
         emit("done")
         close()
       } finally {
@@ -42,33 +55,38 @@ export default defineComponent({
     }
 
     return () => (
-      <ElDialog
-        modelValue={props.visible}
-        title="删除空目录"
-        width="440px"
-        onUpdate:modelValue={(v: boolean) => emit("update:visible", v)}
-        v-slots={{
-          default: () => (
-            <div class="ol-dialog-col">
-              <ElAlert
-                type="info"
-                showIcon={true}
-                closable={false}
-                title="将递归删除此目录下所有不含文件的子目录，文件本身不受影响。"
-              />
-              <span class="ol-dialog-path">{props.dir}</span>
-            </div>
-          ),
-          footer: () => (
-            <div class="ol-dialog-footer">
-              <ElButton onClick={close}>取消</ElButton>
-              <ElButton type="danger" loading={busy.value} onClick={submit}>
+      <UiDialog
+        open={props.visible}
+        onOpenChange={(open: boolean) => emit("update:visible", open)}
+      >
+        <UiDialogPortal>
+          <UiDialogBackdrop />
+          <UiDialogPopup style={{ "--ui-dialog-width": "440px" }}>
+            <UiDialogHeader>
+              <UiDialogTitle>删除空目录</UiDialogTitle>
+            </UiDialogHeader>
+            <UiDialogBody>
+              <div class="ol-dialog-col">
+                <UiAlert
+                  type="info"
+                  showIcon={true}
+                  closable={false}
+                  title="将递归删除此目录下所有不含文件的子目录，文件本身不受影响。"
+                />
+                <span class="ol-dialog-path">{props.dir}</span>
+              </div>
+            </UiDialogBody>
+            <UiDialogFooter>
+              <UiDialogClose asChild>
+                <UiButton>取消</UiButton>
+              </UiDialogClose>
+              <UiButton variant="destructive" loading={busy.value} onClick={submit}>
                 开始清理
-              </ElButton>
-            </div>
-          ),
-        }}
-      />
+              </UiButton>
+            </UiDialogFooter>
+          </UiDialogPopup>
+        </UiDialogPortal>
+      </UiDialog>
     )
   },
 })

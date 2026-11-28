@@ -1,11 +1,11 @@
 import { computed, defineComponent, h, type Component } from "vue"
 import { RouterLink, useRoute, useRouter } from "vue-router"
-import { ElIcon } from "element-plus"
+
+import { UiIcon } from "~/ui"
 import {
   Clock,
   Collection,
   Film,
-  FolderOpened,
   HomeFilled,
   List,
   Lock,
@@ -32,18 +32,14 @@ interface NavEntry {
  * 长到十几项时会退化成「一条要横向滑动的截断列表」，而媒体侧恰恰是栏目最多的一侧；
  * 竖排在桌面还能一直挂着分类，不占内容区的上部宽度。
  *
- * 入口分级：**浏览类**（首页 / 资源库 / 媒体库 / 演员 / 片商 / 系列）恒在，其中资源库
- * 只在登录后出现 —— 它指向 `/files`，而文件门面默认要登录（`home_guest_access=false`），
- * 给游客一个点进去就被弹回登录页的假入口比没有入口更让人困惑。**按用户**的想看 / 历史
- * 也只在登录后出现。
+ * 入口分级：**浏览类**（首页 / 媒体库 / 演员 / 片商 / 系列）恒在；**按用户**的想看 / 历史
+ * 只在登录后出现 —— 游客没有个人状态，摆上去只会换来一串 401。
  *
- * **「资源库」为什么排在首页之后、媒体库之前**：首页是落地页，出去看内容的第一跳是它；
- * 资源库（磁盘原貌）与媒体库（刮削后的条目）是同一批内容的两种视角，必须相邻。三者
- * 排成「首页 → 资源库 → 媒体库」，两个约束同时满足。
- *
- * 资源库是**唯一一个跨门面的入口**（`/files`，整个外壳换成 `FilesLayout`），这里只做
- * 导航转发、不内嵌渲染：文件树自带面包屑 / 批量操作 / 上传浮条，塞进媒体外壳会让两套
- * 版式互相将就。代价是点进去之后左栏消失，回媒体靠浏览器后退。
+ * **「资源库」（`/files`）不在这条导航里**：它属于文件门面，点进去整个外壳换成
+ * `FilesLayout`，这一栏连同版式一起消失。摆在媒体左栏里，读起来像是这一栏的兄弟页面
+ * （同一批内容的另一种视角），点下去却是换了一套界面 —— 用户会以为「这个入口该显示
+ * 某个目录」。要文件树请走管理台的「看内容」组（`layouts/ManageLayout`），那里它明确的
+ * 身份是「回磁盘看原貌」。
  *
  * 左栏**底部**只放「管理」（`layouts/MediaLayout` 的 `.olm-side-foot`）：那是去改配置，
  * 与「去看内容」不同类，所以不和栏目混成一列。
@@ -72,10 +68,6 @@ export default defineComponent({
      */
     const browse = computed<NavEntry[]>(() => [
       { prefix: "/media", label: t("media.tab_home"), icon: HomeFilled, exact: true },
-      // 资源库：紧跟首页（出去看内容的第一跳），又紧邻媒体库（两种视角）。登录后才渲染。
-      ...(user.isLogin
-        ? [{ prefix: "/files", label: t("media.tab_resources"), icon: FolderOpened }]
-        : []),
       { prefix: "/media/library", label: t("media.tab_libraries"), icon: Film },
       { prefix: "/media/persons", label: t("media.persons"), icon: User },
       { prefix: "/media/studios", label: t("media.studios"), icon: OfficeBuilding },
@@ -110,7 +102,7 @@ export default defineComponent({
           class={["olm-nav-link", active(entry.prefix, entry.exact) && "is-active"]}
           title={entry.label}
         >
-          <ElIcon class="olm-nav-icon">{icon}</ElIcon>
+          <UiIcon class="olm-nav-icon">{icon}</UiIcon>
           <span class="olm-nav-label">{entry.label}</span>
         </RouterLink>
       )
@@ -131,9 +123,9 @@ export default defineComponent({
               title={t("media.private_login_hint")}
               onClick={() => void router.push({ name: "login", query: { redirect: "/media" } })}
             >
-              <ElIcon class="olm-nav-icon">
+              <UiIcon class="olm-nav-icon">
                 <Lock />
-              </ElIcon>
+              </UiIcon>
               <span class="olm-nav-label">{t("media.tab_private")}</span>
             </button>
           )}

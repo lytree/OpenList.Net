@@ -59,7 +59,8 @@ const posterLoaded = await page
   .catch(() => false)
 check("海报经图片端点真实渲染", posterLoaded === true, "")
 
-const pendingTag = await page.locator(".ol-media-grid .ol-media-card", { hasText: "NoSidecar" }).locator(".el-tag").textContent().catch(() => "")
+// 状态徽标已迁到自研 UiTag：用稳定的 data-slot 定位，不再依赖 Element 的类名。
+const pendingTag = await page.locator(".ol-media-grid .ol-media-card", { hasText: "NoSidecar" }).locator("[data-slot=tag]").first().textContent().catch(() => "")
 check("未刮削条目显示 Pending 标签", /pending/i.test(pendingTag || ""), pendingTag || "(无)")
 
 // ---------- 2. 关键词过滤 ----------

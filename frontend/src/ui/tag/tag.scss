@@ -1,0 +1,136 @@
+@use "../styles/mixins" as *;
+
+// ============================================================================
+// Tag（shadcn 的 Badge + Element Plus 的 ElTag 语义）
+// ----------------------------------------------------------------------------
+// 三个维度：tone（颜色）× effect（light / dark / plain）× size。
+// tone 只改变 --ui-tag-* 三个变量，effect 用 data-effect 覆盖同一组变量 ——
+// 组合数从 7×3 降到 7 + 3 段样式。
+// ============================================================================
+
+@mixin tag-tone($color) {
+  --ui-tag-bg: color-mix(in srgb, #{$color} 12%, var(--ui-card));
+  --ui-tag-fg: #{$color};
+  --ui-tag-border: color-mix(in srgb, #{$color} 26%, transparent);
+
+  // 实心
+  &[data-effect="dark"] {
+    --ui-tag-bg: #{$color};
+    --ui-tag-fg: #fff;
+    --ui-tag-border: #{$color};
+  }
+
+  // 描边白底
+  &[data-effect="plain"] {
+    --ui-tag-bg: var(--ui-card);
+    --ui-tag-fg: #{$color};
+    --ui-tag-border: color-mix(in srgb, #{$color} 45%, transparent);
+  }
+}
+
+.ui-tag {
+  --ui-tag-bg: var(--ui-muted);
+  --ui-tag-fg: var(--ui-subtle-foreground);
+  --ui-tag-border: var(--ui-border);
+
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--ui-tag-border);
+  border-radius: var(--ui-radius-sm);
+  background-color: var(--ui-tag-bg);
+  color: var(--ui-tag-fg);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  vertical-align: middle;
+
+  @include color-transition;
+
+  &--sm {
+    height: 20px;
+    padding: 0 6px;
+    font-size: 11px;
+  }
+
+  &--lg {
+    height: 28px;
+    padding: 0 10px;
+    font-size: 13px;
+  }
+
+  &--pill {
+    border-radius: var(--ui-radius-full);
+  }
+
+  // ---- tone ----
+
+  &--default {
+    @include tag-tone(var(--ui-primary));
+  }
+
+  &--secondary {
+    @include tag-tone(var(--ui-muted-foreground));
+  }
+
+  &--outline {
+    --ui-tag-bg: transparent;
+    --ui-tag-fg: var(--ui-foreground);
+    --ui-tag-border: var(--ui-border);
+  }
+
+  &--destructive {
+    @include tag-tone(var(--ui-destructive));
+  }
+
+  &--success {
+    @include tag-tone(var(--ui-success));
+  }
+
+  &--warning {
+    @include tag-tone(var(--ui-warning));
+  }
+
+  // ---- 内容 ----
+
+  &__label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  &__close {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 14px;
+    height: 14px;
+    margin-right: -2px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--ui-radius-full);
+    background: transparent;
+    color: currentColor;
+    font-size: 12px;
+    line-height: 1;
+    opacity: 0.7;
+    cursor: pointer;
+
+    @include color-transition;
+
+    &:hover {
+      background-color: color-mix(in srgb, currentColor 18%, transparent);
+      opacity: 1;
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--ui-ring);
+      outline-offset: 1px;
+    }
+  }
+}

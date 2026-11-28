@@ -1,16 +1,6 @@
 import { computed, defineComponent, onMounted, onUnmounted, ref, watch } from "vue"
 import { useRoute, useRouter } from "vue-router"
-import {
-  ElButton,
-  ElDialog,
-  ElEmpty,
-  ElIcon,
-  ElInput,
-  ElMessage,
-  ElOption,
-  ElSelect,
-  ElTag,
-} from "element-plus"
+import { UiButton, UiDialog, UiDialogBackdrop, UiDialogBody, UiDialogClose, UiDialogFooter, UiDialogHeader, UiDialogPopup, UiDialogPortal, UiDialogTitle, UiEmpty, UiIcon, UiInput, UiSelect, UiSelectOption, UiTag, toast } from "~/ui"
 import {
   ArrowLeft,
   Plus,
@@ -157,7 +147,7 @@ export default defineComponent({
       // 直链要靠 fs/get 拿 raw_url（签名代理 /p/...）；没有 raw_url 就退回 /d。
       const resp = await fsGet(file.path)
       if (resp.code !== 200 || !resp.data) {
-        ElMessage.error(resp.message || t("media.play_failed"))
+        toast.error(resp.message || t("media.play_failed"))
         return
       }
       playing.value = file
@@ -248,7 +238,7 @@ export default defineComponent({
     async function patchState(patch: Parameters<typeof mediaUpdateState>[1]) {
       const resp = await mediaUpdateState(itemId.value, patch)
       if (resp.code === 200 && resp.data) state.value = resp.data
-      else ElMessage.error(resp.message || "failed")
+      else toast.error(resp.message || "failed")
     }
 
     const toggleFavorite = () => void patchState({ favorite: !state.value?.favorite })
@@ -264,8 +254,8 @@ export default defineComponent({
       scraping.value = true
       try {
         const resp = await mediaScrapeItem(itemId.value)
-        if (resp.code !== 200) ElMessage.error(resp.message || "failed")
-        else ElMessage.success(t("media.scrape_queued"))
+        if (resp.code !== 200) toast.error(resp.message || "failed")
+        else toast.success(t("media.scrape_queued"))
         await load()
       } finally {
         scraping.value = false
@@ -300,7 +290,7 @@ export default defineComponent({
       if (!current) return
       const name = newPlaylistName.value.trim()
       if (pickedPlaylistId.value === 0 && !name) {
-        ElMessage.warning(t("media.playlist_name_required"))
+        toast.warning(t("media.playlist_name_required"))
         return
       }
       addingToPlaylist.value = true
@@ -311,10 +301,10 @@ export default defineComponent({
           name: pickedPlaylistId.value ? undefined : name,
         })
         if (resp.code !== 200) {
-          ElMessage.error(resp.message || t("global.failed"))
+          toast.error(resp.message || t("global.failed"))
           return
         }
-        ElMessage.success(
+        toast.success(
           t("media.added_to_playlist_named", { name: resp.data?.name ?? name }),
         )
         playlistDialog.value = false
@@ -351,7 +341,7 @@ export default defineComponent({
         } else {
           subtitleCandidates.value = []
           // 未配置 provider 时后端返回非 200，这里如实提示，不要伪装成「没有字幕」
-          ElMessage.error(resp.message || t("media.subtitle_not_configured"))
+          toast.error(resp.message || t("media.subtitle_not_configured"))
         }
         subtitleSearched.value = true
       } finally {
@@ -371,10 +361,10 @@ export default defineComponent({
       try {
         const resp = await mediaApplySubtitle(itemId.value, candidate)
         if (resp.code !== 200) {
-          ElMessage.error(resp.message || t("global.failed"))
+          toast.error(resp.message || t("global.failed"))
           return
         }
-        ElMessage.success(t("media.subtitle_applied", { path: resp.data ?? "" }))
+        toast.success(t("media.subtitle_applied", { path: resp.data ?? "" }))
         subtitleDialog.value = false
       } finally {
         applyingSubtitleId.value = ""
@@ -400,11 +390,11 @@ export default defineComponent({
       if (!current) {
         return (
           <div class="ol-media-detail">
-            <ElButton size="small" onClick={() => router.back()}>
-              <ElIcon style={{ marginRight: "4px" }}><ArrowLeft /></ElIcon>
+            <UiButton size="small" onClick={() => router.back()}>
+              <UiIcon style={{ marginRight: "4px" }}><ArrowLeft /></UiIcon>
               {t("media.back_to_library")}
-            </ElButton>
-            <ElTag type="danger">{t("media.no_items")}</ElTag>
+            </UiButton>
+            <UiTag type="danger">{t("media.no_items")}</UiTag>
           </div>
         )
       }
@@ -420,10 +410,10 @@ export default defineComponent({
               />
             ) : null}
             <div class="ol-media-detail-top">
-              <ElButton size="small" onClick={() => router.back()}>
-                <ElIcon style={{ marginRight: "4px" }}><ArrowLeft /></ElIcon>
+              <UiButton size="small" onClick={() => router.back()}>
+                <UiIcon style={{ marginRight: "4px" }}><ArrowLeft /></UiIcon>
                 {t("media.back_to_library")}
-              </ElButton>
+              </UiButton>
             </div>
             <div class="ol-media-detail-info">
               {current.poster_path ? (
@@ -435,14 +425,14 @@ export default defineComponent({
                   {current.year ? <span class="ol-media-detail-year"> ({current.year})</span> : null}
                 </h2>
                 <div class="ol-media-detail-tags">
-                  {current.rating ? <ElTag size="small" type="warning">★ {current.rating.toFixed(1)}</ElTag> : null}
-                  {current.original_title ? <ElTag size="small" type="info">{current.original_title}</ElTag> : null}
-                  {current.code ? <ElTag size="small">{current.code}</ElTag> : null}
-                  {statusText() ? <ElTag size="small" type="danger">{statusText()}</ElTag> : null}
+                  {current.rating ? <UiTag size="small" type="warning">★ {current.rating.toFixed(1)}</UiTag> : null}
+                  {current.original_title ? <UiTag size="small" type="info">{current.original_title}</UiTag> : null}
+                  {current.code ? <UiTag size="small">{current.code}</UiTag> : null}
+                  {statusText() ? <UiTag size="small" type="danger">{statusText()}</UiTag> : null}
                   {genres.value.map((genre) => (
-                    <ElTag key={genre} size="small" type="info">
+                    <UiTag key={genre} size="small" type="info">
                       {genre}
-                    </ElTag>
+                    </UiTag>
                   ))}
                 </div>
                 <p class="ol-media-detail-overview">
@@ -451,31 +441,31 @@ export default defineComponent({
                 {/* 游客既不能收藏、记进度，也不能触发刮削 —— 整条动作区只对登录用户显示 */}
                 {user.isLogin && (
                   <div class="ol-media-detail-actions">
-                    <ElButton size="small" type={state.value?.favorite ? "warning" : "default"} onClick={toggleFavorite}>
-                      <ElIcon style={{ marginRight: "4px" }}>
+                    <UiButton size="small" type={state.value?.favorite ? "warning" : "default"} onClick={toggleFavorite}>
+                      <UiIcon style={{ marginRight: "4px" }}>
                         {state.value?.favorite ? <StarFilled /> : <Star />}
-                      </ElIcon>
+                      </UiIcon>
                       {state.value?.favorite ? t("media.unfavorite") : t("media.favorite")}
-                    </ElButton>
-                    <ElButton size="small" type={state.value?.watched ? "success" : "default"} onClick={toggleWatched}>
-                      <ElIcon style={{ marginRight: "4px" }}><View /></ElIcon>
+                    </UiButton>
+                    <UiButton size="small" type={state.value?.watched ? "success" : "default"} onClick={toggleWatched}>
+                      <UiIcon style={{ marginRight: "4px" }}><View /></UiIcon>
                       {state.value?.watched ? t("media.mark_unwatched") : t("media.mark_watched")}
-                    </ElButton>
-                    <ElButton size="small" type={state.value?.watch_later ? "primary" : "default"} onClick={toggleLater}>
+                    </UiButton>
+                    <UiButton size="small" type={state.value?.watch_later ? "primary" : "default"} onClick={toggleLater}>
                       {t("media.watch_later")}
-                    </ElButton>
-                    <ElButton size="small" onClick={openPlaylistDialog}>
-                      <ElIcon style={{ marginRight: "4px" }}><Plus /></ElIcon>
+                    </UiButton>
+                    <UiButton size="small" onClick={openPlaylistDialog}>
+                      <UiIcon style={{ marginRight: "4px" }}><Plus /></UiIcon>
                       {t("media.add_to_playlist")}
-                    </ElButton>
+                    </UiButton>
                     {/* 字幕搜索要登录（会写回媒体目录） */}
-                    <ElButton size="small" onClick={openSubtitleDialog}>
+                    <UiButton size="small" onClick={openSubtitleDialog}>
                       {t("media.subtitles")}
-                    </ElButton>
-                    <ElButton size="small" loading={scraping.value} onClick={scrape}>
-                      <ElIcon style={{ marginRight: "4px" }}><Refresh /></ElIcon>
+                    </UiButton>
+                    <UiButton size="small" loading={scraping.value} onClick={scrape}>
+                      <UiIcon style={{ marginRight: "4px" }}><Refresh /></UiIcon>
                       {t("media.scrape")}
-                    </ElButton>
+                    </UiButton>
                   </div>
                 )}
                 {state.value && state.value.progress_seconds > 0 && (
@@ -516,7 +506,7 @@ export default defineComponent({
                       : "ol-media-file"
                   }
                 >
-                  <ElIcon class="ol-media-file-icon"><VideoCamera /></ElIcon>
+                  <UiIcon class="ol-media-file-icon"><VideoCamera /></UiIcon>
                   <span class="ol-media-file-name" title={file.path}>
                     {file.path.split("/").pop()}
                   </span>
@@ -524,9 +514,9 @@ export default defineComponent({
                     {file.resolution || "-"} · {formatDuration(file.duration_seconds)} ·{" "}
                     {humanSize(file.size)}
                   </span>
-                  <ElButton size="small" type="primary" plain={true} onClick={() => void play(file)}>
+                  <UiButton size="small" type="primary" plain={true} onClick={() => void play(file)}>
                     {t("media.play")}
-                  </ElButton>
+                  </UiButton>
                 </div>
               ))
             )}
@@ -538,118 +528,134 @@ export default defineComponent({
           </div>
 
           {/* 加入播放列表：选已有列表，或直接填名字让后端新建 */}
-          <ElDialog
-            modelValue={playlistDialog.value}
-            title={t("media.add_to_playlist")}
-            width="420px"
-            onUpdate:modelValue={(value: boolean) => (playlistDialog.value = value)}
+          <UiDialog
+            open={playlistDialog.value}
+            onOpenChange={(open: boolean) => (playlistDialog.value = open)}
           >
-            {{
-              default: () => (
-                <div class="ol-dialog-stack">
-                  <ElSelect
-                    modelValue={pickedPlaylistId.value}
-                    style={{ width: "100%" }}
-                    onUpdate:modelValue={(value: number) => (pickedPlaylistId.value = Number(value))}
-                  >
-                    <ElOption label={t("media.new_playlist")} value={0} />
-                    {playlists.value.map((playlist) => (
-                      <ElOption
-                        key={playlist.id}
-                        label={`${playlist.name} (${playlist.item_count})`}
-                        value={playlist.id}
+            <UiDialogPortal>
+              <UiDialogBackdrop />
+              <UiDialogPopup
+                style={{ "--ui-dialog-width": "420px" }}
+                onKeydown={(event: KeyboardEvent) => {
+                  if (event.key === "Enter" && !event.isComposing) void confirmAddToPlaylist()
+                }}
+              >
+                <UiDialogHeader>
+                  <UiDialogTitle>{t("media.add_to_playlist")}</UiDialogTitle>
+                </UiDialogHeader>
+                <UiDialogBody>
+                  <div class="ol-dialog-stack">
+                    <UiSelect
+                      modelValue={pickedPlaylistId.value}
+                      style={{ width: "100%" }}
+                      onUpdate:modelValue={(value: number) => (pickedPlaylistId.value = Number(value))}
+                    >
+                      <UiSelectOption label={t("media.new_playlist")} value={0} />
+                      {playlists.value.map((playlist) => (
+                        <UiSelectOption
+                          key={playlist.id}
+                          label={`${playlist.name} (${playlist.item_count})`}
+                          value={playlist.id}
+                        />
+                      ))}
+                    </UiSelect>
+                    {pickedPlaylistId.value === 0 ? (
+                      <UiInput
+                        modelValue={newPlaylistName.value}
+                        placeholder={t("media.playlist_name_placeholder")}
+                        onUpdate:modelValue={(value: string) => (newPlaylistName.value = value)}
                       />
-                    ))}
-                  </ElSelect>
-                  {pickedPlaylistId.value === 0 ? (
-                    <ElInput
-                      modelValue={newPlaylistName.value}
-                      placeholder={t("media.playlist_name_placeholder")}
-                      onUpdate:modelValue={(value: string) => (newPlaylistName.value = value)}
-                    />
-                  ) : (
-                    <div class="ol-dialog-hint">{t("media.pick_playlist_hint")}</div>
-                  )}
-                </div>
-              ),
-              footer: () => (
-                <div class="ol-manage-form-actions">
-                  <ElButton onClick={() => (playlistDialog.value = false)}>{t("media.cancel")}</ElButton>
-                  <ElButton type="primary" loading={addingToPlaylist.value} onClick={confirmAddToPlaylist}>
+                    ) : (
+                      <div class="ol-dialog-hint">{t("media.pick_playlist_hint")}</div>
+                    )}
+                  </div>
+                </UiDialogBody>
+                <UiDialogFooter>
+                  <UiDialogClose asChild>
+                    <UiButton>{t("media.cancel")}</UiButton>
+                  </UiDialogClose>
+                  <UiButton
+                    variant="default"
+                    loading={addingToPlaylist.value}
+                    onClick={confirmAddToPlaylist}
+                  >
                     {pickedPlaylistId.value === 0 ? t("media.create_and_add") : t("media.add_to_playlist")}
-                  </ElButton>
-                </div>
-              ),
-            }}
-          </ElDialog>
+                  </UiButton>
+                </UiDialogFooter>
+              </UiDialogPopup>
+            </UiDialogPortal>
+          </UiDialog>
 
           {/* 字幕：按标题 + 年份搜，选中即写回媒体文件同目录 */}
-          <ElDialog
-            modelValue={subtitleDialog.value}
-            title={t("media.subtitle_search")}
-            width="620px"
-            onUpdate:modelValue={(value: boolean) => (subtitleDialog.value = value)}
+          <UiDialog
+            open={subtitleDialog.value}
+            onOpenChange={(open: boolean) => (subtitleDialog.value = open)}
           >
-            {{
-              default: () => (
-                <div class="ol-dialog-stack">
-                  <div class="ol-dialog-hint">{t("media.subtitle_search_hint")}</div>
-                  <div class="ol-media-tools">
-                    <ElSelect
-                      modelValue={subtitleLang.value}
-                      size="small"
-                      style={{ width: "140px" }}
-                      onUpdate:modelValue={(value: string) => {
-                        subtitleLang.value = value
-                        void searchSubtitles()
-                      }}
-                    >
-                      {SUBTITLE_LANGS.map((lang) => (
-                        <ElOption key={lang.value} label={lang.label} value={lang.value} />
-                      ))}
-                    </ElSelect>
-                    <ElButton size="small" loading={subtitleLoading.value} onClick={() => void searchSubtitles()}>
-                      {t("media.search")}
-                    </ElButton>
-                  </div>
-                  {subtitleCandidates.value.length === 0 ? (
-                    subtitleSearched.value && !subtitleLoading.value ? (
-                      <ElEmpty description={t("media.subtitle_empty")} />
-                    ) : null
-                  ) : (
-                    <div class="ol-subtitle-list">
-                      {subtitleCandidates.value.map((candidate) => (
-                        <div key={candidate.id} class="ol-subtitle-row">
-                          <div class="ol-subtitle-name" title={candidate.name}>
-                            {candidate.name}
-                          </div>
-                          <ElTag size="small" type="info">{candidate.format.toUpperCase()}</ElTag>
-                          <ElTag size="small">{candidate.language}</ElTag>
-                          <span class="ol-media-file-meta">
-                            {t("media.subtitle_downloads", { count: candidate.downloads })}
-                          </span>
-                          <ElButton
-                            size="small"
-                            type="primary"
-                            plain={true}
-                            loading={applyingSubtitleId.value === candidate.id}
-                            onClick={() => void applySubtitle(candidate)}
-                          >
-                            {t("media.subtitle_apply")}
-                          </ElButton>
-                        </div>
-                      ))}
+            <UiDialogPortal>
+              <UiDialogBackdrop />
+              <UiDialogPopup style={{ "--ui-dialog-width": "620px" }}>
+                <UiDialogHeader>
+                  <UiDialogTitle>{t("media.subtitle_search")}</UiDialogTitle>
+                </UiDialogHeader>
+                <UiDialogBody>
+                  <div class="ol-dialog-stack">
+                    <div class="ol-dialog-hint">{t("media.subtitle_search_hint")}</div>
+                    <div class="ol-media-tools">
+                      <UiSelect
+                        modelValue={subtitleLang.value}
+                        size="xs"
+                        style={{ width: "140px" }}
+                        onUpdate:modelValue={(value: string) => {
+                          subtitleLang.value = value
+                          void searchSubtitles()
+                        }}
+                      >
+                        {SUBTITLE_LANGS.map((lang) => (
+                          <UiSelectOption key={lang.value} label={lang.label} value={lang.value} />
+                        ))}
+                      </UiSelect>
+                      <UiButton size="sm" variant="outline" loading={subtitleLoading.value} onClick={() => void searchSubtitles()}>
+                        {t("media.search")}
+                      </UiButton>
                     </div>
-                  )}
-                </div>
-              ),
-              footer: () => (
-                <div class="ol-manage-form-actions">
-                  <ElButton onClick={() => (subtitleDialog.value = false)}>{t("media.close")}</ElButton>
-                </div>
-              ),
-            }}
-          </ElDialog>
+                    {subtitleCandidates.value.length === 0 ? (
+                      subtitleSearched.value && !subtitleLoading.value ? (
+                        <UiEmpty description={t("media.subtitle_empty")} />
+                      ) : null
+                    ) : (
+                      <div class="ol-subtitle-list">
+                        {subtitleCandidates.value.map((candidate) => (
+                          <div key={candidate.id} class="ol-subtitle-row">
+                            <div class="ol-subtitle-name" title={candidate.name}>
+                              {candidate.name}
+                            </div>
+                            <UiTag size="small" type="info">{candidate.format.toUpperCase()}</UiTag>
+                            <UiTag size="small">{candidate.language}</UiTag>
+                            <span class="ol-media-file-meta">
+                              {t("media.subtitle_downloads", { count: candidate.downloads })}
+                            </span>
+                            <UiButton
+                              size="sm"
+                              variant="outline"
+                              loading={applyingSubtitleId.value === candidate.id}
+                              onClick={() => void applySubtitle(candidate)}
+                            >
+                              {t("media.subtitle_apply")}
+                            </UiButton>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </UiDialogBody>
+                <UiDialogFooter>
+                  <UiDialogClose asChild>
+                    <UiButton>{t("media.close")}</UiButton>
+                  </UiDialogClose>
+                </UiDialogFooter>
+              </UiDialogPopup>
+            </UiDialogPortal>
+          </UiDialog>
         </div>
       )
     }

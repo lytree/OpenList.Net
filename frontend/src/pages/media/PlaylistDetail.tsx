@@ -1,6 +1,7 @@
 import { computed, defineComponent, nextTick, onMounted, onUnmounted, ref, watch } from "vue"
 import { useRoute, useRouter } from "vue-router"
-import { ElButton, ElEmpty, ElIcon, ElMessage, ElMessageBox, ElTag } from "element-plus"
+import { ElMessageBox } from "element-plus"
+import { UiButton, UiEmpty, UiIcon, UiTag, toast } from "~/ui"
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Delete, VideoPlay } from "@element-plus/icons-vue"
 import {
   mediaBatchStates,
@@ -144,7 +145,7 @@ export default defineComponent({
         } else {
           playlist.value = null
           states.value = {}
-          if (resp.code !== 404) ElMessage.error(resp.message)
+          if (resp.code !== 404) toast.error(resp.message)
         }
       } finally {
         loading.value = false
@@ -190,7 +191,7 @@ export default defineComponent({
         ])
         const files = filesResp.code === 200 ? (filesResp.data ?? []) : []
         if (files.length === 0) {
-          ElMessage.warning(t("media.no_files"))
+          toast.warning(t("media.no_files"))
           return
         }
         const safeFile = Math.min(Math.max(fileIndex, 0), files.length - 1)
@@ -199,7 +200,7 @@ export default defineComponent({
         // 直链要现签（签名代理 /p/...）；拿不到 raw_url 时 rawLink 会退回 /d。
         const link = await fsGet(file.path)
         if (link.code !== 200 || !link.data) {
-          ElMessage.error(link.message || t("media.play_failed"))
+          toast.error(link.message || t("media.play_failed"))
           return
         }
 
@@ -302,7 +303,7 @@ export default defineComponent({
         return
       }
       closePlayer()
-      if (items.value.length > 0) ElMessage.success(t("media.playlist_finished"))
+      if (items.value.length > 0) toast.success(t("media.playlist_finished"))
     }
 
     const next = () => {
@@ -344,7 +345,7 @@ export default defineComponent({
         const resp = await mediaReorderPlaylist(current.id, nextIds)
         if (resp.code === 200) playlist.value = resp.data
         else {
-          ElMessage.error(resp.message || t("global.failed"))
+          toast.error(resp.message || t("global.failed"))
           await load()
         }
       } finally {
@@ -373,9 +374,9 @@ export default defineComponent({
           void loadStates()
           // 播着的那一条被移出了：停掉播放器，别留一个不在队列里的音轨
           if (playingItemId.value === item.id) closePlayer()
-          ElMessage.success(t("media.removed_from_playlist"))
+          toast.success(t("media.removed_from_playlist"))
         } else {
-          ElMessage.error(resp.message || t("global.failed"))
+          toast.error(resp.message || t("global.failed"))
         }
       } finally {
         busy.value = false
@@ -394,29 +395,29 @@ export default defineComponent({
         <div class="ol-media">
           <div class="ol-media-toolbar">
             <div class="ol-media-title-row">
-              <ElButton size="small" text={true} onClick={() => router.push({ name: "media-playlists" })}>
-                <ElIcon style={{ marginRight: "4px" }}>
+              <UiButton size="small" text={true} onClick={() => router.push({ name: "media-playlists" })}>
+                <UiIcon style={{ marginRight: "4px" }}>
                   <ArrowLeft />
-                </ElIcon>
+                </UiIcon>
                 {t("media.all_playlists")}
-              </ElButton>
+              </UiButton>
               <span class="ol-media-page-title">{current?.name ?? t("media.tab_playlists")}</span>
-              <ElTag size="small" type="info">
+              <UiTag size="small" type="info">
                 {items.value.length === 1
                   ? t("media.playlist_item_one")
                   : t("media.playlist_items", { count: items.value.length })}
-              </ElTag>
-              <ElButton
+              </UiTag>
+              <UiButton
                 size="small"
                 type="primary"
                 disabled={items.value.length === 0 || opening.value}
                 onClick={() => void playAt(0, 0)}
               >
-                <ElIcon style={{ marginRight: "4px" }}>
+                <UiIcon style={{ marginRight: "4px" }}>
                   <VideoPlay />
-                </ElIcon>
+                </UiIcon>
                 {t("media.play_all")}
-              </ElButton>
+              </UiButton>
             </div>
           </div>
 
@@ -440,18 +441,18 @@ export default defineComponent({
                   : ""}
               </span>
               <span title={t("media.prev_item")}>
-                <ElButton size="small" disabled={!prevPos.value} onClick={previous}>
-                  <ElIcon>
+                <UiButton size="small" disabled={!prevPos.value} onClick={previous}>
+                  <UiIcon>
                     <ArrowLeft />
-                  </ElIcon>
-                </ElButton>
+                  </UiIcon>
+                </UiButton>
               </span>
               <span title={t("media.next_item")}>
-                <ElButton size="small" disabled={!nextPos.value} onClick={next}>
-                  <ElIcon>
+                <UiButton size="small" disabled={!nextPos.value} onClick={next}>
+                  <UiIcon>
                     <ArrowRight />
-                  </ElIcon>
-                </ElButton>
+                  </UiIcon>
+                </UiButton>
               </span>
             </div>
           ) : null}
@@ -476,7 +477,7 @@ export default defineComponent({
           ) : null}
 
           {items.value.length === 0 && !loading.value ? (
-            <ElEmpty description={t("media.no_playlist_items")} />
+            <UiEmpty description={t("media.no_playlist_items")} />
           ) : (
             <div class="ol-media-queue">
               {items.value.map((item, index) => (
@@ -512,54 +513,54 @@ export default defineComponent({
                   <div class="ol-media-queue-ops">
                     {/* EP 的 ElButton 没有 title 属性，提示挂在 span 上（同管理台写法） */}
                     <span title={t("media.move_up")}>
-                      <ElButton
+                      <UiButton
                         size="small"
                         text={true}
                         disabled={index === 0 || busy.value}
                         onClick={() => void move(item, -1)}
                       >
-                        <ElIcon>
+                        <UiIcon>
                           <ArrowUp />
-                        </ElIcon>
-                      </ElButton>
+                        </UiIcon>
+                      </UiButton>
                     </span>
                     <span title={t("media.move_down")}>
-                      <ElButton
+                      <UiButton
                         size="small"
                         text={true}
                         disabled={index === items.value.length - 1 || busy.value}
                         onClick={() => void move(item, 1)}
                       >
-                        <ElIcon>
+                        <UiIcon>
                           <ArrowDown />
-                        </ElIcon>
-                      </ElButton>
+                        </UiIcon>
+                      </UiButton>
                     </span>
                     {/* 在这里播，而不是跳详情页：队列语义只有本页知道 */}
-                    <ElButton
+                    <UiButton
                       size="small"
                       type="primary"
                       plain={true}
                       loading={opening.value && item.id !== playingItemId.value}
                       onClick={() => void playAt(index, 0)}
                     >
-                      <ElIcon style={{ marginRight: "4px" }}>
+                      <UiIcon style={{ marginRight: "4px" }}>
                         <VideoPlay />
-                      </ElIcon>
+                      </UiIcon>
                       {t("media.play")}
-                    </ElButton>
+                    </UiButton>
                     <span title={t("media.remove")}>
-                      <ElButton
+                      <UiButton
                         size="small"
                         text={true}
                         type="danger"
                         disabled={busy.value}
                         onClick={() => void remove(item)}
                       >
-                        <ElIcon>
+                        <UiIcon>
                           <Delete />
-                        </ElIcon>
-                      </ElButton>
+                        </UiIcon>
+                      </UiButton>
                     </span>
                   </div>
                 </div>

@@ -1,5 +1,18 @@
 import { computed, defineComponent, ref, watch, type PropType } from "vue"
-import { ElAlert, ElButton, ElDialog, ElMessage, ElProgress } from "element-plus"
+import {
+  UiAlert,
+  UiButton,
+  UiDialog,
+  UiDialogBackdrop,
+  UiDialogBody,
+  UiDialogFooter,
+  UiDialogHeader,
+  UiDialogPopup,
+  UiDialogPortal,
+  UiDialogTitle,
+  UiProgress,
+  toast,
+} from "~/ui"
 import {
   canStreamSave,
   collectEntries,
@@ -81,7 +94,7 @@ export default defineComponent({
 
     async function run() {
       if (props.targets.length === 0) {
-        ElMessage.warning("请先选择要打包的内容")
+        toast.warning("请先选择要打包的内容")
         return
       }
       const ac = new AbortController()
@@ -162,7 +175,7 @@ export default defineComponent({
         message.value = `已生成 ${fileName.value}（${humanSize(
           bytes,
         )}，${entries.filter((e: ZipEntry) => !e.isDir).length} 个文件）`
-        ElMessage.success("打包完成")
+        toast.success("打包完成")
       } catch (err) {
         if ((err as Error)?.name === "AbortError") {
           phase.value = "idle"
@@ -177,65 +190,71 @@ export default defineComponent({
     }
 
     return () => (
-      <ElDialog
-        modelValue={props.visible}
-        title="打包下载"
-        width="520px"
-        onUpdate:modelValue={(v: boolean) => emit("update:visible", v)}
-        v-slots={{
-          default: () => (
-            <div class="ol-dialog-col">
-              <div class="ol-dialog-field">
-                <span class="ol-dialog-label">文件</span>
-                <span class="ol-dialog-path">{fileName.value}</span>
+      <UiDialog
+        open={props.visible}
+        onOpenChange={(open: boolean) => emit("update:visible", open)}
+        // 打包中不许点遮罩关掉：那会 abort 掉正在写盘的任务，用户却以为只是关了窗口，
+        // 磁盘上留下半个 zip。要停就明确点「取消」。
+        dismissible={false}
+      >
+        <UiDialogPortal>
+          <UiDialogBackdrop />
+          <UiDialogPopup style={{ "--ui-dialog-width": "520px" }}>
+            <UiDialogHeader>
+              <UiDialogTitle>打包下载</UiDialogTitle>
+            </UiDialogHeader>
+            <UiDialogBody>
+              <div class="ol-dialog-col">
+                <div class="ol-dialog-field">
+                  <span class="ol-dialog-label">文件</span>
+                  <span class="ol-dialog-path">{fileName.value}</span>
+                </div>
+                <div class="ol-dialog-field">
+                  <span class="ol-dialog-label">内容</span>
+                  <span class="ol-dialog-hint">
+                    {props.targets.length} 个选中项
+                    {phase.value === "collecting"
+                      ? ` · 已发现 ${found.value} 项（${humanSize(foundBytes.value)}）`
+                      : totalCount.value
+                        ? ` · 共 ${totalCount.value} 个条目（${humanSize(totalBytes.value)}）`
+                        : ""}
+                  </span>
+                </div>
+                {(phase.value === "zipping" || phase.value === "done") && (
+                  <UiProgress percentage={percent.value} striped={phase.value === "zipping"} />
+                )}
+                {message.value && (
+                  <UiAlert
+                    type={phase.value === "error" ? "error" : phase.value === "done" ? "success" : "info"}
+                    showIcon={true}
+                    closable={false}
+                    title={message.value}
+                  />
+                )}
+                {phase.value === "idle" && (
+                  <span class="ol-dialog-hint">
+                    {canStreamSave()
+                      ? "将弹出保存位置选择框，边打包边写入磁盘，不占用内存。"
+                      : `当前浏览器不支持流式保存，将在内存中打包后下载（上限 ${humanSize(
+                          MAX_BLOB_BYTES,
+                        )}）。`}
+                  </span>
+                )}
               </div>
-              <div class="ol-dialog-field">
-                <span class="ol-dialog-label">内容</span>
-                <span class="ol-dialog-hint">
-                  {props.targets.length} 个选中项
-                  {phase.value === "collecting"
-                    ? ` · 已发现 ${found.value} 项（${humanSize(foundBytes.value)}）`
-                    : totalCount.value
-                      ? ` · 共 ${totalCount.value} 个条目（${humanSize(totalBytes.value)}）`
-                      : ""}
-                </span>
-              </div>
-              {(phase.value === "zipping" || phase.value === "done") && (
-                <ElProgress percentage={percent.value} striped={phase.value === "zipping"} />
-              )}
-              {message.value && (
-                <ElAlert
-                  type={phase.value === "error" ? "error" : phase.value === "done" ? "success" : "info"}
-                  showIcon={true}
-                  closable={false}
-                  title={message.value}
-                />
-              )}
-              {phase.value === "idle" && (
-                <span class="ol-dialog-hint">
-                  {canStreamSave()
-                    ? "将弹出保存位置选择框，边打包边写入磁盘，不占用内存。"
-                    : `当前浏览器不支持流式保存，将在内存中打包后下载（上限 ${humanSize(
-                        MAX_BLOB_BYTES,
-                      )}）。`}
-                </span>
-              )}
-            </div>
-          ),
-          footer: () => (
-            <div class="ol-dialog-footer">
-              <ElButton onClick={close}>
+            </UiDialogBody>
+            <UiDialogFooter>
+              <UiButton onClick={close}>
                 {phase.value === "zipping" || phase.value === "collecting" ? "取消" : "关闭"}
-              </ElButton>
+              </UiButton>
               {phase.value === "idle" || phase.value === "error" ? (
-                <ElButton type="primary" onClick={run}>
+                <UiButton variant="default" onClick={run}>
                   开始打包
-                </ElButton>
+                </UiButton>
               ) : null}
-            </div>
-          ),
-        }}
-      />
+            </UiDialogFooter>
+          </UiDialogPopup>
+        </UiDialogPortal>
+      </UiDialog>
     )
   },
 })

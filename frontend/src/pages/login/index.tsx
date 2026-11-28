@@ -1,6 +1,7 @@
 import { computed, defineComponent, reactive, ref } from "vue"
 import { useRoute, useRouter } from "vue-router"
-import { ElButton, ElCheckbox, ElIcon, ElInput, ElMessage, ElTooltip } from "element-plus"
+import { ElCheckbox, ElInput, ElTooltip } from "element-plus"
+import { UiButton, UiIcon, toast } from "~/ui"
 import { Key, Moon, Sunny } from "@element-plus/icons-vue"
 import { availableLanguages, locale, setLocale, t } from "~/i18n"
 import { useSettingsStore } from "~/stores/settings"
@@ -74,11 +75,11 @@ export default defineComponent({
     async function submit() {
       if (loading.value) return
       if (!form.username.trim()) {
-        ElMessage.warning(t("login.username-tips"))
+        toast.warning(t("login.username-tips"))
         return
       }
       if (!needOtp.value && !form.password) {
-        ElMessage.warning(t("login.password-tips"))
+        toast.warning(t("login.password-tips"))
         return
       }
 
@@ -89,15 +90,15 @@ export default defineComponent({
           useLdap: form.useLdap,
         })
         persistRemember()
-        ElMessage.success(t("login.success"))
+        toast.success(t("login.success"))
         await router.replace(targetAfterLogin())
       } catch (error) {
         if (error instanceof LoginError && error.code === 402 && !needOtp.value) {
           needOtp.value = true
-          ElMessage.info(t("login.otp-tips"))
+          toast.info(t("login.otp-tips"))
           return
         }
-        ElMessage.error((error as Error).message || "Login failed")
+        toast.error((error as Error).message || "Login failed")
       } finally {
         loading.value = false
       }
@@ -113,17 +114,17 @@ export default defineComponent({
 
     async function loginWithPasskey() {
       if (!form.username) {
-        ElMessage.warning(t("login.username-tips"))
+        toast.warning(t("login.username-tips"))
         return
       }
       passkeyLoading.value = true
       try {
         await user.loginWithPasskey(form.username)
         persistRemember()
-        ElMessage.success(t("login.success"))
+        toast.success(t("login.success"))
         await router.replace(targetAfterLogin())
       } catch (error) {
-        ElMessage.error((error as Error).message || "Passkey login failed")
+        toast.error((error as Error).message || "Passkey login failed")
       } finally {
         passkeyLoading.value = false
       }
@@ -242,13 +243,13 @@ export default defineComponent({
 
           <div class="ol-auth-actions">
             {!needOtp.value && (
-              <ElButton class="ol-auth-btn" onClick={clear}>
+              <UiButton class="ol-auth-btn" onClick={clear}>
                 {t("login.clear")}
-              </ElButton>
+              </UiButton>
             )}
-            <ElButton class="ol-auth-btn" type="primary" loading={loading.value} onClick={submit}>
+            <UiButton class="ol-auth-btn" type="primary" loading={loading.value} onClick={submit}>
               {t("login.login")}
-            </ElButton>
+            </UiButton>
           </div>
 
           {settings.ldapEnabled && (
@@ -259,14 +260,14 @@ export default defineComponent({
           )}
 
           {guestEntry.value && (
-            <ElButton class="ol-auth-btn is-ghost" onClick={() => void browseAsGuest()}>
+            <UiButton class="ol-auth-btn is-ghost" onClick={() => void browseAsGuest()}>
               {t("login.use_guest")}
-            </ElButton>
+            </UiButton>
           )}
 
           <div class="ol-auth-foot">
             <ElTooltip content={t("home.toolbar.switch_lang")} placement="top">
-              <ElButton
+              <UiButton
                 text={true}
                 circle={true}
                 onClick={() => {
@@ -275,20 +276,20 @@ export default defineComponent({
                 }}
               >
                 {locale.value.toUpperCase()}
-              </ElButton>
+              </UiButton>
             </ElTooltip>
             <ElTooltip content={t("home.toolbar.toggle_theme")} placement="top">
-              <ElButton text={true} circle={true} onClick={toggle}>
-                <ElIcon>{isDark.value ? <Sunny /> : <Moon />}</ElIcon>
-              </ElButton>
+              <UiButton text={true} circle={true} onClick={toggle}>
+                <UiIcon>{isDark.value ? <Sunny /> : <Moon />}</UiIcon>
+              </UiButton>
             </ElTooltip>
             {settings.webauthnEnabled && webauthnSupported() && (
               <ElTooltip content="Passkey" placement="top">
-                <ElButton text={true} circle={true} loading={passkeyLoading.value} onClick={() => void loginWithPasskey()}>
-                  <ElIcon>
+                <UiButton text={true} circle={true} loading={passkeyLoading.value} onClick={() => void loginWithPasskey()}>
+                  <UiIcon>
                     <Key />
-                  </ElIcon>
-                </ElButton>
+                  </UiIcon>
+                </UiButton>
               </ElTooltip>
             )}
           </div>

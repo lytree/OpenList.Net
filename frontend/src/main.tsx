@@ -6,7 +6,10 @@ import { VueQueryPlugin } from "@tanstack/vue-query"
 import "element-plus/theme-chalk/dark/css-vars.css"
 import "vxe-table/lib/style.css"
 import "./styles/tokens.css"
-import "./styles/vxe-theme.css"
+// 自研组件库（src/ui）的语义 token 层：--ui-* 引用 --ol-* / --el-color-primary，
+// 所以必须排在 tokens.css 之后。组件自身的样式由各组件 import，不在这里汇总。
+import "./ui/styles/index.scss"
+import "./styles/vxe-theme.scss"
 import "./styles/layout.css"
 import "./styles/media-shell.css"
 import "./styles/media-extra.css"

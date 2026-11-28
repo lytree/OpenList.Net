@@ -1,0 +1,145 @@
+@use "../styles/mixins" as *;
+
+// ============================================================================
+// Dropdown / Menu —— shadcn/ui 的 DropdownMenu
+// ----------------------------------------------------------------------------
+// 浮层（.ui-dropdown__content）只负责定位与动画，菜单本体（.ui-dropdown__menu）
+// 负责内边距与描边 —— 这样以后要加「分组标题」「子菜单」时不用动定位逻辑。
+//
+// 项（.ui-dropdown__item）是原生 button：键盘、焦点、禁用态全部由浏览器兜住，
+// 唯一要做的是把「选中/危险/分隔」翻译成 data-* 与 .is-* 类。
+// ============================================================================
+
+.ui-dropdown {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+}
+
+.ui-dropdown__content {
+  position: fixed;
+  z-index: var(--ui-z-popover);
+  animation: ui-dropdown-in 120ms var(--ui-ease);
+
+  @include dialog-layer;
+}
+
+.ui-dropdown__menu {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  min-width: 160px;
+  max-width: 280px;
+  padding: 4px;
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius);
+  background-color: var(--ui-popover);
+  box-shadow: var(--ui-shadow-md);
+  color: var(--ui-popover-foreground);
+}
+
+.ui-dropdown__item {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 30px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  color: var(--ui-popover-foreground);
+  font-family: inherit;
+  font-size: var(--ui-font-sm);
+  font-weight: 400;
+  line-height: 1.4;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+
+  @include color-transition;
+
+  // 键盘焦点与 hover 用同一套高亮：菜单项本来就是「一次性选择」，
+  // 区分两种高亮只会让人以为还有第三个状态。
+  &:hover:not(:disabled),
+  &:focus-visible:not(:disabled),
+  &[data-highlighted="true"]:not(:disabled) {
+    background-color: var(--ui-accent);
+    color: var(--ui-accent-foreground);
+    outline: none;
+  }
+
+  &:focus-visible:not(:disabled) {
+    outline: 2px solid var(--ui-ring);
+    outline-offset: -2px;
+  }
+
+  &:disabled,
+  &[data-disabled="true"] {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  /* ---- 分隔线：用伪元素，避免多渲染一个节点 ---- */
+
+  &[data-divided="true"] {
+    position: relative;
+    margin-top: 5px;
+
+    &::before {
+      position: absolute;
+      top: -3px;
+      right: 4px;
+      left: 4px;
+      height: 1px;
+      background-color: var(--ui-border-subtle);
+      content: "";
+    }
+  }
+
+  /* ---- 语义态 ---- */
+
+  // 当前生效项（排序菜单里用）：主色字 + 左对齐的主色标记
+  &.is-active {
+    color: var(--ui-primary);
+    font-weight: 500;
+
+    &::after {
+      margin-left: auto;
+      color: var(--ui-primary);
+      content: "✓";
+      font-size: 11px;
+      line-height: 1;
+    }
+  }
+
+  // 危险操作（删除、清空）：只在 hover 时给红底，常态不抢注意力
+  &.is-danger {
+    color: var(--ui-destructive);
+
+    &:hover:not(:disabled),
+    &:focus-visible:not(:disabled) {
+      background-color: color-mix(in srgb, var(--ui-destructive) 12%, transparent);
+      color: var(--ui-destructive);
+    }
+  }
+}
+
+@keyframes ui-dropdown-in {
+  from {
+    opacity: 0;
+    transform: translateY(-2px) scale(0.98);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-dropdown__content {
+    animation: none;
+  }
+}

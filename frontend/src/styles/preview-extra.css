@@ -63,7 +63,8 @@
   cursor: pointer;
 }
 
-.ol-video360-tap .el-icon {
+.ol-video360-tap .el-icon,
+.ol-video360-tap [data-slot="icon"] {
   font-size: 44px;
 }
 

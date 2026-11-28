@@ -1,18 +1,6 @@
 import { computed, defineComponent, h, ref, watch, type PropType } from "vue"
-import {
-  ElAlert,
-  ElBreadcrumb,
-  ElBreadcrumbItem,
-  ElButton,
-  ElEmpty,
-  ElIcon,
-  ElInput,
-  ElMessage,
-  ElOption,
-  ElSelect,
-  ElSkeleton,
-  ElTag,
-} from "element-plus"
+import { ElInput } from "element-plus"
+import { UiAlert, UiBreadcrumb, UiBreadcrumbItem, UiButton, UiEmpty, UiIcon, UiSelect, UiSelectOption, UiSkeleton, UiTag, toast } from "~/ui"
 import {
   ArrowLeft,
   Document,
@@ -221,10 +209,10 @@ export default defineComponent({
           put_into_new_dir: true,
           overwrite: false,
         })
-        if (resp.code === 200) ElMessage.success(t("home.preview.archive_extract_hint"))
-        else ElMessage.error(resp.message || `HTTP ${resp.code}`)
+        if (resp.code === 200) toast.success(t("home.preview.archive_extract_hint"))
+        else toast.error(resp.message || `HTTP ${resp.code}`)
       } catch (e) {
-        ElMessage.error(String((e as Error)?.message ?? e))
+        toast.error(String((e as Error)?.message ?? e))
       } finally {
         extracting.value = false
       }
@@ -242,9 +230,9 @@ export default defineComponent({
     return () => (
       <div class="ol-archive-preview">
         <div class="ol-preview-toolbar ol-preview-toolbar-wrap">
-          <ElBreadcrumb separator="/">
+          <UiBreadcrumb separator="/">
             {crumbs.value.map((crumb) => (
-              <ElBreadcrumbItem>
+              <UiBreadcrumbItem>
                 <span
                   class={
                     crumb.depth === dirPath.value.length && !selected.value
@@ -255,38 +243,38 @@ export default defineComponent({
                 >
                   {crumb.name}
                 </span>
-              </ElBreadcrumbItem>
+              </UiBreadcrumbItem>
             ))}
             {selected.value && (
-              <ElBreadcrumbItem>
+              <UiBreadcrumbItem>
                 <span class="ol-crumb ol-archive-crumb ol-crumb-current">{selected.value.name}</span>
-              </ElBreadcrumbItem>
+              </UiBreadcrumbItem>
             )}
-          </ElBreadcrumb>
+          </UiBreadcrumb>
 
           <div class="ol-preview-toolbar-right">
             {selected.value && (
-              <ElButton size="small" onClick={() => (selected.value = null)}>
-                <ElIcon style={{ marginRight: "4px" }}>
+              <UiButton size="small" onClick={() => (selected.value = null)}>
+                <UiIcon style={{ marginRight: "4px" }}>
                   <ArrowLeft />
-                </ElIcon>
+                </UiIcon>
                 {t("home.preview.archive_back")}
-              </ElButton>
+              </UiButton>
             )}
-            <ElTag size="small" type="info">
+            <UiTag size="small" type="info">
               {t("home.preview.archive_entries", { count: currentNodes.value.length })}
-            </ElTag>
+            </UiTag>
             {!props.readOnly && (
-              <ElButton size="small" loading={extracting.value} onClick={extract}>
+              <UiButton size="small" loading={extracting.value} onClick={extract}>
                 {t("home.preview.archive_extract")}
-              </ElButton>
+              </UiButton>
             )}
           </div>
         </div>
 
         {requiringPassword.value ? (
           <div class="ol-archive-password">
-            <ElAlert
+            <UiAlert
               type={wrongPassword.value ? "error" : "info"}
               showIcon={true}
               closable={false}
@@ -309,18 +297,18 @@ export default defineComponent({
                 placeholder={t("home.preview.archive_password")}
                 onUpdate:modelValue={(value: string) => (password.value = value)}
               />
-              <ElButton type="primary" onClick={load}>
+              <UiButton type="primary" onClick={load}>
                 OK
-              </ElButton>
+              </UiButton>
             </div>
           </div>
         ) : loading.value ? (
           <div class="ol-archive-body">
-            <ElSkeleton rows={8} animated={true} />
+            <UiSkeleton rows={8} animated={true} />
           </div>
         ) : error.value ? (
           <div class="ol-archive-body">
-            <ElAlert
+            <UiAlert
               type={unsupported.value ? "warning" : "error"}
               showIcon={true}
               closable={false}
@@ -334,18 +322,16 @@ export default defineComponent({
           <div class="ol-archive-inner">
             {innerEntries.value.length > 1 && (
               <div class="ol-preview-toolbar">
-                <ElSelect
+                <UiSelect
                   modelValue={currentInner.value.key}
                   size="small"
                   style={{ width: "180px" }}
-                  onUpdate:modelValue={(value: string | number | boolean) =>
-                    (innerKey.value = String(value))
-                  }
+                  onUpdate:modelValue={(value: unknown) => (innerKey.value = String(value))}
                 >
                   {innerEntries.value.map((entry) => (
-                    <ElOption key={entry.key} label={entry.name} value={entry.key} />
+                    <UiSelectOption key={entry.key} label={entry.name} value={entry.key} />
                   ))}
-                </ElSelect>
+                </UiSelect>
               </div>
             )}
             {h(currentInner.value.component, {
@@ -359,7 +345,7 @@ export default defineComponent({
           </div>
         ) : currentNodes.value.length === 0 ? (
           <div class="ol-archive-body">
-            <ElEmpty description={t("home.preview.archive_empty")} />
+            <UiEmpty description={t("home.preview.archive_empty")} />
           </div>
         ) : (
           <div class="ol-archive-list">
@@ -369,9 +355,9 @@ export default defineComponent({
                 key={node.path}
                 onClick={() => openDir(node)}
               >
-                <ElIcon class="ol-archive-icon">
+                <UiIcon class="ol-archive-icon">
                   {h(nodeIcon(node))}
-                </ElIcon>
+                </UiIcon>
                 <span class="ol-archive-name" title={node.path}>
                   {node.name}
                 </span>

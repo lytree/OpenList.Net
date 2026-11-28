@@ -1,18 +1,5 @@
 import { defineComponent, reactive, ref, onMounted } from "vue"
-import {
-  ElAlert,
-  ElButton,
-  ElCard,
-  ElDialog,
-  ElForm,
-  ElFormItem,
-  ElIcon,
-  ElInput,
-  ElMessage,
-  ElMessageBox,
-  ElSwitch,
-  ElTag,
-} from "element-plus"
+import { UiAlert, UiButton, UiCard, UiDialog, UiDialogBackdrop, UiDialogBody, UiDialogClose, UiDialogFooter, UiDialogHeader, UiDialogPopup, UiDialogPortal, UiDialogTitle, UiForm, UiFormField, UiIcon, UiInput, UiSwitch, UiTag, confirm, toast } from "~/ui"
 import { VexTable, VexColumn } from "~/components/table"
 import { Delete, Edit, Plus, Refresh } from "@element-plus/icons-vue"
 import { deleteMeta, listMetas, saveMeta } from "~/api/admin"
@@ -111,7 +98,7 @@ export default defineComponent({
 
     async function onSave() {
       if (!form.path.trim()) {
-        ElMessage.warning(t("global.empty_input"))
+        toast.warning(t("global.empty_input"))
         return
       }
       const payload: Meta = {
@@ -131,30 +118,29 @@ export default defineComponent({
       const resp = await saveMeta(payload)
       saving.value = false
       if (resp.code !== 200) {
-        ElMessage.error(resp.message)
+        toast.error(resp.message)
         return
       }
-      ElMessage.success(t(form.id ? "global.update_success" : "global.save_success"))
+      toast.success(t(form.id ? "global.update_success" : "global.save_success"))
       dialogVisible.value = false
       await load()
     }
 
     async function onDelete(row: Meta) {
-      try {
-        await ElMessageBox.confirm(
-          t("global.delete_confirm", { name: row.path }),
-          t("global.delete"),
-          { type: "warning" },
-        )
-      } catch {
-        return
-      }
+      const ok = await confirm({
+        title: t("global.delete"),
+        description: t("global.delete_confirm", { name: row.path }),
+        danger: true,
+        confirmText: t("global.delete"),
+        cancelText: t("global.cancel"),
+      })
+      if (!ok) return
       const resp = await deleteMeta(row.id)
       if (resp.code !== 200) {
-        ElMessage.error(resp.message)
+        toast.error(resp.message)
         return
       }
-      ElMessage.success(t("global.delete_success"))
+      toast.success(t("global.delete_success"))
       await load()
     }
 
@@ -166,8 +152,9 @@ export default defineComponent({
     }) {
       return (
         <div class="ol-sub-switch">
-          <ElSwitch
+          <UiSwitch
             modelValue={props.modelValue}
+            size="sm"
             onUpdate:modelValue={(v: string | number | boolean) => props.onUpdate(Boolean(v))}
           />
           <span class="ol-field-help">{props.label}</span>
@@ -177,26 +164,26 @@ export default defineComponent({
 
     return () => (
       <div class="ol-manage-page">
-        <ElCard shadow="never">
+        <UiCard shadow="never">
           <div class="ol-manage-toolbar">
             <h2 class="ol-manage-h2">{t("manage.sidemenu.metas")}</h2>
             <div class="ol-manage-actions">
-              <ElButton size="small" loading={loading.value} onClick={load}>
-                <ElIcon>
+              <UiButton size="small" loading={loading.value} onClick={load}>
+                <UiIcon>
                   <Refresh />
-                </ElIcon>
+                </UiIcon>
                 {t("global.refresh")}
-              </ElButton>
-              <ElButton size="small" type="primary" onClick={openCreate}>
-                <ElIcon>
+              </UiButton>
+              <UiButton size="small" type="primary" onClick={openCreate}>
+                <UiIcon>
                   <Plus />
-                </ElIcon>
+                </UiIcon>
                 {t("global.add")}
-              </ElButton>
+              </UiButton>
             </div>
           </div>
 
-          <ElAlert
+          <UiAlert
             type="info"
             showIcon={true}
             closable={false}
@@ -205,7 +192,7 @@ export default defineComponent({
           />
 
           {error.value && (
-            <ElAlert type="error" showIcon={true} title={error.value} closable={false} />
+            <UiAlert type="error" showIcon={true} title={error.value} closable={false} />
           )}
 
           <VexTable data={rows.value} size="small" style={{ width: "100%" }}>
@@ -222,9 +209,9 @@ export default defineComponent({
                 default: ({ row }) => {
                   const r = row as unknown as Meta
                   return r.password ? (
-                    <ElTag size="small" type="warning">
+                    <UiTag size="small" type="warning">
                       {r.p_sub ? t("metas.sub_mark") : "•••"}
-                    </ElTag>
+                    </UiTag>
                   ) : (
                     <span class="ol-muted">-</span>
                   )
@@ -248,9 +235,9 @@ export default defineComponent({
                 default: ({ row }) => {
                   const r = row as unknown as Meta
                   return r.readme ? (
-                    <ElTag size="small" type="info">
+                    <UiTag size="small" type="info">
                       {r.r_sub ? t("metas.sub_mark") : "ON"}
-                    </ElTag>
+                    </UiTag>
                   ) : (
                     <span class="ol-muted">-</span>
                   )
@@ -262,9 +249,9 @@ export default defineComponent({
                 default: ({ row }) => {
                   const r = row as unknown as Meta
                   return r.header ? (
-                    <ElTag size="small" type="info">
+                    <UiTag size="small" type="info">
                       {r.header_sub ? t("metas.sub_mark") : "ON"}
-                    </ElTag>
+                    </UiTag>
                   ) : (
                     <span class="ol-muted">-</span>
                   )
@@ -277,138 +264,127 @@ export default defineComponent({
                   const r = row as unknown as Meta
                   return (
                     <div class="ol-manage-row-ops">
-                      <ElButton size="small" text={true} type="primary" onClick={() => openEdit(r)}>
-                        <ElIcon>
+                      <UiButton size="small" text={true} type="primary" onClick={() => openEdit(r)}>
+                        <UiIcon>
                           <Edit />
-                        </ElIcon>
+                        </UiIcon>
                         {t("global.edit")}
-                      </ElButton>
-                      <ElButton size="small" text={true} type="danger" onClick={() => onDelete(r)}>
-                        <ElIcon>
+                      </UiButton>
+                      <UiButton size="small" text={true} type="danger" onClick={() => onDelete(r)}>
+                        <UiIcon>
                           <Delete />
-                        </ElIcon>
+                        </UiIcon>
                         {t("global.delete")}
-                      </ElButton>
+                      </UiButton>
                     </div>
                   )
                 },
               }}
             </VexColumn>
           </VexTable>
-        </ElCard>
+        </UiCard>
 
-        <ElDialog
-          modelValue={dialogVisible.value}
-          title={t(form.id ? "global.edit" : "global.add")}
-          width="720px"
-          top="6vh"
-          onUpdate:modelValue={(v: boolean) => (dialogVisible.value = v)}
+        <UiDialog
+          open={dialogVisible.value}
+          onOpenChange={(open: boolean) => (dialogVisible.value = open)}
         >
-          {{
-            default: () => (
-              <ElForm labelWidth="170px">
-                <ElFormItem label={t("metas.path")} required={true}>
-                  {{
-                    default: () => (
-                      <ElInput
-                        modelValue={form.path}
-                        placeholder="/foo"
-                        onUpdate:modelValue={(v: string) => (form.path = v)}
+          <UiDialogPortal>
+            <UiDialogBackdrop />
+            <UiDialogPopup
+              style={{ "--ui-dialog-width": "720px" }}
+              onKeydown={(event: KeyboardEvent) => {
+                if (event.key === "Enter" && !event.isComposing) void onSave()
+              }}
+            >
+              <UiDialogHeader>
+                <UiDialogTitle>{t(form.id ? "global.edit" : "global.add")}</UiDialogTitle>
+              </UiDialogHeader>
+              <UiDialogBody>
+                <UiForm labelWidth="170px">
+                  <UiFormField label={t("metas.path")} required={true}>
+                    <UiInput
+                      modelValue={form.path}
+                      placeholder="/foo"
+                      data-autofocus=""
+                      onUpdate:modelValue={(v: string) => (form.path = v)}
+                    />
+                  </UiFormField>
+
+                  <h4 class="ol-manage-section">{t("metas.section_password")}</h4>
+                  <UiFormField label={t("metas.password")}>
+                    <div class="ol-field-col">
+                      <UiInput
+                        type="password"
+                        showPassword={true}
+                        modelValue={form.password}
+                        onUpdate:modelValue={(v: string) => (form.password = v)}
                       />
-                    ),
-                  }}
-                </ElFormItem>
+                      <SubSwitch
+                        modelValue={form.pSub}
+                        onUpdate={(v) => (form.pSub = v)}
+                        label={t("metas.apply_sub")}
+                      />
+                    </div>
+                  </UiFormField>
 
-                <h4 class="ol-manage-section">{t("metas.section_password")}</h4>
-                <ElFormItem label={t("metas.password")}>
-                  {{
-                    default: () => (
-                      <div class="ol-field-col">
-                        <ElInput
-                          type="password"
-                          showPassword={true}
-                          modelValue={form.password}
-                          onUpdate:modelValue={(v: string) => (form.password = v)}
-                        />
-                        <SubSwitch
-                          modelValue={form.pSub}
-                          onUpdate={(v) => (form.pSub = v)}
-                          label={t("metas.apply_sub")}
-                        />
-                      </div>
-                    ),
-                  }}
-                </ElFormItem>
-
-                <h4 class="ol-manage-section">{t("metas.section_view")}</h4>
-                <ElFormItem label={t("metas.hide")}>
-                  {{
-                    default: () => (
-                      <div class="ol-field-col">
-                        <ElInput
-                          type="textarea"
-                          rows={3}
-                          modelValue={form.hide}
-                          placeholder={t("metas.hide_help")}
-                          onUpdate:modelValue={(v: string) => (form.hide = v)}
-                        />
-                        <SubSwitch
-                          modelValue={form.hSub}
-                          onUpdate={(v) => (form.hSub = v)}
-                          label={t("metas.apply_sub")}
-                        />
-                      </div>
-                    ),
-                  }}
-                </ElFormItem>
-                <ElFormItem label={t("metas.readme")}>
-                  {{
-                    default: () => (
-                      <div class="ol-field-col">
-                        <ElInput
-                          modelValue={form.readme}
-                          placeholder={t("metas.readme_help")}
-                          onUpdate:modelValue={(v: string) => (form.readme = v)}
-                        />
-                        <SubSwitch
-                          modelValue={form.rSub}
-                          onUpdate={(v) => (form.rSub = v)}
-                          label={t("metas.apply_sub")}
-                        />
-                      </div>
-                    ),
-                  }}
-                </ElFormItem>
-                <ElFormItem label={t("metas.header")}>
-                  {{
-                    default: () => (
-                      <div class="ol-field-col">
-                        <ElInput
-                          modelValue={form.header}
-                          placeholder={t("metas.header_help")}
-                          onUpdate:modelValue={(v: string) => (form.header = v)}
-                        />
-                        <SubSwitch
-                          modelValue={form.headerSub}
-                          onUpdate={(v) => (form.headerSub = v)}
-                          label={t("metas.apply_sub")}
-                        />
-                      </div>
-                    ),
-                  }}
-                </ElFormItem>
-              </ElForm>
-            ),
-            footer: () => (
-              <div class="ol-manage-form-actions">
-                <ElButton onClick={() => (dialogVisible.value = false)}>{t("global.cancel")}</ElButton>
-                <ElButton type="primary" loading={saving.value} onClick={onSave}>
+                  <h4 class="ol-manage-section">{t("metas.section_view")}</h4>
+                  <UiFormField label={t("metas.hide")}>
+                    <div class="ol-field-col">
+                      <UiInput
+                        type="textarea"
+                        rows={3}
+                        modelValue={form.hide}
+                        placeholder={t("metas.hide_help")}
+                        onUpdate:modelValue={(v: string) => (form.hide = v)}
+                      />
+                      <SubSwitch
+                        modelValue={form.hSub}
+                        onUpdate={(v) => (form.hSub = v)}
+                        label={t("metas.apply_sub")}
+                      />
+                    </div>
+                  </UiFormField>
+                  <UiFormField label={t("metas.readme")}>
+                    <div class="ol-field-col">
+                      <UiInput
+                        modelValue={form.readme}
+                        placeholder={t("metas.readme_help")}
+                        onUpdate:modelValue={(v: string) => (form.readme = v)}
+                      />
+                      <SubSwitch
+                        modelValue={form.rSub}
+                        onUpdate={(v) => (form.rSub = v)}
+                        label={t("metas.apply_sub")}
+                      />
+                    </div>
+                  </UiFormField>
+                  <UiFormField label={t("metas.header")}>
+                    <div class="ol-field-col">
+                      <UiInput
+                        modelValue={form.header}
+                        placeholder={t("metas.header_help")}
+                        onUpdate:modelValue={(v: string) => (form.header = v)}
+                      />
+                      <SubSwitch
+                        modelValue={form.headerSub}
+                        onUpdate={(v) => (form.headerSub = v)}
+                        label={t("metas.apply_sub")}
+                      />
+                    </div>
+                  </UiFormField>
+                </UiForm>
+              </UiDialogBody>
+              <UiDialogFooter>
+                <UiDialogClose asChild>
+                  <UiButton>{t("global.cancel")}</UiButton>
+                </UiDialogClose>
+                <UiButton variant="default" loading={saving.value} onClick={onSave}>
                   {t("global.save")}
-                </ElButton>
-              </div>
-            ),
-          }}
-        </ElDialog>
+                </UiButton>
+              </UiDialogFooter>
+            </UiDialogPopup>
+          </UiDialogPortal>
+        </UiDialog>
       </div>
     )
   },

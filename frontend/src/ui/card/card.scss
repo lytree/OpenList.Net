@@ -1,0 +1,101 @@
+@use "../styles/mixins" as *;
+
+// ============================================================================
+// Card —— shadcn 的组合式结构（Card / Header / Title / Description / Content / Footer）
+// ----------------------------------------------------------------------------
+// 与 Element Plus 的 ElCard 差异：
+//   · EP 的 header 是一个 slot，标题与操作用户自己排版；shadcn 拆成
+//     CardHeader + CardTitle + CardDescription + CardAction 四块。
+//   · 这里两者都支持：给 header 字符串/slot 就走 EP 语义；
+//     用 <UiCardHeader> 子组件就走组合语义。
+// ============================================================================
+
+.ui-card {
+  @include surface($border: var(--ui-border-subtle));
+  @include color-transition;
+
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: clip;
+
+  &--hover:hover {
+    border-color: var(--ui-border-strong);
+    box-shadow: var(--ui-shadow-md);
+  }
+
+  &--flush {
+    box-shadow: none;
+  }
+
+  &__header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 16px 20px;
+
+    &--bordered {
+      border-bottom: 1px solid var(--ui-border);
+    }
+  }
+
+  &__header-main {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+  }
+
+  &__title {
+    @include truncate;
+
+    margin: 0;
+    color: var(--ui-card-foreground);
+    font-size: 15px;
+    font-weight: 600;
+    line-height: 1.4;
+  }
+
+  &__description {
+    margin: 0;
+    color: var(--ui-muted-foreground);
+    font-size: var(--ui-font-sm);
+    line-height: 1.5;
+  }
+
+  &__action {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 8px;
+  }
+
+  &__content {
+    flex: 1 1 auto;
+    min-height: 0;
+    padding: 20px;
+
+    // 组合式结构里 header 自带 padding，content 紧跟其后只留上边距
+    .ui-card__header + & {
+      padding-top: 0;
+    }
+  }
+
+  // Element Plus 语义的 body：恒定 20px 内边距（与 .el-card__body 一致）。
+  // 许多页面依赖这份内边距排版，所以不能省略。
+  &__body {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: 20px;
+  }
+
+  &__footer {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 16px 20px;
+    border-top: 1px solid var(--ui-border);
+    background-color: var(--ui-muted);
+  }
+}

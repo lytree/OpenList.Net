@@ -35,9 +35,13 @@ function mountPreview(props: Record<string, unknown> = {}) {
   })
 }
 
-/** 工具栏第二组按钮就是切图组（第一组是缩放/旋转/复位）。 */
+/** 工具栏第二组按钮就是切图组（第一组是缩放/旋转/复位）；工具栏用 UiSpace 分组。 */
+function toolbarGroups(wrapper: ReturnType<typeof mountPreview>) {
+  return wrapper.findAll(".ol-preview-toolbar .ui-space")
+}
+
 function navButtons(wrapper: ReturnType<typeof mountPreview>) {
-  return wrapper.findAll(".el-button-group")[1]!.findAll("button")
+  return toolbarGroups(wrapper)[1]!.findAll("button")
 }
 
 describe("ImagePreview", () => {
@@ -73,9 +77,9 @@ describe("ImagePreview", () => {
 
   it("播放列表只有一张（或没有当前文件）时不渲染切图按钮", () => {
     const single = mountPreview({ obj: fsGet("b.png"), playlist: [image("b.png")] })
-    expect(single.findAll(".el-button-group")).toHaveLength(1)
+    expect(toolbarGroups(single)).toHaveLength(1)
 
     const missing = mountPreview({ obj: fsGet("d.png") })
-    expect(missing.findAll(".el-button-group")).toHaveLength(1)
+    expect(toolbarGroups(missing)).toHaveLength(1)
   })
 })

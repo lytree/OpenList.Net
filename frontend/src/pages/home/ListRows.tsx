@@ -1,5 +1,5 @@
 import { defineComponent, type PropType } from "vue"
-import { ElCheckbox, ElDropdown, ElDropdownItem, ElDropdownMenu, ElIcon } from "element-plus"
+import { UiCheckbox, UiDropdown, UiDropdownItem, UiDropdownMenu, UiIcon } from "~/ui"
 import { MoreFilled } from "@element-plus/icons-vue"
 import type { Obj } from "~/api/types"
 import { formatTime, humanSize } from "~/utils/format"
@@ -53,9 +53,9 @@ export default defineComponent({
             >
               {props.selectable && (
                 <span class="ol-row-check" onClick={(ev: MouseEvent) => ev.stopPropagation()}>
-                  <ElCheckbox
+                  <UiCheckbox
                     modelValue={checked}
-                    onChange={(v: string | number | boolean) => emit("toggle", obj, Boolean(v))}
+                    onChange={(v: boolean) => emit("toggle", obj, v)}
                   />
                 </span>
               )}
@@ -68,7 +68,7 @@ export default defineComponent({
                   <span>{formatTime(obj.modified)}</span>
                 </div>
               </div>
-              <ElDropdown
+              <UiDropdown
                 trigger="click"
                 onCommand={(command: string) => emit("action", command, obj)}
                 v-slots={{
@@ -77,24 +77,24 @@ export default defineComponent({
                       class="ol-row-more"
                       onClick={(ev: MouseEvent) => ev.stopPropagation()}
                     >
-                      <ElIcon size={16}>
+                      <UiIcon size={16}>
                         <MoreFilled />
-                      </ElIcon>
+                      </UiIcon>
                     </span>
                   ),
                   dropdown: () => (
-                    <ElDropdownMenu>
+                    <UiDropdownMenu>
                       {props.actions(obj).map((item) => (
-                        <ElDropdownItem
+                        <UiDropdownItem
                           key={item.command}
                           command={item.command}
                           divided={item.divided}
                           class={item.danger ? "is-danger" : undefined}
                         >
                           {item.label}
-                        </ElDropdownItem>
+                        </UiDropdownItem>
                       ))}
-                    </ElDropdownMenu>
+                    </UiDropdownMenu>
                   ),
                 }}
               />

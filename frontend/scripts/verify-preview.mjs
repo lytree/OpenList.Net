@@ -48,7 +48,7 @@ async function openFile(name, wait = 2500) {
 
 /** 当前选中的预览器显示名（下拉框只在有多个候选时出现）。 */
 async function selectedPreview() {
-  const select = page.locator(".ol-preview-actions .el-select").first()
+  const select = page.locator(".ol-preview-actions .ui-select, .ol-preview-actions .el-select").first()
   if ((await select.count()) === 0) return ""
   return (await select.textContent())?.trim() ?? ""
 }
@@ -104,12 +104,12 @@ await openFile("book.xlsx", 3000)
 check("xlsx 走 XLS 预览器", /XLS/i.test(await selectedPreview()), await selectedPreview())
 const cellText = (await page.locator(".ol-sheet-table").innerText().catch(() => "")) || ""
 check("表格渲染出内容", /apple/.test(cellText) && /42/.test(cellText), `cells=${cellText.replace(/\s+/g, " ").slice(0, 60)}`)
-const sheetSelect = page.locator(".ol-preview-toolbar .el-select").first()
+const sheetSelect = page.locator(".ol-preview-toolbar .ui-select, .ol-preview-toolbar .el-select").first()
 check("多工作表出现切换器", (await sheetSelect.count()) > 0)
 if ((await sheetSelect.count()) > 0) {
   await sheetSelect.click()
   await page.waitForTimeout(300)
-  await page.locator(".el-select-dropdown__item", { hasText: "Extra" }).first().click()
+  await page.locator(".ui-select__option, .el-select-dropdown__item", { hasText: "Extra" }).first().click()
   await page.waitForTimeout(500)
   const extra = await page.locator(".ol-sheet-table").innerText().catch(() => "")
   check("切到 Extra 表", /second sheet/.test(extra), `cells=${extra.replace(/\s+/g, " ").slice(0, 40)}`)

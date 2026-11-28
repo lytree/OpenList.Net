@@ -1,5 +1,5 @@
 import { computed, defineComponent, onMounted, ref, type PropType } from "vue"
-import { ElAlert, ElButton, ElIcon } from "element-plus"
+import { UiAlert, UiButton, UiIcon } from "~/ui"
 import { Link } from "@element-plus/icons-vue"
 import { t } from "~/i18n"
 import { convertUrl } from "./registry"
@@ -51,14 +51,14 @@ export default defineComponent({
           <>
             <div class="ol-preview-hint">{t("home.preview.external_hint")}</div>
             <div class="ol-preview-hint ol-ellipsis">{url.value}</div>
-            <ElButton type="primary" onClick={open}>
-              <ElIcon style={{ marginRight: "4px" }}>
+            <UiButton type="primary" onClick={open}>
+              <UiIcon style={{ marginRight: "4px" }}>
                 <Link />
-              </ElIcon>
+              </UiIcon>
               {t("home.preview.open_in_new_window")}
-            </ElButton>
+            </UiButton>
             {blocked.value && (
-              <ElAlert
+              <UiAlert
                 type="warning"
                 showIcon={true}
                 closable={false}
@@ -67,7 +67,7 @@ export default defineComponent({
             )}
           </>
         ) : (
-          <ElAlert
+          <UiAlert
             type="warning"
             showIcon={true}
             closable={false}

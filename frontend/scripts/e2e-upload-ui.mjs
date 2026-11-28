@@ -91,7 +91,10 @@ async function main() {
 
     // 断言面板要素：拖拽区提示、选项、通道选择
     ok(await dialog.getByText(/Drag files here/i).isVisible(), "drop area hint visible")
-    ok(await dialog.locator(".el-select").first().isVisible(), "uploader select visible")
+    ok(
+      await dialog.locator(".ui-select, .el-select").first().isVisible(),
+      "uploader select visible",
+    )
 
     // 注入两个文件（一个小的文本，一个 ~12MB 触发 multipart 的边界内文件）
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ol-ui-upload-"))

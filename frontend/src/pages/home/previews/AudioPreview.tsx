@@ -1,6 +1,7 @@
 import { defineComponent, ref, type PropType } from "vue"
-import { ElOption, ElSelect, ElSwitch } from "element-plus"
+import { ElSwitch } from "element-plus"
 import { Headset } from "@element-plus/icons-vue"
+import { UiSelect, UiSelectOption } from "~/ui"
 import { humanSize } from "~/utils/format"
 import { useSettingsStore } from "~/stores/settings"
 import { t } from "~/i18n"
@@ -27,7 +28,7 @@ export default defineComponent({
     // 封面加载失败（该音频没有内嵌封面 → 后端 404）时退回耳机图标。
     const coverFailed = ref(false)
 
-    function onRateChange(value: string | number | boolean) {
+    function onRateChange(value: unknown) {
       rate.value = Number(value)
       if (audioRef.value) audioRef.value.playbackRate = rate.value
     }
@@ -75,16 +76,16 @@ export default defineComponent({
 
         <div class="ol-preview-toolbar">
           <span class="ol-preview-hint">{t("home.preview.playback_rate")}</span>
-          <ElSelect
+          <UiSelect
             modelValue={rate.value}
             size="small"
             style={{ width: "92px" }}
             onUpdate:modelValue={onRateChange}
           >
             {RATES.map((value) => (
-              <ElOption key={value} label={`${value}x`} value={value} />
+              <UiSelectOption key={value} label={`${value}x`} value={value} />
             ))}
-          </ElSelect>
+          </UiSelect>
           <span class="ol-preview-hint">{t("home.preview.loop")}</span>
           <ElSwitch modelValue={loop.value} size="small" onUpdate:modelValue={onToggleLoop} />
         </div>

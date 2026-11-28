@@ -1,5 +1,6 @@
 import { computed, defineComponent, ref, watch, type PropType } from "vue"
-import { ElAlert, ElButton, ElIcon, ElMessage, ElTag, ElTooltip } from "element-plus"
+import { ElTooltip } from "element-plus"
+import { UiAlert, UiButton, UiIcon, UiTag, toast } from "~/ui"
 import { ArrowRight, CopyDocument, Document, Folder, Lightning } from "@element-plus/icons-vue"
 import { useUserStore } from "~/stores/user"
 import { buildArchiveTree, type ArchiveNode } from "~/utils/archive"
@@ -130,9 +131,9 @@ export default defineComponent({
       if (!parsed) return
       try {
         await navigator.clipboard.writeText(torrentMagnet(parsed))
-        ElMessage.success(t("home.preview.torrent_copied"))
+        toast.success(t("home.preview.torrent_copied"))
       } catch {
-        ElMessage.error(t("home.preview.torrent_copy_failed"))
+        toast.error(t("home.preview.torrent_copy_failed"))
       }
     }
 
@@ -155,7 +156,7 @@ export default defineComponent({
         return (
           <div class="ol-torrent-preview">
             <div class="ol-torrent-state">
-              <ElAlert
+              <UiAlert
                 type="error"
                 showIcon={true}
                 closable={false}
@@ -175,25 +176,25 @@ export default defineComponent({
           <div class="ol-torrent-head">
             <div class="ol-torrent-title">{parsed.name}</div>
             <div class="ol-torrent-tags">
-              <ElTag size="small" type="info">
+              <UiTag size="small" type="info">
                 {humanSize(parsed.totalSize)}
-              </ElTag>
-              <ElTag size="small" type="info">
+              </UiTag>
+              <UiTag size="small" type="info">
                 {t("home.preview.torrent_files", { count: parsed.files.length })}
-              </ElTag>
+              </UiTag>
               {parsed.isPrivate && (
-                <ElTag size="small" type="warning">
+                <UiTag size="small" type="warning">
                   {t("home.preview.torrent_private")}
-                </ElTag>
+                </UiTag>
               )}
               {parsed.cas && (
                 <ElTooltip
                   content={t("home.preview.torrent_cas_hint", { cloud: parsed.cas.cloud || "-" })}
                   placement="top"
                 >
-                  <ElTag size="small" type="success">
+                  <UiTag size="small" type="success">
                     CAS
-                  </ElTag>
+                  </UiTag>
                 </ElTooltip>
               )}
             </div>
@@ -235,19 +236,19 @@ export default defineComponent({
           </div>
 
           <div class="ol-torrent-actions">
-            <ElButton size="small" onClick={copyMagnet}>
-              <ElIcon style={{ marginRight: "4px" }}>
+            <UiButton size="small" onClick={copyMagnet}>
+              <UiIcon style={{ marginRight: "4px" }}>
                 <CopyDocument />
-              </ElIcon>
+              </UiIcon>
               {t("home.preview.torrent_copy_magnet")}
-            </ElButton>
+            </UiButton>
             {user.isLogin && (
-              <ElButton size="small" type="primary" onClick={startOfflineDownload}>
-                <ElIcon style={{ marginRight: "4px" }}>
+              <UiButton size="small" type="primary" onClick={startOfflineDownload}>
+                <UiIcon style={{ marginRight: "4px" }}>
                   <Lightning />
-                </ElIcon>
+                </UiIcon>
                 {t("home.preview.torrent_offline")}
-              </ElButton>
+              </UiButton>
             )}
           </div>
 
@@ -260,12 +261,12 @@ export default defineComponent({
                   style={{ paddingLeft: `${8 + depth * 16}px` }}
                   onClick={() => node.isDir && toggle(node)}
                 >
-                  <ElIcon class={open ? "ol-torrent-caret is-open" : "ol-torrent-caret"}>
+                  <UiIcon class={open ? "ol-torrent-caret is-open" : "ol-torrent-caret"}>
                     {node.isDir ? <ArrowRight /> : <span class="ol-torrent-caret-dot" />}
-                  </ElIcon>
-                  <ElIcon class="ol-torrent-icon">
+                  </UiIcon>
+                  <UiIcon class="ol-torrent-icon">
                     {node.isDir ? <Folder /> : <Document />}
-                  </ElIcon>
+                  </UiIcon>
                   <span class="ol-torrent-name" title={node.path}>
                     {node.name}
                   </span>

@@ -99,7 +99,7 @@ await page.waitForTimeout(1500)
 const stillLogin = await page.locator(".ol-auth").count()
 const badToken = await page.evaluate(() => localStorage.getItem("token"))
 check("错误口令不放行", stillLogin === 1 && !badToken, `login=${stillLogin} token=${badToken}`)
-const errMsg = (await page.locator(".el-alert, .el-message").first().innerText().catch(() => "")) || ""
+const errMsg = (await page.locator("[data-slot=alert], .el-message").first().innerText().catch(() => "")) || ""
 check("错误口令有可见提示", errMsg.trim().length > 0, errMsg.replace(/\s+/g, " ").slice(0, 60))
 
 // 正确口令
@@ -133,7 +133,7 @@ for (const [hash, label] of ADMIN_PAGES) {
   await goto(hash)
   const bodyText = (await page.locator("main, .ol-manage-page").first().innerText().catch(() => "")) || ""
   const hasSurface =
-    (await page.locator(".el-table, .el-form, .el-card, .el-tabs").count()) > 0 || bodyText.trim().length > 0
+    (await page.locator(".el-table, .el-form, [data-slot=card], .el-tabs").count()) > 0 || bodyText.trim().length > 0
   check(
     `管理台 /${label} 渲染`,
     hasSurface && errors.length === before,
@@ -267,7 +267,7 @@ check("Uptime 是格式化后的时长（不是 -1s 那种原始值）", /^\d+[d
 check("Clock skew 带符号秒", /^[+-]?\d+s$/.test(rowMap["Clock skew"] || ""), rowMap["Clock skew"])
 
 // 内置服务：5 个标签（关闭的也要列出 —— 「什么没开」同样是信息）
-const capTexts = await page.locator(".ol-about-tags .el-tag").allInnerTexts()
+const capTexts = await page.locator(".ol-about-tags [data-slot=tag]").allInnerTexts()
 check("内置服务 5 个标签", capTexts.length === 5, capTexts.join("|"))
 check(
   "S3 标签状态 == 接口 features.s3",

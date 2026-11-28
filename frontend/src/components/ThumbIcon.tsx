@@ -1,5 +1,6 @@
 import { defineComponent, ref, watch, type PropType } from "vue"
-import { ElIcon } from "element-plus"
+
+import { UiIcon } from "~/ui"
 import type { Obj } from "~/api/types"
 import { kindColor, kindIcon } from "~/pages/home/kind"
 
@@ -59,9 +60,9 @@ export default defineComponent({
 
       return (
         <span class="ol-thumb is-icon" style={box}>
-          <ElIcon size={props.iconSize} color={kindColor(props.obj)}>
+          <UiIcon size={props.iconSize} color={kindColor(props.obj)}>
             <Icon />
-          </ElIcon>
+          </UiIcon>
         </span>
       )
     }

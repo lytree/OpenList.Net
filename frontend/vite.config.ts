@@ -1,7 +1,39 @@
+import fs from "node:fs"
 import path from "node:path"
 import { defineConfig } from "vite"
 import vueJsx from "vue-jsx/vite"
 import ElementPlus from "unplugin-element-plus/vite"
+
+const srcDir = path.resolve(import.meta.dirname, "src")
+
+/**
+ * 代理守卫：dev 的源码根是 `src/`，所以**站点的 URL 空间就等于源码目录**——
+ * `src/api/config.ts` 的 dev URL 是 `/api/config.ts`，`src/p/x.ts` 就是 `/p/x.ts`。
+ * 这跟下面几个后端代理前缀（`/api` `/d` `/p` `/ad` `/ap` `/ae`）在同一层命名空间里，
+ * 会撞车：代理把模块请求转给后端，后端 SPA fallback 回 index.html，
+ * 浏览器就报 `Failed to load module script ... MIME type of "text/html"`（整页白屏）。
+ *
+ * 所以每个代理前先问一句：这个路径在源码根里真的有文件吗？有就交回 vite 自己处理
+ *（返回字符串 = 沿用该 URL 并 `next()`，不走代理）；没有才是真正的后端接口。
+ */
+function serveFromSource(req: { url?: string }) {
+  const raw = req.url || ""
+  try {
+    const abs = path.resolve(srcDir, "." + decodeURIComponent(raw.split("?")[0]))
+    if (!abs.startsWith(srcDir + path.sep)) return undefined
+    if (fs.statSync(abs).isFile()) return raw
+  } catch {
+    // 源码里没有这个文件 → 是后端接口，继续代理
+  }
+  return undefined
+}
+
+// 所有后端路由共用一个代理配置：目标地址可被 DEV_PROXY_TARGET 覆盖。
+const proxyTo = () => ({
+  target: process.env.DEV_PROXY_TARGET || "http://localhost:5244",
+  changeOrigin: true,
+  bypass: serveFromSource,
+})
 
 // 前端基线：Vue 3 + TSX（vue-jsx），**VDOM 优先**。
 // 默认全量 VDOM 编译，不含 Vapor 运行时特技，插件生态（pinia/router/query）完全兼容。
@@ -53,15 +85,14 @@ export default defineConfig(() => {
       proxy: {
         // /api 之外，/d /p /ad /ap /ae 是后端的签名下载路由（SignEndpoints），
         // 不代理的话 dev 下点「下载」会落进 SPA fallback 返回 index.html。
-        "/api": {
-          target: process.env.DEV_PROXY_TARGET || "http://localhost:5244",
-          changeOrigin: true,
-        },
-        "/d": { target: process.env.DEV_PROXY_TARGET || "http://localhost:5244", changeOrigin: true },
-        "/p": { target: process.env.DEV_PROXY_TARGET || "http://localhost:5244", changeOrigin: true },
-        "/ad": { target: process.env.DEV_PROXY_TARGET || "http://localhost:5244", changeOrigin: true },
-        "/ap": { target: process.env.DEV_PROXY_TARGET || "http://localhost:5244", changeOrigin: true },
-        "/ae": { target: process.env.DEV_PROXY_TARGET || "http://localhost:5244", changeOrigin: true },
+        // 每个条目都带 `bypass: serveFromSource`，见文件顶部的说明——否则 `/api/*.ts`
+        // 这类**源码模块**会被代理抢走，前端直接白屏。
+        "/api": proxyTo(),
+        "/d": proxyTo(),
+        "/p": proxyTo(),
+        "/ad": proxyTo(),
+        "/ap": proxyTo(),
+        "/ae": proxyTo(),
       },
     },
   }

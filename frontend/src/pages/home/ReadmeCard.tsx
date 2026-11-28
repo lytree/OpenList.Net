@@ -1,7 +1,8 @@
 import { computed, defineComponent, nextTick, ref, watch, type PropType } from "vue"
 import { marked } from "marked"
 import DOMPurify from "dompurify"
-import { ElSkeleton } from "element-plus"
+
+import { UiSkeleton } from "~/ui"
 import { useSettingsStore } from "~/stores/settings"
 import { downloadLink } from "~/utils/link"
 import { pathJoin } from "~/utils/path"
@@ -112,7 +113,7 @@ export default defineComponent({
       if (loading.value) {
         return (
           <div class="ol-readme">
-            <ElSkeleton rows={4} animated={true} />
+            <UiSkeleton rows={4} animated={true} />
           </div>
         )
       }

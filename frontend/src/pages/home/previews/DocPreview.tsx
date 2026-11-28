@@ -1,5 +1,5 @@
 import { computed, defineComponent, onBeforeUnmount, onMounted, ref, type PropType } from "vue"
-import { ElAlert, ElIcon, ElSkeleton, ElButton } from "element-plus"
+import { UiAlert, UiButton, UiIcon, UiSkeleton } from "~/ui"
 import { ZoomIn, ZoomOut } from "@element-plus/icons-vue"
 import { t } from "~/i18n"
 import { humanSize } from "~/utils/format"
@@ -72,27 +72,27 @@ export default defineComponent({
     return () => (
       <div class="ol-office-preview">
         <div class="ol-preview-toolbar">
-          <ElButton size="small" onClick={() => zoom(1 / 1.15)}>
-            <ElIcon>
+          <UiButton size="small" onClick={() => zoom(1 / 1.15)}>
+            <UiIcon>
               <ZoomOut />
-            </ElIcon>
-          </ElButton>
+            </UiIcon>
+          </UiButton>
           <span class="ol-preview-hint">{Math.round(scale.value * 100)}%</span>
-          <ElButton size="small" onClick={() => zoom(1.15)}>
-            <ElIcon>
+          <UiButton size="small" onClick={() => zoom(1.15)}>
+            <UiIcon>
               <ZoomIn />
-            </ElIcon>
-          </ElButton>
+            </UiIcon>
+          </UiButton>
           <span class="ol-preview-hint">{humanSize(props.obj.size)}</span>
         </div>
 
         {tooLarge.value ? (
           <div class="ol-office-body">
-            <ElAlert type="info" showIcon={true} closable={false} title={t("home.preview.office_too_large")} />
+            <UiAlert type="info" showIcon={true} closable={false} title={t("home.preview.office_too_large")} />
           </div>
         ) : error.value ? (
           <div class="ol-office-body">
-            <ElAlert
+            <UiAlert
               type="error"
               showIcon={true}
               closable={false}
@@ -103,7 +103,7 @@ export default defineComponent({
           <div class="ol-office-scroll">
             {loading.value && (
               <div class="ol-office-body">
-                <ElSkeleton rows={8} animated={true} />
+                <UiSkeleton rows={8} animated={true} />
                 <div class="ol-preview-hint">{t("home.preview.office_loading")}</div>
               </div>
             )}

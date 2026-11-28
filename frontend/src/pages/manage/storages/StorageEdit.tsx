@@ -1,19 +1,7 @@
 import { defineComponent, reactive, ref, computed, watch } from "vue"
 import { useRoute, useRouter } from "vue-router"
-import {
-  ElAlert,
-  ElButton,
-  ElCard,
-  ElForm,
-  ElFormItem,
-  ElIcon,
-  ElInput,
-  ElInputNumber,
-  ElMessage,
-  ElOption,
-  ElSelect,
-  ElSwitch,
-} from "element-plus"
+import { ElForm, ElFormItem, ElInput, ElInputNumber, ElSwitch } from "element-plus"
+import { UiAlert, UiButton, UiCard, UiIcon, UiSelect, UiSelectOption, toast } from "~/ui"
 import { ArrowLeft } from "@element-plus/icons-vue"
 import {
   createStorage,
@@ -184,10 +172,10 @@ export default defineComponent({
       const resp = editId.value != null ? await updateStorage(req) : await createStorage(req)
       saving.value = false
       if (resp.code !== 200) {
-        ElMessage.error(resp.message)
+        toast.error(resp.message)
         return
       }
-      ElMessage.success(t(editId.value != null ? "global.update_success" : "global.save_success"))
+      toast.success(t(editId.value != null ? "global.update_success" : "global.save_success"))
       await router.push("/@manage/storages")
     }
 
@@ -213,26 +201,26 @@ export default defineComponent({
 
     return () => {
       if (loading.value) {
-        return <ElAlert type="info" showIcon={true} title={t("global.loading")} />
+        return <UiAlert type="info" showIcon={true} title={t("global.loading")} />
       }
       if (loadError.value) {
-        return <ElAlert type="error" showIcon={true} title={loadError.value} closable={false} />
+        return <UiAlert type="error" showIcon={true} title={loadError.value} closable={false} />
       }
       return (
         <div class="ol-manage-page">
-          <ElCard shadow="never">
+          <UiCard shadow="never">
             <div class="ol-manage-toolbar">
-              <ElButton text={true} onClick={() => router.push("/@manage/storages")}>
-                <ElIcon>
+              <UiButton text={true} onClick={() => router.push("/@manage/storages")}>
+                <UiIcon>
                   <ArrowLeft />
-                </ElIcon>
+                </UiIcon>
                 {t("global.back")}
-              </ElButton>
+              </UiButton>
               <h2 class="ol-manage-h2">{t(editId.value != null ? "global.edit" : "global.add")}</h2>
             </div>
 
             {info.value?.config.alert && (
-              <ElAlert
+              <UiAlert
                 type="warning"
                 showIcon={true}
                 title={driverAlert()}
@@ -244,15 +232,15 @@ export default defineComponent({
               <ElFormItem label={t("storages.common.driver")}>
                 {{
                   default: () => (
-                    <ElSelect
+                    <UiSelect
                       modelValue={driver.value}
                       disabled={editId.value != null}
                       onUpdate:modelValue={(v: string | number | boolean) => (driver.value = v as string)}
                     >
                       {driverOptions.value.map((name) => (
-                        <ElOption key={name} label={driverLabel(name)} value={name} />
+                        <UiSelectOption key={name} label={driverLabel(name)} value={name} />
                       ))}
-                    </ElSelect>
+                    </UiSelect>
                   ),
                 }}
               </ElFormItem>
@@ -318,14 +306,14 @@ export default defineComponent({
             )}
 
             <div class="ol-manage-form-actions">
-              <ElButton onClick={() => router.push("/@manage/storages")}>
+              <UiButton onClick={() => router.push("/@manage/storages")}>
                 {t("global.cancel")}
-              </ElButton>
-              <ElButton type="primary" loading={saving.value} onClick={onSave}>
+              </UiButton>
+              <UiButton type="primary" loading={saving.value} onClick={onSave}>
                 {t(editId.value != null ? "global.update" : "global.save")}
-              </ElButton>
+              </UiButton>
             </div>
-          </ElCard>
+          </UiCard>
         </div>
       )
     }

@@ -1,5 +1,6 @@
 import { defineComponent, type PropType } from "vue"
-import { ElCard, ElResult, ElTag } from "element-plus"
+import { ElResult } from "element-plus"
+import { UiCard, UiTag } from "~/ui"
 import { t } from "~/i18n"
 
 /**
@@ -17,14 +18,14 @@ export default defineComponent({
   },
   setup(props) {
     return () => (
-      <ElCard shadow="never">
+      <UiCard shadow="never">
         <ElResult icon="info" title={props.title} subTitle={t("global.under_construction")}>
           {{
             extra: () => (
               <div style={{ display: "flex", flexDirection: "column", gap: "8px", alignItems: "center" }}>
-                <ElTag type="warning" size="large">
+                <UiTag type="warning" size="large">
                   {props.milestone}
-                </ElTag>
+                </UiTag>
                 {props.points.length > 0 && (
                   <ul style={{ textAlign: "left", margin: 0, paddingLeft: "18px", color: "var(--ol-text-secondary)", fontSize: "13px" }}>
                     {props.points.map((p) => (
@@ -36,7 +37,7 @@ export default defineComponent({
             ),
           }}
         </ElResult>
-      </ElCard>
+      </UiCard>
     )
   },
 })

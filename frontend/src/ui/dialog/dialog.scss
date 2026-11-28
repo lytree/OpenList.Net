@@ -1,0 +1,210 @@
+@use "../styles/mixins" as *;
+
+// ============================================================================
+// Dialog —— shadcn/ui 的 Dialog（居中卡片、1px 描边、lg 阴影、10px 圆角）
+// ----------------------------------------------------------------------------
+// 三层结构全部由组件决定，这里只负责长相：
+//   .ui-dialog__layer      全屏网格容器，负责居中与层级
+//   .ui-dialog__backdrop   遮罩（半透明黑，不模糊 —— 模糊在低端机上掉帧）
+//   .ui-dialog__popup      卡片本体
+//
+// 进出场不用 <Transition> 的类名约定，而是读 `data-state`：
+//   open   → 播入场动画
+//   closed → 播退场动画 + forwards 停在终态，150ms 后由 presence 卸载
+// 这样「动画」和「样式」用同一套选择器口径，组件里不需要任何状态类名。
+// ============================================================================
+
+.ui-dialog__layer {
+  position: fixed;
+  inset: 0;
+  z-index: var(--ui-z-modal);
+  box-sizing: border-box;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  // 弹窗打开时 body 已锁滚动，这里再兜一层：滚轮滚到卡片底部不会「传给页面」。
+  overscroll-behavior: contain;
+}
+
+.ui-dialog__backdrop {
+  position: absolute;
+  inset: 0;
+  background-color: rgb(12 9 18 / 0.45);
+  animation: ui-dialog-fade-in var(--ui-dur) var(--ui-ease);
+
+  &[data-state="closed"] {
+    animation: ui-dialog-fade-out var(--ui-dur) var(--ui-ease) forwards;
+  }
+}
+
+.ui-dialog__popup {
+  position: relative;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: 100%;
+  // 宽度由调用方用 `--ui-dialog-width` 覆盖（旧代码的 `width="420px"` 语义）。
+  max-width: var(--ui-dialog-width, 512px);
+  max-height: calc(100vh - 48px);
+  overflow: auto;
+  padding: 20px 24px;
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-lg);
+  background-color: var(--ui-popover);
+  color: var(--ui-popover-foreground);
+  box-shadow: var(--ui-shadow-lg);
+  outline: none;
+  animation: ui-dialog-pop-in 180ms var(--ui-ease);
+
+  &[data-state="closed"] {
+    animation: ui-dialog-pop-out var(--ui-dur) var(--ui-ease) forwards;
+  }
+
+  // 卡片里的长内容（文件列表、日志）自己滚，页头页脚留在原位。
+  > .ui-dialog__body {
+    min-height: 0;
+  }
+}
+
+.ui-dialog__header {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  // 给右上角的关闭按钮让位，标题不会钻到 X 底下。
+  padding-right: 26px;
+}
+
+.ui-dialog__title {
+  margin: 0;
+  font-size: 15.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--ui-foreground);
+}
+
+.ui-dialog__description {
+  margin: 0;
+  font-size: 12.8px;
+  line-height: 1.55;
+  color: var(--ui-muted-foreground);
+}
+
+.ui-dialog__body {
+  font-size: var(--ui-font-sm);
+  color: var(--ui-foreground);
+}
+
+.ui-dialog__footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  // 页脚与内容之间留一点空气，按钮不会贴着最后一行字。
+  margin-top: 2px;
+}
+
+// 关闭按钮：shadcn 的 `absolute right-4 top-4 rounded-sm opacity-70`。
+.ui-dialog__x {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  color: var(--ui-muted-foreground);
+  cursor: pointer;
+
+  @include color-transition;
+
+  svg {
+    width: 16px;
+    height: 16px;
+  }
+
+  &:hover {
+    background-color: var(--ui-accent);
+    color: var(--ui-foreground);
+  }
+
+  @include focus-ring(2px, 1px);
+}
+
+// ---------------------------------------------------------------------------
+// 动效：入场「放大 0.96 → 1」+ 淡入，退场反向。180ms 比全局 150ms 略长一点，
+// 因为卡片面积大，太快会显得「闪」。
+// ---------------------------------------------------------------------------
+
+@keyframes ui-dialog-fade-in {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes ui-dialog-fade-out {
+  from {
+    opacity: 1;
+  }
+
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes ui-dialog-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.96);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes ui-dialog-pop-out {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+
+  to {
+    opacity: 0;
+    transform: translateY(4px) scale(0.97);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 手机：接近全宽、贴着底部一点，圆角收小 —— 与 shadcn 的 dialog 在窄屏的表现一致。
+// ---------------------------------------------------------------------------
+@media (max-width: 640px) {
+  .ui-dialog__layer {
+    padding: 12px;
+  }
+
+  .ui-dialog__popup {
+    max-width: none;
+    max-height: calc(100vh - 24px - env(safe-area-inset-bottom, 0px));
+    padding: 16px 16px 18px;
+    border-radius: var(--ui-radius);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-dialog__backdrop,
+  .ui-dialog__popup,
+  .ui-dialog__popup[data-state="closed"],
+  .ui-dialog__backdrop[data-state="closed"] {
+    animation: none;
+  }
+}

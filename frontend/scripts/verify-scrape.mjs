@@ -251,7 +251,7 @@ check("显示剩余条数 2 left", /2 left/.test(metaRunning || ""), metaRunning
 // 只看元数据格：整行里「类型」列也渲染了一个 tag，按行统计会永远 > 0
 check(
   "运行态不显示计数标签",
-  (await rowFull.locator("td").nth(4).locator(".el-tag").count()) === 0,
+  (await rowFull.locator("td").nth(4).locator("[data-slot=tag]").count()) === 0,
 )
 check("运行中刮削按钮置灰", (await rowFull.locator(".ol-manage-scrape").isDisabled()) === true)
 check(

@@ -1,5 +1,5 @@
 import { defineComponent, onBeforeUnmount, onMounted, ref, type PropType } from "vue"
-import { ElAlert, ElButton, ElIcon } from "element-plus"
+import { UiAlert, UiButton, UiIcon } from "~/ui"
 import { Refresh, VideoPlay } from "@element-plus/icons-vue"
 import { t } from "~/i18n"
 import type * as ThreeTypes from "three"
@@ -195,7 +195,7 @@ export default defineComponent({
           />
           {fallback.value ? (
             <div class="ol-video360-fallback">
-              <ElAlert
+              <UiAlert
                 type="warning"
                 showIcon={true}
                 closable={false}
@@ -209,9 +209,9 @@ export default defineComponent({
               {loading.value && <div class="ol-video360-loading">{t("global.loading")}</div>}
               {needsTap.value && (
                 <div class="ol-video360-tap" onClick={() => void tryPlay()}>
-                  <ElIcon size={40}>
+                  <UiIcon size={40}>
                     <VideoPlay />
-                  </ElIcon>
+                  </UiIcon>
                   <span>{t("home.preview.click_to_play")}</span>
                 </div>
               )}
@@ -222,12 +222,12 @@ export default defineComponent({
         <div class="ol-preview-toolbar">
           <span class="ol-preview-hint">{t("home.preview.video360_hint")}</span>
           <div class="ol-preview-toolbar-right">
-            <ElButton size="small" onClick={resetView}>
-              <ElIcon style={{ marginRight: "4px" }}>
+            <UiButton size="small" onClick={resetView}>
+              <UiIcon style={{ marginRight: "4px" }}>
                 <Refresh />
-              </ElIcon>
+              </UiIcon>
               {t("home.preview.video360_reset")}
-            </ElButton>
+            </UiButton>
           </div>
         </div>
       </div>

@@ -14,6 +14,7 @@ const ROOT = process.env.E2E_ROOT || "G:\\Share\\ol-v2-rename"
 const USER = process.env.ADMIN_USER || "admin"
 const PASS = process.env.ADMIN_PASS || "e2e12345"
 
+
 const log = (...args) => console.log("[rename]", ...args)
 const results = []
 function check(name, ok, extra = "") {
@@ -103,14 +104,14 @@ const inputs2 = dialog.locator("input.el-input__inner")
 await inputs2.nth(0).fill("^.*$")
 await inputs2.nth(1).fill("same.txt")
 await page.waitForTimeout(400)
-const conflictAlert = await dialog.locator(".el-alert").first().innerText().catch(() => "")
+const conflictAlert = await dialog.locator("[data-slot=alert]").first().innerText().catch(() => "")
 check("撞名被拦下并说明原因", /重复/.test(conflictAlert), conflictAlert.replace(/\s+/g, " ").slice(0, 60))
 check("有问题时「应用」按钮禁用", await dialog.locator("button", { hasText: "应用" }).first().isDisabled())
 
 // ---------- 3. 非法字符 ----------
 await inputs2.nth(1).fill("bad/name.txt")
 await page.waitForTimeout(400)
-const invalidAlert = await dialog.locator(".el-alert").first().innerText().catch(() => "")
+const invalidAlert = await dialog.locator("[data-slot=alert]").first().innerText().catch(() => "")
 check("非法字符被拦下", /不合法/.test(invalidAlert), invalidAlert.replace(/\s+/g, " ").slice(0, 60))
 
 // ---------- 4. 序号命名 ----------
