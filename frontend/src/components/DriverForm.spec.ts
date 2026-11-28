@@ -22,9 +22,9 @@ function mountForm(items: DriverInfoItem[], driver = "") {
   })
 }
 
-/** 表单标签文本（ElFormItem 的 label 渲染在 .el-form-item__label 里）。 */
+/** 表单标签文本（UiFormField 的 label 渲染在 .ui-form-field__label 里；必填星号是 ::before，不计入文本）。 */
 const labels = (wrapper: ReturnType<typeof mountForm>) =>
-  wrapper.findAll(".el-form-item__label").map((el) => el.text())
+  wrapper.findAll(".ui-form-field__label").map((el) => el.text())
 
 describe("驱动配置表单的中文文案", () => {
   beforeEach(() => setLocale("zh"))
@@ -36,7 +36,8 @@ describe("驱动配置表单的中文文案", () => {
       item("webdav_policy", { type: "select", options: "302_redirect,native_proxy" }),
     ])
 
-    expect(labels(wrapper)).toEqual(["缓存有效期 *", "关闭代理签名", "WebDAV 策略"])
+    expect(labels(wrapper)).toEqual(["缓存有效期", "关闭代理签名", "WebDAV 策略"])
+    expect(wrapper.find(".ui-form-field__label").attributes("data-required")).toBe("true")
   })
 
   it("帮助文案同样兜底到 storages.common.<name>-tips", () => {

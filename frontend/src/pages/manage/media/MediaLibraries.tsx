@@ -1,3 +1,4 @@
+import { useRouter } from "vue-router"
 import { defineComponent, computed, onMounted, onUnmounted, reactive, ref } from "vue"
 import { UiAlert, UiButton, UiCard, UiDialog, UiDialogBackdrop, UiDialogBody, UiDialogClose, UiDialogFooter, UiDialogHeader, UiDialogPopup, UiDialogPortal, UiDialogTitle, UiForm, UiFormField, UiIcon, UiInput, UiProgress, UiSelect, UiSelectOption, UiSwitch, UiTag, confirm, toast } from "~/ui"
 import { VexTable, VexColumn } from "~/components/table"
@@ -66,6 +67,7 @@ export default defineComponent({
   name: "MediaLibrariesPage",
   setup() {
     const user = useUserStore()
+    const router = useRouter()
 
     const rows = ref<MediaLibrary[]>([])
     const tasks = ref<MediaScanTask[]>([])
@@ -299,6 +301,12 @@ export default defineComponent({
           <div class="ol-manage-toolbar">
             <h2 class="ol-manage-h2">{t("media.manage.title")}</h2>
             <div class="ol-manage-actions">
+              <UiButton size="small" onClick={() => router.push("/@manage/media-cleanup")}>
+                <UiIcon style={{ marginRight: "4px" }}>
+                  <Delete />
+                </UiIcon>
+                {t("media.cleanup.title")}
+              </UiButton>
               <UiButton
                 size="small"
                 loading={loading.value}
