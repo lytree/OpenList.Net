@@ -436,6 +436,10 @@ test-results/
 
 # Icon must end with two \r
 Icon
+# 上面这行在大小写不敏感的文件系统（Windows/macOS）上会连目录 `icon/` 一起忽略，
+# 自研 UI 组件库的 frontend/src/ui/icon 因此长期没被提交，这里显式放回来。
+!frontend/src/ui/icon/
+!frontend/src/ui/icon/**
 
 
 # Thumbnails

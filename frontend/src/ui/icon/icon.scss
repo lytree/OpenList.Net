@@ -1,0 +1,48 @@
+// ============================================================================
+// Icon —— Element Plus 的 `<ElIcon>` 替代。
+// ----------------------------------------------------------------------------
+// EP 的图标靠 el-icon 撑出一个 1em 方框并居中；这里沿用同一套几何，
+// 调用点从 <ElIcon> 整片换成 <UiIcon> 后视觉才不会偏移。
+// ============================================================================
+
+.ui-icon {
+  box-sizing: border-box;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 1em;
+  height: 1em;
+  color: inherit;
+  font-size: inherit;
+  line-height: 1;
+  fill: currentColor;
+  vertical-align: middle;
+
+  svg {
+    width: 1em;
+    height: 1em;
+  }
+}
+
+// 按钮 / 下拉触发器里的尾随图标（对应 EP 的 `el-icon--right`）。
+.ui-icon--right {
+  margin-left: 4px;
+}
+
+// 加载中：`<UiIcon class="is-loading"><Refresh /></UiIcon>`。
+.ui-icon.is-loading {
+  animation: ui-icon-spin 900ms linear infinite;
+}
+
+@keyframes ui-icon-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-icon.is-loading {
+    animation-duration: 2.4s;
+  }
+}
