@@ -81,6 +81,16 @@ export type { SelectSize, LegacySelectSize } from "./select/Select"
 
 export { UiBreadcrumb, UiBreadcrumbItem } from "./breadcrumb/Breadcrumb"
 
+export { UiTabs, UiTabsList, UiTabsTrigger, UiTabsContent } from "./tabs/Tabs"
+
+export { UiDescriptions, UiDescriptionsItem } from "./descriptions/Descriptions"
+
+export { UiAvatar } from "./avatar/Avatar"
+export type { AvatarSize } from "./avatar/Avatar"
+
+export { UiTree } from "./tree/Tree"
+export type { UiTreeNode } from "./tree/Tree"
+
 // ---- 表单布局 ----
 // Form 只管「标签列宽 + 行列间距」，FormField 是「标签 + 控件 + 说明/错误」一行。
 // 这个项目没有 rules 校验（全部手写判断），所以不需要带校验引擎的 Form。

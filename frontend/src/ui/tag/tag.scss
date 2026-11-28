@@ -55,13 +55,13 @@
   &--sm {
     height: 20px;
     padding: 0 6px;
-    font-size: 11px;
+    font-size: 12px;
   }
 
   &--lg {
     height: 28px;
     padding: 0 10px;
-    font-size: 13px;
+    font-size: 14px;
   }
 
   &--pill {
@@ -129,7 +129,7 @@
     }
 
     &:focus-visible {
-      outline: 2px solid var(--ui-ring);
+      outline: var(--ui-ring-width) solid var(--ui-ring);
       outline-offset: 1px;
     }
   }

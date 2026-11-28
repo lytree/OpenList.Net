@@ -3,9 +3,9 @@ import { computed, ref, watchEffect } from "vue"
 /**
  * 主题（浅色 / 深色 / 跟随系统）。
  *
- * 机制：Element Plus 的深色模式由 `<html class="dark">` 触发（样式来自
- * `element-plus/theme-chalk/dark/css-vars.css`），因此这里只负责维护这个 class，
- * 所有 EP 组件和我们自己的 --ol-* token 会自动跟随，不需要逐个组件改色。
+ * 机制：深色模式由 `<html class="dark">` 触发，`styles/tokens.scss` 在
+ * `html.dark` 下重写整份 `--ol-*` 变量；自研 `src/ui` 的 `--ui-*`
+ * 全部派生自这些变量，所以这里只负责维护这个 class，不需要逐个组件改色。
  */
 export type ThemeMode = "light" | "dark" | "auto"
 

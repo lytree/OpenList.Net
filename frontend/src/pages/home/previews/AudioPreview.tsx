@@ -1,7 +1,6 @@
 import { defineComponent, ref, type PropType } from "vue"
-import { ElSwitch } from "element-plus"
-import { Headset } from "@element-plus/icons-vue"
-import { UiSelect, UiSelectOption } from "~/ui"
+import { Headset } from "~/ui/icons"
+import { UiSelect, UiSelectOption, UiSwitch } from "~/ui"
 import { humanSize } from "~/utils/format"
 import { useSettingsStore } from "~/stores/settings"
 import { t } from "~/i18n"
@@ -87,7 +86,7 @@ export default defineComponent({
             ))}
           </UiSelect>
           <span class="ol-preview-hint">{t("home.preview.loop")}</span>
-          <ElSwitch modelValue={loop.value} size="small" onUpdate:modelValue={onToggleLoop} />
+          <UiSwitch modelValue={loop.value} size="small" onUpdate:modelValue={onToggleLoop} />
         </div>
       </div>
     )

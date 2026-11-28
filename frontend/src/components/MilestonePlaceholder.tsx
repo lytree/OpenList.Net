@@ -1,6 +1,5 @@
 import { defineComponent, type PropType } from "vue"
-import { ElResult } from "element-plus"
-import { UiCard, UiTag } from "~/ui"
+import { UiCard, UiEmpty, UiTag } from "~/ui"
 import { t } from "~/i18n"
 
 /**
@@ -8,6 +7,9 @@ import { t } from "~/i18n"
  *
  * 存在的意义不是「凑一个页面」，而是让侧边导航与路由表在 M0 就完整：
  * 导航项点击后落到明确的「属于哪个里程碑」而不是 404 或白屏。
+ *
+ * 用 `UiEmpty` 取代 `ElResult`：占位页要表达的就是「这里还没有内容」，
+ * 换成组件库自带的空状态后，插图、标题、副标题与全站其它空状态是同一套视觉。
  */
 export default defineComponent({
   name: "MilestonePlaceholder",
@@ -19,9 +21,9 @@ export default defineComponent({
   setup(props) {
     return () => (
       <UiCard shadow="never">
-        <ElResult icon="info" title={props.title} subTitle={t("global.under_construction")}>
+        <UiEmpty title={props.title} description={t("global.under_construction")} imageSize={96}>
           {{
-            extra: () => (
+            action: () => (
               <div style={{ display: "flex", flexDirection: "column", gap: "8px", alignItems: "center" }}>
                 <UiTag type="warning" size="large">
                   {props.milestone}
@@ -36,7 +38,7 @@ export default defineComponent({
               </div>
             ),
           }}
-        </ElResult>
+        </UiEmpty>
       </UiCard>
     )
   },

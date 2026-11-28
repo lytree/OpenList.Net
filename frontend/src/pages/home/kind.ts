@@ -1,4 +1,4 @@
-import { Document, FolderOpened, Headset, Picture, VideoCamera } from "@element-plus/icons-vue"
+import { Document, FolderOpened, Headset, Picture, VideoCamera } from "~/ui/icons"
 import { objKind } from "~/composables/useFileList"
 import type { Obj } from "~/api/types"
 
@@ -16,7 +16,7 @@ import type { Obj } from "~/api/types"
 export type FileKind = ReturnType<typeof objKind>
 
 /**
- * 图标组件类型。element-plus 的图标是 SFC 产物，用其中一个的具体类型做代表，
+ * 图标组件类型。用 vendored 图标里的一个具体类型做代表，
  * 这样返回值仍然可以当 JSX 标签用（标成 `Component` 会失去可调用签名）。
  */
 export type FileKindIcon = typeof Document

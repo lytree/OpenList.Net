@@ -1,6 +1,5 @@
 import { computed, defineComponent, h, ref, watch, type PropType } from "vue"
-import { ElInput } from "element-plus"
-import { UiAlert, UiBreadcrumb, UiBreadcrumbItem, UiButton, UiEmpty, UiIcon, UiSelect, UiSelectOption, UiSkeleton, UiTag, toast } from "~/ui"
+import { UiAlert, UiBreadcrumb, UiBreadcrumbItem, UiButton, UiEmpty, UiIcon, UiInput, UiSelect, UiSelectOption, UiSkeleton, UiTag, toast } from "~/ui"
 import {
   ArrowLeft,
   Document,
@@ -8,7 +7,7 @@ import {
   Headset,
   Picture,
   VideoCamera,
-} from "@element-plus/icons-vue"
+} from "~/ui/icons"
 import { fsArchiveDecompress, fsArchiveList } from "~/api/fs"
 import type { FsGetData, ObjType } from "~/api/types"
 import { t } from "~/i18n"
@@ -290,7 +289,7 @@ export default defineComponent({
                 if (event.key === "Enter") void load()
               }}
             >
-              <ElInput
+              <UiInput
                 modelValue={password.value}
                 type="password"
                 showPassword={true}

@@ -16,7 +16,7 @@ import {
   UiIcon,
   toast,
 } from "~/ui"
-import { Folder, FolderOpened } from "@element-plus/icons-vue"
+import { Folder, FolderOpened } from "~/ui/icons"
 import { fsDirs } from "~/api/fs"
 import { pathSegments } from "~/utils/path"
 import { t } from "~/i18n"

@@ -2,7 +2,7 @@ import { useRouter } from "vue-router"
 import { defineComponent, computed, onMounted, onUnmounted, reactive, ref } from "vue"
 import { UiAlert, UiButton, UiCard, UiDialog, UiDialogBackdrop, UiDialogBody, UiDialogClose, UiDialogFooter, UiDialogHeader, UiDialogPopup, UiDialogPortal, UiDialogTitle, UiForm, UiFormField, UiIcon, UiInput, UiProgress, UiSelect, UiSelectOption, UiSwitch, UiTag, confirm, toast } from "~/ui"
 import { VexTable, VexColumn } from "~/components/table"
-import { Close, Delete, Edit, List, MagicStick, Plus, Refresh, VideoPause, VideoPlay } from "@element-plus/icons-vue"
+import { Close, Delete, Edit, List, MagicStick, Plus, Refresh, VideoPause, VideoPlay } from "~/ui/icons"
 import {
   mediaCancelScrape,
   mediaCreateLibrary,
@@ -707,7 +707,7 @@ export default defineComponent({
                         default: ({ row }) => {
                           const r = row as MediaScanLog
                           return r.error ? (
-                            <span style={{ color: "var(--el-color-danger)" }}>{r.error}</span>
+                            <span style={{ color: "var(--ol-danger)" }}>{r.error}</span>
                           ) : (
                             <span class="ol-muted">-</span>
                           )

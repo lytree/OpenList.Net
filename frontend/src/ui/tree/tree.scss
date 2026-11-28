@@ -1,0 +1,84 @@
+@use "../styles/mixins" as *;
+
+// ============================================================================
+// Tree —— shadcn/ui 的侧栏树视觉
+// ----------------------------------------------------------------------------
+// 行高、缩进、选中底色与 Dropdown 的菜单项同一口径：侧栏里的树和弹出菜单
+// 看起来是同一套材质。
+// ============================================================================
+
+.ui-tree {
+  box-sizing: border-box;
+  font-size: var(--ui-font-md);
+}
+
+.ui-tree__node {
+  min-width: 0;
+}
+
+.ui-tree__row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 30px;
+  padding-right: 8px;
+  border-radius: var(--ui-radius-sm);
+  color: var(--ui-foreground);
+  cursor: pointer;
+  user-select: none;
+
+  @include color-transition;
+  @include focus-ring;
+
+  &:hover {
+    background-color: var(--ui-accent);
+  }
+
+  &[data-state="selected"] {
+    background-color: var(--ui-selected);
+    color: var(--ui-primary);
+    font-weight: 500;
+  }
+}
+
+.ui-tree__chevron,
+.ui-tree__chevron-placeholder {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ui-muted-foreground);
+  cursor: pointer;
+
+  svg {
+    width: 14px;
+    height: 14px;
+  }
+
+  &:hover {
+    color: var(--ui-foreground);
+  }
+
+  &.is-loading svg {
+    opacity: 0.35;
+  }
+}
+
+.ui-tree__label {
+  overflow: hidden;
+  min-width: 0;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.ui-tree__empty {
+  padding: 10px 8px;
+  color: var(--ui-muted-foreground);
+  font-size: var(--ui-font-sm);
+}

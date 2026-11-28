@@ -1,8 +1,7 @@
 import { computed, defineComponent, onMounted, ref, watch } from "vue"
 import { useRouter } from "vue-router"
-import { ElInput } from "element-plus"
-import { UiButton, UiEmpty, UiIcon, UiSelect, UiSelectOption, UiTag } from "~/ui"
-import { ArrowLeft, Search } from "@element-plus/icons-vue"
+import { UiButton, UiEmpty, UiIcon, UiInput, UiSelect, UiSelectOption, UiTag } from "~/ui"
+import { ArrowLeft, Search } from "~/ui/icons"
 import { mediaListPersons, type MediaPersonSummary } from "~/api/media"
 import PersonAvatar from "~/components/PersonAvatar"
 import FilePager from "~/pages/home/Pager"
@@ -96,7 +95,7 @@ export default defineComponent({
             <span class="ol-media-page-sub">{t("media.person_count", { count: total.value })}</span>
           </div>
           <div class="ol-media-tools">
-            <ElInput
+            <UiInput
               modelValue={keyword.value}
               size="small"
               clearable={true}

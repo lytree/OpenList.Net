@@ -1,6 +1,6 @@
 import { defineComponent, type PropType } from "vue"
 import { UiCheckbox, UiDropdown, UiDropdownItem, UiDropdownMenu, UiIcon } from "~/ui"
-import { MoreFilled } from "@element-plus/icons-vue"
+import { MoreFilled } from "~/ui/icons"
 import type { Obj } from "~/api/types"
 import { formatTime, humanSize } from "~/utils/format"
 import ThumbIcon from "~/components/ThumbIcon"

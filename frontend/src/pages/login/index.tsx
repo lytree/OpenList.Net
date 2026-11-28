@@ -1,8 +1,7 @@
 import { computed, defineComponent, reactive, ref } from "vue"
 import { useRoute, useRouter } from "vue-router"
-import { ElCheckbox, ElInput, ElTooltip } from "element-plus"
-import { UiButton, UiIcon, toast } from "~/ui"
-import { Key, Moon, Sunny } from "@element-plus/icons-vue"
+import { UiButton, UiCheckbox, UiIcon, UiInput, UiTooltip, toast } from "~/ui"
+import { Key, Moon, Sunny } from "~/ui/icons"
 import { availableLanguages, locale, setLocale, t } from "~/i18n"
 import { useSettingsStore } from "~/stores/settings"
 import { LoginError, useUserStore } from "~/stores/user"
@@ -200,13 +199,13 @@ export default defineComponent({
 
           {!needOtp.value ? (
             <>
-              <ElInput
+              <UiInput
                 v-model={form.username}
                 name="username"
                 placeholder={t("login.username-tips")}
                 autocomplete="username"
               />
-              <ElInput
+              <UiInput
                 v-model={form.password}
                 name="password"
                 type="password"
@@ -218,14 +217,14 @@ export default defineComponent({
                 }}
               />
               <div class="ol-auth-row">
-                <ElCheckbox v-model={form.remember} label={t("login.remember")} />
+                <UiCheckbox v-model={form.remember} label={t("login.remember")} />
                 <a class="ol-auth-forget" href={t("login.forget_url")} target="_blank" rel="noopener">
                   {t("login.forget")}
                 </a>
               </div>
             </>
           ) : (
-            <ElInput
+            <UiInput
               v-model={form.otp}
               name="otp"
               placeholder={t("login.otp-tips")}
@@ -253,10 +252,10 @@ export default defineComponent({
           </div>
 
           {settings.ldapEnabled && (
-            <ElCheckbox v-model={form.useLdap} class="ol-auth-ldap">
+            <UiCheckbox v-model={form.useLdap} class="ol-auth-ldap">
               {/* 管理员在「LDAP 设置」里填了提示文案就用它，未填回退多语言默认值 */}
               {settings.ldapLoginTips || t("login.ldap_tips")}
-            </ElCheckbox>
+            </UiCheckbox>
           )}
 
           {guestEntry.value && (
@@ -266,7 +265,7 @@ export default defineComponent({
           )}
 
           <div class="ol-auth-foot">
-            <ElTooltip content={t("home.toolbar.switch_lang")} placement="top">
+            <UiTooltip content={t("home.toolbar.switch_lang")} placement="top">
               <UiButton
                 text={true}
                 circle={true}
@@ -277,20 +276,20 @@ export default defineComponent({
               >
                 {locale.value.toUpperCase()}
               </UiButton>
-            </ElTooltip>
-            <ElTooltip content={t("home.toolbar.toggle_theme")} placement="top">
+            </UiTooltip>
+            <UiTooltip content={t("home.toolbar.toggle_theme")} placement="top">
               <UiButton text={true} circle={true} onClick={toggle}>
                 <UiIcon>{isDark.value ? <Sunny /> : <Moon />}</UiIcon>
               </UiButton>
-            </ElTooltip>
+            </UiTooltip>
             {settings.webauthnEnabled && webauthnSupported() && (
-              <ElTooltip content="Passkey" placement="top">
+              <UiTooltip content="Passkey" placement="top">
                 <UiButton text={true} circle={true} loading={passkeyLoading.value} onClick={() => void loginWithPasskey()}>
                   <UiIcon>
                     <Key />
                   </UiIcon>
                 </UiButton>
-              </ElTooltip>
+              </UiTooltip>
             )}
           </div>
         </form>

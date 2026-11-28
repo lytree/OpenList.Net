@@ -15,7 +15,7 @@ import {
   OfficeBuilding,
   Star,
   User,
-} from "@element-plus/icons-vue"
+} from "~/ui/icons"
 import { t } from "~/i18n"
 import { useUserStore } from "~/stores/user"
 

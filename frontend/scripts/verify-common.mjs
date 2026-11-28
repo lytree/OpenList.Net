@@ -292,8 +292,8 @@ check(
 )
 
 // 导航：10 项、全部可点（share / messenger 已移除；users 只剩列表 + 编辑）
-const navTexts = await page.locator(".ol-manage-menu .el-menu-item").allInnerTexts()
-const navDisabled = await page.locator(".ol-manage-menu .el-menu-item.is-disabled").count()
+const navTexts = await page.locator(".ol-manage-menu .ol-manage-item").allInnerTexts()
+const navDisabled = await page.locator(".ol-manage-menu .ol-manage-item.is-disabled").count()
 check("导航 10 项", navTexts.length === 10, navTexts.join("|"))
 check("没有 (soon) 条目", !navTexts.some((t) => t.includes("(soon)")), navTexts.filter((t) => t.includes("soon")).join("|"))
 check("没有禁用项", navDisabled === 0, `disabled=${navDisabled}`)

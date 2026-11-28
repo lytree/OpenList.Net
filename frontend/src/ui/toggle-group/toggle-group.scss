@@ -45,7 +45,7 @@
       color: var(--ui-accent-foreground);
     }
 
-    @include focus-ring(2px, -1px);
+    @include focus-ring(var(--ui-ring-width), -1px);
     @include disabled-state;
 
     &[data-state="on"] {

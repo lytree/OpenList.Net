@@ -1,8 +1,15 @@
 import { computed, defineComponent, onMounted, ref } from "vue"
-import { ElTooltip } from "element-plus"
-import { UiAlert, UiButton, UiEmpty, UiIcon, UiSkeleton, UiTag } from "~/ui"
+import {
+  UiAlert,
+  UiButton,
+  UiEmpty,
+  UiIcon,
+  UiSkeleton,
+  UiTag,
+  UiTooltip,
+} from "~/ui"
 import { VexTable, VexColumn } from "~/components/table"
-import { Refresh } from "@element-plus/icons-vue"
+import { Refresh } from "~/ui/icons"
 import { getIndexProgress, getScanProgress, listStorages } from "~/api/admin"
 import {
   mediaListScrapeTasks,
@@ -129,9 +136,9 @@ export default defineComponent({
           )}
           <span class="ol-dash-sys-note">{note}</span>
           {error ? (
-            <ElTooltip content={error} placement="top">
+            <UiTooltip content={error} placement="top">
               <span class="ol-dash-err">{t("manage.dashboard.has_error")}</span>
-            </ElTooltip>
+            </UiTooltip>
           ) : null}
         </div>
       )
@@ -306,9 +313,9 @@ export default defineComponent({
                           }
                           if (state === "failed") {
                             return (
-                              <ElTooltip content={r.error || "-"} placement="top">
+                              <UiTooltip content={r.error || "-"} placement="top">
                                 <span class="ol-dash-state">{tag}</span>
-                              </ElTooltip>
+                              </UiTooltip>
                             )
                           }
                           return <span class="ol-dash-state">{tag}</span>

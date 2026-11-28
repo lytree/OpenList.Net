@@ -1,6 +1,5 @@
 import { computed, defineComponent, type PropType } from "vue"
-import { ElDescriptions, ElDescriptionsItem } from "element-plus"
-import { UiButton, UiSpace, UiTag, toast } from "~/ui"
+import { UiButton, UiDescriptions, UiDescriptionsItem, UiSpace, UiTag, toast } from "~/ui"
 import { ObjType } from "~/api/types"
 import { humanSize, formatTime } from "~/utils/format"
 import { t } from "~/i18n"
@@ -38,35 +37,35 @@ export default defineComponent({
 
     return () => (
       <div class="ol-info-preview">
-        <ElDescriptions column={1} border={true} size="small">
-          <ElDescriptionsItem label={t("home.obj.name")}>{props.obj.name}</ElDescriptionsItem>
-          <ElDescriptionsItem label={t("home.preview.kind_label")}>
+        <UiDescriptions column={1} border={true} size="sm">
+          <UiDescriptionsItem label={t("home.obj.name")}>{props.obj.name}</UiDescriptionsItem>
+          <UiDescriptionsItem label={t("home.preview.kind_label")}>
             <UiTag size="small">{kind.value}</UiTag>
-          </ElDescriptionsItem>
-          <ElDescriptionsItem label={t("home.obj.size")}>{humanSize(props.obj.size)}</ElDescriptionsItem>
-          <ElDescriptionsItem label={t("home.obj.modified")}>
+          </UiDescriptionsItem>
+          <UiDescriptionsItem label={t("home.obj.size")}>{humanSize(props.obj.size)}</UiDescriptionsItem>
+          <UiDescriptionsItem label={t("home.obj.modified")}>
             {formatTime(props.obj.modified)}
-          </ElDescriptionsItem>
+          </UiDescriptionsItem>
           {props.obj.created && (
-            <ElDescriptionsItem label={t("home.preview.created")}>
+            <UiDescriptionsItem label={t("home.preview.created")}>
               {formatTime(props.obj.created)}
-            </ElDescriptionsItem>
+            </UiDescriptionsItem>
           )}
-          <ElDescriptionsItem label={t("home.preview.path")}>
+          <UiDescriptionsItem label={t("home.preview.path")}>
             <span class="ol-mono">{props.path}</span>
-          </ElDescriptionsItem>
+          </UiDescriptionsItem>
           {props.provider && (
-            <ElDescriptionsItem label={t("home.preview.provider")}>{props.provider}</ElDescriptionsItem>
+            <UiDescriptionsItem label={t("home.preview.provider")}>{props.provider}</UiDescriptionsItem>
           )}
-          <ElDescriptionsItem label={t("home.preview.raw_link")}>
+          <UiDescriptionsItem label={t("home.preview.raw_link")}>
             <UiSpace size={6} wrap={true}>
               <span class="ol-mono ol-ellipsis">{props.src}</span>
               <UiButton size="small" text={true} type="primary" onClick={() => void copy(props.src)}>
                 {t("global.copy")}
               </UiButton>
             </UiSpace>
-          </ElDescriptionsItem>
-          <ElDescriptionsItem label={t("home.preview.download_link")}>
+          </UiDescriptionsItem>
+          <UiDescriptionsItem label={t("home.preview.download_link")}>
             <UiSpace size={6} wrap={true}>
               <span class="ol-mono ol-ellipsis">{props.download_url}</span>
               <UiButton
@@ -78,8 +77,8 @@ export default defineComponent({
                 {t("global.copy")}
               </UiButton>
             </UiSpace>
-          </ElDescriptionsItem>
-        </ElDescriptions>
+          </UiDescriptionsItem>
+        </UiDescriptions>
       </div>
     )
   },

@@ -1,7 +1,7 @@
 @use "../styles/mixins" as *;
 
 // ============================================================================
-// Tooltip —— shadcn/ui 的 Tooltip（12px 字、6px 圆角、无箭头、一层极淡投影）
+// Tooltip —— shadcn/ui 的 Tooltip（主色气泡 + 反相文字、12px 字、6px 圆角、无箭头）
 // ----------------------------------------------------------------------------
 // 浮层是 Teleport 到 body 的 fixed 元素，位置由 useFloating 写进 style，
 // 这里只负责「长什么样」。进出场用 opacity + 2px 位移，120ms 就够 ——
@@ -21,11 +21,10 @@
   z-index: var(--ui-z-popover);
   box-sizing: border-box;
   max-width: 280px;
-  padding: 5px 8px;
+  padding: 6px 12px;
   border-radius: var(--ui-radius-sm);
-  background-color: var(--ui-tooltip);
-  box-shadow: var(--ui-shadow-md);
-  color: var(--ui-tooltip-foreground);
+  background-color: var(--ui-primary);
+  color: var(--ui-primary-foreground);
   font-size: 12px;
   font-weight: 500;
   line-height: 1.45;

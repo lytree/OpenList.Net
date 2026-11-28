@@ -1,6 +1,6 @@
 import { defineComponent, type PropType } from "vue"
 import { UiButton, UiIcon } from "~/ui"
-import { Document, Download } from "@element-plus/icons-vue"
+import { Document, Download } from "~/ui/icons"
 import { humanSize } from "~/utils/format"
 import { t } from "~/i18n"
 import type { PreviewChildProps } from "./types"

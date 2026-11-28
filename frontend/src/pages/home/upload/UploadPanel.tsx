@@ -17,7 +17,7 @@ import {
   UiTag,
   toast,
 } from "~/ui"
-import { Document, FolderAdd, RefreshRight } from "@element-plus/icons-vue"
+import { Document, FolderAdd, RefreshRight } from "~/ui/icons"
 import { t } from "~/i18n"
 import { humanSize } from "~/utils/format"
 import { pathJoin } from "~/utils/path"

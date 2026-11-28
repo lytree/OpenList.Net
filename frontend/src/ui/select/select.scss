@@ -1,14 +1,14 @@
 @use "../styles/mixins" as *;
 
 // ============================================================================
-// Select —— shadcn/ui 的 Select（触发器 32px + 浮层 1px 描边 + 6px 圆角）
+// Select —— shadcn/ui 的 Select（触发器 36px + 浮层 1px 描边 + 6px 圆角）
 // ----------------------------------------------------------------------------
-// 触发器沿用 Input 的描边/高度/聚焦环，两者并排时天然对齐；浮层与 Dropdown
-// 共用「白底 + 6px 圆角 + 4px 内边距 + 阴影」的观感，只是内容换成 listbox。
+// 触发器沿用 Input 的描边/高度/聚焦环（h-9 + 8px 圆角 + 透明底），两者并排时
+// 天然对齐；浮层与 Dropdown 共用「白底 + 6px 圆角 + 4px 内边距 + 阴影」的观感。
 // ============================================================================
 
 .ui-select {
-  --ui-select-h: var(--ui-control-sm);
+  --ui-select-h: var(--ui-control-md);
 
   box-sizing: border-box;
   display: inline-flex;
@@ -22,10 +22,10 @@
     gap: 6px;
     width: 100%;
     height: var(--ui-select-h);
-    padding: 0 9px;
+    padding: 0 12px;
     border: 1px solid var(--ui-input);
-    border-radius: var(--ui-radius-sm);
-    background-color: var(--ui-card);
+    border-radius: var(--ui-radius);
+    background-color: transparent;
     color: var(--ui-foreground);
     font-family: inherit;
     font-size: var(--ui-font-sm);
@@ -179,7 +179,7 @@
     --ui-select-h: var(--ui-control-md);
 
     .ui-select__trigger {
-      padding: 0 11px;
+      padding: 0 12px;
       font-size: var(--ui-font-md);
     }
 
@@ -217,7 +217,7 @@
 
 // 深色下浮层的描边要提亮一档，否则与页面底色糊在一起
 html.dark .ui-select__content {
-  border-color: var(--ol-border-strong);
+  border-color: var(--ui-border-strong);
 }
 
 // 深色主题的主色本身很暗（用作按钮底），直接拿来画勾几乎看不见 —— 混白提亮。

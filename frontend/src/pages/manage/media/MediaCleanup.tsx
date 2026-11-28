@@ -1,17 +1,17 @@
 import { computed, defineComponent, onMounted, ref, watch } from "vue"
 import { useRouter } from "vue-router"
 import {
-  ElAlert,
-  ElButton,
-  ElCard,
-  ElIcon,
-  ElMessage,
-  ElMessageBox,
-  ElOption,
-  ElSelect,
-  ElTag,
-} from "element-plus"
-import { ArrowLeft, Delete, Refresh } from "@element-plus/icons-vue"
+  UiAlert,
+  UiButton,
+  UiCard,
+  UiIcon,
+  UiSelect,
+  UiSelectOption,
+  UiTag,
+  confirm,
+  toast,
+} from "~/ui"
+import { ArrowLeft, Delete, Refresh } from "~/ui/icons"
 import { VexTable, VexColumn } from "~/components/table"
 import {
   mediaDeleteDuplicates,
@@ -96,10 +96,10 @@ export default defineComponent({
       try {
         const resp = await action()
         if (resp.code !== 200) {
-          ElMessage.error(resp.message)
+          toast.error(resp.message)
           return
         }
-        ElMessage.success(successText)
+        toast.success(successText)
         await load()
       } finally {
         busy.value = false
@@ -107,29 +107,27 @@ export default defineComponent({
     }
 
     async function removeOrphan(row: OrphanItem) {
-      try {
-        await ElMessageBox.confirm(
-          t("media.cleanup.confirm_orphan", { name: row.title }),
-          t("media.cleanup.delete_orphan"),
-          { type: "warning" },
-        )
-      } catch {
+      if (
+        !(await confirm({
+          title: t("media.cleanup.delete_orphan"),
+          description: t("media.cleanup.confirm_orphan", { name: row.title }),
+          danger: true,
+        }))
+      )
         return
-      }
       await run(() => mediaDeleteOrphans([row.item_id]), t("media.deleted"))
     }
 
     async function removeAllOrphans() {
       if (orphans.value.length === 0) return
-      try {
-        await ElMessageBox.confirm(
-          t("media.cleanup.confirm_orphan_all", { count: orphans.value.length }),
-          t("media.cleanup.delete_all_orphans"),
-          { type: "warning" },
-        )
-      } catch {
+      if (
+        !(await confirm({
+          title: t("media.cleanup.delete_all_orphans"),
+          description: t("media.cleanup.confirm_orphan_all", { count: orphans.value.length }),
+          danger: true,
+        }))
+      )
         return
-      }
       await run(
         () => mediaDeleteOrphans(orphans.value.map((o) => o.item_id)),
         t("media.deleted"),
@@ -140,15 +138,17 @@ export default defineComponent({
     async function removeGroupExtras(group: DuplicateGroup) {
       const extras = group.items.slice(1)
       if (extras.length === 0) return
-      try {
-        await ElMessageBox.confirm(
-          t("media.cleanup.confirm_duplicate_group", { count: extras.length, name: group.items[0].title }),
-          t("media.cleanup.delete_duplicate"),
-          { type: "warning" },
-        )
-      } catch {
+      if (
+        !(await confirm({
+          title: t("media.cleanup.delete_duplicate"),
+          description: t("media.cleanup.confirm_duplicate_group", {
+            count: extras.length,
+            name: group.items[0].title,
+          }),
+          danger: true,
+        }))
+      )
         return
-      }
       await run(
         () => mediaDeleteDuplicates(extras.map((i) => i.item_id)),
         t("media.deleted"),
@@ -156,67 +156,68 @@ export default defineComponent({
     }
 
     async function removeDuplicateItem(item: DuplicateItemLike) {
-      try {
-        await ElMessageBox.confirm(
-          t("media.cleanup.confirm_duplicate", { name: item.title }),
-          t("media.cleanup.delete_duplicate"),
-          { type: "warning" },
-        )
-      } catch {
+      if (
+        !(await confirm({
+          title: t("media.cleanup.delete_duplicate"),
+          description: t("media.cleanup.confirm_duplicate", { name: item.title }),
+          danger: true,
+        }))
+      )
         return
-      }
       await run(() => mediaDeleteDuplicates([item.item_id]), t("media.deleted"))
     }
 
     async function emptyTrash() {
       const lib = currentLibrary.value
       if (!lib) return
-      try {
-        await ElMessageBox.confirm(
-          t("media.cleanup.confirm_empty_trash", { name: lib.name, path: lib.trash_directory ?? "" }),
-          t("media.cleanup.empty_trash"),
-          { type: "warning" },
-        )
-      } catch {
+      if (
+        !(await confirm({
+          title: t("media.cleanup.empty_trash"),
+          description: t("media.cleanup.confirm_empty_trash", {
+            name: lib.name,
+            path: lib.trash_directory ?? "",
+          }),
+          danger: true,
+        }))
+      )
         return
-      }
       await run(() => mediaEmptyTrash(lib.id), t("media.cleanup.trash_emptied"))
     }
 
     return () => (
       <div class="ol-manage-page">
-        <ElCard shadow="never">
+        <UiCard shadow="never">
           <div class="ol-manage-toolbar">
             <h2 class="ol-manage-h2">{t("media.cleanup.title")}</h2>
             <div class="ol-manage-actions">
-              <ElButton size="small" onClick={() => router.push("/@manage/media")}>
-                <ElIcon>
+              <UiButton size="small" onClick={() => router.push("/@manage/media")}>
+                <UiIcon>
                   <ArrowLeft />
-                </ElIcon>
+                </UiIcon>
                 {t("media.cleanup.back")}
-              </ElButton>
-              <ElSelect
+              </UiButton>
+              <UiSelect
                 modelValue={libraryId.value}
                 onUpdate:modelValue={(v: number) => (libraryId.value = v)}
                 size="small"
                 style={{ width: "180px" }}
                 placeholder={t("media.cleanup.all_libraries")}
               >
-                <ElOption label={t("media.cleanup.all_libraries")} value={0} />
+                <UiSelectOption label={t("media.cleanup.all_libraries")} value={0} />
                 {libraries.value.map((lib) => (
-                  <ElOption key={lib.id} label={lib.name} value={lib.id} />
+                  <UiSelectOption key={lib.id} label={lib.name} value={lib.id} />
                 ))}
-              </ElSelect>
-              <ElButton size="small" loading={loading.value} onClick={() => void load()}>
-                <ElIcon>
+              </UiSelect>
+              <UiButton size="small" loading={loading.value} onClick={() => void load()}>
+                <UiIcon>
                   <Refresh />
-                </ElIcon>
+                </UiIcon>
                 {t("media.cleanup.scan")}
-              </ElButton>
+              </UiButton>
             </div>
           </div>
 
-          <ElAlert
+          <UiAlert
             type="info"
             showIcon={true}
             closable={false}
@@ -224,16 +225,16 @@ export default defineComponent({
             title={t("media.cleanup.hint")}
           />
 
-          {error.value && <ElAlert type="error" showIcon={true} closable={false} title={error.value} />}
+          {error.value && <UiAlert type="error" showIcon={true} closable={false} title={error.value} />}
 
           {/* ---------- 孤儿条目 ---------- */}
           <h3 class="ol-manage-h3">
             {t("media.cleanup.orphans")}
-            <ElTag size="small" type="info" class="ol-cleanup-count">
+            <UiTag size="small" type="info" class="ol-cleanup-count">
               {orphans.value.length}
-            </ElTag>
+            </UiTag>
             {orphans.value.length > 0 && (
-              <ElButton
+              <UiButton
                 size="small"
                 type="danger"
                 plain={true}
@@ -242,7 +243,7 @@ export default defineComponent({
                 onClick={() => void removeAllOrphans()}
               >
                 {t("media.cleanup.delete_all_orphans")}
-              </ElButton>
+              </UiButton>
             )}
           </h3>
           {orphans.value.length === 0 ? (
@@ -275,17 +276,17 @@ export default defineComponent({
               <VexColumn label={t("media.cleanup.col_actions")} width={100} align="right">
                 {{
                   default: ({ row }) => (
-                    <ElButton
+                    <UiButton
                       size="small"
                       type="danger"
                       text={true}
                       loading={busy.value}
                       onClick={() => void removeOrphan(row as OrphanItem)}
                     >
-                      <ElIcon>
+                      <UiIcon>
                         <Delete />
-                      </ElIcon>
-                    </ElButton>
+                      </UiIcon>
+                    </UiButton>
                   ),
                 }}
               </VexColumn>
@@ -295,9 +296,9 @@ export default defineComponent({
           {/* ---------- 重复文件 ---------- */}
           <h3 class="ol-manage-h3">
             {t("media.cleanup.duplicates")}
-            <ElTag size="small" type="info" class="ol-cleanup-count">
+            <UiTag size="small" type="info" class="ol-cleanup-count">
               {duplicates.value.length}
-            </ElTag>
+            </UiTag>
           </h3>
           {duplicates.value.length === 0 ? (
             <p class="ol-field-help">{t("media.cleanup.no_duplicates")}</p>
@@ -313,7 +314,7 @@ export default defineComponent({
                       })}
                     </span>
                     {group.items.length > 1 && (
-                      <ElButton
+                      <UiButton
                         size="small"
                         type="danger"
                         plain={true}
@@ -321,7 +322,7 @@ export default defineComponent({
                         onClick={() => void removeGroupExtras(group)}
                       >
                         {t("media.cleanup.keep_first")}
-                      </ElButton>
+                      </UiButton>
                     )}
                   </div>
                   <VexTable data={group.items} size="small" style={{ width: "100%" }}>
@@ -347,17 +348,17 @@ export default defineComponent({
                     <VexColumn label={t("media.cleanup.col_actions")} width={100} align="right">
                       {{
                         default: ({ row }) => (
-                          <ElButton
+                          <UiButton
                             size="small"
                             type="danger"
                             text={true}
                             loading={busy.value}
                             onClick={() => void removeDuplicateItem(row as DuplicateItemLike)}
                           >
-                            <ElIcon>
+                            <UiIcon>
                               <Delete />
-                            </ElIcon>
-                          </ElButton>
+                            </UiIcon>
+                          </UiButton>
                         ),
                       }}
                     </VexColumn>
@@ -374,14 +375,14 @@ export default defineComponent({
               <span class="ol-field-help">
                 {t("media.cleanup.trash_at", { path: currentLibrary.value?.trash_directory ?? "" })}
               </span>
-              <ElButton size="small" type="danger" plain={true} loading={busy.value} onClick={() => void emptyTrash()}>
+              <UiButton size="small" type="danger" plain={true} loading={busy.value} onClick={() => void emptyTrash()}>
                 {t("media.cleanup.empty_trash")}
-              </ElButton>
+              </UiButton>
             </div>
           ) : (
             <p class="ol-field-help">{t("media.cleanup.trash_unavailable")}</p>
           )}
-        </ElCard>
+        </UiCard>
       </div>
     )
   },

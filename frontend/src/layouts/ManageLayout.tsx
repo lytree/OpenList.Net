@@ -1,7 +1,6 @@
 import { computed, defineComponent, ref, watch } from "vue"
 import { RouterLink, RouterView, useRoute, useRouter } from "vue-router"
-import { ElDropdown, ElDropdownItem, ElDropdownMenu, ElMenu, ElMenuItem, ElTooltip } from "element-plus"
-import { UiButton, UiIcon } from "~/ui"
+import { UiButton, UiDropdown, UiDropdownItem, UiDropdownMenu, UiIcon, UiTooltip } from "~/ui"
 import {
   Coin,
   Collection,
@@ -19,7 +18,7 @@ import {
   SwitchButton,
   User,
   VideoCamera,
-} from "@element-plus/icons-vue"
+} from "~/ui/icons"
 import { availableLanguages, locale, setLocale, t } from "~/i18n"
 import { useSettingsStore } from "~/stores/settings"
 import { useUserStore } from "~/stores/user"
@@ -94,12 +93,16 @@ export default defineComponent({
     const renderItem = (item: ModuleItem) => {
       const Icon = item.icon as typeof Setting
       return (
-        <ElMenuItem index={item.path}>
+        <RouterLink
+          to={item.path}
+          class={["ol-manage-item", activeModule.value === item.path && "is-active"]}
+          title={t(`manage.sidemenu.${item.key}`)}
+        >
           <UiIcon class="ol-manage-item-icon">
             <Icon />
           </UiIcon>
           <span>{t(`manage.sidemenu.${item.key}`)}</span>
-        </ElMenuItem>
+        </RouterLink>
       )
     }
 
@@ -125,7 +128,7 @@ export default defineComponent({
 
           <div class="ol-manage-header-right">
             {/* 语言 / 主题：全局开关，跟着标题栏常驻。窄屏（≤600px）收起语言，主题留一枚图标。 */}
-            <ElDropdown
+            <UiDropdown
               trigger="click"
               onCommand={(code: string) => setLocale(code)}
               v-slots={{
@@ -135,28 +138,28 @@ export default defineComponent({
                   </UiButton>
                 ),
                 dropdown: () => (
-                  <ElDropdownMenu>
+                  <UiDropdownMenu>
                     {availableLanguages.map((lang) => (
-                      <ElDropdownItem command={lang.code} disabled={lang.code === locale.value}>
+                      <UiDropdownItem command={lang.code} disabled={lang.code === locale.value}>
                         {lang.name}
-                      </ElDropdownItem>
+                      </UiDropdownItem>
                     ))}
-                  </ElDropdownMenu>
+                  </UiDropdownMenu>
                 ),
               }}
             />
-            <ElTooltip content={t("home.toolbar.toggle_theme")} placement="bottom">
+            <UiTooltip content={t("home.toolbar.toggle_theme")} placement="bottom">
               <UiButton text={true} circle={true} onClick={toggle}>
                 <UiIcon>{isDark.value ? <Sunny /> : <Moon />}</UiIcon>
               </UiButton>
-            </ElTooltip>
-            <ElTooltip content={t("global.logout")} placement="bottom">
+            </UiTooltip>
+            <UiTooltip content={t("global.logout")} placement="bottom">
               <UiButton text={true} circle={true} onClick={() => void onLogout()}>
                 <UiIcon>
                   <SwitchButton />
                 </UiIcon>
               </UiButton>
-            </ElTooltip>
+            </UiTooltip>
           </div>
         </header>
 
@@ -166,14 +169,7 @@ export default defineComponent({
           )}
 
           <aside class={["ol-manage-side", asideOpen.value && "is-open"]}>
-            <ElMenu
-              class="ol-manage-menu"
-              defaultActive={activeModule.value}
-              collapse={false}
-              router={true}
-            >
-              {MODULES.map(renderItem)}
-            </ElMenu>
+            <nav class="ol-manage-menu">{MODULES.map(renderItem)}</nav>
 
             <div class="ol-manage-side-foot">
               {/* 侧栏底部的三条**跳转**（不是管理页）：首页去内容站落地页、媒体库去媒体库

@@ -1,6 +1,5 @@
 import { computed, defineComponent, ref, type PropType } from "vue"
-import { ElSwitch } from "element-plus"
-import { UiAlert, UiSelect, UiSelectOption, UiSkeleton } from "~/ui"
+import { UiAlert, UiSelect, UiSelectOption, UiSkeleton, UiSwitch } from "~/ui"
 import { t } from "~/i18n"
 import { TEXT_ENCODINGS, useTextContent, type TextEncoding } from "./useTextContent"
 import type { PreviewChildProps } from "./types"
@@ -48,7 +47,7 @@ export default defineComponent({
             ))}
           </UiSelect>
           <span class="ol-preview-hint">{t("home.preview.word_wrap")}</span>
-          <ElSwitch modelValue={wrap.value} size="small" onUpdate:modelValue={onWrapChange} />
+          <UiSwitch modelValue={wrap.value} size="small" onUpdate:modelValue={onWrapChange} />
           <span class="ol-preview-hint">
             {truncated.value
               ? t("home.preview.truncated")

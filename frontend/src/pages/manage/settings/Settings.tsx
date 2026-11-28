@@ -1,8 +1,18 @@
 import { defineComponent, computed, reactive, ref, onMounted } from "vue"
 import { onBeforeRouteLeave } from "vue-router"
-import { ElInput, ElMessageBox, ElTabPane, ElTabs } from "element-plus"
-import { UiAlert, UiButton, UiCard, UiIcon, toast } from "~/ui"
-import { Refresh, RefreshLeft, Select } from "@element-plus/icons-vue"
+import {
+  UiAlert,
+  UiButton,
+  UiCard,
+  UiIcon,
+  UiInput,
+  UiTabs,
+  UiTabsList,
+  UiTabsTrigger,
+  confirm,
+  toast,
+} from "~/ui"
+import { Refresh, RefreshLeft, Select } from "~/ui/icons"
 import { listSettings, resetSettingsGroup, resetToken, saveSettings } from "~/api/admin"
 import { SettingGroups, type SettingItem } from "~/api/types"
 import SettingForm from "~/components/SettingForm"
@@ -109,15 +119,16 @@ export default defineComponent({
     async function onResetGroup() {
       const group = activeGroup.value
       const label = groups.value.find((g) => g.group === group)?.labelKey
-      try {
-        await ElMessageBox.confirm(
-          t("settings.reset_group_confirm", { group: label ? t(label) : String(group) }),
-          t("settings.reset_group"),
-          { type: "warning" },
-        )
-      } catch {
+      if (
+        !(await confirm({
+          title: t("settings.reset_group"),
+          description: t("settings.reset_group_confirm", {
+            group: label ? t(label) : String(group),
+          }),
+          danger: true,
+        }))
+      )
         return
-      }
       const resp = await resetSettingsGroup(group)
       if (resp.code !== 200) {
         toast.error(resp.message)
@@ -129,13 +140,14 @@ export default defineComponent({
     }
 
     async function onResetToken() {
-      try {
-        await ElMessageBox.confirm(t("settings.reset_token_confirm"), t("settings.reset_token"), {
-          type: "warning",
-        })
-      } catch {
+      if (
+        !(await confirm({
+          title: t("settings.reset_token"),
+          description: t("settings.reset_token_confirm"),
+          danger: true,
+        }))
+      )
         return
-      }
       const resp = await resetToken()
       if (resp.code !== 200) {
         toast.error(resp.message)
@@ -160,7 +172,7 @@ export default defineComponent({
           <div class="ol-manage-toolbar">
             <h2 class="ol-manage-h2">{t("manage.sidemenu.settings")}</h2>
             <div class="ol-manage-actions">
-              <ElInput
+              <UiInput
                 size="small"
                 clearable={true}
                 style={{ width: "200px" }}
@@ -200,20 +212,20 @@ export default defineComponent({
             <UiAlert type="error" showIcon={true} title={error.value} closable={false} />
           )}
 
-          <ElTabs
-            modelValue={activeGroup.value}
+          <UiTabs
+            modelValue={String(activeGroup.value)}
             class="ol-settings-tabs"
             onUpdate:modelValue={(v: string | number) => (activeGroup.value = Number(v))}
           >
-            {groups.value.map((g) => (
-              <ElTabPane key={g.group} name={g.group}>
-                {{
-                  // 12 个分组 + 计数会撑爆标签栏（右侧出现滚动箭头），只留分组名
-                  label: () => <span>{t(g.labelKey)}</span>,
-                }}
-              </ElTabPane>
-            ))}
-          </ElTabs>
+            <UiTabsList>
+              {groups.value.map((g) => (
+                // 12 个分组 + 计数会撑爆标签栏（右侧出现滚动箭头），只留分组名
+                <UiTabsTrigger key={g.group} value={String(g.group)}>
+                  {t(g.labelKey)}
+                </UiTabsTrigger>
+              ))}
+            </UiTabsList>
+          </UiTabs>
 
           {groupItems.value.length ? (
             <SettingForm items={groupItems.value} model={model} onChange={onChange} />

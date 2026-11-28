@@ -1,7 +1,7 @@
 import { computed, defineComponent, onMounted, ref, watch } from "vue"
 import { useRouter } from "vue-router"
 import { UiButton, UiEmpty, UiIcon, UiSelect, UiSelectOption, UiTag } from "~/ui"
-import { VideoPlay } from "@element-plus/icons-vue"
+import { VideoPlay } from "~/ui/icons"
 import { mediaImageLink, mediaWatchHistory, type WatchHistoryEntry } from "~/api/media"
 import { formatTime } from "~/utils/format"
 import { t } from "~/i18n"

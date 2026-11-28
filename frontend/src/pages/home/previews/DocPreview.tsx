@@ -1,6 +1,6 @@
 import { computed, defineComponent, onBeforeUnmount, onMounted, ref, type PropType } from "vue"
 import { UiAlert, UiButton, UiIcon, UiSkeleton } from "~/ui"
-import { ZoomIn, ZoomOut } from "@element-plus/icons-vue"
+import { ZoomIn, ZoomOut } from "~/ui/icons"
 import { t } from "~/i18n"
 import { humanSize } from "~/utils/format"
 import type { PreviewChildProps } from "./types"

@@ -1,6 +1,6 @@
 import { computed, defineComponent, type PropType } from "vue"
 import { UiAlert, UiButton, UiIcon } from "~/ui"
-import { Link } from "@element-plus/icons-vue"
+import { Link } from "~/ui/icons"
 import { t } from "~/i18n"
 import { convertUrl } from "./registry"
 import type { PreviewChildProps } from "./types"

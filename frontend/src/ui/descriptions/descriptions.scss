@@ -1,0 +1,73 @@
+@use "../styles/mixins" as *;
+
+// ============================================================================
+// Descriptions —— 键值明细（shadcn 的 muted 标签 + 常规值）
+// ============================================================================
+
+.ui-descriptions {
+  display: grid;
+  grid-template-columns: repeat(var(--ui-desc-columns, 1), minmax(0, 1fr));
+  gap: 1px;
+  margin: 0;
+  border-radius: var(--ui-radius);
+  background-color: var(--ui-border-subtle);
+  overflow: hidden;
+
+  &--sm {
+    font-size: var(--ui-font-sm);
+  }
+
+  // 无边框版本：不铺底色，直接靠留白分隔
+  &:not(.ui-descriptions--bordered) {
+    gap: 10px 24px;
+    background-color: transparent;
+    border-radius: 0;
+  }
+}
+
+.ui-descriptions__item {
+  display: flex;
+  grid-column: span var(--ui-desc-span, 1);
+  min-width: 0;
+  margin: 0;
+  background-color: var(--ui-card);
+
+  .ui-descriptions--bordered & {
+    flex-direction: column;
+    gap: 4px;
+    padding: 10px 12px;
+  }
+
+  .ui-descriptions:not(.ui-descriptions--bordered) & {
+    align-items: baseline;
+    gap: 12px;
+  }
+}
+
+.ui-descriptions__label {
+  flex: 0 0 auto;
+  color: var(--ui-muted-foreground);
+  font-size: var(--ui-font-sm);
+  font-weight: 500;
+
+  .ui-descriptions--bordered & {
+    font-size: 12px;
+  }
+}
+
+.ui-descriptions__value {
+  min-width: 0;
+  margin: 0;
+  color: var(--ui-foreground);
+  word-break: break-all;
+}
+
+@media (max-width: 720px) {
+  .ui-descriptions {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ui-descriptions__item {
+    grid-column: span 1;
+  }
+}

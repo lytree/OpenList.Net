@@ -1,6 +1,6 @@
 import { defineComponent, onBeforeUnmount, onMounted, ref, type PropType } from "vue"
 import { UiAlert, UiButton, UiIcon } from "~/ui"
-import { Refresh, VideoPlay } from "@element-plus/icons-vue"
+import { Refresh, VideoPlay } from "~/ui/icons"
 import { t } from "~/i18n"
 import type * as ThreeTypes from "three"
 import type { OrbitControls as OrbitControlsType } from "three/examples/jsm/controls/OrbitControls.js"

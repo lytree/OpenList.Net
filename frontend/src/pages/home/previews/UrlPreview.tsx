@@ -1,6 +1,6 @@
 import { computed, defineComponent, type PropType } from "vue"
 import { UiAlert, UiButton, UiIcon, UiSkeleton, toast } from "~/ui"
-import { CopyDocument, Link } from "@element-plus/icons-vue"
+import { CopyDocument, Link } from "~/ui/icons"
 import { t } from "~/i18n"
 import { parseUrlShortcut } from "~/utils/ini"
 import { useTextContent } from "./useTextContent"

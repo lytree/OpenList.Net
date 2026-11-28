@@ -9,7 +9,7 @@ import {
   StarFilled,
   VideoCamera,
   View,
-} from "@element-plus/icons-vue"
+} from "~/ui/icons"
 import {
   MediaItemStatus,
   mediaAddToPlaylist,

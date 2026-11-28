@@ -1,7 +1,7 @@
 /* 外壳布局样式。
  *
  * 只放「EP 组件属性表达不了」的结构性样式（高度、粘性、间距）。
- * 颜色一律走 tokens.scss 的 --ol-* / --el-*，保证深浅色自动跟随。
+ * 颜色一律走 tokens.scss 的 --ol-* / --ol-*，保证深浅色自动跟随。
  *
  * 两套外壳都对齐 OpenList-Frontend：
  * - 浏览侧（`.ol-view*`）：顶栏只有一条 logo 栏 + 居中定宽内容列（980px）+ 页脚。
@@ -26,7 +26,7 @@
   top: 0;
   z-index: 100;
   background: var(--ol-bg-surface);
-  border-bottom: 1px solid var(--el-border-color-light);
+  border-bottom: 1px solid var(--ol-border-subtle);
 }
 
 .ol-view-header-inner {
@@ -113,7 +113,7 @@
   right: 12px;
   bottom: 0;
   height: 2px;
-  background: var(--el-color-primary);
+  background: var(--ol-brand);
   opacity: 0;
   transition: opacity var(--ol-dur) var(--ol-ease);
 }
@@ -124,7 +124,7 @@
 }
 
 .ol-view-link.is-active {
-  color: var(--el-color-primary);
+  color: var(--ol-brand);
   font-weight: 500;
 }
 
@@ -183,7 +183,7 @@
 }
 
 .ol-view-footer a:hover {
-  color: var(--el-color-primary);
+  color: var(--ol-brand);
 }
 
 .ol-view-footer-page {
@@ -289,7 +289,7 @@
   font-size: 24px;
   font-weight: 600;
   line-height: 1.25;
-  color: var(--el-color-primary);
+  color: var(--ol-brand);
 }
 
 .ol-auth-row {
@@ -308,7 +308,7 @@
 }
 
 .ol-auth-forget:hover {
-  color: var(--el-color-primary);
+  color: var(--ol-brand);
 }
 
 .ol-auth-actions {
@@ -322,13 +322,8 @@
 
 /* 「以游客身份浏览」是次要动作：浅底、主色文字，别和 Login 抢注意力 */
 .ol-auth-btn.is-ghost {
-  --el-button-bg-color: var(--el-fill-color-light);
-  --el-button-border-color: transparent;
-  --el-button-hover-bg-color: var(--ol-bg-hover);
-  --el-button-hover-border-color: transparent;
-  --el-button-hover-text-color: var(--el-color-primary);
   width: 100%;
-  color: var(--el-color-primary);
+  color: var(--ol-brand);
 }
 
 .ol-auth-ldap {
@@ -344,19 +339,19 @@
   color: var(--ol-text-muted);
 }
 
-/* 填充式输入框（参考前端的 Input 是浅灰底、无描边） */
-.ol-auth .el-input__wrapper {
-  background: var(--el-fill-color-light);
-  box-shadow: none;
+/* 登录/初始化页的输入框用填充式：浅灰底、无描边，聚焦才出现主色环 */
+.ol-auth .ui-input {
+  height: 38px;
+  border-color: transparent;
   border-radius: var(--ol-radius-md);
-  padding: 4px 12px;
+  background: var(--ol-bg-tint-light);
 }
 
-.ol-auth .el-input__wrapper.is-focus {
-  box-shadow: 0 0 0 1px var(--el-color-primary) inset;
+.ol-auth .ui-input:focus-within {
+  border-color: var(--ol-brand);
 }
 
-.ol-auth .el-input__inner {
+.ol-auth .ui-input__control {
   height: 30px;
 }
 
@@ -382,7 +377,7 @@
   margin: 0;
   font-size: 22px;
   font-weight: 600;
-  color: var(--el-color-primary);
+  color: var(--ol-brand);
 }
 
 .ol-init-sub {
@@ -414,19 +409,19 @@
   width: 20px;
   height: 20px;
   border-radius: 50%;
-  background: var(--el-fill-color);
+  background: var(--ol-bg-tint);
   color: var(--ol-text-muted);
   font-size: 11px;
   font-weight: 600;
 }
 
 .ol-init-step.is-active {
-  color: var(--el-color-primary);
+  color: var(--ol-brand);
   font-weight: 600;
 }
 
 .ol-init-step.is-active .ol-init-step-no {
-  background: var(--el-color-primary);
+  background: var(--ol-brand);
   color: #fff;
 }
 
@@ -456,7 +451,7 @@
 }
 
 .ol-init-done-icon {
-  color: var(--el-color-success);
+  color: var(--ol-success);
 }
 
 .ol-init-done-title {
@@ -471,7 +466,7 @@
   margin: var(--ol-space-2) 0;
   padding: var(--ol-space-3);
   border-radius: var(--ol-radius-md);
-  background: var(--el-fill-color-lighter);
+  background: var(--ol-bg-tint-lighter);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -491,7 +486,7 @@
 .ol-init-fact a {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 12px;
-  color: var(--el-color-primary);
+  color: var(--ol-brand);
   word-break: break-all;
   text-align: right;
 }
@@ -502,7 +497,7 @@
   width: 100%;
 }
 
-.ol-init-done-actions .el-button {
+.ol-init-done-actions .ui-button {
   flex: 1;
 }
 
@@ -551,24 +546,15 @@
   width: 1px;
   height: 16px;
   margin: 0 2px;
-  background: var(--el-border-color-light);
+  background: var(--ol-border-subtle);
 }
 
 /* 排序下拉的常态：主文字是当前字段（不是「排序」两个字），方向用尾部箭头表达 */
-.ol-sort-btn > .el-icon:first-child,
 .ol-sort-btn > [data-slot="icon"]:first-child {
   color: var(--ol-text-secondary);
 }
 
 /* 计数标签退成弱信息：透明底、无描边，不做成一颗抢眼的胶囊 */
-.ol-count-tag {
-  --el-tag-bg-color: transparent;
-  --el-tag-border-color: transparent;
-  --el-tag-text-color: var(--ol-text-secondary);
-}
-
-/* UiTag 不吃 --el-tag-* 变量，这里给同一颗标签补上等价声明，
- * 等全站 `.ol-count-tag` 的写法统一后再删掉上一段。 */
 .ol-count-tag[data-slot="tag"] {
   border-color: transparent;
   background: transparent;
@@ -595,7 +581,7 @@
   margin-bottom: 6px;
   border-radius: 50%;
   background: var(--ol-bg-subtle);
-  color: var(--el-color-primary);
+  color: var(--ol-brand);
 }
 
 .ol-files-empty-title {
@@ -616,7 +602,7 @@
 }
 
 /* 工具条搜索框 / 排序下拉：桌面固定宽，手机端由 responsive.scss 改成占满。
- * 选择器要压过 EP 的 `.el-input { width: 100% }`（同权重时后者后注入 → 会赢），
+ * 选择器要压过 `.ui-input` 的 `width: 100%`（同权重时后者后注入 → 会赢），
  * 否则输入框在 flex 行里被撑成整条宽度，把后面的按钮全挤到第二行。 */
 .ol-files-bar .ol-files-search {
   width: 160px;
@@ -640,7 +626,7 @@
   padding: 10px 16px;
   border-radius: var(--ol-radius-lg);
   background: var(--ol-bg-surface);
-  border: 1px solid var(--el-border-color-light);
+  border: 1px solid var(--ol-border-subtle);
   box-shadow: var(--ol-shadow-md);
 }
 
@@ -658,7 +644,7 @@
 }
 
 .ol-crumb:hover {
-  color: var(--el-color-primary);
+  color: var(--ol-brand);
 }
 
 .ol-crumb-current {
@@ -692,7 +678,7 @@
 }
 
 .ol-file-name:hover > span:last-child {
-  color: var(--el-color-primary);
+  color: var(--ol-brand);
   text-decoration: underline;
 }
 
@@ -712,7 +698,7 @@
   justify-content: center;
   border-radius: 6px;
   overflow: hidden;
-  background: var(--el-fill-color-light);
+  background: var(--ol-bg-tint-light);
 }
 
 .ol-thumb img {
@@ -750,7 +736,7 @@
 }
 
 .ol-picker-item:hover {
-  background: var(--el-fill-color-light);
+  background: var(--ol-bg-tint-light);
 }
 
 /* 上传面板 */
@@ -762,7 +748,7 @@
   padding: 32px 20px;
   min-height: 180px;
   justify-content: center;
-  border: 2px dashed var(--el-border-color);
+  border: 2px dashed var(--ol-border);
   border-radius: 10px;
   transition: border-color 0.15s ease;
 }
@@ -788,13 +774,13 @@
 
 .ol-upload-row {
   padding: 8px 10px;
-  border: 1px solid var(--el-border-color-lighter);
+  border: 1px solid var(--ol-border-faint);
   border-radius: 8px;
   margin-bottom: 8px;
 }
 
 .ol-upload-row:hover {
-  border-color: var(--el-color-primary-light-5);
+  border-color: var(--ol-brand-light-5);
 }
 
 .ol-upload-row-head {
@@ -824,7 +810,7 @@
 .ol-upload-err {
   margin-top: 4px;
   font-size: 12px;
-  color: var(--el-color-danger);
+  color: var(--ol-danger);
   word-break: break-all;
 }
 
@@ -834,10 +820,10 @@
   z-index: 3000;
   min-width: 168px;
   padding: 4px;
-  background: var(--el-bg-color-overlay);
-  border: 1px solid var(--el-border-color-light);
+  background: var(--ol-bg-overlay);
+  border: 1px solid var(--ol-border-subtle);
   border-radius: 8px;
-  box-shadow: var(--el-box-shadow-light);
+  box-shadow: var(--ol-shadow-card);
   user-select: none;
 }
 
@@ -845,27 +831,27 @@
   padding: 7px 12px;
   border-radius: 6px;
   font-size: 13px;
-  color: var(--el-text-color-primary);
+  color: var(--ol-text);
   cursor: pointer;
   white-space: nowrap;
 }
 
 .ol-ctx-item:hover {
-  background: var(--el-fill-color);
+  background: var(--ol-bg-tint);
 }
 
 .ol-ctx-danger {
-  color: var(--el-color-danger);
+  color: var(--ol-danger);
 }
 
 .ol-ctx-divided {
   margin-top: 4px;
-  border-top: 1px solid var(--el-border-color-lighter);
+  border-top: 1px solid var(--ol-border-faint);
   padding-top: 8px;
 }
 
 .ol-ctx-disabled {
-  color: var(--el-text-color-placeholder);
+  color: var(--ol-text-placeholder);
   cursor: not-allowed;
 }
 
@@ -894,7 +880,7 @@
   gap: var(--ol-space-3);
   padding: 0 var(--ol-space-6);
   background: var(--ol-bg-surface);
-  border-bottom: 1px solid var(--el-border-color-light);
+  border-bottom: 1px solid var(--ol-border-subtle);
   z-index: 30;
 }
 
@@ -941,7 +927,7 @@
   flex-direction: column;
   /* antd Sider 默认就是白底 + 右侧 1px 次级描边，不做渐变 */
   background: var(--ol-bg-surface);
-  border-right: 1px solid var(--el-border-color-light);
+  border-right: 1px solid var(--ol-border-subtle);
   overflow-y: auto;
 }
 
@@ -950,32 +936,11 @@
   padding: 8px;
   border-right: none;
   background: transparent;
-  /* antd Menu（light）：行高 40、圆角 8、选中态是「主色浅底 + 主色文字」 */
-  --el-menu-item-height: 40px;
-  --el-menu-bg-color: transparent;
-  --el-menu-hover-bg-color: var(--ol-bg-hover);
-  --el-menu-text-color: var(--ol-text);
-  --el-menu-active-color: var(--el-color-primary);
-  --el-menu-item-font-size: 14px;
+  /* 行高 40、圆角 8、选中态是「主色浅底 + 主色文字」 */
 }
 
-.ol-manage-menu .el-menu-item {
-  border-radius: var(--ol-radius-lg);
+.ol-manage-menu .ol-manage-item {
   margin: 2px 0;
-  padding-left: 12px !important;
-  gap: 10px;
-  transition:
-    background var(--ol-dur) var(--ol-ease),
-    color var(--ol-dur) var(--ol-ease);
-}
-
-.ol-manage-menu .el-menu-item.is-active {
-  background: var(--el-color-primary-light-9);
-  font-weight: 500;
-}
-
-.ol-manage-menu .el-menu-item:hover {
-  color: var(--ol-text);
 }
 
 .ol-manage-item {
@@ -999,8 +964,8 @@
 }
 
 .ol-manage-item.is-active {
-  background: var(--el-color-primary-light-9);
-  color: var(--el-color-primary);
+  background: var(--ol-brand-light-9);
+  color: var(--ol-brand);
   font-weight: 500;
 }
 
@@ -1018,7 +983,7 @@
   gap: 2px;
   margin-top: auto;
   padding: 8px;
-  border-top: 1px solid var(--el-border-color-lighter);
+  border-top: 1px solid var(--ol-border-faint);
 }
 
 .ol-manage-content {
@@ -1050,7 +1015,7 @@
     z-index: 40;
     transform: translateX(-100%);
     transition: transform 0.2s ease;
-    box-shadow: var(--el-box-shadow-light);
+    box-shadow: var(--ol-shadow-card);
   }
 
   .ol-manage-side.is-open {
@@ -1071,7 +1036,7 @@
 }
 
 /* 手机：标题栏只剩「汉堡 + 管理 + 主题 + 退出」，语言切换收起来（低频，且名称长度不可控）。
-   带 `.ol-manage-header` 才盖得住 Element Plus 的 `.el-button`。 */
+   带 `.ol-manage-header` 才盖得住 `.ui-button`。 */
 @media (max-width: 600px) {
   .ol-manage-header .ol-manage-lang {
     display: none;
@@ -1117,7 +1082,7 @@
   font-size: 14px;
   font-weight: 600;
   color: var(--ol-text);
-  border-bottom: 1px solid var(--el-border-color-light);
+  border-bottom: 1px solid var(--ol-border-subtle);
   padding-bottom: 8px;
 }
 
@@ -1167,7 +1132,7 @@
 }
 
 .ol-text-danger {
-  color: var(--el-color-danger);
+  color: var(--ol-danger);
 }
 
 /* 权限位复选框：两列，避免 9 个权限把对话框撑得太长 */
@@ -1279,13 +1244,13 @@
 }
 
 /* 输入控件不铺满整行：1200px 宽下铺满会让单行输入显得空洞 */
-.ol-setting-control .el-input,
-.ol-setting-control .el-select,
-.ol-setting-control .el-input-number {
+.ol-setting-control .ui-input,
+.ol-setting-control .ui-select,
+.ol-setting-control .ui-input-number {
   max-width: 520px;
 }
 
-.ol-setting-control .el-textarea {
+.ol-setting-control .ui-input--textarea {
   max-width: 720px;
 }
 
@@ -1351,7 +1316,7 @@
   display: flex;
   flex-direction: column;
   min-height: 60vh;
-  background: var(--el-fill-color-blank);
+  background: var(--ol-bg-surface);
   border: 1px solid var(--ol-border);
   border-radius: var(--ol-radius-md);
   overflow: hidden;
@@ -1427,7 +1392,7 @@
   justify-content: center;
   overflow: hidden;
   min-height: 55vh;
-  background: var(--el-fill-color-light);
+  background: var(--ol-bg-tint-light);
 }
 
 .ol-image-stage.is-dragging {
@@ -1492,7 +1457,7 @@
   height: 180px;
   overflow: hidden;
   border-radius: var(--ol-radius-lg);
-  background: var(--el-fill-color-light);
+  background: var(--ol-bg-tint-light);
 }
 
 .ol-audio-cover-img {
@@ -1604,7 +1569,7 @@
 }
 
 .ol-markdown a {
-  color: var(--el-color-primary);
+  color: var(--ol-brand);
   text-decoration: none;
 }
 
@@ -1617,14 +1582,14 @@
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 0.88em;
   border-radius: var(--ol-radius-sm);
-  background: var(--el-fill-color);
+  background: var(--ol-bg-tint);
 }
 
 .ol-markdown pre {
   padding: var(--ol-space-3);
   overflow: auto;
   border-radius: var(--ol-radius-sm);
-  background: var(--el-fill-color-light);
+  background: var(--ol-bg-tint-light);
 }
 
 .ol-markdown pre code {
@@ -1651,7 +1616,7 @@
 }
 
 .ol-markdown th {
-  background: var(--el-fill-color-light);
+  background: var(--ol-bg-tint-light);
   font-weight: 600;
 }
 
@@ -1759,7 +1724,7 @@
   gap: 4px;
   padding: 2px 2px 6px 6px;
   margin-bottom: 6px;
-  border-bottom: 1px solid var(--el-border-color-light);
+  border-bottom: 1px solid var(--ol-border-subtle);
 }
 
 .ol-aside-title {
@@ -1776,21 +1741,10 @@
   }
 }
 
-.ol-tree .el-tree {
-  background: transparent;
-  font-size: 13px;
-  --el-tree-node-hover-bg-color: var(--el-fill-color-light);
-}
-
-.ol-tree .el-tree-node__content {
-  height: 30px;
-  border-radius: var(--ol-radius-sm);
-}
-
 .ol-tree-error {
   margin: 6px 4px 0;
   font-size: 12px;
-  color: var(--el-color-danger);
+  color: var(--ol-danger);
   word-break: break-all;
 }
 
@@ -1818,7 +1772,7 @@
   position: relative;
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--el-border-color-light);
+  border: 1px solid var(--ol-border-subtle);
   border-radius: var(--ol-radius-lg);
   overflow: hidden;
   background: var(--ol-bg-surface);
@@ -1829,13 +1783,13 @@
 }
 
 .ol-grid-card:hover {
-  border-color: var(--el-border-color-light);
+  border-color: var(--ol-border-subtle);
   box-shadow: var(--ol-shadow-md);
 }
 
 .ol-grid-card.is-selected {
-  border-color: var(--el-color-primary);
-  box-shadow: 0 0 0 1px var(--el-color-primary);
+  border-color: var(--ol-brand);
+  box-shadow: 0 0 0 1px var(--ol-brand);
 }
 
 .ol-grid-thumb {
@@ -1843,7 +1797,7 @@
   aspect-ratio: 1 / 1;
   display: grid;
   place-items: center;
-  background: var(--el-fill-color-light);
+  background: var(--ol-bg-tint-light);
   overflow: hidden;
 }
 
@@ -1942,11 +1896,11 @@ html.dark .ol-grid-check {
 }
 
 .ol-row:active {
-  background: var(--el-fill-color-light);
+  background: var(--ol-bg-tint-light);
 }
 
 .ol-row.is-selected {
-  background: var(--el-color-primary-light-9);
+  background: var(--ol-brand-light-9);
 }
 
 .ol-row-check {
@@ -2011,7 +1965,7 @@ html.dark .ol-grid-check {
 }
 
 .ol-row-more:active {
-  background: var(--el-fill-color);
+  background: var(--ol-bg-tint);
 }
 
 /* 触屏/鼠标点过之后不要一直挂着焦点框；键盘 Tab 聚焦（:focus-visible）仍保留，别伤无障碍 */
@@ -2020,8 +1974,8 @@ html.dark .ol-grid-check {
 }
 
 /* 「更多」里的删除项：与表格的行内菜单共用同一份 class */
-.el-dropdown-menu__item.is-danger {
-  color: var(--el-color-danger);
+.ui-dropdown__item.is-danger {
+  color: var(--ol-danger);
 }
 
 /* ---- 分页 ---- */
@@ -2064,7 +2018,7 @@ html.dark .ol-grid-check {
 .ol-readme {
   padding: 16px 20px;
   background: var(--ol-bg-surface);
-  border: 1px solid var(--el-border-color-light);
+  border: 1px solid var(--ol-border-subtle);
   border-radius: var(--ol-radius-lg);
 }
 
@@ -2089,8 +2043,8 @@ html.dark .ol-grid-check {
 .ol-announcement {
   padding: 9px 14px;
   margin-bottom: var(--ol-space-3, 12px);
-  background: var(--el-color-primary-light-9);
-  border: 1px solid var(--el-color-primary-light-7);
+  background: var(--ol-brand-light-9);
+  border: 1px solid var(--ol-brand-light-7);
   border-radius: var(--ol-radius-lg);
   color: var(--ol-text-secondary);
 }
@@ -2193,7 +2147,7 @@ html.dark .ol-grid-check {
 .ol-url-target {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 12.5px;
-  color: var(--el-color-primary);
+  color: var(--ol-brand);
   word-break: break-all;
   flex: 1;
   min-width: 0;
@@ -2238,12 +2192,12 @@ html.dark .ol-grid-check {
 }
 
 .ol-archive-row:hover {
-  background: var(--el-fill-color-light);
+  background: var(--ol-bg-tint-light);
 }
 
 .ol-archive-icon {
   flex: none;
-  color: var(--el-color-primary);
+  color: var(--ol-brand);
 }
 
 .ol-archive-name {
@@ -2297,7 +2251,7 @@ html.dark .ol-grid-check {
   overflow: auto;
   padding: var(--ol-space-3);
   max-height: calc(100vh - 250px);
-  background: var(--el-fill-color-lighter);
+  background: var(--ol-bg-tint-lighter);
 }
 
 /* docx-preview 的 wrapper：把它的白纸居中，并限制最大宽度 */
@@ -2312,7 +2266,7 @@ html.dark .ol-grid-check {
 .ol-sheet-table {
   border-collapse: collapse;
   font-size: 12.5px;
-  background: var(--el-bg-color);
+  background: var(--ol-bg-surface);
 }
 
 .ol-sheet-table td,
@@ -2328,7 +2282,7 @@ html.dark .ol-grid-check {
 }
 
 .ol-sheet-gutter {
-  background: var(--el-fill-color-light);
+  background: var(--ol-bg-tint-light);
   color: var(--ol-text-muted);
   font-weight: 400;
   text-align: right;
@@ -2379,7 +2333,7 @@ html.dark .ol-grid-check {
 }
 
 .ol-rename-head {
-  background: var(--el-fill-color-light);
+  background: var(--ol-bg-tint-light);
   color: var(--ol-text-muted);
   font-size: 12px;
   border-bottom: 1px solid var(--ol-border);
@@ -2400,7 +2354,7 @@ html.dark .ol-grid-check {
 }
 
 .ol-rename-row.is-error {
-  background: var(--el-color-danger-light-9);
+  background: var(--ol-danger-subtle);
 }
 
 .ol-rename-name {
@@ -2526,7 +2480,7 @@ html.dark .ol-grid-check {
   padding: var(--ol-space-2) var(--ol-space-3);
   border: 1px solid var(--ol-border);
   border-radius: var(--ol-radius-md);
-  background: var(--el-fill-color-lighter);
+  background: var(--ol-bg-tint-lighter);
   font-size: 12.5px;
 }
 
@@ -2582,7 +2536,7 @@ html.dark .ol-grid-check {
 }
 
 .ol-torrent-row:hover {
-  background: var(--el-fill-color-light);
+  background: var(--ol-bg-tint-light);
 }
 
 .ol-torrent-caret {
@@ -2603,7 +2557,7 @@ html.dark .ol-grid-check {
 
 .ol-torrent-icon {
   flex: none;
-  color: var(--el-color-primary);
+  color: var(--ol-brand);
 }
 
 .ol-torrent-name {
@@ -2701,7 +2655,7 @@ html.dark .ol-grid-check {
   aspect-ratio: 2 / 3;
   border-radius: var(--ol-radius-md);
   overflow: hidden;
-  background: var(--el-fill-color-light);
+  background: var(--ol-bg-tint-light);
 }
 
 .ol-media-poster img {
@@ -2723,9 +2677,7 @@ html.dark .ol-grid-check {
   font-size: 12px;
 }
 
-/* 图标尺寸：媒体卡占位图里的图标已迁到自研 UiIcon，两类都匹配，
-   等 Element Plus 全部移除后再删掉 .el-icon 那一半。 */
-.ol-media-poster-fallback .el-icon,
+/* 图标尺寸：媒体卡占位图里的图标 */
 .ol-media-poster-fallback .ui-icon {
   font-size: 28px;
 }
@@ -2737,7 +2689,7 @@ html.dark .ol-grid-check {
   padding: 1px 6px;
   border-radius: 4px;
   background: rgba(0, 0, 0, 0.65);
-  color: var(--el-color-warning);
+  color: var(--ol-warning);
   font-size: 12px;
 }
 
@@ -2753,7 +2705,7 @@ html.dark .ol-grid-check {
 }
 
 .ol-media-fav.is-on {
-  color: var(--el-color-warning);
+  color: var(--ol-warning);
 }
 
 .ol-media-card-title {
@@ -2909,7 +2861,7 @@ html.dark .ol-grid-check {
   padding: var(--ol-space-6);
   text-align: center;
   color: var(--ol-text-muted);
-  background: var(--el-fill-color-light);
+  background: var(--ol-bg-tint-light);
   border-radius: var(--ol-radius-md);
 }
 
@@ -2930,12 +2882,12 @@ html.dark .ol-grid-check {
 }
 
 .ol-media-file.is-active {
-  border-color: var(--el-color-primary);
-  background: var(--el-color-primary-light-9);
+  border-color: var(--ol-brand);
+  background: var(--ol-brand-light-9);
 }
 
 .ol-media-file-icon {
-  color: var(--el-color-primary);
+  color: var(--ol-brand);
   flex: none;
 }
 
@@ -2963,65 +2915,8 @@ html.dark .ol-grid-check {
 
 /* ==========================================================================
  * 通用组件细节（跨页生效）
- * 只处理「一屏里反复出现」的几类元素：卡片 / 主按钮 / 输入框 / 对话框 / 页签。
- * 全部走 token，深浅色自动跟随；不改任何 DOM 结构。
+ * 空态与提示文字统一压到次级灰，避免每页各写一套颜色。
  * ========================================================================== */
-
-/* Card 已迁到自研 UiCard：圆角与描边由 ui/card/card.scss 里的 token 负责，
- * 这里不再覆写 —— 保留 .el-card 一半只会让「到底哪套样式生效」变得难查。 */
-
-/* antd 的主按钮是纯色扁平块：不加高光、不加投影，hover 只换底色 */
-.el-button--primary:not(.is-text):not(.is-link) {
-  box-shadow: none;
-}
-
-/* 输入框：antd 的描边式 —— 白底 + 1px #d9d9d9，hover 转主色浅一档，focus 主色描边。
- * EP 内部就是从这几个变量取值，改变量即可，不要去覆写 .el-input__wrapper 的 box-shadow。 */
-.el-input,
-.el-textarea,
-.el-select {
-  --el-input-border-color: var(--el-border-color);
-  --el-input-hover-border-color: var(--el-color-primary-light-3);
-  --el-input-focus-border-color: var(--el-color-primary);
-  --el-input-bg-color: var(--ol-bg-surface);
-}
-
-/* 对话框：antd Modal —— 8px 圆角、无描边、boxShadowSecondary，头/尾不画分隔线 */
-.el-dialog {
-  border-radius: var(--ol-radius-lg);
-  border: none;
-  box-shadow: var(--ol-shadow-md);
-  overflow: hidden;
-}
-
-.el-dialog__header {
-  padding: var(--ol-space-5) var(--ol-space-6) var(--ol-space-3);
-  margin-right: 0;
-}
-
-.el-dialog__title {
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--ol-text);
-}
-
-.el-dialog__body {
-  padding: var(--ol-space-3) var(--ol-space-6) var(--ol-space-5);
-}
-
-.el-dialog__footer {
-  padding: 0 var(--ol-space-6) var(--ol-space-5);
-}
-
-/* 页签：antd Tabs —— 2px 主色实心条，不做渐变 */
-.el-tabs__active-bar {
-  height: 2px;
-  background: var(--el-color-primary);
-}
-
-.el-tabs__item.is-active {
-  font-weight: 500;
-}
 
 /* 空态与提示文字统一压到次级灰，避免每页各写一套颜色 */
 .ui-empty__description {
@@ -3038,7 +2933,7 @@ html.dark .ol-grid-check {
   font-size: 14px;
   font-weight: 600;
   color: var(--ol-text);
-  border-bottom: 1px solid var(--el-border-color-light);
+  border-bottom: 1px solid var(--ol-border-subtle);
 }
 
 .ol-cleanup-count {
@@ -3057,7 +2952,7 @@ html.dark .ol-grid-check {
 }
 
 .ol-cleanup-group {
-  border: 1px solid var(--el-border-color-lighter);
+  border: 1px solid var(--ol-border-faint);
   border-radius: var(--ol-radius-md);
   padding: var(--ol-space-3);
 }

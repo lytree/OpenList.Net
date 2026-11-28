@@ -1,8 +1,21 @@
 import { defineComponent, ref, computed, onMounted, onUnmounted, watch } from "vue"
-import { ElMessageBox, ElProgress, ElRadioButton, ElRadioGroup, ElSwitch } from "element-plus"
-import { UiAlert, UiButton, UiCard, UiIcon, UiSelect, UiSelectOption, UiTag, toast } from "~/ui"
+import {
+  UiAlert,
+  UiButton,
+  UiCard,
+  UiIcon,
+  UiProgress,
+  UiSelect,
+  UiSelectOption,
+  UiSwitch,
+  UiTag,
+  UiToggleGroup,
+  UiToggleGroupItem,
+  confirm,
+  toast,
+} from "~/ui"
 import { VexTable, VexColumn } from "~/components/table"
-import { Delete, Refresh, RefreshRight, VideoPause } from "@element-plus/icons-vue"
+import { Delete, Refresh, RefreshRight, VideoPause } from "~/ui/icons"
 import {
   TASK_TYPES,
   listTasks,
@@ -88,15 +101,14 @@ export default defineComponent({
 
     async function onSingle(row: TaskInfo, action: "cancel" | "delete" | "retry") {
       if (action === "delete") {
-        try {
-          await ElMessageBox.confirm(
-            t("global.delete_confirm", { name: row.name }),
-            t("global.delete"),
-            { type: "warning" },
-          )
-        } catch {
+        if (
+          !(await confirm({
+            title: t("global.delete"),
+            description: t("global.delete_confirm", { name: row.name }),
+            danger: true,
+          }))
+        )
           return
-        }
       }
       busy.value = row.id
       const resp = await taskAction(type.value, action, row.id)
@@ -111,13 +123,14 @@ export default defineComponent({
 
     async function onBulk(action: "clear_succeeded" | "retry_failed") {
       if (action === "clear_succeeded") {
-        try {
-          await ElMessageBox.confirm(t("tasks.clear_confirm"), t("tasks.clear_succeeded"), {
-            type: "warning",
-          })
-        } catch {
+        if (
+          !(await confirm({
+            title: t("tasks.clear_succeeded"),
+            description: t("tasks.clear_confirm"),
+            danger: true,
+          }))
+        )
           return
-        }
       }
       busy.value = action
       const resp = await taskBulkAction(type.value, action)
@@ -162,18 +175,19 @@ export default defineComponent({
                   <UiSelectOption key={key} label={typeLabel(key)} value={key} />
                 ))}
               </UiSelect>
-              <ElRadioGroup
-                size="small"
+              <UiToggleGroup
+                size="sm"
+                type="single"
                 modelValue={listState.value}
                 onUpdate:modelValue={(v: string | number | boolean | undefined) =>
                   (listState.value = String(v) as TaskListState)
                 }
               >
-                <ElRadioButton value="undone" label={t("tasks.undone")} />
-                <ElRadioButton value="done" label={t("tasks.done")} />
-              </ElRadioGroup>
+                <UiToggleGroupItem value="undone">{t("tasks.undone")}</UiToggleGroupItem>
+                <UiToggleGroupItem value="done">{t("tasks.done")}</UiToggleGroupItem>
+              </UiToggleGroup>
               <span class="ol-manage-inline">
-                <ElSwitch
+                <UiSwitch
                   size="small"
                   modelValue={autoRefresh.value}
                   onUpdate:modelValue={(v: string | number | boolean) =>
@@ -253,10 +267,10 @@ export default defineComponent({
                   const r = row as unknown as TaskInfo
                   return (
                     <div class="ol-task-progress">
-                      <ElProgress
+                      <UiProgress
                         percentage={percent(r)}
                         strokeWidth={6}
-                        status={stateType(r.state) === "danger" ? "exception" : undefined}
+                        status={stateType(r.state) === "danger" ? "error" : undefined}
                         showText={false}
                       />
                       <span class="ol-mono ol-field-help">

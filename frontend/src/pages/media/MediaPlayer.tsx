@@ -1,6 +1,6 @@
 import { defineComponent, onUnmounted, ref, watch, type PropType } from "vue"
 import { UiButton, UiIcon, UiSelect, UiSelectOption, UiTag } from "~/ui"
-import { Close } from "@element-plus/icons-vue"
+import { Close } from "~/ui/icons"
 import { t } from "~/i18n"
 
 /**

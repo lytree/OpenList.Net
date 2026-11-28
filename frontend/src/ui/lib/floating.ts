@@ -23,14 +23,14 @@ export type FloatingAlign = "start" | "center" | "end"
 /**
  * 浮层所在层级。
  *
- * `--ui-z-popover`(1900) 低于 Element Plus 对话框的遮罩（从 2001 起），
+ * `--ui-z-popover`(1900) 低于对话框的遮罩（从 2001 起），
  * 所以从对话框里弹出的浮层必须抬到 `--ui-z-modal` 之上，否则会被遮罩压住 ——
  * 既看不见也点不到。浮层是 Teleport 到 body 的，靠 CSS 选择器判不出祖先，
  * 只能在触发器上 `closest()` 判一次，写回 `data-layer` 交给样式处理。
  */
 export type FloatingLayer = "page" | "dialog"
 
-const DIALOG_SELECTOR = '.el-overlay, .el-dialog, .ui-dialog, [role="dialog"], [role="alertdialog"]'
+const DIALOG_SELECTOR = '.ui-dialog, [role="dialog"], [role="alertdialog"]'
 
 /** `side-align`；只写 side 时 align 视为 center（如 `"bottom"`）。 */
 export type FloatingPlacement =

@@ -1,7 +1,7 @@
 import { computed, defineComponent, onMounted, ref, watch } from "vue"
 import { useRouter } from "vue-router"
 import { UiButton, UiEmpty, UiIcon, UiSelect, UiSelectOption, UiTag } from "~/ui"
-import { ArrowLeft } from "@element-plus/icons-vue"
+import { ArrowLeft } from "~/ui/icons"
 import {
   mediaListLibraries,
   mediaStats,

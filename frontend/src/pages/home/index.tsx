@@ -38,7 +38,7 @@ import {
   SortDown,
   SortUp,
   Upload,
-} from "@element-plus/icons-vue"
+} from "~/ui/icons"
 import { useFileList, type SortKey } from "~/composables/useFileList"
 import { useFileOps } from "~/composables/useFileOps"
 import { useShortcuts } from "~/composables/useShortcuts"

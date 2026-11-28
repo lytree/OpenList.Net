@@ -1,12 +1,6 @@
 import { computed, defineComponent, onMounted, ref } from "vue"
 import { useRouter } from "vue-router"
-import {
-  ElButton,
-  ElEmpty,
-  ElMessage,
-  ElMessageBox,
-  ElTag,
-} from "element-plus"
+import { UiButton, UiEmpty, UiTag, confirm, toast } from "~/ui"
 import {
   mediaAddWant,
   mediaCheckFollow,
@@ -97,10 +91,10 @@ export default defineComponent({
       try {
         const resp = await mediaCheckFollow()
         if (resp.code !== 200) {
-          ElMessage.error(resp.message)
+          toast.error(resp.message)
           return
         }
-        ElMessage.success(
+        toast.success(
           resp.data?.started ? t("media.follow_check_started") : t("media.follow_check_busy"),
         )
         // 后台跑完没有推送，等几秒再取一次，让「刚检查过」的结果看得见。
@@ -123,13 +117,13 @@ export default defineComponent({
         release_date: entry.release_date,
       })
       if (resp.code !== 200) {
-        ElMessage.error(resp.message)
+        toast.error(resp.message)
         return
       }
       const next = new Set(wantKeys.value)
       next.add(key(entry))
       wantKeys.value = next
-      ElMessage.success(t("media.follow_added_want"))
+      toast.success(t("media.follow_added_want"))
     }
 
     async function unfollow(person: FollowedPerson) {
@@ -137,18 +131,15 @@ export default defineComponent({
         void router.push({ name: "login", query: { redirect: "/media/follow" } })
         return
       }
-      try {
-        await ElMessageBox.confirm(
-          t("media.follow_unfollow_confirm", { name: person.name }),
-          t("media.follow_unfollow"),
-          { type: "warning" },
-        )
-      } catch {
-        return // 用户取消
-      }
+      const ok = await confirm({
+        title: t("media.follow_unfollow"),
+        description: t("media.follow_unfollow_confirm", { name: person.name }),
+        danger: true,
+      })
+      if (!ok) return // 用户取消
       const resp = await mediaUnfollowPerson(person.person_id)
       if (resp.code !== 200) {
-        ElMessage.error(resp.message)
+        toast.error(resp.message)
         return
       }
       await loadAll()
@@ -171,9 +162,9 @@ export default defineComponent({
             </span>
           </div>
           <div class="ol-media-title-actions">
-            <ElButton size="small" loading={checking.value} onClick={() => void check()}>
+            <UiButton size="small" loading={checking.value} onClick={() => void check()}>
               {t("media.follow_check")}
-            </ElButton>
+            </UiButton>
           </div>
         </div>
 
@@ -196,7 +187,7 @@ export default defineComponent({
 
         {tab.value === "people" ? (
           followed.value.length === 0 ? (
-            <ElEmpty description={t("media.follow_empty")} />
+            <UiEmpty description={t("media.follow_empty")} />
           ) : (
             <div class="ol-follow-people">
               {followed.value.map((person) => (
@@ -221,33 +212,33 @@ export default defineComponent({
                     </button>
                     <div class="ol-follow-person-tags">
                       {person.new_count > 0 ? (
-                        <ElTag size="small" type="warning">
+                        <UiTag size="small" type="warning">
                           {t("media.follow_new_count", { count: person.new_count })}
-                        </ElTag>
+                        </UiTag>
                       ) : null}
-                      <ElTag size="small" type="info">
+                      <UiTag size="small" type="info">
                         {person.last_checked_at
                           ? t("media.follow_last_checked", {
                               time: formatTime(person.last_checked_at),
                             })
                           : t("media.follow_never_checked")}
-                      </ElTag>
+                      </UiTag>
                       {person.last_error ? (
-                        <ElTag size="small" type="danger">
+                        <UiTag size="small" type="danger">
                           {t("media.follow_failed", { error: person.last_error })}
-                        </ElTag>
+                        </UiTag>
                       ) : null}
                     </div>
                   </div>
-                  <ElButton size="small" text={true} onClick={() => void unfollow(person)}>
+                  <UiButton size="small" text={true} onClick={() => void unfollow(person)}>
                     {t("media.follow_unfollow")}
-                  </ElButton>
+                  </UiButton>
                 </div>
               ))}
             </div>
           )
         ) : entries.value.length === 0 && !loading.value ? (
-          <ElEmpty description={t("media.follow_no_entries")} />
+          <UiEmpty description={t("media.follow_no_entries")} />
         ) : (
           <>
             <div class="ol-follow-grid">
@@ -294,18 +285,18 @@ export default defineComponent({
                       </div>
                       <div class="ol-follow-card-actions">
                         {entry.item_id ? (
-                          <ElButton size="small" onClick={() => openEntry(entry)}>
+                          <UiButton size="small" onClick={() => openEntry(entry)}>
                             {t("media.follow_open_item")}
-                          </ElButton>
+                          </UiButton>
                         ) : (
-                          <ElButton
+                          <UiButton
                             size="small"
                             type={added ? "info" : "primary"}
                             disabled={added}
                             onClick={() => void addWant(entry)}
                           >
                             {added ? t("media.follow_added_want") : t("media.follow_add_want")}
-                          </ElButton>
+                          </UiButton>
                         )}
                       </div>
                     </div>

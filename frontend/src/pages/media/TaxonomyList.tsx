@@ -1,8 +1,7 @@
 import { computed, defineComponent, onMounted, ref, watch } from "vue"
 import { useRoute, useRouter } from "vue-router"
-import { ElInput } from "element-plus"
-import { UiButton, UiEmpty, UiIcon } from "~/ui"
-import { ArrowLeft, Search } from "@element-plus/icons-vue"
+import { UiButton, UiEmpty, UiIcon, UiInput } from "~/ui"
+import { ArrowLeft, Search } from "~/ui/icons"
 import {
   mediaListTaxonomies,
   type MediaTaxonomyKind,
@@ -109,7 +108,7 @@ export default defineComponent({
             <span class="ol-media-page-sub">{t("media.taxonomy_count", { count: total.value })}</span>
           </div>
           <div class="ol-media-tools">
-            <ElInput
+            <UiInput
               modelValue={keyword.value}
               size="small"
               clearable={true}

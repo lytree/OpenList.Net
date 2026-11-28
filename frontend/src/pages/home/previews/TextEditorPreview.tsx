@@ -1,6 +1,6 @@
 import { computed, defineComponent, onBeforeUnmount, onMounted, ref, type PropType } from "vue"
 import { UiAlert, UiButton, UiIcon, UiSkeleton, UiTag, toast } from "~/ui"
-import { Check } from "@element-plus/icons-vue"
+import { Check } from "~/ui/icons"
 import { Compartment, EditorState, type Extension } from "@codemirror/state"
 import {
   EditorView,

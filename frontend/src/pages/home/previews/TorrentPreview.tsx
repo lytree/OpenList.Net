@@ -1,7 +1,6 @@
 import { computed, defineComponent, ref, watch, type PropType } from "vue"
-import { ElTooltip } from "element-plus"
-import { UiAlert, UiButton, UiIcon, UiTag, toast } from "~/ui"
-import { ArrowRight, CopyDocument, Document, Folder, Lightning } from "@element-plus/icons-vue"
+import { UiAlert, UiButton, UiIcon, UiTag, UiTooltip, toast } from "~/ui"
+import { ArrowRight, CopyDocument, Document, Folder, Lightning } from "~/ui/icons"
 import { useUserStore } from "~/stores/user"
 import { buildArchiveTree, type ArchiveNode } from "~/utils/archive"
 import { emitEvent } from "~/utils/bus"
@@ -188,14 +187,14 @@ export default defineComponent({
                 </UiTag>
               )}
               {parsed.cas && (
-                <ElTooltip
+                <UiTooltip
                   content={t("home.preview.torrent_cas_hint", { cloud: parsed.cas.cloud || "-" })}
                   placement="top"
                 >
                   <UiTag size="small" type="success">
                     CAS
                   </UiTag>
-                </ElTooltip>
+                </UiTooltip>
               )}
             </div>
           </div>

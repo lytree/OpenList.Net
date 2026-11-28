@@ -1,7 +1,7 @@
 import { defineComponent, onMounted, ref } from "vue"
 import { useRouter } from "vue-router"
 import { UiButton, UiDialog, UiDialogBackdrop, UiDialogBody, UiDialogClose, UiDialogFooter, UiDialogHeader, UiDialogPopup, UiDialogPortal, UiDialogTitle, UiEmpty, UiIcon, UiInput, confirm, toast } from "~/ui"
-import { ArrowLeft, Delete, Edit, Plus } from "@element-plus/icons-vue"
+import { ArrowLeft, Delete, Edit, Plus } from "~/ui/icons"
 import {
   mediaCreatePlaylist,
   mediaDeletePlaylist,

@@ -1,6 +1,6 @@
 import { computed, defineComponent, ref, watch, type PropType } from "vue"
 import { UiButton, UiIcon, UiSpace } from "~/ui"
-import { RefreshLeft, RefreshRight, ZoomIn, ZoomOut } from "@element-plus/icons-vue"
+import { RefreshLeft, RefreshRight, ZoomIn, ZoomOut } from "~/ui/icons"
 import { t } from "~/i18n"
 import type { Obj } from "~/api/types"
 import type { PreviewChildProps } from "./types"

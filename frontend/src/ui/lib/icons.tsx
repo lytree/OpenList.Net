@@ -4,10 +4,9 @@ import type { VNode } from "vue"
 /**
  * 组件库内置图标（lucide 几何，stroke 风格）。
  *
- * 为什么不直接复用 `@element-plus/icons-vue`：
- *   自研组件的图标是「结构的一部分」（Alert 的语义色、Select 的箭头），
- *   跟着 Element Plus 走会在移除该依赖时一起断。这里只用 path 手写，
- *   字形统一 24×24、stroke-width 2、currentColor —— 与 shadcn 的 lucide 一致。
+ * 这些图标是「结构的一部分」（Alert 的语义色、Select 的箭头等），
+ * 不依赖任何外部图标包；只用手写 path，字形统一 24×24、stroke-width 2、
+ * currentColor —— 与 shadcn 的 lucide 一致。
  */
 
 function createIcon(name: string, paths: VNode[]) {

@@ -1,7 +1,6 @@
 import { defineComponent, ref, type PropType } from "vue"
-import { ElDescriptions, ElDescriptionsItem } from "element-plus"
-import { UiAlert, UiButton, UiIcon } from "~/ui"
-import { Iphone } from "@element-plus/icons-vue"
+import { UiAlert, UiButton, UiDescriptions, UiDescriptionsItem, UiIcon } from "~/ui"
+import { Iphone } from "~/ui/icons"
 import { t } from "~/i18n"
 import type { PreviewChildProps } from "./types"
 
@@ -41,10 +40,10 @@ export default defineComponent({
           closable={false}
           title={t("home.preview.install_ios_only")}
         />
-        <ElDescriptions column={1} size="small" border={true}>
-          <ElDescriptionsItem label={t("home.preview.kind_label")}>ipa</ElDescriptionsItem>
-          <ElDescriptionsItem label={t("home.preview.path")}>{props.obj.name}</ElDescriptionsItem>
-        </ElDescriptions>
+        <UiDescriptions column={1} size="sm" border={true}>
+          <UiDescriptionsItem label={t("home.preview.kind_label")}>ipa</UiDescriptionsItem>
+          <UiDescriptionsItem label={t("home.preview.path")}>{props.obj.name}</UiDescriptionsItem>
+        </UiDescriptions>
         <div class="ol-install-actions">
           <UiButton
             type="primary"

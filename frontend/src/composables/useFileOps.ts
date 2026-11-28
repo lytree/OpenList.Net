@@ -1,5 +1,5 @@
 import { ref } from "vue"
-import { ElMessage } from "element-plus"
+import { toast } from "~/ui"
 import { fsCopy, fsMkdir, fsMove, fsRemove, fsRename } from "~/api/fs"
 import { pathJoin } from "~/utils/path"
 import { t } from "~/i18n"
@@ -11,7 +11,7 @@ import type { useFileList } from "./useFileList"
  *
  * 约定：
  * - 全部走 `files.refresh()`（force=true）落盘后端目录缓存，列表立刻可见；
- * - 失败统一 ElMessage.error 展示后端 message（`Resp` 信封已在 client 层归一）；
+ * - 失败统一 toast.error 展示后端 message（`Resp` 信封已在 client 层归一）；
  * - 选择态由本 composable 持有，表格 `@selection-change` 写入；
  * - 权限由调用方用 `files.canWrite` 控制显隐，这里只做最后兜底（不可写直接拒绝）。
  */
@@ -24,17 +24,17 @@ export function useFileOps(files: ReturnType<typeof useFileList>) {
   /** 统一执行器：包装请求、报错、成功提示与刷新。 */
   async function run(action: () => Promise<{ code: number; message: string }>, successText: string) {
     if (!files.canWrite.value) {
-      ElMessage.warning("read-only")
+      toast.warning("read-only")
       return false
     }
     busy.value = true
     try {
       const resp = await action()
       if (resp.code !== 200) {
-        ElMessage.error(resp.message || "error")
+        toast.error(resp.message || "error")
         return false
       }
-      ElMessage.success(successText)
+      toast.success(successText)
       await files.refresh()
       selected.value = []
       return true
@@ -46,7 +46,7 @@ export function useFileOps(files: ReturnType<typeof useFileList>) {
   async function mkdir(name: string) {
     const trimmed = name.trim()
     if (!trimmed) {
-      ElMessage.warning(t("ops.name_required"))
+      toast.warning(t("ops.name_required"))
       return false
     }
     return run(
@@ -58,11 +58,11 @@ export function useFileOps(files: ReturnType<typeof useFileList>) {
   async function rename(obj: Obj, newName: string) {
     const trimmed = newName.trim()
     if (!trimmed) {
-      ElMessage.warning(t("ops.name_required"))
+      toast.warning(t("ops.name_required"))
       return false
     }
     if (trimmed === obj.name) {
-      ElMessage.info(t("ops.same_name"))
+      toast.info(t("ops.same_name"))
       return false
     }
     return run(

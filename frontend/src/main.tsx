@@ -1,12 +1,10 @@
 import { createApp } from "vue"
 import { VueQueryPlugin } from "@tanstack/vue-query"
 
-// 按需样式由 unplugin-element-plus 注入（见 vite.config.ts）；
-// 这里只保留全量层面的暗色变量与项目 token。
-import "element-plus/theme-chalk/dark/css-vars.css"
+// 组件库（src/ui）自带全部样式；这里只剩 vxe 与项目级样式。
 import "vxe-table/lib/style.css"
 import "./styles/tokens.scss"
-// 自研组件库（src/ui）的语义 token 层：--ui-* 引用 --ol-* / --el-color-primary，
+// 自研组件库（src/ui）的语义 token 层：--ui-* 引用 --ol-* / --ol-brand，
 // 所以必须排在 tokens.scss 之后。组件自身的样式由各组件 import，不在这里汇总。
 import "./ui/styles/index.scss"
 import "./styles/vxe-theme.scss"

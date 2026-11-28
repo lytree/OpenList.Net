@@ -1,8 +1,7 @@
 import { computed, defineComponent, onMounted, ref, watch } from "vue"
 import { useRoute, useRouter } from "vue-router"
-import { ElInput } from "element-plus"
-import { UiButton, UiEmpty, UiIcon, UiSelect, UiSelectOption, UiTag } from "~/ui"
-import { Lock, Search } from "@element-plus/icons-vue"
+import { UiButton, UiEmpty, UiIcon, UiInput, UiSelect, UiSelectOption, UiTag } from "~/ui"
+import { Lock, Search } from "~/ui/icons"
 import {
   mediaBatchStates,
   mediaFacets,
@@ -281,7 +280,7 @@ export default defineComponent({
             ))}
           </div>
           <div class="ol-media-tools">
-            <ElInput
+            <UiInput
               modelValue={keyword.value}
               size="small"
               clearable={true}

@@ -1,7 +1,7 @@
 import { defineComponent, reactive, ref, onMounted } from "vue"
 import { UiAlert, UiButton, UiCard, UiDialog, UiDialogBackdrop, UiDialogBody, UiDialogClose, UiDialogFooter, UiDialogHeader, UiDialogPopup, UiDialogPortal, UiDialogTitle, UiForm, UiFormField, UiIcon, UiInput, UiSwitch, UiTag, confirm, toast } from "~/ui"
 import { VexTable, VexColumn } from "~/components/table"
-import { Delete, Edit, Plus, Refresh } from "@element-plus/icons-vue"
+import { Delete, Edit, Plus, Refresh } from "~/ui/icons"
 import { deleteMeta, listMetas, saveMeta } from "~/api/admin"
 import type { Meta } from "~/api/types"
 import { t } from "~/i18n"

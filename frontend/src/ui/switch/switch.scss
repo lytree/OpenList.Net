@@ -8,8 +8,8 @@
 // ============================================================================
 
 .ui-switch {
-  --ui-switch-track-w: 40px;
-  --ui-switch-track-h: 22px;
+  --ui-switch-track-w: 36px;
+  --ui-switch-track-h: 20px;
 
   box-sizing: border-box;
   display: inline-flex;
@@ -47,20 +47,14 @@
     position: absolute;
     top: 50%;
     left: 2px;
-    width: calc(var(--ui-switch-track-h) - 6px);
-    height: calc(var(--ui-switch-track-h) - 6px);
+    width: calc(var(--ui-switch-track-h) - 4px);
+    height: calc(var(--ui-switch-track-h) - 4px);
     border-radius: 999px;
     background-color: var(--ui-background);
     // 轻微外投影让白块在浅色主题的浅灰轨上也立得住
     box-shadow: 0 1px 2px rgb(0 0 0 / 20%);
     transform: translateY(-50%);
     transition: transform 0.18s cubic-bezier(0.4, 0, 0.2, 1);
-  }
-
-  // 深色下 --ui-background 是深灰，灰块贴灰轨会看不清；shadcn 的做法是
-  // 滑块在两套主题里都保持亮色（轨道自己换深浅），这里照搬。
-  html.dark & .ui-switch__thumb {
-    background-color: #f4f4f5;
   }
 
   &:hover:not([data-disabled="true"]) &__track {

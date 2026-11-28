@@ -1,8 +1,7 @@
 import { defineComponent, ref, watch } from "vue"
 import { RouterLink, RouterView, useRoute, useRouter } from "vue-router"
-import { ElDropdown, ElDropdownItem, ElDropdownMenu, ElTooltip } from "element-plus"
-import { UiButton, UiIcon } from "~/ui"
-import { Menu, Moon, Setting, Sunny } from "@element-plus/icons-vue"
+import { UiButton, UiDropdown, UiDropdownItem, UiDropdownMenu, UiIcon, UiTooltip } from "~/ui"
+import { Menu, Moon, Setting, Sunny } from "~/ui/icons"
 import { availableLanguages, locale, setLocale, t } from "~/i18n"
 import { useSettingsStore } from "~/stores/settings"
 import { useUserStore } from "~/stores/user"
@@ -98,7 +97,7 @@ export default defineComponent({
               <span class="olm-header-brand">{settings.siteTitle}</span>
 
               <div class="olm-actions">
-                <ElDropdown
+                <UiDropdown
                   trigger="click"
                   onCommand={(code: string) => setLocale(code)}
                   v-slots={{
@@ -109,22 +108,22 @@ export default defineComponent({
                       </UiButton>
                     ),
                     dropdown: () => (
-                      <ElDropdownMenu>
+                      <UiDropdownMenu>
                         {availableLanguages.map((lang) => (
-                          <ElDropdownItem command={lang.code} disabled={lang.code === locale.value}>
+                          <UiDropdownItem command={lang.code} disabled={lang.code === locale.value}>
                             {lang.name}
-                          </ElDropdownItem>
+                          </UiDropdownItem>
                         ))}
-                      </ElDropdownMenu>
+                      </UiDropdownMenu>
                     ),
                   }}
                 />
 
-                <ElTooltip content={t("home.toolbar.toggle_theme")} placement="bottom">
+                <UiTooltip content={t("home.toolbar.toggle_theme")} placement="bottom">
                   <UiButton text={true} circle={true} onClick={toggle} class="olm-icon-btn">
                     <UiIcon>{isDark.value ? <Sunny /> : <Moon />}</UiIcon>
                   </UiButton>
-                </ElTooltip>
+                </UiTooltip>
 
                 {!user.isLogin && (
                   <UiButton

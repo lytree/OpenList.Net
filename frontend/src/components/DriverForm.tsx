@@ -1,7 +1,5 @@
 import { defineComponent, type PropType } from "vue"
-import { ElInput, ElInputNumber, ElTooltip } from "element-plus"
-import { UiForm, UiFormField, UiIcon, UiSelect, UiSelectOption, UiSwitch } from "~/ui"
-import { QuestionFilled } from "@element-plus/icons-vue"
+import { UiForm, UiFormField, UiIcon, UiInput, UiInputNumber, UiSelect, UiSelectOption, UiSwitch } from "~/ui"
 import type { DriverInfoItem } from "~/api/types"
 import { t } from "~/i18n"
 
@@ -10,7 +8,7 @@ import { t } from "~/i18n"
  *
  * 后端 `DriverInfoItem` 只有 6 种 `type` 字符串（`StorageService.MapTypeName`）：
  * `string` / `text` / `number` / `float` / `bool` / `select`。本组件按 `type`
- * 渲染对应控件（自研 ui/ 组件库为主，`text`/`string` 暂用 ElInput），不持有任何状态——值统一存在父级的 `model` 上，
+ * 渲染对应控件（`text` 走多行 `UiInput` 的 textarea，其余全是自研 ui/ 组件），不持有任何状态——值统一存在父级的 `model` 上，
  * 变更通过 `onChange(name, value)` 回传（避免直接改 props 触发 readonly 警告）。
  *
  * 标签 / 帮助 / 选项文案都走 i18n，查找顺序是**驱动优先、通用兜底**：
@@ -114,7 +112,7 @@ export default defineComponent({
         case "number":
         case "float":
           return (
-            <ElInputNumber
+            <UiInputNumber
               modelValue={typeof value === "number" ? (value as number) : Number(value ?? 0)}
               disabled={props.disabled}
               onUpdate:modelValue={(v: number | undefined) => set(v ?? 0)}
@@ -139,17 +137,17 @@ export default defineComponent({
         }
         case "text":
           return (
-            <ElInput
+            <UiInput
               modelValue={(value as string) ?? ""}
               disabled={props.disabled}
               type="textarea"
-              autosize={{ minRows: 2, maxRows: 6 }}
+              rows={4}
               onUpdate:modelValue={(v: string) => set(v)}
             />
           )
         default:
           return (
-            <ElInput
+            <UiInput
               modelValue={(value as string) ?? ""}
               disabled={props.disabled}
               onUpdate:modelValue={(v: string) => set(v)}

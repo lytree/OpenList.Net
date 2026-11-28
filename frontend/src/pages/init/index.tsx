@@ -1,8 +1,7 @@
 import { computed, defineComponent, onMounted, reactive, ref } from "vue"
 import { useRouter } from "vue-router"
-import { ElForm, ElFormItem, ElInput, ElLink } from "element-plus"
-import { UiAlert, UiButton, UiIcon, toast } from "~/ui"
-import { CircleCheckFilled, Lock, User as UserIcon } from "@element-plus/icons-vue"
+import { UiAlert, UiButton, UiForm, UiFormField, UiIcon, UiInput, toast } from "~/ui"
+import { CircleCheckFilled, Lock, User as UserIcon } from "~/ui/icons"
 import { t } from "~/i18n"
 import { useSettingsStore } from "~/stores/settings"
 import { useInitStore } from "~/stores/init"
@@ -131,7 +130,7 @@ export default defineComponent({
           </ol>
 
           {!done.value ? (
-            <ElForm labelPosition="top">
+            <UiForm labelPosition="top">
               {error.value && (
                 <UiAlert
                   class="ol-init-alert"
@@ -142,27 +141,27 @@ export default defineComponent({
                 />
               )}
 
-              <ElFormItem label={t("init.username-tips")}>
-                <ElInput
+              <UiFormField label={t("init.username-tips")}>
+                <UiInput
                   v-model={form.username}
                   placeholder={t("init.username-tips")}
                   prefixIcon={UserIcon}
                   clearable={true}
                 />
-              </ElFormItem>
+              </UiFormField>
 
-              <ElFormItem label={t("init.password-tips")}>
-                <ElInput
+              <UiFormField label={t("init.password-tips")}>
+                <UiInput
                   v-model={form.password}
                   type="password"
                   placeholder={t("init.password-tips")}
                   prefixIcon={Lock}
                   showPassword={true}
                 />
-              </ElFormItem>
+              </UiFormField>
 
-              <ElFormItem label={t("init.confirm_password-tips")}>
-                <ElInput
+              <UiFormField label={t("init.confirm_password-tips")}>
+                <UiInput
                   v-model={form.confirm}
                   type="password"
                   placeholder={t("init.confirm_password-tips")}
@@ -170,15 +169,15 @@ export default defineComponent({
                   showPassword={true}
                   onKeydown={onEnterKey}
                 />
-              </ElFormItem>
+              </UiFormField>
 
-              <ElFormItem label={t("init.site_title-tips")}>
-                <ElInput
+              <UiFormField label={t("init.site_title-tips")}>
+                <UiInput
                   v-model={form.siteTitle}
                   placeholder={t("init.site_title-tips")}
                   onKeydown={onEnterKey}
                 />
-              </ElFormItem>
+              </UiFormField>
 
               <UiButton
                 type="primary"
@@ -190,11 +189,11 @@ export default defineComponent({
               </UiButton>
 
               <div class="ol-init-foot">
-                <ElLink type="info" underline="never" onClick={() => go("/")}>
+                <UiButton variant="link" onClick={() => go("/")}>
                   {t("init.done_go_home")}
-                </ElLink>
+                </UiButton>
               </div>
-            </ElForm>
+            </UiForm>
           ) : (
             <div class="ol-init-done">
               <UiIcon class="ol-init-done-icon" size={40}>

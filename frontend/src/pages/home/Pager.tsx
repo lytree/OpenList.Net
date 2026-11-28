@@ -1,6 +1,6 @@
 import { computed, defineComponent } from "vue"
 import { UiButton, UiIcon, UiSelect, UiSelectOption } from "~/ui"
-import { ArrowLeft, ArrowRight } from "@element-plus/icons-vue"
+import { ArrowLeft, ArrowRight } from "~/ui/icons"
 import { pageList, PAGE_SIZES } from "~/utils/list"
 
 /**

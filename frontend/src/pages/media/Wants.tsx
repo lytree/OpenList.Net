@@ -1,16 +1,24 @@
 import { computed, defineComponent, onMounted, ref } from "vue"
 import { useRouter } from "vue-router"
 import {
-  ElButton,
-  ElDialog,
-  ElEmpty,
-  ElInput,
-  ElMessage,
-  ElMessageBox,
-  ElOption,
-  ElSelect,
-  ElTag,
-} from "element-plus"
+  UiButton,
+  UiDialog,
+  UiDialogBackdrop,
+  UiDialogBody,
+  UiDialogClose,
+  UiDialogFooter,
+  UiDialogHeader,
+  UiDialogPopup,
+  UiDialogPortal,
+  UiDialogTitle,
+  UiEmpty,
+  UiInput,
+  UiSelect,
+  UiSelectOption,
+  UiTag,
+  confirm,
+  toast,
+} from "~/ui"
 import {
   mediaCancelDownload,
   mediaExternalImage,
@@ -139,11 +147,11 @@ export default defineComponent({
     async function submit() {
       if (!current.value) return
       if (!form.value.url.trim()) {
-        ElMessage.warning(t("media.wants_url_required"))
+        toast.warning(t("media.wants_url_required"))
         return
       }
       if (!form.value.libraryId) {
-        ElMessage.warning(t("media.wants_no_library"))
+        toast.warning(t("media.wants_no_library"))
         return
       }
       submitting.value = true
@@ -155,11 +163,11 @@ export default defineComponent({
           tool: form.value.tool || undefined,
         })
         if (resp.code !== 200) {
-          ElMessage.error(resp.message)
+          toast.error(resp.message)
           return
         }
         dialogVisible.value = false
-        ElMessage.success(t("media.wants_submitted"))
+        toast.success(t("media.wants_submitted"))
         await load()
       } finally {
         submitting.value = false
@@ -167,18 +175,15 @@ export default defineComponent({
     }
 
     async function cancelDownload(row: MediaDownload) {
-      try {
-        await ElMessageBox.confirm(
-          t("media.wants_cancel_confirm", { title: row.title }),
-          t("media.wants_cancel"),
-          { type: "warning" },
-        )
-      } catch {
-        return
-      }
+      const ok = await confirm({
+        title: t("media.wants_cancel"),
+        description: t("media.wants_cancel_confirm", { title: row.title }),
+        danger: true,
+      })
+      if (!ok) return
       const resp = await mediaCancelDownload(row.id)
       if (resp.code !== 200) {
-        ElMessage.error(resp.message)
+        toast.error(resp.message)
         return
       }
       await load()
@@ -187,7 +192,7 @@ export default defineComponent({
     async function removeWant(want: MediaWant) {
       const resp = await mediaRemoveWant(want.id)
       if (resp.code !== 200) {
-        ElMessage.error(resp.message)
+        toast.error(resp.message)
         return
       }
       if (wants.value.length === 1 && page.value > 1) page.value -= 1
@@ -206,7 +211,7 @@ export default defineComponent({
         </div>
 
         {wants.value.length === 0 && !loading.value ? (
-          <ElEmpty description={t("media.wants_empty")} />
+          <UiEmpty description={t("media.wants_empty")} />
         ) : (
           <>
             <div class="ol-wants-list">
@@ -228,19 +233,19 @@ export default defineComponent({
                         {want.year ? <span class="ol-wants-year"> ({want.year})</span> : null}
                       </div>
                       <div class="ol-wants-tags">
-                        <ElTag size="small" type="info">
+                        <UiTag size="small" type="info">
                           {want.media_type === "tv" ? t("media.type_tv") : t("media.type_movie")}
-                        </ElTag>
+                        </UiTag>
                         {want.release_date ? (
                           <span class="ol-wants-date">{want.release_date}</span>
                         ) : null}
                         {dl ? (
-                          <ElTag size="small" type={STATUS_TYPE[dl.status] ?? "info"}>
+                          <UiTag size="small" type={STATUS_TYPE[dl.status] ?? "info"}>
                             {t(STATUS_LABEL[dl.status] ?? "media.wants_status_pending")}
                             {dl.status === MediaDownloadStatus.Downloading
                               ? ` ${Math.round(dl.progress)}%`
                               : ""}
-                          </ElTag>
+                          </UiTag>
                         ) : null}
                         {dl?.error ? (
                           <span class="ol-wants-error" title={dl.error}>
@@ -252,17 +257,17 @@ export default defineComponent({
                     <div class="ol-wants-actions">
                       {dl && (dl.status === MediaDownloadStatus.Pending ||
                         dl.status === MediaDownloadStatus.Downloading) ? (
-                        <ElButton size="small" onClick={() => void cancelDownload(dl)}>
+                        <UiButton size="small" onClick={() => void cancelDownload(dl)}>
                           {t("media.wants_cancel")}
-                        </ElButton>
+                        </UiButton>
                       ) : (
-                        <ElButton size="small" type="primary" onClick={() => openDownload(want)}>
+                        <UiButton size="small" type="primary" onClick={() => openDownload(want)}>
                           {t("media.wants_download")}
-                        </ElButton>
+                        </UiButton>
                       )}
-                      <ElButton size="small" text={true} onClick={() => void removeWant(want)}>
+                      <UiButton size="small" text={true} onClick={() => void removeWant(want)}>
                         {t("media.remove")}
-                      </ElButton>
+                      </UiButton>
                     </div>
                   </div>
                 )
@@ -281,73 +286,88 @@ export default defineComponent({
           </>
         )}
 
-        <ElDialog
-          modelValue={dialogVisible.value}
-          title={t("media.wants_download_title", { title: current.value?.title ?? "" })}
-          width="520px"
-          appendToBody={true}
-          onUpdate:modelValue={(v: boolean) => (dialogVisible.value = v)}
+        <UiDialog
+          open={dialogVisible.value}
+          onOpenChange={(open: boolean) => (dialogVisible.value = open)}
         >
-          {{
-            default: () => (
-              <div class="ol-dialog-body">
-                <div class="ol-dialog-field">
-                  <span class="ol-dialog-label">{t("media.wants_library")}</span>
-                  <ElSelect
-                    modelValue={form.value.libraryId}
-                    size="small"
-                    style={{ width: "260px" }}
-                    onUpdate:modelValue={(v: number) => (form.value.libraryId = Number(v))}
-                  >
-                    {libraries.value.map((lib) => (
-                      <ElOption key={lib.id} label={`${lib.name}（${lib.path}）`} value={lib.id} />
-                    ))}
-                  </ElSelect>
-                </div>
-                <div class="ol-dialog-field">
-                  <span class="ol-dialog-label">{t("media.wants_tool")}</span>
-                  <ElSelect
-                    modelValue={form.value.tool}
-                    size="small"
-                    style={{ width: "260px" }}
-                    onUpdate:modelValue={(v: string) => (form.value.tool = v)}
-                  >
-                    {(tools.value.length > 0 ? tools.value : TOOLS.map((x) => x.value)).map(
-                      (name) => (
-                        <ElOption
-                          key={name}
-                          label={TOOLS.find((x) => x.value === name.toLowerCase())?.label ?? name}
-                          value={name}
+          <UiDialogPortal>
+            <UiDialogBackdrop />
+            <UiDialogPopup style={{ "--ui-dialog-width": "520px" }}>
+              <UiDialogHeader>
+                <UiDialogTitle>
+                  {t("media.wants_download_title", { title: current.value?.title ?? "" })}
+                </UiDialogTitle>
+              </UiDialogHeader>
+              <UiDialogBody>
+                <div class="ol-dialog-body">
+                  <div class="ol-dialog-field">
+                    <span class="ol-dialog-label">{t("media.wants_library")}</span>
+                    <UiSelect
+                      modelValue={form.value.libraryId}
+                      size="small"
+                      style={{ width: "260px" }}
+                      onUpdate:modelValue={(v: number) => (form.value.libraryId = Number(v))}
+                    >
+                      {libraries.value.map((lib) => (
+                        <UiSelectOption
+                          key={lib.id}
+                          label={`${lib.name}（${lib.path}）`}
+                          value={lib.id}
                         />
-                      ),
-                    )}
-                  </ElSelect>
+                      ))}
+                    </UiSelect>
+                  </div>
+                  <div class="ol-dialog-field">
+                    <span class="ol-dialog-label">{t("media.wants_tool")}</span>
+                    <UiSelect
+                      modelValue={form.value.tool}
+                      size="small"
+                      style={{ width: "260px" }}
+                      onUpdate:modelValue={(v: string) => (form.value.tool = v)}
+                    >
+                      {(tools.value.length > 0 ? tools.value : TOOLS.map((x) => x.value)).map(
+                        (name) => (
+                          <UiSelectOption
+                            key={name}
+                            label={TOOLS.find((x) => x.value === name.toLowerCase())?.label ?? name}
+                            value={name}
+                          />
+                        ),
+                      )}
+                    </UiSelect>
+                  </div>
+                  <div class="ol-dialog-field">
+                    <span class="ol-dialog-label">{t("media.wants_url")}</span>
+                    <UiInput
+                      modelValue={form.value.url}
+                      type="textarea"
+                      rows={4}
+                      placeholder="magnet:?xt=urn:btih:... 或 https://..."
+                      onUpdate:modelValue={(v: string) => (form.value.url = v)}
+                    />
+                  </div>
+                  <span class="ol-dialog-hint">{t("media.wants_hint")}</span>
                 </div>
-                <div class="ol-dialog-field">
-                  <span class="ol-dialog-label">{t("media.wants_url")}</span>
-                  <ElInput
-                    modelValue={form.value.url}
-                    type="textarea"
-                    rows={4}
-                    placeholder="magnet:?xt=urn:btih:... 或 https://..."
-                    onUpdate:modelValue={(v: string) => (form.value.url = v)}
-                  />
+              </UiDialogBody>
+              <UiDialogFooter>
+                <div class="ol-dialog-footer">
+                  <UiDialogClose asChild>
+                    <UiButton onClick={() => (dialogVisible.value = false)}>
+                      {t("media.wants_cancel")}
+                    </UiButton>
+                  </UiDialogClose>
+                  <UiButton
+                    type="primary"
+                    loading={submitting.value}
+                    onClick={() => void submit()}
+                  >
+                    {t("media.wants_submit")}
+                  </UiButton>
                 </div>
-                <span class="ol-dialog-hint">{t("media.wants_hint")}</span>
-              </div>
-            ),
-            footer: () => (
-              <div class="ol-dialog-footer">
-                <ElButton onClick={() => (dialogVisible.value = false)}>
-                  {t("media.wants_cancel")}
-                </ElButton>
-                <ElButton type="primary" loading={submitting.value} onClick={() => void submit()}>
-                  {t("media.wants_submit")}
-                </ElButton>
-              </div>
-            ),
-          }}
-        </ElDialog>
+              </UiDialogFooter>
+            </UiDialogPopup>
+          </UiDialogPortal>
+        </UiDialog>
       </div>
     )
   },

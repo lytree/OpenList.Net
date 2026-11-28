@@ -179,14 +179,14 @@ await refreshReq
 check("刷新重新拉取", true, "")
 
 // ---------- 5. 导航：dashboard 已放开，plugins 已移除 ----------
-const navTexts = (await page.locator(".ol-manage-menu .el-menu-item").allInnerTexts()).map((s) =>
+const navTexts = (await page.locator(".ol-manage-menu .ol-manage-item").allInnerTexts()).map((s) =>
   s.replace(/\s+/g, " ").trim(),
 )
 check("导航 12 项", navTexts.length === 12, navTexts.join(","))
 check("导航无 Plugins", !navTexts.some((t) => /Plugins/i.test(t)), navTexts.join(","))
 check("导航首项为 Dashboard", navTexts[0] === "Dashboard", navTexts[0])
 check("Dashboard 未标 (soon)", !navTexts[0].includes("soon"), navTexts[0])
-const disabledCount = await page.locator(".ol-manage-menu .el-menu-item.is-disabled").count()
+const disabledCount = await page.locator(".ol-manage-menu .ol-manage-item.is-disabled").count()
 // about 在 §38 放开后，导航里没有任何 (soon) —— 12 项全部可点
 check("导航无未就绪项", disabledCount === 0, `disabled=${disabledCount}`)
 

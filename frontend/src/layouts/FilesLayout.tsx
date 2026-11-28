@@ -1,8 +1,7 @@
 import { computed, defineComponent, ref, watch } from "vue"
 import { RouterLink, RouterView, useRoute, useRouter } from "vue-router"
-import { ElAvatar, ElDropdown, ElDropdownItem, ElDropdownMenu, ElTooltip } from "element-plus"
-import { UiButton, UiDialog, UiDialogBackdrop, UiDialogBody, UiDialogClose, UiDialogFooter, UiDialogHeader, UiDialogPopup, UiDialogPortal, UiDialogTitle, UiIcon, UiInput, toast } from "~/ui"
-import { ArrowDown, Menu, Moon, Sunny, SwitchButton } from "@element-plus/icons-vue"
+import { UiAvatar, UiButton, UiDialog, UiDialogBackdrop, UiDialogBody, UiDialogClose, UiDialogFooter, UiDialogHeader, UiDialogPopup, UiDialogPortal, UiDialogTitle, UiDropdown, UiDropdownItem, UiDropdownMenu, UiIcon, UiInput, UiTooltip, toast } from "~/ui"
+import { ArrowDown, Menu, Moon, Sunny, SwitchButton } from "~/ui/icons"
 import { availableLanguages, locale, setLocale, t } from "~/i18n"
 import { updateMe } from "~/api/auth"
 import { useSettingsStore } from "~/stores/settings"
@@ -96,7 +95,7 @@ export default defineComponent({
 
     return () => (
       <div class="ol-view">
-        <header class="ol-view-header el-header">
+        <header class="ol-view-header">
           <div class="ol-view-header-inner">
             <UiButton
               class="ol-view-menu-btn"
@@ -124,7 +123,7 @@ export default defineComponent({
 
             {/* 文件门面的顶栏不再挂任何板块链接：品牌之后直接是右侧功能区。 */}
             <div class="ol-view-header-right">
-              <ElDropdown
+              <UiDropdown
                 trigger="click"
                 onCommand={(code: string) => setLocale(code)}
                 v-slots={{
@@ -134,33 +133,33 @@ export default defineComponent({
                     </UiButton>
                   ),
                   dropdown: () => (
-                    <ElDropdownMenu>
+                    <UiDropdownMenu>
                       {availableLanguages.map((lang) => (
-                        <ElDropdownItem command={lang.code} disabled={lang.code === locale.value}>
+                        <UiDropdownItem command={lang.code} disabled={lang.code === locale.value}>
                           {lang.name}
-                        </ElDropdownItem>
+                        </UiDropdownItem>
                       ))}
-                    </ElDropdownMenu>
+                    </UiDropdownMenu>
                   ),
                 }}
               />
 
-              <ElTooltip content={t("home.toolbar.toggle_theme")} placement="bottom">
+              <UiTooltip content={t("home.toolbar.toggle_theme")} placement="bottom">
                 <UiButton text={true} circle={true} onClick={toggle}>
                   <UiIcon>{isDark.value ? <Sunny /> : <Moon />}</UiIcon>
                 </UiButton>
-              </ElTooltip>
+              </UiTooltip>
 
               {user.isLogin ? (
-                <ElDropdown
+                <UiDropdown
                   trigger="click"
                   onCommand={onUserCommand}
                   v-slots={{
                     default: () => (
                       <span class="ol-user">
-                        <ElAvatar size={26}>
+                        <UiAvatar size={26}>
                           {(user.username || "?").slice(0, 1).toUpperCase()}
-                        </ElAvatar>
+                        </UiAvatar>
                         <span class="ol-user-name">{user.username}</span>
                         <UiIcon size={12}>
                           <ArrowDown />
@@ -168,18 +167,18 @@ export default defineComponent({
                       </span>
                     ),
                     dropdown: () => (
-                      <ElDropdownMenu>
-                        <ElDropdownItem command="manage">{t("global.nav_manage")}</ElDropdownItem>
-                        <ElDropdownItem command="password">
+                      <UiDropdownMenu>
+                        <UiDropdownItem command="manage">{t("global.nav_manage")}</UiDropdownItem>
+                        <UiDropdownItem command="password">
                           {t("global.change_password")}
-                        </ElDropdownItem>
-                        <ElDropdownItem command="logout" divided={true}>
+                        </UiDropdownItem>
+                        <UiDropdownItem command="logout" divided={true}>
                           <UiIcon>
                             <SwitchButton />
                           </UiIcon>
                           {t("global.logout")}
-                        </ElDropdownItem>
-                      </ElDropdownMenu>
+                        </UiDropdownItem>
+                      </UiDropdownMenu>
                     ),
                   }}
                 />
@@ -226,8 +225,8 @@ export default defineComponent({
               style={{
                 border: "none",
                 background:
-                  lang.code === locale.value ? "var(--el-color-primary-light-9)" : "transparent",
-                color: lang.code === locale.value ? "var(--el-color-primary)" : "var(--ol-text)",
+                  lang.code === locale.value ? "var(--ol-brand-light-9)" : "transparent",
+                color: lang.code === locale.value ? "var(--ol-brand)" : "var(--ol-text)",
                 textAlign: "left",
                 cursor: "pointer",
                 font: "inherit",
@@ -249,9 +248,9 @@ export default defineComponent({
           {user.isLogin ? (
             <>
               <div class="ol-view-drawer-user">
-                <ElAvatar size={28}>
+                <UiAvatar size={28}>
                   {(user.username || "?").slice(0, 1).toUpperCase()}
-                </ElAvatar>
+                </UiAvatar>
                 <span class="ol-user-name">{user.username}</span>
               </div>
               {user.isLogin && (

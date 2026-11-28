@@ -1,0 +1,67 @@
+@use "../styles/mixins" as *;
+
+// ============================================================================
+// Tabs —— shadcn/ui 的 Tabs 视觉
+// ----------------------------------------------------------------------------
+// 默认变体是 shadcn 的胶囊列表：muted 底的「槽」+ 选中项浮起的白块。
+// 标签栏保留横向滚动（设置页有 12 个分组，窄屏放不下）。
+// ============================================================================
+
+.ui-tabs {
+  box-sizing: border-box;
+}
+
+.ui-tabs__list {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  max-width: 100%;
+  padding: 4px;
+  border-radius: var(--ui-radius-lg);
+  background-color: var(--ui-muted);
+  overflow-x: auto;
+  scrollbar-width: none;
+
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+.ui-tabs__trigger {
+  flex: 0 0 auto;
+  height: 28px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  color: var(--ui-muted-foreground);
+  font-family: inherit;
+  font-size: var(--ui-font-md);
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+
+  @include color-transition;
+  @include focus-ring;
+  @include disabled-state;
+
+  // 选中态：白色浮块 + 正文色文字，与 shadcn 的 TabsTrigger 一致
+  &[data-state="active"] {
+    background-color: var(--ui-card);
+    color: var(--ui-foreground);
+    box-shadow: var(--ui-shadow-sm);
+  }
+
+  &:hover:not([data-state="active"]):not(:disabled) {
+    color: var(--ui-foreground);
+  }
+}
+
+.ui-tabs__content {
+  padding-top: 16px;
+
+  &[hidden] {
+    display: none;
+  }
+}

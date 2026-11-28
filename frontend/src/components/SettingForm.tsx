@@ -1,6 +1,5 @@
 import { defineComponent } from "vue"
-import { ElInput, ElInputNumber, ElSwitch } from "element-plus"
-import { UiSelect, UiSelectOption, UiTag } from "~/ui"
+import { UiInput, UiInputNumber, UiSelect, UiSelectOption, UiSwitch, UiTag } from "~/ui"
 import { SettingFlag, type SettingItem } from "~/api/types"
 import { t } from "~/i18n"
 
@@ -64,7 +63,7 @@ export default defineComponent({
       switch (item.type) {
         case "bool":
           return (
-            <ElSwitch
+            <UiSwitch
               modelValue={value === "true"}
               disabled={locked}
               onUpdate:modelValue={(v: string | number | boolean) => emit(v ? "true" : "false")}
@@ -73,7 +72,7 @@ export default defineComponent({
         case "number":
         case "float":
           return (
-            <ElInputNumber
+            <UiInputNumber
               modelValue={value === "" ? undefined : Number(value)}
               disabled={locked}
               step={item.type === "float" ? 0.1 : 1}
@@ -99,7 +98,7 @@ export default defineComponent({
           )
         case "text":
           return (
-            <ElInput
+            <UiInput
               type="textarea"
               rows={4}
               modelValue={value}
@@ -109,7 +108,7 @@ export default defineComponent({
           )
         case "multipath":
           return (
-            <ElInput
+            <UiInput
               type="textarea"
               rows={4}
               modelValue={value}
@@ -120,7 +119,7 @@ export default defineComponent({
           )
         default:
           return (
-            <ElInput
+            <UiInput
               modelValue={value}
               disabled={locked}
               onUpdate:modelValue={(v: string) => emit(v)}

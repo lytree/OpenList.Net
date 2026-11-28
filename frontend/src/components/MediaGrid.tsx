@@ -1,5 +1,5 @@
 import { defineComponent, ref, type PropType } from "vue"
-import { Star, StarFilled, VideoCamera } from "@element-plus/icons-vue"
+import { Star, StarFilled, VideoCamera } from "~/ui/icons"
 import { UiEmpty, UiIcon, UiTag } from "~/ui"
 import { MediaItemStatus, mediaImageLink, type MediaItem } from "~/api/media"
 import { t } from "~/i18n"

@@ -1,18 +1,17 @@
 @use "../styles/mixins" as *;
 
 // ============================================================================
-// Input —— shadcn/ui 的 Input（1px 描边 + 6px 圆角 + focus 时主色环）
+// Input —— shadcn/ui 的 Input（1px 描边 + 8px 圆角 + focus 时 3px 主色环）
 // ----------------------------------------------------------------------------
 // 结构是「壳 + 原生控件」：壳负责描边/圆角/高度，控件负责撑满剩余宽度。
 // 前缀图标、清除键、密码眼睛都在壳里当 flex 子项，所以不需要绝对定位叠层。
 //
-// 高度与 UiButton 的 sm/md/lg 一一对应 —— 同一行里的按钮与输入框必然等高，
-// 这正是截图里工具条看起来「一条线」的原因。
+// 默认 36px（shadcn 的 h-9），与 UiButton 的 md 档同高；sm/lg 分别对应 h-8/h-10。
 // ============================================================================
 
 .ui-input {
-  --ui-input-h: var(--ui-control-sm);
-  --ui-input-pad: 10px;
+  --ui-input-h: var(--ui-control-md);
+  --ui-input-pad: 12px;
 
   box-sizing: border-box;
   display: inline-flex;
@@ -22,8 +21,8 @@
   height: var(--ui-input-h);
   padding: 0 var(--ui-input-pad);
   border: 1px solid var(--ui-input);
-  border-radius: var(--ui-radius-sm);
-  background-color: var(--ui-card);
+  border-radius: var(--ui-radius);
+  background-color: transparent;
   color: var(--ui-foreground);
 
   @include color-transition;
@@ -35,7 +34,7 @@
 
   &:focus-within {
     border-color: var(--ui-primary);
-    outline: 2px solid var(--ui-ring);
+    outline: var(--ui-ring-width) solid var(--ui-ring);
     outline-offset: 0;
   }
 
@@ -126,7 +125,7 @@
 
   &--md {
     --ui-input-h: var(--ui-control-md);
-    --ui-input-pad: 11px;
+    --ui-input-pad: 12px;
 
     .ui-input__control {
       font-size: var(--ui-font-md);

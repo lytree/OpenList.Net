@@ -5,8 +5,8 @@ import { useTheme } from "./useTheme"
  * 品牌色注入。
  *
  * 站点设置里的 `main_color`（或部署注入的 `OPENLIST_CONFIG.main_color`）是唯一真源，
- * 这里把它换算成 Element Plus 需要的一整套 `--el-color-primary*` 变量。
- * 不这么做的话，只有「主色」变了，hover/边框/浅底色仍是 EP 默认蓝，观感割裂。
+ * 这里把它换算成整套 `--ol-brand*` 变量（主色 + 深色档 + 浅 3/5/7/8/9 档）。
+ * 不这么做的话，只有「主色」变了，hover / 边框 / 浅底色仍是默认色，观感割裂。
  */
 function parseHex(hex: string): [number, number, number] {
   const raw = hex.replace("#", "").trim()
@@ -78,15 +78,14 @@ export function applyBrandColor(color: string, dark: boolean) {
   const primary = palette ? palette.primary : seed
 
   root.setProperty("--ol-brand", primary)
-  root.setProperty("--el-color-primary", primary)
   root.setProperty(
-    "--el-color-primary-dark-2",
+    "--ol-brand-dark",
     palette ? palette.dark2 : mix(seed, "#000000", 0.2),
   )
 
   for (const step of LIGHT_STEPS) {
     root.setProperty(
-      `--el-color-primary-light-${step}`,
+      `--ol-brand-light-${step}`,
       palette ? palette.steps[step] : mix(seed, base, step / 10),
     )
   }

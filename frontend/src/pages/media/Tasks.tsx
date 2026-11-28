@@ -1,8 +1,7 @@
 import { computed, defineComponent, onMounted, onUnmounted, ref } from "vue"
 import { useRouter } from "vue-router"
-import { ElProgress, ElTooltip } from "element-plus"
-import { UiButton, UiEmpty, UiIcon, UiTag } from "~/ui"
-import { Refresh } from "@element-plus/icons-vue"
+import { UiButton, UiEmpty, UiIcon, UiProgress, UiTag, UiTooltip } from "~/ui"
+import { Refresh } from "~/ui/icons"
 import {
   mediaListScanTasks,
   mediaListScrapeTasks,
@@ -148,7 +147,7 @@ export default defineComponent({
                             })}
                       </div>
                       {scan.is_running ? (
-                        <ElProgress
+                        <UiProgress
                           percentage={scanPercent(scan)}
                           strokeWidth={4}
                           showText={false}
@@ -194,20 +193,20 @@ export default defineComponent({
                       })}
                     </div>
                     {status.running && status.batch_size > 0 ? (
-                      <ElProgress
+                      <UiProgress
                         percentage={Math.min(
                           100,
                           Math.round((status.batch_done / status.batch_size) * 100),
                         )}
                         strokeWidth={4}
-                        status={status.failed > 0 ? "exception" : undefined}
+                        status={status.failed > 0 ? "error" : "default"}
                       />
                     ) : null}
                   </div>
                   {status.error ? (
-                    <ElTooltip content={status.error} placement="left">
+                    <UiTooltip content={status.error} placement="left">
                       <span class="olm-task-error">{t("media.tasks_failed_count", { count: status.failed })}</span>
-                    </ElTooltip>
+                    </UiTooltip>
                   ) : (
                     <div class="olm-task-times">
                       <div class="olm-task-muted">

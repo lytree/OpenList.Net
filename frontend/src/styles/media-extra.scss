@@ -62,8 +62,8 @@
 }
 
 .ol-media-chip-tag.is-on {
-  background: var(--el-color-primary);
-  border-color: var(--el-color-primary);
+  background: var(--ol-brand);
+  border-color: var(--ol-brand);
   color: #fff;
 }
 
@@ -87,7 +87,7 @@
   align-items: center;
   gap: 6px;
   padding: var(--ol-space-3) var(--ol-space-2);
-  border: 1px solid var(--el-border-color-light);
+  border: 1px solid var(--ol-border-subtle);
   border-radius: var(--ol-radius-lg);
   background: var(--ol-bg-surface);
   transition:
@@ -106,7 +106,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  background: var(--el-fill-color-light);
+  background: var(--ol-bg-tint-light);
   color: var(--ol-text-secondary);
   font-size: 22px;
   font-weight: 600;
@@ -195,7 +195,7 @@
 }
 
 .ol-media-taxonomy-chip:hover {
-  border-color: var(--el-color-primary-light-5);
+  border-color: var(--ol-brand-light-5);
 }
 
 .ol-media-taxonomy-name {
@@ -209,7 +209,7 @@
 .ol-media-taxonomy-count {
   font-size: 11px;
   color: var(--ol-text-muted);
-  background: var(--el-fill-color-light);
+  background: var(--ol-bg-tint-light);
   border-radius: 999px;
   padding: 0 6px;
 }
@@ -227,7 +227,7 @@
   flex-direction: column;
   gap: 4px;
   padding: 16px 20px;
-  border: 1px solid var(--el-border-color-light);
+  border: 1px solid var(--ol-border-subtle);
   border-radius: var(--ol-radius-lg);
   background: var(--ol-bg-surface);
 }
@@ -252,7 +252,7 @@
 
 .ol-media-panel {
   padding: var(--ol-space-4);
-  border: 1px solid var(--el-border-color-light);
+  border: 1px solid var(--ol-border-subtle);
   border-radius: var(--ol-radius-lg);
   background: var(--ol-bg-surface);
 }
@@ -283,14 +283,14 @@
   flex: 1;
   height: 8px;
   border-radius: 999px;
-  background: var(--el-fill-color-light);
+  background: var(--ol-bg-tint-light);
   overflow: hidden;
 }
 
 .ol-media-bar-fill {
   height: 100%;
   border-radius: 999px;
-  background: var(--el-color-primary);
+  background: var(--ol-brand);
 }
 
 .ol-media-bar-value {
@@ -326,7 +326,7 @@
 }
 
 .ol-media-chip:hover {
-  border-color: var(--el-color-primary-light-5);
+  border-color: var(--ol-brand-light-5);
 }
 
 .ol-media-chip-avatar {
@@ -336,7 +336,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  background: var(--el-fill-color);
+  background: var(--ol-bg-tint);
   font-size: 11px;
   font-weight: 600;
 }
@@ -355,7 +355,7 @@
 .ol-media-playlist-card {
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--el-border-color-light);
+  border: 1px solid var(--ol-border-subtle);
   border-radius: var(--ol-radius-lg);
   overflow: hidden;
   background: var(--ol-bg-surface);
@@ -370,7 +370,7 @@
   display: grid;
   gap: 1px;
   height: 116px;
-  background: var(--el-fill-color-light);
+  background: var(--ol-bg-tint-light);
   cursor: pointer;
 }
 
@@ -465,7 +465,7 @@
   flex: none;
   border-radius: var(--ol-radius-sm);
   overflow: hidden;
-  background: var(--el-fill-color-light);
+  background: var(--ol-bg-tint-light);
   cursor: pointer;
 }
 
@@ -512,8 +512,8 @@
 }
 
 .ol-media-queue-badge.is-watched {
-  color: var(--el-color-success);
-  background: var(--el-color-success-light-9);
+  color: var(--ol-success);
+  background: var(--ol-success-subtle);
 }
 
 /* ---- 口味页：最近观看列表 ---- */
@@ -561,8 +561,8 @@
 
 /* 正在播放的那一条：和条目详情页的文件行同一套高亮口径 */
 .ol-media-queue-row.is-playing {
-  border-color: var(--el-color-primary);
-  background: var(--el-color-primary-light-9);
+  border-color: var(--ol-brand);
+  background: var(--ol-brand-light-9);
 }
 
 /* ---- 连播导航条（位置 + 上一集/下一集） ---- */
@@ -596,7 +596,7 @@
 
 .ol-media-code {
   font-family: var(--ol-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
-  color: var(--el-color-warning);
+  color: var(--ol-warning);
 }
 
 /* ---- 字幕对话框 ---- */
@@ -634,7 +634,7 @@
 }
 
 .ol-media-playlist-cover-cell {
-  background: var(--el-fill-color);
+  background: var(--ol-bg-tint);
 }
 
 /* 管理台「元数据」列的运行态。
@@ -647,7 +647,7 @@
   min-width: 0;
 }
 
-.ol-media-scrape-progress .el-progress {
+.ol-media-scrape-progress .ui-progress {
   width: 100%;
 }
 
@@ -661,7 +661,7 @@
   min-width: 0;
 }
 
-.ol-media-scrape-progress .el-progress {
+.ol-media-scrape-progress .ui-progress {
   width: 100%;
 }
 

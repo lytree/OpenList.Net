@@ -1,7 +1,6 @@
 import { computed, defineComponent, ref, type PropType } from "vue"
 import { useRoute, useRouter } from "vue-router"
-import { ElSwitch } from "element-plus"
-import { UiButton, UiSelect, UiSelectOption, UiTag } from "~/ui"
+import { UiButton, UiSelect, UiSelectOption, UiSwitch, UiTag } from "~/ui"
 import { pathDir, pathJoin } from "~/utils/path"
 import { humanSize } from "~/utils/format"
 import { useSettingsStore } from "~/stores/settings"
@@ -143,7 +142,7 @@ export default defineComponent({
           </span>
           <div class="ol-preview-toolbar-right">
             <span class="ol-preview-hint">{t("home.preview.auto_next")}</span>
-            <ElSwitch
+            <UiSwitch
               modelValue={autoNext.value}
               size="small"
               onUpdate:modelValue={onToggleAutoNext}

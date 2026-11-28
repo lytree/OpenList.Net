@@ -1,8 +1,7 @@
 import { computed, defineComponent, nextTick, onMounted, onUnmounted, ref, watch } from "vue"
 import { useRoute, useRouter } from "vue-router"
-import { ElMessageBox } from "element-plus"
-import { UiButton, UiEmpty, UiIcon, UiTag, toast } from "~/ui"
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Delete, VideoPlay } from "@element-plus/icons-vue"
+import { UiButton, UiEmpty, UiIcon, UiTag, confirm, toast } from "~/ui"
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Delete, VideoPlay } from "~/ui/icons"
 import {
   mediaBatchStates,
   mediaGetPlaylist,
@@ -356,15 +355,12 @@ export default defineComponent({
     async function remove(item: MediaItem) {
       const current = playlist.value
       if (!current || busy.value) return
-      try {
-        await ElMessageBox.confirm(
-          t("media.confirm_remove_playlist_item", { title: item.title }),
-          t("media.remove"),
-          { type: "warning" },
-        )
-      } catch {
-        return
-      }
+      const ok = await confirm({
+        title: t("media.remove"),
+        description: t("media.confirm_remove_playlist_item", { title: item.title }),
+        danger: true,
+      })
+      if (!ok) return
       busy.value = true
       try {
         const resp = await mediaRemovePlaylistItem(current.id, item.id)

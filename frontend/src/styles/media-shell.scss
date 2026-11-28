@@ -32,7 +32,7 @@
   gap: var(--ol-space-4);
   padding: 16px 10px 12px;
   box-sizing: border-box;
-  border-right: 1px solid var(--el-border-color-light);
+  border-right: 1px solid var(--ol-border-subtle);
   background: var(--ol-bg-surface);
 }
 
@@ -69,7 +69,7 @@
   width: 28px;
   height: 28px;
   border-radius: var(--ol-radius-md);
-  background: var(--el-color-primary);
+  background: var(--ol-brand);
   color: #fff;
   font-weight: 700;
   font-size: 15px;
@@ -122,8 +122,8 @@
 }
 
 .olm-nav-link.is-active {
-  color: var(--el-color-primary);
-  background: color-mix(in srgb, var(--el-color-primary) 12%, transparent);
+  color: var(--ol-brand);
+  background: color-mix(in srgb, var(--ol-brand) 12%, transparent);
   font-weight: 600;
 }
 
@@ -137,7 +137,7 @@
   text-align: left;
   cursor: pointer;
   /* 与「按用户」的分组区别开：私有入口比公开栏目弱一级，用虚线暗示「另一侧」。 */
-  border-top: 1px dashed var(--el-border-color-lighter);
+  border-top: 1px dashed var(--ol-border-faint);
   border-radius: 0 0 var(--ol-radius-md) var(--ol-radius-md);
   margin-top: 6px;
   padding-top: 6px;
@@ -160,14 +160,14 @@
 .olm-nav-sep {
   height: 1px;
   margin: 10px 4px;
-  background: var(--el-border-color-lighter);
+  background: var(--ol-border-faint);
 }
 
 /* 左栏底部（管理台）：与导航同一种行，靠一条上边框和上面隔开。 */
 .olm-side-foot {
   flex: none;
   padding-top: 8px;
-  border-top: 1px solid var(--el-border-color-lighter);
+  border-top: 1px solid var(--ol-border-faint);
 }
 
 .olm-side-link {
@@ -206,7 +206,7 @@
   z-index: 100;
   background: color-mix(in srgb, var(--ol-bg-surface) 88%, transparent);
   backdrop-filter: saturate(140%) blur(8px);
-  border-bottom: 1px solid var(--el-border-color-light);
+  border-bottom: 1px solid var(--ol-border-subtle);
 }
 
 .olm-header-inner {
@@ -221,7 +221,7 @@
 }
 
 /* 汉堡键与工具条上的品牌都只在窄屏出现（左栏在那一档收成抽屉）。
-   选择器要带上 `.olm-header`：Element Plus 的 `.el-button` 也是 0,1,0，只写单个类
+   选择器要带上 `.olm-header`：`.ui-button` 按钮类样式同样是 0,1,0，只写单个类
    谁生效取决于样式注入顺序 —— 桌面上就会冒出一个点了没用的汉堡键。 */
 .olm-header .olm-menu-btn {
   display: none;
@@ -274,7 +274,7 @@
 }
 
 .olm-footer a:hover {
-  color: var(--el-color-primary);
+  color: var(--ol-brand);
 }
 
 .olm-footer-sep {
@@ -305,7 +305,7 @@
 }
 
 .ol-media-remove:hover {
-  background: var(--el-color-danger);
+  background: var(--ol-danger);
 }
 
 /* ---------------------------------------------------------------- 观看历史 */
@@ -321,7 +321,7 @@
   font-weight: 600;
   color: var(--ol-text-secondary);
   padding-bottom: 8px;
-  border-bottom: 1px solid var(--el-border-color-lighter);
+  border-bottom: 1px solid var(--ol-border-faint);
   margin-bottom: var(--ol-space-2);
 }
 
@@ -397,7 +397,7 @@
 .olm-history-track-fill {
   height: 100%;
   border-radius: 2px;
-  background: var(--el-color-primary);
+  background: var(--ol-brand);
   transition: width 0.2s ease;
 }
 
@@ -430,7 +430,7 @@
 .olm-task-list {
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--el-border-color-light);
+  border: 1px solid var(--ol-border-subtle);
   border-radius: var(--ol-radius-lg);
   overflow: hidden;
 }
@@ -441,7 +441,7 @@
   justify-content: space-between;
   gap: var(--ol-space-4);
   padding: 12px 16px;
-  border-bottom: 1px solid var(--el-border-color-lighter);
+  border-bottom: 1px solid var(--ol-border-faint);
   background: var(--ol-bg-surface);
 }
 
@@ -489,7 +489,7 @@
 .olm-task-error {
   flex: none;
   font-size: 12px;
-  color: var(--el-color-danger);
+  color: var(--ol-danger);
   cursor: help;
 }
 
@@ -531,7 +531,7 @@
     pointer-events: auto;
   }
 
-  /* 同上：带 `.olm-header` 才盖得住 `.el-button` 的 display。 */
+  /* 同上：带 `.olm-header` 才盖得住 `.ui-button` 的 display。 */
   .olm-header .olm-menu-btn {
     display: inline-flex;
   }
@@ -551,7 +551,7 @@
 
 @media (max-width: 600px) {
   /* 工具条上位置很紧：语言切换收起来（它是低频动作），主题按钮只占 32px，留着。
-     带 `.olm-header` 才盖得住 Element Plus 的 `.el-button`。 */
+     带 `.olm-header` 才盖得住 `.ui-button`。 */
   .olm-header .olm-lang {
     display: none;
   }
@@ -569,8 +569,8 @@
     height: 45px;
   }
 
-  /* 提高一格选择器：Element Plus 的 `.el-button` 也是 0,1,0，靠后加载会盖掉
-     `.olm-history-play` 的 display:none（按钮类样式是按需注入的，顺序不由我们控制）。 */
+  /* 提高一格选择器：`.ui-button` 也是 0,1,0，靠后加载会盖掉
+     `.olm-history-play` 的 display:none（按钮类样式由组件自身 import，顺序不由我们控制）。 */
   .olm-history-row .olm-history-play {
     display: none;
   }

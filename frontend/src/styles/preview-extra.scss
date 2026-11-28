@@ -44,7 +44,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  color: var(--el-text-color-placeholder);
+  color: var(--ol-text-placeholder);
   font-size: 13px;
   pointer-events: none;
 }
@@ -63,7 +63,6 @@
   cursor: pointer;
 }
 
-.ol-video360-tap .el-icon,
 .ol-video360-tap [data-slot="icon"] {
   font-size: 44px;
 }
@@ -106,7 +105,7 @@
   top: 50%;
   transform: translateY(-50%);
   text-align: center;
-  color: var(--el-text-color-placeholder);
+  color: var(--ol-text-placeholder);
   font-size: 13px;
   pointer-events: none;
 }

@@ -67,15 +67,15 @@
   gap: var(--ol-space-2);
   padding: var(--ol-space-4);
   margin-bottom: var(--ol-space-3);
-  border: 1px dashed var(--el-border-color-darker);
+  border: 1px dashed var(--ol-border-stronger);
   border-radius: var(--ol-radius-md);
   text-align: center;
   transition: border-color 0.15s, background-color 0.15s;
 }
 
 .ol-br-drop.is-dragging {
-  border-color: var(--el-color-primary);
-  background: var(--el-color-primary-light-9);
+  border-color: var(--ol-brand);
+  background: var(--ol-brand-light-9);
 }
 
 .ol-br-drop-text {
@@ -141,7 +141,7 @@
 }
 
 .ol-br-summary-cell.is-bad {
-  color: var(--el-color-danger);
+  color: var(--ol-danger);
   font-weight: 600;
 }
 
@@ -172,15 +172,15 @@
 }
 
 .ol-br-log-row.is-error .ol-br-log-msg {
-  color: var(--el-color-danger);
+  color: var(--ol-danger);
 }
 
 .ol-br-log-row.is-warn .ol-br-log-msg {
-  color: var(--el-color-warning);
+  color: var(--ol-warning);
 }
 
 .ol-br-log-row.is-success .ol-br-log-msg {
-  color: var(--el-color-success);
+  color: var(--ol-success);
 }
 
 .ol-br-log-placeholder {

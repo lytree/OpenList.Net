@@ -9,8 +9,8 @@
 // ============================================================================
 
 .ui-input-number {
-  --ui-input-h: var(--ui-control-sm);
-  --ui-input-pad: 10px;
+  --ui-input-h: var(--ui-control-md);
+  --ui-input-pad: 12px;
 
   box-sizing: border-box;
   display: inline-flex;
@@ -20,8 +20,8 @@
   height: var(--ui-input-h);
   padding: 0 4px 0 var(--ui-input-pad);
   border: 1px solid var(--ui-input);
-  border-radius: var(--ui-radius-sm);
-  background-color: var(--ui-card);
+  border-radius: var(--ui-radius);
+  background-color: transparent;
   color: var(--ui-foreground);
 
   @include color-transition;
@@ -32,7 +32,7 @@
 
   &[data-focus="true"] {
     border-color: var(--ui-primary);
-    outline: 2px solid var(--ui-ring);
+    outline: var(--ui-ring-width) solid var(--ui-ring);
     outline-offset: 0;
   }
 

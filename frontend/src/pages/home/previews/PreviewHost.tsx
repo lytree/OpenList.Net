@@ -1,7 +1,7 @@
 import { computed, defineComponent, h, onErrorCaptured, ref, watch, type PropType } from "vue"
 import { useRoute, useRouter } from "vue-router"
 import { UiAlert, UiButton, UiIcon, UiSelect, UiSelectOption, UiTag } from "~/ui"
-import { Download, FullScreen, Link, Refresh } from "@element-plus/icons-vue"
+import { Download, FullScreen, Link, Refresh } from "~/ui/icons"
 import { useSettingsStore } from "~/stores/settings"
 import { humanSize, formatTime } from "~/utils/format"
 import { downloadLink, rawLink } from "~/utils/link"

@@ -1,7 +1,15 @@
 import { computed, defineComponent, ref } from "vue"
-import { ElInput, ElMessageBox, ElSwitch } from "element-plus"
-import { UiAlert, UiButton, UiCard, UiIcon, toast } from "~/ui"
-import { Download, Upload } from "@element-plus/icons-vue"
+import {
+  UiAlert,
+  UiButton,
+  UiCard,
+  UiIcon,
+  UiInput,
+  UiSwitch,
+  confirm,
+  toast,
+} from "~/ui"
+import { Download, Upload } from "~/ui/icons"
 import {
   createStorage,
   listMetas,
@@ -210,20 +218,18 @@ export default defineComponent({
         }
         const payload = opened.payload
         const counts = countBackup(payload)
-        try {
-          await ElMessageBox.confirm(
-            t("backup.confirm_body", {
+        if (
+          !(await confirm({
+            title: t("backup.confirm_title"),
+            description: t("backup.confirm_body", {
               ...counts,
               mode: t(override.value ? "backup.mode_override" : "backup.mode_add"),
             }),
-            t("backup.confirm_title"),
-            {
-              type: "warning",
-              confirmButtonText: t("backup.restore"),
-              cancelButtonText: t("global.cancel"),
-            },
-          )
-        } catch {
+            confirmText: t("backup.restore"),
+            cancelText: t("global.cancel"),
+            danger: true,
+          }))
+        ) {
           log("info", t("backup.cancelled"))
           return
         }
@@ -399,7 +405,7 @@ export default defineComponent({
 
             <div class="ol-br-field">
               <label class="ol-br-label">{t("backup.encrypt_password")}</label>
-              <ElInput
+              <UiInput
                 modelValue={password.value}
                 onUpdate:modelValue={(v: string) => (password.value = v)}
                 type="password"
@@ -468,7 +474,7 @@ export default defineComponent({
 
             <div class="ol-br-field">
               <label class="ol-br-label">{t("backup.restore_password")}</label>
-              <ElInput
+              <UiInput
                 modelValue={restorePassword.value}
                 onUpdate:modelValue={(v: string) => (restorePassword.value = v)}
                 type="password"
@@ -479,7 +485,7 @@ export default defineComponent({
             </div>
 
             <div class="ol-br-switch">
-              <ElSwitch
+              <UiSwitch
                 modelValue={override.value}
                 onUpdate:modelValue={(v: string | number | boolean) => (override.value = Boolean(v))}
               />

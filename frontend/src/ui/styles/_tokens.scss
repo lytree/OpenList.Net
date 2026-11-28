@@ -4,9 +4,9 @@
 // 为什么要有这一层，而不是组件里直接用 --ol-*：
 //   1. shadcn/ui 的组件样式只认语义（background / foreground / primary / muted /
 //      border / ring），换肤时只改这一层，组件一行不动；
-//   2. 站点主色是可配置的（useBrandColor 写 --el-color-primary），这里把
-//      --ui-primary 指向它，自研组件和 Element Plus 就能共用同一份主色，
-//      迁移期不会出现「按钮紫、标签灰」的两套观感；
+//   2. 站点主色是可配置的（useBrandColor 写 --ol-brand），这里把
+//      --ui-primary 指向它，组件与页面样式共用同一份主色，
+//      不会出现「按钮紫、标签灰」的两套观感；
 //   3. 深色不需要重复定义 —— --ol-* 在 html.dark 里已被重新赋值，
 //      CSS 变量的 var() 是运行时解析，--ui-* 自动跟随。
 // ============================================================================
@@ -16,6 +16,7 @@
   --ui-radius: 8px;
   --ui-radius-sm: 6px;
   --ui-radius-lg: 10px;
+  --ui-radius-xl: 12px;
   --ui-radius-full: 999px;
 
   /* ---- 表面与文字 ---- */
@@ -25,11 +26,6 @@
   --ui-card-foreground: var(--ol-text);
   --ui-popover: var(--ol-bg-surface);
   --ui-popover-foreground: var(--ol-text);
-  // 浮层（Tooltip / 下拉菜单）用「反相表面」：浅色下是近黑，深色下是提亮一档的紫灰。
-  // shadcn 的 tooltip 就是 `bg-primary text-primary-foreground`，直接反相会让深色主题
-  // 出现一块纯白提示条，所以这里给浮层单独一组值。
-  --ui-tooltip: #1c1827;
-  --ui-tooltip-foreground: #f6f4fb;
   // muted 是「次级填充」：次级按钮底、骨架屏、卡片页脚都用它。
   // --ol-bg-subtle(#faf8ff) 在白底上几乎不可见，所以用描边色混出中间调；
   // 第一行是不支持 color-mix 时的兜底（后一行无效则保留前一行）。
@@ -49,13 +45,13 @@
   --ui-border: var(--ol-border);
   --ui-border-strong: var(--ol-border-strong);
   // 「容器级」描边：卡片、面板这类大面积表面用的极淡描边。
-  // 迁移前 ElCard 走的是 --el-border-color-light(#ece7f6)，这里保持同一观感 ——
+  // 卡片走 --ol-border-subtle(#ece7f6)，保持「白容器 / 淡紫底」的明度差分层 ——
   // 卡片靠「白容器 / 淡紫底」的明度差分层，而不是靠一条硬边框。
   --ui-border-subtle: color-mix(in srgb, var(--ol-border) 55%, var(--ol-bg-surface));
   --ui-input: var(--ol-border);
 
-  /* ---- 主色：跟随站点品牌色（useBrandColor 写的就是 --el-color-primary） ---- */
-  --ui-primary: var(--el-color-primary, #722ed1);
+  /* ---- 主色：跟随站点品牌色（useBrandColor 写的就是 --ol-brand） ---- */
+  --ui-primary: var(--ol-brand, #722ed1);
   --ui-primary-foreground: #ffffff;
   --ui-primary-hover: color-mix(in srgb, var(--ui-primary) 88%, #000);
 
@@ -87,12 +83,13 @@
   --ui-control-sm: 32px;
   --ui-control-md: 36px;
   --ui-control-lg: 40px;
-  --ui-font-sm: 13px;
+  /* shadcn 的 text-sm 就是 14px；sm/md 保留两个别名方便组件按语义取用 */
+  --ui-font-sm: 14px;
   --ui-font-md: 14px;
 
   /* ---- 浮层层级 ----
        · popover/tooltip/menu：1900，高于批量操作条(1800)与右键菜单；
-       · modal：2100，压过 Element Plus 对话框(2001+)，迁移期两者可能同屏；
+       · modal：2100，压过一切页面级浮层；
        · toast：2200，永远在最上面 —— 提示被弹窗盖住就等于没提示。 */
   --ui-z-popover: 1900;
   --ui-z-modal: 2100;
@@ -106,11 +103,8 @@
 
 // 深色下只有「语义色本身」需要重算 —— 主色与描边已经由 --ol-* 覆盖。
 html.dark {
-  --ui-primary: var(--el-color-primary, #642ab5);
+  --ui-primary: var(--ol-brand, #642ab5);
   --ui-primary-foreground: #ffffff;
-
-  --ui-tooltip: #2b2540;
-  --ui-tooltip-foreground: #f2eeff;
 
   --ui-destructive: #f2555a;
   --ui-success: #3fbf5f;

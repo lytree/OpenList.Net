@@ -83,7 +83,7 @@ await page.waitForSelector(".ol-br-card", { timeout: 10000 })
 const cardCount = await page.locator(".ol-br-card").count()
 check("页面渲染三张卡（备份 / 恢复 / 日志）", cardCount === 3, `${cardCount}`)
 
-const navTexts = (await page.locator(".ol-manage-menu .el-menu-item").allInnerTexts()).map((s) =>
+const navTexts = (await page.locator(".ol-manage-menu .ol-manage-item").allInnerTexts()).map((s) =>
   s.replace(/\s+/g, " ").trim(),
 )
 check(
@@ -93,8 +93,8 @@ check(
 )
 check(
   "导航已无禁用项（about 也已放开）",
-  (await page.locator(".el-menu-item.is-disabled").count()) === 0,
-  `${await page.locator(".el-menu-item.is-disabled").count()}`,
+  (await page.locator(".ol-manage-item.is-disabled").count()) === 0,
+  `${await page.locator(".ol-manage-item.is-disabled").count()}`,
 )
 
 const backupCard = page.locator(".ol-br-card").first()

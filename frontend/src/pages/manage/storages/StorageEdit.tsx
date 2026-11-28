@@ -1,8 +1,20 @@
 import { defineComponent, reactive, ref, computed, watch } from "vue"
 import { useRoute, useRouter } from "vue-router"
-import { ElForm, ElFormItem, ElInput, ElInputNumber, ElSwitch } from "element-plus"
-import { UiAlert, UiButton, UiCard, UiIcon, UiSelect, UiSelectOption, toast } from "~/ui"
-import { ArrowLeft } from "@element-plus/icons-vue"
+import {
+  UiAlert,
+  UiButton,
+  UiCard,
+  UiForm,
+  UiFormField,
+  UiIcon,
+  UiInput,
+  UiInputNumber,
+  UiSelect,
+  UiSelectOption,
+  UiSwitch,
+  toast,
+} from "~/ui"
+import { ArrowLeft } from "~/ui/icons"
 import {
   createStorage,
   getDriverInfo,
@@ -228,63 +240,43 @@ export default defineComponent({
               />
             )}
 
-            <ElForm labelWidth="220px" labelPosition="right">
-              <ElFormItem label={t("storages.common.driver")}>
-                {{
-                  default: () => (
-                    <UiSelect
-                      modelValue={driver.value}
-                      disabled={editId.value != null}
-                      onUpdate:modelValue={(v: string | number | boolean) => (driver.value = v as string)}
-                    >
-                      {driverOptions.value.map((name) => (
-                        <UiSelectOption key={name} label={driverLabel(name)} value={name} />
-                      ))}
-                    </UiSelect>
-                  ),
-                }}
-              </ElFormItem>
-              <ElFormItem label={t("storages.common.mount_path")} required={true}>
-                {{
-                  default: () => (
-                    <ElInput
-                      modelValue={String(formModel["mount_path"] ?? "")}
-                      onUpdate:modelValue={(v: string) => (formModel["mount_path"] = v)}
-                    />
-                  ),
-                }}
-              </ElFormItem>
-              <ElFormItem label={t("storages.common.order")}>
-                {{
-                  default: () => (
-                    <ElInputNumber
-                      modelValue={Number(formModel["order"] ?? 0)}
-                      onUpdate:modelValue={(v: number | undefined) => (formModel["order"] = v ?? 0)}
-                    />
-                  ),
-                }}
-              </ElFormItem>
-              <ElFormItem label={t("storages.common.remark")}>
-                {{
-                  default: () => (
-                    <ElInput
-                      modelValue={(formModel["remark"] as string) ?? ""}
-                      onUpdate:modelValue={(v: string) => (formModel["remark"] = v)}
-                    />
-                  ),
-                }}
-              </ElFormItem>
-              <ElFormItem label={t("storages.common.storage_disabled")}>
-                {{
-                  default: () => (
-                    <ElSwitch
-                      modelValue={disabled.value}
-                      onUpdate:modelValue={(v: boolean | string | number) => (disabled.value = Boolean(v))}
-                    />
-                  ),
-                }}
-              </ElFormItem>
-            </ElForm>
+            <UiForm labelWidth="220px" labelPosition="right">
+              <UiFormField label={t("storages.common.driver")}>
+                <UiSelect
+                  modelValue={driver.value}
+                  disabled={editId.value != null}
+                  onUpdate:modelValue={(v: string | number | boolean) => (driver.value = v as string)}
+                >
+                  {driverOptions.value.map((name) => (
+                    <UiSelectOption key={name} label={driverLabel(name)} value={name} />
+                  ))}
+                </UiSelect>
+              </UiFormField>
+              <UiFormField label={t("storages.common.mount_path")} required={true}>
+                <UiInput
+                  modelValue={String(formModel["mount_path"] ?? "")}
+                  onUpdate:modelValue={(v: string) => (formModel["mount_path"] = v)}
+                />
+              </UiFormField>
+              <UiFormField label={t("storages.common.order")}>
+                <UiInputNumber
+                  modelValue={Number(formModel["order"] ?? 0)}
+                  onUpdate:modelValue={(v: number | undefined) => (formModel["order"] = v ?? 0)}
+                />
+              </UiFormField>
+              <UiFormField label={t("storages.common.remark")}>
+                <UiInput
+                  modelValue={(formModel["remark"] as string) ?? ""}
+                  onUpdate:modelValue={(v: string) => (formModel["remark"] = v)}
+                />
+              </UiFormField>
+              <UiFormField label={t("storages.common.storage_disabled")}>
+                <UiSwitch
+                  modelValue={disabled.value}
+                  onUpdate:modelValue={(v: boolean | string | number) => (disabled.value = Boolean(v))}
+                />
+              </UiFormField>
+            </UiForm>
 
             {info.value && (
               <>

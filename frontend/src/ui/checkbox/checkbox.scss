@@ -81,17 +81,9 @@
 
   /* ---- 尺寸：md 是表单里的默认档，sm 给列表/表格这种密集场景 ---- */
 
+  // shadcn 的 Checkbox 恒定 size-4（16px），尺寸档只影响文案
   &--md {
     gap: 9px;
     font-size: var(--ui-font-md);
-
-    .ui-checkbox__indicator {
-      --ui-checkbox-box: 18px;
-    }
-
-    .ui-checkbox__indicator svg {
-      width: 13px;
-      height: 13px;
-    }
   }
 }

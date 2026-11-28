@@ -28,12 +28,9 @@ function isTypingTarget(target: EventTarget | null): boolean {
   )
 }
 
-/** MessageBox / Dialog 打开时快捷键让位（否则 Delete 会在确认框底下继续触发）。 */
+/** Dialog / 确认框打开时快捷键让位（否则 Delete 会在弹层底下继续触发）。 */
 function hasBlockingOverlay(): boolean {
-  return (
-    document.querySelector(".el-overlay-message-box") !== null ||
-    document.querySelector(".el-dialog") !== null
-  )
+  return document.querySelector(".ui-dialog__popup") !== null
 }
 
 /**

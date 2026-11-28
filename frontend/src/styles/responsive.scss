@@ -106,21 +106,15 @@
     flex-wrap: nowrap;
   }
 
-  .ol-bar-left .ui-breadcrumb,
-  .ol-bar-left .ui-breadcrumb,
-  .ol-bar-left .el-breadcrumb {
+  .ol-bar-left .ui-breadcrumb {
     white-space: nowrap;
   }
 
   /* ---- 对话框：接近全屏，内边距收紧 ---- */
   .ol-dialog,
-  .el-dialog {
+  .ui-dialog__popup {
     width: 92vw !important;
     max-width: 92vw !important;
-  }
-
-  .el-dialog__body {
-    padding: 16px;
   }
 
   /* ---- 设置页：标签与控件改为上下堆叠 ---- */
@@ -129,14 +123,13 @@
     gap: var(--ol-space-2);
   }
 
-  .ol-setting-control .el-input,
-  .ol-setting-control .el-select,
-  .ol-setting-control .el-input-number,
-  .ol-setting-control .el-textarea {
+  .ol-setting-control .ui-input,
+  .ol-setting-control .ui-select,
+  .ol-setting-control .ui-input-number {
     max-width: 100%;
   }
 
-  .ol-settings-tabs .el-tabs__header {
+  .ol-settings-tabs .ui-tabs__list {
     margin-bottom: var(--ol-space-2);
   }
 
@@ -209,7 +202,7 @@
     bottom: 0;
     width: min(80vw, 300px);
     background: var(--ol-bg-surface);
-    box-shadow: var(--el-box-shadow-light);
+    box-shadow: var(--ol-shadow-card);
     z-index: 210;
     transform: translateX(100%);
     transition: transform 0.2s ease;
@@ -245,8 +238,8 @@
   }
 
   .ol-view-drawer-link.is-active {
-    background: var(--el-color-primary-light-9);
-    color: var(--el-color-primary);
+    background: var(--ol-brand-light-9);
+    color: var(--ol-brand);
     font-weight: 600;
   }
 

@@ -1,5 +1,5 @@
 import { computed, defineComponent, h, ref } from "vue"
-import type { PropType, VNode } from "vue"
+import type { Component, PropType, VNode } from "vue"
 import { cn } from "../lib/cn"
 import { splitClass } from "../lib/attrs"
 import { CloseIcon, EyeIcon, EyeOffIcon } from "../lib/icons"
@@ -86,6 +86,13 @@ export const UiInput = defineComponent({
     clearable: { type: Boolean, default: false },
     /** 密码框右侧的「眼睛」切换（EP 语义）。 */
     showPassword: { type: Boolean, default: false },
+    /** 输入框左侧图标（替代 EP 的 prefix-icon）。 */
+    prefixIcon: { type: [Object, Function] as PropType<Component>, default: undefined },
+    /** 原生 name：密码管理器与表单自动填充依赖它。 */
+    name: { type: String, default: undefined },
+    autocomplete: { type: String, default: undefined },
+    maxlength: { type: Number, default: undefined },
+    autofocus: { type: Boolean, default: false },
     /** textarea 行数。 */
     rows: { type: Number, default: 3 },
   },
@@ -160,13 +167,21 @@ export const UiInput = defineComponent({
       const size = resolveInputSize(props.size)
 
       const children: (VNode | null)[] = [
-        slots.prefix ? h("span", { class: "ui-input__prefix" }, slots.prefix()) : null,
+        props.prefixIcon
+          ? h("span", { class: "ui-input__prefix" }, [h(props.prefixIcon)])
+          : slots.prefix
+            ? h("span", { class: "ui-input__prefix" }, slots.prefix())
+            : null,
         h(isTextarea.value ? "textarea" : "input", {
           ...native,
           ref: control,
           class: "ui-input__control",
           value: text.value,
           type: nativeType.value,
+          name: props.name,
+          autocomplete: props.autocomplete,
+          maxlength: props.maxlength,
+          autofocus: props.autofocus,
           rows: isTextarea.value ? props.rows : undefined,
           placeholder: props.placeholder,
           disabled: props.disabled,

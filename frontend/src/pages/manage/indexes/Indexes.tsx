@@ -1,7 +1,18 @@
 import { defineComponent, ref, computed, onMounted, onUnmounted } from "vue"
-import { ElForm, ElFormItem, ElInput, ElInputNumber, ElMessageBox } from "element-plus"
-import { UiAlert, UiButton, UiCard, UiIcon, UiTag, toast } from "~/ui"
-import { Refresh, VideoPause, VideoPlay } from "@element-plus/icons-vue"
+import {
+  UiAlert,
+  UiButton,
+  UiCard,
+  UiForm,
+  UiFormField,
+  UiIcon,
+  UiInput,
+  UiInputNumber,
+  UiTag,
+  confirm,
+  toast,
+} from "~/ui"
+import { Refresh, VideoPause, VideoPlay } from "~/ui/icons"
 import {
   buildIndex,
   clearIndex,
@@ -92,22 +103,24 @@ export default defineComponent({
 
     async function runIndex(kind: "build" | "update" | "clear" | "stop") {
       if (kind === "build") {
-        try {
-          await ElMessageBox.confirm(t("indexes.rebuild_confirm"), t("indexes.rebuild"), {
-            type: "warning",
-          })
-        } catch {
+        if (
+          !(await confirm({
+            title: t("indexes.rebuild"),
+            description: t("indexes.rebuild_confirm"),
+            danger: true,
+          }))
+        )
           return
-        }
       }
       if (kind === "clear") {
-        try {
-          await ElMessageBox.confirm(t("indexes.clear_confirm"), t("indexes.clear"), {
-            type: "warning",
-          })
-        } catch {
+        if (
+          !(await confirm({
+            title: t("indexes.clear"),
+            description: t("indexes.clear_confirm"),
+            danger: true,
+          }))
+        )
           return
-        }
       }
       busy.value = kind
       const resp =
@@ -190,33 +203,25 @@ export default defineComponent({
             />
           )}
 
-          <ElForm labelWidth="180px" class="ol-manage-form">
-            <ElFormItem label={t("indexes.paths_to_update")}>
-              {{
-                default: () => (
-                  <ElInput
-                    type="textarea"
-                    rows={3}
-                    modelValue={paths.value}
-                    placeholder={"/\n/foo\n/bar"}
-                    onUpdate:modelValue={(v: string) => (paths.value = v)}
-                  />
-                ),
-              }}
-            </ElFormItem>
-            <ElFormItem label={t("indexes.max_depth")}>
-              {{
-                default: () => (
-                  <ElInputNumber
-                    modelValue={maxDepth.value}
-                    min={1}
-                    max={100}
-                    onUpdate:modelValue={(v: number | undefined) => (maxDepth.value = v ?? 20)}
-                  />
-                ),
-              }}
-            </ElFormItem>
-          </ElForm>
+          <UiForm labelWidth="180px" class="ol-manage-form">
+            <UiFormField label={t("indexes.paths_to_update")}>
+              <UiInput
+                type="textarea"
+                rows={3}
+                modelValue={paths.value}
+                placeholder={"/\n/foo\n/bar"}
+                onUpdate:modelValue={(v: string) => (paths.value = v)}
+              />
+            </UiFormField>
+            <UiFormField label={t("indexes.max_depth")}>
+              <UiInputNumber
+                modelValue={maxDepth.value}
+                min={1}
+                max={100}
+                onUpdate:modelValue={(v: number | undefined) => (maxDepth.value = v ?? 20)}
+              />
+            </UiFormField>
+          </UiForm>
 
           <div class="ol-manage-form-actions">
             <UiButton
@@ -261,19 +266,15 @@ export default defineComponent({
             </div>
           </div>
 
-          <ElForm labelWidth="180px" class="ol-manage-form">
-            <ElFormItem label={t("indexes.path_to_scan")}>
-              {{
-                default: () => (
-                  <ElInput
-                    modelValue={scanPath.value}
-                    placeholder="/"
-                    onUpdate:modelValue={(v: string) => (scanPath.value = v)}
-                  />
-                ),
-              }}
-            </ElFormItem>
-          </ElForm>
+          <UiForm labelWidth="180px" class="ol-manage-form">
+            <UiFormField label={t("indexes.path_to_scan")}>
+              <UiInput
+                modelValue={scanPath.value}
+                placeholder="/"
+                onUpdate:modelValue={(v: string) => (scanPath.value = v)}
+              />
+            </UiFormField>
+          </UiForm>
 
           <div class="ol-manage-form-actions">
             <UiButton

@@ -34,9 +34,9 @@
   align-items: flex-start;
   gap: 10px;
   width: 100%;
-  padding: 12px 14px;
+  padding: 12px 16px;
   border: 1px solid var(--ui-alert-border);
-  border-radius: var(--ui-radius);
+  border-radius: var(--ui-radius-lg);
   background-color: var(--ui-alert-bg);
   color: var(--ui-alert-fg);
   font-size: var(--ui-font-md);
@@ -91,14 +91,14 @@
   }
 
   &__title {
-    font-weight: 600;
+    font-weight: 500;
     line-height: 1.5;
   }
 
   &__description {
-    color: var(--ui-subtle-foreground);
+    color: var(--ui-muted-foreground);
     font-size: var(--ui-font-sm);
-    line-height: 1.55;
+    line-height: 1.5;
 
     // EP 把 description 当默认 slot 用；两者混排时不要多出空隙
     > :first-child {
@@ -131,7 +131,7 @@
     }
 
     &:focus-visible {
-      outline: 2px solid var(--ui-ring);
+      outline: var(--ui-ring-width) solid var(--ui-ring);
       outline-offset: 1px;
     }
   }

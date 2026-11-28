@@ -1,9 +1,8 @@
 import { defineComponent, ref, onMounted } from "vue"
 import { useRouter } from "vue-router"
-import { ElMessageBox } from "element-plus"
-import { UiAlert, UiButton, UiCard, UiIcon, UiTag, toast } from "~/ui"
+import { UiAlert, UiButton, UiCard, UiIcon, UiTag, confirm, toast } from "~/ui"
 import { VexTable, VexColumn } from "~/components/table"
-import { Delete, Edit, Plus, Refresh, VideoPause, VideoPlay } from "@element-plus/icons-vue"
+import { Delete, Edit, Plus, Refresh, VideoPause, VideoPlay } from "~/ui/icons"
 import {
   deleteStorage,
   disableStorage,
@@ -42,15 +41,14 @@ export default defineComponent({
     onMounted(load)
 
     async function onDelete(row: StorageWithDriver) {
-      try {
-        await ElMessageBox.confirm(
-          t("global.delete_confirm", { name: row.mount_path }),
-          t("global.delete"),
-          { type: "warning" },
-        )
-      } catch {
+      if (
+        !(await confirm({
+          title: t("global.delete"),
+          description: t("global.delete_confirm", { name: row.mount_path }),
+          danger: true,
+        }))
+      )
         return
-      }
       const resp = await deleteStorage(row.id)
       if (resp.code !== 200) {
         toast.error(resp.message)

@@ -2,7 +2,6 @@ import fs from "node:fs"
 import path from "node:path"
 import { defineConfig } from "vite"
 import vueJsx from "vue-jsx/vite"
-import ElementPlus from "unplugin-element-plus/vite"
 
 const srcDir = path.resolve(import.meta.dirname, "src")
 
@@ -74,10 +73,6 @@ export default defineConfig(() => {
       vueJsx({
         vapor: false,
       }),
-      // 按需样式：对源码里的 `import { ElXxx } from "element-plus"` 自动补
-      // `element-plus/es/components/xxx/style/css`，取代全量 dist/index.css。
-      // ElMessage / ElMessageBox 同样按导入位置注入，弹层样式不会丢。
-      ElementPlus({}),
     ],
     server: {
       host: "0.0.0.0",
