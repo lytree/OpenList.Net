@@ -538,8 +538,7 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
         var name = !string.IsNullOrEmpty(ext) && VideoExtensions.Contains(ext)
             ? Path.GetFileNameWithoutExtension(dir)
             : dir[(dir.LastIndexOf('/') + 1)..];
-        var invalid = Path.GetInvalidFileNameChars();
-        var clean = new string(name.Where(c => !invalid.Contains(c)).ToArray()).Trim();
+        var clean = new string(name.Where(c => !MediaExternal.IsInvalidNameChar(c)).ToArray()).Trim();
         return string.IsNullOrEmpty(clean) ? "movie" : clean;
     }
 

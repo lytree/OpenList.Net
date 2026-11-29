@@ -231,6 +231,11 @@ public class MediaFollowWantDownloadTests
         await Assert.That(name).DoesNotContain("/");
         await Assert.That(name).DoesNotContain(":");
         await Assert.That(name).DoesNotContain("*");
+        // 清洗口径必须与宿主平台无关：Linux 的 Path.GetInvalidFileNameChars() 没有 "*" "?"，
+        // 只按它来洗会让 CI 与本地洗出两个不同的目录名。
+        await Assert.That(name).IsEqualTo("Bad_Name_ With_Chars_");
+        await Assert.That(MediaExternal.SanitizeDirectoryName("\"A\"|B<C>D\\E"))
+            .IsEqualTo("_A__B_C_D_E");
         await Assert.That(MediaExternal.SanitizeDirectoryName("   ")).IsEqualTo("media");
         // 尾部点会被 Windows 静默吞掉，必须在清洗时就剪掉。
         await Assert.That(MediaExternal.SanitizeDirectoryName("Movie...")).IsEqualTo("Movie");

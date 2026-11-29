@@ -15,6 +15,30 @@ internal static class MediaExternal
     /// <summary>目录名长度上限：留够空间给库根路径与文件系统 255 字节的限制。</summary>
     private const int DirectoryNameMaxLength = 80;
 
+    /// <summary>
+    /// 文件名 / 目录名里一律不许出现的字符。
+    /// <para>
+    /// 不能直接用 <see cref="Path.GetInvalidFileNameChars"/>：那个集合随平台变化（Linux 上只有
+    /// <c>\0</c> 与 <c>/</c>），同一个标题在 Windows 与 Linux 上的 CI 会洗出不同的名字，测试自然
+    /// 一边过一边挂。更实际的问题是：宿主跑在 Linux、存储驱动却是 SMB / WebDAV / OneDrive 时，
+    /// 带着 <c>*</c> <c>?</c> <c>:</c> 的名字到对端根本写不进去。
+    /// 所以这里固定按最严格的并集来：Windows 保留字符 + 控制字符 + 平台自身口径。
+    /// </para>
+    /// </summary>
+    private static readonly HashSet<char> InvalidNameChars = BuildInvalidNameChars();
+
+    private static HashSet<char> BuildInvalidNameChars()
+    {
+        var set = new HashSet<char> { '/', '\\', ':', '*', '?', '"', '<', '>', '|' };
+        for (var c = '\0'; c < ' '; c++) set.Add(c);
+        set.Add('\u007f');
+        foreach (var c in Path.GetInvalidFileNameChars()) set.Add(c);
+        return set;
+    }
+
+    /// <summary>这个字符能不能出现在落盘的名字里（跨平台口径，见 <see cref="InvalidNameChars"/>）。</summary>
+    internal static bool IsInvalidNameChar(char c) => InvalidNameChars.Contains(c);
+
     /// <summary>把数据源的类型字符串归一成 <c>movie</c> / <c>tv</c>（认不出按 movie）。</summary>
     public static string NormalizeType(string? mediaType)
         => string.Equals((mediaType ?? string.Empty).Trim(), "tv", StringComparison.OrdinalIgnoreCase)
@@ -29,7 +53,8 @@ internal static class MediaExternal
     /// 把作品标题变成可以安全拼进 VFS 路径的目录名。
     /// <para>
     /// 只做「不越界 + 合法」这一件事，不改写业务命名：下载目录最终会当扫描根目录用，
-    /// 一旦出现 <c>/</c> 或 <c>..</c>，下载器就会往库外写文件。非法字符统一换成下划线，
+    /// 一旦出现 <c>/</c> 或 <c>..</c>，下载器就会往库外写文件。非法字符统一换成下划线
+    /// （按 <see cref="InvalidNameChars"/> 的跨平台口径，宿主是 Linux 也一样洗掉 <c>*</c> <c>?</c>），
     /// 连续空白压成一个空格，首尾的点与空格去掉（Windows 上尾点会被静默吞掉）。
     /// </para>
     /// </summary>
@@ -38,15 +63,12 @@ internal static class MediaExternal
         var text = (title ?? string.Empty).Trim();
         if (text.Length == 0) return "media";
 
-        var invalid = Path.GetInvalidFileNameChars();
         var chars = new char[text.Length];
         var len = 0;
         var lastWasSpace = false;
         foreach (var c in text)
         {
-            // 路径分隔符与冒号在任何平台都必须挡住：它们不是「文件名里可以有的字符」。
-            var bad = c is '/' or '\\' or ':' || Array.IndexOf(invalid, c) >= 0;
-            var ch = bad ? '_' : c;
+            var ch = IsInvalidNameChar(c) ? '_' : c;
             if (ch == ' ')
             {
                 if (lastWasSpace) continue;
