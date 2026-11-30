@@ -144,6 +144,23 @@ internal static class MediaModelConfiguration
             e.Property(x => x.Title).HasMaxLength(512);
             e.Property(x => x.ReleaseDate).HasMaxLength(32);
         });
+        b.Entity<MediaTag>(e =>
+        {
+            e.ToTable(prefix + "media_tags");
+            e.HasKey(t => t.Id);
+            // 名称即自然键：建标签 / 合并目标都按名称解析，唯一索引兜底防并发重复。
+            e.HasIndex(t => t.Name).IsUnique();
+            e.Property(t => t.Name).HasMaxLength(128);
+        });
+        b.Entity<MediaItemTag>(e =>
+        {
+            e.ToTable(prefix + "media_item_tags");
+            e.HasKey(r => r.Id);
+            e.HasIndex(r => r.ItemId);
+            e.HasIndex(r => r.TagId);
+            // 一个条目挂同一个标签只有一行：设置标签走「差集」而不是盲目追加。
+            e.HasIndex(r => new { r.ItemId, r.TagId }).IsUnique();
+        });
         b.Entity<MediaDownload>(e =>
         {
             e.ToTable(prefix + "media_downloads");

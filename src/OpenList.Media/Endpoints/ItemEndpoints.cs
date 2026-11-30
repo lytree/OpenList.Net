@@ -1,9 +1,14 @@
 using System.Security.Claims;
+using Microsoft.AspNetCore.StaticFiles;
+using Microsoft.Net.Http.Headers;
 using OpenList.Core.Interfaces;
 using OpenList.Core.Models;
 using OpenList.Core.Security;
+using OpenList.Vfs;
+using OpenList.Infrastructure.Services;
 using OpenList.Media.Domain;
 using OpenList.Media.Domain.Abstractions;
+using OpenList.Media.Services;
 
 namespace OpenList.Media.Endpoints;
 
@@ -16,6 +21,9 @@ namespace OpenList.Media.Endpoints;
 /// </summary>
 internal static class ItemEndpoints
 {
+    /// <summary>按扩展名推断 Content-Type（视频/音频/图片共用一个无状态实例即可）。</summary>
+    private static readonly FileExtensionContentTypeProvider ContentTypeProvider = new();
+
     /// <summary>挂载 <c>/items</c> 与整库刮削接口。</summary>
     internal static RouteGroupBuilder MapItemEndpoints(this RouteGroupBuilder g)
     {
@@ -35,6 +43,8 @@ internal static class ItemEndpoints
                 Keyword = MediaQuery.Text(q, "keyword"),
                 Status = MediaQuery.IntOrNull(q, "status") is { } st ? (MediaItemStatus)st : null,
                 Genre = MediaQuery.Text(q, "genre"),
+                Genres = MediaQuery.Csv(q, "genres"),
+                Years = MediaQuery.IntCsv(q, "years"),
                 YearFrom = MediaQuery.IntOrNull(q, "year_from"),
                 YearTo = MediaQuery.IntOrNull(q, "year_to"),
                 RatingMin = MediaQuery.DoubleOrNull(q, "rating_min"),
@@ -55,6 +65,86 @@ internal static class ItemEndpoints
         // GET /api/media/items/{id}/files
         g.MapGet("/items/{id:long}/files", async (long id, ClaimsPrincipal principal, IMediaLibraryService libraries) =>
             Results.Ok(await libraries.ListItemFilesAsync(id, principal.ToUser()))).AllowAnonymous();
+
+        // GET|HEAD /api/media/items/{id}/stream?file= — 游客播放公开媒体。
+        //
+        // 登录用户走 `/api/fs/get` 拿签名直链（`/p/...`），游客没有登录态、也拿不到签名，
+        // 因此这里由服务端以系统身份经 VFS 直接代理文件（支持 Range），绕开签名链路。
+        // 可见性两道闸：条目属于公开库（ListItemsFiles 内部按 CanSeeItem 判定），
+        // 且 `file` 必须真的在该条目的文件清单里 —— 否则就变成任意路径读取接口。
+        g.MapMethods("/items/{id:long}/stream", ["GET", "HEAD"], async (
+            long id,
+            HttpContext ctx,
+            ClaimsPrincipal principal,
+            IMediaLibraryService libraries,
+            MountService mount) =>
+        {
+            var filePath = ctx.Request.Query["file"].ToString();
+            if (string.IsNullOrWhiteSpace(filePath)) return Results.BadRequest("file is required");
+
+            var files = await libraries.ListItemFilesAsync(id, principal.ToUser(), ctx.RequestAborted);
+            if (files.Code != 200 || files.Data is null) return Results.NotFound();
+            if (!files.Data.Any(f => string.Equals(f.Path, filePath, StringComparison.Ordinal)))
+                return Results.NotFound();
+
+            var upath = new UPath(filePath);
+            if (!mount.Root.FileExists(upath)) return Results.NotFound();
+            var entry = mount.Root.GetFileEntry(upath);
+
+            long fileSize = entry.Length;
+            long start = 0;
+            long end = fileSize > 0 ? fileSize - 1 : 0;
+            var partial = false;
+
+            var range = ctx.Request.GetTypedHeaders().Range;
+            if (range is { Ranges.Count: > 0 } && fileSize > 0)
+            {
+                var r = range.Ranges.First();
+                if (r.From.HasValue)
+                {
+                    start = (long)r.From.Value;
+                    if (r.To.HasValue) end = Math.Min(fileSize - 1, (long)r.To.Value);
+                }
+                else if (r.To.HasValue)
+                {
+                    // 后缀区间（`bytes=-N`）：取最后 N 字节。
+                    var suffix = Math.Min((long)r.To.Value, fileSize);
+                    start = fileSize - suffix;
+                    end = fileSize - 1;
+                }
+                if (start < 0 || start >= fileSize || start > end)
+                    return Results.StatusCode(StatusCodes.Status416RangeNotSatisfiable);
+                partial = true;
+            }
+
+            ctx.Response.StatusCode = partial
+                ? StatusCodes.Status206PartialContent
+                : StatusCodes.Status200OK;
+            ctx.Response.ContentType = ContentTypeProvider.TryGetContentType(entry.Name, out var contentType)
+                ? contentType
+                : "application/octet-stream";
+            ctx.Response.ContentLength = fileSize == 0 ? 0 : end - start + 1;
+            ctx.Response.Headers.AcceptRanges = "bytes";
+            if (partial) ctx.Response.Headers.ContentRange = $"bytes {start}-{end}/{fileSize}";
+            ctx.Response.Headers.LastModified = entry.LastWriteTime.ToString("R");
+
+            // HEAD 只探测头，不打开文件流（云盘驱动打开一次就是一次真实请求）。
+            if (HttpMethods.IsHead(ctx.Request.Method)) return Results.Empty;
+
+            await using var stream = mount.Root.OpenFile(upath, FileMode.Open, FileAccess.Read);
+            if (start > 0) stream.Seek(start, SeekOrigin.Begin);
+            var buffer = new byte[81920];
+            long remaining = end - start + 1;
+            while (remaining > 0)
+            {
+                var read = await stream.ReadAsync(
+                    buffer.AsMemory(0, (int)Math.Min(remaining, buffer.Length)), ctx.RequestAborted);
+                if (read <= 0) break;
+                await ctx.Response.Body.WriteAsync(buffer.AsMemory(0, read), ctx.RequestAborted);
+                remaining -= read;
+            }
+            return Results.Empty;
+        }).AllowAnonymous();
 
         // GET /api/media/items/{id}/image?kind=poster|backdrop
         //
@@ -83,6 +173,57 @@ internal static class ItemEndpoints
         // GET /api/media/items/{id}/credits — 创作者列表
         g.MapGet("/items/{id:long}/credits", async (long id, ClaimsPrincipal principal, IMediaMetadataService metadata) =>
             Results.Ok(await metadata.ListItemCreditsAsync(id, principal.ToUser()))).AllowAnonymous();
+
+        // GET /api/media/items/{id}/sprite[?meta=1] — 时间轴预览精灵图（10×10 帧）
+        //
+        // 一次生成 100 帧供播放器进度条悬停预览；`?meta=1` 返回网格参数与图片地址，
+        // 否则直接返回 JPEG 字节。可见性复用它上面的条目 / 文件清单两道闸：
+        // 拿不到条目或文件就拿不到截图，私有库对游客同样 404。
+        g.MapGet("/items/{id:long}/sprite", async (
+            long id,
+            HttpContext ctx,
+            ClaimsPrincipal principal,
+            IMediaLibraryService libraries,
+            MediaSpriteService sprites) =>
+        {
+            var user = principal.ToUser();
+            var item = await libraries.GetItemAsync(id, user, ctx.RequestAborted);
+            if (item.Code != 200 || item.Data is null) return Results.NotFound();
+
+            var files = await libraries.ListItemFilesAsync(id, user, ctx.RequestAborted);
+            if (files.Code != 200 || files.Data is not { Count: > 0 }) return Results.NotFound();
+
+            var file = files.Data[0];
+            var result = await sprites.GetAsync(file.Path, file.DurationSeconds, ctx.RequestAborted);
+
+            if (result.Status == SpriteStatus.Ok && result.Data is not null && result.Meta is not null)
+            {
+                if (ctx.Request.Query.ContainsKey("meta"))
+                {
+                    var token = ctx.Request.Query["access_token"].ToString();
+                    var url = token.Length > 0
+                        ? $"/api/media/items/{id}/sprite?access_token={Uri.EscapeDataString(token)}"
+                        : $"/api/media/items/{id}/sprite";
+                    return Results.Ok(Resp<SpriteMetaResponse>.Ok(new SpriteMetaResponse
+                    {
+                        Columns = result.Meta.Columns,
+                        Rows = result.Meta.Rows,
+                        FrameWidth = result.Meta.FrameWidth,
+                        FrameHeight = result.Meta.FrameHeight,
+                        IntervalSeconds = result.Meta.IntervalSeconds,
+                        Url = url,
+                    }));
+                }
+
+                ctx.Response.Headers.CacheControl = "private, max-age=3600";
+                return Results.File(result.Data, "image/jpeg");
+            }
+
+            if (result.Reason is not null) ctx.Response.Headers["X-Sprite-Reason"] = result.Reason;
+            return result.Status == SpriteStatus.Unsupported
+                ? Results.StatusCode(StatusCodes.Status415UnsupportedMediaType)
+                : Results.NotFound();
+        }).AllowAnonymous();
 
         // ---------- 刮削 ----------
 

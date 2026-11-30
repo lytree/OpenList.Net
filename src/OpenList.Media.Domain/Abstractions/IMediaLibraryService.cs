@@ -103,6 +103,13 @@ public sealed class MediaItemQuery
     public string? Keyword { get; set; }
     /// <summary>按题材过滤（命中 <see cref="MediaItem.Genres"/> 中任一项即可），可为空。</summary>
     public string? Genre { get; set; }
+    /// <summary>
+    /// 多选题材（任意命中即可，OR 语义）。筛选条的多选 chips 用它；
+    /// 与 <see cref="Genre"/> 同时给出时两者都生效（AND）。
+    /// </summary>
+    public List<string>? Genres { get; set; }
+    /// <summary>多选年份（任意命中即可，OR 语义）；与 <see cref="YearFrom"/> / <see cref="YearTo"/> 同时给出时都生效。</summary>
+    public List<int>? Years { get; set; }
     /// <summary>发行年份下界（含），可为空。</summary>
     [JsonPropertyName("year_from")]
     public int? YearFrom { get; set; }

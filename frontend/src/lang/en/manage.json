@@ -1,5 +1,11 @@
 {
   "sidemenu": {
+    "groups": {
+      "overview": "Overview",
+      "content": "Content",
+      "site": "Site",
+      "ops": "Operations"
+    },
     "dashboard": "Dashboard",
     "users": "Users",
     "settings": "Settings",
@@ -14,6 +20,7 @@
     "about": "About",
     "tasks": "Tasks",
     "media": "Media Libraries",
+    "media-cleanup": "Data Cleanup",
     "upload": "Upload",
     "copy": "Copy",
     "move": "Move",

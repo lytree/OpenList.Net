@@ -24,6 +24,16 @@ import {
   type TaskListState,
   type TaskTypeKey,
 } from "~/api/tasks"
+import {
+  mediaCancelScrape,
+  mediaListScanTasks,
+  mediaListScrapeTasks,
+  mediaScanLibrary,
+  mediaScrapeLibrary,
+  mediaStopScan,
+  type MediaScanTask,
+  type MediaScrapeStatus,
+} from "~/api/media"
 import type { TaskInfo } from "~/api/types"
 import { formatTime, humanSize } from "~/utils/format"
 import { t } from "~/i18n"
@@ -63,6 +73,11 @@ export default defineComponent({
     const error = ref("")
     const autoRefresh = ref(true)
     const busy = ref("")
+    /** 媒体任务（扫描 / 刮削）：与 /api/task 的任务是两套后端，这里统一在任务页呈现。 */
+    const mediaScans = ref<MediaScanTask[]>([])
+    const mediaScrapes = ref<MediaScrapeStatus[]>([])
+    const mediaLoading = ref(false)
+    const mediaBusy = ref("")
 
     let timer: ReturnType<typeof setInterval> | null = null
 
@@ -83,12 +98,29 @@ export default defineComponent({
       }
       rows.value = resp.data ?? []
       if (listState.value === "done" || !autoRefresh.value) stopPolling()
-      else if (!timer) timer = setInterval(load, POLL_MS)
+      else if (!timer) timer = setInterval(tick, POLL_MS)
+    }
+
+    /** 媒体扫描 / 刮削状态：跨库一次取回，与普通任务共用同一刷新节奏。 */
+    async function loadMediaTasks() {
+      mediaLoading.value = true
+      const [scanResp, scrapeResp] = await Promise.all([
+        mediaListScanTasks(),
+        mediaListScrapeTasks(),
+      ])
+      mediaLoading.value = false
+      if (scanResp.code === 200) mediaScans.value = scanResp.data ?? []
+      if (scrapeResp.code === 200) mediaScrapes.value = scrapeResp.data ?? []
+    }
+
+    function tick() {
+      void load()
+      void loadMediaTasks()
     }
 
     function restartPolling() {
       stopPolling()
-      if (listState.value === "undone" && autoRefresh.value) timer = setInterval(load, POLL_MS)
+      if (listState.value === "undone" && autoRefresh.value) timer = setInterval(tick, POLL_MS)
     }
 
     watch([type, listState, autoRefresh], () => {
@@ -96,7 +128,10 @@ export default defineComponent({
       restartPolling()
     })
 
-    onMounted(load)
+    onMounted(() => {
+      void load()
+      void loadMediaTasks()
+    })
     onUnmounted(stopPolling)
 
     async function onSingle(row: TaskInfo, action: "cancel" | "delete" | "retry") {
@@ -143,6 +178,104 @@ export default defineComponent({
       await load()
     }
 
+    /** 媒体任务行：把扫描与刮削两套状态合成一张表，操作列按类型路由到对应端点。 */
+    type MediaTaskRow = {
+      key: string
+      kind: "scan" | "scrape"
+      libraryId: number
+      libraryName: string
+      running: boolean
+      stateText: string
+      stateType: "warning" | "danger" | "success" | "info"
+      detail: string
+      percent: number
+      started: string | null
+      finished: string | null
+      error?: string | null
+      canRetry: boolean
+    }
+
+    const mediaRows = computed<MediaTaskRow[]>(() => {
+      const scans: MediaTaskRow[] = mediaScans.value.map((scan) => ({
+        key: `scan-${scan.library_id}`,
+        kind: "scan",
+        libraryId: scan.library_id,
+        libraryName: scan.library_name,
+        running: scan.is_running,
+        stateText: scan.is_running
+          ? t("media.tasks_running")
+          : scan.error
+            ? t("media.tasks_failed")
+            : scan.state === "completed"
+              ? t("media.tasks_completed")
+              : scan.state || t("media.tasks_idle"),
+        stateType: scan.is_running ? "warning" : scan.error ? "danger" : scan.state === "completed" ? "success" : "info",
+        detail: scan.is_running
+          ? scan.current_path || scan.path
+          : t("media.tasks_stats", {
+              found: scan.found,
+              added: scan.added,
+              updated: scan.updated,
+              removed: scan.removed,
+            }),
+        percent: scan.found > 0 ? Math.min(100, Math.round((scan.added / scan.found) * 100)) : 0,
+        started: scan.started_at ?? null,
+        finished: scan.finished_at ?? null,
+        error: scan.error,
+        canRetry: true,
+      }))
+
+      const scrapes: MediaTaskRow[] = mediaScrapes.value.map((status) => ({
+        key: `scrape-${status.library_id}`,
+        kind: "scrape",
+        libraryId: status.library_id,
+        libraryName: status.library_name,
+        running: status.running,
+        stateText: status.running
+          ? t("media.tasks_running")
+          : status.error
+            ? t("media.tasks_failed")
+            : status.pending > 0
+              ? t("media.tasks_idle")
+              : t("media.tasks_completed"),
+        stateType: status.running ? "warning" : status.error ? "danger" : status.pending > 0 ? "info" : "success",
+        detail: t("media.tasks_scrape_stats", {
+          pending: status.pending,
+          matched: status.matched,
+          unmatched: status.unmatched,
+        }),
+        percent:
+          status.batch_size > 0
+            ? Math.min(100, Math.round((status.batch_done / status.batch_size) * 100))
+            : 0,
+        started: null,
+        finished: null,
+        error: status.error,
+        canRetry: status.pending > 0,
+      }))
+
+      return [...scans, ...scrapes]
+    })
+
+    async function onMediaAction(row: MediaTaskRow, action: "cancel" | "retry") {
+      mediaBusy.value = row.key
+      const resp =
+        row.kind === "scan"
+          ? action === "cancel"
+            ? await mediaStopScan(row.libraryId)
+            : await mediaScanLibrary(row.libraryId)
+          : action === "cancel"
+            ? await mediaCancelScrape(row.libraryId)
+            : await mediaScrapeLibrary(row.libraryId)
+      mediaBusy.value = ""
+      if (resp.code !== 200) {
+        toast.error(resp.message)
+        return
+      }
+      toast.success(t("indexes.action_success"))
+      await loadMediaTasks()
+    }
+
     function percent(row: TaskInfo): number {
       if (!row.total_bytes) return row.state === STATE_SUCCEEDED ? 100 : 0
       return Math.min(100, Math.round((row.progress / row.total_bytes) * 100))
@@ -159,6 +292,128 @@ export default defineComponent({
 
     return () => (
       <div class="ol-manage-page">
+        {/* 媒体任务：扫描 / 刮削属于媒体域，状态来自 /api/media，操作入口统一收在这里，
+            媒体门面的 /media/tasks 保持只读。 */}
+        <UiCard shadow="never" style={{ marginBottom: "var(--ol-space-4)" }}>
+          <div class="ol-manage-toolbar">
+            <h2 class="ol-manage-h2">{t("tasks.media_title")}</h2>
+            <div class="ol-manage-actions">
+              <span class="ol-field-help">{t("tasks.media_hint")}</span>
+              <UiButton size="small" loading={mediaLoading.value} onClick={() => void loadMediaTasks()}>
+                <UiIcon>
+                  <Refresh />
+                </UiIcon>
+                {t("global.refresh")}
+              </UiButton>
+            </div>
+          </div>
+
+          <VexTable
+            data={mediaRows.value}
+            size="small"
+            style={{ width: "100%" }}
+            emptyText={t("media.tasks_empty")}
+          >
+            <VexColumn label={t("tasks.media_library")} minWidth={160} showOverflowTooltip={true}>
+              {{
+                default: ({ row }) => {
+                  const r = row as unknown as MediaTaskRow
+                  return <strong>{r.libraryName}</strong>
+                },
+              }}
+            </VexColumn>
+            <VexColumn label={t("tasks.media_kind")} width={90}>
+              {{
+                default: ({ row }) => {
+                  const r = row as unknown as MediaTaskRow
+                  return r.kind === "scan" ? t("media.tasks_scan") : t("media.tasks_scrape")
+                },
+              }}
+            </VexColumn>
+            <VexColumn label={t("tasks.attr.state")} width={130}>
+              {{
+                default: ({ row }) => {
+                  const r = row as unknown as MediaTaskRow
+                  return (
+                    <div class="ol-task-name">
+                      <UiTag size="small" type={r.stateType}>
+                        {r.stateText}
+                      </UiTag>
+                      {r.error ? (
+                        <span class="ol-text-danger ol-field-help">{r.error}</span>
+                      ) : null}
+                    </div>
+                  )
+                },
+              }}
+            </VexColumn>
+            <VexColumn label={t("tasks.attr.progress")} minWidth={220}>
+              {{
+                default: ({ row }) => {
+                  const r = row as unknown as MediaTaskRow
+                  return (
+                    <div class="ol-task-progress">
+                      <UiProgress
+                        percentage={r.percent}
+                        strokeWidth={6}
+                        status={r.stateType === "danger" ? "error" : undefined}
+                        showText={false}
+                      />
+                      <span class="ol-field-help">{r.detail}</span>
+                    </div>
+                  )
+                },
+              }}
+            </VexColumn>
+            <VexColumn label={t("tasks.attr.time_elapsed")} width={170}>
+              {{
+                default: ({ row }) => {
+                  const r = row as unknown as MediaTaskRow
+                  return (
+                    <span class="ol-field-help">
+                      {r.started ? `${formatTime(r.started)} → ${formatTime(r.finished)}` : "-"}
+                    </span>
+                  )
+                },
+              }}
+            </VexColumn>
+            <VexColumn label={t("tasks.attr.operation")} width={140} align="center">
+              {{
+                default: ({ row }) => {
+                  const r = row as unknown as MediaTaskRow
+                  return r.running ? (
+                    <UiButton
+                      size="small"
+                      text={true}
+                      loading={mediaBusy.value === r.key}
+                      onClick={() => void onMediaAction(r, "cancel")}
+                    >
+                      <UiIcon>
+                        <VideoPause />
+                      </UiIcon>
+                      {t("global.cancel")}
+                    </UiButton>
+                  ) : (
+                    <UiButton
+                      size="small"
+                      text={true}
+                      type="primary"
+                      disabled={!r.canRetry}
+                      loading={mediaBusy.value === r.key}
+                      onClick={() => void onMediaAction(r, "retry")}
+                    >
+                      <UiIcon>
+                        <RefreshRight />
+                      </UiIcon>
+                      {t("tasks.retry")}
+                    </UiButton>
+                  )
+                },
+              }}
+            </VexColumn>
+          </VexTable>
+        </UiCard>
+
         <UiCard shadow="never">
           <div class="ol-manage-toolbar">
             <h2 class="ol-manage-h2">{t("manage.sidemenu.tasks")}</h2>

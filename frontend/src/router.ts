@@ -73,6 +73,14 @@ const routes: RouteRecordRaw[] = [
 
   // ---------------------------------------------------------------- 媒体门面
   {
+    // 沉浸播放：同一份详情组件，`meta.immersive` 让它自动起播并只渲染播放器。
+    // 放在 `/media` 父路由之前，静态段 `play` 的匹配分数更高，不会被父级吃掉。
+    path: "/media/play/:id(\\d+)",
+    name: "media-play",
+    component: () => import("~/pages/media/ItemDetail"),
+    meta: { title: "media.play", layout: "blank", immersive: true },
+  },
+  {
     path: "/media",
     component: () => import("~/layouts/MediaLayout"),
     meta: { guestSwitch: GuestSwitch.media },
@@ -92,6 +100,14 @@ const routes: RouteRecordRaw[] = [
         name: "media-library",
         component: () => import("~/pages/media"),
         meta: { title: "media.tab_libraries", wide: true },
+      },
+      {
+        // 全局搜索：跨库找条目，顺带列人物 / 片商 / 系列 / 标签。
+        // 外壳里的 Ctrl/⌘+K 直接跳到这里（见 layouts/MediaLayout）。
+        path: "search",
+        name: "media-search",
+        component: () => import("~/pages/media/Search"),
+        meta: { title: "media.search", wide: true },
       },
       {
         // 兼容：媒体首页刚拆出来时短期用过 `/media/home`
@@ -179,6 +195,13 @@ const routes: RouteRecordRaw[] = [
         meta: { title: "media.tab_playlists", wide: true, requiresAuth: true },
       },
       {
+        // 收藏：个人状态的独立列表页（首页 rail 只给最近几条）。
+        path: "favorites",
+        name: "media-favorites",
+        component: () => import("~/pages/media/StateList"),
+        meta: { title: "media.tab_favorites", wide: true, requiresAuth: true },
+      },
+      {
         path: "playlists/:id(\\d+)",
         name: "media-playlist",
         component: () => import("~/pages/media/PlaylistDetail"),
@@ -189,6 +212,33 @@ const routes: RouteRecordRaw[] = [
         name: "media-taste",
         component: () => import("~/pages/media/Taste"),
         meta: { title: "media.tab_taste", wide: true, requiresAuth: true },
+      },
+      // 已标记 / 未看：同构的个人清单页，按路由名切换数据源（见 StateList.tsx）。
+      {
+        path: "flagged",
+        name: "media-flagged",
+        component: () => import("~/pages/media/StateList"),
+        meta: { title: "media.tab_flagged", wide: true, requiresAuth: true },
+      },
+      {
+        path: "unseen",
+        name: "media-unseen",
+        component: () => import("~/pages/media/StateList"),
+        meta: { title: "media.tab_unseen", wide: true, requiresAuth: true },
+      },
+      // 库统计：数量 / 体积 / 时长 / 年份与题材分布，公开可见范围内聚合。
+      {
+        path: "stats",
+        name: "media-stats",
+        component: () => import("~/pages/media/Stats"),
+        meta: { title: "media.tab_stats", wide: true, requiresAuth: true },
+      },
+      // 标签：横向分类；建 / 删 / 合并与「按标签看条目」都在这一页。
+      {
+        path: "tags",
+        name: "media-tags",
+        component: () => import("~/pages/media/Tags"),
+        meta: { title: "media.tab_tags", wide: true, requiresAuth: true },
       },
       // ---- 任务中心 ----
       // 扫描 / 刮削的进度原来只在管理台可见；媒体侧也需要「我刚点的扫描跑到哪了」，

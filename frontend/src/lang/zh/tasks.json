@@ -1,4 +1,8 @@
 {
+  "media_title": "媒体任务",
+  "media_hint": "扫描与刮削的取消 / 重试统一在这里操作",
+  "media_library": "媒体库",
+  "media_kind": "类型",
   "offline_download": "把文件下载到本机",
   "offline_download_transfer": "把下载好的文件转存到对应存储",
   "upload": "把文件上传到对应存储",

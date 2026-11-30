@@ -120,6 +120,10 @@ export interface MediaItemQuery {
   keyword?: string
   status?: MediaItemStatus
   genre?: string
+  /** 多选题材（逗号分隔，OR 语义；与 `genre` 同时给出时都生效）。 */
+  genres?: string
+  /** 多选年份（逗号分隔，OR 语义；与 `year_from`/`year_to` 同时给出时都生效）。 */
+  years?: string
   year_from?: number
   year_to?: number
   rating_min?: number
@@ -224,6 +228,18 @@ export const mediaListScanLogs = (id: number, limit = 20): Promise<Resp<MediaSca
 
 export const mediaListScanTasks = (): Promise<Resp<MediaScanTask[]>> =>
   http.get<MediaScanTask[]>("/media/tasks") as Promise<Resp<MediaScanTask[]>>
+
+/**
+ * 任务中心行内操作（`taskKey` 形如 `scan:12` / `scrape:12`）。
+ *
+ * 两类任务共用库 id，所以键里必须带类型前缀；后端按前缀委派给扫描服务或刮削协调器。
+ * 取消只发中止请求（下一个轮询周期状态才翻转），重试则在「已在跑」时回 409。
+ */
+export const mediaCancelTask = (taskKey: string): Promise<Resp<unknown>> =>
+  http.post(`/media/tasks/${encodeURIComponent(taskKey)}/cancel`, {}) as Promise<Resp<unknown>>
+
+export const mediaRetryTask = (taskKey: string): Promise<Resp<unknown>> =>
+  http.post(`/media/tasks/${encodeURIComponent(taskKey)}/retry`, {}) as Promise<Resp<unknown>>
 
 /**
  * 单个库的刮削状态。
@@ -394,10 +410,45 @@ export const mediaListWatchLater = (page = 1, perPage = 30): Promise<Resp<Page<M
     params: { page, per_page: perPage },
   }) as Promise<Resp<Page<MediaItem>>>
 
+/** 已标记（个人 `flagged` 状态），按状态行时间倒序。 */
+export const mediaListFlagged = (page = 1, perPage = 30): Promise<Resp<Page<MediaItem>>> =>
+  http.get<Page<MediaItem>>("/media/flagged", {
+    params: { page, per_page: perPage },
+  }) as Promise<Resp<Page<MediaItem>>>
+
+/** 未看（没有任何看过记录）。`libraryId` 为空时跨库。 */
+export const mediaListUnseen = (
+  page = 1,
+  perPage = 30,
+  libraryId?: number,
+): Promise<Resp<Page<MediaItem>>> =>
+  http.get<Page<MediaItem>>("/media/unseen", {
+    params: { page, per_page: perPage, library_id: libraryId || undefined },
+  }) as Promise<Resp<Page<MediaItem>>>
+
 // ---- 聚合 ----------------------------------------------------------------
 
 export const mediaHome = (limit = 12): Promise<Resp<MediaHome>> =>
   http.get<MediaHome>("/media/home", { params: { limit } }) as Promise<Resp<MediaHome>>
+
+/**
+ * 全局搜索结果（`GET /media/search?q=&limit=`）。
+ *
+ * 五个分组各自截断到 `limit` 条；空数组表示这一组没有命中，前端不渲染该组。
+ * 可见性由后端按当前身份过滤（游客看不到私有库的条目与计数）。
+ */
+export interface MediaSearchResult {
+  items: MediaItem[]
+  persons: MediaPersonSummary[]
+  studios: MediaTaxonomySummary[]
+  series: MediaTaxonomySummary[]
+  tags: MediaTagSummary[]
+}
+
+export const mediaSearch = (q: string, limit = 12): Promise<Resp<MediaSearchResult>> =>
+  http.get<MediaSearchResult>("/media/search", {
+    params: { q, limit },
+  }) as Promise<Resp<MediaSearchResult>>
 
 // ---- 聚合：筛选条 / 统计 / 人物 / 片商 / 系列 -----------------------------
 
@@ -721,6 +772,16 @@ export function mediaImageLink(itemId: number, kind: "poster" | "backdrop" = "po
 }
 
 /**
+ * 游客播放公开媒体的服务端代理地址（`/api/media/items/{id}/stream?file=`）。
+ *
+ * 登录用户走 `fs/get` 拿签名直链；游客没有登录态也拿不到签名，只能由服务端以系统身份
+ * 代读（支持 Range）。`file` 必须是该条目文件清单里的路径，否则后端 404。
+ */
+export function mediaItemStreamLink(itemId: number, file: string): string {
+  return `${location.origin}/api/media/items/${itemId}/stream?file=${encodeURIComponent(file)}`
+}
+
+/**
  * 人物头像直链（`/media/persons/{id}/image`）。
  *
  * 与条目图同一套：专用端点做可见性校验后直读，外链头像后端 302 转出去。
@@ -926,6 +987,25 @@ export const mediaSubmitDownload = (req: {
 }): Promise<Resp<MediaDownload>> =>
   http.post<MediaDownload>("/media/downloads", req) as Promise<Resp<MediaDownload>>
 
+/** 「找资源」的一条结果（来自 `media_resource_search_sites` 配置的索引站）。 */
+export interface ResourceSearchResult {
+  title: string
+  size_bytes?: number | null
+  magnet?: string | null
+  url?: string | null
+  seeders?: number | null
+  source: string
+}
+
+/**
+ * 按关键词搜索索引站。`q` 通常是「标题 + 年份」或番号；
+ * 未配置站点时后端返回 400，前端把 message 直接展示在弹层里即可。
+ */
+export const mediaSearchResources = (q: string): Promise<Resp<ResourceSearchResult[]>> =>
+  http.get<ResourceSearchResult[]>("/media/resource-search", {
+    params: { q },
+  }) as Promise<Resp<ResourceSearchResult[]>>
+
 /** 取消下载（下载器那边的任务一并取消）。 */
 export const mediaCancelDownload = (id: number): Promise<Resp<unknown>> =>
   http.delete(`/media/downloads/${id}`) as Promise<Resp<unknown>>
@@ -940,6 +1020,95 @@ export function mediaExternalImage(path?: string | null): string | null {
   if (!path) return null
   if (/^https?:\/\//i.test(path)) return path
   return `https://image.tmdb.org/t/p/w342${path.startsWith("/") ? "" : "/"}${path}`
+}
+
+// ======================================================================
+// 自定义标签
+// ======================================================================
+
+/** 条目标签（关联表投影）。 */
+export interface MediaTag {
+  id: number
+  name: string
+}
+
+/** 标签摘要（列表页带可见条目数）。 */
+export interface MediaTagSummary extends MediaTag {
+  item_count: number
+  created_at: string
+}
+
+/** 全部标签及可见条目数（游客只统计公开库）。 */
+export const mediaListTags = (): Promise<Resp<MediaTagSummary[]>> =>
+  http.get<MediaTagSummary[]>("/media/tags") as Promise<Resp<MediaTagSummary[]>>
+
+/** 新建标签（同名幂等）。 */
+export const mediaCreateTag = (name: string): Promise<Resp<MediaTagSummary>> =>
+  http.post<MediaTagSummary>("/media/tags", { name }) as Promise<Resp<MediaTagSummary>>
+
+/** 删除标签（只删标签本身，不动条目）。 */
+export const mediaDeleteTag = (id: number): Promise<Resp<unknown>> =>
+  http.post(`/media/tags/${id}/delete`, {}) as Promise<Resp<unknown>>
+
+/** 合并标签：来源全部迁入目标（target_id）或按名称新建的目标（name）。 */
+export const mediaMergeTags = (req: {
+  source_ids: number[]
+  target_id?: number
+  name?: string
+}): Promise<Resp<MediaTagSummary>> =>
+  http.post<MediaTagSummary>("/media/tags/merge", req) as Promise<Resp<MediaTagSummary>>
+
+/** 某标签下的可见条目（按入库时间倒序）。 */
+export const mediaListTagItems = (
+  id: number,
+  page = 1,
+  perPage = 30,
+): Promise<Resp<Page<MediaItem>>> =>
+  http.get<Page<MediaItem>>(`/media/tags/${id}/items`, {
+    params: { page, per_page: perPage },
+  }) as Promise<Resp<Page<MediaItem>>>
+
+/** 条目挂的标签。 */
+export const mediaGetItemTags = (id: number): Promise<Resp<MediaTag[]>> =>
+  http.get<MediaTag[]>(`/media/items/${id}/tags`) as Promise<Resp<MediaTag[]>>
+
+/** 整体替换条目的标签；不存在的标签按名称自动创建。 */
+export const mediaSetItemTags = (id: number, tags: string[]): Promise<Resp<MediaTag[]>> =>
+  http.post<MediaTag[]>(`/media/items/${id}/tags`, { tags }) as Promise<Resp<MediaTag[]>>
+
+// ======================================================================
+// 时间轴预览精灵图
+// ======================================================================
+
+/** 精灵图元数据（10×10 网格，每帧 160×90）。 */
+export interface MediaSpriteMeta {
+  columns: number
+  rows: number
+  frame_width: number
+  frame_height: number
+  interval_seconds: number
+  url: string
+}
+
+/**
+ * 取条目的精灵图元数据。
+ *
+ * 只取元数据不取图：播放器先问「能不能出图、网格怎么排」，拿到再在悬停时按
+ * `background-position` 取格子。生成失败（ffmpeg 缺失 / 时长未知）返回非 200，
+ * 调用方据此不渲染时间轴。
+ */
+export const mediaSpriteMeta = (id: number): Promise<Resp<MediaSpriteMeta>> =>
+  http.get<MediaSpriteMeta>(`/media/items/${id}/sprite`, {
+    params: { meta: 1 },
+  }) as Promise<Resp<MediaSpriteMeta>>
+
+/**
+ * 精灵图直链（`<img>` / CSS 背景发不了 Authorization 头，令牌走查询参数）。
+ */
+export function mediaSpriteUrl(id: number): string {
+  const token = getToken()
+  const auth = token ? `?access_token=${encodeURIComponent(token)}` : ""
+  return `${location.origin}/api/media/items/${id}/sprite${auth}`
 }
 
 // ======================================================================

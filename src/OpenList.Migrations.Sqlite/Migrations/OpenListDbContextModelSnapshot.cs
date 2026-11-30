@@ -736,6 +736,30 @@ namespace OpenList.Migrations.Sqlite.Migrations
                     b.ToTable("x_media_item_persons", (string)null);
                 });
 
+            modelBuilder.Entity("OpenList.Media.Domain.MediaItemTag", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("ItemId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("TagId")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ItemId");
+
+                    b.HasIndex("TagId");
+
+                    b.HasIndex("ItemId", "TagId")
+                        .IsUnique();
+
+                    b.ToTable("x_media_item_tags", (string)null);
+                });
+
             modelBuilder.Entity("OpenList.Media.Domain.MediaLibrary", b =>
                 {
                     b.Property<long>("Id")
@@ -974,6 +998,31 @@ namespace OpenList.Migrations.Sqlite.Migrations
                         .IsUnique();
 
                     b.ToTable("x_media_studios", (string)null);
+                });
+
+            modelBuilder.Entity("OpenList.Media.Domain.MediaTag", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Name")
+                        .IsUnique();
+
+                    b.ToTable("x_media_tags", (string)null);
                 });
 
             modelBuilder.Entity("OpenList.Media.Domain.MediaWant", b =>

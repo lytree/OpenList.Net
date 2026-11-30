@@ -37,4 +37,23 @@ internal static class MediaQuery
     /// <summary>读取分页参数（<c>page</c> / <c>per_page</c>），不做范围裁剪——裁剪在服务层做。</summary>
     public static (int Page, int PerPage) Paging(IQueryCollection q, int defaultPerPage = 30)
         => (Int(q, "page", 1), Int(q, "per_page", defaultPerPage));
+
+    /// <summary>
+    /// 读取逗号分隔的文本列表（如 <c>genres=Sci-Fi,Drama</c>）。
+    /// 空项与纯空白项丢弃，重复项忽略大小写去重，保持首次出现的顺序。
+    /// </summary>
+    public static List<string> Csv(IQueryCollection q, string key)
+        => (q[key].ToString() ?? "")
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+    /// <summary>读取逗号分隔的整数列表（非法项直接丢弃）。</summary>
+    public static List<int> IntCsv(IQueryCollection q, string key)
+        => Csv(q, key)
+            .Select(v => int.TryParse(v, out var n) ? n : (int?)null)
+            .Where(n => n is not null)
+            .Select(n => n!.Value)
+            .Distinct()
+            .ToList();
 }

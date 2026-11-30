@@ -26,14 +26,17 @@ import {
   mediaListLibraries,
   mediaListWants,
   mediaRemoveWant,
+  mediaSearchResources,
   mediaSubmitDownload,
   MediaDownloadStatus,
   type MediaDownload,
   type MediaLibrary,
   type MediaWant,
+  type ResourceSearchResult,
 } from "~/api/media"
 import { fetchOfflineDownloadTools } from "~/api/fs"
 import FilePager from "~/pages/home/Pager"
+import { humanSize } from "~/utils/format"
 import { t } from "~/i18n"
 
 /**
@@ -91,6 +94,11 @@ export default defineComponent({
     const submitting = ref(false)
     const current = ref<MediaWant | null>(null)
     const form = ref({ libraryId: 0, tool: "", url: "" })
+    /** 找资源：关键词、结果、错误与加载态。 */
+    const searchQuery = ref("")
+    const searchResults = ref<ResourceSearchResult[]>([])
+    const searching = ref(false)
+    const searchError = ref("")
 
     async function load() {
       loading.value = true
@@ -141,7 +149,38 @@ export default defineComponent({
         tool: tools.value[0] ?? "",
         url: "",
       }
+      searchQuery.value = [want.title, want.year].filter(Boolean).join(" ")
+      searchResults.value = []
+      searchError.value = ""
       dialogVisible.value = true
+      // 打开就搜一次：多数情况下站点能直接命中，用户只需点「使用」。
+      // 没配置站点时后端回 400，错误显示在弹层里，不阻断手动粘贴。
+      void searchResources()
+    }
+
+    async function searchResources() {
+      const keyword = searchQuery.value.trim()
+      if (!keyword) return
+      searching.value = true
+      searchError.value = ""
+      try {
+        const resp = await mediaSearchResources(keyword)
+        if (resp.code !== 200) {
+          searchResults.value = []
+          searchError.value = resp.message
+          return
+        }
+        searchResults.value = resp.data ?? []
+      } finally {
+        searching.value = false
+      }
+    }
+
+    function useResult(hit: ResourceSearchResult) {
+      const url = hit.magnet || hit.url
+      if (!url) return
+      form.value.url = url
+      toast.success(t("media.wants_filled"))
     }
 
     async function submit() {
@@ -335,6 +374,47 @@ export default defineComponent({
                         ),
                       )}
                     </UiSelect>
+                  </div>
+                  <div class="ol-dialog-field">
+                    <span class="ol-dialog-label">{t("media.wants_find")}</span>
+                    <div class="ol-wants-search-row">
+                      <UiInput
+                        modelValue={searchQuery.value}
+                        size="small"
+                        placeholder={t("media.wants_search_placeholder")}
+                        onUpdate:modelValue={(v: string) => (searchQuery.value = v)}
+                      />
+                      <UiButton size="small" loading={searching.value} onClick={() => void searchResources()}>
+                        {t("media.wants_search")}
+                      </UiButton>
+                    </div>
+                    {searchError.value ? (
+                      <span class="ol-dialog-hint">{searchError.value}</span>
+                    ) : null}
+                    {searchResults.value.length > 0 ? (
+                      <div class="ol-resource-list">
+                        {searchResults.value.map((hit, index) => (
+                          <button
+                            type="button"
+                            class="ol-resource-row"
+                            key={`${hit.magnet || hit.url}-${index}`}
+                            title={t("media.wants_use")}
+                            onClick={() => useResult(hit)}
+                          >
+                            <span class="ol-resource-title">{hit.title || hit.source}</span>
+                            <span class="ol-resource-meta">
+                              {hit.size_bytes ? humanSize(hit.size_bytes) : "—"}
+                              {hit.seeders != null
+                                ? ` · ${t("media.wants_seeders", { count: hit.seeders })}`
+                                : ""}
+                              {` · ${hit.source}`}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    ) : searchQuery.value && !searching.value && !searchError.value ? (
+                      <span class="ol-dialog-hint">{t("media.wants_no_results")}</span>
+                    ) : null}
                   </div>
                   <div class="ol-dialog-field">
                     <span class="ol-dialog-label">{t("media.wants_url")}</span>

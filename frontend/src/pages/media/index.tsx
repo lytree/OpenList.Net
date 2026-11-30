@@ -1,7 +1,7 @@
 import { computed, defineComponent, onMounted, ref, watch } from "vue"
 import { useRoute, useRouter } from "vue-router"
 import { UiButton, UiEmpty, UiIcon, UiInput, UiSelect, UiSelectOption, UiTag } from "~/ui"
-import { Lock, Search } from "~/ui/icons"
+import { Lock, Search, VideoCamera } from "~/ui/icons"
 import {
   mediaBatchStates,
   mediaFacets,
@@ -77,7 +77,8 @@ export default defineComponent({
 
     const libraries = ref<MediaLibrary[]>([])
     const libraryId = ref(0) // 0 = 全部库
-    const keyword = ref("")
+    /** 关键词可来自 URL（全局搜索页的「查看全部」带着 `?keyword=` 跳进来）。 */
+    const keyword = ref(String(route.query.keyword ?? ""))
     /** 初始排序/状态可来自 URL（媒体首页「查看全部」预置筛选），非法值一律退回默认。 */
     const urlState = String(route.query.state ?? "")
     const state = ref(STATES.some((item) => item.value === urlState) ? urlState : "")
@@ -96,9 +97,9 @@ export default defineComponent({
     const loading = ref(false)
     /** 筛选条数据源（题材/年份聚合，只取可见库）。 */
     const facets = ref<MediaFacets | null>(null)
-    /** 当前筛选：空串/0 表示不筛。年份精确匹配靠 year_from = year_to。 */
-    const genre = ref("")
-    const year = ref(0)
+    /** 当前筛选（多选，OR 语义）：空数组表示不筛。与后端 `genres` / `years` 参数对应。 */
+    const genres = ref<string[]>([])
+    const years = ref<number[]>([])
     const ratingMin = ref(0)
     /** 收藏态缓存：网格卡片上直接点星切换，不用进详情页。 */
     const favorites = ref<Set<number>>(new Set())
@@ -135,10 +136,8 @@ export default defineComponent({
           keyword: keyword.value.trim() || undefined,
           sort: sort.value,
           desc: SORTS.find((item) => item.value === sort.value)?.desc,
-          genre: genre.value || undefined,
-          // 年份是精确匹配：后端只有区间参数，两端设成同一年即可
-          year_from: year.value || undefined,
-          year_to: year.value || undefined,
+          genres: genres.value.length > 0 ? genres.value.join(",") : undefined,
+          years: years.value.length > 0 ? years.value.join(",") : undefined,
           rating_min: ratingMin.value || undefined,
           state: state.value || undefined,
         })
@@ -183,8 +182,8 @@ export default defineComponent({
     watch([libraryId, sort], () => {
       page.value = 1
       // 换库时清掉库相关的筛选：上一个库才有的题材留在 URL 里会得到空结果
-      genre.value = ""
-      year.value = 0
+      genres.value = []
+      years.value = []
       syncQuery()
       void loadFacets()
       void loadItems()
@@ -198,7 +197,7 @@ export default defineComponent({
         void loadItems()
       }, 350)
     })
-    watch([genre, year, ratingMin], () => {
+    watch([genres, years, ratingMin], () => {
       page.value = 1
       void loadItems()
     })
@@ -231,6 +230,19 @@ export default defineComponent({
 
     function openItem(item: MediaItem) {
       void router.push({ name: "media-item", params: { id: item.id } })
+    }
+
+    /** 多选题材 / 年份：点一下加入，再点一下移出（OR 语义由后端处理）。 */
+    function toggleGenre(value: string) {
+      genres.value = genres.value.includes(value)
+        ? genres.value.filter((row) => row !== value)
+        : [...genres.value, value]
+    }
+
+    function toggleYear(value: number) {
+      years.value = years.value.includes(value)
+        ? years.value.filter((row) => row !== value)
+        : [...years.value, value]
     }
 
     async function toggleFavorite(item: MediaItem) {
@@ -304,7 +316,7 @@ export default defineComponent({
 
         {/* 筛选条：状态行来自首页「查看全部」的入口，题材/年份行来自 /media/facets */}
         {showFacets.value || canPersonalize.value ? (
-          <div class="ol-media-facets">
+          <div class="ol-media-facets is-sticky">
             {canPersonalize.value ? (
               <div class="ol-media-facet-row">
                 <span class="ol-media-facet-label">{t("media.filter_state")}</span>
@@ -323,11 +335,16 @@ export default defineComponent({
             {showFacets.value && facets.value ? (
               <>
                 <div class="ol-media-facet-row">
-                  <span class="ol-media-facet-label">{t("media.filter_genre")}</span>
+                  <span class="ol-media-facet-label">
+                    {t("media.filter_genre")}
+                    {genres.value.length > 0 ? (
+                      <span class="ol-media-facet-badge">{genres.value.length}</span>
+                    ) : null}
+                  </span>
                   <UiTag
                     size="small"
-                    class={genre.value === "" ? "ol-media-chip-tag is-on" : "ol-media-chip-tag"}
-                    onClick={() => (genre.value = "")}
+                    class={genres.value.length === 0 ? "ol-media-chip-tag is-on" : "ol-media-chip-tag"}
+                    onClick={() => (genres.value = [])}
                   >
                     {t("media.filter_all")}
                   </UiTag>
@@ -335,19 +352,28 @@ export default defineComponent({
                     <UiTag
                       key={bucket.value}
                       size="small"
-                      class={genre.value === bucket.value ? "ol-media-chip-tag is-on" : "ol-media-chip-tag"}
-                      onClick={() => (genre.value = genre.value === bucket.value ? "" : bucket.value)}
+                      class={
+                        genres.value.includes(bucket.value)
+                          ? "ol-media-chip-tag is-on"
+                          : "ol-media-chip-tag"
+                      }
+                      onClick={() => toggleGenre(bucket.value)}
                     >
                       {bucket.value} <span class="ol-media-facet-count">{bucket.count}</span>
                     </UiTag>
                   ))}
                 </div>
                 <div class="ol-media-facet-row">
-                  <span class="ol-media-facet-label">{t("media.filter_year")}</span>
+                  <span class="ol-media-facet-label">
+                    {t("media.filter_year")}
+                    {years.value.length > 0 ? (
+                      <span class="ol-media-facet-badge">{years.value.length}</span>
+                    ) : null}
+                  </span>
                   <UiTag
                     size="small"
-                    class={year.value === 0 ? "ol-media-chip-tag is-on" : "ol-media-chip-tag"}
-                    onClick={() => (year.value = 0)}
+                    class={years.value.length === 0 ? "ol-media-chip-tag is-on" : "ol-media-chip-tag"}
+                    onClick={() => (years.value = [])}
                   >
                     {t("media.filter_all")}
                   </UiTag>
@@ -357,8 +383,12 @@ export default defineComponent({
                       <UiTag
                         key={bucket.value}
                         size="small"
-                        class={year.value === value ? "ol-media-chip-tag is-on" : "ol-media-chip-tag"}
-                        onClick={() => (year.value = year.value === value ? 0 : value)}
+                        class={
+                          years.value.includes(value)
+                            ? "ol-media-chip-tag is-on"
+                            : "ol-media-chip-tag"
+                        }
+                        onClick={() => toggleYear(value)}
                       >
                         {bucket.value} <span class="ol-media-facet-count">{bucket.count}</span>
                       </UiTag>
@@ -391,22 +421,54 @@ export default defineComponent({
           <UiEmpty description={t("media.no_libraries")} />
         ) : (
           <>
-            <MediaGrid
-              items={items.value}
-              favoriteIds={canPersonalize.value ? [...favorites.value] : []}
-              showFavorite={canPersonalize.value}
-              emptyText={t("media.no_items")}
-              onOpen={openItem}
-              onFavorite={(item: MediaItem) => void toggleFavorite(item)}
-            />
+            {loading.value && items.value.length === 0 ? (
+              // 首屏骨架：固定 12 块，避免「空白 → 突然铺满」的跳动。
+              <div class="ol-media-skeleton-grid" aria-hidden="true">
+                {Array.from({ length: 12 }).map((_, index) => (
+                  <div class="ol-media-skeleton-card" key={index}>
+                    <div class="ol-media-skeleton-poster" />
+                    <div class="ol-media-skeleton-line" />
+                    <div class="ol-media-skeleton-line is-short" />
+                  </div>
+                ))}
+              </div>
+            ) : items.value.length === 0 ? (
+              /* 空态：插画位 + 去管理台扫描（登录态）。游客只看到说明，不给一个点了会被弹走的按钮。 */
+              <div class="ol-media-empty">
+                <UiIcon class="ol-media-empty-icon">
+                  <VideoCamera />
+                </UiIcon>
+                <div class="ol-media-empty-title">{t("media.no_items")}</div>
+                <div class="ol-media-empty-hint">{t("media.library_scan_hint")}</div>
+                {user.isLogin ? (
+                  <UiButton
+                    size="small"
+                    type="primary"
+                    onClick={() => void router.push({ name: "media-libraries" })}
+                  >
+                    {t("media.go_manage_scan")}
+                  </UiButton>
+                ) : null}
+              </div>
+            ) : (
+              <>
+                <MediaGrid
+                  items={items.value}
+                  favoriteIds={canPersonalize.value ? [...favorites.value] : []}
+                  showFavorite={canPersonalize.value}
+                  onOpen={openItem}
+                  onFavorite={(item: MediaItem) => void toggleFavorite(item)}
+                />
 
-            <FilePager
-              page={page.value}
-              pageSize={PAGE_SIZE}
-              total={total.value}
-              pages={pages.value}
-              onUpdate:page={(p: number) => (page.value = p)}
-            />
+                <FilePager
+                  page={page.value}
+                  pageSize={PAGE_SIZE}
+                  total={total.value}
+                  pages={pages.value}
+                  onUpdate:page={(p: number) => (page.value = p)}
+                />
+              </>
+            )}
           </>
         )}
       </div>

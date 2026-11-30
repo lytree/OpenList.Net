@@ -43,6 +43,144 @@
   background: var(--ol-bg-surface);
 }
 
+/* 筛选条吸顶：长列表滚动时仍能换库 / 题材；半透明背景避免遮挡海报。
+   只在媒体库页启用（`.is-sticky`），其它页面的筛选条保持文档流。 */
+.ol-media-facets.is-sticky {
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  backdrop-filter: blur(8px);
+}
+
+/* ---- 首页 hero ---- */
+.ol-media-hero {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  min-height: 320px;
+  margin-bottom: var(--ol-space-4);
+  overflow: hidden;
+  border-radius: 16px;
+  background-color: #12141a;
+  background-position: center;
+  background-size: cover;
+}
+
+.ol-media-hero::after {
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(90deg, rgba(0, 0, 0, 0.82), rgba(0, 0, 0, 0.25) 60%, rgba(0, 0, 0, 0.05)),
+    linear-gradient(0deg, rgba(0, 0, 0, 0.7), transparent 55%);
+  content: "";
+}
+
+.ol-media-hero-body {
+  position: relative;
+  z-index: 1;
+  max-width: 620px;
+  padding: var(--ol-space-6);
+}
+
+.ol-media-hero-kicker {
+  margin-bottom: 6px;
+  color: rgba(255, 255, 255, 0.6);
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.ol-media-hero-title {
+  margin-bottom: 8px;
+  color: #fff;
+  font-size: 32px;
+  font-weight: 700;
+  line-height: 1.15;
+}
+
+.ol-media-hero-overview {
+  display: -webkit-box;
+  margin: 0 0 12px;
+  overflow: hidden;
+  color: rgba(255, 255, 255, 0.82);
+  font-size: 13px;
+  line-height: 1.55;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+.ol-media-hero-actions {
+  display: flex;
+  gap: var(--ol-space-2);
+}
+
+/* ---- 海报骨架屏 ---- */
+.ol-media-skeleton-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: var(--ol-space-4) var(--ol-space-3);
+}
+
+.ol-media-skeleton-poster {
+  aspect-ratio: 2 / 3;
+  border-radius: var(--ol-radius-md);
+  background: linear-gradient(
+    100deg,
+    var(--ol-bg-tint-light) 30%,
+    var(--ol-bg-subtle) 45%,
+    var(--ol-bg-tint-light) 60%
+  );
+  background-size: 220% 100%;
+  animation: ol-skeleton-shimmer 1.4s ease-in-out infinite;
+}
+
+.ol-media-skeleton-line {
+  height: 12px;
+  margin-top: 6px;
+  border-radius: 6px;
+  background: var(--ol-bg-tint-light);
+}
+
+.ol-media-skeleton-line.is-short {
+  width: 60%;
+}
+
+@keyframes ol-skeleton-shimmer {
+  from {
+    background-position: 120% 0;
+  }
+  to {
+    background-position: -40% 0;
+  }
+}
+
+/* ---- 沉浸播放路由 ---- */
+.ol-media-immersive {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: var(--ol-space-4);
+  background: #000;
+}
+
+.ol-media-immersive .ol-mediaplayer {
+  height: 100%;
+}
+
+.ol-media-immersive .ol-mediaplayer-video {
+  height: 100%;
+  max-height: none;
+  border-radius: 0;
+}
+
+.ol-media-immersive-empty {
+  color: rgba(255, 255, 255, 0.7);
+  text-align: center;
+}
+
 .ol-media-facet-row {
   display: flex;
   align-items: center;
@@ -918,4 +1056,223 @@
   display: flex;
   flex-direction: column;
   gap: var(--ol-space-3);
+}
+
+/* ============================================================================
+ * 标签管理（/media/tags）
+ * 一页承担「看全部标签 / 建删合并 / 点标签看条目」三件事：
+ * 上面是可多选的标签云，下面按需展开该标签的海报墙。
+ * ========================================================================== */
+
+.ol-tags-panel {
+  padding: var(--ol-space-3);
+  margin-bottom: var(--ol-space-4);
+  border: 1px solid var(--ol-border-subtle);
+  border-radius: var(--ol-radius-lg);
+  background: var(--ol-bg-surface);
+}
+
+.ol-tags-toolbar {
+  display: flex;
+  align-items: center;
+  gap: var(--ol-space-2);
+  flex-wrap: wrap;
+  margin-bottom: var(--ol-space-3);
+}
+
+.ol-tags-toolbar .ui-input {
+  width: 180px;
+}
+
+/* 搜索框在左，其余操作靠右 */
+.ol-tags-spacer {
+  flex: 1;
+}
+
+.ol-tags-cloud {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ol-tag-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px 4px 6px;
+  border: 1px solid var(--ol-border);
+  border-radius: 999px;
+  background: var(--ol-bg-surface);
+  transition: border-color var(--ol-dur) var(--ol-ease), background var(--ol-dur) var(--ol-ease);
+}
+
+.ol-tag-chip.is-selected {
+  border-color: var(--ol-brand);
+  background: var(--ol-brand-light-9);
+}
+
+/* 正在浏览条目的那个标签：用内描边区分「选中合并」与「已展开」 */
+.ol-tag-chip.is-active {
+  box-shadow: inset 0 0 0 1px var(--ol-brand);
+}
+
+.ol-tag-name {
+  font-size: 13px;
+  color: var(--ol-text);
+  cursor: pointer;
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ol-tag-name:hover {
+  color: var(--ol-brand);
+}
+
+.ol-tag-count {
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--ol-text-muted);
+  background: var(--ol-bg-tint-light);
+}
+
+.ol-tag-delete {
+  padding: 0 2px;
+  border: 0;
+  background: none;
+  color: var(--ol-text-muted);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.ol-tag-delete:hover {
+  color: var(--ol-danger);
+}
+
+/* ============================================================================
+ * P3 美化：筛选条多选角标 / 海报墙空态 / 全局搜索
+ * ========================================================================== */
+
+/* 多选计数角标：挂在「题材」「年份」标签后面，告诉用户当前选中了几项。 */
+.ol-media-facet-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  margin-left: 4px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--ol-brand);
+  color: #fff;
+  font-size: 10.5px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 海报墙空态：一个大的图标位 + 说明 + （登录态）去管理台扫描。 */
+.ol-media-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 64px var(--ol-space-4);
+  border: 1px dashed var(--ol-border);
+  border-radius: var(--ol-radius-lg);
+  background: var(--ol-bg-surface);
+  text-align: center;
+}
+
+.ol-media-empty-icon {
+  font-size: 44px;
+  line-height: 1;
+  color: var(--ol-text-muted);
+  opacity: 0.6;
+}
+
+.ol-media-empty-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ol-text);
+}
+
+.ol-media-empty-hint {
+  font-size: 12.5px;
+  color: var(--ol-text-secondary);
+  max-width: 420px;
+}
+
+/* ---- 全局搜索页 ---- */
+.ol-search-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ol-search-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid var(--ol-border);
+  border-radius: 999px;
+  background: var(--ol-bg-surface);
+  color: var(--ol-text);
+  text-decoration: none;
+  font-size: 13px;
+  transition: border-color var(--ol-dur) var(--ol-ease);
+}
+
+.ol-search-chip:hover {
+  border-color: var(--ol-brand);
+}
+
+.ol-search-chip.is-person {
+  padding-left: 4px;
+}
+
+.ol-search-avatar {
+  width: 22px;
+  height: 22px;
+  flex: none;
+  border-radius: 50%;
+  object-fit: cover;
+  display: inline-block;
+}
+
+.ol-search-avatar.is-letter {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--ol-bg-tint);
+  color: var(--ol-text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.ol-search-chip-name {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ol-search-chip-count {
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--ol-bg-tint-light);
+  color: var(--ol-text-muted);
+  font-size: 11px;
+  line-height: 16px;
+}
+
+.ol-search-more {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: var(--ol-space-2);
 }

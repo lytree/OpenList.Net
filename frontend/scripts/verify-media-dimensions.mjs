@@ -254,8 +254,8 @@ await page.waitForSelector(".ol-media-facets", { timeout: 10000 })
 const facetChips = await page.locator(".ol-media-facets .ol-media-chip-tag").count()
 check("媒体库页渲染 facets 筛选条", facetChips > 3, `${facetChips} chips`)
 
-// 登录态下导航列是 7 项：首页 / 媒体库 / 演员 / 片商 / 系列 + 想看 / 历史
-// （游客只有前 5 项：想看/历史要登录）。**资源库（/files）不在这条导航里**：文件门面
+// 登录态下导航列是 9 项：首页 / 媒体库 / 演员 / 片商 / 系列 / 搜索 + 想看 / 关注 / 历史
+// （游客只有前 6 项：想看/关注/历史要登录）。**资源库（/files）不在这条导航里**：文件门面
 // 换的是整套外壳，摆进媒体左栏会被读成「同一批内容的另一种视角」，入口留在管理台。
 // 左栏底部只剩「管理」（去管理台，与"看内容"不同类）。
 const navCount = await page.locator(".olm-nav .olm-nav-link").count()
@@ -266,8 +266,8 @@ const footLinks = (await page.locator(".olm-side-foot .olm-side-link").allTextCo
   s.trim(),
 )
 check(
-  "媒体外壳导航 7 项，无跨门面的资源库，底部只有管理",
-  navCount === 7 &&
+  "媒体外壳导航 9 项，无跨门面的资源库，底部只有管理",
+  navCount === 9 &&
     navTexts.slice(0, 3).join("|") === "Media home|Libraries|People" &&
     !navTexts.includes("File library") &&
     footLinks.join("|") === "Management",

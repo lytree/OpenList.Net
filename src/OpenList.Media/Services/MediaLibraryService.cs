@@ -191,6 +191,11 @@ public sealed class MediaLibraryService : IMediaLibraryService
             var genre = query.Genre.Trim();
             visible = visible.Where(i => i.HasGenre(genre));
         }
+        // 多选题材 / 年份（筛选条的多选 chips）：OR 语义 —— 命中任一选中项即可。
+        if (query.Genres is { Count: > 0 } genres)
+            visible = visible.Where(i => genres.Any(i.HasGenre));
+        if (query.Years is { Count: > 0 } years)
+            visible = visible.Where(i => i.Year is int y && years.Contains(y));
 
         // 「按收藏时间」排序需要用户状态行的时间戳：只有该排序键才多查一次状态表。
         // 未收藏 / 没有状态行的条目不在字典里，由 ApplySort 统一排到已收藏之后。

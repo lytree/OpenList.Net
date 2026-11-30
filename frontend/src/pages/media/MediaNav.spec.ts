@@ -14,7 +14,7 @@ import MediaNav from "~/pages/media/MediaNav"
  * 1. **「资源库」（`/files`）不出现在这条导航里**，登录与否都一样。文件门面是另一套外壳，
  *    摆在媒体左栏会被读成「同一批内容的另一种视角」，点下去却是整页换版式、左栏消失。
  *    入口留在管理台的「看内容」组。
- * 2. **登录后才出现按用户的栏目**。想看 / 历史 / 播放列表 / 口味 / 任务都要求登录；
+ * 2. **登录后才出现按用户的栏目**。想看 / 收藏 / 标记 / 未看 / 播放列表 / 口味 / 统计 / 任务都要求登录；
  *    给游客摆一个点进去就被弹回登录页的入口，比没有入口更让人困惑。
  *
  * 这里只断言「渲染了哪些条目、跳到哪」，不断言样式 —— 版式归 e2e 管。
@@ -52,11 +52,11 @@ describe("媒体左栏导航", () => {
     setLocale("en")
   })
 
-  it("游客：只有五个浏览入口", async () => {
+  it("游客：六个浏览入口（含全局搜索）", async () => {
     const wrapper = await mountNav(false)
     const labels = labelsOf(wrapper)
 
-    expect(labels).toEqual(["Media home", "Libraries", "People", "Studios", "Series"])
+    expect(labels).toEqual(["Media home", "Libraries", "People", "Studios", "Series", "Search"])
     expect(labels).not.toContain("File library")
     expect(wrapper.findAll(".olm-nav-extra")).toHaveLength(0)
 
@@ -80,7 +80,7 @@ describe("媒体左栏导航", () => {
     expect(router.currentRoute.value.query.redirect).toBe("/media")
   })
 
-  it("登录后：七个入口，跨门面的资源库仍然不在其中", async () => {
+  it("登录后：九个入口（含全局搜索），跨门面的资源库仍然不在其中", async () => {
     const wrapper = await mountNav(true)
     const labels = labelsOf(wrapper)
 
@@ -90,6 +90,7 @@ describe("媒体左栏导航", () => {
       "People",
       "Studios",
       "Series",
+      "Search",
       "Watch later",
       "Following",
       "History",
@@ -101,10 +102,20 @@ describe("媒体左栏导航", () => {
     expect(hrefs).not.toContain("/files")
   })
 
-  it("登录后第二组是「我的」四项（待下载 / 播放列表 / 口味 / 任务）", async () => {
+  it("登录后第二组是「我的」九项（待下载 / 收藏 / 标记 / 未看 / 播放列表 / 口味 / 统计 / 标签 / 任务）", async () => {
     const wrapper = await mountNav(true)
     const extra = wrapper.findAll(".olm-nav-extra .olm-nav-link").map((link) => link.text())
 
-    expect(extra).toEqual(["Wanted", "Playlists", "Taste", "Tasks"])
+    expect(extra).toEqual([
+      "Wanted",
+      "Favorites",
+      "Flagged",
+      "Unseen",
+      "Playlists",
+      "Taste",
+      "Stats",
+      "Tags",
+      "Tasks",
+    ])
   })
 })

@@ -35,6 +35,12 @@ public static class MediaModule
         // 刮削与字幕走独立的命名 HttpClient，便于统一配置超时/代理。
         services.AddHttpClient("tmdb");
         services.AddHttpClient("opensubtitles");
+        // 「找资源」按关键词并发请求多个索引站；超时压短，避免弹层等一个挂掉的站点。
+        services.AddHttpClient("resource_search", client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(12);
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("OpenList.Net/1.0");
+        });
 
         services.AddScoped<IMediaLibraryService, MediaLibraryService>();
         services.AddScoped<IMediaCatalogService, MediaCatalogService>();
@@ -57,8 +63,14 @@ public static class MediaModule
         // 想看（库外作品清单）与「想看 → 下载」：下载那层只依赖离线下载底座，不认识具体工具。
         services.AddScoped<IMediaWantService, MediaWantService>();
         services.AddScoped<IMediaDownloadService, MediaDownloadService>();
+        // 找资源：只要配置了索引站就能用，返回结果只用于填充下载 URL，不落库。
+        services.AddScoped<IResourceSearchService, ResourceSearchService>();
         // 数据清理：孤儿行 / 重复文件 / 单条删除 / 回收站。文件操作走 IFileSystemService + 内部系统身份。
         services.AddScoped<IMediaCleanupService, MediaCleanupService>();
+        // 用户自定义标签：建 / 删 / 合并 / 条目标签，读取按可见条目统计。
+        services.AddScoped<IMediaTagService, MediaTagService>();
+        // 时间轴预览精灵图：生成态需要跨请求缓存与单飞，注册为单例（内部按需开作用域读设置）。
+        services.AddSingleton<MediaSpriteService>();
 
         // 扫描执行器是 transient：无可释放资源，只借用调用方传入的 DbContext。
         services.AddTransient<MediaLibraryScanner>();
@@ -75,6 +87,7 @@ public static class MediaModule
         services.AddHostedService<MediaDownloadWatchHostedService>();
         // 观看会话留存清理：天数取自 media_watch_retention_days，0 表示永久保留。
         services.AddHostedService<WatchSessionRetentionHostedService>();
+        services.AddHostedService<MediaTrashRetentionHostedService>();
 
         return services;
     }

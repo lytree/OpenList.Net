@@ -70,15 +70,16 @@ function doubleBase64FromPlain(plain: string, key: string): string {
 
 /** 解出明文；口令错时抛 <see cref="BackupCryptoError"/>。 */
 function plainFromDoubleBase64(encoded: string, key: string): string {
-  let inner: string
+  // 口令错时 AES 解出的字节不一定能按 UTF-8 解码（crypto-js 会抛 "Malformed UTF-8 data"），
+  // 也可能解出空串或乱码 —— 三种情况统一收成 BackupCryptoError，调用方只看这一种异常。
   try {
-    inner = CryptoJS.enc.Base64.parse(encoded).toString(CryptoJS.enc.Utf8)
-  } catch {
-    throw new BackupCryptoError()
+    const inner = CryptoJS.enc.Base64.parse(encoded).toString(CryptoJS.enc.Utf8)
+    const plain = CryptoJS.AES.decrypt(inner, key).toString(CryptoJS.enc.Utf8)
+    if (!plain) throw new BackupCryptoError()
+    return plain
+  } catch (error) {
+    throw error instanceof BackupCryptoError ? error : new BackupCryptoError()
   }
-  const plain = CryptoJS.AES.decrypt(inner, key).toString(CryptoJS.enc.Utf8)
-  if (!plain) throw new BackupCryptoError()
-  return plain
 }
 
 /** 单字段加密：值先 JSON 序列化，这样字符串/数字/布尔/数组都能原样还原。 */

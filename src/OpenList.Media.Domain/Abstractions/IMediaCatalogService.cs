@@ -43,6 +43,15 @@ public interface IMediaCatalogService
 
     /// <summary>首页聚合：最近入库、继续观看、最近收藏。</summary>
     Task<Resp<MediaHome>> GetHomeAsync(int limit, User user, CancellationToken ct = default);
+
+    /// <summary>
+    /// 全局搜索：跨库匹配条目（标题 / 原名 / 番号）以及人物、片商、系列、标签。
+    /// <para>
+    /// 各分组各自截断到 <paramref name="limit"/> 条；空关键词返回全部为空的成功结果，
+    /// 可见性口径与其它聚合接口一致（游客看不到私有库贡献的内容）。
+    /// </para>
+    /// </summary>
+    Task<Resp<MediaSearchResult>> SearchAsync(string? keyword, int limit, User user, CancellationToken ct = default);
 }
 
 /// <summary>题材/年份聚合结果。</summary>
@@ -152,4 +161,22 @@ public sealed class MediaHome
     /// <summary>最近收藏（按状态更新时间倒序）。</summary>
     [JsonPropertyName("recently_favorited")]
     public List<MediaItem> RecentlyFavorited { get; set; } = [];
+}
+
+/// <summary>
+/// 全局搜索结果。五个分组各自独立、各自截断 —— 前端按「有结果的组才渲染」处理，
+/// 因此空数组与「没有这一组」等价。
+/// </summary>
+public sealed class MediaSearchResult
+{
+    /// <summary>条目（标题 / 原名 / 番号命中）。</summary>
+    public List<MediaItem> Items { get; set; } = [];
+    /// <summary>人物（姓名命中，item_count 按可见条目统计）。</summary>
+    public List<MediaPersonSummary> Persons { get; set; } = [];
+    /// <summary>片商（名称命中）。</summary>
+    public List<MediaTaxonomySummary> Studios { get; set; } = [];
+    /// <summary>系列（名称命中）。</summary>
+    public List<MediaTaxonomySummary> Series { get; set; } = [];
+    /// <summary>标签（名称命中，item_count 按可见条目统计）。</summary>
+    public List<MediaTagSummary> Tags { get; set; } = [];
 }

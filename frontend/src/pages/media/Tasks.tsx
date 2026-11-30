@@ -1,10 +1,12 @@
 import { computed, defineComponent, onMounted, onUnmounted, ref } from "vue"
 import { useRouter } from "vue-router"
-import { UiButton, UiEmpty, UiIcon, UiProgress, UiTag, UiTooltip } from "~/ui"
+import { UiButton, UiEmpty, UiIcon, UiProgress, UiTag, UiTooltip, toast } from "~/ui"
 import { Refresh } from "~/ui/icons"
 import {
+  mediaCancelTask,
   mediaListScanTasks,
   mediaListScrapeTasks,
+  mediaRetryTask,
   type MediaScanTask,
   type MediaScrapeStatus,
 } from "~/api/media"
@@ -20,9 +22,9 @@ import { t } from "~/i18n"
  * 1. **扫描**（`GET /media/tasks`）：每个库一行，跑着的显示当前路径与进度；
  * 2. **刮削**（`GET /media/scrape/tasks`）：每个库的待刮 / 已刮 / 失败计数。
  *
- * 只读：启动与取消仍在管理台（`/@manage/media`）。理由与 Peach 的任务中心一致 ——
- * 这一页回答「刚才点的东西跑完没有」，不是运维面板；给普通用户摆一排「取消」按钮
- * 只会让批量任务的管理变得模糊。
+ * 只读之外，行内提供「取消 / 重试」：与 Peach 的任务中心一致，用户在这里就能
+ * 停掉一轮跑错的扫描或重新刮削，而不必退回管理台。实际动作由后端按任务键
+ * （`scan:{库 id}` / `scrape:{库 id}`）委派给扫描服务与刮削协调器，本页不维护第二套状态。
  *
  * 轮询 2.5 秒，与媒体库管理页同一节奏；页面不可见时不轮询（切到后台标签页不烧 CPU）。
  */
@@ -92,6 +94,27 @@ export default defineComponent({
       return { type: "info" as const, text: scan.state || t("media.tasks_idle") }
     }
 
+    /** 正在执行行内操作的键（同一时刻只允许一个按钮转圈，避免连点重复提交）。 */
+    const actingKey = ref("")
+
+    async function runTask(key: string, action: "cancel" | "retry") {
+      actingKey.value = key
+      try {
+        const resp =
+          action === "cancel" ? await mediaCancelTask(key) : await mediaRetryTask(key)
+        if (resp.code !== 200) {
+          toast.error(resp.message || t("media.tasks_action_failed"))
+          return
+        }
+        toast.success(
+          action === "cancel" ? t("media.tasks_cancelled") : t("media.tasks_retried"),
+        )
+        await load()
+      } finally {
+        actingKey.value = ""
+      }
+    }
+
     return () => (
       <div class="ol-media">
         <div class="ol-media-toolbar">
@@ -159,6 +182,27 @@ export default defineComponent({
                       <div>{formatTime(scan.started_at)}</div>
                       <div class="olm-task-muted">{formatTime(scan.finished_at)}</div>
                     </div>
+                    <div class="olm-task-actions">
+                      {scan.is_running ? (
+                        <UiButton
+                          size="small"
+                          text={true}
+                          loading={actingKey.value === `scan:${scan.library_id}`}
+                          onClick={() => void runTask(`scan:${scan.library_id}`, "cancel")}
+                        >
+                          {t("media.tasks_cancel")}
+                        </UiButton>
+                      ) : (
+                        <UiButton
+                          size="small"
+                          text={true}
+                          loading={actingKey.value === `scan:${scan.library_id}`}
+                          onClick={() => void runTask(`scan:${scan.library_id}`, "retry")}
+                        >
+                          {t("media.tasks_retry")}
+                        </UiButton>
+                      )}
+                    </div>
                   </div>
                 )
               })}
@@ -214,6 +258,27 @@ export default defineComponent({
                       </div>
                     </div>
                   )}
+                  <div class="olm-task-actions">
+                    {status.running ? (
+                      <UiButton
+                        size="small"
+                        text={true}
+                        loading={actingKey.value === `scrape:${status.library_id}`}
+                        onClick={() => void runTask(`scrape:${status.library_id}`, "cancel")}
+                      >
+                        {t("media.tasks_cancel")}
+                      </UiButton>
+                    ) : status.pending > 0 ? (
+                      <UiButton
+                        size="small"
+                        text={true}
+                        loading={actingKey.value === `scrape:${status.library_id}`}
+                        onClick={() => void runTask(`scrape:${status.library_id}`, "retry")}
+                      >
+                        {t("media.tasks_retry")}
+                      </UiButton>
+                    ) : null}
+                  </div>
                 </div>
               ))}
             </div>

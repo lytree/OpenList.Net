@@ -5,6 +5,7 @@ import {
   ArrowLeft,
   Plus,
   Refresh,
+  Select,
   Star,
   StarFilled,
   VideoCamera,
@@ -15,17 +16,22 @@ import {
   mediaAddToPlaylist,
   mediaApplySubtitle,
   mediaGetItem,
+  mediaGetItemTags,
   mediaGetState,
   mediaImageLink,
+  mediaItemStreamLink,
   mediaListItemFiles,
   mediaListPlaylists,
+  mediaListTaxonomyItems,
   mediaReportWatch,
   mediaScrapeItem,
   mediaSearchSubtitles,
+  mediaSetItemTags,
   mediaUpdateState,
   type MediaFile,
   type MediaItem,
   type MediaPlaylistSummary,
+  type MediaTag,
   type SubtitleCandidate,
   type UserMediaState,
 } from "~/api/media"
@@ -33,6 +39,7 @@ import { fsGet } from "~/api/fs"
 import { rawLink, thumbLink } from "~/utils/link"
 import { formatTime, humanSize } from "~/utils/format"
 import { createWatchTracker } from "~/utils/watchSession"
+import { parseExternalPlayers } from "~/utils/externalPlayers"
 import { useUserStore } from "~/stores/user"
 import { useSettingsStore } from "~/stores/settings"
 import { t } from "~/i18n"
@@ -77,6 +84,16 @@ export default defineComponent({
     const state = ref<UserMediaState | null>(null)
     const loading = ref(true)
     const scraping = ref(false)
+    /** 同系列的其它条目（「下一集」浮层用；单品 / 无系列时为空）。 */
+    const seriesItems = ref<MediaItem[]>([])
+
+    /** 条目自定义标签（后端允许游客读，写要登录）。 */
+    const itemTags = ref<MediaTag[]>([])
+    const newTag = ref("")
+    const tagSaving = ref(false)
+
+    /** 沉浸路由 `/media/play/:id`：加载完成后自动起播第一个文件，只渲染播放器。 */
+    const immersive = computed(() => route.meta.immersive === true)
 
     /** 正在播放的文件；null 表示播放器关着。 */
     const playing = ref<MediaFile | null>(null)
@@ -106,22 +123,37 @@ export default defineComponent({
       try {
         // 游客没有个人状态：`/media/items/{id}/state` 需要登录，跟着发只会拿到 401、
         // 被全局 401 处理踢回登录页 —— 所以游客只取公开的两份数据。
-        const [itemResp, filesResp, stateResp] = await Promise.all([
+        const [itemResp, filesResp, stateResp, tagsResp] = await Promise.all([
           mediaGetItem(itemId.value),
           mediaListItemFiles(itemId.value),
           user.isLogin ? mediaGetState(itemId.value) : Promise.resolve(null),
+          mediaGetItemTags(itemId.value),
         ])
         item.value = itemResp.code === 200 ? itemResp.data : null
         files.value = filesResp.code === 200 ? (filesResp.data ?? []) : []
         state.value = stateResp && stateResp.code === 200 ? stateResp.data : null
+        itemTags.value = tagsResp.code === 200 ? (tagsResp.data ?? []) : []
         lastSavedSeconds = state.value?.progress_seconds ?? 0
+
+        // 「下一集」需要知道同系列还有哪些条目：只在有条目且挂了系列时多问一次。
+        seriesItems.value = []
+        if (item.value?.series_id) {
+          const siblings = await mediaListTaxonomyItems("series", item.value.series_id, 1, 200)
+          if (siblings.code === 200) seriesItems.value = siblings.data?.content ?? []
+        }
       } finally {
         loading.value = false
       }
     }
 
-    onMounted(() => void load())
-    watch(itemId, () => void load())
+    onMounted(async () => {
+      await load()
+      if (immersive.value && files.value[0]) await play(files.value[0])
+    })
+    watch(itemId, async () => {
+      await load()
+      if (immersive.value && files.value[0]) await play(files.value[0])
+    })
 
     // ---- 播放 -------------------------------------------------------------
 
@@ -143,7 +175,20 @@ export default defineComponent({
       return thumbLink(playing.value.path, playingSign.value, edge)
     })
 
+    /** 外部播放器清单：设置项为空时用内置预设（按当前平台过滤）。 */
+    const externalPlayers = computed(() =>
+      parseExternalPlayers(settings.get("media_external_players")),
+    )
+
     async function play(file: MediaFile) {
+      // 游客没有登录态，`fs/get` 会 401；改走媒体域自己的代理端点（公开库才可见）。
+      if (!user.isLogin) {
+        playing.value = file
+        playerSrc.value = mediaItemStreamLink(itemId.value, file.path)
+        playingSign.value = ""
+        startAt.value = 0
+        return
+      }
       // 直链要靠 fs/get 拿 raw_url（签名代理 /p/...）；没有 raw_url 就退回 /d。
       const resp = await fsGet(file.path)
       if (resp.code !== 200 || !resp.data) {
@@ -233,6 +278,45 @@ export default defineComponent({
       }
     })
 
+    // ---- 「下一集」 ---------------------------------------------------------
+
+    /** 当前文件在同一清单里的下一条（多文件条目 = 多集）。 */
+    const nextFile = computed<MediaFile | null>(() => {
+      const index = files.value.findIndex((file) => file.id === playing.value?.id)
+      return index >= 0 ? (files.value[index + 1] ?? null) : null
+    })
+
+    /**
+     * 同系列的下一条目：按「年份升序 → 标题升序」排，取当前条目的后一条。
+     * 单文件条目没有「下一个文件」时，才用它接「下一集」（番号系列的主线场景）。
+     */
+    const nextSeriesItem = computed<MediaItem | null>(() => {
+      const current = item.value
+      if (!current?.series_id || seriesItems.value.length < 2) return null
+      const ordered = [...seriesItems.value].sort(
+        (a, b) => (a.year ?? 0) - (b.year ?? 0) || a.title.localeCompare(b.title),
+      )
+      const index = ordered.findIndex((row) => row.id === current.id)
+      return index >= 0 ? (ordered[index + 1] ?? null) : null
+    })
+
+    const hasNext = computed(() => Boolean(nextFile.value || nextSeriesItem.value))
+    const nextLabel = computed(() => {
+      if (nextFile.value) return nextFile.value.path.split("/").pop() ?? ""
+      return nextSeriesItem.value?.title ?? ""
+    })
+
+    /** 「下一集」浮层点击：能切文件就切文件，否则整页跳到系列里的下一条目。 */
+    function onNext() {
+      if (nextFile.value) {
+        void play(nextFile.value)
+        return
+      }
+      if (nextSeriesItem.value) {
+        void router.push({ name: "media-play", params: { id: nextSeriesItem.value.id } })
+      }
+    }
+
     // ---- 状态开关 ----------------------------------------------------------
 
     async function patchState(patch: Parameters<typeof mediaUpdateState>[1]) {
@@ -249,6 +333,33 @@ export default defineComponent({
         progress_seconds: state.value?.watched ? (state.value?.progress_seconds ?? 0) : 0,
       })
     const toggleLater = () => void patchState({ watch_later: !state.value?.watch_later })
+    const toggleFlagged = () => void patchState({ flagged: !state.value?.flagged })
+
+    /** 整体替换条目标签（后端按名称归一、缺失自动创建）。 */
+    async function saveTags(names: string[]): Promise<boolean> {
+      tagSaving.value = true
+      try {
+        const resp = await mediaSetItemTags(itemId.value, names)
+        if (resp.code !== 200) {
+          toast.error(resp.message || t("global.failed"))
+          return false
+        }
+        itemTags.value = resp.data ?? []
+        return true
+      } finally {
+        tagSaving.value = false
+      }
+    }
+
+    async function addTag() {
+      const name = newTag.value.trim()
+      if (!name) return
+      if (await saveTags([...itemTags.value.map((tag) => tag.name), name])) newTag.value = ""
+    }
+
+    function removeTag(tag: MediaTag) {
+      void saveTags(itemTags.value.filter((row) => row.id !== tag.id).map((row) => row.name))
+    }
 
     async function scrape() {
       scraping.value = true
@@ -384,7 +495,55 @@ export default defineComponent({
       }
     }
 
+    /**
+     * 沉浸播放的出口：优先返回上一页（从详情页点「全屏播放」进来的自然路径），
+     * 直接打开 `/media/play/:id` 时退回条目详情，避免退出后落在空白页。
+     */
+    function exitImmersive() {
+      if (window.history.length > 1) router.back()
+      else void router.push({ name: "media-item", params: { id: itemId.value } })
+    }
+
+    function renderImmersive() {
+      if (!playing.value || !playerSrc.value) {
+        return (
+          <div class="ol-media-immersive">
+            <div class="ol-media-immersive-empty">
+              {loading.value ? t("global.loading") : t("media.no_files")}
+            </div>
+          </div>
+        )
+      }
+      const current = item.value
+      return (
+        <div class="ol-media-immersive">
+          <MediaPlayer
+            key={playing.value.id}
+            src={playerSrc.value}
+            itemId={itemId.value}
+            startAt={startAt.value}
+            poster={playerPoster.value}
+            title={
+              current
+                ? `${current.title} · ${playing.value.path.split("/").pop()}`
+                : playing.value.path
+            }
+            externalPlayers={externalPlayers.value}
+            hasNext={hasNext.value}
+            nextLabel={nextLabel.value}
+            onProgress={onProgress}
+            onDuration={onDuration}
+            onSeek={onSeek}
+            onEnded={onEnded}
+            onNext={onNext}
+            onClose={exitImmersive}
+          />
+        </div>
+      )
+    }
+
     return () => {
+      if (immersive.value) return renderImmersive()
       if (loading.value) return <div class="ol-media-detail">{t("global.loading")}</div>
       const current = item.value
       if (!current) {
@@ -438,6 +597,47 @@ export default defineComponent({
                 <p class="ol-media-detail-overview">
                   {current.overview || t("media.no_overview")}
                 </p>
+                {/* 标签：所有人可读，登录后可增删（后端整体替换，缺失按名创建） */}
+                <div class="ol-media-detail-tagbar">
+                  <span class="ol-media-detail-taglabel">{t("media.tags")}:</span>
+                  {itemTags.value.map((tag) =>
+                    user.isLogin ? (
+                      <UiTag
+                        key={tag.id}
+                        size="small"
+                        closable={true}
+                        onClose={() => removeTag(tag)}
+                      >
+                        {tag.name}
+                      </UiTag>
+                    ) : (
+                      <UiTag key={tag.id} size="small" type="info">
+                        {tag.name}
+                      </UiTag>
+                    ),
+                  )}
+                  {itemTags.value.length === 0 ? (
+                    <span class="ol-dialog-hint">{t("media.no_tags")}</span>
+                  ) : null}
+                  {user.isLogin ? (
+                    <span
+                      class="ol-media-detail-tagadd"
+                      onKeydown={(event: KeyboardEvent) => {
+                        if (event.key === "Enter" && !event.isComposing) void addTag()
+                      }}
+                    >
+                      <UiInput
+                        modelValue={newTag.value}
+                        size="sm"
+                        placeholder={t("media.add_tag_placeholder")}
+                        onUpdate:modelValue={(value: string) => (newTag.value = value)}
+                      />
+                      <UiButton size="small" loading={tagSaving.value} onClick={addTag}>
+                        {t("media.add_tag")}
+                      </UiButton>
+                    </span>
+                  ) : null}
+                </div>
                 {/* 游客既不能收藏、记进度，也不能触发刮削 —— 整条动作区只对登录用户显示 */}
                 {user.isLogin && (
                   <div class="ol-media-detail-actions">
@@ -453,6 +653,10 @@ export default defineComponent({
                     </UiButton>
                     <UiButton size="small" type={state.value?.watch_later ? "primary" : "default"} onClick={toggleLater}>
                       {t("media.watch_later")}
+                    </UiButton>
+                    <UiButton size="small" type={state.value?.flagged ? "warning" : "default"} onClick={toggleFlagged}>
+                      <UiIcon style={{ marginRight: "4px" }}><Select /></UiIcon>
+                      {state.value?.flagged ? t("media.unflag") : t("media.flag")}
                     </UiButton>
                     <UiButton size="small" onClick={openPlaylistDialog}>
                       <UiIcon style={{ marginRight: "4px" }}><Plus /></UiIcon>
@@ -481,13 +685,18 @@ export default defineComponent({
             <MediaPlayer
               key={playing.value.id}
               src={playerSrc.value}
+              itemId={itemId.value}
               startAt={startAt.value}
               poster={playerPoster.value}
               title={`${current.title} · ${playing.value.path.split("/").pop()}`}
+              externalPlayers={externalPlayers.value}
+              hasNext={hasNext.value}
+              nextLabel={nextLabel.value}
               onProgress={onProgress}
               onDuration={onDuration}
               onSeek={onSeek}
               onEnded={onEnded}
+              onNext={onNext}
               onClose={closePlayer}
             />
           )}
@@ -516,6 +725,12 @@ export default defineComponent({
                   </span>
                   <UiButton size="small" type="primary" plain={true} onClick={() => void play(file)}>
                     {t("media.play")}
+                  </UiButton>
+                  <UiButton
+                    size="small"
+                    onClick={() => void router.push({ name: "media-play", params: { id: itemId.value } })}
+                  >
+                    {t("media.immersive_play")}
                   </UiButton>
                 </div>
               ))

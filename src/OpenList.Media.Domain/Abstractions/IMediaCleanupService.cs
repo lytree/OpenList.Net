@@ -48,6 +48,17 @@ public interface IMediaCleanupService
 
     /// <summary>清空指定库回收站目录下的全部内容。库未配置回收站返回 400 <c>trash directory not configured</c>。</summary>
     Task<Resp> EmptyTrashAsync(long libraryId, User user, CancellationToken ct = default);
+
+    /// <summary>
+    /// 按留存天数清理所有库的回收站：删除 <c>LastWriteTime</c> 早于 <c>now - retentionDays</c> 的文件，
+    /// 并尽量移除删除后留下的空目录。返回本轮删除的文件数。
+    /// <para>
+    /// 只供后台任务调用，因此**不做用户权限判定**；天数为 0 或负数表示永久保留（直接返回 0）。
+    /// 与 <see cref="EmptyTrashAsync"/> 的「一次清空」不同，这里按文件时间滚动淘汰，
+    /// 让回收站既有「撤销删除」的窗口，又不会无限增长。
+    /// </para>
+    /// </summary>
+    Task<int> PurgeTrashAsync(int retentionDays, CancellationToken ct = default);
 }
 
 /// <summary>孤儿条目（文件已全部消失、只剩数据库行的条目）。</summary>

@@ -5,6 +5,7 @@ import { UiIcon } from "~/ui"
 import {
   Bell,
   Clock,
+  Coin,
   Collection,
   Download,
   Film,
@@ -13,8 +14,12 @@ import {
   Lock,
   Odometer,
   OfficeBuilding,
+  Search,
+  Select,
   Star,
+  StarFilled,
   User,
+  View,
 } from "~/ui/icons"
 import { t } from "~/i18n"
 import { useUserStore } from "~/stores/user"
@@ -34,7 +39,7 @@ interface NavEntry {
  * 长到十几项时会退化成「一条要横向滑动的截断列表」，而媒体侧恰恰是栏目最多的一侧；
  * 竖排在桌面还能一直挂着分类，不占内容区的上部宽度。
  *
- * 入口分级：**浏览类**（首页 / 媒体库 / 演员 / 片商 / 系列）恒在；**按用户**的想看 / 历史
+ * 入口分级：**浏览类**（首页 / 媒体库 / 演员 / 片商 / 系列 / 搜索）恒在；**按用户**的想看 / 历史
  * 只在登录后出现 —— 游客没有个人状态，摆上去只会换来一串 401。
  *
  * **「资源库」（`/files`）不在这条导航里**：它属于文件门面，点进去整个外壳换成
@@ -74,6 +79,9 @@ export default defineComponent({
       { prefix: "/media/persons", label: t("media.persons"), icon: User },
       { prefix: "/media/studios", label: t("media.studios"), icon: OfficeBuilding },
       { prefix: "/media/series", label: t("media.series"), icon: Collection },
+      // 全局搜索放在浏览组末尾：它是「找内容」的兜底入口，不抢首页 / 媒体库的位置。
+      // 游客也能用（结果按可见范围过滤），Ctrl/⌘+K 同样落到这一页。
+      { prefix: "/media/search", label: t("media.search"), icon: Search },
       ...(user.isLogin
         ? [
             { prefix: "/media/watch-later", label: t("media.tab_later"), icon: Star },
@@ -87,8 +95,13 @@ export default defineComponent({
       user.isLogin
         ? [
             { prefix: "/media/wants", label: t("media.tab_wants"), icon: Download },
+            { prefix: "/media/favorites", label: t("media.tab_favorites"), icon: StarFilled },
+            { prefix: "/media/flagged", label: t("media.tab_flagged"), icon: Select },
+            { prefix: "/media/unseen", label: t("media.tab_unseen"), icon: View },
             { prefix: "/media/playlists", label: t("media.tab_playlists"), icon: List },
             { prefix: "/media/taste", label: t("media.tab_taste"), icon: Odometer },
+            { prefix: "/media/stats", label: t("media.tab_stats"), icon: Coin },
+            { prefix: "/media/tags", label: t("media.tab_tags"), icon: Collection },
             { prefix: "/media/tasks", label: t("media.tab_tasks"), icon: Clock },
           ]
         : [],

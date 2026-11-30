@@ -309,6 +309,55 @@ public class MediaCleanupTests
         await Assert.That((await h.Service.EmptyTrashAsync(9999, Admin)).Code).IsEqualTo(404);
     }
 
+    [Test]
+    public async Task Purge_Trash_Deletes_Expired_Files_And_Empty_Directories()
+    {
+        using var h = new Harness();
+        await SeedLibraryAsync(h.Db, trash: "/test/trash");
+        h.Write("/test/trash/old/expired.mkv", Filler(8, 1));
+        h.Write("/test/trash/old/fresh.mkv", Filler(8, 2));
+        h.Write("/test/trash/deep/sub/expired.mkv", Filler(8, 3));
+        var old = DateTime.UtcNow.AddDays(-30);
+        h.Memory.SetLastWriteTime(new UPath(MemPath("/test/trash/old/expired.mkv")), old);
+        h.Memory.SetLastWriteTime(new UPath(MemPath("/test/trash/deep/sub/expired.mkv")), old);
+
+        // 前置：时间确实写到了挂载视图里（否则下面的断言只会测到「枚举没拿到时间」）。
+        await Assert.That(h.Mount.Root.GetLastWriteTime(new UPath("/test/trash/old/expired.mkv")))
+            .IsLessThan(DateTime.UtcNow.AddDays(-7));
+
+        var removed = await h.Service.PurgeTrashAsync(7);
+
+        await Assert.That(removed).IsEqualTo(2);
+        await Assert.That(h.Exists("/test/trash/old/expired.mkv")).IsFalse();
+        await Assert.That(h.Exists("/test/trash/deep/sub/expired.mkv")).IsFalse();
+        // 未过期的文件不动；删空的子目录一起收走，但回收站根保留。
+        await Assert.That(h.Exists("/test/trash/old/fresh.mkv")).IsTrue();
+        await Assert.That(h.Exists("/test/trash/deep/sub")).IsFalse();
+        await Assert.That(h.Exists("/test/trash")).IsTrue();
+    }
+
+    [Test]
+    public async Task Purge_Trash_Is_Disabled_At_Zero_And_Never_Touches_Storage_Root()
+    {
+        using var h = new Harness();
+        await SeedLibraryAsync(h.Db, trash: "/test/trash");
+        await SeedLibraryAsync(h.Db, path: "/test/root", name: "指到根", trash: "/");
+        h.Write("/test/trash/expired.mkv", Filler(8, 1));
+        h.Write("/test/outside.mkv", Filler(8, 2));
+        var old = DateTime.UtcNow.AddDays(-30);
+        h.Memory.SetLastWriteTime(new UPath(MemPath("/test/trash/expired.mkv")), old);
+        h.Memory.SetLastWriteTime(new UPath(MemPath("/test/outside.mkv")), old);
+
+        // 0 天 = 永久保留：一个文件都不删。
+        await Assert.That(await h.Service.PurgeTrashAsync(0)).IsEqualTo(0);
+        await Assert.That(h.Exists("/test/trash/expired.mkv")).IsTrue();
+
+        // 回收站配成 "/" 的库被跳过；否则这一步会把 /test 下的文件一起清掉。
+        await Assert.That(await h.Service.PurgeTrashAsync(7)).IsEqualTo(1);
+        await Assert.That(h.Exists("/test/trash/expired.mkv")).IsFalse();
+        await Assert.That(h.Exists("/test/outside.mkv")).IsTrue();
+    }
+
     // ------------------------------------------------------------------
     // 帮助方法与替身
     // ------------------------------------------------------------------

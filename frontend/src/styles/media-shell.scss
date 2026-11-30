@@ -482,6 +482,62 @@
   line-height: 18px;
 }
 
+/* 行内「取消 / 重试」：固定在右侧，与时间列并列；窄屏时时间列先隐藏。 */
+.olm-task-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--ol-space-2);
+}
+
+/* 「找资源」：关键词行 + 结果列表（弹层内滚动，避免把下载表单顶出屏幕）。 */
+.ol-wants-search-row {
+  display: flex;
+  align-items: center;
+  gap: var(--ol-space-2);
+}
+
+.ol-resource-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 220px;
+  margin-top: 6px;
+  overflow-y: auto;
+}
+
+.ol-resource-row {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: var(--ol-space-2);
+  border: 1px solid var(--ol-border);
+  border-radius: var(--ol-radius-md);
+  background: var(--ol-bg-subtle);
+  text-align: left;
+  cursor: pointer;
+}
+
+.ol-resource-row:hover {
+  border-color: var(--ol-primary);
+  background: var(--ol-bg-hover);
+}
+
+.ol-resource-title {
+  max-width: 100%;
+  overflow: hidden;
+  color: inherit;
+  font-size: 13px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.ol-resource-meta {
+  color: var(--ol-text-secondary);
+  font-size: 12px;
+}
+
 .olm-task-muted {
   color: var(--ol-text-muted);
 }

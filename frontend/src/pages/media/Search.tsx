@@ -1,0 +1,290 @@
+import { defineComponent, onMounted, ref, watch, type VNodeChild } from "vue"
+import { RouterLink, useRoute, useRouter } from "vue-router"
+import { UiButton, UiEmpty, UiInput } from "~/ui"
+import { Search } from "~/ui/icons"
+import {
+  mediaBatchStates,
+  mediaPersonImageLink,
+  mediaSearch,
+  mediaUpdateState,
+  type MediaItem,
+  type MediaSearchResult,
+} from "~/api/media"
+import MediaGrid from "~/components/MediaGrid"
+import { useUserStore } from "~/stores/user"
+import { t } from "~/i18n"
+
+/**
+ * 全局搜索页（`/media/search`）。
+ *
+ * 与媒体库页的「关键词筛选」是两件事：
+ * - 媒体库页是**单库 + 组合筛选**（题材 / 年份 / 评分），关键词只是其中一个条件；
+ * - 这一页是**跨库找东西**：条目之外还把人物、片商、系列、标签一起列出来，
+ *   点维度的结果直接跳到对应详情/标签页，不用先猜它在哪个库里。
+ *
+ * `q` 会写回 URL（`?q=`），刷新 / 分享链接都成立；Ctrl/⌘+K 由外壳（MediaLayout）唤起到这里。
+ * 搜索端点匿名开放，结果按当前身份过滤 —— 游客看不到私有库贡献的条目与计数。
+ */
+
+const LIMIT = 12
+
+export default defineComponent({
+  name: "MediaSearchPage",
+  setup() {
+    const route = useRoute()
+    const router = useRouter()
+    const user = useUserStore()
+
+    const keyword = ref(String(route.query.q ?? ""))
+    const result = ref<MediaSearchResult | null>(null)
+    const loading = ref(false)
+    /** 是否已经搜过一次：区分「还没搜」与「搜了没结果」两种空态。 */
+    const searched = ref(false)
+    const favoriteIds = ref<Set<number>>(new Set())
+
+    async function search() {
+      const q = keyword.value.trim()
+      if (!q) {
+        result.value = null
+        searched.value = false
+        favoriteIds.value = new Set()
+        return
+      }
+      loading.value = true
+      try {
+        const resp = await mediaSearch(q, LIMIT)
+        if (resp.code !== 200) {
+          result.value = null
+          return
+        }
+        result.value = resp.data
+        searched.value = true
+        await loadFavoriteStates(resp.data?.items ?? [])
+      } finally {
+        loading.value = false
+      }
+    }
+
+    /** 收藏星标只在登录态有意义；只问当前命中条目的状态（一次批量请求）。 */
+    async function loadFavoriteStates(items: MediaItem[]) {
+      if (!user.isLogin || items.length === 0) return
+      const resp = await mediaBatchStates(items.map((item) => item.id))
+      if (resp.code !== 200) return
+      favoriteIds.value = new Set(
+        (resp.data ?? []).filter((state) => state.favorite).map((state) => state.item_id),
+      )
+    }
+
+    async function toggleFavorite(item: MediaItem) {
+      const next = !favoriteIds.value.has(item.id)
+      const set = new Set(favoriteIds.value)
+      if (next) set.add(item.id)
+      else set.delete(item.id)
+      favoriteIds.value = set
+      const resp = await mediaUpdateState(item.id, { favorite: next })
+      if (resp.code !== 200) {
+        const rollback = new Set(favoriteIds.value)
+        if (next) rollback.delete(item.id)
+        else rollback.add(item.id)
+        favoriteIds.value = rollback
+      }
+    }
+
+    // 关键词防抖；同时把 q 写回 URL（replace，避免每次输入都压一条历史记录）。
+    let timer: ReturnType<typeof setTimeout> | null = null
+    watch(keyword, () => {
+      if (timer) clearTimeout(timer)
+      timer = setTimeout(() => {
+        void router.replace({ path: route.path, query: { q: keyword.value.trim() || undefined } })
+        void search()
+      }, 350)
+    })
+
+    onMounted(() => {
+      if (keyword.value.trim()) void search()
+    })
+
+    const hasAny = () =>
+      Boolean(
+        result.value &&
+          (result.value.items.length > 0 ||
+            result.value.persons.length > 0 ||
+            result.value.studios.length > 0 ||
+            result.value.series.length > 0 ||
+            result.value.tags.length > 0),
+      )
+
+    function openItem(item: MediaItem) {
+      void router.push({ name: "media-item", params: { id: item.id } })
+    }
+
+    /** 「查看全部条目」：带着关键词去媒体库页（那边有关键词输入框与分页）。 */
+    function openAllItems() {
+      void router.push({ name: "media-library", query: { keyword: keyword.value.trim() } })
+    }
+
+    const chipLink = (kind: "studios" | "series", id: number) =>
+      kind === "studios"
+        ? { name: "media-studio", params: { id } }
+        : { name: "media-series-detail", params: { id } }
+
+    const section = (title: string, count: number, body: VNodeChild) => (
+      <section class="ol-media-section">
+        <div class="ol-media-section-head">
+          <div class="ol-media-section-title">
+            {title}
+            <span class="ol-media-page-sub"> · {count}</span>
+          </div>
+        </div>
+        {body}
+      </section>
+    )
+
+    return () => {
+      const data = result.value
+      return (
+        <div class="ol-media">
+          <div class="ol-media-toolbar">
+            <div class="ol-media-title-row">
+              <span class="ol-media-page-title">{t("media.search")}</span>
+              <span class="ol-media-page-sub">{t("media.search_hint")}</span>
+            </div>
+            <div class="ol-media-tools">
+              <UiInput
+                modelValue={keyword.value}
+                size="small"
+                clearable={true}
+                placeholder={t("media.search_global_placeholder")}
+                prefixIcon={Search}
+                style={{ width: "320px" }}
+                onUpdate:modelValue={(value: string) => (keyword.value = value)}
+                onKeydown={(event: KeyboardEvent) => {
+                  if (event.key === "Enter" && !event.isComposing) void search()
+                }}
+              />
+            </div>
+          </div>
+
+          {!searched.value ? (
+            <UiEmpty description={t("media.search_prompt")} />
+          ) : !hasAny() ? (
+            <UiEmpty description={t("media.search_no_results", { q: keyword.value.trim() })} />
+          ) : (
+            <>
+              {data && data.items.length > 0 ? (
+                section(
+                  t("media.search_group_items"),
+                  data.items.length,
+                  <>
+                    <MediaGrid
+                      items={data.items}
+                      favoriteIds={[...favoriteIds.value]}
+                      showFavorite={user.isLogin}
+                      onOpen={openItem}
+                      onFavorite={(item: MediaItem) => void toggleFavorite(item)}
+                    />
+                    {data.items.length >= LIMIT ? (
+                      <div class="ol-search-more">
+                        <UiButton size="small" text={true} onClick={openAllItems}>
+                          {t("media.view_all")}
+                        </UiButton>
+                      </div>
+                    ) : null}
+                  </>,
+                )
+              ) : null}
+
+              {data && data.persons.length > 0 ? (
+                section(
+                  t("media.persons"),
+                  data.persons.length,
+                  <div class="ol-search-chips">
+                    {data.persons.map((person) => (
+                      <RouterLink
+                        key={person.id}
+                        class="ol-search-chip is-person"
+                        to={{ name: "media-person", params: { id: person.id } }}
+                      >
+                        {person.profile_path ? (
+                          <img
+                            class="ol-search-avatar"
+                            src={mediaPersonImageLink(person.id)}
+                            alt={person.name}
+                            loading="lazy"
+                          />
+                        ) : (
+                          <span class="ol-search-avatar is-letter">
+                            {(person.name || "?").slice(0, 1)}
+                          </span>
+                        )}
+                        <span class="ol-search-chip-name">{person.name}</span>
+                        <span class="ol-search-chip-count">{person.item_count}</span>
+                      </RouterLink>
+                    ))}
+                  </div>,
+                )
+              ) : null}
+
+              {data && data.studios.length > 0 ? (
+                section(
+                  t("media.studios"),
+                  data.studios.length,
+                  <div class="ol-search-chips">
+                    {data.studios.map((studio) => (
+                      <RouterLink
+                        key={studio.id}
+                        class="ol-search-chip"
+                        to={chipLink("studios", studio.id)}
+                      >
+                        <span class="ol-search-chip-name">{studio.name}</span>
+                        <span class="ol-search-chip-count">{studio.item_count}</span>
+                      </RouterLink>
+                    ))}
+                  </div>,
+                )
+              ) : null}
+
+              {data && data.series.length > 0 ? (
+                section(
+                  t("media.series"),
+                  data.series.length,
+                  <div class="ol-search-chips">
+                    {data.series.map((row) => (
+                      <RouterLink
+                        key={row.id}
+                        class="ol-search-chip"
+                        to={chipLink("series", row.id)}
+                      >
+                        <span class="ol-search-chip-name">{row.name}</span>
+                        <span class="ol-search-chip-count">{row.item_count}</span>
+                      </RouterLink>
+                    ))}
+                  </div>,
+                )
+              ) : null}
+
+              {data && data.tags.length > 0 ? (
+                section(
+                  t("media.tags"),
+                  data.tags.length,
+                  <div class="ol-search-chips">
+                    {data.tags.map((tag) => (
+                      <RouterLink
+                        key={tag.id}
+                        class="ol-search-chip"
+                        to={{ name: "media-tags", query: { tag: String(tag.id) } }}
+                      >
+                        <span class="ol-search-chip-name">{tag.name}</span>
+                        <span class="ol-search-chip-count">{tag.item_count}</span>
+                      </RouterLink>
+                    ))}
+                  </div>,
+                )
+              ) : null}
+            </>
+          )}
+        </div>
+      )
+    }
+  },
+})

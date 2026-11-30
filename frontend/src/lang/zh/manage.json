@@ -1,5 +1,11 @@
 {
   "sidemenu": {
+    "groups": {
+      "overview": "概览",
+      "content": "内容",
+      "site": "站点",
+      "ops": "运维"
+    },
     "dashboard": "仪表盘",
     "users": "用户管理",
     "settings": "设置",
@@ -14,6 +20,7 @@
     "about": "关于",
     "tasks": "任务",
     "media": "媒体库",
+    "media-cleanup": "数据清理",
     "upload": "上传",
     "copy": "复制",
     "move": "移动",

@@ -4,6 +4,7 @@ import { UiButton, UiDropdown, UiDropdownItem, UiDropdownMenu, UiIcon, UiTooltip
 import {
   Coin,
   Collection,
+  Delete,
   Film,
   FolderOpened,
   HomeFilled,
@@ -48,18 +49,55 @@ type ModuleItem = {
   icon: unknown
 }
 
-const MODULES: ModuleItem[] = [
-  { key: "dashboard", path: "/@manage/dashboard", icon: Odometer },
-  { key: "users", path: "/@manage/users", icon: User },
-  { key: "media", path: "/@manage/media", icon: VideoCamera },
-  { key: "settings", path: "/@manage/settings", icon: Setting },
-  { key: "tasks", path: "/@manage/tasks", icon: List },
-  { key: "storages", path: "/@manage/storages", icon: Coin },
-  { key: "metas", path: "/@manage/metas", icon: Collection },
-  { key: "indexes", path: "/@manage/indexes", icon: Search },
-  { key: "backup-restore", path: "/@manage/backup-restore", icon: FolderOpened },
-  { key: "about", path: "/@manage/about", icon: InfoFilled },
+type ModuleGroup = {
+  /** 分组标题的 i18n 键后缀（`manage.sidemenu.groups.<key>`）。 */
+  key: string
+  items: ModuleItem[]
+}
+
+/**
+ * 管理台导航分组。
+ *
+ * 原来是一列 10 项的平铺列表；合并 Peach 的媒体管理后条目继续增加，
+ * 平铺会让「看内容」与「改配置」混在一起。这里按**用途**分四组：
+ * - 概览：整站状态（仪表盘）；
+ * - 内容：媒体库与数据清理（Peach 形态的内容管理）；
+ * - 站点：OpenList 的底座管理（存储 / 用户 / 元信息 / 索引 / 设置）；
+ * - 运维：任务、备份恢复、关于。
+ */
+const GROUPS: ModuleGroup[] = [
+  {
+    key: "overview",
+    items: [{ key: "dashboard", path: "/@manage/dashboard", icon: Odometer }],
+  },
+  {
+    key: "content",
+    items: [
+      { key: "media", path: "/@manage/media", icon: VideoCamera },
+      { key: "media-cleanup", path: "/@manage/media-cleanup", icon: Delete },
+    ],
+  },
+  {
+    key: "site",
+    items: [
+      { key: "storages", path: "/@manage/storages", icon: Coin },
+      { key: "users", path: "/@manage/users", icon: User },
+      { key: "metas", path: "/@manage/metas", icon: Collection },
+      { key: "indexes", path: "/@manage/indexes", icon: Search },
+      { key: "settings", path: "/@manage/settings", icon: Setting },
+    ],
+  },
+  {
+    key: "ops",
+    items: [
+      { key: "tasks", path: "/@manage/tasks", icon: List },
+      { key: "backup-restore", path: "/@manage/backup-restore", icon: FolderOpened },
+      { key: "about", path: "/@manage/about", icon: InfoFilled },
+    ],
+  },
 ]
+
+const MODULES = GROUPS.flatMap((group) => group.items)
 
 export default defineComponent({
   name: "ManageLayout",
@@ -169,7 +207,16 @@ export default defineComponent({
           )}
 
           <aside class={["ol-manage-side", asideOpen.value && "is-open"]}>
-            <nav class="ol-manage-menu">{MODULES.map(renderItem)}</nav>
+            <nav class="ol-manage-menu">
+              {GROUPS.map((group) => (
+                <div key={group.key} class="ol-manage-group">
+                  <div class="ol-manage-group-title">
+                    {t(`manage.sidemenu.groups.${group.key}`)}
+                  </div>
+                  {group.items.map(renderItem)}
+                </div>
+              ))}
+            </nav>
 
             <div class="ol-manage-side-foot">
               {/* 侧栏底部的三条**跳转**（不是管理页）：首页去内容站落地页、媒体库去媒体库

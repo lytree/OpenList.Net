@@ -114,8 +114,9 @@ await page.reload({ waitUntil: "networkidle" })
 await page.waitForTimeout(1200)
 check("刷新后保持登录", (await page.locator(".ol-auth").count()) === 0, page.url())
 
-// ---------- E. 管理台 10 个模块都能打开 ----------
-// （share / messenger 两页已移除；users 只留「列表 + 编辑」，见 §38）
+// ---------- E. 管理台 11 个模块都能打开 ----------
+// （share / messenger 两页已移除；users 只留「列表 + 编辑」，见 §38；
+//   media-cleanup 是 2026-11-30 合并 Peach 管理后新增的侧栏入口）
 const ADMIN_PAGES = [
   ["/@manage/dashboard", "Dashboard"],
   ["/@manage/users", "Users"],
@@ -124,6 +125,7 @@ const ADMIN_PAGES = [
   ["/@manage/indexes", "Indexes"],
   ["/@manage/tasks", "Tasks"],
   ["/@manage/media", "Media"],
+  ["/@manage/media-cleanup", "Cleanup"],
   ["/@manage/backup-restore", "Backup"],
   ["/@manage/settings", "Settings"],
   ["/@manage/about", "About"],
@@ -291,10 +293,11 @@ check(
   JSON.stringify(links[0]),
 )
 
-// 导航：10 项、全部可点（share / messenger 已移除；users 只剩列表 + 编辑）
+// 导航：11 项、全部可点（share / messenger 已移除；users 只剩列表 + 编辑；
+// media-cleanup 让「内容」分组有媒体库 + 数据清理两项）
 const navTexts = await page.locator(".ol-manage-menu .ol-manage-item").allInnerTexts()
 const navDisabled = await page.locator(".ol-manage-menu .ol-manage-item.is-disabled").count()
-check("导航 10 项", navTexts.length === 10, navTexts.join("|"))
+check("导航 11 项", navTexts.length === 11, navTexts.join("|"))
 check("没有 (soon) 条目", !navTexts.some((t) => t.includes("(soon)")), navTexts.filter((t) => t.includes("soon")).join("|"))
 check("没有禁用项", navDisabled === 0, `disabled=${navDisabled}`)
 

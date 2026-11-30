@@ -42,6 +42,14 @@ internal static class CatalogEndpoints
             return Results.Ok(await catalog.GetHomeAsync(limit, principal.ToUser()));
         }).AllowAnonymous();
 
+        // GET /api/media/search?q=&limit=12 — 全局搜索：条目 / 人物 / 片商 / 系列 / 标签
+        // 匿名开放，结果按可见范围过滤（游客看不到私有库的内容与计数）。
+        g.MapGet("/search", async (HttpContext ctx, ClaimsPrincipal principal, IMediaCatalogService catalog) =>
+        {
+            var limit = MediaQuery.Int(ctx.Request.Query, "limit", 12);
+            return Results.Ok(await catalog.SearchAsync(MediaQuery.Text(ctx.Request.Query, "q"), limit, principal.ToUser()));
+        }).AllowAnonymous();
+
         // GET /api/media/tasks — 跨库扫描任务（常驻任务卡）
         // 扫描任务属于管理面（管理台「任务」页在用），不对外开放。
         g.MapGet("/tasks", async (ClaimsPrincipal principal, IMediaScanService scans) =>

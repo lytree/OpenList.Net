@@ -251,6 +251,151 @@ public sealed class MediaCatalogService : IMediaCatalogService
     }
 
     /// <inheritdoc />
+    public async Task<Resp<MediaSearchResult>> SearchAsync(
+        string? keyword, int limit, User user, CancellationToken ct = default)
+    {
+        var term = keyword?.Trim() ?? string.Empty;
+        if (term.Length == 0) return Resp<MediaSearchResult>.Ok(new MediaSearchResult());
+        var take = Math.Clamp(limit, 1, 50);
+
+        // 可见条目只取一次：条目本身、人物/片商/系列/标签的计数都以这个集合为准，
+        // 否则搜索页会泄漏私有库里的条目（游客能从计数与维度建议里看出它们存在）。
+        var items = await LoadVisibleItemsAsync(null, user, ct);
+        var visibleIds = items.Select(i => i.Id).ToHashSet();
+
+        var matchedItems = items
+            .Where(i => Contains(i.Title, term) || Contains(i.OriginalTitle, term) || Contains(i.Code, term))
+            // 标题命中的排在只有番号/原名命中的前面；同组内新片在前。
+            .OrderByDescending(i => Contains(i.Title, term))
+            .ThenByDescending(i => i.Year ?? 0)
+            .ThenBy(i => i.Title, StringComparer.CurrentCulture)
+            .Take(take)
+            .ToList();
+
+        var persons = await SearchPersonsAsync(term, take, visibleIds, ct);
+        var studios = await SearchTaxonomiesAsync(
+            _db.MediaStudios, i => i.StudioId, term, take, items, ct);
+        var series = await SearchTaxonomiesAsync(
+            _db.MediaSeries, i => i.SeriesId, term, take, items, ct);
+        var tags = await SearchTagsAsync(term, take, visibleIds, ct);
+
+        return Resp<MediaSearchResult>.Ok(new MediaSearchResult
+        {
+            Items = matchedItems,
+            Persons = persons,
+            Studios = studios,
+            Series = series,
+            Tags = tags,
+        });
+    }
+
+    /// <summary>
+    /// 忽略大小写的包含判定（搜索关键词的统一口径）。
+    /// 注意 SQLite 把 <c>string.Contains</c> 翻成区分大小写的 <c>instr()</c>，
+    /// 数据库侧的匹配一律先 <c>ToLower()</c> 再比对，保证与内存侧口径一致。
+    /// </summary>
+    private static bool Contains(string? value, string term)
+        => !string.IsNullOrEmpty(value) && value.Contains(term, StringComparison.CurrentCultureIgnoreCase);
+
+    /// <summary>人物搜索：姓名命中，只统计当前用户可见条目。</summary>
+    private async Task<List<MediaPersonSummary>> SearchPersonsAsync(
+        string term, int take, HashSet<long> visibleIds, CancellationToken ct)
+    {
+        var needle = term.ToLowerInvariant();
+        var persons = await _db.MediaPersons.AsNoTracking()
+            .Where(p => p.Name.ToLower().Contains(needle))
+            .ToListAsync(ct);
+        if (persons.Count == 0) return [];
+
+        var personIds = persons.Select(p => p.Id).ToHashSet();
+        var credits = await _db.MediaItemPersons.AsNoTracking()
+            .Where(r => personIds.Contains(r.PersonId) && visibleIds.Contains(r.ItemId))
+            .Select(r => new { r.PersonId, r.ItemId, r.Role })
+            .ToListAsync(ct);
+        if (credits.Count == 0) return [];
+
+        var aggregate = credits
+            .GroupBy(c => c.PersonId)
+            .ToDictionary(
+                g => g.Key,
+                g => (Count: g.Select(x => x.ItemId).Distinct().Count(),
+                      Roles: g.Select(x => x.Role).Distinct().ToList()));
+
+        return persons
+            .Where(p => aggregate.ContainsKey(p.Id))
+            .Select(p => new MediaPersonSummary
+            {
+                Id = p.Id,
+                Name = p.Name,
+                TmdbId = p.TmdbId,
+                ProfilePath = p.ProfilePath,
+                ItemCount = aggregate[p.Id].Count,
+                Roles = aggregate[p.Id].Roles,
+            })
+            .OrderByDescending(p => p.ItemCount)
+            .ThenBy(p => p.Name, StringComparer.CurrentCulture)
+            .Take(take)
+            .ToList();
+    }
+
+    /// <summary>片商/系列搜索：名称命中，按可见条目计数。</summary>
+    private async Task<List<MediaTaxonomySummary>> SearchTaxonomiesAsync(
+        IQueryable<IMediaTaxonomyEntity> set,
+        Func<MediaItem, long?> keyOf,
+        string term, int take, List<MediaItem> items, CancellationToken ct)
+    {
+        var rows = await set.AsNoTracking()
+            .Where(r => r.Name.ToLower().Contains(term.ToLowerInvariant()))
+            .ToListAsync(ct);
+        if (rows.Count == 0) return [];
+
+        var counts = items
+            .Select(keyOf)
+            .Where(id => id is not null)
+            .GroupBy(id => id!.Value)
+            .ToDictionary(g => g.Key, g => g.Count());
+
+        return rows
+            .Where(r => counts.ContainsKey(r.Id))
+            .Select(r => new MediaTaxonomySummary { Id = r.Id, Name = r.Name, ItemCount = counts[r.Id] })
+            .OrderByDescending(s => s.ItemCount)
+            .ThenBy(s => s.Name, StringComparer.CurrentCulture)
+            .Take(take)
+            .ToList();
+    }
+
+    /// <summary>标签搜索：名称命中，只统计可见条目；零可见条目的标签不返回（点进去会是空页）。</summary>
+    private async Task<List<MediaTagSummary>> SearchTagsAsync(
+        string term, int take, HashSet<long> visibleIds, CancellationToken ct)
+    {
+        var tags = await _db.MediaTags.AsNoTracking()
+            .Where(t => t.Name.ToLower().Contains(term.ToLowerInvariant()))
+            .ToListAsync(ct);
+        if (tags.Count == 0) return [];
+
+        var tagIds = tags.Select(t => t.Id).ToHashSet();
+        var links = await _db.MediaItemTags.AsNoTracking()
+            .Where(r => tagIds.Contains(r.TagId) && visibleIds.Contains(r.ItemId))
+            .Select(r => r.TagId)
+            .ToListAsync(ct);
+        var counts = links.GroupBy(id => id).ToDictionary(g => g.Key, g => g.Count());
+
+        return tags
+            .Where(t => counts.GetValueOrDefault(t.Id) > 0)
+            .Select(t => new MediaTagSummary
+            {
+                Id = t.Id,
+                Name = t.Name,
+                ItemCount = counts[t.Id],
+                CreatedAt = t.CreatedAt,
+            })
+            .OrderByDescending(t => t.ItemCount)
+            .ThenBy(t => t.Name, StringComparer.CurrentCulture)
+            .Take(take)
+            .ToList();
+    }
+
+    /// <inheritdoc />
     public async Task<Resp<PageResp<MediaTaxonomySummary>>> ListStudiosAsync(
         string? keyword, int page, int perPage, User user, CancellationToken ct = default)
         => await ListTaxonomyAsync(_db.MediaStudios, i => i.StudioId, keyword, page, perPage, user, ct);

@@ -65,6 +65,10 @@ public sealed class OpenListDbContext : DbContext
     public DbSet<MediaFollow> MediaFollows => Set<MediaFollow>();
     /// <summary>关注更新流条目表（一人多行，首次见到的作品各一行）。</summary>
     public DbSet<MediaFollowEntry> MediaFollowEntries => Set<MediaFollowEntry>();
+    /// <summary>用户自定义媒体标签表。</summary>
+    public DbSet<MediaTag> MediaTags => Set<MediaTag>();
+    /// <summary>媒体条目与标签的关联表。</summary>
+    public DbSet<MediaItemTag> MediaItemTags => Set<MediaItemTag>();
     /// <summary>想看条目的资源下载记录表。</summary>
     public DbSet<MediaDownload> MediaDownloads => Set<MediaDownload>();
     /// <summary>库外想看作品表（找资源 → 下载 → 入库的起点）。</summary>

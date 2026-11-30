@@ -1,7 +1,13 @@
-import { defineComponent, ref, type PropType } from "vue"
+import { defineComponent, onUnmounted, ref, type PropType } from "vue"
 import { Star, StarFilled, VideoCamera } from "~/ui/icons"
 import { UiEmpty, UiIcon, UiTag } from "~/ui"
-import { MediaItemStatus, mediaImageLink, type MediaItem } from "~/api/media"
+import {
+  MediaItemStatus,
+  mediaImageLink,
+  mediaItemStreamLink,
+  mediaListItemFiles,
+  type MediaItem,
+} from "~/api/media"
 import { t } from "~/i18n"
 
 /**
@@ -50,6 +56,45 @@ export default defineComponent({
       broken.value = next
     }
 
+    // ---- 悬停静音预告（仅首页横滑条 `layout="strip"` 生效） --------------
+    //
+    // 3 秒是「看得出来想看」和「只是路过」的分界：短了会在扫视时到处起播，
+    // 长了没人等得到。请求只在计时结束时才发（不是一 hover 就请求），移出即停。
+    // 播放走媒体域自己的代理流端点 —— 游客没有签名直链，它支持 Range 也够用。
+    const PREVIEW_DELAY_MS = 3000
+    /** 浏览器 `<video>` 普遍能直接播的容器；mkv/avi 等交给详情页的外部播放器。 */
+    const PREVIEW_VIDEO_EXT = /\.(mp4|m4v|webm|ogv|ogg|mov)$/i
+
+    const preview = ref<{ id: number; src: string } | null>(null)
+    let previewTimer: ReturnType<typeof setTimeout> | null = null
+    /** 序号作废迟到的响应：移出/换卡后旧请求回来，不能把预告又贴上来。 */
+    let previewToken = 0
+
+    function stopPreview() {
+      previewToken += 1
+      if (previewTimer) {
+        clearTimeout(previewTimer)
+        previewTimer = null
+      }
+      preview.value = null
+    }
+
+    function startPreview(item: MediaItem) {
+      if (props.layout !== "strip") return
+      stopPreview()
+      const token = previewToken
+      previewTimer = setTimeout(async () => {
+        previewTimer = null
+        const resp = await mediaListItemFiles(item.id)
+        if (token !== previewToken || resp.code !== 200) return
+        const file = (resp.data ?? []).find((row) => PREVIEW_VIDEO_EXT.test(row.path))
+        if (!file) return
+        preview.value = { id: item.id, src: mediaItemStreamLink(item.id, file.path) }
+      }, PREVIEW_DELAY_MS)
+    }
+
+    onUnmounted(stopPreview)
+
     const statusTag = (item: MediaItem) => {
       if (item.status === MediaItemStatus.Pending) return t("media.status_pending")
       if (item.status === MediaItemStatus.Unmatched) return t("media.status_unmatched")
@@ -71,6 +116,8 @@ export default defineComponent({
                 key={item.id}
                 class={strip ? "ol-media-card is-strip" : "ol-media-card"}
                 onClick={() => emit("open", item)}
+                onMouseenter={() => startPreview(item)}
+                onMouseleave={stopPreview}
               >
                 <div class="ol-media-poster">
                   {item.poster_path && !broken.value.has(item.id) ? (
@@ -88,6 +135,18 @@ export default defineComponent({
                       <span>{t("media.no_poster")}</span>
                     </div>
                   )}
+                  {/* 悬停 3 秒后的静音预告：盖在海报上，移出即卸载（同时停掉音频/网络）。 */}
+                  {preview.value?.id === item.id ? (
+                    <video
+                      class="ol-media-preview"
+                      src={preview.value.src}
+                      muted={true}
+                      autoplay={true}
+                      loop={true}
+                      playsinline={true}
+                      onError={stopPreview}
+                    />
+                  ) : null}
                   {props.removeLabel ? (
                     <span
                       class="ol-media-remove"

@@ -1,4 +1,8 @@
 {
+  "media_title": "Media Tasks",
+  "media_hint": "Cancel / retry scanning and scraping here",
+  "media_library": "Library",
+  "media_kind": "Type",
   "offline_download": "Download file to local device",
   "offline_download_transfer": "Transfer downloaded file to corresponding storage",
   "upload": "Upload file to corresponding storage",

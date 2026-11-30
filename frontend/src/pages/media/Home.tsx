@@ -4,6 +4,7 @@ import { UiButton, UiEmpty } from "~/ui"
 import {
   mediaBatchStates,
   mediaHome,
+  mediaImageLink,
   mediaListWatchLater,
   mediaUpdateState,
   type MediaItem,
@@ -122,6 +123,20 @@ export default defineComponent({
         watchLater.value.length > 0,
     )
 
+    /**
+     * 首屏 hero：优先「继续观看」的第一条（带未完成语义），否则取最近入库。
+     * 只有当条目真的有 backdrop 时才铺背景图；没有就用纯色 + 渐变兜底，
+     * 不去猜一张一定会 404 的图片地址。
+     */
+    const heroItem = computed(
+      () => continueWatching.value[0] ?? recentlyAdded.value[0] ?? null,
+    )
+    const heroBackdrop = computed(() =>
+      heroItem.value?.backdrop_path
+        ? `url(${mediaImageLink(heroItem.value.id, "backdrop")})`
+        : "",
+    )
+
     /** 收藏是按用户的状态，游客只读，不渲染星标。 */
     const canFavorite = user.isLogin
 
@@ -168,6 +183,28 @@ export default defineComponent({
           <UiEmpty description={t("media.home_empty")} />
         ) : (
           <>
+            {heroItem.value ? (
+              <section
+                class="ol-media-hero"
+                style={heroBackdrop.value ? { backgroundImage: heroBackdrop.value } : undefined}
+              >
+                <div class="ol-media-hero-body">
+                  <div class="ol-media-hero-kicker">{t("media.home_hero_kicker")}</div>
+                  <div class="ol-media-hero-title">{heroItem.value.title}</div>
+                  {heroItem.value.overview ? (
+                    <p class="ol-media-hero-overview">{heroItem.value.overview}</p>
+                  ) : null}
+                  <div class="ol-media-hero-actions">
+                    <UiButton
+                      type="primary"
+                      onClick={() => heroItem.value && openItem(heroItem.value)}
+                    >
+                      {t("media.home_hero_open")}
+                    </UiButton>
+                  </div>
+                </div>
+              </section>
+            ) : null}
             {/* 「继续观看」用横滑条：它是「接着上次看」的临时状态，不该占满整屏 */}
             {renderSection(
               t("media.continue_watching"),

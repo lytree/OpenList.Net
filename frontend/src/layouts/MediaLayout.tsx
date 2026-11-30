@@ -1,4 +1,4 @@
-import { defineComponent, ref, watch } from "vue"
+import { defineComponent, onMounted, onUnmounted, ref, watch } from "vue"
 import { RouterLink, RouterView, useRoute, useRouter } from "vue-router"
 import { UiButton, UiDropdown, UiDropdownItem, UiDropdownMenu, UiIcon, UiTooltip } from "~/ui"
 import { Menu, Moon, Setting, Sunny } from "~/ui/icons"
@@ -40,6 +40,22 @@ export default defineComponent({
     /** 窄屏抽屉开合。换页自动收起，否则点完导航抽屉还盖着内容。 */
     const navOpen = ref(false)
     watch(() => route.fullPath, () => (navOpen.value = false))
+
+    /**
+     * Ctrl/⌘+K → 全局搜索。
+     *
+     * 监听挂在 window 上而不是某个输入框：这是「任何页面都能唤起」的快捷键，
+     * 在播放页 / 详情页也要生效。输入框里按组合键同样拦截（浏览器默认行为是
+     * 聚焦地址栏一类，与站内搜索冲突）。
+     */
+    function onKeydown(event: KeyboardEvent) {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault()
+        void router.push({ name: "media-search" })
+      }
+    }
+    onMounted(() => window.addEventListener("keydown", onKeydown))
+    onUnmounted(() => window.removeEventListener("keydown", onKeydown))
 
     return () => (
       <div class="olm-shell">

@@ -257,6 +257,112 @@ public sealed class MediaCleanupService : IMediaCleanupService
             : Resp.Fail($"trash cleanup failed: {resp.Message}", resp.Code);
     }
 
+    /// <inheritdoc />
+    public async Task<int> PurgeTrashAsync(int retentionDays, CancellationToken ct = default)
+    {
+        if (retentionDays <= 0) return 0;
+
+        var configured = await _db.MediaLibraries.AsNoTracking()
+            .Where(l => l.TrashDirectory != null && l.TrashDirectory != "")
+            .Select(l => l.TrashDirectory)
+            .ToListAsync(ct);
+
+        // 多个库可能共用同一个回收站目录；按规整后的路径去重，避免同一批文件被删两次。
+        var roots = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var dir in configured)
+        {
+            if (string.IsNullOrWhiteSpace(dir)) continue;
+            var normalized = MediaLibraryService.NormalizePath(dir);
+            // 防御：与 EmptyTrashAsync 同一条红线，回收站指向根目录时绝不碰。
+            if (normalized != "/") roots.Add(normalized);
+        }
+        if (roots.Count == 0) return 0;
+
+        var cutoff = DateTime.UtcNow.AddDays(-retentionDays);
+        static DateTime ToUtc(DateTime value) => value.Kind switch
+        {
+            DateTimeKind.Utc => value,
+            DateTimeKind.Local => value.ToUniversalTime(),
+            // 驱动返回的 Unspecified 时间按本地时间解释（与 Local 驱动一致）。
+            _ => DateTime.SpecifyKind(value, DateTimeKind.Local).ToUniversalTime(),
+        };
+
+        var removed = 0;
+        foreach (var root in roots)
+        {
+            ct.ThrowIfCancellationRequested();
+            var upath = new UPath(root);
+            if (!_mount.Root.DirectoryExists(upath)) continue;
+
+            // 逐层枚举而不是一次递归：MountFileSystem 的递归枚举会把子路径拍平成
+            // 「当前目录 + 文件名」，跨目录时拿到的路径并不存在（旧实现因此在这里静默失败）。
+            // 按目录栈遍历一次拿到「文件 + 目录」，远程驱动也只多几次 list。
+            var expired = new List<UPath>();
+            var directories = new List<UPath>();
+            var stack = new Stack<UPath>();
+            stack.Push(upath);
+            while (stack.Count > 0)
+            {
+                ct.ThrowIfCancellationRequested();
+                var dir = stack.Pop();
+                List<FileSystemItem> children;
+                try
+                {
+                    children = _mount.Root.EnumerateItems(dir, SearchDepth.TopDirectoryOnly).ToList();
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    _logger.LogWarning(ex, "failed to enumerate trash directory {Dir}", dir);
+                    continue;
+                }
+
+                foreach (var item in children)
+                {
+                    if (item.IsDirectory)
+                    {
+                        directories.Add(item.Path);
+                        stack.Push(item.Path);
+                    }
+                    else if (ToUtc(item.LastWriteTime) < cutoff)
+                    {
+                        expired.Add(item.Path);
+                    }
+                }
+            }
+
+            // 分批删除：一次几千个路径会让远程驱动超时，且部分失败时前面几批已经生效。
+            foreach (var chunk in expired.Chunk(200))
+            {
+                var resp = await _fs.RemoveAsync(
+                    chunk.Select(path => path.ToString()).ToList(), CleanerUser, ct);
+                if (resp.Code != RespCodes.Ok)
+                {
+                    _logger.LogWarning(
+                        "trash purge removed {Removed}/{Total} files under {Trash}: {Message}",
+                        removed, expired.Count, root, resp.Message);
+                    continue;
+                }
+                removed += chunk.Length;
+            }
+
+            // 文件删完后，回收站里的空目录也该走 —— 否则「已过期」的目录结构会一直留着。
+            // 由深到浅移除：先清叶子，父目录才可能变空。
+            foreach (var dir in directories.OrderByDescending(path => path.ToString().Length))
+            {
+                try
+                {
+                    await _fs.RemoveEmptyDirectoryAsync(dir.ToString(), CleanerUser, ct);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    _logger.LogDebug(ex, "failed to remove empty trash directory {Dir}", dir);
+                }
+            }
+        }
+
+        return removed;
+    }
+
     // ------------------------------------------------------------------
     // 内部实现
     // ------------------------------------------------------------------
