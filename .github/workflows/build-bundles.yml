@@ -1,9 +1,9 @@
 name: Build bundles (reusable)
 
-# Shared all-platform build, called by BOTH workflows:
-#   * ci.yml      — every commit on main: builds everything, uploads Artifacts only,
-#                   never touches GitHub Releases.
-#   * release.yml — v* tags: same build, then attaches the artifacts to the Release.
+# Shared all-platform build. Called from release.yml only:
+#   * release.yml — v* tags: builds everything, then attaches the artifacts to the
+#                   GitHub Release. Main-branch commits (ci.yml) no longer build
+#                   packages, they only build + run the unit tests.
 #
 # The RID matrix lives here on purpose: when it was copy-pasted into both files the
 # two drifted apart. One definition, one place to add a platform.
@@ -70,8 +70,8 @@ jobs:
       - name: Install dependencies
         working-directory: frontend
         run: pnpm install --frozen-lockfile
-      # There is no other job that runs the frontend suite — if these skip here,
-      # a broken SPA would ship with green .NET tests.
+      # Repeated from ci.yml's build-test on purpose: a release must never ship a
+      # bundle whose SPA suite was skipped, even if CI on the commit was bypassed.
       - name: Typecheck + unit tests
         working-directory: frontend
         run: |

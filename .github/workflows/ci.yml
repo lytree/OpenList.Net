@@ -1,12 +1,9 @@
 name: CI
 
-# Every commit on main is built for ALL platforms (8 server bundles + 6 desktop
-# bundles + the lightweight framework-dependent bundle) and kept as downloadable
-# Actions Artifacts. CI never publishes to GitHub Releases — that only happens in
-# release.yml when a v* tag is pushed.
-#
-# The platform matrix itself lives in build-bundles.yml (a reusable workflow) so
-# ci.yml and release.yml cannot drift apart.
+# Commits on main only build the solution and run the unit tests. Package builds
+# (the 8 server bundles, 6 desktop bundles, the framework-dependent bundle and the
+# GHCR images) are no longer part of the commit path: pushing a `v*` tag runs
+# release.yml, which is the only place that builds and publishes packages.
 on:
   push:
     branches: [main]
@@ -15,25 +12,24 @@ on:
   workflow_dispatch:
 
 # A newer commit on the same ref supersedes the previous run.
-# PRs cancel each other aggressively to save runner minutes; main does NOT
-# cancel, so every commit on main keeps its own set of build artifacts.
+# PRs cancel each other aggressively to save runner minutes; main runs are left
+# alone so a red commit is easy to spot in the history.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
-  packages: write
 
 env:
   DOTNET_NOLOGO: 'true'
   DOTNET_CLI_TELEMETRY_OPTOUT: 'true'
   DOTNET_SKIP_FIRST_TIME_EXPERIENCE: 'true'
   CONFIGURATION: Release
-  BUNDLE_NAME: openlist-net-framework
 
 jobs:
-  # Compute the semantic version once so build / bundle / docker all agree.
+  # Compute the semantic version so the build stamps the same version a release
+  # of this commit would carry.
   resolve-version:
     runs-on: ubuntu-latest
     outputs:
@@ -87,211 +83,22 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  # All-platform build (server: linux-x64/arm64, linux-musl-x64/arm64, win-x64/arm64,
-  # osx-x64/arm64 — plus desktop bundles for the 6 GUI-capable RIDs).
-  # Artifacts only; nothing is published to Releases here.
-  # Skipped on pull_request — PRs only need to prove build + test pass.
-  bundles:
-    if: github.event_name != 'pull_request'
-    needs: [resolve-version, build-test]
-    uses: ./.github/workflows/build-bundles.yml
-    with:
-      ref: ${{ github.ref }}
-      semver: ${{ needs.resolve-version.outputs.semver }}
-      assembly-ver: ${{ needs.resolve-version.outputs.assemblyVer }}
-      file-ver: ${{ needs.resolve-version.outputs.fileVer }}
-      info-ver: ${{ needs.resolve-version.outputs.infoVer }}
-      sha: ${{ needs.resolve-version.outputs.sha }}
-      # 14 days: main-branch artifacts are for testers, not for shipping.
-      retention-days: 14
-
-  # Framework-dependent bundle: app/ + frontend/ + launchers + README,
-  # packaged as tar.gz and kept as a downloadable CI artifact. Small and
-  # platform-agnostic — the RID bundles above each carry their own dotnet/ runtime,
-  # this one is a few MB when you already have the .NET 10 runtime.
-  # Skipped on pull_request — PRs only need to prove build + test pass.
-  bundle:
-    if: github.event_name != 'pull_request'
-    needs: [resolve-version, build-test]
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: '10.0.x'
+      # The SPA suite no longer rides along with the bundle build, so it runs here.
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
 
-      # The SPA ships from this repo (M5). It is rebuilt here rather than downloaded from
-      # an artifact so this job has no ordering dependency on the reusable bundle workflow.
-      - name: Build SPA
+      # pnpm is pinned by frontend/package.json → packageManager. Installing it
+      # explicitly (instead of corepack) keeps the version identical to local dev.
+      - name: Install pnpm
+        run: npm i -g pnpm@12.15.0
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: pnpm install --frozen-lockfile
+
+      - name: Frontend typecheck + unit tests
         working-directory: frontend
         run: |
-          npm i -g pnpm@12.15.0
-          pnpm install --frozen-lockfile
-          pnpm build
-
-      # Directory + archive are version-suffixed, e.g.
-      # openlist-net-framework-0.1.0-42
-      - name: Stage SPA into bundle
-        env:
-          SEMVER: ${{ needs.resolve-version.outputs.semver }}
-        run: |
-          set -euo pipefail
-          BUNDLE="${BUNDLE_NAME}-${SEMVER}"
-          echo "BUNDLE=$BUNDLE" >> "$GITHUB_ENV"
-          mkdir -p "$BUNDLE/frontend"
-          cp -a frontend/index.html frontend/favicon.svg frontend/assets frontend/ruffle "$BUNDLE/frontend/"
-
-      - name: Publish server (framework-dependent)
-        run: |
-          set -euo pipefail
-          dotnet publish src/OpenList.Server/OpenList.Server.csproj \
-            -c "$CONFIGURATION" \
-            -o "$BUNDLE/app" \
-            -p:UseAppHost=false \
-            -p:SelfContained=false \
-            -p:Version="${{ needs.resolve-version.outputs.semver }}" \
-            -p:AssemblyVersion="${{ needs.resolve-version.outputs.assemblyVer }}" \
-            -p:FileVersion="${{ needs.resolve-version.outputs.fileVer }}" \
-            -p:InformationalVersion="${{ needs.resolve-version.outputs.infoVer }}" \
-            -p:SourceRevisionId="${{ needs.resolve-version.outputs.sha }}"
-          # VERSION file lets the running server surface build metadata.
-          {
-            echo "semver=${{ needs.resolve-version.outputs.semver }}"
-            echo "fullSemVer=${{ needs.resolve-version.outputs.fullSemVer }}"
-            echo "assemblyVer=${{ needs.resolve-version.outputs.assemblyVer }}"
-            echo "fileVer=${{ needs.resolve-version.outputs.fileVer }}"
-            echo "informationalVer=${{ needs.resolve-version.outputs.infoVer }}"
-            echo "sha=${{ needs.resolve-version.outputs.sha }}"
-          } > "$BUNDLE/app/VERSION"
-
-      - name: Write launchers and README
-        env:
-          SEMVER: ${{ needs.resolve-version.outputs.semver }}
-          SHA: ${{ needs.resolve-version.outputs.sha }}
-        run: |
-          set -euo pipefail
-          cd "$BUNDLE"
-
-          cat > run.sh <<'EOF'
-          #!/usr/bin/env sh
-          cd "$(dirname "$0")/app" || exit 1
-          export OpenList__DistDir="../frontend"
-          : "${ASPNETCORE_URLS:=http://0.0.0.0:5244}"
-          export ASPNETCORE_URLS
-          exec dotnet OpenList.Server.dll
-          EOF
-          chmod +x run.sh
-
-          cat > run.bat <<'EOF'
-          @echo off
-          cd /d "%~dp0app"
-          set OpenList__DistDir=../frontend
-          if not defined ASPNETCORE_URLS set ASPNETCORE_URLS=http://0.0.0.0:5244
-          dotnet OpenList.Server.dll
-          EOF
-
-          cat > README.txt <<EOF
-          $BUNDLE
-          ================================
-
-          Build: $SEMVER (sha $SHA)
-          Frontend: built from source in this repo (frontend/)
-
-          Layout:
-            app/             .NET server (framework-dependent publish output; needs the .NET 10 runtime)
-            frontend/        OpenList SPA (Vue 3, built from this repo)
-            run.sh / run.bat Launcher that sets OpenList__DistDir and starts the server
-            README.txt       This file
-
-          Run:
-            Linux/macOS:  ./run.sh
-            Windows:      run.bat
-
-          Requires the .NET 10 runtime on the host. The launcher exports
-          OpenList__DistDir=../frontend (relative to app/) so the server finds the SPA
-          without editing appsettings.json. Default port: http://0.0.0.0:5244
-
-          Data is stored under app/data/ by default. Configure via OpenList__ environment
-          variables (e.g. OpenList__Database__Type=postgres).
-          EOF
-
-      # 前端产物现在直接落在 frontend/ 根（没有 dist/ 那一层），这条路径只有真正起一次
-      # 进程才验证得了：run.sh 里的 OpenList__DistDir、静态中间件、SPA 回落三者必须同时成立。
-      # 一个 hashed asset 也要 200 —— 外壳能出但 assets 404 是这套布局最可能的坏法。
-      - name: Smoke-test the bundle layout
-        run: |
-          set -euo pipefail
-          # 在副本里跑，别让这次启动写出来的 data/、日志进最终发布的 tar。
-          rm -rf /tmp/smoke && cp -a "$BUNDLE" /tmp/smoke && cd /tmp/smoke
-          sh ./run.sh > server.log 2>&1 &
-          pid=$!
-          trap 'kill "$pid" 2>/dev/null || true' EXIT
-          for _ in $(seq 1 60); do
-            curl -sf -m 1 http://127.0.0.1:5244/ping >/dev/null 2>&1 && break
-            sleep 1
-          done
-          curl -sf -m 5 http://127.0.0.1:5244/ping
-          shell_html=$(curl -sf -m 5 http://127.0.0.1:5244/)
-          echo "$shell_html" | grep -q '<div id="app">' || { echo "!! SPA shell not served"; tail -30 server.log; exit 1; }
-          asset=$(echo "$shell_html" | grep -o '/assets/[^"]*\.js' | head -1 || true)
-          [ -n "$asset" ] || { echo "!! no hashed asset in shell html"; exit 1; }
-          curl -sf -m 5 "http://127.0.0.1:5244$asset" -o /dev/null
-          echo "bundle layout ok: shell + $asset"
-          kill "$pid"
-
-      - name: Package bundle
-        run: tar -czf "$BUNDLE.tar.gz" "$BUNDLE"
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ${{ env.BUNDLE }}
-          path: ${{ env.BUNDLE }}.tar.gz
-          if-no-files-found: error
-          retention-days: 14
-
-  # Every main-branch commit is published to GHCR so testers can pull an
-  # "edge" image without waiting for a release. `:latest` is intentionally
-  # reserved for release.yml so it always means "newest formal release".
-  docker:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [resolve-version, build-test]
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - uses: docker/setup-buildx-action@v3
-
-      - name: Resolve image name
-        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/openlist-net" >> "$GITHUB_ENV"
-
-      - name: Login to GHCR
-        uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Build & push
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          platforms: linux/amd64
-          push: true
-          build-args: |
-            VERSION=${{ needs.resolve-version.outputs.semver }}
-            ASSEMBLY_VERSION=${{ needs.resolve-version.outputs.assemblyVer }}
-            FILE_VERSION=${{ needs.resolve-version.outputs.fileVer }}
-            INFORMATIONAL_VERSION=${{ needs.resolve-version.outputs.infoVer }}
-            SOURCE_REVISION_ID=${{ needs.resolve-version.outputs.sha }}
-          tags: |
-            ${{ env.IMAGE }}:edge
-            ${{ env.IMAGE }}:${{ needs.resolve-version.outputs.semver }}
-            ${{ env.IMAGE }}:sha-${{ needs.resolve-version.outputs.shortSha }}
-          # Dedicated cache scope so ci.yml and release.yml don't evict each
-          # other's layers (both use the shared gha backend).
-          cache-from: type=gha,scope=ci-docker
-          cache-to: type=gha,scope=ci-docker,mode=max
+          pnpm typecheck
+          pnpm test

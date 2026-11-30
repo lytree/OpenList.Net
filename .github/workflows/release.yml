@@ -4,9 +4,8 @@ name: Release
 # 6 desktop bundles, a multi-arch container image, and a GitHub Release with
 # generated notes.
 #
-# The actual platform build is delegated to build-bundles.yml — the same reusable
-# workflow ci.yml runs on every main-branch commit. CI produces artifacts only;
-# this file is the ONLY place that writes to GitHub Releases.
+# The actual platform build is delegated to build-bundles.yml. This is the only
+# workflow that builds packages: ci.yml (main-branch commits) only builds + tests.
 on:
   push:
     tags:
