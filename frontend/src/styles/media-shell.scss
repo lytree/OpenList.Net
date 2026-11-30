@@ -33,7 +33,15 @@
   padding: 16px 10px 12px;
   box-sizing: border-box;
   border-right: 1px solid var(--ol-border-subtle);
-  background: var(--ol-bg-surface);
+  /* 顶到底的一层极淡品牌渐变：左栏顶部带一点环境光，和右侧内容区的氛围光呼应，
+     渐到底部时已经完全干净，不干扰导航文字。 */
+  background-color: var(--ol-bg-surface);
+  background-image: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--ol-brand) 12%, transparent),
+    color-mix(in srgb, var(--ol-brand) 3%, transparent) 34%,
+    transparent 58%
+  );
 }
 
 /* 抽屉遮罩：桌面端不参与布局也不可见（窄屏的定位与过渡见文件末尾的媒体查询）。 */
@@ -68,8 +76,9 @@
 .olm-logo-mark {
   width: 28px;
   height: 28px;
-  border-radius: var(--ol-radius-md);
-  background: var(--ol-brand);
+  border-radius: 9px;
+  background-color: var(--ol-brand);
+  background-image: var(--ol-brand-gradient);
   color: #fff;
   font-weight: 700;
   font-size: 15px;
@@ -77,6 +86,9 @@
   align-items: center;
   justify-content: center;
   flex: none;
+  box-shadow:
+    var(--ol-shadow-brand),
+    inset 0 1px 0 rgba(255, 255, 255, 0.28);
 }
 
 .olm-site {
@@ -101,6 +113,7 @@
 
 /* 一行一项：图标 + 文字，选中是一块圆角胶囊。竖排不需要下划线那种「横向位置」提示。 */
 .olm-nav-link {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -121,10 +134,23 @@
   background: var(--ol-bg-hover);
 }
 
+/* 选中项：淡主色渐变底 + 主色文字 + 左侧 3px 渐变竖条（与文件门面 /@manage 侧栏同一口径）。 */
 .olm-nav-link.is-active {
   color: var(--ol-brand);
-  background: color-mix(in srgb, var(--ol-brand) 12%, transparent);
+  background-image: var(--ol-brand-gradient-soft);
   font-weight: 600;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ol-brand) 20%, transparent);
+}
+
+.olm-nav-link.is-active::before {
+  content: "";
+  position: absolute;
+  left: 2px;
+  top: 8px;
+  bottom: 8px;
+  width: 3px;
+  border-radius: var(--ol-radius-pill);
+  background-image: var(--ol-brand-gradient);
 }
 
 /* 游客态的「私有资源」：语义上是按钮（点了去登录），视觉上要跟其他导航项一模一样。
@@ -204,9 +230,14 @@
   position: sticky;
   top: 0;
   z-index: 100;
-  background: color-mix(in srgb, var(--ol-bg-surface) 88%, transparent);
-  backdrop-filter: saturate(140%) blur(8px);
-  border-bottom: 1px solid var(--ol-border-subtle);
+  background: color-mix(in srgb, var(--ol-bg-surface) 82%, transparent);
+  background-image: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--ol-brand) 7%, transparent),
+    transparent
+  );
+  backdrop-filter: saturate(160%) blur(12px);
+  border-bottom: 1px solid color-mix(in srgb, var(--ol-brand) 24%, var(--ol-border-subtle));
 }
 
 .olm-header-inner {
@@ -397,7 +428,8 @@
 .olm-history-track-fill {
   height: 100%;
   border-radius: 2px;
-  background: var(--ol-brand);
+  background-color: var(--ol-brand);
+  background-image: var(--ol-brand-gradient);
   transition: width 0.2s ease;
 }
 

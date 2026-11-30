@@ -63,6 +63,9 @@
 
   &[data-state="checked"] &__track {
     background-color: var(--ui-primary);
+    background-image: var(--ui-primary-gradient);
+    // 「开」是一个品牌时刻：轨道带一点主色发光，和主按钮同一套材质
+    box-shadow: var(--ui-shadow-brand), inset 0 1px 1px rgb(0 0 0 / 10%);
 
     .ui-switch__thumb {
       // 轨宽 - 右边距 2px - 滑块宽

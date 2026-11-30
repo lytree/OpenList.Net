@@ -38,9 +38,10 @@
   gap: 6px;
   padding: var(--ol-space-3);
   margin-bottom: var(--ol-space-4);
-  border: 1px solid var(--ol-border);
-  border-radius: var(--ol-radius-md);
+  border: 1px solid var(--ol-border-subtle);
+  border-radius: var(--ol-radius-lg);
   background: var(--ol-bg-surface);
+  box-shadow: var(--ol-shadow-card);
 }
 
 /* 筛选条吸顶：长列表滚动时仍能换库 / 题材；半透明背景避免遮挡海报。
@@ -49,6 +50,7 @@
   position: sticky;
   top: 0;
   z-index: 6;
+  background: color-mix(in srgb, var(--ol-bg-surface) 88%, transparent);
   backdrop-filter: blur(8px);
 }
 
@@ -61,9 +63,19 @@
   margin-bottom: var(--ol-space-4);
   overflow: hidden;
   border-radius: 16px;
-  background-color: #12141a;
+  /* 没有剧照时的兜底不是一块死黑，而是「紫墨 + 一团品牌光」：
+     即使条目没有 backdrop，hero 区也仍然是个有设计感的首屏。 */
+  background-color: #160e28;
+  background-image:
+    radial-gradient(720px 380px at 16% 6%, rgba(146, 84, 222, 0.8), transparent 62%),
+    radial-gradient(560px 320px at 88% 104%, rgba(83, 29, 171, 0.6), transparent 64%),
+    linear-gradient(135deg, #241238 0%, #0f0a1c 100%);
   background-position: center;
   background-size: cover;
+  border: 1px solid color-mix(in srgb, var(--ol-brand) 32%, transparent);
+  box-shadow:
+    var(--ol-shadow-lg),
+    0 0 100px -30px var(--ol-bg-glow-1);
 }
 
 .ol-media-hero::after {
@@ -84,9 +96,9 @@
 
 .ol-media-hero-kicker {
   margin-bottom: 6px;
-  color: rgba(255, 255, 255, 0.6);
+  color: rgba(255, 255, 255, 0.62);
   font-size: 12px;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.12em;
   text-transform: uppercase;
 }
 
@@ -95,7 +107,10 @@
   color: #fff;
   font-size: 32px;
   font-weight: 700;
-  line-height: 1.15;
+  line-height: 1.12;
+  letter-spacing: -0.022em;
+  text-wrap: balance;
+  text-shadow: 0 2px 16px rgba(0, 0, 0, 0.35);
 }
 
 .ol-media-hero-overview {
@@ -200,9 +215,11 @@
 }
 
 .ol-media-chip-tag.is-on {
-  background: var(--ol-brand);
-  border-color: var(--ol-brand);
+  background-color: var(--ol-brand);
+  background-image: var(--ol-brand-gradient);
+  border-color: transparent;
   color: #fff;
+  box-shadow: var(--ol-shadow-brand);
 }
 
 .ol-media-facet-count {
@@ -234,6 +251,7 @@
 }
 
 .ol-media-person-card:hover {
+  border-color: color-mix(in srgb, var(--ol-brand) 28%, var(--ol-border-subtle));
   box-shadow: var(--ol-shadow-md);
 }
 
@@ -367,12 +385,20 @@
   padding: 16px 20px;
   border: 1px solid var(--ol-border-subtle);
   border-radius: var(--ol-radius-lg);
-  background: var(--ol-bg-surface);
+  background-color: var(--ol-bg-surface);
+  /* 顶部一条极淡的品牌渐变：让一排白卡片读起来像「一组数据」而不是散落的盒子 */
+  background-image: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--ol-brand) 9%, transparent),
+    transparent 60%
+  );
+  box-shadow: var(--ol-shadow-card);
 }
 
 .ol-media-stat-value {
   font-size: 24px;
-  font-weight: 600;
+  font-weight: 700;
+  letter-spacing: -0.02em;
   color: var(--ol-text);
   font-variant-numeric: tabular-nums;
 }
@@ -393,6 +419,7 @@
   border: 1px solid var(--ol-border-subtle);
   border-radius: var(--ol-radius-lg);
   background: var(--ol-bg-surface);
+  box-shadow: var(--ol-shadow-card);
 }
 
 .ol-media-bar-list {
@@ -428,7 +455,8 @@
 .ol-media-bar-fill {
   height: 100%;
   border-radius: 999px;
-  background: var(--ol-brand);
+  background-color: var(--ol-brand);
+  background-image: var(--ol-brand-gradient);
 }
 
 .ol-media-bar-value {
@@ -497,11 +525,15 @@
   border-radius: var(--ol-radius-lg);
   overflow: hidden;
   background: var(--ol-bg-surface);
-  transition: box-shadow var(--ol-dur) var(--ol-ease);
+  box-shadow: var(--ol-shadow-card);
+  transition:
+    box-shadow var(--ol-dur) var(--ol-ease),
+    transform var(--ol-dur) var(--ol-ease);
 }
 
 .ol-media-playlist-card:hover {
   box-shadow: var(--ol-shadow-md);
+  transform: translateY(-2px);
 }
 
 .ol-media-playlist-cover {
@@ -880,7 +912,8 @@
 }
 
 .ol-follow-badge.is-in {
-  background: var(--ol-brand);
+  background-color: var(--ol-brand);
+  background-image: var(--ol-brand-gradient);
 }
 
 .ol-follow-card-body {
@@ -1167,7 +1200,8 @@
   margin-left: 4px;
   padding: 0 4px;
   border-radius: 999px;
-  background: var(--ol-brand);
+  background-color: var(--ol-brand);
+  background-image: var(--ol-brand-gradient);
   color: #fff;
   font-size: 10.5px;
   line-height: 16px;

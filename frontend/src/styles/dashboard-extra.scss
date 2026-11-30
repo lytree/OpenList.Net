@@ -30,7 +30,14 @@
   padding: 16px 20px;
   border: 1px solid var(--ol-border-subtle);
   border-radius: var(--ol-radius-lg);
-  background: var(--ol-bg-surface);
+  background-color: var(--ol-bg-surface);
+  /* 与媒体页统计卡同一套「顶部淡主色」处理，两套门面的数据卡读起来是一族 */
+  background-image: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--ol-brand) 9%, transparent),
+    transparent 60%
+  );
+  box-shadow: var(--ol-shadow-card);
 }
 
 .ol-dash-card-label {
@@ -58,6 +65,7 @@
   border: 1px solid var(--ol-border-subtle);
   border-radius: var(--ol-radius-lg);
   background: var(--ol-bg-surface);
+  box-shadow: var(--ol-shadow-card);
 }
 
 .ol-dash-panel-head {
@@ -135,7 +143,8 @@
 .ol-dash-meter-fill {
   height: 100%;
   border-radius: 999px;
-  background: var(--ol-brand);
+  background-color: var(--ol-brand);
+  background-image: var(--ol-brand-gradient);
 }
 
 .ol-dash-meter-value {

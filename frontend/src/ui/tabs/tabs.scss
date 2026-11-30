@@ -46,11 +46,15 @@
   @include focus-ring;
   @include disabled-state;
 
-  // 选中态：白色浮块 + 正文色文字，与 shadcn 的 TabsTrigger 一致
+  // 选中态：白色浮块 + 主色文字 + 极淡主色内描边。
+  // 纯白浮块在淡紫槽底上层级足够；文字改主色，让「当前分组」一眼可认，
+  // 也避免整页只剩按钮一处紫色。
   &[data-state="active"] {
     background-color: var(--ui-card);
-    color: var(--ui-foreground);
-    box-shadow: var(--ui-shadow-sm);
+    color: var(--ui-primary-text);
+    box-shadow:
+      var(--ui-shadow-sm),
+      inset 0 0 0 1px color-mix(in srgb, var(--ui-primary) 16%, transparent);
   }
 
   &:hover:not([data-state="active"]):not(:disabled) {

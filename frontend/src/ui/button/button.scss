@@ -15,6 +15,8 @@
 /// 浅色底 + 同色字（Element Plus 的 plain 语义）。
 @mixin plain-tone($color) {
   --ui-button-bg: color-mix(in srgb, #{$color} 12%, transparent);
+  // plain 是「浅底」语义，必须抵消主按钮那条渐变，否则浅色字的底上还压着一层实色渐变
+  --ui-button-bg-image: none;
   --ui-button-fg: #{$color};
   --ui-button-border: color-mix(in srgb, #{$color} 32%, transparent);
   --ui-button-hover-bg: color-mix(in srgb, #{$color} 20%, transparent);
@@ -24,11 +26,13 @@
 
 .ui-button {
   --ui-button-bg: transparent;
+  --ui-button-bg-image: none;
   --ui-button-fg: var(--ui-foreground);
   --ui-button-border: transparent;
   --ui-button-hover-bg: var(--ui-accent);
   --ui-button-hover-fg: var(--ui-accent-foreground);
   --ui-button-hover-border: var(--ui-button-border);
+  --ui-button-hover-bg-image: var(--ui-button-bg-image);
 
   box-sizing: border-box;
   display: inline-flex;
@@ -41,6 +45,7 @@
   border: 1px solid var(--ui-button-border);
   border-radius: var(--ui-radius);
   background-color: var(--ui-button-bg);
+  background-image: var(--ui-button-bg-image);
   color: var(--ui-button-fg);
   font-family: inherit;
   font-size: var(--ui-font-md);
@@ -61,21 +66,39 @@
   &:hover:not(:disabled):not([data-disabled="true"]) {
     border-color: var(--ui-button-hover-border);
     background-color: var(--ui-button-hover-bg);
+    background-image: var(--ui-button-hover-bg-image);
     color: var(--ui-button-hover-fg);
   }
 
   /* ---- 形态 ---- */
 
-  // 主色实心（shadcn 的 default）
+  // 主色实心（shadcn 的 default）—— 全站唯一长期使用渐变的位置：
+  // 主按钮是「品牌时刻」，渐变 + 主色发光 + 顶部 1px 高光，比一块平涂色更有质感。
+  // 其余变体保持纯色，避免整页都在发光。
   &--default {
     --ui-button-bg: var(--ui-primary);
+    --ui-button-bg-image: var(--ui-primary-gradient);
     --ui-button-fg: var(--ui-primary-foreground);
-    --ui-button-border: var(--ui-primary);
-    --ui-button-hover-bg: var(--ui-primary-hover);
+    --ui-button-border: transparent;
+    --ui-button-hover-bg: var(--ui-primary);
     --ui-button-hover-fg: var(--ui-primary-foreground);
-    --ui-button-hover-border: var(--ui-primary-hover);
+    --ui-button-hover-border: transparent;
 
-    box-shadow: var(--ui-shadow-sm);
+    box-shadow:
+      var(--ol-shadow-brand),
+      inset 0 1px 0 rgba(255, 255, 255, 0.18);
+
+    &:hover:not(:disabled):not([data-disabled="true"]) {
+      box-shadow:
+        var(--ol-shadow-brand-strong),
+        inset 0 1px 0 rgba(255, 255, 255, 0.24);
+    }
+
+    &:active:not(:disabled):not([data-disabled="true"]) {
+      box-shadow:
+        var(--ol-shadow-brand),
+        inset 0 1px 2px rgba(0, 0, 0, 0.14);
+    }
 
     &[data-plain="true"] {
       @include plain-tone(var(--ui-primary));
@@ -110,9 +133,9 @@
   &--link {
     --ui-button-bg: transparent;
     --ui-button-border: transparent;
-    --ui-button-fg: var(--ui-primary);
+    --ui-button-fg: var(--ui-primary-text);
     --ui-button-hover-bg: transparent;
-    --ui-button-hover-fg: var(--ui-primary);
+    --ui-button-hover-fg: var(--ui-primary-text);
     --ui-button-hover-border: transparent;
 
     height: auto;
