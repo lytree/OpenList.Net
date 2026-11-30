@@ -22,7 +22,7 @@ P0 / P1 的产品项（任务中心写操作、统计页 / 标记·未看、资�
 
 | 层 | 现状 |
 |---|---|
-| 后端 | .NET 10，11 个工程；Minimal API + `Resp<T>`；SQLite/Postgres 双迁移；667 个 TUnit 用例（2026-11-30，含标签 10 + 精灵图 2） |
+| 后端 | .NET 10，11 个工程；Minimal API + `Resp<T>`；SQLite/Postgres 双迁移；673 个 TUnit 用例（2026-11-30，含标签 10 + 精灵图 2 + P3 搜索/多选 6） |
 | 文件域 | `/api/fs/*` 全量、Multipart 分片、归档（SharpCompress）、搜索索引、签名直链 `/d /p /ad /ap /ae` |
 | 协议服务 | WebDAV `/dav`、S3 网关（含分片/Range/Copy/DeleteObjects）、FTP、SFTP（真实实现） |
 | 驱动 | Local、S3、WebDAV、FTP、SFTP、SMB（SMB2，密码认证）、AliyundriveOpen（完整）；云驱动地基（限流/OAuth 回写/回调配额）已就位 |
@@ -39,21 +39,21 @@ P0 / P1 的产品项（任务中心写操作、统计页 / 标记·未看、资�
 | 能力 | OpenList (Go) | Peach v0.61 | 本项目 | 结论 |
 |---|---|---|---|---|
 | 文件管理（列表/上传/下载/复制/移动/批量/搜索/归档/预览） | ✓ | ◐ 目录浏览 | ✓ 完整 | 保持 |
-| 存储驱动 | 89 个 | 本地 / SMB / 115 / PikPak（经 CloudDrive2） | 7 个（Local / S3 / WebDAV / FTP / SFTP / SMB / AliyundriveOpen）+ 地基 | §3.7 逐步移植 |
+| 存储驱动 | 89 个 | 本地 / SMB / 115 / PikPak（经 CloudDrive2） | 7 个（Local / S3 / WebDAV / FTP / SFTP / SMB / AliyundriveOpen）+ 地基 | P2-4 逐个移植（云驱动 1 / 89） |
 | WebDAV / S3 / FTP / SFTP 服务端 | ✓ | ✗ | ✓ | 保持 |
-| 离线下载 | aria2/qbit/transmission/115/pikpak/thunder… | 115（CD2 gRPC）/PikPak/qBittorrent **+ 番号/磁力搜索 + 完成后整理入库** | 4 个工具 + 对话框，无搜索→入库链路 | §3.2 核心合并点 |
-| 元数据刮削 | ✗ | 多源 + 字段所有权 + NFO 读写 + 人工复核 + 合并 | TMDB / 番号 / OpenSubtitles，NFO 读 + 部分写 | §3.6 |
+| 离线下载 | aria2/qbit/transmission/115/pikpak/thunder… | 115（CD2 gRPC）/PikPak/qBittorrent **+ 番号/磁力搜索 + 完成后整理入库** | ✓ 4 个工具 + 资源搜索 + 想看→下载→扫描入库；缺 115 / PikPak 工具 | P1-2 已落地（云工具见 P1-4） |
+| 元数据刮削 | ✗ | 多源 + 字段所有权 + NFO 读写 + 人工复核 + 合并 | TMDB / 番号 / OpenSubtitles，NFO 读 + 部分写；**无字段所有权 / 人工复核** | P2-3（未做） |
 | 媒体库 / 海报墙 / 筛选 | ✗ | ✓ | ✓ | §4 美化 |
-| 播放 | 预览级 | 内嵌 + 外部播放器 + 字幕轨道 + 倍速 + 旋转 + 时间轴预览 + 沉浸模式 | 内嵌 `<video>` + 字幕搜索 + 外部播放器 + 倍速；无字幕轨道切换 / 旋转 / 沉浸路由 | §3.3 / §3.8 |
-| 继续观看 / 历史 / 想看 / 收藏 / 标记 / 未看 | ✗ | ✓ | 后端 ✓；前端有想看 / 历史 / 关注 / 待下载 / 口味 / 任务，收藏仅首页 rail；**收藏独立页、标记 / 未看无页面** | §3.4 |
+| 播放 | 预览级 | 内嵌 + 外部播放器 + 字幕轨道 + 倍速 + 旋转 + 时间轴预览 + 沉浸模式 | 内嵌 `<video>` + 字幕搜索（写盘，无轨道切换）+ 外部播放器 + 倍速 + 时间轴预览 + 沉浸路由 + 片头卡 / 下一集浮层；**无字幕轨道切换 / 旋转** | P2-1 / §4.3 已落地 |
+| 继续观看 / 历史 / 想看 / 收藏 / 标记 / 未看 | ✗ | ✓ | ✓ 后端 + 前端独立页（继续观看 / 历史 / 想看 / 收藏 / 标记 / 未看），另有关注 / 待下载 / 口味 / 统计 / 任务 | P0-4 / 主计划 §63 已落地 |
 | 播放列表 | ✗ | ✓ | ✓ | 保持 |
-| 口味画像 / 统计 | ✗ | ✓（独立 `/stats`：库·存储·观看） | 口味页内含统计；`/media/stats` 已有接口无独立页 | §3.4 |
-| 关注演员 / 作者更新流 | ✗ | ✓（RSS/站点连接器 + 聚合） | ✓ 关注 / 更新流 / 检查（TMDB `combined_credits`；RSS 未做） | §3.5 |
-| 人物 / 片商 / 系列页 | ✗ | performers / studios / creators / agencies / series / tags | persons / studios / series | §3.6 补标签 |
-| 标签管理 / 实体合并 / 别名 | ✗ | ✓ | 标签 + 标签合并 ✓（2026-11-30）；人物合并 / 别名 ✗ | §P2-2 |
-| 数据清理（重复文件 / 孤儿记录 / 回收站 / 垃圾文件） | ✗ | ✓ | ✓ 孤儿 / 重复 / 单条删除 / 清空回收站（`/@manage/media-cleanup`）；**回收站留存任务未做** | §3.1 |
-| 任务中心 | ✓（`/api/task` 增删改查） | ✓ 暂停 / 恢复 / 取消 + 资源占用 | 只读（扫描 stop/cancel 后端已有） | §3.1 |
-| 游客播放公开媒体 | — | — | ✓ `GET|HEAD /api/media/items/{id}/stream`（匿名 + Range，2026-11-30 复核） | §3.1 |
+| 口味画像 / 统计 | ✗ | ✓（独立 `/stats`：库·存储·观看） | ✓ 口味页 + 独立 `/media/stats`（库数 / 体积 / 时长 / 年份·题材·评分分布） | P0-4 已落地 |
+| 关注演员 / 作者更新流 | ✗ | ✓（RSS/站点连接器 + 聚合） | ✓ 关注 / 更新流 / 检查（TMDB `combined_credits`；RSS 未做） | P1-3 已落地（RSS 未做） |
+| 人物 / 片商 / 系列 / 标签页 | ✗ | performers / studios / creators / agencies / series / tags | persons / studios / series / tags | P2-2 已落地 |
+| 标签管理 / 实体合并 / 别名 | ✗ | ✓ | 标签 + 标签合并 ✓（2026-11-30）；人物合并 / 别名 ✗ | P2-2（人物部分未做） |
+| 数据清理（重复文件 / 孤儿记录 / 回收站 / 垃圾文件） | ✗ | ✓ | ✓ 孤儿 / 重复 / 单条删除 / 清空回收站（`/@manage/media-cleanup`）+ 回收站留存任务 | P1-1 已落地 |
+| 任务中心 | ✓（`/api/task` 增删改查） | ✓ 暂停 / 恢复 / 取消 + 资源占用 | ✓ 扫描 / 刮削 取消·重试；索引 / 离线下载未接入 | P0-1 已落地 |
+| 游客播放公开媒体 | — | — | ✓ `GET|HEAD /api/media/items/{id}/stream`（匿名 + Range，2026-11-30 复核） | P0-3 已落地 |
 | 桌面端 | OpenList-Desktop | 托盘 / 自启 / macOS 应用内更新 | Avalonia 托盘宿主 | 保持 |
 | 多用户 / 分享 / SSO / LDAP / WebAuthn | ✓ | ✗ | 单用户 + SSO/LDAP/WebAuthn | 保持 |
 
