@@ -94,7 +94,7 @@ public class MoveCopyBatchTests
     [Test]
     public async Task CopyBatchAsync_Merge_MergesDirectoryContents()
     {
-        var (svc, _, mem) = Setup();
+        var (svc, tasks, mem) = Setup();
         mem.CreateDirectory("/src/a");
         WriteFile(mem, "/src/a/in.txt", "1"u8.ToArray());
         mem.CreateDirectory("/dest/a");
@@ -109,9 +109,11 @@ public class MoveCopyBatchTests
             Merge = true,
         }, MoveUser);
         await Assert.That(r.Code).IsEqualTo(200);
+        // 复制是任务化的（fire-and-forget），必须等任务结束再断言内容，
+        // 固定延时在慢速 CI 上会读到覆盖前的旧内容。
+        await WaitForTasks(tasks, TaskType.Copy);
         await Assert.That(mem.FileExists("/src/a/in.txt")).IsTrue();
         await Assert.That(mem.FileExists("/dest/a/existing.txt")).IsTrue();
-        await Task.Delay(100);
         using var s = mem.OpenFile("/dest/a/in.txt", FileMode.Open, FileAccess.Read);
         var buf = new byte[1];
         s.ReadExactly(buf, 0, 1);
@@ -170,7 +172,7 @@ public class MoveCopyBatchTests
 
     private static async Task WaitForTasks(ITaskService tasks, TaskType type)
     {
-        for (int i = 0; i < 50; i++)
+        for (int i = 0; i < 250; i++)
         {
             var undone = (await tasks.UndoneAsync(type)).Data?.Count ?? 0;
             if (undone == 0) return;
