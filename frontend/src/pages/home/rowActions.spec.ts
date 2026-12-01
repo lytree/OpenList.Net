@@ -26,11 +26,12 @@ function obj(over: Partial<Obj> = {}): Obj {
 const commands = (items: { command: string }[]) => items.map((item) => item.command)
 
 describe("rowActionsFor", () => {
-  it("只读时文件只有打开 / 下载 / 复制直链", () => {
+  it("只读时文件只有打开 / 下载 / 复制直链 / 迅雷下载", () => {
     expect(commands(rowActionsFor(obj(), { writable: false }))).toEqual([
       "open",
       "download",
       "copy_link",
+      "thunder",
     ])
   })
 
@@ -53,6 +54,7 @@ describe("rowActionsFor", () => {
       "open",
       "download",
       "copy_link",
+      "thunder",
       "rename",
       "move",
       "copy",

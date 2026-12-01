@@ -62,7 +62,7 @@ import { useSettingsStore } from "~/stores/settings"
 import UploadPanel from "~/pages/home/upload/UploadPanel"
 import { PreviewHost } from "~/pages/home/previews"
 import { humanSize, formatTime } from "~/utils/format"
-import { downloadLink } from "~/utils/link"
+import { downloadLink, thunderLink } from "~/utils/link"
 import { pathJoin, pathSegments } from "~/utils/path"
 import { t } from "~/i18n"
 import type { Obj } from "~/api/types"
@@ -120,6 +120,12 @@ export default defineComponent({
       return copyRawUrl(downloadLink(objPath(obj), obj.sign))
     }
 
+    /** 把直链交给本机迅雷：`thunder://` 会触发浏览器的外部协议处理器。 */
+    function openWithThunder(obj: Obj) {
+      window.location.href = thunderLink(downloadLink(objPath(obj), obj.sign))
+      toast.info(t("home.toolbar.thunder_hint"))
+    }
+
     function openObj(obj: Obj) {
       // 目录进列表，文件进预览页（`?path=/a/b.txt` 由 useFileList 判定为文件态）。
       // 不再 window.open 直链：「打开」应该停在应用内，下载另有入口。
@@ -139,6 +145,7 @@ export default defineComponent({
             handler: () => window.open(downloadLink(objPath(obj), obj.sign), "_blank", "noopener"),
           },
           { key: "copy_link", label: t("home.toolbar.copy_link"), handler: () => void copyObjLink(obj) },
+          { key: "thunder", label: t("home.toolbar.thunder_download"), handler: () => openWithThunder(obj) },
         )
         if (packageDownloadEnabled.value) {
           items.push({ key: "package", label: "打包下载", handler: () => openDialog("package-download", [obj]) })
@@ -447,6 +454,9 @@ export default defineComponent({
           break
         case "copy_link":
           await copyObjLink(obj)
+          break
+        case "thunder":
+          openWithThunder(obj)
           break
         case "rename":
           await promptRename(obj)

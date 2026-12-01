@@ -1,10 +1,19 @@
 import { describe, expect, it } from "vitest"
-import { encodeFsPath, thumbLink } from "./link"
+import { encodeFsPath, thunderLink, thumbLink } from "./link"
 
 describe("encodeFsPath", () => {
   it("逐段编码并保留 / 分隔符", () => {
     expect(encodeFsPath("/a b/c#d")).toBe("/a%20b/c%23d")
     expect(encodeFsPath("/")).toBe("/")
+  })
+})
+
+describe("thunderLink", () => {
+  it("包装成 thunder://base64(AA + url + ZZ)", () => {
+    const url = `${location.origin}/d/a%20b.mkv?sign=x`
+    const link = thunderLink(url)
+    expect(link.startsWith("thunder://")).toBe(true)
+    expect(atob(link.slice("thunder://".length))).toBe(`AA${url}ZZ`)
   })
 })
 

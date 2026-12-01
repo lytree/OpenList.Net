@@ -240,6 +240,8 @@ public static class TaskEndpoints
         ["qbit_transfer"] = TaskType.QbitTransfer,
         ["transmission_down"] = TaskType.TransmissionDown,
         ["transmission_transfer"] = TaskType.TransmissionTransfer,
+        ["thunder_down"] = TaskType.ThunderDown,
+        ["thunder_transfer"] = TaskType.ThunderTransfer,
     };
 
     private static bool TryParseType(string? value, out TaskType type)

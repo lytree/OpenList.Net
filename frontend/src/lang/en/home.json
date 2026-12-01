@@ -167,6 +167,8 @@
       "extract_header": "Extract {{path}} to..."
     },
     "copy_link": "Copy link",
+    "thunder_download": "Download with Thunder",
+    "thunder_hint": "Tried to launch Thunder; nothing happens if it is not installed",
     "preview_page": "Preview page",
     "down_link": "Download link",
     "encode_down_link": "Encode download link",

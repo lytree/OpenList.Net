@@ -31,6 +31,26 @@ public interface IOfflineDownloadTool
 }
 
 /// <summary>
+/// 云下载工具的可选阶段：任务在云侧完成后，把产物取回本地目录。
+/// <para>
+/// 本地工具（aria2/qBittorrent/Transmission）直接把文件写进 <paramref name="downloadDir"/>，
+/// 不需要实现它；迅雷这类"下载发生在云端、产物还在云盘"的工具实现它，
+/// 由 <c>OfflineDownloadService</c> 在轮询到 complete 后调用，随后照常走 transfer。
+/// </para>
+/// </summary>
+public interface IOfflineDownloadFetcher
+{
+    /// <summary>
+    /// 把云侧任务的产物下载到 <paramref name="targetDir"/>，返回产物的本机绝对路径列表。
+    /// </summary>
+    Task<IReadOnlyList<string>> FetchAsync(
+        string taskId,
+        string targetDir,
+        IProgress<TaskProgress> progress,
+        CancellationToken ct = default);
+}
+
+/// <summary>
 /// 离线下载任务的状态信息。
 /// </summary>
 public sealed class OfflineDownloadStatus

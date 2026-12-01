@@ -578,6 +578,11 @@ public static class DbInitializer
         ("qbittorrent_seedtime", "", SettingValueType.String, SettingFlag.Private, 5, null),
         ("transmission_uri", "", SettingValueType.String, SettingFlag.Private, 5, null),
         ("transmission_seedtime", "", SettingValueType.String, SettingFlag.Private, 5, null),
+        // 迅雷云离线下载（最小实现，仅 refresh_token 登录）。thunder_temp_dir 是旧驱动占位，
+        // 本工具不用它：产物先取回 offline_download_temp_dir，再走 transfer 上传。
+        ("thunder_refresh_token", "", SettingValueType.String, SettingFlag.Private, 5, null),
+        ("thunder_device_id", "", SettingValueType.String, SettingFlag.Private, 5, null),
+        ("thunder_offline_parent_id", "", SettingValueType.String, SettingFlag.Private, 5, null),
 
         // --- Group 6: INDEX ---
         ("search_index", "none", SettingValueType.Select, SettingFlag.Public, 6, "none,database,bleve"),

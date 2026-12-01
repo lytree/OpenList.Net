@@ -167,6 +167,8 @@
       "extract_header": "把 {{path}} 解压到…"
     },
     "copy_link": "复制链接",
+    "thunder_download": "用迅雷下载",
+    "thunder_hint": "已尝试唤起本机迅雷，未安装则无反应",
     "preview_page": "预览页",
     "down_link": "下载直链",
     "encode_down_link": "编码下载直链",

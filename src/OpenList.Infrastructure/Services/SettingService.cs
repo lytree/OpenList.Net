@@ -173,7 +173,8 @@ public sealed class SettingService : ISettingService
         // 每次直查数据库而不是走 _cache：本服务是 Scoped，缓存只在单请求内有效，
         // 而公开端点可能被频繁调用，缓存反而增加「读到的不是最新配置」的风险面。
         var values = await _db.Settings.AsNoTracking()
-            .Where(s => s.Key == "aria2_uri" || s.Key == "qbittorrent_url" || s.Key == "transmission_uri")
+            .Where(s => s.Key == "aria2_uri" || s.Key == "qbittorrent_url" || s.Key == "transmission_uri"
+                || s.Key == "thunder_refresh_token")
             .ToDictionaryAsync(s => s.Key, s => s.Value ?? "", ct);
 
         var tools = new List<string> { "SimpleHttp" };
@@ -182,6 +183,7 @@ public sealed class SettingService : ISettingService
         if (IsConfigured(values, "aria2_uri")) tools.Add("aria2");
         if (IsConfigured(values, "qbittorrent_url")) tools.Add("qBittorrent");
         if (IsConfigured(values, "transmission_uri")) tools.Add("Transmission");
+        if (IsConfigured(values, "thunder_refresh_token")) tools.Add("Thunder");
         return Resp<string[]>.Ok(tools.ToArray());
     }
 

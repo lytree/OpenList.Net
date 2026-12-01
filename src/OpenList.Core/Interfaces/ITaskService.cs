@@ -38,6 +38,10 @@ public enum TaskType
     TransmissionDown,
     /// <summary>Transmission 转移。</summary>
     TransmissionTransfer,
+    /// <summary>迅雷云离线下载。</summary>
+    ThunderDown,
+    /// <summary>迅雷云离线下载转移。</summary>
+    ThunderTransfer,
 }
 
 /// <summary>

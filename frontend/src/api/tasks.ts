@@ -27,6 +27,8 @@ export const TASK_TYPES = [
   "qbit_transfer",
   "transmission_down",
   "transmission_transfer",
+  "thunder_down",
+  "thunder_transfer",
 ] as const
 
 export type TaskTypeKey = (typeof TASK_TYPES)[number]

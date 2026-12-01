@@ -89,6 +89,7 @@ public sealed class OfflineDownloadService : IOfflineDownloadService
             "aria2" => (TaskType.Aria2Down, TaskType.Aria2Transfer, (Func<CancellationToken, Task<IOfflineDownloadTool>>)BuildAria2Async),
             "qbit" or "qbittorrent" => (TaskType.QbitDown, TaskType.QbitTransfer, BuildQbitAsync),
             "transmission" => (TaskType.TransmissionDown, TaskType.TransmissionTransfer, BuildTransmissionAsync),
+            "thunder" => (TaskType.ThunderDown, TaskType.ThunderTransfer, BuildThunderAsync),
             // 空工具名回退 SimpleHttp：它无需任何配置，是唯一"一定可用"的工具。
             "" or "simplehttp" or "simple_http" or "simple" => (TaskType.OfflineDownload, TaskType.OfflineDownloadTransfer, BuildSimpleHttpAsync),
             _ => ((TaskType)(-1), (TaskType)(-1), (Func<CancellationToken, Task<IOfflineDownloadTool>>)null!),
@@ -187,6 +188,16 @@ public sealed class OfflineDownloadService : IOfflineDownloadService
             throw new InvalidOperationException(addResp.Message);
 
         var st = await PollUntilDoneAsync(tool, addResp.Data, progress, cancel);
+
+        // 云下载工具（迅雷）：产物还在云盘，先取回本地临时目录，再交给 transfer。
+        if (tool is IOfflineDownloadFetcher fetcher)
+        {
+            var fetched = await fetcher.FetchAsync(addResp.Data, workDir, progress, cancel);
+            if (fetched.Count == 0)
+                throw new InvalidOperationException("tool reported complete but produced no files");
+            return fetched;
+        }
+
         if (st.Files.Count == 0)
         {
             // 兜底：工具（尤其 qbit 反查失败退化成合成 id 时）可能给不出产物路径。
@@ -460,6 +471,23 @@ public sealed class OfflineDownloadService : IOfflineDownloadService
         return new TransmissionTool(client, uri, user, pass);
     }
 
+    // 从设置中读取迅雷 refresh_token 与可选设备/目录 id，构建云离线下载适配器。
+    // refresh_token 会随续期轮换，因此同时传入「读最新值」与「回写」回调。
+    private async Task<IOfflineDownloadTool> BuildThunderAsync(CancellationToken ct)
+    {
+        var token = await GetSettingAsync("thunder_refresh_token", "");
+        var deviceId = await GetSettingAsync("thunder_device_id", "");
+        var parentId = await GetSettingAsync("thunder_offline_parent_id", "");
+        var client = _http.CreateClient("offline_download_thunder");
+        return new ThunderTool(
+            client,
+            token,
+            deviceId,
+            parentId,
+            loadLatestRefreshToken: () => GetSettingAsync("thunder_refresh_token", ""),
+            persistRefreshToken: value => SaveSettingAsync("thunder_refresh_token", value));
+    }
+
     // 构建服务端自带的直连下载器（无需配置）。
     private Task<IOfflineDownloadTool> BuildSimpleHttpAsync(CancellationToken ct)
     {
@@ -480,6 +508,25 @@ public sealed class OfflineDownloadService : IOfflineDownloadService
                 : fallback;
         }
         catch { return fallback; }
+    }
+
+    /// <summary>
+    /// 在独立作用域中回写设置项（迅雷续期后会轮换 refresh_token）。
+    /// 回写失败不应中断下载，因此异常一律吞掉。
+    /// </summary>
+    private async Task SaveSettingAsync(string key, string value)
+    {
+        try
+        {
+            using var scope = _scopes.CreateScope();
+            var svc = scope.ServiceProvider.GetRequiredService<ISettingService>();
+            var r = await svc.GetAsync(key);
+            if (r.Code != 200 || r.Data is null || r.Data.Value == value) return;
+            var item = r.Data;
+            item.Value = value;
+            await svc.SaveAsync(new List<SettingItem> { item });
+        }
+        catch { /* 回写失败不影响本次下载 */ }
     }
 
     /// <summary>计数流：把「已读取字节数」回调出去，供边下边传的任务面板报进度。</summary>

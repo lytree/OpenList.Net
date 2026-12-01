@@ -17,6 +17,16 @@ export function downloadLink(path: string, sign?: string | null): string {
 }
 
 /**
+ * 经典迅雷协议：`thunder://` + base64(`AA{url}ZZ`)。
+ *
+ * 只在装了迅雷的桌面浏览器上有意义（浏览器会请求外部协议处理器）。
+ * 传入的 `downloadLink` 已是 ASCII（路径逐段编码），`btoa` 不会因中文报错。
+ */
+export function thunderLink(url: string): string {
+  return `thunder://${btoa(`AA${url}ZZ`)}`
+}
+
+/**
  * 预览用媒体源。
  *
  * 优先用 `fs/get` 下发的 `raw_url`（后端签名代理 `/p/{path}`，支持 Range，

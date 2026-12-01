@@ -27,6 +27,7 @@ export function rowActionsFor(obj: Obj, opts: { writable: boolean }): RowAction[
     items.push(
       { command: "download", label: t("home.toolbar.download") },
       { command: "copy_link", label: t("home.toolbar.copy_link") },
+      { command: "thunder", label: t("home.toolbar.thunder_download") },
     )
   }
   if (opts.writable) {

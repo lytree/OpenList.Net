@@ -75,6 +75,8 @@
   "qbit_transfer": "qBittorrent transfer",
   "transmission_down": "Transmission download",
   "transmission_transfer": "Transmission transfer",
+  "thunder_down": "Thunder download",
+  "thunder_transfer": "Thunder transfer",
   "empty_done": "No finished tasks",
   "empty_undone": "No running tasks",
   "auto_refresh": "Auto refresh",
