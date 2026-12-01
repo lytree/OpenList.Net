@@ -627,6 +627,10 @@ namespace OpenList.Migrations.Sqlite.Migrations
                         .HasColumnType("TEXT")
                         .HasJsonPropertyName("directory_path");
 
+                    b.Property<string>("FieldOwnersJson")
+                        .HasColumnType("TEXT")
+                        .HasJsonPropertyName("field_owners");
+
                     b.Property<string>("GenresJson")
                         .HasColumnType("TEXT")
                         .HasJsonPropertyName("genres");
@@ -634,6 +638,10 @@ namespace OpenList.Migrations.Sqlite.Migrations
                     b.Property<long>("LibraryId")
                         .HasColumnType("INTEGER")
                         .HasJsonPropertyName("library_id");
+
+                    b.Property<double?>("MatchConfidence")
+                        .HasColumnType("REAL")
+                        .HasJsonPropertyName("match_confidence");
 
                     b.Property<string>("MetadataProvider")
                         .HasMaxLength(32)
@@ -821,8 +829,16 @@ namespace OpenList.Migrations.Sqlite.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("AliasesJson")
+                        .HasColumnType("TEXT")
+                        .HasJsonPropertyName("aliases");
+
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("TEXT");
+
+                    b.Property<long?>("MergedIntoId")
+                        .HasColumnType("INTEGER")
+                        .HasJsonPropertyName("merged_into_id");
 
                     b.Property<string>("Name")
                         .IsRequired()

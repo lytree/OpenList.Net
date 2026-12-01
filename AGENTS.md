@@ -29,7 +29,7 @@
 | `src/OpenList.Server` | ASP.NET entrypoint (`Program.cs`), `Endpoints/` (Minimal APIs), `Middleware/`, `Models/` (DTOs + `Resp<T>`) |
 | `src/OpenList.Cli` | Ops CLI (`openlist`, System.CommandLine): `admin info/set/random`, `storage list/disable/delete`, `cancel2fa <user>`. Talks straight to the DB — the recovery path when the web layer is down. Bundled as `cli/` next to the server |
 | `tests/OpenList.Tests` | TUnit tests for Core / Infrastructure / Media services（含媒体命名、番号、口味窗口、观看会话与缩略图缓存） |
-| `frontend/` | **Vue 3 + TSX (`vue-jsx`) + Element Plus SPA** (pnpm, output written straight into `frontend/` — `index.html` + `assets/`, no `dist/` level, proxies `/api` to `localhost:5244` — this is the shipped frontend since M5). Build it before any bundling: `pnpm -C frontend install && pnpm -C frontend build`. **Vue version is pinned via `pnpm-workspace.yaml` → `overrides`** — `element-plus`'s peer range rejects prereleases, so a non-pinned Vue silently installs a second `runtime-core` and EP components render empty without errors (see `docs/unified-media-product-plan.md` §21.3) |
+| `frontend/` | **Vue 3 + TSX (`vue-jsx`) SPA，自研 UI 组件库（`src/ui/`）+ `vxe-table` + `echarts`**（2026-11-28 起已移除 Element Plus；表格引擎仍是 vxe，只把观感换成 shadcn 风格的皮，文件列表用自研 `UiTable`，见 `docs/unified-media-product-plan.md` §62）(pnpm, output written straight into `frontend/` — `index.html` + `assets/`, no `dist/` level, proxies `/api` to `localhost:5244` — this is the shipped frontend since M5). Build it before any bundling: `pnpm -C frontend install && pnpm -C frontend build`. **Vue version is pinned via `pnpm-workspace.yaml` → `overrides`** —— `vue-jsx` 是 prerelease、`vxe-table` 的 peer 范围也不覆盖它，不锁会静默装出第二份 `runtime-core`（组件渲染成空注释、`e.scope.on is not a function`，见 §21.3） |
 | `src/OpenList.Desktop` | AvaloniaUI 12 desktop app (mirrors OpenList-Desktop): manages the OpenList core as a child process (`ASPNETCORE_URLS` overrides port), rclone WebDAV mounts, tray icon, live log viewer. No file-management UI (removed; fs API methods dropped from `OpenListApiClient`). Settings persisted to `%APPDATA%/OpenList.Desktop/settings.json` |
 
 ## Frontend Routing（history 模式，两个门面）
@@ -125,13 +125,17 @@
 
 ```
 openlist admin info | set <password> | random
-openlist storage list | disable <mount-path> | delete <id> [--force]
+openlist storage list | info <id|mount-path> | enable <mount-path> | disable <mount-path> | delete <id> [--force]
 openlist cancel2fa <username>
+openlist doctor                  # 配置 / 数据库 / 迁移 / 管理员 / 存储 / 服务端 / 日志 / 端口 体检
+openlist diagnostics [--output <zip>]  # 诊断包：report.json + 脱敏配置 + 最近日志
+openlist version                 # CLI 与服务端版本
 ```
 
 它直连数据库（`DbInitializer` + `OpenListDbContext`），**不经过 DI 容器也不挂载存储驱动** ——
 运维只想改密码，却因某个需要网络可达的驱动挂载失败而命令失败是不可接受的。同理不复用
 `StorageService`（它依赖 `MountService`，构造即挂载全部驱动）。发布为 bundle 下的 `cli/`。
+`doctor` / `diagnostics` 是只读的（不建库、不迁移），`storage info` 与诊断包里的凭据字段都会脱敏。
 
 ## Driver System
 
@@ -303,9 +307,10 @@ Implemented extensions: `IFileSystemLinkProvider` (WebDAV, S3, AliyundriveOpen),
 ## Known Issues
 
 - ~~**WebDAV 集成测试挂起**~~ **已澄清并解封（2026-11-01）**：`Delete_RemovesFile` 曾被 `[Skip]`，理由是「首个 WebDAV 请求无限挂起」。复核结论是**误判**：真实服务器上 `OPTIONS/PUT/GET/PROPFIND/DELETE` 全部毫秒级正常（DELETE 返回 204、磁盘文件确实消失、事后 GET 404），套件里连跑 3 轮 16/16 全绿。`[Skip]` 已摘掉，并给整个 `WebDavEndpointsTests` 加了 `[Timeout(60_000)]` —— 以后真挂了要快速失败，而不是挂住整轮。`/dav` 的写路径现在由 `webdav` 轮守着（`verify-webdav.mjs`，30 条），不再只有手工探测。
-- Cloud 驱动（Phase 9，Go 侧 89 个驱动）：公共地基 + **1 个完整驱动**已落地，其余待移植：
+- Cloud 驱动（Phase 9，Go 侧 89 个驱动）：公共地基 + **3 个具体驱动**已落地（`AliyundriveOpen` 完整读写；`Pan115` / `PikPak` 只读），其余待移植：
   - ✅ 地基（已实现并有单测）：`IStorageAdditionSink`（token 回写）、`RequestRateLimiter`（每驱动限流）、`OAuthTokenRefresher`（OAuth 刷新）、`CloudDriverBase`（共享 HTTP + 三者串联）、`CallbackLimiterRegistry` / `CallbackRangeReader`（阿里云回调配额与读端）、`AliyunLimiterRegistry`（按阿里云 user 共享的三档限流：list 3.9/s、link 0.9/s、other 14.9/s，引用计数归零即回收，`""` 为不回收的全局槽位）。
   - ✅ **`AliyundriveOpen`（`src/OpenList.Drivers/Cloud/AliyundriveOpen/`）核心 API 已移植**：`InitAsync` 两阶段初始化（全局限流槽位调 `getDriveInfo` 取 `drive_id`/`user_id` → 换成按用户共享的限流器 + 回调准入）→ 挂载 `AliyundriveOpenFileSystem`（路径 ↔ `file_id` 解析，结果进缓存，避免同一路径反复下钻）。已实现：令牌刷新（在线续期 API / 自建应用 `oauth/access_token` + JWT `sub` 一致性校验）、列目录自动翻页（200/页）、直链与代理下载、新建/移动/改名/复制/删除（`remove_way` 决定回收站或彻底删除）、上传（可选 `pre_hash` 秒传 → 分片 PUT → `complete`，分片阶梯对齐 Go `calPartSize`）。`Alert` 为 info 级提示。
   - ⚠️ 两点与 Go 的已知差异：未移植 `InitReference`（同账号多挂载点共用 access token；限流与回调配额仍按 `user_id` 正确共享），以及 Go 在 Move/Rename/Copy 后清理目标目录同名残留的行为（本实现保持「同名唯一」语义）。**均未在真实账号上验证过。**
+  - ✅ **`Pan115`（`src/OpenList.Drivers/Cloud/Pan115/`）与 `PikPak`（`Cloud/PikPak/`）**：定位是「云下载来源」，`NoUpload => true`，只读浏览 / 直链 / 建目录 / 删除 / 移动改名。115 走网页 Cookie（`webapi.115.com`，无官方开放 API），PikPak 走开放 API（用户名密码或 `refresh_token` 续期，内置 Web 客户端常量）。**均未在真实账号上验证过；把磁力/链接提交给 115 / PikPak 的离线下载工具尚未实现（驱动 ≠ 下载工具）。**
   - 待移植的其余云驱动（按 Go 体量由小到大可选）：`wopan`(294 行)、`mega`(387)、`weiyun`(507)、`teambition`(577)、`dropbox`(607)、`google_drive`(730)、`onedrive`(739)、`quark_open`(894)、`quark_uc`(941)、`aliyundrive_open`(1065)、`123_open`(1156)、`baidu_netdisk`(1266)、`189`(1339)、`lanzou`(1465)、`thunder`(1509)、`guangyapan`(1666)。
   - 移植参考实现顺序建议：以 `AliyundriveOpen` 为模板（`x/` 下的 `AliyunLimiterRegistry` 是三档配额驱动可直接照搬的范式），按上表由小到大逐个补齐。

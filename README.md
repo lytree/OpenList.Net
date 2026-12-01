@@ -68,10 +68,10 @@ dotnet format
 
 ## Not Yet Implemented (from Go reference)
 
-- `/api/fs/torrent/*` — 8 stubs (parse/upload_parse/rapid_upload/generate + legacy list/info/add/cancel) return 501, no BitTorrent engine
+- `/api/fs/torrent/*` — 无 BitTorrent 下载引擎：`parse` / `upload_parse` / `rapid_upload` 已实现；`generate` 与遗留 `list/info/add/cancel` 返回 501
 - `/api/fs/multipart/*` 底层秒传（rapid upload 哈希校验）—— 端点与分片上传已实现，`X-File-Md5` 哈希秒传未接入
 - `IFileSystemDirectUploader` / `IFileSystemWithDetails` — driver interfaces defined, no implementation
-- Cloud 驱动（Phase 9，13+ 个）—— 未实现
+- Cloud 驱动（Phase 9，Go 侧 89 个）—— 已移植 3 个：`AliyundriveOpen`（完整读写）、`Pan115` / `PikPak`（只读云下载来源，`NoUpload`）；其余未实现
 - `/debug/pprof/*` — 无 .NET 对应（仅 gc/hide_privacy/path）
 
 > SSO（`/auth/sso*`）、WebAuthn（`/authn/webauthn_*`）、LDAP（`/auth/login/ldap`）、`/ad /ap /ae`、`/sad`、归档驱动（SharpCompress）均已实现。

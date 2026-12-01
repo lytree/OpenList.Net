@@ -90,4 +90,121 @@ public sealed class SubtitleService : ISubtitleService
     /// <summary>根据候选标识推断 provider（当前约定 id 为纯数字时属于 OpenSubtitles）。</summary>
     private static string InferProvider(SubtitleCandidate candidate)
         => long.TryParse(candidate.Id, out _) ? "opensubtitles" : "opensubtitles";
+
+    /// <summary>可播放的字幕扩展名（小写无点判定前先补齐点）。</summary>
+    private static readonly HashSet<string> SubtitleExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".srt", ".ass", ".ssa", ".vtt", ".sub",
+    };
+
+    /// <summary>单个字幕文件读取上限（正常字幕远小于 1 MB）。</summary>
+    private const long MaxSubtitleBytes = 10 * 1024 * 1024;
+
+    /// <summary>目录列举每页条数。</summary>
+    private const int ListPageSize = 200;
+
+    /// <inheritdoc />
+    public async Task<Resp<List<ItemSubtitleFile>>> ListFilesAsync(
+        long itemId, User user, CancellationToken ct = default)
+    {
+        var item = await _db.MediaItems.AsNoTracking().FirstOrDefaultAsync(i => i.Id == itemId, ct);
+        if (item is null) return Resp<List<ItemSubtitleFile>>.Fail("item not found", RespCodes.NotFound);
+        if (!await _libraries.CanSeeItemAsync(user, item, ct))
+            return Resp<List<ItemSubtitleFile>>.Fail("item not found", RespCodes.NotFound);
+
+        var files = await _db.MediaFiles.AsNoTracking()
+            .Where(f => f.ItemId == itemId)
+            .OrderBy(f => f.Path)
+            .ToListAsync(ct);
+        if (files.Count == 0) return Resp<List<ItemSubtitleFile>>.Ok([]);
+
+        var result = new List<ItemSubtitleFile>();
+        foreach (var dir in files.Select(f => DirectoryOf(f.Path)).Distinct(StringComparer.Ordinal))
+        {
+            var videos = files.Where(f => string.Equals(DirectoryOf(f.Path), dir, StringComparison.Ordinal)).ToList();
+            var entries = await ListDirectoryAsync(dir, ct);
+            foreach (var entry in entries)
+            {
+                if (entry.IsDir) continue;
+                var extension = Path.GetExtension(entry.Name);
+                if (!SubtitleExtensions.Contains(extension)) continue;
+
+                var subtitleBase = Path.GetFileNameWithoutExtension(entry.Name);
+                // 同名字幕优先；否则「字幕名以视频名开头」（影片.zh-CN.srt）；再否则同目录第一个视频。
+                var video = videos.FirstOrDefault(v =>
+                        string.Equals(Path.GetFileNameWithoutExtension(v.Path), subtitleBase, StringComparison.OrdinalIgnoreCase))
+                    ?? videos.FirstOrDefault(v =>
+                        subtitleBase.StartsWith(Path.GetFileNameWithoutExtension(v.Path), StringComparison.OrdinalIgnoreCase))
+                    ?? videos.FirstOrDefault();
+
+                result.Add(new ItemSubtitleFile
+                {
+                    Path = JoinPath(dir, entry.Name),
+                    Name = entry.Name,
+                    Format = extension.TrimStart('.').ToLowerInvariant(),
+                    VideoPath = video?.Path,
+                });
+            }
+        }
+
+        return Resp<List<ItemSubtitleFile>>.Ok(
+            result.OrderBy(r => r.Name, StringComparer.OrdinalIgnoreCase).ToList());
+    }
+
+    /// <inheritdoc />
+    public async Task<Resp<byte[]>> ReadFileAsync(
+        long itemId, string path, User user, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+            return Resp<byte[]>.Fail("file is required", RespCodes.BadRequest);
+
+        var item = await _db.MediaItems.AsNoTracking().FirstOrDefaultAsync(i => i.Id == itemId, ct);
+        if (item is null) return Resp<byte[]>.Fail("item not found", RespCodes.NotFound);
+        if (!await _libraries.CanSeeItemAsync(user, item, ct))
+            return Resp<byte[]>.Fail("item not found", RespCodes.NotFound);
+
+        var normalized = path.Trim();
+        var files = await _db.MediaFiles.AsNoTracking()
+            .Where(f => f.ItemId == itemId)
+            .Select(f => f.Path)
+            .ToListAsync(ct);
+        var allowedDirs = files
+            .Select(DirectoryOf)
+            .ToHashSet(StringComparer.Ordinal);
+        if (!allowedDirs.Contains(DirectoryOf(normalized)) || !SubtitleExtensions.Contains(Path.GetExtension(normalized)))
+            return Resp<byte[]>.Fail("subtitle not found", RespCodes.NotFound);
+
+        var read = await _fs.ReadFileAsync(normalized, MaxSubtitleBytes, WriterUser, ct);
+        if (read.Code != 200 || read.Data is null)
+            return Resp<byte[]>.Fail("subtitle not found", RespCodes.NotFound);
+        return Resp<byte[]>.Ok(read.Data);
+    }
+
+    /// <summary>逐页列举目录（VFS 列表默认 30 条/页，字幕目录往往不止一页）。</summary>
+    private async Task<List<Obj>> ListDirectoryAsync(string dir, CancellationToken ct)
+    {
+        var all = new List<Obj>();
+        var page = 1;
+        while (true)
+        {
+            var resp = await _fs.ListAsync(
+                new FsListReq { Path = dir, Page = page, PerPage = ListPageSize }, WriterUser, ct);
+            if (resp.Code != 200 || resp.Data is null) break;
+            all.AddRange(resp.Data.Content);
+            if (resp.Data.Content.Count == 0 || page * ListPageSize >= resp.Data.Total) break;
+            page++;
+        }
+        return all;
+    }
+
+    /// <summary>路径的所在目录（VFS 用 <c>/</c> 分隔）。</summary>
+    private static string DirectoryOf(string path)
+    {
+        var index = path.LastIndexOf('/');
+        return index <= 0 ? "/" : path[..index];
+    }
+
+    /// <summary>拼接目录与文件名（避免根目录出现双斜杠）。</summary>
+    private static string JoinPath(string dir, string name)
+        => dir == "/" ? "/" + name : dir.TrimEnd('/') + "/" + name;
 }

@@ -45,6 +45,8 @@ public static class MediaModule
         services.AddScoped<IMediaLibraryService, MediaLibraryService>();
         services.AddScoped<IMediaCatalogService, MediaCatalogService>();
         services.AddScoped<IMediaMetadataService, MediaMetadataService>();
+        // 创作者身份治理：别名与合并（旧 id 沿合并链解析到目标）。
+        services.AddScoped<IMediaPersonService, MediaPersonService>();
         services.AddScoped<IUserMediaStateService, UserMediaStateService>();
         services.AddScoped<IWatchSessionService, WatchSessionService>();
         services.AddScoped<IMediaPlaylistService, MediaPlaylistService>();
@@ -69,6 +71,8 @@ public static class MediaModule
         services.AddScoped<IMediaCleanupService, MediaCleanupService>();
         // 用户自定义标签：建 / 删 / 合并 / 条目标签，读取按可见条目统计。
         services.AddScoped<IMediaTagService, MediaTagService>();
+        // 元数据复核：低置信度条目 + 人工修正（修正字段记为 manual 所有权）。
+        services.AddScoped<IMediaReviewService, MediaReviewService>();
         // 时间轴预览精灵图：生成态需要跨请求缓存与单飞，注册为单例（内部按需开作用域读设置）。
         services.AddSingleton<MediaSpriteService>();
 

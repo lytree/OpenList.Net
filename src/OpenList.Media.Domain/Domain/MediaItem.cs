@@ -88,6 +88,19 @@ public sealed class MediaItem
     public bool HasGenre(string genre) => MediaGenres.Matches(GenresJson, genre);
     /// <summary>整体替换题材集合；空集合会把列置空。</summary>
     public void SetGenres(IEnumerable<string>? genres) => GenresJson = MediaGenres.Serialize(genres);
+    /// <summary>
+    /// 字段所有权账本（JSON 对象字符串，如 <c>{"title":"manual","year":"nfo"}</c>）。
+    /// 刮削只覆盖优先级不高于自己的字段，见 <see cref="MediaFieldOwners"/>。
+    /// </summary>
+    [JsonPropertyName("field_owners")]
+    public string? FieldOwnersJson { get; set; }
+    /// <summary>所有权账本的只读视图（不映射成列）。</summary>
+    [NotMapped]
+    [JsonIgnore]
+    public IReadOnlyDictionary<string, string> FieldOwners => MediaFieldOwners.Parse(FieldOwnersJson);
+    /// <summary>刮削匹配置信度（0–1）；人工匹配为 1，自动匹配按标题相似度计算，空表示未知。</summary>
+    [JsonPropertyName("match_confidence")]
+    public double? MatchConfidence { get; set; }
     /// <summary>刮削匹配状态。</summary>
     public MediaItemStatus Status { get; set; } = MediaItemStatus.Pending;
     /// <summary>条目根目录（VFS 标准化绝对路径）。同一库内唯一。</summary>

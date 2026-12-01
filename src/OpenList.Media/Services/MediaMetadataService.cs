@@ -119,7 +119,10 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
         var meta = await provider.GetAsync(providerId, item.Type, language, ct);
         if (meta is null) return Resp<MediaItem>.Fail("metadata detail unavailable", 502);
 
-        await ApplyAsync(item, meta, provider, ct);
+        var confidence = string.Equals(provider.Name, "code", StringComparison.OrdinalIgnoreCase)
+            ? 1.0
+            : TitleSimilarity(item.Title, meta.Title);
+        await ApplyAsync(item, meta, provider, confidence, ct);
         return Resp<MediaItem>.Ok(item);
     }
 
@@ -150,7 +153,9 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
         if (meta is null) return Resp<MediaItem>.Fail("metadata detail unavailable", 502);
 
         // 人工指定匹配属于明确的覆盖意图：即使条目已有 local 元数据也全量写入。
-        await ApplyCoreAsync(_db, _fs, _provider, _time, item, meta, overwrite: true, ct);
+        // 人工匹配的置信度记 1（是用户确认过的），但字段所有权仍记为 provider ——
+        // 之后若再做人工字段修正，会以 manual 覆盖它。
+        await ApplyCoreAsync(_db, _fs, _provider, _time, item, meta, overwrite: true, 1.0, ct);
         return Resp<MediaItem>.Ok(item);
     }
 
@@ -239,7 +244,8 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
                         }
 
                         // 批量刮削只挑 Pending 条目（local 条目已是 Matched 不会进来），按覆盖处理。
-                        await ApplyCoreAsync(db, fs, provider, _time, item, meta, overwrite: true, token);
+                        await ApplyCoreAsync(db, fs, provider, _time, item, meta, overwrite: true,
+                            TitleSimilarity(item.Title, best.Title), token);
                         run?.RecordSuccess();
                     }
                     // 取消不是失败：不记失败计数、不把它算进熔断。
@@ -355,12 +361,13 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
     /// <inheritdoc />
     public async Task<Resp<PersonAggregate>> GetPersonAsync(long personId, User user, CancellationToken ct = default)
     {
-        var person = await _db.MediaPersons.AsNoTracking().FirstOrDefaultAsync(p => p.Id == personId, ct);
+        // 旧 id 深链：沿用合并链解析到目标人物，作品列表也按目标 id 取。
+        var person = await MediaPersonService.ResolveAsync(_db, personId, ct);
         if (person is null) return Resp<PersonAggregate>.Fail("person not found", RespCodes.NotFound);
 
         var rows = await (from r in _db.MediaItemPersons.AsNoTracking()
                           join i in _db.MediaItems.AsNoTracking() on r.ItemId equals i.Id
-                          where r.PersonId == personId
+                          where r.PersonId == person.Id
                           orderby i.Year descending, i.Title
                           select new { Item = i, r.Role, r.Character }).ToListAsync(ct);
 
@@ -376,9 +383,11 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
     }
 
     /// <summary>把元数据写入条目、创作者关联与磁盘（NFO/图片）。</summary>
-    private async Task ApplyAsync(MediaItem item, MediaMetadata meta, IMetadataProvider provider, CancellationToken ct)
+    private async Task ApplyAsync(
+        MediaItem item, MediaMetadata meta, IMetadataProvider provider, double confidence, CancellationToken ct)
         => await ApplyCoreAsync(_db, _fs, provider, _time, item, meta,
-            overwrite: !string.Equals(item.MetadataProvider, "local", StringComparison.OrdinalIgnoreCase), ct);
+            overwrite: !string.Equals(item.MetadataProvider, "local", StringComparison.OrdinalIgnoreCase),
+            confidence, ct);
 
     /// <summary>
     /// 元数据落库 + 落盘的核心实现（静态以便批量任务复用独立作用域）。
@@ -389,72 +398,122 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
     /// </summary>
     private static async Task ApplyCoreAsync(
         OpenListDbContext db, IFileSystemService fs, IMetadataProvider provider, TimeProvider time,
-        MediaItem item, MediaMetadata meta, bool overwrite, CancellationToken ct)
+        MediaItem item, MediaMetadata meta, bool overwrite, double? confidence, CancellationToken ct)
     {
         bool Missing(string? s) => string.IsNullOrWhiteSpace(s);
-        if (overwrite)
+
+        // 字段所有权：人工 > nfo > provider。低优先级来源不得改写高优先级来源写下的字段，
+        // 否则一次整库刮削就会把用户在管理台手工修正的标题/年份打回原样。
+        var source = provider.Name;
+        var owners = new Dictionary<string, string>(MediaFieldOwners.Parse(item.FieldOwnersJson), StringComparer.Ordinal);
+        bool CanWrite(string field) => MediaFieldOwners.CanWrite(owners, field, source);
+        void Mark(string field)
         {
-            item.Title = string.IsNullOrWhiteSpace(meta.Title) ? item.Title : meta.Title;
-            item.OriginalTitle = meta.OriginalTitle;
-            item.Overview = meta.Overview;
+            if (MediaFieldOwners.CanWrite(owners, field, source)) owners[field] = source;
+        }
+
+        if (overwrite || Missing(item.Title))
+        {
+            if (!Missing(meta.Title) && CanWrite("title"))
+            {
+                item.Title = meta.Title;
+                Mark("title");
+            }
+        }
+        if (overwrite || Missing(item.OriginalTitle))
+        {
+            if (!Missing(meta.OriginalTitle) && CanWrite("original_title"))
+            {
+                item.OriginalTitle = meta.OriginalTitle;
+                Mark("original_title");
+            }
+        }
+        if (overwrite || Missing(item.Overview))
+        {
+            if (!Missing(meta.Overview) && CanWrite("overview"))
+            {
+                item.Overview = meta.Overview;
+                Mark("overview");
+            }
+        }
+        if ((overwrite || item.Rating is null) && meta.Rating is not null && CanWrite("rating"))
+        {
             item.Rating = meta.Rating;
-            if (meta.Genres.Count > 0) item.SetGenres(meta.Genres);
+            Mark("rating");
         }
-        else
+        if ((overwrite || item.Genres.Count == 0) && meta.Genres.Count > 0 && CanWrite("genres"))
         {
-            if (Missing(item.Title) && !string.IsNullOrWhiteSpace(meta.Title)) item.Title = meta.Title;
-            if (Missing(item.OriginalTitle)) item.OriginalTitle = meta.OriginalTitle;
-            if (Missing(item.Overview)) item.Overview = meta.Overview;
-            if (item.Rating is null) item.Rating = meta.Rating;
-            if (item.Genres.Count == 0 && meta.Genres.Count > 0) item.SetGenres(meta.Genres);
+            item.SetGenres(meta.Genres);
+            Mark("genres");
         }
-        item.Year ??= meta.Year;
-        if (string.Equals(provider.Name, "code", StringComparison.OrdinalIgnoreCase))
+        if (item.Year is null && meta.Year is not null && CanWrite("year"))
+        {
+            item.Year = meta.Year;
+            Mark("year");
+        }
+
+        if (string.Equals(source, "code", StringComparison.OrdinalIgnoreCase))
         {
             // 番号 provider：meta.Id 是番号本体，写入 Code 而不是 TmdbId；
             // 片商/系列也只由该 provider 维护（TMDB 结果不含这两个字段，不触碰既有关联）。
-            if (overwrite || Missing(item.Code)) item.Code = meta.Id;
+            if ((overwrite || Missing(item.Code)) && CanWrite("code"))
+            {
+                item.Code = meta.Id;
+                Mark("code");
+            }
             var now = time.GetUtcNow();
-            if (overwrite || item.StudioId is null)
-                item.StudioId = string.IsNullOrWhiteSpace(meta.Studio)
-                    ? overwrite ? null : item.StudioId
-                    : await MediaTaxonomySync.ResolveStudioAsync(db, now, meta.Studio, ct);
-            if (overwrite || item.SeriesId is null)
-                item.SeriesId = string.IsNullOrWhiteSpace(meta.Series)
-                    ? overwrite ? null : item.SeriesId
-                    : await MediaTaxonomySync.ResolveSeriesAsync(db, now, meta.Series, ct);
+            if ((overwrite || item.StudioId is null) && !string.IsNullOrWhiteSpace(meta.Studio) && CanWrite("studio"))
+            {
+                item.StudioId = await MediaTaxonomySync.ResolveStudioAsync(db, now, meta.Studio, ct);
+                Mark("studio");
+            }
+            if ((overwrite || item.SeriesId is null) && !string.IsNullOrWhiteSpace(meta.Series) && CanWrite("series"))
+            {
+                item.SeriesId = await MediaTaxonomySync.ResolveSeriesAsync(db, now, meta.Series, ct);
+                Mark("series");
+            }
         }
-        else
+        else if (CanWrite("tmdb_id"))
         {
             item.TmdbId = meta.Id;
+            Mark("tmdb_id");
         }
+
         item.Status = MediaItemStatus.Matched;
-        if (overwrite) item.MetadataProvider = provider.Name;
+        if (overwrite) item.MetadataProvider = source;
+        if (confidence is not null) item.MatchConfidence = Math.Clamp(confidence.Value, 0, 1);
         item.UpdatedAt = time.GetUtcNow();
 
         var dir = NfoDirectory(item);
 
         // 图片：先下载到内存，写回成功后才记录路径；只补缺模式下本地已有图片则跳过下载。
-        if (overwrite || Missing(item.PosterPath))
+        if ((overwrite || Missing(item.PosterPath)) && CanWrite("poster_path")
+            && !string.IsNullOrWhiteSpace(meta.PosterPath))
         {
-            if (!string.IsNullOrWhiteSpace(meta.PosterPath))
+            var bytes = await provider.GetImageAsync(meta.PosterPath, ct);
+            if (bytes is not null && await WriteFileAsync(fs, dir + "/poster.jpg", bytes, ct))
             {
-                var bytes = await provider.GetImageAsync(meta.PosterPath, ct);
-                if (bytes is not null && await WriteFileAsync(fs, dir + "/poster.jpg", bytes, ct))
-                    item.PosterPath = dir + "/poster.jpg";
+                item.PosterPath = dir + "/poster.jpg";
+                Mark("poster_path");
             }
         }
-        if (overwrite || Missing(item.BackdropPath))
+        if ((overwrite || Missing(item.BackdropPath)) && CanWrite("backdrop_path")
+            && !string.IsNullOrWhiteSpace(meta.BackdropPath))
         {
-            if (!string.IsNullOrWhiteSpace(meta.BackdropPath))
+            var bytes = await provider.GetImageAsync(meta.BackdropPath, ct);
+            if (bytes is not null && await WriteFileAsync(fs, dir + "/fanart.jpg", bytes, ct))
             {
-                var bytes = await provider.GetImageAsync(meta.BackdropPath, ct);
-                if (bytes is not null && await WriteFileAsync(fs, dir + "/fanart.jpg", bytes, ct))
-                    item.BackdropPath = dir + "/fanart.jpg";
+                item.BackdropPath = dir + "/fanart.jpg";
+                Mark("backdrop_path");
             }
         }
 
-        await UpsertPersonsAsync(db, time, item, meta, overwrite, ct);
+        if (CanWrite("persons"))
+        {
+            await UpsertPersonsAsync(db, time, item, meta, overwrite, ct);
+            Mark("persons");
+        }
+        item.FieldOwnersJson = MediaFieldOwners.Serialize(owners);
         // 覆盖模式直接写回；只补缺模式条目可能自带手写 NFO（local 事实来源），
         // 仅当目标 NFO 不存在时才补写，避免抹掉用户的本地数据。
         if (overwrite || !await NfoExistsAsync(fs, item, dir, ct))
@@ -589,6 +648,43 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
     /// <summary>标题归一化：去标点、空白、大小写，便于宽松比较。</summary>
     private static string Normalize(string s)
         => NonWordRegex().Replace(s.ToLowerInvariant(), string.Empty);
+
+    /// <summary>
+    /// 标题相似度（0–1）：归一化后完全相等为 1，否则用编辑距离比例。
+    /// 用于写入 <c>MediaItem.MatchConfidence</c>，管理台据此挑出「低置信度、需要人工复核」的条目。
+    /// </summary>
+    private static double TitleSimilarity(string? left, string? right)
+    {
+        var a = Normalize(left ?? string.Empty);
+        var b = Normalize(right ?? string.Empty);
+        if (a.Length == 0 || b.Length == 0) return 0;
+        if (string.Equals(a, b, StringComparison.Ordinal)) return 1;
+
+        var max = Math.Max(a.Length, b.Length);
+        var distance = Levenshtein(a, b);
+        return Math.Clamp(1d - (double)distance / max, 0, 1);
+    }
+
+    /// <summary>标准 Levenshtein 距离（标题一般不长的，O(n*m) 足够）。</summary>
+    private static int Levenshtein(string a, string b)
+    {
+        var previous = new int[b.Length + 1];
+        var current = new int[b.Length + 1];
+        for (var j = 0; j <= b.Length; j++) previous[j] = j;
+        for (var i = 1; i <= a.Length; i++)
+        {
+            current[0] = i;
+            for (var j = 1; j <= b.Length; j++)
+            {
+                var cost = a[i - 1] == b[j - 1] ? 0 : 1;
+                current[j] = Math.Min(
+                    Math.Min(current[j - 1] + 1, previous[j] + 1),
+                    previous[j - 1] + cost);
+            }
+            (previous, current) = (current, previous);
+        }
+        return previous[b.Length];
+    }
 
     /// <summary>解析刮削语言：库级优先，其次全局设置，默认 zh-CN。</summary>
     private async Task<string> ResolveLanguageAsync(MediaLibrary? library, CancellationToken ct)

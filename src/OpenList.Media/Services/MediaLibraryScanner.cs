@@ -169,24 +169,76 @@ public sealed class MediaLibraryScanner
 
         if (nfo is null && poster is null && backdrop is null) return;
 
-        if (poster is not null) item.PosterPath = poster;
-        if (backdrop is not null) item.BackdropPath = backdrop;
+        // 字段所有权：本地 NFO 记为 nfo（低于 manual、高于 provider）。
+        // 重新扫描时不得覆盖用户在管理台手工修正过的字段。
+        var owners = new Dictionary<string, string>(
+            MediaFieldOwners.Parse(item.FieldOwnersJson), StringComparer.Ordinal);
+        bool CanWrite(string field) => MediaFieldOwners.CanWrite(owners, field, MediaFieldOwners.Nfo);
+        void Mark(string field)
+        {
+            if (CanWrite(field)) owners[field] = MediaFieldOwners.Nfo;
+        }
+
+        if (poster is not null && CanWrite("poster_path"))
+        {
+            item.PosterPath = poster;
+            Mark("poster_path");
+        }
+        if (backdrop is not null && CanWrite("backdrop_path"))
+        {
+            item.BackdropPath = backdrop;
+            Mark("backdrop_path");
+        }
 
         if (nfo is not null)
         {
-            if (!string.IsNullOrWhiteSpace(nfo.Title)) item.Title = nfo.Title.Trim();
-            if (!string.IsNullOrWhiteSpace(nfo.OriginalTitle)) item.OriginalTitle = nfo.OriginalTitle!.Trim();
-            if (nfo.Year is not null) item.Year = nfo.Year;
-            if (!string.IsNullOrWhiteSpace(nfo.Overview)) item.Overview = nfo.Overview!.Trim();
-            if (nfo.Rating is not null) item.Rating = nfo.Rating;
-            if (nfo.TmdbId is not null) item.TmdbId = nfo.TmdbId;
-            if (nfo.Genres.Count > 0) item.SetGenres(nfo.Genres);
+            if (!string.IsNullOrWhiteSpace(nfo.Title) && CanWrite("title"))
+            {
+                item.Title = nfo.Title.Trim();
+                Mark("title");
+            }
+            if (!string.IsNullOrWhiteSpace(nfo.OriginalTitle) && CanWrite("original_title"))
+            {
+                item.OriginalTitle = nfo.OriginalTitle!.Trim();
+                Mark("original_title");
+            }
+            if (nfo.Year is not null && CanWrite("year"))
+            {
+                item.Year = nfo.Year;
+                Mark("year");
+            }
+            if (!string.IsNullOrWhiteSpace(nfo.Overview) && CanWrite("overview"))
+            {
+                item.Overview = nfo.Overview!.Trim();
+                Mark("overview");
+            }
+            if (nfo.Rating is not null && CanWrite("rating"))
+            {
+                item.Rating = nfo.Rating;
+                Mark("rating");
+            }
+            if (nfo.TmdbId is not null && CanWrite("tmdb_id"))
+            {
+                item.TmdbId = nfo.TmdbId;
+                Mark("tmdb_id");
+            }
+            if (nfo.Genres.Count > 0 && CanWrite("genres"))
+            {
+                item.SetGenres(nfo.Genres);
+                Mark("genres");
+            }
 
             // 番号域：NFO 里的片商/系列按名取或建后关联到条目。
-            if (!string.IsNullOrWhiteSpace(nfo.Studio))
+            if (!string.IsNullOrWhiteSpace(nfo.Studio) && CanWrite("studio"))
+            {
                 item.StudioId = await MediaTaxonomySync.ResolveStudioAsync(db, now, nfo.Studio, ct);
-            if (!string.IsNullOrWhiteSpace(nfo.Series))
+                Mark("studio");
+            }
+            if (!string.IsNullOrWhiteSpace(nfo.Series) && CanWrite("series"))
+            {
                 item.SeriesId = await MediaTaxonomySync.ResolveSeriesAsync(db, now, nfo.Series, ct);
+                Mark("series");
+            }
 
             if (nfo.Persons.Count > 0)
             {

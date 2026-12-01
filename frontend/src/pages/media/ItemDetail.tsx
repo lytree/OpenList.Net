@@ -21,12 +21,14 @@ import {
   mediaImageLink,
   mediaItemStreamLink,
   mediaListItemFiles,
+  mediaListItemSubtitles,
   mediaListPlaylists,
   mediaListTaxonomyItems,
   mediaReportWatch,
   mediaScrapeItem,
   mediaSearchSubtitles,
   mediaSetItemTags,
+  mediaSubtitleRawUrl,
   mediaUpdateState,
   type MediaFile,
   type MediaItem,
@@ -40,10 +42,11 @@ import { rawLink, thumbLink } from "~/utils/link"
 import { formatTime, humanSize } from "~/utils/format"
 import { createWatchTracker } from "~/utils/watchSession"
 import { parseExternalPlayers } from "~/utils/externalPlayers"
+import { subtitleToVtt } from "~/utils/subtitles"
 import { useUserStore } from "~/stores/user"
 import { useSettingsStore } from "~/stores/settings"
 import { t } from "~/i18n"
-import MediaPlayer from "./MediaPlayer"
+import MediaPlayer, { type PlayerSubtitleTrack } from "./MediaPlayer"
 
 /**
  * 条目详情页（/media/item/:id）。
@@ -102,6 +105,12 @@ export default defineComponent({
     const playingSign = ref("")
     /** 续播位置（条目级进度，不区分文件 —— 见遗留说明）。 */
     const startAt = ref(0)
+    /** 当前文件可用的字幕轨道（VTT Blob URL；换文件时整体重建）。 */
+    const subtitleTracks = ref<PlayerSubtitleTrack[]>([])
+    /** 已创建的 Blob URL：换文件/离开页面时必须逐个回收，否则一直占着内存。 */
+    let subtitleBlobUrls: string[] = []
+    /** 字幕加载令牌：快速切集时丢弃过期的结果。 */
+    let subtitleToken = 0
     let lastSavedSeconds = 0
     let lastSavedAt = 0
 
@@ -187,6 +196,7 @@ export default defineComponent({
         playerSrc.value = mediaItemStreamLink(itemId.value, file.path)
         playingSign.value = ""
         startAt.value = 0
+        void loadSubtitles(file)
         return
       }
       // 直链要靠 fs/get 拿 raw_url（签名代理 /p/...）；没有 raw_url 就退回 /d。
@@ -204,14 +214,72 @@ export default defineComponent({
       // 换文件就是新的一段会话：tracker 内部会先把上一段收尾。
       // 观看会话要登录（写库 + 计时长），游客纯看不记。
       if (user.isLogin) watchSession.start(itemId.value, file.id, startAt.value)
+      void loadSubtitles(file)
+    }
+
+    /** 回收字幕 Blob URL（换文件 / 关播放器 / 离开页面都要做）。 */
+    function resetSubtitles() {
+      subtitleToken++
+      for (const url of subtitleBlobUrls) URL.revokeObjectURL(url)
+      subtitleBlobUrls = []
+      subtitleTracks.value = []
+    }
+
+    /**
+     * 准备当前文件的字幕轨道。
+     *
+     * 服务端只给出条目目录里的字幕文件清单，文本由本组件按需取回并转成 VTT ——
+     * `<track>` 只认 VTT，而媒体目录里多半是 SRT / ASS。转换失败或格式不支持的字幕直接跳过。
+     */
+    async function loadSubtitles(file: MediaFile) {
+      resetSubtitles()
+      const token = subtitleToken
+      const resp = await mediaListItemSubtitles(itemId.value)
+      if (token !== subtitleToken) return
+      if (resp.code !== 200) return
+      const related = (resp.data ?? []).filter(
+        (sub) => !sub.video_path || sub.video_path === file.path,
+      )
+
+      const tracks: PlayerSubtitleTrack[] = []
+      for (const sub of related) {
+        if (token !== subtitleToken) break
+        try {
+          const raw = await fetch(mediaSubtitleRawUrl(itemId.value, sub.path))
+          if (!raw.ok) continue
+          const vtt = subtitleToVtt(await raw.text(), sub.format)
+          if (!vtt) continue
+          const url = URL.createObjectURL(new Blob([vtt], { type: "text/vtt" }))
+          subtitleBlobUrls.push(url)
+          tracks.push({ src: url, label: sub.name, lang: guessSubtitleLang(sub.name) })
+        } catch {
+          // 单个字幕读失败不影响其它轨道
+        }
+      }
+      if (token !== subtitleToken) return
+      subtitleTracks.value = tracks
+    }
+
+    /** 从文件名猜语言标签（`movie.zh-CN.srt` → `zh-CN`）；猜不到给 `und`。 */
+    function guessSubtitleLang(name: string): string {
+      const lower = name.toLowerCase()
+      if (/\.(zh|chs|chi|sc)([.\-]|$)/.test(lower)) return "zh"
+      if (/\.(cht|tc)([.\-]|$)/.test(lower)) return "zh-Hant"
+      if (/\.(en|eng)([.\-]|$)/.test(lower)) return "en"
+      if (/\.(ja|jp|jpn)([.\-]|$)/.test(lower)) return "ja"
+      if (/\.(ko|kor)([.\-]|$)/.test(lower)) return "ko"
+      return "und"
     }
 
     function closePlayer() {
       watchSession.end(lastSavedSeconds)
+      resetSubtitles()
       playing.value = null
       playerSrc.value = ""
       playingSign.value = ""
     }
+
+
 
     function onProgress(seconds: number, duration = 0) {
       if (!playing.value) return
@@ -270,6 +338,8 @@ export default defineComponent({
     }
 
     onUnmounted(() => {
+      // 字幕 Blob URL 与页面同寿命：离开时必须回收（游客也要做，不能跟着下面的登录判断提前返回）。
+      resetSubtitles()
       // 离开页面兜底：播放器组件自己的 onUnmounted 也会 emit，双保险但不重复写
       if (!user.isLogin) return
       watchSession.end(lastSavedSeconds)
@@ -531,6 +601,7 @@ export default defineComponent({
             externalPlayers={externalPlayers.value}
             hasNext={hasNext.value}
             nextLabel={nextLabel.value}
+            tracks={subtitleTracks.value}
             onProgress={onProgress}
             onDuration={onDuration}
             onSeek={onSeek}
@@ -692,6 +763,7 @@ export default defineComponent({
               externalPlayers={externalPlayers.value}
               hasNext={hasNext.value}
               nextLabel={nextLabel.value}
+              tracks={subtitleTracks.value}
               onProgress={onProgress}
               onDuration={onDuration}
               onSeek={onSeek}

@@ -63,6 +63,10 @@ export interface MediaItem {
   rating?: number | null
   /** JSON 数组字符串（后端原样透传列值）。 */
   genres?: string | null
+  /** 字段所有权账本（JSON 对象字符串：field → manual/nfo/provider）。 */
+  field_owners?: string | null
+  /** 自动匹配置信度 0–1；人工修正后为 1，空表示未知。 */
+  match_confidence?: number | null
   status: MediaItemStatus
   directory_path: string
   createdAt: string
@@ -509,6 +513,10 @@ export interface MediaPerson {
   name: string
   tmdb_id?: string | null
   profile_path?: string | null
+  /** 别名（JSON 数组字符串；合并人物时把被并掉的名字记在这里）。 */
+  aliases?: string | null
+  /** 被合并进的人物 id；非空表示该人物已并入目标，旧 id 会解析到目标。 */
+  merged_into_id?: number | null
   createdAt: string
   updatedAt: string
 }
@@ -587,6 +595,22 @@ export const mediaListPersons = (
 
 export const mediaGetPerson = (id: number): Promise<Resp<PersonAggregate>> =>
   http.get<PersonAggregate>(`/media/persons/${id}`) as Promise<Resp<PersonAggregate>>
+
+/** 整体替换人物别名（管理台；已登录即可）。 */
+export const mediaSetPersonAliases = (
+  id: number,
+  aliases: string[],
+): Promise<Resp<MediaPerson>> =>
+  http.post<MediaPerson>(`/media/persons/${id}/aliases`, { aliases }) as Promise<Resp<MediaPerson>>
+
+/** 把来源人物合并进目标人物（管理台）；旧 id 之后的访问会解析到目标。 */
+export const mediaMergePersons = (
+  targetId: number,
+  sourceId: number,
+): Promise<Resp<MediaPerson>> =>
+  http.post<MediaPerson>(`/media/persons/${targetId}/merge`, {
+    source_id: sourceId,
+  }) as Promise<Resp<MediaPerson>>
 
 export const mediaListPersonItems = (
   id: number,
@@ -757,6 +781,61 @@ export const mediaApplySubtitle = (
   candidate: SubtitleCandidate,
 ): Promise<Resp<string>> =>
   http.post<string>(`/media/items/${itemId}/subtitles`, candidate) as Promise<Resp<string>>
+
+/** 条目目录里已有的字幕文件（播放器字幕轨道的数据源）。 */
+export interface ItemSubtitleFile {
+  path: string
+  name: string
+  /** srt / ass / ssa / vtt / sub（小写无点）。 */
+  format: string
+  /** 该字幕对应的视频路径（同名字幕优先，否则同目录第一个视频）。 */
+  video_path?: string | null
+}
+
+/** 列出条目目录里的字幕文件（公开读，可见性按条目判定）。 */
+export const mediaListItemSubtitles = (itemId: number): Promise<Resp<ItemSubtitleFile[]>> =>
+  http.get<ItemSubtitleFile[]>(`/media/items/${itemId}/subtitles`) as Promise<
+    Resp<ItemSubtitleFile[]>
+  >
+
+/**
+ * 字幕文本的直链（原始文本，不是 Resp 信封）。
+ *
+ * `<track>` 需要可直接 fetch 的 URL，而 fetch 不方便带 Authorization 头，
+ * 因此与海报端点一样把令牌放进查询参数（后端在 header 缺失时才读它）。
+ */
+export function mediaSubtitleRawUrl(itemId: number, file: string): string {
+  const token = getToken()
+  const auth = token ? `&access_token=${encodeURIComponent(token)}` : ""
+  return `${location.origin}/api/media/items/${itemId}/subtitles/raw?file=${encodeURIComponent(file)}${auth}`
+}
+
+// ---- 元数据复核（管理台） ------------------------------------------------
+
+/** 人工修正条目关键字段；未提供的字段保持不变。 */
+export interface MediaCorrectReq {
+  title?: string
+  year?: number
+  rating?: number
+  overview?: string
+}
+
+/** 低置信度、需要人工复核的已匹配条目（按置信度升序）。 */
+export const mediaListReview = (
+  threshold = 0.75,
+  page = 1,
+  perPage = 30,
+): Promise<Resp<Page<MediaItem>>> =>
+  http.get<Page<MediaItem>>("/media/review", {
+    params: { threshold, page, per_page: perPage },
+  }) as Promise<Resp<Page<MediaItem>>>
+
+/** 人工修正（字段所有权记为 manual，后续刮削不再覆盖）。 */
+export const mediaCorrectItem = (
+  itemId: number,
+  req: MediaCorrectReq,
+): Promise<Resp<MediaItem>> =>
+  http.post<MediaItem>(`/media/items/${itemId}/correct`, req) as Promise<Resp<MediaItem>>
 
 /**
  * 条目海报/背景图的直链。

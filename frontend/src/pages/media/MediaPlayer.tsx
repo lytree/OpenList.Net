@@ -1,6 +1,6 @@
 import { computed, defineComponent, onMounted, onUnmounted, ref, watch, type PropType } from "vue"
 import { UiButton, UiDropdown, UiDropdownItem, UiDropdownMenu, UiIcon, UiSelect, UiSelectOption, UiTag } from "~/ui"
-import { Close } from "~/ui/icons"
+import { Close, RefreshRight } from "~/ui/icons"
 import {
   buildExternalPlayerUrl,
   type ExternalPlayer,
@@ -20,6 +20,16 @@ import { t } from "~/i18n"
  */
 
 const RATES = [0.5, 0.75, 1, 1.25, 1.5, 2]
+
+/** 播放器要挂的字幕轨道（VTT Blob URL 由父组件准备好）。 */
+export interface PlayerSubtitleTrack {
+  /** `<track src>`：通常是 Blob URL。 */
+  src: string
+  /** 显示名（文件名）。 */
+  label: string
+  /** BCP-47 语言标签。 */
+  lang: string
+}
 
 /** 秒 → mm:ss / h:mm:ss（时间轴悬浮提示用）。 */
 function formatClock(seconds: number): string {
@@ -51,6 +61,11 @@ export default defineComponent({
     hasNext: { type: Boolean, default: false },
     /** 下一集的展示名（文件名 / 条目标题）；空则浮层只显示「下一集」。 */
     nextLabel: { type: String, default: "" },
+    /** 字幕轨道（空数组则不渲染字幕选择器）。 */
+    tracks: {
+      type: Array as PropType<PlayerSubtitleTrack[]>,
+      default: () => [],
+    },
   },
   emits: {
     /**
@@ -75,6 +90,23 @@ export default defineComponent({
     const failed = ref(false)
     /** startAt 只消费一次：续播 seek 之后用户再拖回开头不该再被拽走。 */
     const startAtConsumed = ref(false)
+
+    /** 字幕轨道：-1 = 关闭，其余为 `props.tracks` 下标。 */
+    const activeTrack = ref(-1)
+    /** 画面旋转角度（0/90/180/270），竖屏视频或摆正的拍摄素材用。 */
+    const rotation = ref(0)
+
+    function applyTrackMode(index: number) {
+      const video = videoRef.value
+      if (!video) return
+      for (let i = 0; i < video.textTracks.length; i++) {
+        video.textTracks[i]!.mode = i === index ? "showing" : "disabled"
+      }
+    }
+
+    function rotate() {
+      rotation.value = (rotation.value + 90) % 360
+    }
 
     // ---- 片头标题卡 / 工具条收起 / 下一集浮层 --------------------------
     /** 片头标题卡：起播后显示 5 秒（CSS 动画负责淡出，计时到点卸载）。 */
@@ -210,6 +242,8 @@ export default defineComponent({
       flashTitleCard()
       // 元数据到位才知道时长：这时再去要精灵图，避免对不可播放的源白发一次请求。
       void loadSprite()
+      // `<track>` 元素在视频加载元数据后才进入 textTracks，这时才能设置显示模式。
+      applyTrackMode(activeTrack.value)
       if (startAtConsumed.value) return
       if (props.startAt > 5 && length > 0 && props.startAt < length - 10) {
         video.currentTime = props.startAt
@@ -233,6 +267,8 @@ export default defineComponent({
       emit("ended")
     }
 
+    watch(activeTrack, (index) => applyTrackMode(index))
+
     watch(
       () => props.src,
       () => {
@@ -242,6 +278,9 @@ export default defineComponent({
         currentSeconds.value = 0
         duration.value = 0
         hoverRatio.value = null
+        // 换集时上一集的字幕不跟过来（轨道由父组件重新准备），旋转也回到正向。
+        activeTrack.value = -1
+        rotation.value = 0
         // 换集：上一集的标题卡立刻撤掉（新的元数据到位后会再闪一次），工具条回到可见。
         if (titleTimer) {
           clearTimeout(titleTimer)
@@ -321,6 +360,27 @@ export default defineComponent({
               <UiSelectOption key={value} label={`${value}x`} value={value} />
             ))}
           </UiSelect>
+          {props.tracks.length > 0 ? (
+            <UiSelect
+              modelValue={activeTrack.value}
+              size="xs"
+              style={{ width: "150px" }}
+              onUpdate:modelValue={(value: number | string) => (activeTrack.value = Number(value))}
+            >
+              <UiSelectOption label={t("media.subtitle_off")} value={-1} />
+              {props.tracks.map((track, index) => (
+                <UiSelectOption key={track.src} label={track.label} value={index} />
+              ))}
+            </UiSelect>
+          ) : null}
+          {/* 原生 title 不能直接挂组件（TSX 类型拒绝），包一层 span 承载提示 */}
+          <span title={t("media.rotate")}>
+            <UiButton size="small" text={true} onClick={rotate}>
+              <UiIcon style={{ transform: `rotate(${rotation.value}deg)` }}>
+                <RefreshRight />
+              </UiIcon>
+            </UiButton>
+          </span>
           <UiButton size="small" onClick={() => emit("close")}>
             <UiIcon style={{ marginRight: "4px" }}><Close /></UiIcon>
             {t("media.stop")}
@@ -338,12 +398,23 @@ export default defineComponent({
                 poster={props.poster || undefined}
                 controls={true}
                 preload="metadata"
+                style={rotation.value ? { transform: `rotate(${rotation.value}deg)` } : undefined}
                 onLoadedmetadata={onLoadedMetadata}
                 onTimeupdate={onTimeUpdate}
                 onSeeking={onSeeking}
                 onEnded={onEnded}
                 onError={onError}
-              />
+              >
+                {props.tracks.map((track) => (
+                  <track
+                    key={track.src}
+                    kind="subtitles"
+                    src={track.src}
+                    srclang={track.lang || "und"}
+                    label={track.label}
+                  />
+                ))}
+              </video>
               {/* 片头 5 秒标题卡：覆盖在画面上方，CSS 动画自己淡出。 */}
               {showTitleCard.value ? (
                 <div class="ol-mediaplayer-titlecard">

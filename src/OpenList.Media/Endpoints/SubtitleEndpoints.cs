@@ -28,6 +28,22 @@ internal static class SubtitleEndpoints
         g.MapPost("/items/{id:long}/subtitles", async (long id, ClaimsPrincipal principal, SubtitleCandidate candidate, ISubtitleService subtitles) =>
             Results.Ok(await subtitles.DownloadToMediaAsync(id, candidate, principal.ToUser())));
 
+        // GET /api/media/items/{id}/subtitles — 条目目录里的字幕文件（播放器轨道切换）
+        // 只读且对游客开放（可见性由服务层按条目判定），与海报 / 文件清单同一口径。
+        g.MapGet("/items/{id:long}/subtitles", async (long id, ClaimsPrincipal principal, ISubtitleService subtitles) =>
+            Results.Ok(await subtitles.ListFilesAsync(id, principal.ToUser()))).AllowAnonymous();
+
+        // GET /api/media/items/{id}/subtitles/raw?file= — 读取字幕文本（前端负责 SRT→VTT 转换）
+        g.MapGet("/items/{id:long}/subtitles/raw", async (
+            long id, HttpContext ctx, ClaimsPrincipal principal, ISubtitleService subtitles) =>
+        {
+            var file = MediaQuery.Text(ctx.Request.Query, "file");
+            if (string.IsNullOrWhiteSpace(file)) return Results.BadRequest("file is required");
+            var resp = await subtitles.ReadFileAsync(id, file, principal.ToUser(), ctx.RequestAborted);
+            if (resp.Code != 200 || resp.Data is null) return Results.NotFound();
+            return Results.File(resp.Data, "text/plain; charset=utf-8");
+        }).AllowAnonymous();
+
         return g;
     }
 }

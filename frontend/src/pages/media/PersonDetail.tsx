@@ -1,16 +1,37 @@
 import { computed, defineComponent, onMounted, ref, watch } from "vue"
 import { useRoute, useRouter } from "vue-router"
-import { UiButton, UiEmpty, UiIcon, UiTag, toast } from "~/ui"
-import { ArrowLeft } from "~/ui/icons"
+import {
+  UiButton,
+  UiDialog,
+  UiDialogBackdrop,
+  UiDialogBody,
+  UiDialogClose,
+  UiDialogFooter,
+  UiDialogHeader,
+  UiDialogPopup,
+  UiDialogPortal,
+  UiDialogTitle,
+  UiEmpty,
+  UiIcon,
+  UiInput,
+  UiTag,
+  confirm,
+  toast,
+} from "~/ui"
+import { ArrowLeft, Close, Link } from "~/ui/icons"
 import {
   mediaFollowPerson,
   mediaFollowState,
   mediaGetPerson,
   mediaListPersonItems,
   mediaListItems,
+  mediaListPersons,
+  mediaMergePersons,
+  mediaSetPersonAliases,
   mediaUnfollowPerson,
   mediaUpdateState,
   type MediaItem,
+  type MediaPersonSummary,
   type PersonAggregate,
 } from "~/api/media"
 import MediaGrid from "~/components/MediaGrid"
@@ -57,6 +78,14 @@ export default defineComponent({
     /** 是否已关注这位创作者（关注 → 新作品更新流）。 */
     const following = ref(false)
     const followBusy = ref(false)
+    /** 别名编辑（管理台）：输入框内容与保存中标记。 */
+    const aliasInput = ref("")
+    const aliasBusy = ref(false)
+    /** 合并对话框：候选搜索词 / 结果 / 进行中标记。 */
+    const mergeVisible = ref(false)
+    const mergeKeyword = ref("")
+    const mergeResults = ref<MediaPersonSummary[]>([])
+    const mergeBusy = ref(false)
 
     const personId = computed(() => Number(route.params.id))
     const person = computed(() => aggregate.value?.person ?? null)
@@ -163,6 +192,84 @@ export default defineComponent({
 
     const roleLabel = (role: string) => (ROLE_KEYS[role] ? t(ROLE_KEYS[role]!) : role)
 
+    // ---- 别名 / 合并（仅管理台：单用户产品下 = 已登录） --------------------
+
+    /** 别名存的是 JSON 数组字符串，与题材同一套落库约定。 */
+    const aliases = computed<string[]>(() => {
+      try {
+        const raw = person.value?.aliases
+        return raw ? (JSON.parse(raw) as string[]) : []
+      } catch {
+        return []
+      }
+    })
+
+    async function saveAliases(next: string[]) {
+      aliasBusy.value = true
+      try {
+        const resp = await mediaSetPersonAliases(personId.value, next)
+        if (resp.code !== 200) {
+          toast.error(resp.message)
+          return
+        }
+        // 接口返回人物本体，覆盖聚合里的 person 即可，不用整页重载。
+        if (aggregate.value) aggregate.value.person = resp.data
+        aliasInput.value = ""
+      } finally {
+        aliasBusy.value = false
+      }
+    }
+
+    function addAlias() {
+      const value = aliasInput.value.trim()
+      if (!value) return
+      if (aliases.value.includes(value)) {
+        aliasInput.value = ""
+        return
+      }
+      void saveAliases([...aliases.value, value])
+    }
+
+    function removeAlias(alias: string) {
+      void saveAliases(aliases.value.filter((a) => a !== alias))
+    }
+
+    async function searchMergeCandidates() {
+      const resp = await mediaListPersons({ keyword: mergeKeyword.value.trim(), page: 1, per_page: 20 })
+      if (resp.code !== 200) {
+        mergeResults.value = []
+        return
+      }
+      // 自己不能当合并来源。
+      mergeResults.value = (resp.data?.content ?? []).filter((p) => p.id !== personId.value)
+    }
+
+    async function mergeIntoCurrent(source: MediaPersonSummary) {
+      const ok = await confirm({
+        title: t("media.merge"),
+        description: t("media.merge_confirm", {
+          source: source.name,
+          target: person.value?.name ?? "",
+        }),
+      })
+      if (!ok) return
+      mergeBusy.value = true
+      try {
+        const resp = await mediaMergePersons(personId.value, source.id)
+        if (resp.code !== 200) {
+          toast.error(resp.message)
+          return
+        }
+        toast.success(t("media.merge_done", { name: source.name }))
+        mergeVisible.value = false
+        mergeResults.value = []
+        mergeKeyword.value = ""
+        await Promise.all([loadPerson(), loadItems()])
+      } finally {
+        mergeBusy.value = false
+      }
+    }
+
     return () => {
       const current = person.value
       return (
@@ -198,6 +305,53 @@ export default defineComponent({
                 ))}
                 {current?.tmdb_id ? <UiTag size="small" type="info">TMDB {current.tmdb_id}</UiTag> : null}
               </div>
+              {aliases.value.length > 0 ? (
+                <div class="ol-media-detail-tags">
+                  <span class="ol-media-page-sub">{t("media.aliases")}:</span>
+                  {aliases.value.map((alias) => (
+                    <UiTag
+                      key={alias}
+                      size="small"
+                      type="info"
+                      closable={user.isLogin}
+                      onClose={() => removeAlias(alias)}
+                    >
+                      {alias}
+                    </UiTag>
+                  ))}
+                </div>
+              ) : null}
+              {user.isLogin ? (
+                <div class="ol-media-detail-tags">
+                  <UiInput
+                    modelValue={aliasInput.value}
+                    size="small"
+                    style={{ width: "160px" }}
+                    placeholder={t("media.alias_placeholder")}
+                    onUpdate:modelValue={(v: string) => (aliasInput.value = v)}
+                    onKeyup={(e: KeyboardEvent) => {
+                      if (e.key === "Enter") addAlias()
+                    }}
+                  />
+                  <UiButton size="small" loading={aliasBusy.value} onClick={addAlias}>
+                    {t("media.alias_add")}
+                  </UiButton>
+                  <UiButton
+                    size="small"
+                    type="info"
+                    onClick={() => {
+                      mergeVisible.value = true
+                      mergeResults.value = []
+                      mergeKeyword.value = ""
+                    }}
+                  >
+                    <UiIcon style={{ marginRight: "4px" }}>
+                      <Link />
+                    </UiIcon>
+                    {t("media.merge")}
+                  </UiButton>
+                </div>
+              ) : null}
               <div class="ol-media-detail-tags">
                 {/* 原生 title 挂在组件上会被 TSX 拒绝，包一层 span 承载提示 */}
                 <span title={current?.tmdb_id ? undefined : t("media.follow_no_tmdb")}>
@@ -237,6 +391,70 @@ export default defineComponent({
             pages={pages.value}
             onUpdate:page={(p: number) => (page.value = p)}
           />
+
+          <UiDialog
+            open={mergeVisible.value}
+            onOpenChange={(open: boolean) => (mergeVisible.value = open)}
+          >
+            <UiDialogPortal>
+              <UiDialogBackdrop />
+              <UiDialogPopup style={{ "--ui-dialog-width": "520px" }}>
+                <UiDialogHeader>
+                  <UiDialogTitle>{t("media.merge")}</UiDialogTitle>
+                </UiDialogHeader>
+                <UiDialogBody>
+                  <p class="ol-media-page-sub">{t("media.merge_hint")}</p>
+                  <div style={{ display: "flex", gap: "8px" }}>
+                    <UiInput
+                      modelValue={mergeKeyword.value}
+                      placeholder={t("media.merge_search")}
+                      onUpdate:modelValue={(v: string) => (mergeKeyword.value = v)}
+                      onKeyup={(e: KeyboardEvent) => {
+                        if (e.key === "Enter") void searchMergeCandidates()
+                      }}
+                    />
+                    <UiButton onClick={() => void searchMergeCandidates()}>
+                      {t("media.search")}
+                    </UiButton>
+                  </div>
+                  <div style={{ maxHeight: "280px", overflow: "auto", marginTop: "12px" }}>
+                    {mergeResults.value.map((candidate) => (
+                      <div
+                        key={candidate.id}
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          gap: "12px",
+                          padding: "6px 0",
+                        }}
+                      >
+                        <span>
+                          {candidate.name}
+                          {candidate.tmdb_id ? ` · TMDB ${candidate.tmdb_id}` : ""}
+                        </span>
+                        <UiButton
+                          size="small"
+                          loading={mergeBusy.value}
+                          onClick={() => void mergeIntoCurrent(candidate)}
+                        >
+                          {t("media.merge_this")}
+                        </UiButton>
+                      </div>
+                    ))}
+                    {mergeResults.value.length === 0 ? (
+                      <span class="ol-muted">{t("media.merge_empty")}</span>
+                    ) : null}
+                  </div>
+                </UiDialogBody>
+                <UiDialogFooter>
+                  <UiDialogClose asChild>
+                    <UiButton>{t("media.cancel")}</UiButton>
+                  </UiDialogClose>
+                </UiDialogFooter>
+              </UiDialogPopup>
+            </UiDialogPortal>
+          </UiDialog>
         </div>
       )
     }

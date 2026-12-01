@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations.Schema;
 using System.Text.Json.Serialization;
 
 namespace OpenList.Media.Domain;
@@ -18,6 +19,24 @@ public sealed class MediaPerson
     /// <summary>头像路径（VFS 或外部 URL），可为空。</summary>
     [JsonPropertyName("profile_path")]
     public string? ProfilePath { get; set; }
+    /// <summary>
+    /// 别名（JSON 数组字符串）。人物合并时把被并掉的名字记在这里，
+    /// 后续按名匹配仍能命中同一个人；集合视图见 <see cref="Aliases"/>。
+    /// </summary>
+    [JsonPropertyName("aliases")]
+    public string? AliasesJson { get; set; }
+    /// <summary>别名集合（只读视图，不映射成列）。</summary>
+    [NotMapped]
+    [JsonIgnore]
+    public IReadOnlyList<string> Aliases => MediaAliases.Parse(AliasesJson);
+    /// <summary>整体替换别名集合。</summary>
+    public void SetAliases(IEnumerable<string>? aliases) => AliasesJson = MediaAliases.Serialize(aliases);
+    /// <summary>
+    /// 被合并进的人物 id：为空表示这是正常人物；非空表示它已被并入目标，
+    /// 旧 id 的访问会沿这条链解析到目标（不删来源行，避免历史外键悬空）。
+    /// </summary>
+    [JsonPropertyName("merged_into_id")]
+    public long? MergedIntoId { get; set; }
     /// <summary>创建时间。</summary>
     public DateTimeOffset CreatedAt { get; set; }
     /// <summary>更新时间。</summary>

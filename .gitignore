@@ -498,6 +498,8 @@ $RECYCLE.BIN/
 
 # Local dev database (runtime artifact — never commit; keep file on disk)
 src/OpenList.Server/data/data.db
+# 从仓库根运行 `dotnet run` 时生成的运行时数据目录（含 data.db / jwt_secret）
+/data/
 
 # WorkBuddy 工作目录（本地验证脚本与截图，非项目源码）
 .workbuddy/
@@ -505,3 +507,6 @@ src/OpenList.Server/data/data.db
 # e2e 现场截图等临时产物（.e2e/ 是回归编排器的运行目录，.e2e-xxx/ 是各脚本的截图目录）
 .e2e/
 .e2e-*/
+
+# 前端设计预览产物（本地比对主题用的临时页面，非项目源码）
+.design-preview/

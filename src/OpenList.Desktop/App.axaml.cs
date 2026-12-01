@@ -197,6 +197,21 @@ public partial class App : Application
         var iconStream = AssetLoader.Open(new Uri("avares://OpenList.Desktop/Assets/app-icon.png"));
         var menu = new NativeMenu();
 
+        // 「打开网页」：与主页的「网页」按钮落点一致（媒体首页），核心未就绪时只提示不打开，
+        // 免得用户对着浏览器的连接失败页猜发生了什么。
+        var openWebItem = new NativeMenuItem(Localizer.Get("tray.openWeb"));
+        openWebItem.Click += (_, _) =>
+        {
+            if (core.Status != CoreStatus.Running)
+            {
+                Services.GetRequiredService<NotificationService>().Notify(
+                    "tray.webUnavailableTitle", "tray.webUnavailableBody", NoticeLevel.Warning);
+                return;
+            }
+            UpdateChecker.OpenUrl($"{core.BaseUrl}/media");
+        };
+        menu.Add(openWebItem);
+
         var showItem = new NativeMenuItem(Localizer.Get("tray.show"));
         showItem.Click += (_, _) => RestoreWindow();
         menu.Add(showItem);

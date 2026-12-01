@@ -10,7 +10,8 @@ OpenList.Net 今天已经是一个「**OpenList 的文件/驱动/协议底座 + 
 **Peach 的四块产品能力里已有三块落地**（关注更新流、想看→下载→入库、数据清理，见主计划 §63/§64），
 此外 P0 里的**外部播放器**与**游客播放公开媒体**也已落地（2026-11-30 复核）。
 P2 里**时间轴预览**与**标签 + 标签合并**也已在 2026-11-30 落地；
-**还差的是** 人物合并 / 别名、字段所有权、云驱动 / 云下载工具，以及首页 rail 的悬停预告。
+**还差的是** 云驱动 / 云下载工具（115、PikPak 的**工具层**）。
+人物合并 / 别名、字段所有权 + 人工复核、字幕轨道切换 / 旋转已于 2026-12-01 补齐（见 §8.2）。
 P0 / P1 的产品项（任务中心写操作、统计页 / 标记·未看、资源搜索、
 美化第一批、回收站留存）同样已补齐。
 此外还有 **OpenList 的两块底座能力**（云驱动、云离线下载工具）。
@@ -22,13 +23,13 @@ P0 / P1 的产品项（任务中心写操作、统计页 / 标记·未看、资�
 
 | 层 | 现状 |
 |---|---|
-| 后端 | .NET 10，11 个工程；Minimal API + `Resp<T>`；SQLite/Postgres 双迁移；673 个 TUnit 用例（2026-11-30，含标签 10 + 精灵图 2 + P3 搜索/多选 6） |
+| 后端 | .NET 10，11 个工程；Minimal API + `Resp<T>`；SQLite/Postgres 双迁移；673 个 TUnit 用例（2026-12-01 复核，含标签 10 + 精灵图 2 + P3 搜索/多选 6） |
 | 文件域 | `/api/fs/*` 全量、Multipart 分片、归档（SharpCompress）、搜索索引、签名直链 `/d /p /ad /ap /ae` |
 | 协议服务 | WebDAV `/dav`、S3 网关（含分片/Range/Copy/DeleteObjects）、FTP、SFTP（真实实现） |
-| 驱动 | Local、S3、WebDAV、FTP、SFTP、SMB（SMB2，密码认证）、AliyundriveOpen（完整）；云驱动地基（限流/OAuth 回写/回调配额）已就位 |
+| 驱动 | Local、S3、WebDAV、FTP、SFTP、SMB（SMB2，密码认证）、AliyundriveOpen（完整读写）、115 / PikPak（2026-10-25 加入，只读「云下载来源」，`NoUpload`）；云驱动地基（限流/OAuth 回写/回调配额）已就位 |
 | 离线下载 | `IOfflineDownloadTool`：Aria2、qBittorrent、Transmission、SimpleHttp；前端 `OfflineDownloadDialog` |
-| 媒体域 | 库/扫描/刮削（TMDB + 番号 + OpenSubtitles + NFO 读）/人物·片商·系列/播放列表/用户状态（收藏·想看·标记·未看）/口味/观看历史/字幕搜索/任务只读；公开·私有库分区 |
-| 前端 | Vue 3 + TSX + Element Plus；两个门面（`/media/**` 公开、`/files/**` 登录）+ `/@manage/**` |
+| 媒体域 | 库/扫描/刮削（TMDB + 番号 + OpenSubtitles + NFO 读写）/人物·片商·系列/播放列表/用户状态（收藏·想看·标记·未看）/口味/观看历史/字幕搜索/任务（扫描 / 刮削可取消·重试，索引 / 离线下载未接入）；公开·私有库分区 |
+| 前端 | Vue 3 + TSX + 自研 UI（`src/ui/`）+ vxe-table + echarts（2026-11-28 移除 Element Plus）；两个门面（`/media/**` 公开、`/files/**` 登录）+ `/@manage/**` |
 | 桌面 / CLI | Avalonia 托盘宿主；`openlist` 运维 CLI |
 | 单用户 | 分享 / 站内信 / 角色 / BasePath 已移除；身份 = 匿名 / 管理员 / 系统内部 |
 
@@ -39,18 +40,18 @@ P0 / P1 的产品项（任务中心写操作、统计页 / 标记·未看、资�
 | 能力 | OpenList (Go) | Peach v0.61 | 本项目 | 结论 |
 |---|---|---|---|---|
 | 文件管理（列表/上传/下载/复制/移动/批量/搜索/归档/预览） | ✓ | ◐ 目录浏览 | ✓ 完整 | 保持 |
-| 存储驱动 | 89 个 | 本地 / SMB / 115 / PikPak（经 CloudDrive2） | 7 个（Local / S3 / WebDAV / FTP / SFTP / SMB / AliyundriveOpen）+ 地基 | P2-4 逐个移植（云驱动 1 / 89） |
+| 存储驱动 | 89 个 | 本地 / SMB / 115 / PikPak（经 CloudDrive2） | 9 个（Local / S3 / WebDAV / FTP / SFTP / SMB / AliyundriveOpen / 115 / PikPak；后两个只读）+ 地基 | P2-4 逐个移植（云驱动 3 / 89） |
 | WebDAV / S3 / FTP / SFTP 服务端 | ✓ | ✗ | ✓ | 保持 |
-| 离线下载 | aria2/qbit/transmission/115/pikpak/thunder… | 115（CD2 gRPC）/PikPak/qBittorrent **+ 番号/磁力搜索 + 完成后整理入库** | ✓ 4 个工具 + 资源搜索 + 想看→下载→扫描入库；缺 115 / PikPak 工具 | P1-2 已落地（云工具见 P1-4） |
-| 元数据刮削 | ✗ | 多源 + 字段所有权 + NFO 读写 + 人工复核 + 合并 | TMDB / 番号 / OpenSubtitles，NFO 读 + 部分写；**无字段所有权 / 人工复核** | P2-3（未做） |
+| 离线下载 | aria2/qbit/transmission/115/pikpak/thunder… | 115（CD2 gRPC）/PikPak/qBittorrent **+ 番号/磁力搜索 + 完成后整理入库** | ✓ 4 个工具 + 资源搜索 + 想看→下载→扫描入库；115 / PikPak **驱动**已有（只读云下载来源），但对应**离线下载工具**缺 | P1-2 已落地（云工具见 P1-4） |
+| 元数据刮削 | ✗ | 多源 + 字段所有权 + NFO 读写 + 人工复核 + 合并 | TMDB / 番号 / OpenSubtitles，NFO 读写（Kodi 兼容）；**字段所有权 + 低置信人工复核已落地**；多源合并未做 | P2-3（部分落地） |
 | 媒体库 / 海报墙 / 筛选 | ✗ | ✓ | ✓ | §4 美化 |
-| 播放 | 预览级 | 内嵌 + 外部播放器 + 字幕轨道 + 倍速 + 旋转 + 时间轴预览 + 沉浸模式 | 内嵌 `<video>` + 字幕搜索（写盘，无轨道切换）+ 外部播放器 + 倍速 + 时间轴预览 + 沉浸路由 + 片头卡 / 下一集浮层；**无字幕轨道切换 / 旋转** | P2-1 / §4.3 已落地 |
+| 播放 | 预览级 | 内嵌 + 外部播放器 + 字幕轨道 + 倍速 + 旋转 + 时间轴预览 + 沉浸模式 | 内嵌 `<video>` + 字幕搜索 + **多字幕轨道切换 + 画面旋转** + 外部播放器 + 倍速 + 时间轴预览 + 沉浸路由 + 片头卡 / 下一集浮层 | P2-1 / §4.3 已落地 |
 | 继续观看 / 历史 / 想看 / 收藏 / 标记 / 未看 | ✗ | ✓ | ✓ 后端 + 前端独立页（继续观看 / 历史 / 想看 / 收藏 / 标记 / 未看），另有关注 / 待下载 / 口味 / 统计 / 任务 | P0-4 / 主计划 §63 已落地 |
 | 播放列表 | ✗ | ✓ | ✓ | 保持 |
 | 口味画像 / 统计 | ✗ | ✓（独立 `/stats`：库·存储·观看） | ✓ 口味页 + 独立 `/media/stats`（库数 / 体积 / 时长 / 年份·题材·评分分布） | P0-4 已落地 |
 | 关注演员 / 作者更新流 | ✗ | ✓（RSS/站点连接器 + 聚合） | ✓ 关注 / 更新流 / 检查（TMDB `combined_credits`；RSS 未做） | P1-3 已落地（RSS 未做） |
 | 人物 / 片商 / 系列 / 标签页 | ✗ | performers / studios / creators / agencies / series / tags | persons / studios / series / tags | P2-2 已落地 |
-| 标签管理 / 实体合并 / 别名 | ✗ | ✓ | 标签 + 标签合并 ✓（2026-11-30）；人物合并 / 别名 ✗ | P2-2（人物部分未做） |
+| 标签管理 / 实体合并 / 别名 | ✗ | ✓ | 标签 + 标签合并 ✓（2026-11-30）；人物合并 / 别名 ✓（2026-12-01） | P2-2 已落地 |
 | 数据清理（重复文件 / 孤儿记录 / 回收站 / 垃圾文件） | ✗ | ✓ | ✓ 孤儿 / 重复 / 单条删除 / 清空回收站（`/@manage/media-cleanup`）+ 回收站留存任务 | P1-1 已落地 |
 | 任务中心 | ✓（`/api/task` 增删改查） | ✓ 暂停 / 恢复 / 取消 + 资源占用 | ✓ 扫描 / 刮削 取消·重试；索引 / 离线下载未接入 | P0-1 已落地 |
 | 游客播放公开媒体 | — | — | ✓ `GET|HEAD /api/media/items/{id}/stream`（匿名 + Range，2026-11-30 复核） | P0-3 已落地 |
@@ -176,10 +177,12 @@ P0 / P1 的产品项（任务中心写操作、统计页 / 标记·未看、资�
 
 ### P1-4 115 / PikPak 云离线下载工具
 
-- **现状（2026-11-30 复核）**：**未做**。`IOfflineDownloadTool` 的实现只有 Aria2 / qBittorrent / Transmission / SimpleHttp；
-  `set_115` / `set_pikpak` 设置路由存在但没有对应工具。
+- **现状（2026-12-01 复核）**：**未做**。`IOfflineDownloadTool` 的实现只有 Aria2 / qBittorrent / Transmission / SimpleHttp；
+  `set_115` / `set_115_open` / `set_pikpak` 设置路由存在但没有对应工具。
+  **注意**：115 / PikPak 的**存储驱动**已于 2026-10-25 落地（`Cloud/Pan115`、`Cloud/PikPak`，`NoUpload => true`，只读「云下载来源」），
+  缺的是「把磁力/链接提交给 115 / PikPak 去离线下载」这一层工具 —— 驱动 ≠ 下载工具。
 - **方案**：按 OpenList Go 的 `offline_download_tool` 语义实现 `Pan115Tool`（Open API）与 `PikPakTool`（复用 AliyundriveOpen 已有的 OAuth 刷新地基），两者都走「提交 → 轮询状态 → 文件落盘到挂载目录」；
-  这需要对应的 115 / PikPak **驱动**先存在（§3.7），否则下载完的文件没有路径可扫描。因此排在 §3.7 的 `115` / `pikpak` 驱动之后。
+  驱动层已存在（P2-4），因此只剩工具层待实现。
 
 ### P2-1 视频时间轴预览 / 悬停预览
 
@@ -204,13 +207,13 @@ P0 / P1 的产品项（任务中心写操作、统计页 / 标记·未看、资�
 
 ### P2-4 云驱动移植
 
-- **现状（2026-11-30 复核）**：只有 `AliyundriveOpen` 一个完整云驱动；`src/OpenList.Drivers` 下的具体驱动共 7 个。
+- **现状（2026-12-01 复核）**：`AliyundriveOpen` 是唯一完整云驱动；`Pan115` / `PikPak` 为只读云下载来源；`src/OpenList.Drivers` 下的具体驱动共 9 个。
 - 按 AGENTS.md 的体量顺序：`wopan → mega → weiyun → teambition → dropbox → google_drive → onedrive → quark_open → 123_open → baidu_netdisk → 189 → lanzou → thunder → 115 → pikpak`，
-  以 `AliyundriveOpen` 为模板。每加一个驱动，§3.7 的离线下载工具就可以多一个落地面。
+  以 `AliyundriveOpen` 为模板。每加一个驱动，P1-4 的离线下载工具就可以多一个落地面。
 
 ## 4. 美化方案（媒体门面优先）
 
-设计约束：**不引入新 UI 库、不引图表库**，继续用 `tokens.css` 的变量 + Element Plus；所有颜色只走 token。
+设计约束：**组件只用自研 `src/ui`**（2026-11-28 起已无 Element Plus），图表用 `echarts`；所有颜色只走 `tokens.css` 的 token。
 
 ### 4.1 海报墙（`/media/library`）
 
@@ -243,7 +246,7 @@ P0 / P1 的产品项（任务中心写操作、统计页 / 标记·未看、资�
 |---|---|---|
 | **A（P0）** | 任务中心写操作 ✓ · 外部播放器 ✓ · 游客播放 ✓ · 统计页 + 标记/未看 ✓ · 美化第一批 ✓ | 无 |
 | **B（P1）** | 数据清理 ✓（§64，含回收站留存） · 想看→下载→入库 ✓（含「搜资源」，§63） · 关注更新流 ✓（§63） | 无（P0 已清空） |
-| **C（P2）** | 时间轴预览 ✓ · 标签 + 标签合并 ✓ · 人物合并/别名 ✗ · 字段所有权 ✗ · 云驱动（逐个，当前 1/89） | 无（P0/P1 已完成） |
+| **C（P2）** | 时间轴预览 ✓ · 标签 + 标签合并 ✓ · 人物合并/别名 ✓ · 字段所有权 + 复核 ✓ · 字幕轨道切换/旋转 ✓ · 云驱动（逐个，当前 9 个具体驱动，其中云驱动 3 / 89、115 / PikPak 只读）✗ | 无（P0/P1 已完成） |
 | **D（P3）** | 全局搜索 ✓ · 收藏页 + rail 静音预告 ✓ · 播放页美化（片头卡 / 下一集 / 工具条收起）✓ · 筛选条多选角标 + 空态 ✓ | 无 |
 
 每个 PR 的门槛沿用现状：`dotnet build` + `dotnet tests/OpenList.Tests/bin/Debug/net10.0/OpenList.Tests.dll` 全绿、`pnpm typecheck | test | build` 全绿、涉及页面的 `verify-*.mjs` 通过；新表两份迁移。
@@ -286,8 +289,47 @@ P0 / P1 的产品项（任务中心写操作、统计页 / 标记·未看、资�
   - **筛选条多选 + 空态（P3，2026-11-30 补齐）**：`genres` / `years` 逗号分隔 OR 查询与横向 chips 多选、
     已选数量角标；海报墙空态改为图标位 + 说明 + 登录态「去管理台扫描」。
 - **仍缺**（按优先级）：
-  1. **P2**：人物合并 / 别名、字段所有权、115 / PikPak 工具、云驱动（当前 7 个具体驱动 vs Go ~89）。
+  1. **P2**：115 / PikPak 工具、云驱动（当前 9 个具体驱动 vs Go ~89）；人物合并 / 别名与字段所有权已于 2026-12-01 补齐，见 §8.2。
 - **文档修正**：
   - `AGENTS.md` 的 torrent「8 个 stub」→ `parse` / `upload_parse` / `rapid_upload` 已实现，仅 `generate` 与旧 `list|info|add|cancel` 为 501。
   - `AGENTS.md` 用例数 665 → 655 → 667 → 673（新增 `MediaTagTests` 10 + `MediaSpriteTests` 2 + `MediaSearchTests` 6）。
   - 主计划 §60.7 / §61.6 中「关注、云下载、游客播放未做」已过时，以 §63 与本表为准。
+
+## 8. 2026-12-01 复核更正（源码静态核对）
+
+> 口径：逐项读后端路由 / 服务 / 驱动、前端路由与页面、`package.json`、设置种子。本轮只做静态审计，未跑构建与全量测试；
+> 上游 peach / Go OpenList 仓库本机无克隆、联网抓取不可用，上游侧仍以 §2 与 `docs/frontend-reference-analysis.md` 的 2026-10-26 分析为准。
+> **2026-12-01 二次更正**：初版 §8 记为「未做」的人物合并 / 别名、字段所有权 + 人工复核、字幕轨道切换 / 旋转，
+> 实际均已随迁移 `AddMediaReviewAndPersonMerge` 落地，已并入下方「已落地」清单。
+
+### 8.1 文档漂移（已就地改正）
+
+1. **前端栈**：不再使用 Element Plus。`package.json` 已无 EP，UI 为自研 `frontend/src/ui/*` + `vxe-table` + `echarts`
+   （提交 `26293f1` / `3c8e353` / `3836356`，对应主计划 §62）。
+2. **驱动数量**：具体驱动 9 个，新增 `Cloud/Pan115`、`Cloud/PikPak`（提交 `dfe5498`，2026-10-25）。
+   §7 的「7 个」「云驱动 1 / 89」已过时；现记 3 / 89（115 / PikPak 只读）。
+3. **统计 / 标签 / 任务中心**：`/media/stats`、`/media/tags`、`/media/tasks` 已改为重定向到 `@manage`；
+   媒体左栏只剩「浏览」组与「我的」组（收藏 / 标记 / 未看 / 播放列表 / 口味）。
+4. 用例数 **686**（`tests/OpenList.Tests` 中 686 个 `[Test]`，初版记 673，新增人物合并 / 复核 / 字幕用例）。
+5. **人物合并 / 别名、字段所有权 + 人工复核、字幕轨道切换 / 旋转**：初版记为未做，实际已落地，见 §8.2。
+
+### 8.2 已落地（初版 §8 误记为缺失，此处更正）
+
+1. **人物合并 / 别名**：`MediaPerson.AliasesJson` + `MediaAliases`；`POST /api/media/persons/{id}/merge`
+   与 `/aliases`（`CatalogEndpoints`）；前端 `PersonDetail.tsx` 支持别名增删与合并对话框，
+   API 为 `mediaMergePersons` / `mediaSetPersonAliases`。
+2. **字段所有权 + 人工复核**：`MediaFieldOwners`（manual=3 > nfo=2 > provider=1，低优先不覆盖高优先）；
+   `IMediaReviewService` + `GET /api/media/review?threshold=` 与人工修正端点（`ReviewEndpoints`）；
+   管理台 `pages/manage/media/MediaReview.tsx` 挂 `/@manage/media-review`。
+3. **字幕轨道切换 / 旋转**：`MediaPlayer.tsx` 支持多字幕轨道选择（`activeTrack`，-1 关闭）与
+   `rotate()` 0/90/180/270，换集时轨道与旋转复位。
+
+### 8.3 仍然存在的差距（按优先级）
+
+1. **P2 云驱动**：9 个具体驱动 / 89 个；115 / PikPak 只读（`NoUpload => true`），其余 14 个待移植。
+2. **P2 115 / PikPak 离线下载工具**：`set_115` / `set_115_open` / `set_pikpak` 路由在，
+   `IOfflineDownloadTool` 的实现仍只有 Aria2 / Qbit / Transmission / SimpleHttp。
+3. **关注更新流**：仅 TMDB `combined_credits`（`TmdbPersonFeedProvider`），RSS / 站点连接器未做。
+4. **OpenList 底座**：BitTorrent 无下载引擎（`/api/fs/torrent/generate` 与遗留 `list|info|add|cancel` 均为 501）；
+   `IFileSystemDirectUploader` / `IFileSystemWithDetails` 无实现；`/debug/pprof/*` 无；`search_index=bleve` 回退实时搜索。
+5. **刻意不做**：Peach 的双机同步 / ledger 备份、JAV 专用源；OpenList 的分享 / 站内信 / 角色 / BasePath（单用户产品已移除）。

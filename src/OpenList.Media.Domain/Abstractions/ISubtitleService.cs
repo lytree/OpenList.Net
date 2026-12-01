@@ -44,4 +44,27 @@ public interface ISubtitleService
     Task<Resp<List<SubtitleCandidate>>> SearchAsync(string title, int? year, string language, CancellationToken ct = default);
     /// <summary>下载字幕并写入媒体文件同目录（文件名与视频同名，扩展名按字幕格式）。</summary>
     Task<Resp<string>> DownloadToMediaAsync(long itemId, SubtitleCandidate candidate, User user, CancellationToken ct = default);
+
+    /// <summary>列出条目所在目录里的字幕文件（供播放器做字幕轨道切换）。</summary>
+    Task<Resp<List<ItemSubtitleFile>>> ListFilesAsync(long itemId, User user, CancellationToken ct = default);
+
+    /// <summary>
+    /// 读取条目目录内的一个字幕文件。只允许条目文件所在目录下的字幕扩展名，
+    /// 否则就是任意路径读取接口。
+    /// </summary>
+    Task<Resp<byte[]>> ReadFileAsync(long itemId, string path, User user, CancellationToken ct = default);
+}
+
+/// <summary>条目目录里的一个字幕文件。</summary>
+public sealed class ItemSubtitleFile
+{
+    /// <summary>VFS 绝对路径。</summary>
+    public string Path { get; set; } = string.Empty;
+    /// <summary>文件名。</summary>
+    public string Name { get; set; } = string.Empty;
+    /// <summary>格式（srt / ass / ssa / vtt / sub，小写无点）。</summary>
+    public string Format { get; set; } = string.Empty;
+    /// <summary>对应的视频文件路径（同名字幕优先，否则取目录里第一个视频）。</summary>
+    [System.Text.Json.Serialization.JsonPropertyName("video_path")]
+    public string? VideoPath { get; set; }
 }

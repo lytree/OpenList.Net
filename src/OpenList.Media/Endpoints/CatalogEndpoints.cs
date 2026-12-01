@@ -77,6 +77,16 @@ internal static class CatalogEndpoints
         g.MapGet("/persons/{id:long}", async (long id, ClaimsPrincipal principal, IMediaMetadataService metadata) =>
             Results.Ok(await metadata.GetPersonAsync(id, principal.ToUser()))).AllowAnonymous();
 
+        // POST /api/media/persons/{id}/merge {source_id} — 把来源合并进该人物（管理台）
+        g.MapPost("/persons/{id:long}/merge", async (
+            long id, ClaimsPrincipal principal, MergePersonReq req, IMediaPersonService persons) =>
+            Results.Ok(await persons.MergeAsync(id, req.SourceId, principal.ToUser())));
+
+        // POST /api/media/persons/{id}/aliases {aliases:[...]} — 整体替换别名（管理台）
+        g.MapPost("/persons/{id:long}/aliases", async (
+            long id, ClaimsPrincipal principal, SetPersonAliasesReq req, IMediaPersonService persons) =>
+            Results.Ok(await persons.SetAliasesAsync(id, req.Aliases ?? [], principal.ToUser())));
+
         // GET /api/media/persons/{id}/image — 人物头像
         //
         // 与条目图同款（见 MediaImages）：TMDB 给的是外链 → 302；本地 NFO 的 <thumb>

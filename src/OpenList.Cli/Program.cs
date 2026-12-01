@@ -12,7 +12,8 @@ namespace OpenList.Cli;
 
 /// <summary>
 /// 运维 CLI，镜像 Go 版 <c>openlist</c> 的 <c>cmd/</c> 目录：<c>admin</c> / <c>storage</c> /
-/// <c>cancel2fa</c>。参数解析交给 System.CommandLine，带子命令时执行运维操作，
+/// <c>cancel2fa</c>，另有排障用的 <c>doctor</c> / <c>diagnostics</c> / <c>version</c>。
+/// 参数解析交给 System.CommandLine，带子命令时执行运维操作，
 /// 裸跑时启动 Web Server（与 Go 的行为一致）。
 /// </summary>
 /// <remarks>
@@ -60,6 +61,9 @@ public static class Program
                 BuildAdminCommand(),
                 BuildStorageCommand(),
                 BuildCancel2FaCommand(),
+                BuildDoctorCommand(),
+                BuildDiagnosticsCommand(),
+                BuildVersionCommand(),
             },
         };
         return root;
@@ -158,15 +162,30 @@ public static class Program
 
     private static Command BuildStorageCommand()
     {
-        var cmd = new Command("storage", "列出 / 禁用 / 删除存储");
+        var cmd = new Command("storage", "列出 / 查看 / 启用 / 禁用 / 删除存储");
 
         var list = new Command("list", "列出所有存储");
         list.SetAction(async (_, ct) => await ListStoragesAsync(ct));
 
+        var info = new Command("info", "查看单个存储的详情（凭据已脱敏）");
+        var infoTarget = new Argument<string>("id-or-mount-path")
+        {
+            Description = "存储 id 或挂载路径，如 3 / /local",
+        };
+        info.Arguments.Add(infoTarget);
+        info.SetAction(async (ctx, ct) => await ShowStorageInfoAsync(ctx.GetValue(infoTarget), ct));
+
+        var enable = new Command("enable", "按挂载路径启用一个存储");
+        var enablePath = new Argument<string>("mount-path") { Description = "挂载路径，如 /local" };
+        enable.Arguments.Add(enablePath);
+        enable.SetAction(async (ctx, ct) =>
+            await SetStorageDisabledAsync(ctx.GetValue(enablePath), disabled: false, ct));
+
         var disable = new Command("disable", "按挂载路径禁用一个存储");
         var mountPath = new Argument<string>("mount-path") { Description = "挂载路径，如 /local" };
         disable.Arguments.Add(mountPath);
-        disable.SetAction(async (ctx, ct) => await DisableStorageAsync(ctx.GetValue(mountPath), ct));
+        disable.SetAction(async (ctx, ct) =>
+            await SetStorageDisabledAsync(ctx.GetValue(mountPath), disabled: true, ct));
 
         var delete = new Command("delete", "按 id 删除存储（默认交互确认）");
         var id = new Argument<long>("id") { Description = "存储 id" };
@@ -177,6 +196,8 @@ public static class Program
             await DeleteStorageAsync(ctx.GetValue(id), ctx.GetValue(force), ct));
 
         cmd.Subcommands.Add(list);
+        cmd.Subcommands.Add(info);
+        cmd.Subcommands.Add(enable);
         cmd.Subcommands.Add(disable);
         cmd.Subcommands.Add(delete);
         cmd.SetAction((_, _) => Task.FromResult(ExitFail));
@@ -205,11 +226,12 @@ public static class Program
         return ExitOk;
     }
 
-    private static async Task<int> DisableStorageAsync(string? mountPath, CancellationToken ct)
+    private static async Task<int> SetStorageDisabledAsync(string? mountPath, bool disabled, CancellationToken ct)
     {
         if (string.IsNullOrEmpty(mountPath))
         {
-            Console.Error.WriteLine("a mount path is required: openlist storage disable <mount-path>");
+            Console.Error.WriteLine(
+                $"a mount path is required: openlist storage {(disabled ? "disable" : "enable")} <mount-path>");
             return ExitFail;
         }
 
@@ -222,10 +244,57 @@ public static class Program
             Console.Error.WriteLine($"storage not found for mount path: {mountPath}");
             return ExitFail;
         }
-        storage.Disabled = true;
+
+        if (storage.Disabled == disabled)
+        {
+            Console.WriteLine(
+                $"Storage with mount path [{mountPath}] is already {(disabled ? "disabled" : "enabled")}");
+            return ExitOk;
+        }
+
+        storage.Disabled = disabled;
         storage.Modified = DateTimeOffset.UtcNow;
         await db.SaveChangesAsync(ct);
-        Console.WriteLine($"Storage with mount path [{mountPath}] has been disabled");
+        Console.WriteLine(
+            $"Storage with mount path [{mountPath}] has been {(disabled ? "disabled" : "enabled")}");
+        return ExitOk;
+    }
+
+    /// <summary>
+    /// 查看单条存储。凭据类字段（password / token / secret …）一律脱敏 ——
+    /// 这个命令的输出经常被贴进 issue，不能顺手把 Addition 原文带出去。
+    /// </summary>
+    private static async Task<int> ShowStorageInfoAsync(string? target, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(target))
+        {
+            Console.Error.WriteLine("an id or mount path is required: openlist storage info <id|mount-path>");
+            return ExitFail;
+        }
+
+        var (db, _) = await OpenDbAsync();
+        await using var _ = db;
+
+        Storage? storage = long.TryParse(target, out var id)
+            ? await db.Storages.AsNoTracking().FirstOrDefaultAsync(s => s.Id == id, ct)
+            : await db.Storages.AsNoTracking().FirstOrDefaultAsync(s => s.MountPath == target, ct);
+        if (storage is null)
+        {
+            Console.Error.WriteLine($"storage not found: {target}");
+            return ExitFail;
+        }
+
+        Console.WriteLine($"Storage {storage.Id}");
+        Console.WriteLine($"  mount path: {storage.MountPath}");
+        Console.WriteLine($"  driver:     {storage.Driver}");
+        Console.WriteLine($"  disabled:   {(storage.Disabled ? "yes" : "no")}");
+        Console.WriteLine($"  status:     {storage.Status}");
+        Console.WriteLine($"  order:      {storage.Order}");
+        Console.WriteLine($"  remark:     {(string.IsNullOrEmpty(storage.Remark) ? "—" : storage.Remark)}");
+        Console.WriteLine($"  modified:   {storage.Modified:yyyy-MM-dd HH:mm:ss zzz}");
+        Console.WriteLine("  addition (secrets masked):");
+        foreach (var line in SecretMask.MaskJson(storage.Addition).Split('\n'))
+            Console.WriteLine($"    {line.TrimEnd('\r')}");
         return ExitOk;
     }
 
@@ -297,6 +366,60 @@ public static class Program
         user.UpdatedAt = DateTimeOffset.UtcNow;
         await db.SaveChangesAsync(ct);
         Console.WriteLine($"Two-factor authentication has been disabled for user [{user.Username}]");
+        return ExitOk;
+    }
+
+    // ---------------- doctor / diagnostics / version ----------------
+
+    private static Command BuildDoctorCommand()
+    {
+        var cmd = new Command("doctor", "检查配置 / 数据库 / 迁移 / 管理员 / 存储 / 服务端 / 日志 / 端口");
+        cmd.SetAction(async (_, ct) => await Diagnostics.RunDoctorAsync(ct));
+        return cmd;
+    }
+
+    private static Command BuildDiagnosticsCommand()
+    {
+        var cmd = new Command("diagnostics", "导出诊断包（报告 + 脱敏配置 + 最近日志）");
+        var output = new Option<string>("--output", "-o")
+        {
+            Description = "输出 zip 路径（默认写到当前目录）",
+        };
+        cmd.Options.Add(output);
+        cmd.SetAction(async (ctx, ct) =>
+            await Diagnostics.RunDiagnosticsAsync(ctx.GetValue(output), ct));
+        return cmd;
+    }
+
+    private static Command BuildVersionCommand()
+    {
+        var cmd = new Command("version", "显示 CLI 与服务端的版本信息");
+        cmd.SetAction((_, _) => Task.FromResult(PrintVersion()));
+        return cmd;
+    }
+
+    private static int PrintVersion()
+    {
+        var (version, commit) = CliVersion.Current;
+        Console.WriteLine(
+            $"openlist {version}{(commit.Length > 0 ? $" ({CliVersion.Short(commit)})" : "")}");
+        Console.WriteLine(
+            $"  runtime: {System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription} · " +
+            $"{System.Runtime.InteropServices.RuntimeInformation.OSDescription} · " +
+            $"{System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture}");
+
+        var (dir, exeName) = LocateServer();
+        if (dir is null)
+        {
+            Console.WriteLine("  server:  not found (run from a release bundle or next to OpenList.Server)");
+            return ExitOk;
+        }
+
+        var path = Path.Combine(dir, exeName);
+        var (serverVersion, serverCommit) = CliVersion.FromFile(path);
+        Console.WriteLine(
+            $"  server:  {path} ({serverVersion}" +
+            $"{(serverCommit.Length > 0 ? $" @ {CliVersion.Short(serverCommit)}" : "")})");
         return ExitOk;
     }
 
@@ -382,7 +505,7 @@ public static class Program
     /// <c>build/build.cs</c> 的 Bundle 任务）。</item>
     /// </list>
     /// </summary>
-    private static (string? Dir, string ExeName) LocateServer()
+    internal static (string? Dir, string ExeName) LocateServer()
     {
         var isWindows = OperatingSystem.IsWindows();
         var exeName = isWindows ? "OpenList.Server.exe" : "OpenList.Server";
@@ -402,15 +525,22 @@ public static class Program
 
     // ---------------- 配置 ----------------
 
+    /// <summary>appsettings.json 的约定位置（与 Server 一致：进程目录）。</summary>
+    internal static string SettingsFilePath => Path.Combine(AppContext.BaseDirectory, "appsettings.json");
+
     /// <summary>
     /// 加载应用配置。与 Server 一致：<c>appsettings.json</c> ＋ <c>OpenList__</c> 前缀环境变量，
     /// 后者覆盖前者。
     /// </summary>
-    private static AppConfiguration LoadConfiguration()
+    /// <param name="createDirectory">
+    /// 为 true 时会补建 SQLite 库文件所在目录（运维命令的既有行为）；
+    /// 诊断命令传 false —— 排障不该顺手改文件系统。
+    /// </param>
+    internal static AppConfiguration LoadConfiguration(bool createDirectory = true)
     {
         // 用绝对路径而非 SetBasePath：后者需要额外的 FileExtensions 包，
         // 而这里只需要读一个固定文件。
-        var settingsPath = Path.Combine(AppContext.BaseDirectory, "appsettings.json");
+        var settingsPath = SettingsFilePath;
         var builder = new ConfigurationBuilder()
             .AddJsonFile(settingsPath, optional: true, reloadOnChange: false)
             .AddEnvironmentVariables("OpenList__");
@@ -418,7 +548,7 @@ public static class Program
         var config = builder.Build().Get<AppConfiguration>() ?? new AppConfiguration();
 
         // SQLite 的 DBFile 相对路径按当前工作目录解析（与 Go 的 --data 语义一致）。
-        if (!Path.IsPathRooted(config.Database.DBFile))
+        if (createDirectory && !Path.IsPathRooted(config.Database.DBFile))
         {
             var dir = Path.GetDirectoryName(config.Database.DBFile);
             if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
@@ -432,7 +562,7 @@ public static class Program
     /// 按配置构建 DbContext 选项。SQLite 与 PostgreSQL 各绑定自己的迁移程序集，
     /// 与 <c>OpenList.Server/Program.cs</c> 保持一致。
     /// </summary>
-    private static DbContextOptions<OpenListDbContext> BuildDbContextOptions(AppConfiguration config)
+    internal static DbContextOptions<OpenListDbContext> BuildDbContextOptions(AppConfiguration config)
     {
         var builder = new DbContextOptionsBuilder<OpenListDbContext>();
         if (IsPostgres(config.Database.Type))
@@ -455,7 +585,7 @@ public static class Program
         return builder.Options;
     }
 
-    private static bool IsPostgres(string type)
+    internal static bool IsPostgres(string type)
         => type.Equals("postgres", StringComparison.OrdinalIgnoreCase) ||
            type.Equals("postgresql", StringComparison.OrdinalIgnoreCase);
 

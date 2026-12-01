@@ -301,7 +301,10 @@ internal static class Strings
         ["upd.listFailedLog"] = "获取版本列表失败: {0}",
 
         // ---------- tray ----------
-        ["tray.show"] = "显示主窗口",
+        ["tray.show"] = "打开面板",
+        ["tray.openWeb"] = "打开网页",
+        ["tray.webUnavailableTitle"] = "核心未运行",
+        ["tray.webUnavailableBody"] = "请先在托盘中启动核心，再打开网页",
         ["tray.startCore"] = "启动核心",
         ["tray.stopCore"] = "停止核心",
         ["tray.exit"] = "退出",
@@ -613,7 +616,10 @@ internal static class Strings
         ["upd.listFailedLog"] = "Failed to fetch the release list: {0}",
 
         // ---------- tray ----------
-        ["tray.show"] = "Show window",
+        ["tray.show"] = "Open panel",
+        ["tray.openWeb"] = "Open web page",
+        ["tray.webUnavailableTitle"] = "Core is not running",
+        ["tray.webUnavailableBody"] = "Start the core from the tray before opening the web page",
         ["tray.startCore"] = "Start core",
         ["tray.stopCore"] = "Stop core",
         ["tray.exit"] = "Exit",

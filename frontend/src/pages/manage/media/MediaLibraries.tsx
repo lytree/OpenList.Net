@@ -301,6 +301,12 @@ export default defineComponent({
           <div class="ol-manage-toolbar">
             <h2 class="ol-manage-h2">{t("media.manage.title")}</h2>
             <div class="ol-manage-actions">
+              <UiButton size="small" onClick={() => router.push("/@manage/media-review")}>
+                <UiIcon style={{ marginRight: "4px" }}>
+                  <Edit />
+                </UiIcon>
+                {t("media.review.title")}
+              </UiButton>
               <UiButton size="small" onClick={() => router.push("/@manage/media-cleanup")}>
                 <UiIcon style={{ marginRight: "4px" }}>
                   <Delete />

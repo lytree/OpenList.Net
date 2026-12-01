@@ -654,6 +654,10 @@ namespace OpenList.Migrations.Postgres.Migrations
                         .HasColumnType("text")
                         .HasJsonPropertyName("directory_path");
 
+                    b.Property<string>("FieldOwnersJson")
+                        .HasColumnType("text")
+                        .HasJsonPropertyName("field_owners");
+
                     b.Property<string>("GenresJson")
                         .HasColumnType("text")
                         .HasJsonPropertyName("genres");
@@ -661,6 +665,10 @@ namespace OpenList.Migrations.Postgres.Migrations
                     b.Property<long>("LibraryId")
                         .HasColumnType("bigint")
                         .HasJsonPropertyName("library_id");
+
+                    b.Property<double?>("MatchConfidence")
+                        .HasColumnType("double precision")
+                        .HasJsonPropertyName("match_confidence");
 
                     b.Property<string>("MetadataProvider")
                         .HasMaxLength(32)
@@ -856,8 +864,16 @@ namespace OpenList.Migrations.Postgres.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
 
+                    b.Property<string>("AliasesJson")
+                        .HasColumnType("text")
+                        .HasJsonPropertyName("aliases");
+
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<long?>("MergedIntoId")
+                        .HasColumnType("bigint")
+                        .HasJsonPropertyName("merged_into_id");
 
                     b.Property<string>("Name")
                         .IsRequired()

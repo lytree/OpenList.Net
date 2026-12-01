@@ -61,7 +61,10 @@ public sealed class MediaCatalogService : IMediaCatalogService
     public async Task<Resp<PageResp<MediaPersonSummary>>> ListPersonsAsync(
         string? keyword, string? role, int page, int perPage, User user, CancellationToken ct = default)
     {
-        var persons = await _db.MediaPersons.AsNoTracking().ToListAsync(ct);
+        // 已合并的人物不再作为独立条目出现；旧 id 的详情/作品端点由合并链解析。
+        var persons = await _db.MediaPersons.AsNoTracking()
+            .Where(p => p.MergedIntoId == null)
+            .ToListAsync(ct);
         if (!string.IsNullOrWhiteSpace(keyword))
         {
             var kw = keyword.Trim();
@@ -117,11 +120,13 @@ public sealed class MediaCatalogService : IMediaCatalogService
     public async Task<Resp<PageResp<MediaItem>>> ListPersonItemsAsync(
         long personId, int page, int perPage, User user, CancellationToken ct = default)
     {
-        if (!await _db.MediaPersons.AsNoTracking().AnyAsync(p => p.Id == personId, ct))
+        // 旧 id 深链：解析到目标人物后再取作品，避免合并后作品页突然变空。
+        var person = await MediaPersonService.ResolveAsync(_db, personId, ct);
+        if (person is null)
             return Resp<PageResp<MediaItem>>.Fail("person not found", RespCodes.NotFound);
 
         var itemIds = await _db.MediaItemPersons.AsNoTracking()
-            .Where(r => r.PersonId == personId)
+            .Where(r => r.PersonId == person.Id)
             .Select(r => r.ItemId)
             .Distinct()
             .ToListAsync(ct);
@@ -303,7 +308,7 @@ public sealed class MediaCatalogService : IMediaCatalogService
     {
         var needle = term.ToLowerInvariant();
         var persons = await _db.MediaPersons.AsNoTracking()
-            .Where(p => p.Name.ToLower().Contains(needle))
+            .Where(p => p.MergedIntoId == null && p.Name.ToLower().Contains(needle))
             .ToListAsync(ct);
         if (persons.Count == 0) return [];
 
