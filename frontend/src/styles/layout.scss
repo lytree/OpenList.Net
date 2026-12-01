@@ -20,21 +20,33 @@
 }
 
 /* 顶栏：与媒体门面同一种「半透明 + 磨砂」处理。
- * 原先这里是纯白实底；内容滚到下面时，顶栏保持一点点透光会让页面显得更轻，
+ * 内容滚到下面时，顶栏保持一点点透光会让页面显得更轻，
  * 且两套外壳（文件 / 媒体）的顶部观感统一。 */
 .ol-view-header {
   position: sticky;
   top: 0;
   z-index: 100;
   background: color-mix(in srgb, var(--ol-bg-surface) 82%, transparent);
-  background-image: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--ol-brand) 7%, transparent),
+  backdrop-filter: saturate(160%) blur(14px);
+  /* 底边交给下面这条「紫粉发丝线」，与媒体门面同一笔 */
+  border-bottom: 1px solid transparent;
+}
+
+.ol-view-header::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 1px;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    color-mix(in srgb, var(--ol-brand) 24%, transparent) 24%,
+    color-mix(in srgb, var(--ol-accent) 22%, transparent) 76%,
     transparent
   );
-  backdrop-filter: saturate(160%) blur(12px);
-  /* 底边换成带主色的发丝线：滚动时能看出顶栏与内容的分界，也把紫色延伸到结构层 */
-  border-bottom: 1px solid color-mix(in srgb, var(--ol-brand) 24%, var(--ol-border-subtle));
 }
 
 .ol-view-header-inner {
@@ -242,7 +254,7 @@
   background-color: var(--ol-bg-page);
   background-image:
     radial-gradient(900px 560px at 50% -10%, var(--ol-bg-glow-1), transparent 62%),
-    radial-gradient(700px 460px at 50% 112%, var(--ol-bg-glow-3), transparent 60%);
+    radial-gradient(700px 460px at 50% 112%, var(--ol-bg-glow-2), transparent 60%);
 }
 
 .ol-auth-bg {
@@ -256,6 +268,12 @@
 .ol-auth-blob {
   position: absolute;
   display: block;
+  /* 装饰色块是淡紫，只靠透明度融进雾白底；不做大面积高饱和紫 */
+  opacity: 0.55;
+}
+
+html.dark .ol-auth-blob {
+  opacity: 0.14;
 }
 
 /* 位置取自旧前端的 `@sm` 断点：右上压一块、左下压一块，卡片正好落在中间的空隙里 */
@@ -274,24 +292,30 @@
   z-index: 1;
   box-sizing: border-box;
   width: min(90vw, 384px);
-  padding: 36px 30px 28px;
-  border-radius: 18px;
-  /* 卡片顶部的极淡主色渐变 + 1px 主色描边，让白色卡片和紫色背景有「同源」关系，
-     而不是一张白纸贴上去。 */
-  border: 1px solid color-mix(in srgb, var(--ol-brand) 26%, var(--ol-border-subtle));
+  padding: 38px 30px 28px;
+  border-radius: var(--ol-radius-xl);
+  /* 卡片顶部压一条极淡中性渐变 + 一圈淡主色描边：底色保持中性，紫色只留在描边上 */
+  border: 1px solid color-mix(in srgb, var(--ol-brand) 20%, var(--ol-border-subtle));
   background-color: var(--ol-bg-surface);
-  background-image: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--ol-brand) 10%, transparent),
-    transparent 55%
-  );
+  background-image: linear-gradient(180deg, var(--ol-bg-tint-lighter), transparent 52%);
   box-shadow:
     var(--ol-shadow-lg),
-    0 0 90px -24px var(--ol-bg-glow-1),
+    0 0 100px -30px var(--ol-bg-glow-2),
     inset 0 1px 0 rgba(255, 255, 255, 0.6);
   display: flex;
   flex-direction: column;
   gap: var(--ol-space-4);
+}
+
+.ol-auth-card::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  border-radius: var(--ol-radius-xl) var(--ol-radius-xl) 0 0;
+  background-image: var(--ol-brand-gradient);
 }
 
 /* 安装向导字段更多，稍微放宽 */
@@ -313,29 +337,43 @@
   flex: none;
 }
 
+.ol-auth-mark {
+  width: 48px;
+  height: 48px;
+  border-radius: var(--ol-radius-lg);
+  background-color: var(--ol-brand);
+  background-image: var(--ol-brand-gradient);
+  color: #fff;
+  font-size: 22px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  box-shadow:
+    var(--ol-shadow-brand),
+    inset 0 1px 0 rgba(255, 255, 255, 0.3);
+}
+
 .ol-auth-title {
   margin: 0;
   font-size: 24px;
   font-weight: 700;
   line-height: 1.25;
   letter-spacing: -0.02em;
-  /* 品牌渐变文字：登录页唯一的「大字」，用渐变做视觉锚点 */
-  color: var(--ol-brand);
-  background-image: var(--ol-brand-gradient);
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
+  /* 兜底色：渐变裁字在极端环境下会整段透明，先给一个能读的实色。 */
+  color: var(--ol-brand-text);
 }
 
-/* 深色下沿用同一条渐变会「从亮紫收到暗紫」，大字落在深卡上偏闷；
-   换成「向白提亮 → 浅紫 → 中紫」，仍然跟随站点主色。 */
-html.dark .ol-auth-title {
-  background-image: linear-gradient(
-    135deg,
-    color-mix(in srgb, var(--ol-brand) 22%, #ffffff) 0%,
-    var(--ol-brand-light-5) 55%,
-    var(--ol-brand-light-3) 100%
-  );
+/* 品牌渐变文字：登录页唯一的「大字」，用紫 → 洋红做视觉锚点。
+   只在支持 background-clip: text 的环境启用，避免文字整个消失。 */
+@supports (-webkit-background-clip: text) {
+  .ol-auth-title {
+    background-image: linear-gradient(120deg, var(--ol-brand-text) 0%, var(--ol-accent) 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+  }
 }
 
 .ol-auth-row {
@@ -929,9 +967,29 @@ html.dark .ol-auth-title {
   justify-content: space-between;
   gap: var(--ol-space-3);
   padding: 0 var(--ol-space-6);
-  background: var(--ol-bg-surface);
-  border-bottom: 1px solid var(--ol-border-subtle);
+  position: relative;
+  background: color-mix(in srgb, var(--ol-bg-surface) 86%, transparent);
+  backdrop-filter: saturate(160%) blur(12px);
+  border-bottom: 1px solid transparent;
   z-index: 30;
+}
+
+/* 与两个门面同一条紫粉发丝线：管理台也是同一套身份 */
+.ol-manage-header::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 1px;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    color-mix(in srgb, var(--ol-brand) 24%, transparent) 24%,
+    color-mix(in srgb, var(--ol-accent) 22%, transparent) 76%,
+    transparent
+  );
 }
 
 .ol-manage-header-left,
@@ -975,10 +1033,17 @@ html.dark .ol-auth-title {
   width: var(--ol-aside-width);
   display: flex;
   flex-direction: column;
-  /* antd Sider 默认就是白底 + 右侧 1px 次级描边，不做渐变 */
-  background: var(--ol-bg-surface);
+  /* 管理台左栏也是纯中性面板：顶部极淡灰白渐变，紫粉不参与背景 */
+  background-color: var(--ol-bg-surface);
+  background-image: linear-gradient(180deg, rgba(24, 22, 32, 0.025), transparent 26%);
+  background-repeat: no-repeat;
   border-right: 1px solid var(--ol-border-subtle);
   overflow-y: auto;
+}
+
+/* 深色下顶部提一点白，保持面板层次，不引入色相 */
+html.dark .ol-manage-side {
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.035), transparent 30%);
 }
 
 .ol-manage-menu {
@@ -1029,24 +1094,20 @@ html.dark .ol-auth-title {
   color: var(--ol-text);
 }
 
-/* 选中态：淡主色底 + 主色文字 + 左侧 3px 渐变竖条。
-   竖条是这一列的「当前位置」标记 —— 只靠底色时，浅色底在低对比屏幕上几乎看不出来。 */
+/* 选中态：与媒体左栏同一块「紫粉渐变胶囊 + 白字 + 主色发光」。
+   管理台一屏只有一处选中，实底比淡染更能说明当前位置。 */
 .ol-manage-item.is-active {
-  background: var(--ol-brand-gradient-soft);
-  color: var(--ol-brand);
+  color: #fff;
+  background-color: var(--ol-brand);
+  background-image: var(--ol-brand-gradient);
   font-weight: 600;
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ol-brand) 20%, transparent);
+  box-shadow:
+    var(--ol-shadow-brand),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22);
 }
 
-.ol-manage-item.is-active::before {
-  content: "";
-  position: absolute;
-  left: 2px;
-  top: 9px;
-  bottom: 9px;
-  width: 3px;
-  border-radius: var(--ol-radius-pill);
-  background-image: var(--ol-brand-gradient);
+.ol-manage-item.is-active:hover {
+  color: #fff;
 }
 
 .ol-manage-item-icon {
@@ -2748,7 +2809,9 @@ html.dark .ol-grid-check {
 }
 
 .ol-media-card:hover .ol-media-poster {
-  box-shadow: var(--ol-shadow-md);
+  box-shadow:
+    var(--ol-shadow-md),
+    0 14px 34px -18px rgba(217, 70, 239, 0.55);
 }
 
 .ol-media-card:hover .ol-media-card-title {
@@ -2780,7 +2843,48 @@ html.dark .ol-grid-check {
   border-radius: var(--ol-radius-md);
   overflow: hidden;
   background: var(--ol-bg-tint-light);
-  transition: box-shadow var(--ol-dur) var(--ol-ease);
+  transition:
+    box-shadow var(--ol-dur) var(--ol-ease),
+    transform var(--ol-dur) var(--ol-ease);
+}
+
+/* 悬停的「播放」圆钮：整张海报都可点，这枚钮只是把「点了会播放」说清楚。
+   叠一层自下而上的暗角，让白字标题与圆钮落在同一块暗部里。 */
+.ol-media-play {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(180deg, transparent 38%, rgba(22, 8, 34, 0.55));
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--ol-dur) var(--ol-ease);
+}
+
+.ol-media-card:hover .ol-media-play {
+  opacity: 1;
+}
+
+.ol-media-play-icon {
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  background-color: var(--ol-brand);
+  background-image: var(--ol-brand-gradient);
+  box-shadow:
+    0 10px 30px -10px rgba(217, 70, 239, 0.75),
+    inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  transform: scale(0.86);
+  transition: transform var(--ol-dur) var(--ol-ease);
+}
+
+.ol-media-card:hover .ol-media-play-icon {
+  transform: scale(1);
 }
 
 .ol-media-poster img {

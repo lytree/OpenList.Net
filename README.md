@@ -1,6 +1,6 @@
 # OpenList.Net
 
-A .NET port of [OpenList](https://github.com/OpenListTeam/OpenList) (originally Go), with an in-house virtual filesystem (`OpenList.Vfs`) for filesystem abstraction.
+A .NET port of [OpenList](https://github.com/OpenListTeam/OpenList) (originally Go), with an in-house virtual filesystem (`OpenList.Vfs`) for filesystem abstraction. The media frontend also draws its product model from [Peach](https://github.com/peach-mitao/peach).
 
 > Status: **P0/P1/P2 API 对齐已完成**（对照 Go main / 前端 v4.2.5，2026-08-16）。剩余未实现项见下方「Not Yet Implemented」与 Implementation Plan 中的 `[ ]`（Cloud 驱动 / BitTorrent / 秒传 / Mapster 映射等）。
 

@@ -5,7 +5,6 @@ import { UiIcon } from "~/ui"
 import {
   Bell,
   Clock,
-  Coin,
   Collection,
   Download,
   Film,
@@ -48,12 +47,14 @@ interface NavEntry {
  * 某个目录」。要文件树请走管理台的「看内容」组（`layouts/ManageLayout`），那里它明确的
  * 身份是「回磁盘看原貌」。
  *
- * 左栏**底部**只放「管理」（`layouts/MediaLayout` 的 `.olm-side-foot`）：那是去改配置，
- * 与「去看内容」不同类，所以不和栏目混成一列。
+ * 左栏**底部**放「资源库」与「管理」（`layouts/MediaLayout` 的 `.olm-side-foot`）：前者换到
+ * 文件门面去看磁盘原貌，后者去改配置，都与「去看内容」的栏目不同类，所以不和栏目混成一列。
  *
- * 播放列表 / 口味 / 任务中心放在**第二组**（按用户、低频）：它们原来是右上角账户菜单里的
- * 条目，账户区拿掉之后必须有地方接住，否则三个页面变成只能手打地址。分组用的是另一个
- * 容器（`.olm-nav-extra`）而不是同一组后面追加 —— 顶层的「浏览」与「我的」在语义上是两栏。
+ * 播放列表 / 口味放在**第二组**（按用户、低频）：它们原来是右上角账户菜单里的条目，
+ * 账户区拿掉之后必须有地方接住，否则页面变成只能手打地址。分组用的是另一个容器
+ * （`.olm-nav-extra`）而不是同一组后面追加 —— 顶层的「浏览」与「我的」在语义上是两栏。
+ * 统计 / 标签 / 任务中心不在这里：它们是库治理与运维（全站共享的数字与全局分类），
+ * 入口在管理台「内容」「运维」组，这一栏只留「我的」个人状态。
  *
  * **公开 / 私有**：媒体内容按「库」分区，公开库对所有人（含游客）默认显示，私有库
  * （`MediaLibrary.Private`）只对登录用户可见 —— 后端在 `MediaLibraryService.CanSeeLibrary`
@@ -100,9 +101,6 @@ export default defineComponent({
             { prefix: "/media/unseen", label: t("media.tab_unseen"), icon: View },
             { prefix: "/media/playlists", label: t("media.tab_playlists"), icon: List },
             { prefix: "/media/taste", label: t("media.tab_taste"), icon: Odometer },
-            { prefix: "/media/stats", label: t("media.tab_stats"), icon: Coin },
-            { prefix: "/media/tags", label: t("media.tab_tags"), icon: Collection },
-            { prefix: "/media/tasks", label: t("media.tab_tasks"), icon: Clock },
           ]
         : [],
     )
@@ -128,6 +126,7 @@ export default defineComponent({
     return () => (
       <>
         <nav class="olm-nav">
+          <div class="olm-nav-caption">{t("media.nav_browse")}</div>
           {browse.value.map(link)}
 
           {/* 游客态：私有资源不是「点进去会被弹回登录页的假入口」，而是一个明确的
@@ -150,9 +149,12 @@ export default defineComponent({
 
         {mine.value.length > 0 && (
           <>
-            {/* 分组只用一条细线，不加标题：三个条目已经能说明这一栏是「我的」。 */}
+            {/* 分组小标题 + 细线：把「浏览」与「我的」明确切开，一列十几项也能扫读。 */}
             <div class="olm-nav-sep" />
-            <nav class="olm-nav-extra">{mine.value.map(link)}</nav>
+            <nav class="olm-nav-extra">
+              <div class="olm-nav-caption">{t("media.nav_mine")}</div>
+              {mine.value.map(link)}
+            </nav>
           </>
         )}
       </>

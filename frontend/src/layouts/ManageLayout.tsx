@@ -5,7 +5,6 @@ import {
   Coin,
   Collection,
   Delete,
-  Film,
   FolderOpened,
   HomeFilled,
   InfoFilled,
@@ -33,8 +32,8 @@ import { useTheme } from "~/composables/useTheme"
  * 右侧内容区独立滚动。它不套在浏览页的外壳里，也不显示 logo。
  *
  * **与旧前端的差别**（按需求收敛）：
- * - 侧栏底部收拢**三条跳转**：首页（`/media`，与站点根路径 `/` 的默认落地一致）、
- *   媒体库（`/media/library`）、资源库（`/files`）。它们都是"离开管理台去看内容"，
+ * - 侧栏底部收拢**两条跳转**：首页（`/media`，与站点根路径 `/` 的默认落地一致）、
+ *   资源库（`/files`）。它们都是"离开管理台去看内容"，
  *   与上面那列管理模块不同类；原来的「首页 → /files」改名成资源库（落点本来就是文件树）。
  * - 语言 / 主题从侧栏底部搬到**右上角**：它们是"随手切一下"的全局开关，标题栏才是一直
  *   可见的那条；标题栏右侧不再重复放首页按钮（底部已有）。
@@ -61,7 +60,7 @@ type ModuleGroup = {
  * 原来是一列 10 项的平铺列表；合并 Peach 的媒体管理后条目继续增加，
  * 平铺会让「看内容」与「改配置」混在一起。这里按**用途**分四组：
  * - 概览：整站状态（仪表盘）；
- * - 内容：媒体库与数据清理（Peach 形态的内容管理）；
+ * - 内容：媒体库、标签与统计（库的内容治理与体检）、数据清理；
  * - 站点：OpenList 的底座管理（存储 / 用户 / 元信息 / 索引 / 设置）；
  * - 运维：任务、备份恢复、关于。
  */
@@ -74,6 +73,10 @@ const GROUPS: ModuleGroup[] = [
     key: "content",
     items: [
       { key: "media", path: "/@manage/media", icon: VideoCamera },
+      // 标签 / 统计原来在媒体门面的「我的」分组里，但它们不是个人状态：
+      // 标签是全局分类治理，统计是库级客观数字（所有用户看到的同一库数字相同）。
+      { key: "tags", path: "/@manage/tags", icon: Collection },
+      { key: "stats", path: "/@manage/stats", icon: Odometer },
       { key: "media-cleanup", path: "/@manage/media-cleanup", icon: Delete },
     ],
   },
@@ -219,27 +222,15 @@ export default defineComponent({
             </nav>
 
             <div class="ol-manage-side-foot">
-              {/* 侧栏底部的三条**跳转**（不是管理页）：首页去内容站落地页、媒体库去媒体库
-                  页、资源库去文件树。它们是同一个问题的几种视角 —— 「媒体首页的聚合推荐」
-                  「刮削后的条目」「磁盘上的原貌」；也正因此不和上面的管理模块混成一列。
-                  首页指向 `/media`（与站点根路径 `/` 的默认落地一致），不是 `/@manage`。
-                  注意与菜单里的「媒体库」（`/@manage/media`，管库的增删刮削）区分：
-                  那一条是改配置，这几条是去看东西。外链「文档」已移除。 */}
+              {/* 侧栏底部的两条**跳转**（不是管理页）：首页去内容站落地页、资源库去文件树。
+                  它们是同一个问题的几种视角 —— 「首页的聚合推荐」「磁盘上的原貌」；
+                  也正因此不和上面的管理模块混成一列。首页指向 `/media`（与站点根路径 `/`
+                  的默认落地一致），不是 `/@manage`。外链「文档」已移除。 */}
               <RouterLink to="/media" class="ol-manage-item" title={t("media.tab_home")}>
                 <UiIcon class="ol-manage-item-icon">
                   <HomeFilled />
                 </UiIcon>
                 <span>{t("media.tab_home")}</span>
-              </RouterLink>
-              <RouterLink
-                to="/media/library"
-                class="ol-manage-item"
-                title={t("media.tab_libraries")}
-              >
-                <UiIcon class="ol-manage-item-icon">
-                  <Film />
-                </UiIcon>
-                <span>{t("media.tab_libraries")}</span>
               </RouterLink>
               <RouterLink to="/files" class="ol-manage-item" title={t("media.tab_resources")}>
                 <UiIcon class="ol-manage-item-icon">

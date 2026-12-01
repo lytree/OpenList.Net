@@ -21,6 +21,7 @@ import { t } from "~/i18n"
  * - 媒体库页是**单库 + 组合筛选**（题材 / 年份 / 评分），关键词只是其中一个条件；
  * - 这一页是**跨库找东西**：条目之外还把人物、片商、系列、标签一起列出来，
  *   点维度的结果直接跳到对应详情/标签页，不用先猜它在哪个库里。
+ *   标签的入口已迁到管理台（标签治理不是公开浏览），所以标签区块只对登录用户显示。
  *
  * `q` 会写回 URL（`?q=`），刷新 / 分享链接都成立；Ctrl/⌘+K 由外壳（MediaLayout）唤起到这里。
  * 搜索端点匿名开放，结果按当前身份过滤 —— 游客看不到私有库贡献的条目与计数。
@@ -263,7 +264,9 @@ export default defineComponent({
                 )
               ) : null}
 
-              {data && data.tags.length > 0 ? (
+              {/* 标签的落点是管理台的标签治理页，游客点了只会被弹回登录页；
+                  与其给一个进不去的入口，不如对游客整块隐藏（条目 / 人物 / 片商 / 系列照常）。 */}
+              {user.isLogin && data && data.tags.length > 0 ? (
                 section(
                   t("media.tags"),
                   data.tags.length,
@@ -272,7 +275,7 @@ export default defineComponent({
                       <RouterLink
                         key={tag.id}
                         class="ol-search-chip"
-                        to={{ name: "media-tags", query: { tag: String(tag.id) } }}
+                        to={{ name: "manage-tags", query: { tag: String(tag.id) } }}
                       >
                         <span class="ol-search-chip-name">{tag.name}</span>
                         <span class="ol-search-chip-count">{tag.item_count}</span>

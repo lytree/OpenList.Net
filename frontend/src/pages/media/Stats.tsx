@@ -13,14 +13,14 @@ import { humanSize } from "~/utils/format"
 import { t } from "~/i18n"
 
 /**
- * 库统计 —— `/media/stats`。
+ * 库统计 —— `/@manage/stats`（管理台「内容」组）。
  *
  * 与 `/media/taste` 的区别：这一页只有**库的客观统计**（数量 / 体积 / 时长 /
  * 年份与题材分布 / 评分分布），按可见库过滤，所有用户看到的同一库数字相同；
  * 收藏数、看过数、口味加权属于个人画像，留在口味页。
  *
- * 之前这些数字只嵌在口味页顶部，想回答「这个库一共多大」得先登录再往下滚。
- * 独立成页后，统计既能从二级导航直达，也能直接带 `?library_id=` 深链。
+ * 它回答的是「这个库一共多大 / 都是些什么片」，属于库的体检报告而不是个人偏好，
+ * 因此入口从媒体门面迁到了管理台。
  */
 
 /** 条形图最多展示的桶数：再多就成噪音，纵向空间也不够。 */
@@ -85,7 +85,7 @@ export default defineComponent({
     return () => {
       const overview = stats.value
       return (
-        <div class="ol-media">
+        <div class="ol-manage-page">
           <div class="ol-media-toolbar">
             <div class="ol-media-title-row">
               <span class="ol-media-page-title">{t("media.tab_stats")}</span>

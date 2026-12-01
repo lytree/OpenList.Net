@@ -1,7 +1,7 @@
 import { defineComponent, onMounted, onUnmounted, ref, watch } from "vue"
 import { RouterLink, RouterView, useRoute, useRouter } from "vue-router"
 import { UiButton, UiDropdown, UiDropdownItem, UiDropdownMenu, UiIcon, UiTooltip } from "~/ui"
-import { Menu, Moon, Setting, Sunny } from "~/ui/icons"
+import { FolderOpened, Menu, Moon, Search, Setting, Sunny } from "~/ui/icons"
 import { availableLanguages, locale, setLocale, t } from "~/i18n"
 import { useSettingsStore } from "~/stores/settings"
 import { useUserStore } from "~/stores/user"
@@ -17,16 +17,17 @@ import MediaNav from "~/pages/media/MediaNav"
  * 「文件」入口。
  *
  * **形式**（`peach-mitao/peach` 的壳）：**左侧常驻竖导航 + 右侧宽幅内容**。左栏顶上放品牌，
- * 下面是一列图标 + 文字的栏目，底部是管理台入口；内容区顶部
- * 只有一条轻量工具条（语言 / 主题）。这样排的理由是媒体侧的栏目最多（首页 / 资源库 /
- * 媒体库 / 演员 / 片商 / 系列，登录后还要加想看 / 历史 / 播放列表 / 口味 / 任务），横排到十项时必然退化成
- * 一条要横向滑动的截断列表；竖排则一直挂在那儿，海报墙也不用再让出顶部一整条的高度。
+ * 下面是一列图标 + 文字的栏目（「浏览 / 我的」两组），底部是资源库与管理台入口；
+ * 内容区顶部只有一条轻量工具条（搜索 / 语言 / 主题）。这样排的理由是媒体侧的栏目最多
+ * （首页 / 媒体库 / 演员 / 片商 / 系列 / 搜索，登录后还有想看 / 关注 / 观看历史 / 待下载 /
+ * 收藏 / 已标记 / 未看 / 播放列表 / 口味），横排到十项时必然退化成一条要横向滑动的截断列表；竖排则一直挂在那儿，
+ * 海报墙也不用再让出顶部一整条的高度。
  *
  * **不显示账户**：媒体是对外的公开内容门面，不是工作台。原来右上角那套「头像 + 用户名 +
  * 下拉菜单」既把私人数据摊在公开页面上，又与文件门面互相引流；现在两侧都不越界 —— 登录
  * 后的身份入口只在文件门面（`/files` 的账户菜单），媒体侧只保留游客态的「登录」按钮，
- * 管理台入口在左栏底部与页脚，按用户的页面（想看 / 历史 / 播放列表 / 口味 / 任务）走左栏
- * 导航。窄屏（≤900px）左栏收成抽屉，工具条左侧出现汉堡键。
+ * 管理台入口在左栏底部与页脚，按用户的页面走左栏「我的」分组。
+ * 窄屏（≤900px）左栏收成抽屉，工具条左侧出现汉堡键。
  */
 export default defineComponent({
   name: "MediaLayout",
@@ -83,8 +84,14 @@ export default defineComponent({
 
           {user.isLogin && (
             <div class="olm-side-foot">
-              {/* 底部只放「管理」：它是去改配置，和左栏那条「去看内容」（首页 / 资源库 /
-                  媒体库…）不同类。资源库已回到导航列、挨着首页，见 MediaNav。 */}
+              {/* 底部放两条跳转：资源库（`/files`，回磁盘看原貌）在上，管理（`/@manage`，
+                  改配置）在下。它们都不是媒体导航里的「栏目」，所以不和左栏那列内容混排。 */}
+              <RouterLink to="/files" class="olm-side-link" title={t("media.tab_resources")}>
+                <UiIcon class="olm-nav-icon">
+                  <FolderOpened />
+                </UiIcon>
+                <span class="olm-nav-label">{t("media.tab_resources")}</span>
+              </RouterLink>
               <RouterLink to="/@manage" class="olm-side-link" title={t("global.nav_manage")}>
                 <UiIcon class="olm-nav-icon">
                   <Setting />
@@ -111,6 +118,21 @@ export default defineComponent({
 
               {/* 窄屏左栏是抽屉，品牌在这条工具条上补一份（桌面隐藏）。 */}
               <span class="olm-header-brand">{settings.siteTitle}</span>
+
+              {/* 全局搜索的常驻入口：左栏里也有「搜索」，但那条要滚到底部才看得到；
+                  这里给一枚带快捷键提示的搜索键，桌面上正好填住工具条左半边的空白。 */}
+              <button
+                type="button"
+                class="olm-search-trigger"
+                title={t("media.search")}
+                onClick={() => router.push({ name: "media-search" })}
+              >
+                <UiIcon>
+                  <Search />
+                </UiIcon>
+                <span class="olm-search-label">{t("media.search")}</span>
+                <kbd class="olm-search-kbd">Ctrl K</kbd>
+              </button>
 
               <div class="olm-actions">
                 <UiDropdown

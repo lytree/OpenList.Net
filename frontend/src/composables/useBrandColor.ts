@@ -38,33 +38,36 @@ function mix(from: string, to: string, weight: number): string {
 
 const LIGHT_STEPS = [3, 5, 7, 8, 9] as const
 
-/** 站点没配 `main_color` 时的兜底：antd 的 purple-6。 */
-export const DEFAULT_BRAND = "#722ed1"
+/** 站点没配 `main_color` 时的兜底：紫罗兰 #7C4DFF（白字可读）。 */
+export const DEFAULT_BRAND = "#7c4dff"
+
+/** 历史默认值（antd purple-6 / 上一版长春花紫 / 上一版靛蓝紫）：老库里存的是它们，仍映射到内置调色板。 */
+const LEGACY_BRANDS = ["#722ed1", "#7d61ca", "#6564df"]
 
 /**
- * antd 官方 purple 阶梯中与 EP `light-3/5/7/8/9` 语义对应的几档。
- * 线性混白只能近似：`#722ed1` 混 90% 白得到 `#f1eafb`，而 antd 的 `colorPrimaryBg`
- * 是 `#f9f0ff`（HSV 提亮，不是 RGB 混合）。默认色走这张表，自定义色才退回混色。
+ * 内置品牌色的浅/深两套阶梯（与 tokens.scss 的兜底值一一对应）。
+ * 默认色走这张表，自定义色才退回混色。
  *
- * 深色不是「把浅色阶混黑」：antd dark 的 hover 比主色更亮（purple-8 #854eca），
- * active 更深（purple-5 #51258f），只有 tinted 底色才往暗处走（purple-1 #1a1325）。
+ * - 浅色 3/5 档压在中深区间（主按钮渐变起点要保证白字可读），7/8/9 档是纯淡紫底；
+ * - 深色填充取中深紫、亮紫只出现在文字与描边上，7/8/9 档改用中性深灰紫，
+ *   避免深色界面里出现整块深紫。
  */
-interface AntPalette {
+interface BrandPalette {
   primary: string
   dark2: string
   steps: Record<number, string>
 }
 
-const ANT_PURPLE_LIGHT: AntPalette = {
-  primary: "#722ed1",
-  dark2: "#531dab",
-  steps: { 3: "#9254de", 5: "#b37feb", 7: "#d3adf7", 8: "#efdbff", 9: "#f9f0ff" },
+const BUILTIN_LIGHT: BrandPalette = {
+  primary: "#7c4dff",
+  dark2: "#6a3fe0",
+  steps: { 3: "#a879ff", 5: "#c6aeff", 7: "#e7dcff", 8: "#eee6ff", 9: "#f6f1ff" },
 }
 
-const ANT_PURPLE_DARK: AntPalette = {
-  primary: "#642ab5",
-  dark2: "#51258f",
-  steps: { 3: "#854eca", 5: "#ab7ae0", 7: "#301c4d", 8: "#1a1325", 9: "#1a1325" },
+const BUILTIN_DARK: BrandPalette = {
+  primary: "#8b5cf6",
+  dark2: "#7343e6",
+  steps: { 3: "#b18cff", 5: "#c9b0ff", 7: "#2e2540", 8: "#261f35", 9: "#221c2e" },
 }
 
 export function applyBrandColor(color: string, dark: boolean) {
@@ -72,9 +75,13 @@ export function applyBrandColor(color: string, dark: boolean) {
   const valid = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(color)
   const seed = valid ? color : DEFAULT_BRAND
   const palette =
-    seed.toLowerCase() === DEFAULT_BRAND ? (dark ? ANT_PURPLE_DARK : ANT_PURPLE_LIGHT) : null
+    seed.toLowerCase() === DEFAULT_BRAND || LEGACY_BRANDS.includes(seed.toLowerCase())
+      ? dark
+        ? BUILTIN_DARK
+        : BUILTIN_LIGHT
+      : null
   // 自定义色没有官方阶梯，只能按主题混向容器底色
-  const base = dark ? "#141414" : "#ffffff"
+  const base = dark ? "#1e1a27" : "#ffffff"
   const primary = palette ? palette.primary : seed
 
   root.setProperty("--ol-brand", primary)

@@ -521,7 +521,7 @@ public static class DbInitializer
 
         // --- Group 2: STYLE ---
         ("logo", "", SettingValueType.String, SettingFlag.Public, 2, null),
-        ("main_color", "#722ed1", SettingValueType.String, SettingFlag.Public, 2, null),
+        ("main_color", "#7c4dff", SettingValueType.String, SettingFlag.Public, 2, null),
         ("home_icon", "", SettingValueType.String, SettingFlag.Public, 2, null),
         // share_icon / share_summary_content 已删：公开分享页移除后没有消费方。
         ("home_container", "10", SettingValueType.Number, SettingFlag.Public, 2, null),

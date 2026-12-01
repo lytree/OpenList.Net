@@ -1,5 +1,5 @@
 import { defineComponent, onUnmounted, ref, type PropType } from "vue"
-import { Star, StarFilled, VideoCamera } from "~/ui/icons"
+import { Star, StarFilled, VideoCamera, VideoPlay } from "~/ui/icons"
 import { UiEmpty, UiIcon, UiTag } from "~/ui"
 import {
   MediaItemStatus,
@@ -147,6 +147,14 @@ export default defineComponent({
                       onError={stopPreview}
                     />
                   ) : null}
+                  {/* 悬停播放入口：整张海报都可点，这枚圆钮只是把「点了会播放」说清楚。 */}
+                  <span class="ol-media-play" aria-hidden="true">
+                    <span class="ol-media-play-icon">
+                      <UiIcon size={20}>
+                        <VideoPlay />
+                      </UiIcon>
+                    </span>
+                  </span>
                   {props.removeLabel ? (
                     <span
                       class="ol-media-remove"

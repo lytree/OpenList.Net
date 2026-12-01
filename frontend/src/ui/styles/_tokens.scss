@@ -12,11 +12,11 @@
 // ============================================================================
 
 :root {
-  /* ---- 几何：shadcn 的 --radius 是 0.5rem(8px)，比旧 antd 的 6px 略圆 ---- */
-  --ui-radius: 8px;
-  --ui-radius-sm: 6px;
-  --ui-radius-lg: 10px;
-  --ui-radius-xl: 12px;
+  /* ---- 几何：控件 12px、容器 12–16px ---- */
+  --ui-radius: 12px;
+  --ui-radius-sm: 8px;
+  --ui-radius-lg: 12px;
+  --ui-radius-xl: 16px;
   --ui-radius-full: 999px;
 
   /* ---- 表面与文字 ---- */
@@ -27,7 +27,7 @@
   --ui-popover: var(--ol-bg-surface);
   --ui-popover-foreground: var(--ol-text);
   // muted 是「次级填充」：次级按钮底、骨架屏、卡片页脚都用它。
-  // --ol-bg-subtle(#faf8ff) 在白底上几乎不可见，所以用描边色混出中间调；
+  // --ol-bg-subtle(#f6f1ff) 在白底上几乎不可见，所以用描边色混出中间调；
   // 第一行是不支持 color-mix 时的兜底（后一行无效则保留前一行）。
   --ui-muted: var(--ol-bg-subtle);
   --ui-muted: color-mix(in srgb, var(--ol-border) 38%, var(--ol-bg-surface));
@@ -45,13 +45,13 @@
   --ui-border: var(--ol-border);
   --ui-border-strong: var(--ol-border-strong);
   // 「容器级」描边：卡片、面板这类大面积表面用的极淡描边。
-  // 卡片走 --ol-border-subtle(#ece7f6)，保持「白容器 / 淡紫底」的明度差分层 ——
+  // 卡片走 --ol-border-subtle(#ecebf2)，保持「白容器 / 淡紫底」的明度差分层 ——
   // 卡片靠「白容器 / 淡紫底」的明度差分层，而不是靠一条硬边框。
   --ui-border-subtle: color-mix(in srgb, var(--ol-border) 55%, var(--ol-bg-surface));
   --ui-input: var(--ol-border);
 
   /* ---- 主色：跟随站点品牌色（useBrandColor 写的就是 --ol-brand） ---- */
-  --ui-primary: var(--ol-brand, #722ed1);
+  --ui-primary: var(--ol-brand, #7c4dff);
   --ui-primary-foreground: #ffffff;
   --ui-primary-hover: color-mix(in srgb, var(--ui-primary) 88%, #000);
   /* 「主色文字」：浅色下就是主色；深色下由 tokens.scss 的 --ol-brand-text
@@ -71,10 +71,10 @@
   --ui-warning: #d9822b;
   --ui-warning-foreground: #ffffff;
 
-  /* ---- 阴影：与页面层同一套「紫墨」投影（见 tokens.scss 的说明）。 ---- */
-  --ui-shadow-sm: 0 1px 2px -1px rgba(48, 22, 92, 0.09);
-  --ui-shadow-md: 0 2px 4px -2px rgba(48, 22, 92, 0.1), 0 12px 28px -10px rgba(48, 22, 92, 0.2);
-  --ui-shadow-lg: 0 4px 8px -4px rgba(48, 22, 92, 0.12), 0 28px 56px -16px rgba(48, 22, 92, 0.26);
+  /* ---- 阴影：与页面层同一套中性墨蓝投影（见 tokens.scss 的说明）。 ---- */
+  --ui-shadow-sm: 0 1px 2px -1px rgba(36, 39, 54, 0.09);
+  --ui-shadow-md: 0 2px 4px -2px rgba(36, 39, 54, 0.1), 0 12px 28px -10px rgba(36, 39, 54, 0.2);
+  --ui-shadow-lg: 0 4px 8px -4px rgba(36, 39, 54, 0.12), 0 28px 56px -16px rgba(36, 39, 54, 0.26);
   --ui-shadow-brand: var(--ol-shadow-brand);
 
   /* ---- 动效：shadcn 用 150ms，比旧 antd 的 200ms 更跟手 ---- */
@@ -110,7 +110,7 @@
 
 // 深色下只有「语义色本身」需要重算 —— 主色与描边已经由 --ol-* 覆盖。
 html.dark {
-  --ui-primary: var(--ol-brand, #642ab5);
+  --ui-primary: var(--ol-brand, #8b5cf6);
   --ui-primary-foreground: #ffffff;
 
   --ui-destructive: #f2555a;

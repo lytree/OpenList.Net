@@ -24,15 +24,17 @@
     justify-content: center;
     width: var(--ui-empty-size, 64px);
     height: var(--ui-empty-size, 64px);
-    border: 1px dashed var(--ui-border-strong);
+    /* 空态圆环：紫粉淡染底 + 渐变描边，是页面上唯一的「品牌色留白」 */
+    border: 1px dashed color-mix(in srgb, var(--ui-primary) 46%, var(--ui-border-strong));
     border-radius: var(--ui-radius-full);
     background-color: var(--ui-muted);
-    color: var(--ui-muted-foreground);
+    background-image: var(--ol-brand-gradient-soft);
+    color: color-mix(in srgb, var(--ui-primary) 62%, var(--ui-muted-foreground));
 
     svg {
       width: calc(var(--ui-empty-size, 64px) * 0.42);
       height: calc(var(--ui-empty-size, 64px) * 0.42);
-      opacity: 0.75;
+      opacity: 0.8;
     }
   }
 

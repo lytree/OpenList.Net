@@ -282,11 +282,11 @@ check(
   rowMap["Max connections"],
 )
 
-// 链接：4 条外链，必须带 target=_blank + rel=noopener（后台页面别把站内导航带走）
+// 链接：5 条外链（仓库 / 问题 / 版本 / 上游 Peach / 上游 OpenList），必须带 target=_blank + rel=noopener（后台页面别把站内导航带走）
 const links = await page.locator(".ol-about-links a").evaluateAll((els) =>
   els.map((a) => ({ href: a.getAttribute("href"), target: a.getAttribute("target"), rel: a.getAttribute("rel") })),
 )
-check("4 条外链", links.length === 4, links.map((l) => l.href).join(" "))
+check("5 条外链", links.length === 5, links.map((l) => l.href).join(" "))
 check(
   "外链都指向 GitHub 且新窗口打开",
   links.every((l) => l.href?.startsWith("https://github.com/") && l.target === "_blank" && (l.rel || "").includes("noopener")),

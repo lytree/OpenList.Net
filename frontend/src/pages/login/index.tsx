@@ -143,7 +143,7 @@ export default defineComponent({
     })
 
     /**
-     * 游客进不去的媒体路径（与 `router.ts` 里 `requiresAuth: true` 的五个页面一一对应）。
+     * 游客进不去的媒体路径（与 `router.ts` 里 `requiresAuth: true` 的页面一一对应）。
      * 「以游客身份浏览」按钮据此决定落点，避免把游客送进一个会被守卫原样弹回登录页的地址。
      */
     const PRIVATE_MEDIA_PREFIXES = [
@@ -151,7 +151,6 @@ export default defineComponent({
       "/media/history",
       "/media/playlists",
       "/media/taste",
-      "/media/tasks",
     ]
 
     function guestCanOpen(path: string): boolean {
@@ -184,13 +183,15 @@ export default defineComponent({
           }}
         >
           <div class="ol-auth-head">
-            {logo.value && !logoBroken.value && (
+            {logo.value && !logoBroken.value ? (
               <img
                 class="ol-auth-logo"
                 src={logo.value}
                 alt=""
                 onError={() => (logoBroken.value = true)}
               />
+            ) : (
+              <span class="ol-auth-mark">{(settings.siteTitle || "O").slice(0, 1)}</span>
             )}
             <h1 class="ol-auth-title">
               {t("login.login_to")} {settings.siteTitle}

@@ -238,7 +238,8 @@ export default defineComponent({
                     ["about.link_repo", "https://github.com/lytree/OpenList.Net"],
                     ["about.link_issues", "https://github.com/lytree/OpenList.Net/issues"],
                     ["about.link_releases", "https://github.com/lytree/OpenList.Net/releases"],
-                    ["about.link_upstream", "https://github.com/OpenListTeam/OpenList"],
+                    ["about.link_upstream_peach", "https://github.com/peach-mitao/peach"],
+                    ["about.link_upstream_openlist", "https://github.com/OpenListTeam/OpenList"],
                   ].map(([key, href]) => (
                     <a key={key} href={href} target="_blank" rel="noopener noreferrer">
                       {t(key)}

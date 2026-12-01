@@ -35,6 +35,7 @@
   "link_repo": "代码仓库",
   "link_issues": "问题反馈",
   "link_releases": "发布版本",
-  "link_upstream": "上游 OpenList",
-  "footer": "非官方移植版。API 与界面参照上游 OpenList 设计，上游以 AGPL-3.0 发布。本页只读取本机服务端配置，不会把任何信息发送出去。"
+  "link_upstream_peach": "上游 Peach",
+  "link_upstream_openlist": "上游 OpenList",
+  "footer": "非官方移植版。API 与文件域参照上游 OpenList 设计，媒体门面参照上游 Peach 设计；两个上游均以 AGPL-3.0 发布。本页只读取本机服务端配置，不会把任何信息发送出去。"
 }

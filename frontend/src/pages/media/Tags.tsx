@@ -37,14 +37,15 @@ import FilePager from "~/pages/home/Pager"
 import { t } from "~/i18n"
 
 /**
- * 标签管理页 —— `/media/tags`。
+ * 标签管理页 —— `/@manage/tags`（管理台「内容」组）。
  *
  * 标签是横向分类（不归属某个库），这一页同时承担三件事：
  * 1. 看全部标签及可见条目数；
  * 2. 新建 / 删除 / 多选合并（合并只迁关联，不动条目本身）；
  * 3. 点标签名就地展开该标签下的海报墙（避免跳到另一个列表页再选一次）。
  *
- * 读取端点对游客开放，但路由与导航只给登录用户：写操作（建 / 删 / 合并）都要登录。
+ * 建 / 删 / 合并改的是全站共享的分类体系，属于内容治理，因此入口在管理台，
+ * 不在媒体门面的「我的」分组（那里只放个人状态）。
  */
 
 const PAGE_SIZE = 30
@@ -242,7 +243,7 @@ export default defineComponent({
     }
 
     return () => (
-      <div class="ol-media">
+      <div class="ol-manage-page">
         <div class="ol-media-toolbar">
           <div class="ol-media-title-row">
             <span class="ol-media-page-title">{t("media.tab_tags")}</span>

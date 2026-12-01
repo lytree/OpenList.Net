@@ -419,17 +419,25 @@ check(
 )
 
 await page.goto(`${BASE}/media/taste`, { waitUntil: "networkidle" })
-await page.waitForSelector(".ol-media-stat-card", { timeout: 10000 })
-const statValues = await page.locator(".ol-media-stat-value").allInnerTexts()
-check("口味页统计卡有 6 张", statValues.length === 6, `${statValues.length}`)
-check("口味页条目数 = 3", statValues[0]?.trim() === "3", statValues.join("|"))
+await page.waitForSelector(".ol-media-taste-summary", { timeout: 10000 })
+const tasteSummary = ((await page.locator(".ol-media-taste-summary").innerText()) ?? "")
+  .replace(/\s+/g, " ")
+  .trim()
+check("口味页窗口内偏好面板（Favorites: 1）", tasteSummary.includes("Favorites: 1"), tasteSummary)
 const barRows = await page.locator(".ol-media-bar-row").count()
-check("口味页条形图有数据", barRows >= 3, `${barRows} rows`)
+check("口味页条形图有数据", barRows >= 1, `${barRows} rows`)
+
+// 口味页只留个人画像：库级统计卡已迁到管理台 /@manage/stats，这里不应再出现。
+check(
+  "口味页不再有库统计卡",
+  (await page.locator(".ol-media-stat-card").count()) === 0,
+  `${await page.locator(".ol-media-stat-card").count()}`,
+)
 
 // 时间范围下拉：切换必须真的带 days=30 重新请求（只看下拉里的字会漏掉"选完没生效"）
 check(
-  "口味页有 2 个下拉（时间范围 + 媒体库）",
-  (await page.locator(".ol-media-tools .ui-select, .ol-media-tools .el-select").count()) === 2,
+  "口味页只有 1 个下拉（时间范围）",
+  (await page.locator(".ol-media-tools .ui-select, .ol-media-tools .el-select").count()) === 1,
   `${await page.locator(".ol-media-tools .ui-select, .ol-media-tools .el-select").count()}`,
 )
 const tasteReq = page.waitForResponse(

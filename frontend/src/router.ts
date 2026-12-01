@@ -226,29 +226,12 @@ const routes: RouteRecordRaw[] = [
         component: () => import("~/pages/media/StateList"),
         meta: { title: "media.tab_unseen", wide: true, requiresAuth: true },
       },
-      // 库统计：数量 / 体积 / 时长 / 年份与题材分布，公开可见范围内聚合。
-      {
-        path: "stats",
-        name: "media-stats",
-        component: () => import("~/pages/media/Stats"),
-        meta: { title: "media.tab_stats", wide: true, requiresAuth: true },
-      },
-      // 标签：横向分类；建 / 删 / 合并与「按标签看条目」都在这一页。
-      {
-        path: "tags",
-        name: "media-tags",
-        component: () => import("~/pages/media/Tags"),
-        meta: { title: "media.tab_tags", wide: true, requiresAuth: true },
-      },
-      // ---- 任务中心 ----
-      // 扫描 / 刮削的进度原来只在管理台可见；媒体侧也需要「我刚点的扫描跑到哪了」，
-      // 这一页复用同一批端点，只读。
-      {
-        path: "tasks",
-        name: "media-tasks",
-        component: () => import("~/pages/media/Tasks"),
-        meta: { title: "media.tab_tasks", wide: true, requiresAuth: true },
-      },
+      // 统计 / 标签 / 任务中心已迁入管理台：统计是库级客观数字，标签是全局分类治理，
+      // 任务中心与 `/@manage/tasks` 完全重叠 —— 它们都不是「我的」个人状态。
+      // 旧地址保留重定向，书签与外部链接不会 404。
+      { path: "stats", redirect: { name: "manage-stats" } },
+      { path: "tags", redirect: { name: "manage-tags" } },
+      { path: "tasks", redirect: { name: "tasks" } },
     ],
   },
 
@@ -347,6 +330,20 @@ const routes: RouteRecordRaw[] = [
         meta: { title: "media.cleanup.title" },
       },
       {
+        // 标签：横向分类的治理（建 / 删 / 合并），改动影响全站条目，从媒体门面迁来。
+        path: "tags",
+        name: "manage-tags",
+        component: () => import("~/pages/media/Tags"),
+        meta: { title: "media.tab_tags" },
+      },
+      {
+        // 库统计：数量 / 体积 / 时长 / 年份与题材分布，是库的体检报告而非个人画像。
+        path: "stats",
+        name: "manage-stats",
+        component: () => import("~/pages/media/Stats"),
+        meta: { title: "media.tab_stats" },
+      },
+      {
         path: "settings",
         name: "settings",
         component: () => import("~/pages/manage/settings/Settings"),
@@ -393,7 +390,7 @@ declare module "vue-router" {
      * - `home_guest_access`（默认 false）：文件树默认要登录，管理员放开后游客可只读浏览。
      *
      * 与 `requiresAuth` 的分工：只写 `requiresAuth` 表示「与开关无关，必须登录」
-     * （想看 / 历史 / 播放列表 / 口味 / 任务中心 / 管理台）；两者都写表示
+     * （想看 / 历史 / 播放列表 / 口味 / 待下载 / 管理台）；两者都写表示
      * 「默认要登录，但开关可放开」（文件树）。
      */
     guestSwitch?: string

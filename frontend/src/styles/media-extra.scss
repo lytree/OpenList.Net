@@ -13,8 +13,9 @@
 }
 
 .ol-media-page-title {
-  font-size: 16px;
+  font-size: 18px;
   font-weight: 600;
+  letter-spacing: -0.015em;
   color: var(--ol-text);
 }
 
@@ -62,20 +63,20 @@
   min-height: 320px;
   margin-bottom: var(--ol-space-4);
   overflow: hidden;
-  border-radius: 16px;
-  /* 没有剧照时的兜底不是一块死黑，而是「紫墨 + 一团品牌光」：
-     即使条目没有 backdrop，hero 区也仍然是个有设计感的首屏。 */
-  background-color: #160e28;
+  border-radius: var(--ol-radius-xl);
+  /* 没有剧照时的兜底不是一块死黑，而是「紫夜 + 两团光」：
+     左上薰衣草、右下洋红，即使条目没有 backdrop，首屏仍然有氛围。 */
+  background-color: #180f2a;
   background-image:
-    radial-gradient(720px 380px at 16% 6%, rgba(146, 84, 222, 0.8), transparent 62%),
-    radial-gradient(560px 320px at 88% 104%, rgba(83, 29, 171, 0.6), transparent 64%),
-    linear-gradient(135deg, #241238 0%, #0f0a1c 100%);
+    radial-gradient(720px 380px at 14% 4%, rgba(167, 139, 250, 0.72), transparent 62%),
+    radial-gradient(580px 340px at 90% 106%, rgba(217, 70, 239, 0.5), transparent 64%),
+    linear-gradient(135deg, #2a1745 0%, #120b1f 100%);
   background-position: center;
   background-size: cover;
-  border: 1px solid color-mix(in srgb, var(--ol-brand) 32%, transparent);
+  border: 1px solid color-mix(in srgb, var(--ol-brand) 30%, transparent);
   box-shadow:
     var(--ol-shadow-lg),
-    0 0 100px -30px var(--ol-bg-glow-1);
+    0 0 120px -40px rgba(217, 70, 239, 0.45);
 }
 
 .ol-media-hero::after {
@@ -386,10 +387,10 @@
   border: 1px solid var(--ol-border-subtle);
   border-radius: var(--ol-radius-lg);
   background-color: var(--ol-bg-surface);
-  /* 顶部一条极淡的品牌渐变：让一排白卡片读起来像「一组数据」而不是散落的盒子 */
+  /* 顶部一条极淡中性渐变：让一排白卡片读起来像「一组数据」而不是散落的盒子 */
   background-image: linear-gradient(
     180deg,
-    color-mix(in srgb, var(--ol-brand) 9%, transparent),
+    var(--ol-bg-tint-lighter),
     transparent 60%
   );
   box-shadow: var(--ol-shadow-card);

@@ -31,10 +31,10 @@
   border: 1px solid var(--ol-border-subtle);
   border-radius: var(--ol-radius-lg);
   background-color: var(--ol-bg-surface);
-  /* 与媒体页统计卡同一套「顶部淡主色」处理，两套门面的数据卡读起来是一族 */
+  /* 与媒体页统计卡同一套「顶部淡渐变」处理，两套门面的数据卡读起来是一族 */
   background-image: linear-gradient(
     180deg,
-    color-mix(in srgb, var(--ol-brand) 9%, transparent),
+    var(--ol-bg-tint-lighter),
     transparent 60%
   );
   box-shadow: var(--ol-shadow-card);

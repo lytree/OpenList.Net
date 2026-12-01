@@ -20,8 +20,8 @@ import { useTheme } from "~/composables/useTheme"
  * 顶栏只留 logo / 语言 / 主题 / 账户。文件树是需要登录的私人门面，媒体是对外的公开
  * 门面，两者的导航语义不同 —— 把「媒体」摆进文件页的顶栏，等于在管理界面里塞一个
  * 内容消费入口，只会让人误以为两者是同一个板块的兄弟页面。媒体门面仍可通过 `/media`
- * 深链直达；反向同理，媒体左栏里也不再挂「资源库」，文件树的入口只在管理台
- * （`layouts/ManageLayout` 的「看内容」组）与直接地址。
+ * 深链直达；反向同理，媒体左栏只在底部给一个「资源库」跳转（`/files`），文件树的主要
+ * 入口仍在管理台（`layouts/ManageLayout` 的「看内容」组）与直接地址。
  */
 export default defineComponent({
   name: "FilesLayout",

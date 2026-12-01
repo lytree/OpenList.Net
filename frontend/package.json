@@ -3,9 +3,9 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "packageManager": "pnpm@12.15.0",
+  "packageManager": "pnpm@12.25.1",
   "engines": {
-    "node": ">=24"
+    "node": ">=22"
   },
   "scripts": {
     "prepare:ruffle": "node scripts/copy-ruffle.mjs",
@@ -53,7 +53,7 @@
     "@types/node": "^24.19.4",
     "@types/three": "0.186.0",
     "@vue/test-utils": "^2.6.0",
-    "jsdom": "^25.0.1",
+    "jsdom": "^31.0.1",
     "playwright": "1.64.1",
     "sass": "^1.108.2",
     "typescript": "^5.9.3",

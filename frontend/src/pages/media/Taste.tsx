@@ -1,34 +1,27 @@
 import { computed, defineComponent, onMounted, ref, watch } from "vue"
 import { useRouter } from "vue-router"
-import { UiButton, UiEmpty, UiIcon, UiSelect, UiSelectOption, UiTag } from "~/ui"
+import { UiButton, UiIcon, UiSelect, UiSelectOption, UiTag } from "~/ui"
 import { ArrowLeft } from "~/ui/icons"
 import {
-  mediaListLibraries,
-  mediaStats,
   mediaTaste,
   mediaWatchHistory,
   mediaWatchStats,
   type MediaFacetCount,
-  type MediaLibrary,
-  type MediaStats,
   type TasteProfile,
   type WatchHistoryEntry,
   type WatchStats,
 } from "~/api/media"
 import { hoursOf, nameInitial, percentOf, topBuckets } from "~/utils/mediaCatalog"
-import { humanSize } from "~/utils/format"
 import { t } from "~/i18n"
 
 /**
  * 口味画像 —— `/media/taste`。
  *
- * 两套数据叠在一页，但语义不同，别混：
- * - `GET /media/stats`：**库的**客观统计（数量/体积/时长/分布），按可见库过滤，
- *   所有用户看到的同一库数字相同；
- * - `GET /media/taste`：**本人的**主观偏好（收藏/看过/评分加权），每人不同。
+ * 只回答「**我**爱看什么」：`GET /media/taste` 给收藏 / 看过 / 评分加权的偏好画像，
+ * `GET /media/watch/*` 给真实播放会话（最近观看与逐日时长）。
  *
- * 库级统计支持切库（`library_id`），个人口味不支持 —— 偏好是跨库累积的，
- * 按库切会得到「这个库里我爱看什么」，那是另一个问题。
+ * 库的客观统计（数量 / 体积 / 时长 / 年份与题材分布）不在这里 —— 那是一份库的体检报告，
+ * 与个人无关，已独立成管理台的「统计」页（`/@manage/stats`）。
  *
  * 个人口味支持**时间窗口**（`days`）：那是"最近三个月我的口味"与"这些年我的口味"
  * 之间的差别，同一套指标、不同口径，所以是同一个接口的一个参数，不是两份数据。
@@ -50,31 +43,12 @@ export default defineComponent({
   setup() {
     const router = useRouter()
 
-    const libraries = ref<MediaLibrary[]>([])
-    const libraryId = ref(0)
-    /** 口味窗口天数（0 = 不限）。与库选择相互独立：一个管"哪个库"，一个管"哪段时间"。 */
+    /** 口味窗口天数（0 = 不限）。 */
     const tasteDays = ref(0)
-    const stats = ref<MediaStats | null>(null)
     const taste = ref<TasteProfile | null>(null)
     /** 观看历史与逐日时长来自**会话表**（真实播放事件），与上面的偏好统计不同源。 */
     const watchHistory = ref<WatchHistoryEntry[]>([])
     const watchStats = ref<WatchStats | null>(null)
-    const loading = ref(true)
-
-    async function loadLibraries() {
-      const resp = await mediaListLibraries()
-      if (resp.code === 200) libraries.value = resp.data ?? []
-    }
-
-    async function loadStats() {
-      loading.value = true
-      try {
-        const resp = await mediaStats(libraryId.value || undefined)
-        stats.value = resp.code === 200 ? resp.data : null
-      } finally {
-        loading.value = false
-      }
-    }
 
     async function loadTaste() {
       const resp = await mediaTaste(tasteDays.value || undefined)
@@ -94,12 +68,9 @@ export default defineComponent({
     }
 
     onMounted(() => {
-      void loadLibraries()
-      void loadStats()
       void loadTaste()
       void loadWatch()
     })
-    watch(libraryId, () => void loadStats())
     watch(tasteDays, () => {
       void loadTaste()
       void loadWatch()
@@ -113,12 +84,9 @@ export default defineComponent({
       tasteDays.value > 0 ? t("media.taste_window_empty") : t("media.no_taste_data"),
     )
 
-    /** 条形图的相对宽度以最大桶为 100%，否则小库的条形全都贴地看不见。 */
+    /** 条形图的相对宽度以最大桶为 100%，否则小数据量的条形全都贴地看不见。 */
     const maxOf = (buckets: MediaFacetCount[]) => Math.max(1, ...buckets.map((b) => b.count))
 
-    const genres = computed(() => topBuckets(stats.value?.by_genre ?? [], TOP_N))
-    const years = computed(() => topBuckets(stats.value?.by_year ?? [], TOP_N))
-    const ratings = computed(() => stats.value?.ratings ?? [])
     const tasteGenres = computed(() => topBuckets(
       (taste.value?.genres ?? []).map((genre) => ({ value: genre.genre, count: genre.weight })),
       TOP_N,
@@ -165,7 +133,6 @@ export default defineComponent({
     }
 
     return () => {
-      const overview = stats.value
       return (
         <div class="ol-media">
           <div class="ol-media-toolbar">
@@ -196,95 +163,10 @@ export default defineComponent({
                   />
                 ))}
               </UiSelect>
-              <UiSelect
-                modelValue={libraryId.value}
-                size="xs"
-                style={{ width: "160px" }}
-                onUpdate:modelValue={(value: number) => (libraryId.value = Number(value))}
-              >
-                <UiSelectOption label={t("media.all_libraries")} value={0} />
-                {libraries.value.map((library) => (
-                  <UiSelectOption key={library.id} label={library.name} value={library.id} />
-                ))}
-              </UiSelect>
             </div>
           </div>
 
-          {!overview && !loading.value ? (
-            <UiEmpty description={t("media.no_taste_data")} />
-          ) : (
-            <>
-              <div class="ol-media-stat-cards">
-                <div class="ol-media-stat-card">
-                  <span class="ol-media-stat-value">{overview?.item_count ?? 0}</span>
-                  <span class="ol-media-stat-label">{t("media.stat_items")}</span>
-                </div>
-                <div class="ol-media-stat-card">
-                  <span class="ol-media-stat-value">{overview?.file_count ?? 0}</span>
-                  <span class="ol-media-stat-label">{t("media.stat_files")}</span>
-                </div>
-                <div class="ol-media-stat-card">
-                  <span class="ol-media-stat-value">
-                    {humanSize(overview?.total_bytes ?? 0)}
-                  </span>
-                  <span class="ol-media-stat-label">{t("media.stat_size")}</span>
-                </div>
-                <div class="ol-media-stat-card">
-                  <span class="ol-media-stat-value">
-                    {t("media.hours_value", { hours: hoursOf(overview?.total_duration_seconds ?? 0) })}
-                  </span>
-                  <span class="ol-media-stat-label">{t("media.stat_duration")}</span>
-                </div>
-                <div class="ol-media-stat-card">
-                  <span class="ol-media-stat-value">{overview?.watched_count ?? 0}</span>
-                  <span class="ol-media-stat-label">{t("media.watched_count")}</span>
-                </div>
-                <div class="ol-media-stat-card">
-                  <span class="ol-media-stat-value">{overview?.favorite_count ?? 0}</span>
-                  <span class="ol-media-stat-label">{t("media.favorite_count")}</span>
-                </div>
-              </div>
-
-              <div class="ol-media-two-col">
-                <div class="ol-media-panel">
-                  <div class="ol-media-section-title">{t("media.stat_by_genre")}</div>
-                  {genres.value.length === 0 ? (
-                    <div class="ol-dialog-hint">{t("media.no_taste_data")}</div>
-                  ) : (
-                    genres.value.map((bucket) => renderBar(bucket.value, bucket.count, maxOf(genres.value)))
-                  )}
-                </div>
-                <div class="ol-media-panel">
-                  <div class="ol-media-section-title">{t("media.stat_by_year")}</div>
-                  {years.value.length === 0 ? (
-                    <div class="ol-dialog-hint">{t("media.no_taste_data")}</div>
-                  ) : (
-                    years.value.map((bucket) => renderBar(bucket.value, bucket.count, maxOf(years.value)))
-                  )}
-                </div>
-                <div class="ol-media-panel">
-                  <div class="ol-media-section-title">{t("media.stat_ratings")}</div>
-                  {ratings.value.length === 0 ? (
-                    <div class="ol-dialog-hint">{t("media.no_ratings")}</div>
-                  ) : (
-                    <div class="ol-media-bar-list">
-                      {ratings.value.map((bucket) => (
-                        <div key={bucket.label} class="ol-media-bar-row">
-                          <span class="ol-media-bar-label">★ {bucket.label}</span>
-                          <div class="ol-media-bar-track">
-                            <div
-                              class="ol-media-bar-fill"
-                              style={{
-                                width: `${percentOf(bucket.count, Math.max(1, ...ratings.value.map((b) => b.count)))}%`,
-                              }}
-                            />
-                          </div>
-                          <span class="ol-media-bar-value">{bucket.count}</span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
+          <div class="ol-media-two-col">
                 <div class="ol-media-panel">
                   <div class="ol-media-section-title">{t("media.genre_weights")}</div>
                   {!hasTaste.value ? (
@@ -389,8 +271,6 @@ export default defineComponent({
                   )}
                 </div>
               </div>
-            </>
-          )}
         </div>
       )
     }

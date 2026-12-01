@@ -35,6 +35,7 @@
   "link_repo": "Repository",
   "link_issues": "Issues",
   "link_releases": "Releases",
-  "link_upstream": "Upstream OpenList",
-  "footer": "Unofficial port. API and UI are modelled on upstream OpenList, which is released under AGPL-3.0. This page only reads settings from the local server; nothing here is sent anywhere."
+  "link_upstream_peach": "Upstream Peach",
+  "link_upstream_openlist": "Upstream OpenList",
+  "footer": "Unofficial port. The API and file domain are modelled on upstream OpenList, and the media frontend on upstream Peach; both upstreams are released under AGPL-3.0. This page only reads settings from the local server; nothing here is sent anywhere."
 }

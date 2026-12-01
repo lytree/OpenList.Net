@@ -33,15 +33,16 @@
   padding: 16px 10px 12px;
   box-sizing: border-box;
   border-right: 1px solid var(--ol-border-subtle);
-  /* 顶到底的一层极淡品牌渐变：左栏顶部带一点环境光，和右侧内容区的氛围光呼应，
-     渐到底部时已经完全干净，不干扰导航文字。 */
+  /* 左栏是纯中性面板：顶部一层极淡的灰白渐变只为不让整栏死平，
+     紫粉不再进背景，留给选中的胶囊。 */
   background-color: var(--ol-bg-surface);
-  background-image: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--ol-brand) 12%, transparent),
-    color-mix(in srgb, var(--ol-brand) 3%, transparent) 34%,
-    transparent 58%
-  );
+  background-image: linear-gradient(180deg, rgba(24, 22, 32, 0.025), transparent 26%);
+  background-repeat: no-repeat;
+}
+
+/* 深色下顶部提一点白，保持同一套「面板有光」的感觉，但不引入色相 */
+html.dark .olm-side {
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.035), transparent 30%);
 }
 
 /* 抽屉遮罩：桌面端不参与布局也不可见（窄屏的定位与过渡见文件末尾的媒体查询）。 */
@@ -111,7 +112,7 @@
   min-width: 0;
 }
 
-/* 一行一项：图标 + 文字，选中是一块圆角胶囊。竖排不需要下划线那种「横向位置」提示。 */
+/* 一行一项：图标 + 文字，选中是一块紫粉渐变胶囊。竖排不需要下划线那种「横向位置」提示。 */
 .olm-nav-link {
   position: relative;
   display: flex;
@@ -126,7 +127,8 @@
   text-decoration: none;
   transition:
     color var(--ol-dur) var(--ol-ease),
-    background var(--ol-dur) var(--ol-ease);
+    background-color var(--ol-dur) var(--ol-ease),
+    box-shadow var(--ol-dur) var(--ol-ease);
 }
 
 .olm-nav-link:hover {
@@ -134,23 +136,36 @@
   background: var(--ol-bg-hover);
 }
 
-/* 选中项：淡主色渐变底 + 主色文字 + 左侧 3px 渐变竖条（与文件门面 /@manage 侧栏同一口径）。 */
+/* 选中项：靛蓝紫渐变实底 + 白字 + 主色发光。
+   侧栏只有一处选中，实底胶囊是这一列最响亮的「当前位置」；
+   左侧竖条因此不再需要，只保留悬停时的颜色变化。 */
 .olm-nav-link.is-active {
-  color: var(--ol-brand);
-  background-image: var(--ol-brand-gradient-soft);
+  color: #fff;
+  background-color: var(--ol-brand);
+  background-image: var(--ol-brand-gradient);
   font-weight: 600;
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ol-brand) 20%, transparent);
+  box-shadow:
+    var(--ol-shadow-brand),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22);
 }
 
-.olm-nav-link.is-active::before {
-  content: "";
-  position: absolute;
-  left: 2px;
-  top: 8px;
-  bottom: 8px;
-  width: 3px;
-  border-radius: var(--ol-radius-pill);
-  background-image: var(--ol-brand-gradient);
+.olm-nav-link.is-active:hover {
+  color: #fff;
+}
+
+.olm-nav-link.is-active .olm-nav-icon {
+  color: #fff;
+}
+
+/* 分组小标题：「浏览」「我的」这类栏目标签，小字 + 宽字距，只做扫读锚点。 */
+.olm-nav-caption {
+  padding: 10px 10px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 16px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ol-text-muted);
 }
 
 /* 游客态的「私有资源」：语义上是按钮（点了去登录），视觉上要跟其他导航项一模一样。
@@ -182,14 +197,19 @@
   white-space: nowrap;
 }
 
-/* 两组之间只用一条细线：三个条目已经能说明下面是「按用户」的那一栏。 */
+/* 两组之间用一条极淡的紫粉细线（「我的」分组自己的小标题负责说明用途）。 */
 .olm-nav-sep {
   height: 1px;
-  margin: 10px 4px;
-  background: var(--ol-border-faint);
+  margin: 10px 4px 2px;
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--ol-brand) 24%, transparent),
+    color-mix(in srgb, var(--ol-accent) 20%, transparent),
+    transparent
+  );
 }
 
-/* 左栏底部（管理台）：与导航同一种行，靠一条上边框和上面隔开。 */
+/* 左栏底部（资源库 / 管理台）：与导航同一种行，靠一条细线和上面隔开。 */
 .olm-side-foot {
   flex: none;
   padding-top: 8px;
@@ -231,13 +251,27 @@
   top: 0;
   z-index: 100;
   background: color-mix(in srgb, var(--ol-bg-surface) 82%, transparent);
-  background-image: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--ol-brand) 7%, transparent),
+  backdrop-filter: saturate(160%) blur(14px);
+  border-bottom: 1px solid transparent;
+}
+
+/* 顶栏底边的「紫粉发丝线」：左起薰衣草、右收洋红，两端淡出。
+   两套门面（媒体 / 文件）共用这一笔，滚动时能看出结构与品牌的关系。 */
+.olm-header::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 1px;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    color-mix(in srgb, var(--ol-brand) 24%, transparent) 24%,
+    color-mix(in srgb, var(--ol-accent) 22%, transparent) 76%,
     transparent
   );
-  backdrop-filter: saturate(160%) blur(12px);
-  border-bottom: 1px solid color-mix(in srgb, var(--ol-brand) 24%, var(--ol-border-subtle));
 }
 
 .olm-header-inner {
@@ -275,6 +309,58 @@
   align-items: center;
   gap: var(--ol-space-2);
   flex: none;
+}
+
+/* 全局搜索的常驻入口：一枚「命令条」形状的按钮，右端挂快捷键提示。
+   它填住工具条左半边的空白，也让「Ctrl K」这个隐藏动作变得可见。 */
+.olm-search-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 300px;
+  height: 34px;
+  padding: 0 10px 0 12px;
+  border: 1px solid var(--ol-border-subtle);
+  border-radius: var(--ol-radius-pill);
+  background: color-mix(in srgb, var(--ol-bg-subtle) 78%, transparent);
+  color: var(--ol-text-muted);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    color var(--ol-dur) var(--ol-ease),
+    border-color var(--ol-dur) var(--ol-ease),
+    background-color var(--ol-dur) var(--ol-ease),
+    box-shadow var(--ol-dur) var(--ol-ease);
+}
+
+.olm-search-trigger:hover {
+  color: var(--ol-text);
+  border-color: color-mix(in srgb, var(--ol-brand) 34%, var(--ol-border-subtle));
+  background-color: var(--ol-bg-surface);
+  box-shadow: var(--ol-shadow-card);
+}
+
+.olm-search-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.olm-search-kbd {
+  margin-left: auto;
+  flex: none;
+  padding: 2px 6px;
+  border: 1px solid var(--ol-border);
+  border-radius: 7px;
+  background: var(--ol-bg-surface);
+  color: var(--ol-text-muted);
+  font-family: var(--ol-font-mono);
+  font-size: 11px;
+  line-height: 1.2;
 }
 
 /* ---------------------------------------------------------------- 内容区 */
@@ -635,12 +721,29 @@
   .olm-site {
     max-width: 96px;
   }
+
+  /* 中屏：搜索条收窄，但仍保留文字与快捷键提示 */
+  .olm-search-trigger {
+    max-width: 180px;
+  }
 }
 
 @media (max-width: 600px) {
   /* 工具条上位置很紧：语言切换收起来（它是低频动作），主题按钮只占 32px，留着。
      带 `.olm-header` 才盖得住 `.ui-button`。 */
   .olm-header .olm-lang {
+    display: none;
+  }
+
+  /* 手机端搜索条只剩一枚图标键，文字与 Ctrl K 提示都收起来 */
+  .olm-search-trigger {
+    width: 34px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .olm-search-label,
+  .olm-search-kbd {
     display: none;
   }
 

@@ -292,8 +292,8 @@ export default defineComponent({
 
     return () => (
       <div class="ol-manage-page">
-        {/* 媒体任务：扫描 / 刮削属于媒体域，状态来自 /api/media，操作入口统一收在这里，
-            媒体门面的 /media/tasks 保持只读。 */}
+        {/* 媒体任务：扫描 / 刮削属于媒体域，状态来自 /api/media，操作入口统一收在这里。
+            媒体门面的 `/media/tasks` 已改为重定向到本页，不再维护第二套界面。 */}
         <UiCard shadow="never" style={{ marginBottom: "var(--ol-space-4)" }}>
           <div class="ol-manage-toolbar">
             <h2 class="ol-manage-h2">{t("tasks.media_title")}</h2>
