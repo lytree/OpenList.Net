@@ -186,10 +186,23 @@
   height: 100%;
 }
 
-.ol-media-immersive .ol-mediaplayer-video {
+.ol-media-immersive .ol-mediaplayer-stage {
+  flex: 1;
+  min-height: 0;
+  justify-content: center;
+}
+
+/* 沉浸模式：画面吃满可用高度，宽度不再按 16:9 反推（竖屏留黑边交给 object-fit） */
+.ol-media-immersive .ol-mediaplayer .ol-vjs-host {
+  flex: 1;
+  min-height: 0;
+}
+
+.ol-media-immersive .ol-mediaplayer .ol-vjs-host .video-js {
+  width: 100%;
   height: 100%;
-  max-height: none;
-  border-radius: 0;
+  max-width: none;
+  aspect-ratio: auto;
 }
 
 .ol-media-immersive-empty {

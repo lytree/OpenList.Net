@@ -3125,11 +3125,58 @@ html.dark .ol-grid-check {
   color: var(--ol-text);
 }
 
+/* Video.js 实例里的原生 video 元素：e2e 用它判断播放器已挂载，这里只留背景色。 */
 .ol-mediaplayer-video {
+  background: #000;
+}
+
+/* Video.js 舞台：命令式创建的 `.video-js` 容器挂在它下面。 */
+.ol-vjs-host {
   width: 100%;
-  max-height: 62vh;
+  min-width: 0;
+}
+
+.ol-vjs-host .video-js {
+  width: 100%;
+  aspect-ratio: 16 / 9;
   background: #000;
   border-radius: var(--ol-radius-md);
+  font-family: inherit;
+  color: #fff;
+}
+
+.ol-vjs-host .video-js .vjs-tech,
+.ol-vjs-host .video-js .vjs-poster {
+  border-radius: inherit;
+}
+
+/* 容器比例与片源比例不一致时（沉浸模式满高、竖屏素材）留黑边，而不是拉伸画面。 */
+.ol-vjs-host .video-js .vjs-tech {
+  object-fit: contain;
+}
+
+/* 详情页：按 16:9 反推最大宽度，避免竖屏里播放器占满整屏。 */
+.ol-mediaplayer .ol-vjs-host {
+  display: flex;
+  justify-content: center;
+}
+
+.ol-mediaplayer .ol-vjs-host .video-js {
+  max-width: calc(62vh * 16 / 9);
+}
+
+/* 文件预览：同样限高，顶部还有面包屑与工具条。 */
+.ol-video-preview .ol-vjs-host {
+  display: flex;
+  justify-content: center;
+}
+
+.ol-video-preview .ol-vjs-host .video-js {
+  max-width: calc((100vh - 280px) * 16 / 9);
+}
+
+.ol-preview-stage:fullscreen .ol-video-preview .ol-vjs-host .video-js {
+  max-width: calc((100vh - 170px) * 16 / 9);
 }
 
 /* 视频与浮层（片头标题卡 / 下一集）的定位容器。 */
@@ -3137,6 +3184,31 @@ html.dark .ol-grid-check {
   position: relative;
   display: flex;
   flex-direction: column;
+}
+
+/* 控制条配色沿用站点品牌色，其余交给 Video.js 自带皮肤。 */
+.ol-vjs-host .video-js .vjs-play-progress,
+.ol-vjs-host .video-js .vjs-volume-level {
+  background-color: var(--ol-brand);
+}
+
+.ol-vjs-host .video-js .vjs-play-progress::before {
+  color: var(--ol-brand);
+}
+
+.ol-vjs-host .video-js .vjs-slider {
+  background-color: rgba(255, 255, 255, 0.2);
+}
+
+.ol-vjs-host .video-js .vjs-big-play-button {
+  background: rgba(0, 0, 0, 0.55);
+  border-color: rgba(255, 255, 255, 0.65);
+}
+
+.ol-vjs-host .video-js:hover .vjs-big-play-button,
+.ol-vjs-host .video-js .vjs-big-play-button:focus {
+  background: var(--ol-brand);
+  border-color: var(--ol-brand);
 }
 
 /* 片头 5 秒标题卡：出现 → 停留 → 自动淡出（5s 与组件里的卸载计时一致）。 */
@@ -3177,11 +3249,12 @@ html.dark .ol-grid-check {
   }
 }
 
-/* 结束前 10 秒的「下一集」：右下角浮起，点击立即切换。 */
+/* 结束前 10 秒的「下一集」：右下角浮起，点击立即切换。
+   抬高到 Video.js 控制条之上，避免挡住进度条与全屏/画中画按钮。 */
 .ol-mediaplayer-next {
   position: absolute;
   right: 16px;
-  bottom: 16px;
+  bottom: calc(3em + 18px);
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -3236,43 +3309,28 @@ html.dark .ol-grid-check {
   border-radius: var(--ol-radius-md);
 }
 
-/* ---- 时间轴预览条：悬停出缩略帧（精灵图按 background-position 取格） ---- */
-.ol-mediaplayer-timeline {
+/* ---- 时间轴预览：悬停在 Video.js 进度条上出缩略帧（精灵图按 background-position 取格） ---- */
+.ol-vjs-host .video-js .vjs-progress-control {
   position: relative;
-  height: 8px;
-  border-radius: 999px;
-  background: var(--ol-bg-tint-light);
-  cursor: pointer;
-  user-select: none;
-  transition: height 0.15s ease;
 }
 
-.ol-mediaplayer-timeline:hover {
-  height: 10px;
-}
-
-.ol-mediaplayer-timeline-fill {
-  height: 100%;
-  border-radius: inherit;
-  background-color: var(--ol-brand);
-  background-image: var(--ol-brand-gradient);
-  pointer-events: none;
-}
-
-.ol-mediaplayer-sprite {
+.ol-vjs-sprite {
   position: absolute;
-  bottom: calc(100% + 8px);
+  bottom: calc(100% + 10px);
   transform: translateX(-50%);
-  border-radius: var(--ol-radius-sm);
+  width: var(--ol-sprite-w, 160px);
+  height: var(--ol-sprite-h, 90px);
   border: 1px solid rgba(0, 0, 0, 0.35);
+  border-radius: var(--ol-radius-sm);
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
   background-color: #000;
   background-repeat: no-repeat;
   pointer-events: none;
   overflow: hidden;
+  z-index: 5;
 }
 
-.ol-mediaplayer-sprite-time {
+.ol-vjs-sprite-time {
   position: absolute;
   left: 0;
   right: 0;
@@ -3283,6 +3341,24 @@ html.dark .ol-grid-check {
   color: #fff;
   text-align: center;
   background: rgba(0, 0, 0, 0.6);
+}
+
+/* 没有精灵图（后端未装 ffmpeg 等）时只显示时间的小标签。 */
+.ol-vjs-sprite.is-time-only {
+  width: auto;
+  height: auto;
+  padding: 2px 6px;
+  border: none;
+  border-radius: var(--ol-radius-sm);
+  background: rgba(0, 0, 0, 0.78);
+}
+
+.ol-vjs-sprite.is-time-only .ol-vjs-sprite-time {
+  position: static;
+  padding: 0;
+  background: transparent;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 /* ---- 文件清单 ---- */

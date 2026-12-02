@@ -42,6 +42,7 @@
     "pinia": "^3.0.4",
     "pptx-preview": "^1.0.7",
     "three": "0.186.1",
+    "video.js": "^8.24.2",
     "vue": "3.5.22",
     "vue-echarts": "^7.0.3",
     "vue-router": "^4.6.5",

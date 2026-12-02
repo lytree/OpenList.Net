@@ -1,14 +1,14 @@
-import { computed, defineComponent, ref, type PropType } from "vue"
+import { computed, defineComponent, ref, watch, type PropType } from "vue"
 import { useRoute, useRouter } from "vue-router"
-import { UiButton, UiSelect, UiSelectOption, UiSwitch, UiTag } from "~/ui"
+import { UiButton, UiSwitch, UiTag } from "~/ui"
 import { pathDir, pathJoin } from "~/utils/path"
 import { humanSize } from "~/utils/format"
 import { useSettingsStore } from "~/stores/settings"
 import { t } from "~/i18n"
+import VideoJsStage from "~/components/player/VideoJsStage"
 import type { Obj } from "~/api/types"
 import type { PreviewChildProps } from "./types"
 
-const RATES = [0.5, 0.75, 1, 1.25, 1.5, 2]
 const AUTO_NEXT_KEY = "preview_video_auto_next"
 
 /** 播放列表条目：优先用宿主注入的完整列表，退回后端 `related` 的序列信息。 */
@@ -21,8 +21,8 @@ interface PlaylistEntry {
  * 视频预览。
  *
  * 媒体源直接用 `/p/{path}`（后端签名代理，支持 Range，拖动进度条不会整份重下）。
- * 不做 HLS/ASS/artplayer：先把「能播、能切集、能自动连播」做稳，
- * 字幕/多轨等交给后续 milestone。
+ * 播放内核与媒体详情页共用 `VideoJsStage`（本地打包的 Video.js）：控制条、全屏、
+ * 画中画、倍速与字幕都交给它，这里只保留「同目录切集 / 自动连播」这一层。
  *
  * 播放列表：宿主会注入「同目录全部视频」，这是切上一集/下一集的主来源；
  * 后端 `related`（同目录同前缀兄弟）只在目录列表拿不到时兜底。
@@ -44,10 +44,16 @@ export default defineComponent({
     // 视频自动播放由设置项 video_autoplay 控制（默认关）。
     const autoplay = settings.getBool("video_autoplay")
 
-    const videoRef = ref<HTMLVideoElement | null>(null)
-    const rate = ref(1)
     const autoNext = ref(localStorage.getItem(AUTO_NEXT_KEY) !== "false")
     const failed = ref(false)
+
+    // 宿主切换播放列表条目时组件不重建（只有 path/src 变化），失败态要跟着新片源复位。
+    watch(
+      () => props.src,
+      () => {
+        failed.value = false
+      },
+    )
 
     /** 播放列表 = 宿主给的「同目录视频」，拿不到时退回后端 related，按名字排序保证顺序稳定。 */
     const playlist = computed<PlaylistEntry[]>(() => {
@@ -102,18 +108,9 @@ export default defineComponent({
       if (autoNext.value) playNext()
     }
 
-    function onRateChange(value: string | number | boolean) {
-      rate.value = Number(value)
-      if (videoRef.value) videoRef.value.playbackRate = rate.value
-    }
-
     function onToggleAutoNext(value: string | number | boolean) {
       autoNext.value = Boolean(value)
       localStorage.setItem(AUTO_NEXT_KEY, String(autoNext.value))
-    }
-
-    function onLoadedMetadata() {
-      if (videoRef.value) videoRef.value.playbackRate = rate.value
     }
 
     return () => (
@@ -122,15 +119,10 @@ export default defineComponent({
           {failed.value ? (
             <div class="ol-preview-empty">{t("home.preview.play_failed")}</div>
           ) : (
-            <video
-              ref={videoRef}
-              class="ol-media-el"
+            <VideoJsStage
               src={props.src}
-              controls={true}
               autoplay={autoplay}
-              playsinline={true}
               onEnded={onEnded}
-              onLoadedmetadata={onLoadedMetadata}
               onError={() => (failed.value = true)}
             />
           )}
@@ -147,16 +139,6 @@ export default defineComponent({
               size="small"
               onUpdate:modelValue={onToggleAutoNext}
             />
-            <UiSelect
-              modelValue={rate.value}
-              size="xs"
-              style={{ width: "92px" }}
-              onUpdate:modelValue={onRateChange}
-            >
-              {RATES.map((value) => (
-                <UiSelectOption key={value} label={`${value}x`} value={value} />
-              ))}
-            </UiSelect>
             <UiButton size="small" disabled={playlist.value.length <= 1} onClick={playPrev}>
               {t("home.preview.prev")}
             </UiButton>
