@@ -151,6 +151,21 @@ public class SettingServiceTests
         await Assert.That(byKey["move_task_threads_num"].Value).IsEqualTo("5");
     }
 
+    [Test]
+    public async Task DefaultSettings_Registers_Code_Provider_Api_Url()
+    {
+        // 回归：media_code_api_url 曾漏注册 —— 设置页看不到该键，而 CodeMetadataProvider
+        // 只认这个键，于是番号 provider 永远处于「未配置」。这条断言防止再次漏掉。
+        var byKey = DbInitializer.DefaultSettings.ToDictionary(d => d.Key, StringComparer.Ordinal);
+
+        await Assert.That(byKey).ContainsKey("media_code_api_url");
+        var def = byKey["media_code_api_url"];
+        await Assert.That(def.Value).IsEqualTo("");
+        await Assert.That(def.Group).IsEqualTo(12);
+        await Assert.That(def.Flag).IsEqualTo(SettingFlag.Private);
+        await Assert.That(def.Type).IsEqualTo(SettingValueType.Text);
+    }
+
     private static OpenListDbContext BuildContext()
     {
         var conn = new SqliteConnection("DataSource=:memory:");

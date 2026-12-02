@@ -658,6 +658,11 @@ public static class DbInitializer
         // TMDB 与 OpenSubtitles 的 API Key 属于私有配置，只对管理员可见。
         ("media_tmdb_api_key", "", SettingValueType.String, SettingFlag.Private, 12, null),
         ("media_default_provider", "tmdb", SettingValueType.String, SettingFlag.Private, 12, "tmdb"),
+        // 番号域刮削源的 JSON API 模板（含 {code} 占位符）。CodeMetadataProvider 只认这个键：
+        // 之前漏注册导致设置页看不到它，番号 provider 永远处于「未配置」——
+        // 老库升级时由 SeedDefaultSettingsAsync 补行，不需要手工插库。
+        // Text 而不是 String：模板里有查询串与占位符，单行输入框编辑体验太差。
+        ("media_code_api_url", "", SettingValueType.Text, SettingFlag.Private, 12, null),
         ("media_metadata_language", "zh-CN", SettingValueType.String, SettingFlag.Public, 12, "zh-CN,zh-TW,en-US,ja-JP"),
         ("media_opensubtitles_api_key", "", SettingValueType.String, SettingFlag.Private, 12, null),
         ("media_subtitle_language", "zh-cn", SettingValueType.String, SettingFlag.Public, 12, "zh-cn,zh-tw,en"),
