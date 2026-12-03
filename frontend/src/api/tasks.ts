@@ -29,6 +29,10 @@ export const TASK_TYPES = [
   "transmission_transfer",
   "thunder_down",
   "thunder_transfer",
+  "115_down",
+  "115_transfer",
+  "pikpak_down",
+  "pikpak_transfer",
 ] as const
 
 export type TaskTypeKey = (typeof TASK_TYPES)[number]

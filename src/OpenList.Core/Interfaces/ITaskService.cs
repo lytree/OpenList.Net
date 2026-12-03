@@ -42,6 +42,14 @@ public enum TaskType
     ThunderDown,
     /// <summary>迅雷云离线下载转移。</summary>
     ThunderTransfer,
+    /// <summary>115 云离线下载。</summary>
+    Pan115Down,
+    /// <summary>115 云离线下载转移。</summary>
+    Pan115Transfer,
+    /// <summary>PikPak 云离线下载。</summary>
+    PikPakDown,
+    /// <summary>PikPak 云离线下载转移。</summary>
+    PikPakTransfer,
 }
 
 /// <summary>

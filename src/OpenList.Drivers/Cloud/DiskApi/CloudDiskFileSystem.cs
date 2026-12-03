@@ -258,7 +258,10 @@ public abstract class CloudDiskDriverBase : CloudDriverBase, IFileSystemLinkProv
         return path.StartsWith('/') ? path : "/" + path;
     }
 
-    /// <summary>解析路径对应的云端节点（供子类读取 id 使用）。</summary>
+    /// <summary>解析路径对应的云端节点（供驱动内部读取 id，如提交云离线下载任务）。</summary>
+    public Task<CloudDiskNode?> ResolvePathAsync(string path, CancellationToken ct = default)
+        => ResolveNodeAsync(path, ct);
+
     protected async Task<CloudDiskNode?> ResolveNodeAsync(string path, CancellationToken ct)
     {
         var fs = _fs ?? throw new InvalidOperationException($"{DriverName} driver is not initialized");

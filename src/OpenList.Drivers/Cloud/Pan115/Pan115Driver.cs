@@ -15,7 +15,7 @@ namespace OpenList.Drivers.Cloud.Pan115;
 /// 定位与 PikPak 一致：作为"云下载来源"，用既有复制/下载任务把内容转存到目标存储。
 /// </para>
 /// </summary>
-public sealed class Pan115Driver : CloudDiskDriverBase
+public sealed partial class Pan115Driver : CloudDiskDriverBase
 {
     /// <summary>Web API 根地址。</summary>
     internal const string ApiUrl = "https://webapi.115.com";

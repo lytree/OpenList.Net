@@ -44,6 +44,7 @@ public sealed class OfflineDownloadService : IOfflineDownloadService
     private readonly Func<IFileSystemService> _fsFactory;
     private readonly IServiceScopeFactory _scopes;
     private readonly IHttpClientFactory _http;
+    private readonly MountService _mount;
 
     /// <summary>
     /// 创建离线下载编排服务实例。
@@ -56,12 +57,14 @@ public sealed class OfflineDownloadService : IOfflineDownloadService
         ITaskService tasks,
         Func<IFileSystemService> fsFactory,
         IServiceScopeFactory scopes,
-        IHttpClientFactory http)
+        IHttpClientFactory http,
+        MountService mount)
     {
         _tasks = tasks;
         _fsFactory = fsFactory;
         _scopes = scopes;
         _http = http;
+        _mount = mount;
     }
 
     /// <summary>
@@ -90,6 +93,8 @@ public sealed class OfflineDownloadService : IOfflineDownloadService
             "qbit" or "qbittorrent" => (TaskType.QbitDown, TaskType.QbitTransfer, BuildQbitAsync),
             "transmission" => (TaskType.TransmissionDown, TaskType.TransmissionTransfer, BuildTransmissionAsync),
             "thunder" => (TaskType.ThunderDown, TaskType.ThunderTransfer, BuildThunderAsync),
+            "115" or "115 cloud" or "115cloud" => (TaskType.Pan115Down, TaskType.Pan115Transfer, BuildPan115Async),
+            "pikpak" => (TaskType.PikPakDown, TaskType.PikPakTransfer, BuildPikPakAsync),
             // 空工具名回退 SimpleHttp：它无需任何配置，是唯一"一定可用"的工具。
             "" or "simplehttp" or "simple_http" or "simple" => (TaskType.OfflineDownload, TaskType.OfflineDownloadTransfer, BuildSimpleHttpAsync),
             _ => ((TaskType)(-1), (TaskType)(-1), (Func<CancellationToken, Task<IOfflineDownloadTool>>)null!),
@@ -486,6 +491,20 @@ public sealed class OfflineDownloadService : IOfflineDownloadService
             parentId,
             loadLatestRefreshToken: () => GetSettingAsync("thunder_refresh_token", ""),
             persistRefreshToken: value => SaveSettingAsync("thunder_refresh_token", value));
+    }
+
+    // 115 / PikPak 的云离线下载：临时目录设置指向对应云盘挂载内的路径，
+    // 真正的提交/查询由驱动（IOfflineDownloadDriver）完成。
+    private async Task<IOfflineDownloadTool> BuildPan115Async(CancellationToken ct)
+    {
+        var tempDir = await GetSettingAsync("115_temp_dir", "");
+        return new CloudOfflineTool("115 Cloud", tempDir, _mount, _fsFactory);
+    }
+
+    private async Task<IOfflineDownloadTool> BuildPikPakAsync(CancellationToken ct)
+    {
+        var tempDir = await GetSettingAsync("pikpak_temp_dir", "");
+        return new CloudOfflineTool("PikPak", tempDir, _mount, _fsFactory);
     }
 
     // 构建服务端自带的直连下载器（无需配置）。

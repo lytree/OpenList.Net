@@ -1,0 +1,66 @@
+# 更新日志
+
+本项目遵循语义化版本，发布包由 `v*` tag 触发构建（见 `.github/workflows/release.yml`）。
+格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，日期为 tag 创建日期。
+
+## [0.5.0-beta.15] - 2026-12-03
+
+### 新增
+
+- **播放器切换为 Video.js**：控制条、倍速、字幕轨道与时间轴预览统一由 `VideoJsStage` 提供，媒体播放页与文件预览共用同一实现。
+- **115 / PikPak 云离线下载**（P1-4）：
+  - Core 新增 `IOfflineDownloadDriver`（提交 / 列表 / 删除云任务），由 `Pan115Driver`、`PikPakDriver` 实现；
+  - 新增 `CloudOfflineTool`，在 `115_temp_dir` / `pikpak_temp_dir` 下为每个任务建云端子目录，轮询完成后取回产物，再走既有 transfer 阶段；
+  - 115 的「添加任务」使用 `lixian.115.com` 的 m115 加密报文（`M115Crypto`，移植自 `SheltonZhu/115driver`）；
+  - 工具在 `/api/public/offline_download_tools` 中以 `115 Cloud` / `PikPak` 暴露，新增任务类型 `115_down` / `115_transfer` / `pikpak_down` / `pikpak_transfer`，前端任务中心同步展示。
+  - 注意：两条链路尚未在真实账号上验证。
+
+### 修复
+
+- 注册 `media_code_api_url` 设置项并补齐媒体设置文案，避免设置页出现未翻译键与保存后失效。
+
+## [0.5.0-beta.14] - 2026-12-02
+
+### 新增
+
+- **接入迅雷下载**（thunder:// 推送与云离线工具）：
+  - 前端文件行 / 右键菜单 / 手机端「更多」新增「用迅雷下载」，直链转 `thunder://` 交给本机客户端；
+  - 后端新增 Thunder 离线下载工具：refresh_token 续期、验证码签名、任务增删查，产物取回后走 transfer；
+  - 新增 `thunder_refresh_token` / `device_id` / `offline_parent_id` 设置与 Thunder 工具发现；
+  - 新增 `IOfflineDownloadFetcher` 与 `thunder_down` / `thunder_transfer` 任务类型，补充 9 个迅雷工具单测。
+
+## [0.5.0-beta.13] - 2026-12-01
+
+### 新增
+
+- **人物身份治理**：新增 `IMediaPersonService` / `MediaPersonService`，支持别名整体替换与人物合并（旧 id 沿合并链解析到目标），补 `/api/media/persons/{id}/{merge,aliases}`。
+- **元数据复核**：新增 `IMediaReviewService` / `MediaReviewService` 与字段所有权（manual 优先），补 `/api/media/review/*` 与前端 MediaReview 管理页。
+- **字幕**：`ISubtitleService` 增加条目字幕列表与原文读取，播放器支持字幕轨道切换。
+- **CLI**：新增 `diagnostics` 诊断包命令（`report.json` + 脱敏配置 + 最近日志）。
+- 迁移 `AddMediaReviewAndPersonMerge`（sqlite + postgres 各一份）；桌面端本地化文案与启动流程更新。
+
+## [0.5.0-beta.12] - 2026-11-30
+
+### 变更
+
+- 紫色主题界面强化：氛围光、品牌渐变与层次统一。
+
+## [0.5.0-beta.11] - 2026-11-30
+
+### 变更
+
+- CI 拆分：`main` 分支只构建并跑单元测试，打包改由 `v*` tag 发布触发。
+
+## [0.5.0-beta.10] - 2026-11-28
+
+### 变更
+
+- 前端整体观感对齐 shadcn/ui，移除 Element Plus，表格引擎保留 vxe。
+
+[未发布]: https://github.com/lytree/OpenList.Net/compare/v0.5.0-beta.15...main
+[0.5.0-beta.15]: https://github.com/lytree/OpenList.Net/releases/tag/v0.5.0-beta.15
+[0.5.0-beta.14]: https://github.com/lytree/OpenList.Net/releases/tag/v0.5.0-beta.14
+[0.5.0-beta.13]: https://github.com/lytree/OpenList.Net/releases/tag/v0.5.0-beta.13
+[0.5.0-beta.12]: https://github.com/lytree/OpenList.Net/releases/tag/v0.5.0-beta.12
+[0.5.0-beta.11]: https://github.com/lytree/OpenList.Net/releases/tag/v0.5.0-beta.11
+[0.5.0-beta.10]: https://github.com/lytree/OpenList.Net/releases/tag/v0.5.0-beta.10

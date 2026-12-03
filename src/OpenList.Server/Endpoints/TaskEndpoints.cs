@@ -242,6 +242,10 @@ public static class TaskEndpoints
         ["transmission_transfer"] = TaskType.TransmissionTransfer,
         ["thunder_down"] = TaskType.ThunderDown,
         ["thunder_transfer"] = TaskType.ThunderTransfer,
+        ["115_down"] = TaskType.Pan115Down,
+        ["115_transfer"] = TaskType.Pan115Transfer,
+        ["pikpak_down"] = TaskType.PikPakDown,
+        ["pikpak_transfer"] = TaskType.PikPakTransfer,
     };
 
     private static bool TryParseType(string? value, out TaskType type)

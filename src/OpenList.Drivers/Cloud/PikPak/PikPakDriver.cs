@@ -16,7 +16,7 @@ namespace OpenList.Drivers.Cloud.PikPak;
 /// 把 PikPak 上的内容通过既有复制/下载任务转存到目标存储，读取能力已足够。
 /// </para>
 /// </summary>
-public sealed class PikPakDriver : CloudDiskDriverBase
+public sealed partial class PikPakDriver : CloudDiskDriverBase
 {
     /// <summary>API 根地址。</summary>
     internal const string ApiUrl = "https://api-drive.mypikpak.com";

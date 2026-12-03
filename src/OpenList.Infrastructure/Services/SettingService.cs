@@ -15,6 +15,7 @@ public sealed class SettingService : ISettingService
     private readonly OpenListDbContext _db;
     private readonly AppConfiguration _appConfig;
     private readonly TimeProvider _time;
+    private readonly MountService? _mount;
     private List<SettingItem>? _cache;
 
     /// <summary>
@@ -23,11 +24,14 @@ public sealed class SettingService : ISettingService
     /// <param name="db">EF Core 数据库上下文。</param>
     /// <param name="appConfig">应用配置（用于轮换 JWT 密钥等）。</param>
     /// <param name="time">时间源（可选，默认系统时区）。</param>
-    public SettingService(OpenListDbContext db, AppConfiguration appConfig, TimeProvider? time = null)
+    public SettingService(
+        OpenListDbContext db, AppConfiguration appConfig, TimeProvider? time = null,
+        MountService? mount = null)
     {
         _db = db;
         _appConfig = appConfig;
         _time = time ?? TimeProvider.System;
+        _mount = mount;
     }
 
     /// <summary>
@@ -174,7 +178,8 @@ public sealed class SettingService : ISettingService
         // 而公开端点可能被频繁调用，缓存反而增加「读到的不是最新配置」的风险面。
         var values = await _db.Settings.AsNoTracking()
             .Where(s => s.Key == "aria2_uri" || s.Key == "qbittorrent_url" || s.Key == "transmission_uri"
-                || s.Key == "thunder_refresh_token")
+                || s.Key == "thunder_refresh_token"
+                || s.Key == "115_temp_dir" || s.Key == "pikpak_temp_dir")
             .ToDictionaryAsync(s => s.Key, s => s.Value ?? "", ct);
 
         var tools = new List<string> { "SimpleHttp" };
@@ -184,12 +189,27 @@ public sealed class SettingService : ISettingService
         if (IsConfigured(values, "qbittorrent_url")) tools.Add("qBittorrent");
         if (IsConfigured(values, "transmission_uri")) tools.Add("Transmission");
         if (IsConfigured(values, "thunder_refresh_token")) tools.Add("Thunder");
+        // 115 / PikPak 需要临时目录指向对应云盘挂载，且该挂载的驱动实现了云离线接口。
+        if (IsCloudOfflineReady(values, "115_temp_dir")) tools.Add("115 Cloud");
+        if (IsCloudOfflineReady(values, "pikpak_temp_dir")) tools.Add("PikPak");
         return Resp<string[]>.Ok(tools.ToArray());
     }
 
     /// <summary>工具地址是否已配置（空/空白视为未启用）。</summary>
     private static bool IsConfigured(Dictionary<string, string> values, string key)
         => values.TryGetValue(key, out var v) && !string.IsNullOrWhiteSpace(v);
+
+    /// <summary>
+    /// 云离线工具是否可用：临时目录已配置，且其所在挂载的驱动实现了
+    /// <see cref="OpenList.Core.Drivers.IOfflineDownloadDriver"/>。
+    /// 未注入挂载服务时（单测/CLI）退化为「仅检查目录非空」。
+    /// </summary>
+    private bool IsCloudOfflineReady(Dictionary<string, string> values, string key)
+    {
+        if (!IsConfigured(values, key)) return false;
+        if (_mount is null) return true;
+        return _mount.FindDriverForPath(values[key]) is OpenList.Core.Drivers.IOfflineDownloadDriver;
+    }
 
     /// <summary>
     /// 返回归档读取器支持的压缩包扩展名列表。

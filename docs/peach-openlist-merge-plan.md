@@ -42,7 +42,7 @@ P0 / P1 的产品项（任务中心写操作、统计页 / 标记·未看、资�
 | 文件管理（列表/上传/下载/复制/移动/批量/搜索/归档/预览） | ✓ | ◐ 目录浏览 | ✓ 完整 | 保持 |
 | 存储驱动 | 89 个 | 本地 / SMB / 115 / PikPak（经 CloudDrive2） | 9 个（Local / S3 / WebDAV / FTP / SFTP / SMB / AliyundriveOpen / 115 / PikPak；后两个只读）+ 地基 | P2-4 逐个移植（云驱动 3 / 89） |
 | WebDAV / S3 / FTP / SFTP 服务端 | ✓ | ✗ | ✓ | 保持 |
-| 离线下载 | aria2/qbit/transmission/115/pikpak/thunder… | 115（CD2 gRPC）/PikPak/qBittorrent **+ 番号/磁力搜索 + 完成后整理入库** | ✓ 4 个工具 + 资源搜索 + 想看→下载→扫描入库；115 / PikPak **驱动**已有（只读云下载来源），但对应**离线下载工具**缺 | P1-2 已落地（云工具见 P1-4） |
+| 离线下载 | aria2/qbit/transmission/115/pikpak/thunder… | 115（CD2 gRPC）/PikPak/qBittorrent **+ 番号/磁力搜索 + 完成后整理入库** | ✓ 6 个工具（SimpleHttp / Aria2 / qBittorrent / Transmission / Thunder / 115 Cloud / PikPak）+ 资源搜索 + 想看→下载→扫描入库 | P1-2/P1-4 已落地（云工具 2026-12-02） |
 | 元数据刮削 | ✗ | 多源 + 字段所有权 + NFO 读写 + 人工复核 + 合并 | TMDB / 番号 / OpenSubtitles，NFO 读写（Kodi 兼容）；**字段所有权 + 低置信人工复核已落地**；多源合并未做 | P2-3（部分落地） |
 | 媒体库 / 海报墙 / 筛选 | ✗ | ✓ | ✓ | §4 美化 |
 | 播放 | 预览级 | 内嵌 + 外部播放器 + 字幕轨道 + 倍速 + 旋转 + 时间轴预览 + 沉浸模式 | 内嵌 `<video>` + 字幕搜索 + **多字幕轨道切换 + 画面旋转** + 外部播放器 + 倍速 + 时间轴预览 + 沉浸路由 + 片头卡 / 下一集浮层 | P2-1 / §4.3 已落地 |
@@ -177,12 +177,15 @@ P0 / P1 的产品项（任务中心写操作、统计页 / 标记·未看、资�
 
 ### P1-4 115 / PikPak 云离线下载工具
 
-- **现状（2026-12-01 复核）**：**未做**。`IOfflineDownloadTool` 的实现只有 Aria2 / qBittorrent / Transmission / SimpleHttp；
-  `set_115` / `set_115_open` / `set_pikpak` 设置路由存在但没有对应工具。
-  **注意**：115 / PikPak 的**存储驱动**已于 2026-10-25 落地（`Cloud/Pan115`、`Cloud/PikPak`，`NoUpload => true`，只读「云下载来源」），
-  缺的是「把磁力/链接提交给 115 / PikPak 去离线下载」这一层工具 —— 驱动 ≠ 下载工具。
-- **方案**：按 OpenList Go 的 `offline_download_tool` 语义实现 `Pan115Tool`（Open API）与 `PikPakTool`（复用 AliyundriveOpen 已有的 OAuth 刷新地基），两者都走「提交 → 轮询状态 → 文件落盘到挂载目录」；
-  驱动层已存在（P2-4），因此只剩工具层待实现。
+- **现状（2026-12-02 落地）**：按 Go `internal/offline_download/{115,pikpak}` 的语义补齐。
+  新增 Core 接口 `IOfflineDownloadDriver`（提交 / 列表 / 删除云任务），由 `Pan115Driver` / `PikPakDriver` 实现；
+  `CloudOfflineTool` 负责在 `115_temp_dir` / `pikpak_temp_dir` 下为每个任务建独立云端子目录，
+  轮询完成后把产物取回本地临时目录，再交给既有 transfer 阶段上传。
+  115 的「添加任务」走 `lixian.115.com` 的 m115 加密报文（`M115Crypto`，移植自 `SheltonZhu/115driver`）。
+  工具在 `/api/public/offline_download_tools` 中以 `115 Cloud` / `PikPak` 暴露，任务类型为
+  `115_down/115_transfer`、`pikpak_down/pikpak_transfer`。
+- **注意**：两条链路均**未在真实账号上验证**（与迅雷工具同一状态）；115 Cookie / PikPak 账号仍由存储挂载提供，
+  工具本身不需要额外凭据设置。
 
 ### P2-1 视频时间轴预览 / 悬停预览
 
@@ -289,7 +292,7 @@ P0 / P1 的产品项（任务中心写操作、统计页 / 标记·未看、资�
   - **筛选条多选 + 空态（P3，2026-11-30 补齐）**：`genres` / `years` 逗号分隔 OR 查询与横向 chips 多选、
     已选数量角标；海报墙空态改为图标位 + 说明 + 登录态「去管理台扫描」。
 - **仍缺**（按优先级）：
-  1. **P2**：115 / PikPak 工具、云驱动（当前 9 个具体驱动 vs Go ~89）；人物合并 / 别名与字段所有权已于 2026-12-01 补齐，见 §8.2。
+  1. **P2**：云驱动（当前 9 个具体驱动 vs Go ~89）；115 / PikPak 离线下载工具已于 2026-12-02 落地，见 §P1-4。
 - **文档修正**：
   - `AGENTS.md` 的 torrent「8 个 stub」→ `parse` / `upload_parse` / `rapid_upload` 已实现，仅 `generate` 与旧 `list|info|add|cancel` 为 501。
   - `AGENTS.md` 用例数 665 → 655 → 667 → 673（新增 `MediaTagTests` 10 + `MediaSpriteTests` 2 + `MediaSearchTests` 6）。
@@ -327,8 +330,9 @@ P0 / P1 的产品项（任务中心写操作、统计页 / 标记·未看、资�
 ### 8.3 仍然存在的差距（按优先级）
 
 1. **P2 云驱动**：9 个具体驱动 / 89 个；115 / PikPak 只读（`NoUpload => true`），其余 14 个待移植。
-2. **P2 115 / PikPak 离线下载工具**：`set_115` / `set_115_open` / `set_pikpak` 路由在，
-   `IOfflineDownloadTool` 的实现仍只有 Aria2 / Qbit / Transmission / SimpleHttp。
+2. ~~**P2 115 / PikPak 离线下载工具**~~ **已落地（2026-12-02）**：`IOfflineDownloadDriver` +
+   `CloudOfflineTool`，工具名 `115 Cloud` / `PikPak`，任务类型 `115_down/115_transfer`、
+   `pikpak_down/pikpak_transfer`。未在真实账号验证。
 3. **关注更新流**：仅 TMDB `combined_credits`（`TmdbPersonFeedProvider`），RSS / 站点连接器未做。
 4. **OpenList 底座**：BitTorrent 无下载引擎（`/api/fs/torrent/generate` 与遗留 `list|info|add|cancel` 均为 501）；
    `IFileSystemDirectUploader` / `IFileSystemWithDetails` 无实现；`/debug/pprof/*` 无；`search_index=bleve` 回退实时搜索。

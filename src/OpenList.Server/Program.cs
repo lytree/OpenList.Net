@@ -222,7 +222,8 @@ builder.Services.AddHttpClient("offline_download_simple_http")
 // The Func only captures sp, so building OfflineDownloadService never resolves IFileSystemService.
 builder.Services.AddSingleton<Func<IFileSystemService>>(sp => () => sp.GetRequiredService<IFileSystemService>());
 // IOfflineDownloadService is a singleton because it only depends on singletons
-// (ITaskService, IHttpClientFactory) + IServiceScopeFactory for the scoped ISettingService lookups,
+// (ITaskService, IHttpClientFactory, MountService) + IServiceScopeFactory for the scoped
+// ISettingService lookups,
 // plus the lazy Func<IFileSystemService>. Resolving it never triggers IFileSystemService construction.
 builder.Services.AddSingleton<IOfflineDownloadService, OfflineDownloadService>();
 // ITorrentService is a singleton — torrent parsing is stateless and only needs the
