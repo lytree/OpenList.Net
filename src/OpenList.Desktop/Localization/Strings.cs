@@ -56,6 +56,12 @@ internal static class Strings
 
         // ---------- dash ----------
         ["dash.coreTitle"] = "核心管理",
+        ["dash.pageTitle"] = "控制台",
+        ["dash.pageSubtitle"] = "启动核心、查看实时心跳与进程负载，一切尽在一屏。",
+        ["dash.statPort"] = "端口",
+        ["dash.statLatency"] = "响应",
+        ["dash.statAvg"] = "平均延迟",
+        ["dash.statUptime"] = "在线率",
         ["dash.core"] = "OpenList 核心",
         ["dash.start"] = "启动",
         ["dash.stop"] = "停止",
@@ -91,6 +97,7 @@ internal static class Strings
         ["dash.memoryTitle"] = "内存占用",
         ["dash.heartbeatHealthy"] = "健康",
         ["dash.heartbeatUnhealthy"] = "不健康",
+        ["dash.heartbeatIdle"] = "核心未运行。启动后开始采样心跳。",
         ["dash.openListDesc"] = "多存储文件列表程序",
         ["dash.rcloneDesc"] = "多平台挂载命令行程序",
         ["dash.openDocs"] = "打开文档",
@@ -198,6 +205,8 @@ internal static class Strings
         ["rcl.obscureError"] = "rclone obscure 异常: {0}",
 
         // ---------- log ----------
+        ["log.pageTitle"] = "日志",
+        ["log.pageSubtitle"] = "核心与桌面端的实时输出，可按级别与来源筛选。",
         ["log.pauseTip"] = "暂停 / 恢复 (Space)",
         ["log.refreshTip"] = "刷新 (Ctrl+R)",
         ["log.filterTip"] = "显示筛选器",
@@ -371,6 +380,12 @@ internal static class Strings
 
         // ---------- dash ----------
         ["dash.coreTitle"] = "Core management",
+        ["dash.pageTitle"] = "Console",
+        ["dash.pageSubtitle"] = "Start the core, watch live heartbeats and process load — everything on one screen.",
+        ["dash.statPort"] = "Port",
+        ["dash.statLatency"] = "Latency",
+        ["dash.statAvg"] = "Avg latency",
+        ["dash.statUptime"] = "Uptime",
         ["dash.core"] = "OpenList core",
         ["dash.start"] = "Start",
         ["dash.stop"] = "Stop",
@@ -406,6 +421,7 @@ internal static class Strings
         ["dash.memoryTitle"] = "Memory usage",
         ["dash.heartbeatHealthy"] = "Healthy",
         ["dash.heartbeatUnhealthy"] = "Unhealthy",
+        ["dash.heartbeatIdle"] = "The core is offline. Start it to begin sampling heartbeats.",
         ["dash.openListDesc"] = "Multi-storage file listing",
         ["dash.rcloneDesc"] = "Cross-platform mount CLI",
         ["dash.openDocs"] = "Open docs",
@@ -513,6 +529,8 @@ internal static class Strings
         ["rcl.obscureError"] = "rclone obscure error: {0}",
 
         // ---------- log ----------
+        ["log.pageTitle"] = "Logs",
+        ["log.pageSubtitle"] = "Live output from the core and desktop app, filterable by level and source.",
         ["log.pauseTip"] = "Pause / resume (Space)",
         ["log.refreshTip"] = "Refresh (Ctrl+R)",
         ["log.filterTip"] = "Show filters",

@@ -34,10 +34,23 @@
     </DataTemplate>
   </UserControl.Resources>
 
-  <Grid RowDefinitions="Auto,Auto,*,Auto" Margin="24,20" RowSpacing="12" MaxWidth="1200">
+  <Grid RowDefinitions="Auto,Auto,Auto,*,Auto" Margin="28,26,28,26" RowSpacing="12" MaxWidth="1200">
+
+    <!-- ===== 页面头 ===== -->
+    <Border Classes="card" Padding="18,16">
+      <StackPanel Orientation="Horizontal" Spacing="12">
+        <Border Classes="icon-chip" Width="34" Height="34">
+          <Path Classes="icon white" Data="{StaticResource I.FileText}" Width="18" Height="18" />
+        </Border>
+        <StackPanel Spacing="2" VerticalAlignment="Center">
+          <TextBlock Classes="h1" Text="{DynamicResource L.log.pageTitle}" />
+          <TextBlock Classes="muted" Text="{DynamicResource L.log.pageSubtitle}" />
+        </StackPanel>
+      </StackPanel>
+    </Border>
 
     <!-- ===== 工具条（上游 LogView toolbar） ===== -->
-    <Border Classes="card" Padding="12,10">
+    <Border Classes="card" Grid.Row="1" Padding="12,10">
       <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
         <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
           <Button Classes="btn-icon" Command="{Binding TogglePauseCommand}" ToolTip.Tip="{DynamicResource L.log.pauseTip}">
@@ -52,7 +65,7 @@
             <Path Classes="icon accent" Data="{StaticResource I.RefreshCw}" Width="16" Height="16" />
           </Button>
           <Button Classes="btn-icon" ToolTip.Tip="{DynamicResource L.log.filterTip}">
-            <Path Classes="icon white" Data="{StaticResource I.Filter}" Width="16" Height="16" />
+            <Path Classes="icon secondary" Data="{StaticResource I.Filter}" Width="16" Height="16" />
           </Button>
           <TextBox Text="{Binding SearchText}" PlaceholderText="{DynamicResource L.log.searchPlaceholder}" MinWidth="260"
                    VerticalAlignment="Center" Height="32" />
@@ -76,7 +89,7 @@
     </Border>
 
     <!-- ===== 筛选行 ===== -->
-    <Grid Grid.Row="1" ColumnDefinitions="Auto,Auto,*,Auto,Auto,Auto" ColumnSpacing="8">
+    <Grid Grid.Row="2" ColumnDefinitions="Auto,Auto,*,Auto,Auto,Auto" ColumnSpacing="8">
       <ComboBox SelectedIndex="{Binding LevelIndex}" MinHeight="30" MinWidth="110" FontSize="12">
         <ComboBoxItem Content="{DynamicResource L.log.levelAll}" />
         <ComboBoxItem Content="{DynamicResource L.log.levelInfo}" />
@@ -96,7 +109,7 @@
     </Grid>
 
     <!-- ===== 日志表格 ===== -->
-    <Border Classes="card" Grid.Row="2" Padding="4">
+    <Border Classes="card" Grid.Row="3" Padding="4">
       <controls:LogTable x:Name="Table"
                          Rows="{Binding Filtered}"
                          Columns="{Binding TableColumns}"
@@ -107,7 +120,7 @@
     </Border>
 
     <!-- ===== 底部状态条 ===== -->
-    <Grid Grid.Row="3" ColumnDefinitions="*,Auto">
+    <Grid Grid.Row="4" ColumnDefinitions="*,Auto">
       <TextBlock Text="{Binding StatusText}" Classes="muted" />
       <TextBlock Grid.Column="1" Text="{Binding RecordsText}" Classes="muted" />
     </Grid>

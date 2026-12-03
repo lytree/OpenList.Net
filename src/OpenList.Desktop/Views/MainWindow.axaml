@@ -5,48 +5,57 @@
         x:Class="OpenList.Desktop.Views.MainWindow"
         x:DataType="vm:MainWindowViewModel"
         Title="OpenList Desktop"
-        Width="1150" Height="720"
-        MinWidth="900" MinHeight="600"
+        Width="1180" Height="740"
+        MinWidth="920" MinHeight="600"
         WindowStartupLocation="CenterScreen"
-        Background="{DynamicResource Brush.BgSecondary}">
+        Background="{DynamicResource Brush.Canvas}">
 
   <Window.Styles>
+    <!-- ===== 侧栏导航 ===== -->
     <Style Selector="ListBox.nav">
       <Setter Property="Background" Value="Transparent" />
-      <Setter Property="Padding" Value="0,6" />
+      <Setter Property="Padding" Value="0,2" />
+      <Setter Property="BorderThickness" Value="0" />
     </Style>
     <Style Selector="ListBox.nav > ListBoxItem">
       <Setter Property="Padding" Value="0" />
-      <Setter Property="Margin" Value="0" />
-      <Setter Property="CornerRadius" Value="0" />
+      <Setter Property="Margin" Value="10,2" />
+      <Setter Property="CornerRadius" Value="10" />
       <Setter Property="Background" Value="Transparent" />
-      <Setter Property="MinHeight" Value="44" />
+      <Setter Property="MinHeight" Value="40" />
+      <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+      <Setter Property="Transitions">
+        <Transitions>
+          <BrushTransition Property="Background" Duration="0:0:0.15" />
+        </Transitions>
+      </Setter>
     </Style>
     <Style Selector="ListBox.nav > ListBoxItem:pointerover /template/ ContentPresenter">
-      <Setter Property="Background" Value="{DynamicResource Brush.NavHover}" />
+      <Setter Property="Background" Value="{DynamicResource Brush.SidebarHover}" />
     </Style>
     <Style Selector="ListBox.nav > ListBoxItem:selected /template/ ContentPresenter">
-      <Setter Property="Background" Value="{DynamicResource Brush.NavSelected}" />
+      <Setter Property="Background" Value="{DynamicResource Brush.SidebarActive}" />
     </Style>
     <Style Selector="ListBox.nav > ListBoxItem TextBlock">
-      <Setter Property="Foreground" Value="{DynamicResource Brush.TextMain}" />
+      <Setter Property="Foreground" Value="{DynamicResource Brush.SidebarMuted}" />
       <Setter Property="FontSize" Value="13" />
       <Setter Property="FontWeight" Value="Medium" />
     </Style>
     <Style Selector="ListBox.nav > ListBoxItem:selected TextBlock">
-      <Setter Property="Foreground" Value="{DynamicResource Brush.Accent}" />
+      <Setter Property="Foreground" Value="{DynamicResource Brush.SidebarText}" />
+      <Setter Property="FontWeight" Value="SemiBold" />
     </Style>
     <Style Selector="ListBox.nav > ListBoxItem:pointerover TextBlock">
-      <Setter Property="Foreground" Value="{DynamicResource Brush.Accent}" />
+      <Setter Property="Foreground" Value="{DynamicResource Brush.SidebarText}" />
     </Style>
     <Style Selector="ListBox.nav > ListBoxItem Path.icon">
-      <Setter Property="Stroke" Value="{DynamicResource Brush.TextMain}" />
+      <Setter Property="Stroke" Value="{DynamicResource Brush.SidebarMuted}" />
     </Style>
     <Style Selector="ListBox.nav > ListBoxItem:selected Path.icon">
-      <Setter Property="Stroke" Value="{DynamicResource Brush.Accent}" />
+      <Setter Property="Stroke" Value="{DynamicResource Brush.SidebarAccent}" />
     </Style>
     <Style Selector="ListBox.nav > ListBoxItem:pointerover Path.icon">
-      <Setter Property="Stroke" Value="{DynamicResource Brush.Accent}" />
+      <Setter Property="Stroke" Value="{DynamicResource Brush.SidebarText}" />
     </Style>
     <Style Selector="ListBox.nav > ListBoxItem Rectangle.navbar">
       <Setter Property="IsVisible" Value="False" />
@@ -54,33 +63,63 @@
     <Style Selector="ListBox.nav > ListBoxItem:selected Rectangle.navbar">
       <Setter Property="IsVisible" Value="True" />
     </Style>
+
+    <!-- ===== 侧栏幽灵按钮 ===== -->
+    <Style Selector="Button.sidebar-btn">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="Foreground" Value="{DynamicResource Brush.SidebarMuted}" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="CornerRadius" Value="9" />
+      <Setter Property="Padding" Value="10,8" />
+      <Setter Property="MinHeight" Value="34" />
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="HorizontalContentAlignment" Value="Left" />
+      <Setter Property="Transitions">
+        <Transitions>
+          <BrushTransition Property="Background" Duration="0:0:0.15" />
+          <BrushTransition Property="Foreground" Duration="0:0:0.15" />
+        </Transitions>
+      </Setter>
+    </Style>
+    <Style Selector="Button.sidebar-btn:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource Brush.SidebarHover}" />
+    </Style>
+    <Style Selector="Button.sidebar-btn:pointerover">
+      <Setter Property="Foreground" Value="{DynamicResource Brush.SidebarText}" />
+    </Style>
   </Window.Styles>
 
-  <Grid ColumnDefinitions="150,*">
+  <Grid ColumnDefinitions="228,*">
 
-    <!-- ===== 侧边栏（上游 NavigationPage 复刻） ===== -->
-    <Border Background="{DynamicResource Brush.BgSecondary}"
+    <!-- ===== 侧边栏：深度墨色，作为全应用稳定框架 ===== -->
+    <Border Background="{DynamicResource Brush.Sidebar}"
             BorderBrush="{DynamicResource Brush.SidebarBorder}" BorderThickness="0,0,1,0">
       <Grid RowDefinitions="Auto,Auto,*,Auto">
 
-        <TextBlock Text="OpenList" FontSize="16" FontWeight="Bold"
-                   Foreground="{DynamicResource Brush.TextMain}"
-                   HorizontalAlignment="Center" Margin="0,22,0,6" />
-
-        <!-- 主题切换（ThemeSwitcher） -->
-        <Button Grid.Row="1" Classes="btn btn-secondary" Padding="10,5" MinHeight="30"
-                HorizontalAlignment="Center" Margin="0,4,0,8"
-                Command="{Binding ToggleThemeCommand}">
-          <StackPanel Orientation="Horizontal" Spacing="6">
-            <Panel>
-              <Path Classes="icon" Data="{StaticResource I.Sun}" Width="15" Height="15"
-                    IsVisible="{Binding !IsDarkTheme}" />
-              <Path Classes="icon" Data="{StaticResource I.Moon}" Width="15" Height="15"
-                    IsVisible="{Binding IsDarkTheme}" />
-            </Panel>
-            <TextBlock Text="{Binding ThemeToggleText}" FontSize="13" />
+        <!-- 品牌区 -->
+        <StackPanel Grid.Row="0" Margin="20,24,20,20" Spacing="0">
+          <StackPanel Orientation="Horizontal" Spacing="11">
+            <Border Width="34" Height="34" CornerRadius="10"
+                    Background="{DynamicResource Brush.AccentGradient}"
+                    BoxShadow="0 8 20 -8 #802C5BFF">
+              <Path Data="M9 10h14 M9 17h14 M9 24h8" Stroke="White" StrokeThickness="2.2"
+                    StrokeLineCap="Round" StrokeJoin="Round" />
+            </Border>
+            <StackPanel Spacing="2" VerticalAlignment="Center">
+              <TextBlock Text="OpenList" FontSize="16" FontWeight="Bold" LetterSpacing="0.2"
+                         FontFamily="{DynamicResource Font.Display}"
+                         Foreground="{DynamicResource Brush.SidebarText}" />
+              <TextBlock Text="DESKTOP CONSOLE" FontSize="8" FontWeight="SemiBold" LetterSpacing="1.9"
+                         Foreground="{DynamicResource Brush.SidebarMuted}" />
+            </StackPanel>
           </StackPanel>
-        </Button>
+        </StackPanel>
+
+        <!-- 分区标签 -->
+        <TextBlock Grid.Row="1" Text="MENU" Margin="24,0,0,4" FontSize="9"
+                   FontWeight="SemiBold" LetterSpacing="2"
+                   Foreground="{DynamicResource Brush.SidebarMuted}" />
 
         <!-- 导航 -->
         <ListBox Grid.Row="2" Classes="nav"
@@ -89,11 +128,12 @@
           <ListBox.ItemTemplate>
             <DataTemplate x:DataType="vm:NavItem">
               <Grid>
-                <Rectangle Classes="navbar" Width="3" HorizontalAlignment="Left"
-                           Fill="{DynamicResource Brush.Accent}" />
-                <StackPanel Orientation="Horizontal" Spacing="10"
-                            HorizontalAlignment="Center" Margin="14,12">
-                  <Path Classes="icon" Data="{Binding Icon}" Width="17" Height="17"
+                <Rectangle Classes="navbar" Width="3" Height="18" RadiusX="1.5" RadiusY="1.5"
+                           HorizontalAlignment="Left" VerticalAlignment="Center"
+                           Fill="{DynamicResource Brush.SidebarAccent}" />
+                <StackPanel Orientation="Horizontal" Spacing="11"
+                            HorizontalAlignment="Left" Margin="15,10">
+                  <Path Classes="icon sidebar" Data="{Binding Icon}" Width="17" Height="17"
                         VerticalAlignment="Center" />
                   <TextBlock Text="{Binding Title}" VerticalAlignment="Center" />
                 </StackPanel>
@@ -102,34 +142,79 @@
           </ListBox.ItemTemplate>
         </ListBox>
 
-        <!-- 底部 GitHub 入口 -->
-        <Button Grid.Row="3" Classes="btn-icon" HorizontalAlignment="Center" Margin="0,6,0,10"
-                Click="OnGitHubClick" ToolTip.Tip="{DynamicResource L.nav.githubTip}">
-          <Path Classes="icon secondary" Data="{StaticResource I.Github}" Width="18" Height="18" />
-        </Button>
+        <!-- 页脚：核心状态 + 主题 / GitHub -->
+        <StackPanel Grid.Row="3" Margin="12,6,12,14" Spacing="8">
+          <Border CornerRadius="12" Background="{DynamicResource Brush.SidebarCard}"
+                  BorderBrush="{DynamicResource Brush.SidebarBorder}" BorderThickness="1"
+                  Padding="12,10">
+            <Grid ColumnDefinitions="Auto,*">
+              <Panel Width="10" Height="10" VerticalAlignment="Center">
+                <Ellipse Width="10" Height="10" Fill="{DynamicResource Brush.Success}" Opacity="0.25"
+                         IsVisible="{Binding Dashboard.IsRunning}" />
+                <Ellipse Width="5" Height="5" Fill="{DynamicResource Brush.Success}"
+                         IsVisible="{Binding Dashboard.IsRunning}" />
+                <Ellipse Width="5" Height="5" Fill="{DynamicResource Brush.Danger}"
+                         IsVisible="{Binding !Dashboard.IsRunning}" />
+              </Panel>
+              <StackPanel Grid.Column="1" Margin="10,0,0,0" Spacing="1">
+                <TextBlock Text="CORE" FontSize="8" FontWeight="SemiBold" LetterSpacing="1.6"
+                           Foreground="{DynamicResource Brush.SidebarMuted}" />
+                <TextBlock Text="{DynamicResource L.dash.online}" FontSize="12" FontWeight="Medium"
+                           Foreground="{DynamicResource Brush.SidebarText}"
+                           IsVisible="{Binding Dashboard.IsRunning}" />
+                <TextBlock Text="{DynamicResource L.dash.offline}" FontSize="12" FontWeight="Medium"
+                           Foreground="{DynamicResource Brush.SidebarMuted}"
+                           IsVisible="{Binding !Dashboard.IsRunning}" />
+              </StackPanel>
+            </Grid>
+          </Border>
+
+          <Grid ColumnDefinitions="*,Auto">
+            <Button Classes="sidebar-btn" Command="{Binding ToggleThemeCommand}">
+              <StackPanel Orientation="Horizontal" Spacing="9">
+                <Panel Width="15" Height="15" VerticalAlignment="Center">
+                  <Path Classes="icon sidebar" Data="{StaticResource I.Sun}" Width="15" Height="15"
+                        IsVisible="{Binding !IsDarkTheme}" />
+                  <Path Classes="icon sidebar" Data="{StaticResource I.Moon}" Width="15" Height="15"
+                        IsVisible="{Binding IsDarkTheme}" />
+                </Panel>
+                <TextBlock Text="{Binding ThemeToggleText}" VerticalAlignment="Center" />
+              </StackPanel>
+            </Button>
+            <Button Grid.Column="1" Classes="btn-icon" Margin="4,0,0,0"
+                    Click="OnGitHubClick" ToolTip.Tip="{DynamicResource L.nav.githubTip}">
+              <Path Classes="icon sidebar" Data="{StaticResource I.Github}" Width="17" Height="17" />
+            </Button>
+          </Grid>
+        </StackPanel>
       </Grid>
     </Border>
 
-    <!-- ===== 内容区 ===== -->
-    <ContentControl Grid.Column="1" Content="{Binding SelectedPage.Page}">
-      <ContentControl.DataTemplates>
-        <DataTemplate DataType="vm:DashboardViewModel">
-          <views:DashboardView />
-        </DataTemplate>
-        <DataTemplate DataType="vm:MountsViewModel">
-          <views:MountsView />
-        </DataTemplate>
-        <DataTemplate DataType="vm:LogsViewModel">
-          <views:LogsView />
-        </DataTemplate>
-        <DataTemplate DataType="vm:SettingsViewModel">
-          <views:SettingsView />
-        </DataTemplate>
-        <DataTemplate DataType="vm:UpdateViewModel">
-          <views:UpdateView />
-        </DataTemplate>
-      </ContentControl.DataTemplates>
-    </ContentControl>
+    <!-- ===== 内容区：暖纸画布 + 极淡的电光晕染 ===== -->
+    <Grid Grid.Column="1" ClipToBounds="True">
+      <Border Background="{DynamicResource Brush.Canvas}" />
+      <Border Background="{DynamicResource Brush.ContentWash}" IsHitTestVisible="False" />
+
+      <ContentControl Content="{Binding SelectedPage.Page}">
+        <ContentControl.DataTemplates>
+          <DataTemplate DataType="vm:DashboardViewModel">
+            <views:DashboardView />
+          </DataTemplate>
+          <DataTemplate DataType="vm:MountsViewModel">
+            <views:MountsView />
+          </DataTemplate>
+          <DataTemplate DataType="vm:LogsViewModel">
+            <views:LogsView />
+          </DataTemplate>
+          <DataTemplate DataType="vm:SettingsViewModel">
+            <views:SettingsView />
+          </DataTemplate>
+          <DataTemplate DataType="vm:UpdateViewModel">
+            <views:UpdateView />
+          </DataTemplate>
+        </ContentControl.DataTemplates>
+      </ContentControl>
+    </Grid>
 
     <!-- ===== 通知浮层（托盘通知的窗口内通道；窗口隐藏时靠托盘提示文本兜底） ===== -->
     <!-- 注意：不要给 ItemsControl 加 IsVisible 绑定——Items.Count 是 int，绑到 bool 的

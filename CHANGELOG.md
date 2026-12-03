@@ -3,6 +3,14 @@
 本项目遵循语义化版本，发布包由 `v*` tag 触发构建（见 `.github/workflows/release.yml`）。
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，日期为 tag 创建日期。
 
+## [0.5.0-beta.16] - 2026-12-03
+
+### 变更
+
+- **前端三套门面视觉重构**：统一精炼雾白紫配色，重排媒体门面 / 文件门面 / 管理台布局与响应式细节，卡片、表格与弹窗观感同步收敛。
+- **桌面端界面重构**：新增「暖纸画布 + 钴蓝电光」设计系统（浅 / 深双主题），重做侧栏品牌区与导航高亮；首页改为控制台布局（核心状态、实时指标、登录凭据、心跳与进程监控），图表增加面积渐变与末点光晕。
+- 桌面端浅色主题侧栏改为与内容区同色系的暖纸色，并移除首页底部的文档资源卡。
+
 ## [0.5.0-beta.15] - 2026-12-03
 
 ### 新增
@@ -57,7 +65,8 @@
 
 - 前端整体观感对齐 shadcn/ui，移除 Element Plus，表格引擎保留 vxe。
 
-[未发布]: https://github.com/lytree/OpenList.Net/compare/v0.5.0-beta.15...main
+[未发布]: https://github.com/lytree/OpenList.Net/compare/v0.5.0-beta.16...main
+[0.5.0-beta.16]: https://github.com/lytree/OpenList.Net/releases/tag/v0.5.0-beta.16
 [0.5.0-beta.15]: https://github.com/lytree/OpenList.Net/releases/tag/v0.5.0-beta.15
 [0.5.0-beta.14]: https://github.com/lytree/OpenList.Net/releases/tag/v0.5.0-beta.14
 [0.5.0-beta.13]: https://github.com/lytree/OpenList.Net/releases/tag/v0.5.0-beta.13

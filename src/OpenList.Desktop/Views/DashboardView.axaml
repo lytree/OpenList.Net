@@ -6,211 +6,282 @@
              x:CompileBindings="False">
 
   <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
-    <StackPanel Margin="24,20" Spacing="14" MaxWidth="980" HorizontalAlignment="Stretch">
+    <StackPanel Margin="28,26,28,34" Spacing="18" MaxWidth="1080" HorizontalAlignment="Stretch">
 
-      <!-- ===== 核心管理（QuickActionsCard） ===== -->
-      <Border Classes="card" Padding="18">
-        <StackPanel Spacing="14">
-          <StackPanel Orientation="Horizontal" Spacing="8">
-            <Path Classes="icon accent" Data="{StaticResource I.Settings}" Width="18" Height="18"
-                  VerticalAlignment="Center" />
-            <TextBlock Classes="card-title" Text="{DynamicResource L.dash.coreTitle}" VerticalAlignment="Center" />
-          </StackPanel>
+      <!-- ===== 页面头 ===== -->
+      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="18">
+        <StackPanel Spacing="6">
+          <TextBlock Classes="eyebrow" Text="OPENLIST DESKTOP" />
+          <TextBlock Classes="display" Text="{DynamicResource L.dash.pageTitle}" />
+          <TextBlock Classes="muted" Text="{DynamicResource L.dash.pageSubtitle}" TextWrapping="Wrap" />
+        </StackPanel>
 
-          <Grid ColumnDefinitions="*,*" ColumnSpacing="14">
-            <!-- OpenList 核心（随桌面端一起发布，无需单独管理版本） -->
-            <Border Classes="subcard">
-              <StackPanel Spacing="10">
-                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                  <TextBlock Classes="card-title" Text="{DynamicResource L.dash.core}" FontSize="13" VerticalAlignment="Center" />
+        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+          <Border Classes="status-pill" IsVisible="{Binding IsRunning}">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <Panel Width="8" Height="8" VerticalAlignment="Center">
+                <Ellipse Width="8" Height="8" Fill="{DynamicResource Brush.Success}" Opacity="0.3" />
+                <Ellipse Width="4" Height="4" Fill="{DynamicResource Brush.Success}" />
+              </Panel>
+              <TextBlock Text="{DynamicResource L.dash.online}" FontSize="12" FontWeight="SemiBold"
+                         Foreground="{DynamicResource Brush.Accent}" VerticalAlignment="Center" />
+            </StackPanel>
+          </Border>
+          <Border Classes="status-pill off" IsVisible="{Binding !IsRunning}">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <Ellipse Width="5" Height="5" Fill="{DynamicResource Brush.TextTertiary}" VerticalAlignment="Center" />
+              <TextBlock Text="{DynamicResource L.dash.offline}" FontSize="12" FontWeight="SemiBold"
+                         Foreground="{DynamicResource Brush.TextSecondary}" VerticalAlignment="Center" />
+            </StackPanel>
+          </Border>
+        </StackPanel>
+      </Grid>
+
+      <!-- ===== 核心控制台 ===== -->
+      <Border Classes="card" Padding="22">
+        <Grid ColumnDefinitions="1.45*,*" ColumnSpacing="22">
+          <StackPanel Spacing="16">
+            <StackPanel Orientation="Horizontal" Spacing="12">
+              <Border Classes="icon-chip" Width="34" Height="34">
+                <Path Classes="icon white" Data="{StaticResource I.Settings}" Width="18" Height="18" />
+              </Border>
+              <StackPanel Spacing="2" VerticalAlignment="Center">
+                <TextBlock Classes="eyebrow" Text="{DynamicResource L.dash.coreTitle}" />
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                  <TextBlock Classes="h2" Text="{DynamicResource L.dash.core}" VerticalAlignment="Center" />
                   <Border Classes="tag" VerticalAlignment="Center" IsVisible="{Binding HasCoreVersion}">
                     <TextBlock Text="{Binding CoreVersionText}" FontSize="11"
                                Foreground="{DynamicResource Brush.TextSecondary}" />
                   </Border>
                 </StackPanel>
-                <WrapPanel>
-                  <Button Classes="btn btn-primary" Command="{Binding ToggleCoreCommand}"
-                          IsEnabled="{Binding !IsBusy}" MinWidth="92" Margin="0,0,8,6">
-                    <Panel>
-                      <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding !IsRunning}">
-                        <Path Classes="icon white" Data="{StaticResource I.Play}" Width="13" Height="13" />
-                        <TextBlock Text="{DynamicResource L.dash.start}" />
-                      </StackPanel>
-                      <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding IsRunning}">
-                        <Path Classes="icon white" Data="{StaticResource I.Square}" Width="13" Height="13" />
-                        <TextBlock Text="{DynamicResource L.dash.stop}" />
-                      </StackPanel>
-                    </Panel>
-                  </Button>
-                  <Button Classes="btn btn-secondary" Command="{Binding OpenWebCommand}"
-                          IsEnabled="{Binding IsRunning}" Margin="0,0,8,6">
-                    <StackPanel Orientation="Horizontal" Spacing="6">
-                      <Path Classes="icon secondary" Data="{StaticResource I.Globe}" Width="13" Height="13" />
-                      <TextBlock Text="{DynamicResource L.dash.web}" />
-                    </StackPanel>
-                  </Button>
-                  <Button Classes="btn btn-secondary" Command="{Binding CopyAdminPasswordCommand}"
-                          ToolTip.Tip="{DynamicResource L.dash.copyPasswordTip}" Padding="9,6" Margin="0,0,8,6">
-                    <Path Classes="icon secondary" Data="{StaticResource I.Key}" Width="14" Height="14" />
-                  </Button>
-                  <Button Classes="btn btn-secondary" Command="{Binding ResetAdminPasswordCommand}"
-                          ToolTip.Tip="{DynamicResource L.dash.resetPasswordTip}" Padding="9,6" Margin="0,0,8,6">
-                    <Path Classes="icon secondary" Data="{StaticResource I.RotateCcw}" Width="14" Height="14" />
-                  </Button>
-                  <Button Classes="btn btn-success" Command="{Binding ToggleFirewallCommand}"
-                          IsEnabled="{Binding !FirewallBusy}" ToolTip.Tip="{DynamicResource L.dash.allowPortTip}" Margin="0,0,0,6">
-                    <StackPanel Orientation="Horizontal" Spacing="6">
-                      <Path Classes="icon white" Data="{StaticResource I.Shield}" Width="13" Height="13" />
-                      <TextBlock Text="{DynamicResource L.dash.allowPort}" />
-                    </StackPanel>
-                  </Button>
-                </WrapPanel>
               </StackPanel>
-            </Border>
+            </StackPanel>
 
-            <!-- RClone -->
-            <Border Classes="subcard" Grid.Column="1">
-              <StackPanel Spacing="10">
-                <TextBlock Classes="card-title" Text="RClone" FontSize="13" />
-                <StackPanel Orientation="Horizontal" Spacing="8">
-                  <Button Classes="btn btn-secondary" HorizontalAlignment="Stretch"
-                          Command="{Binding OpenRcloneConfigCommand}">
-                    <StackPanel Orientation="Horizontal" Spacing="6">
-                      <Path Classes="icon secondary" Data="{StaticResource I.Settings}" Width="13" Height="13" />
-                      <TextBlock Text="{DynamicResource L.dash.configureRclone}" />
-                    </StackPanel>
-                  </Button>
-                  <Button Classes="btn btn-secondary" HorizontalAlignment="Stretch"
-                          Command="{Binding ManageMountsCommand}">
-                    <StackPanel Orientation="Horizontal" Spacing="6">
-                      <Path Classes="icon secondary" Data="{StaticResource I.HardDrive}" Width="13" Height="13" />
-                      <TextBlock Text="{DynamicResource L.dash.manageMounts}" />
-                    </StackPanel>
-                  </Button>
+            <!-- 主操作 -->
+            <WrapPanel>
+              <Button Classes="btn btn-primary" Command="{Binding ToggleCoreCommand}"
+                      IsEnabled="{Binding !IsBusy}" MinWidth="100" Margin="0,0,8,8">
+                <Panel>
+                  <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding !IsRunning}">
+                    <Path Classes="icon white" Data="{StaticResource I.Play}" Width="13" Height="13" />
+                    <TextBlock Text="{DynamicResource L.dash.start}" />
+                  </StackPanel>
+                  <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding IsRunning}">
+                    <Path Classes="icon white" Data="{StaticResource I.Square}" Width="13" Height="13" />
+                    <TextBlock Text="{DynamicResource L.dash.stop}" />
+                  </StackPanel>
+                </Panel>
+              </Button>
+              <Button Classes="btn btn-secondary" Command="{Binding OpenWebCommand}"
+                      IsEnabled="{Binding IsRunning}" Margin="0,0,8,8">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                  <Path Classes="icon secondary" Data="{StaticResource I.Globe}" Width="13" Height="13" />
+                  <TextBlock Text="{DynamicResource L.dash.web}" />
                 </StackPanel>
+              </Button>
+              <Button Classes="btn btn-secondary" Command="{Binding ToggleFirewallCommand}"
+                      IsEnabled="{Binding !FirewallBusy}" ToolTip.Tip="{DynamicResource L.dash.allowPortTip}"
+                      Margin="0,0,8,8">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                  <Path Classes="icon secondary" Data="{StaticResource I.Shield}" Width="13" Height="13" />
+                  <TextBlock Text="{DynamicResource L.dash.allowPort}" />
+                </StackPanel>
+              </Button>
+            </WrapPanel>
+
+            <!-- 快捷工具 -->
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <Button Classes="btn btn-icon" Command="{Binding CopyAdminPasswordCommand}"
+                      ToolTip.Tip="{DynamicResource L.dash.copyPasswordTip}">
+                <Path Classes="icon secondary" Data="{StaticResource I.Key}" Width="15" Height="15" />
+              </Button>
+              <Button Classes="btn btn-icon" Command="{Binding ResetAdminPasswordCommand}"
+                      ToolTip.Tip="{DynamicResource L.dash.resetPasswordTip}">
+                <Path Classes="icon secondary" Data="{StaticResource I.RotateCcw}" Width="15" Height="15" />
+              </Button>
+              <Border Width="1" Height="20" Margin="4,0"
+                      Background="{DynamicResource Brush.BorderSecondary}" VerticalAlignment="Center" />
+              <Button Classes="btn btn-icon" Command="{Binding ManageMountsCommand}"
+                      ToolTip.Tip="{DynamicResource L.dash.manageMounts}">
+                <Path Classes="icon secondary" Data="{StaticResource I.HardDrive}" Width="15" Height="15" />
+              </Button>
+              <Button Classes="btn btn-icon" Command="{Binding OpenRcloneConfigCommand}"
+                      ToolTip.Tip="{DynamicResource L.dash.configureRclone}">
+                <Path Classes="icon secondary" Data="{StaticResource I.SlidersHorizontal}" Width="15" Height="15" />
+              </Button>
+            </StackPanel>
+          </StackPanel>
+
+          <!-- 实时指标 -->
+          <Border Grid.Column="1" Classes="subcard" Padding="16">
+            <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" ColumnSpacing="18" RowSpacing="14">
+              <StackPanel Spacing="3">
+                <TextBlock Classes="eyebrow" Text="{DynamicResource L.dash.statPort}" />
+                <TextBlock Classes="metric" Text="{Binding PortText}" />
               </StackPanel>
-            </Border>
-          </Grid>
-        </StackPanel>
+              <StackPanel Grid.Column="1" Spacing="3">
+                <TextBlock Classes="eyebrow" Text="{DynamicResource L.dash.statLatency}" />
+                <TextBlock Classes="metric" Text="{Binding ResponseTimeText}" />
+              </StackPanel>
+              <StackPanel Grid.Row="1" Spacing="3">
+                <TextBlock Classes="eyebrow" Text="{DynamicResource L.dash.statAvg}" />
+                <TextBlock Classes="metric" Text="{Binding AvgResponseTimeText}" FontSize="15" />
+              </StackPanel>
+              <StackPanel Grid.Row="1" Grid.Column="1" Spacing="3">
+                <TextBlock Classes="eyebrow" Text="{DynamicResource L.dash.statUptime}" />
+                <TextBlock Classes="metric" Text="{Binding UptimeRateText}" FontSize="15" />
+              </StackPanel>
+            </Grid>
+          </Border>
+        </Grid>
       </Border>
 
-      <!-- ===== 登录凭据（首次启动自动建号 / 密码展示） ===== -->
-      <Border Classes="card" Padding="18">
-        <StackPanel Spacing="12">
-          <StackPanel Orientation="Horizontal" Spacing="8">
-            <Path Classes="icon accent" Data="{StaticResource I.Key}" Width="18" Height="18"
-                  VerticalAlignment="Center" />
+      <!-- ===== 登录凭据 ===== -->
+      <Border Classes="card">
+        <StackPanel Spacing="14">
+          <StackPanel Orientation="Horizontal" Spacing="10">
+            <Border Classes="icon-chip" Width="28" Height="28" Padding="6">
+              <Path Classes="icon white" Data="{StaticResource I.Key}" Width="15" Height="15" />
+            </Border>
             <TextBlock Classes="card-title" Text="{DynamicResource L.dash.credTitle}"
                        VerticalAlignment="Center" />
           </StackPanel>
 
-          <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,*,Auto" ColumnSpacing="8">
-            <TextBlock Classes="muted" Text="{DynamicResource L.dash.credUser}"
-                       FontSize="12" VerticalAlignment="Center" />
-            <TextBlock Grid.Column="1" Text="{Binding AdminUsernameText}"
-                       FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
-            <Button Grid.Column="2" Classes="btn btn-secondary"
-                    Command="{Binding CopyAdminUsernameCommand}"
-                    ToolTip.Tip="{DynamicResource L.dash.copyUsernameTip}" Padding="8,4"
-                    VerticalAlignment="Center">
-              <Path Classes="icon secondary" Data="{StaticResource I.Copy}" Width="13" Height="13" />
-            </Button>
-            <TextBlock Grid.Column="3" Classes="muted" Text="{DynamicResource L.dash.credPassword}"
-                       FontSize="12" VerticalAlignment="Center" Margin="14,0,0,0" />
-            <TextBlock Grid.Column="4" Text="{Binding AdminPasswordText}"
-                       FontSize="13" VerticalAlignment="Center" TextWrapping="NoWrap" />
-            <StackPanel Grid.Column="5" Orientation="Horizontal" Spacing="8">
-              <Button Classes="btn btn-secondary" Content="{Binding AdminPasswordToggleText}"
-                      Command="{Binding ToggleAdminPasswordCommand}"
-                      IsEnabled="{Binding HasAdminCredentials}" Padding="12,5" />
-              <Button Classes="btn btn-secondary" Command="{Binding CopyAdminPasswordCommand}"
-                      ToolTip.Tip="{DynamicResource L.dash.copyPasswordTip}" Padding="8,4"
-                      IsEnabled="{Binding HasAdminCredentials}">
-                <Path Classes="icon secondary" Data="{StaticResource I.Copy}" Width="13" Height="13" />
-              </Button>
-              <Button Classes="btn btn-secondary" Content="{DynamicResource L.dash.openInitPage}"
-                      Command="{Binding OpenInitPageCommand}" IsVisible="{Binding !HasAdminCredentials}"
-                      IsEnabled="{Binding IsRunning}" Padding="12,5" />
-            </StackPanel>
+          <Grid ColumnDefinitions="*,*" ColumnSpacing="14">
+            <Border Classes="subcard" Padding="14">
+              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                <StackPanel Spacing="3">
+                  <TextBlock Classes="eyebrow" Text="{DynamicResource L.dash.credUser}" />
+                  <TextBlock Text="{Binding AdminUsernameText}" FontSize="15" FontWeight="SemiBold"
+                             FontFamily="{DynamicResource Font.Mono}" />
+                </StackPanel>
+                <Button Grid.Column="1" Classes="btn btn-icon" Command="{Binding CopyAdminUsernameCommand}"
+                        ToolTip.Tip="{DynamicResource L.dash.copyUsernameTip}" VerticalAlignment="Center">
+                  <Path Classes="icon secondary" Data="{StaticResource I.Copy}" Width="14" Height="14" />
+                </Button>
+              </Grid>
+            </Border>
+
+            <Border Grid.Column="1" Classes="subcard" Padding="14">
+              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                <StackPanel Spacing="3">
+                  <TextBlock Classes="eyebrow" Text="{DynamicResource L.dash.credPassword}" />
+                  <TextBlock Text="{Binding AdminPasswordText}" FontSize="14"
+                             FontFamily="{DynamicResource Font.Mono}" TextWrapping="NoWrap" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                  <Button Classes="btn btn-secondary" Content="{Binding AdminPasswordToggleText}"
+                          Command="{Binding ToggleAdminPasswordCommand}"
+                          IsEnabled="{Binding HasAdminCredentials}" FontSize="11" Padding="10,4"
+                          MinHeight="28" />
+                  <Button Classes="btn btn-icon" Command="{Binding CopyAdminPasswordCommand}"
+                          ToolTip.Tip="{DynamicResource L.dash.copyPasswordTip}"
+                          IsEnabled="{Binding HasAdminCredentials}">
+                    <Path Classes="icon secondary" Data="{StaticResource I.Copy}" Width="14" Height="14" />
+                  </Button>
+                  <Button Classes="btn btn-secondary" Content="{DynamicResource L.dash.openInitPage}"
+                          Command="{Binding OpenInitPageCommand}" IsVisible="{Binding !HasAdminCredentials}"
+                          IsEnabled="{Binding IsRunning}" FontSize="11" Padding="10,4" MinHeight="28" />
+                </StackPanel>
+              </Grid>
+            </Border>
           </Grid>
 
           <TextBlock Classes="muted" FontSize="12" TextWrapping="Wrap" Text="{Binding CredentialsHint}" />
         </StackPanel>
       </Border>
 
-      <!-- ===== 核心监控 + 版本管理 ===== -->
-      <Grid ColumnDefinitions="1.1,*" ColumnSpacing="14">
+      <!-- ===== 心跳 + Rclone ===== -->
+      <Grid ColumnDefinitions="1.45*,*" ColumnSpacing="18">
 
-        <!-- 核心监控 -->
-        <Border Classes="card" Padding="18">
-          <StackPanel Spacing="12">
-            <StackPanel Orientation="Horizontal" Spacing="8">
-              <Path Classes="icon accent" Data="{StaticResource I.Eye}" Width="18" Height="18"
-                    VerticalAlignment="Center" />
-              <TextBlock Classes="card-title" Text="{DynamicResource L.dash.monitorTitle}" VerticalAlignment="Center" />
-              <Border Classes="pill" Background="#B334C759" IsVisible="{Binding IsRunning}" VerticalAlignment="Center">
-                <TextBlock Text="{DynamicResource L.dash.online}" FontSize="11" Foreground="White" />
+        <!-- 心跳监控 -->
+        <Border Classes="card">
+          <StackPanel Spacing="14">
+            <Grid ColumnDefinitions="*,Auto">
+              <StackPanel Orientation="Horizontal" Spacing="10">
+                <Border Classes="icon-chip" Width="28" Height="28" Padding="6">
+                  <Path Classes="icon white" Data="{StaticResource I.Activity}" Width="15" Height="15" />
+                </Border>
+                <TextBlock Classes="card-title" Text="{DynamicResource L.dash.monitorTitle}"
+                           VerticalAlignment="Center" />
+              </StackPanel>
+              <Border Grid.Column="1" Classes="status-pill" Padding="10,4" VerticalAlignment="Center"
+                      IsVisible="{Binding IsRunning}">
+                <StackPanel Orientation="Horizontal" Spacing="7">
+                  <Ellipse Width="5" Height="5" Fill="{DynamicResource Brush.Success}" VerticalAlignment="Center" />
+                  <TextBlock Text="{DynamicResource L.dash.pillRunning}" FontSize="11"
+                             Foreground="{DynamicResource Brush.Accent}" />
+                </StackPanel>
               </Border>
-              <Border Classes="pill" Background="#80FF3B30" IsVisible="{Binding !IsRunning}" VerticalAlignment="Center">
-                <TextBlock Text="{DynamicResource L.dash.offline}" FontSize="11" Foreground="White" />
-              </Border>
-            </StackPanel>
+            </Grid>
 
-            <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding IsRunning}">
-              <Border Classes="tag" Padding="10,4" CornerRadius="999">
-                <StackPanel Orientation="Horizontal" Spacing="5">
-                  <Path Classes="icon accent" Data="{StaticResource I.Globe}" Width="12" Height="12" />
+            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="16">
+              <StackPanel Spacing="2" VerticalAlignment="Center">
+                <TextBlock Classes="eyebrow" Text="{DynamicResource L.dash.statLatency}" />
+                <TextBlock Classes="metric" Text="{Binding ResponseTimeText}" FontSize="26" />
+              </StackPanel>
+              <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center"
+                          HorizontalAlignment="Right" IsVisible="{Binding IsRunning}">
+                <Border Classes="tag" Padding="9,4" CornerRadius="999">
                   <TextBlock Text="{Binding PortLabel}" FontSize="11"
                              Foreground="{DynamicResource Brush.TextSecondary}" />
-                </StackPanel>
-              </Border>
-              <Border Classes="tag" Padding="10,4" CornerRadius="999">
-                <StackPanel Orientation="Horizontal" Spacing="5">
-                  <Path Classes="icon accent" Data="{StaticResource I.Activity}" Width="12" Height="12" />
-                  <TextBlock Text="{Binding ResponseTimeLabel}" FontSize="11"
+                </Border>
+                <Border Classes="tag" Padding="9,4" CornerRadius="999"
+                        Background="{DynamicResource Brush.BgSecondary}">
+                  <TextBlock Text="{Binding AvgResponseTimeText}" FontSize="11"
                              Foreground="{DynamicResource Brush.TextSecondary}" />
-                </StackPanel>
-              </Border>
-              <Border Classes="tag" Padding="10,4" CornerRadius="999" Background="{DynamicResource Brush.BgSecondary}">
-                <TextBlock Text="{Binding AvgResponseTimeText}" FontSize="11"
-                           Foreground="{DynamicResource Brush.TextSecondary}" />
-              </Border>
-              <Border Classes="tag" Padding="10,4" CornerRadius="999" Background="{DynamicResource Brush.BgSecondary}">
-                <TextBlock Text="{Binding UptimeRateText}" FontSize="11"
-                           Foreground="{DynamicResource Brush.TextSecondary}" />
-              </Border>
-            </StackPanel>
+                </Border>
+                <Border Classes="tag" Padding="9,4" CornerRadius="999"
+                        Background="{DynamicResource Brush.BgSecondary}">
+                  <TextBlock Text="{Binding UptimeRateText}" FontSize="11"
+                             Foreground="{DynamicResource Brush.TextSecondary}" />
+                </Border>
+              </StackPanel>
+            </Grid>
 
-            <!-- 心跳图（上游 grid + heartbeat SVG 复刻） -->
-            <Border Background="{DynamicResource Brush.BgSecondary}" CornerRadius="8"
-                    BorderBrush="{DynamicResource Brush.Border}" BorderThickness="1"
-                    Height="150" Padding="1">
-              <Canvas x:Name="ChartCanvas" SizeChanged="OnChartSizeChanged" />
+            <!-- 心跳图 -->
+            <Border Background="{DynamicResource Brush.BgTertiary}" CornerRadius="12"
+                    BorderBrush="{DynamicResource Brush.BorderSecondary}" BorderThickness="1"
+                    Height="170" Padding="2">
+              <Grid>
+                <Canvas x:Name="ChartCanvas" SizeChanged="OnChartSizeChanged" />
+                <StackPanel IsVisible="{Binding !IsRunning}" Spacing="7"
+                            HorizontalAlignment="Center" VerticalAlignment="Center">
+                  <Path Classes="icon tertiary" Data="{StaticResource I.Activity}" Width="22" Height="22"
+                        HorizontalAlignment="Center" />
+                  <TextBlock Classes="muted" FontSize="12" TextWrapping="Wrap" MaxWidth="260"
+                             TextAlignment="Center"
+                             Text="{DynamicResource L.dash.heartbeatIdle}" />
+                </StackPanel>
+              </Grid>
             </Border>
           </StackPanel>
         </Border>
 
-        <!-- Rclone 管理（OpenList 核心随桌面端一起发布，不单独管理版本） -->
-        <Border Classes="card" Grid.Column="1" Padding="18">
-          <StackPanel Spacing="12">
-            <StackPanel Orientation="Horizontal" Spacing="8">
-              <Path Classes="icon accent" Data="{StaticResource I.Download}" Width="18" Height="18"
-                    VerticalAlignment="Center" />
-              <TextBlock Classes="card-title" Text="{DynamicResource L.dash.rcloneTitle}" VerticalAlignment="Center" />
+        <!-- Rclone -->
+        <Border Classes="card" Grid.Column="1">
+          <StackPanel Spacing="14">
+            <StackPanel Orientation="Horizontal" Spacing="10">
+              <Border Classes="icon-chip" Width="28" Height="28" Padding="6">
+                <Path Classes="icon white" Data="{StaticResource I.Cloud}" Width="15" Height="15" />
+              </Border>
+              <TextBlock Classes="card-title" Text="{DynamicResource L.dash.rcloneTitle}"
+                         VerticalAlignment="Center" />
             </StackPanel>
 
             <Border Classes="subcard" Background="{DynamicResource Brush.BgPrimary}">
-              <StackPanel Spacing="8">
-                <StackPanel Spacing="4">
-                  <TextBlock Classes="card-title" Text="{DynamicResource L.dash.rclone}" FontSize="13" />
+              <StackPanel Spacing="10">
+                <StackPanel Spacing="5">
+                  <TextBlock Classes="eyebrow" Text="{DynamicResource L.dash.rclone}" />
                   <Border Classes="tag" HorizontalAlignment="Left" IsVisible="{Binding HasRcloneVersion}">
                     <TextBlock Text="{Binding RcloneVersionText}" FontSize="11"
+                               FontFamily="{DynamicResource Font.Mono}"
                                Foreground="{DynamicResource Brush.TextSecondary}" />
                   </Border>
                 </StackPanel>
                 <ComboBox ItemsSource="{Binding RcloneVersions}" SelectedItem="{Binding SelectedRcloneVersion}"
-                          PlaceholderText="{DynamicResource L.dash.selectVersion}" MinHeight="30" HorizontalAlignment="Stretch"
-                          HorizontalContentAlignment="Left" FontSize="12" />
+                          PlaceholderText="{DynamicResource L.dash.selectVersion}"
+                          HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" FontSize="12" />
                 <Button Classes="btn btn-primary" Command="{Binding UpdateRcloneCommand}"
                         HorizontalAlignment="Stretch">
                   <StackPanel Orientation="Horizontal" Spacing="6">
@@ -220,64 +291,75 @@
                 </Button>
               </StackPanel>
             </Border>
+
+            <Border Classes="rule" />
+            <TextBlock Classes="muted" Text="{DynamicResource L.dash.rcloneDesc}" TextWrapping="Wrap" />
           </StackPanel>
         </Border>
       </Grid>
 
-      <!-- ===== 进程监控（核心子进程 CPU/内存/线程/句柄） ===== -->
-      <Border Classes="card" Padding="18">
-        <StackPanel Spacing="12">
-          <StackPanel Orientation="Horizontal" Spacing="8">
-            <Path Classes="icon accent" Data="{StaticResource I.Monitor}" Width="18" Height="18"
-                  VerticalAlignment="Center" />
-            <TextBlock Classes="card-title" Text="{DynamicResource L.dash.processTitle}" VerticalAlignment="Center" />
-            <TextBlock Classes="muted" Text="OpenList.Server" VerticalAlignment="Center" FontSize="12" />
-            <Border Classes="pill" Background="#B334C759" IsVisible="{Binding Monitor.IsRunning}"
-                    VerticalAlignment="Center">
-              <TextBlock Text="{DynamicResource L.dash.pillRunning}" FontSize="11" Foreground="White" />
-            </Border>
-            <Border Classes="pill" Background="#80FF3B30" IsVisible="{Binding !Monitor.IsRunning}"
-                    VerticalAlignment="Center">
-              <TextBlock Text="{Binding Monitor.StatusText}" FontSize="11" Foreground="White" />
-            </Border>
-          </StackPanel>
+      <!-- ===== 进程监控 ===== -->
+      <Border Classes="card">
+        <StackPanel Spacing="16">
+          <Grid ColumnDefinitions="*,Auto">
+            <StackPanel Orientation="Horizontal" Spacing="10">
+              <Border Classes="icon-chip" Width="28" Height="28" Padding="6">
+                <Path Classes="icon white" Data="{StaticResource I.Monitor}" Width="15" Height="15" />
+              </Border>
+              <TextBlock Classes="card-title" Text="{DynamicResource L.dash.processTitle}"
+                         VerticalAlignment="Center" />
+              <TextBlock Classes="mono" Text="OpenList.Server" VerticalAlignment="Center" />
+            </StackPanel>
+
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+              <TextBlock Classes="mono" Text="{Binding Monitor.LatencyText}" VerticalAlignment="Center" />
+              <Border Classes="status-pill" Padding="10,4" IsVisible="{Binding Monitor.IsRunning}">
+                <TextBlock Text="{DynamicResource L.dash.pillRunning}" FontSize="11"
+                           Foreground="{DynamicResource Brush.Accent}" />
+              </Border>
+              <Border Classes="status-pill off" Padding="10,4" IsVisible="{Binding !Monitor.IsRunning}">
+                <TextBlock Text="{Binding Monitor.StatusText}" FontSize="11"
+                           Foreground="{DynamicResource Brush.TextSecondary}" />
+              </Border>
+            </StackPanel>
+          </Grid>
 
           <!-- 指标行 -->
           <Grid ColumnDefinitions="*,*,*,*,*,*" ColumnSpacing="10" IsVisible="{Binding Monitor.IsRunning}">
-            <Border Classes="subcard" Padding="10,8">
-              <StackPanel Spacing="2">
-                <TextBlock Classes="muted" Text="{DynamicResource L.dash.metricPid}" FontSize="11" />
-                <TextBlock Text="{Binding Monitor.PidText}" FontSize="15" FontWeight="SemiBold" />
+            <Border Classes="stat-tile">
+              <StackPanel Spacing="4">
+                <TextBlock Classes="eyebrow" Text="{DynamicResource L.dash.metricPid}" />
+                <TextBlock Classes="metric" Text="{Binding Monitor.PidText}" FontSize="16" />
               </StackPanel>
             </Border>
-            <Border Classes="subcard" Padding="10,8" Grid.Column="1">
-              <StackPanel Spacing="2">
-                <TextBlock Classes="muted" Text="{DynamicResource L.dash.metricUptime}" FontSize="11" />
-                <TextBlock Text="{Binding Monitor.UptimeText}" FontSize="15" FontWeight="SemiBold" />
+            <Border Classes="stat-tile" Grid.Column="1">
+              <StackPanel Spacing="4">
+                <TextBlock Classes="eyebrow" Text="{DynamicResource L.dash.metricUptime}" />
+                <TextBlock Classes="metric" Text="{Binding Monitor.UptimeText}" FontSize="16" />
               </StackPanel>
             </Border>
-            <Border Classes="subcard" Padding="10,8" Grid.Column="2">
-              <StackPanel Spacing="2">
-                <TextBlock Classes="muted" Text="{DynamicResource L.dash.metricCpu}" FontSize="11" />
-                <TextBlock Text="{Binding Monitor.CpuText}" FontSize="15" FontWeight="SemiBold" />
+            <Border Classes="stat-tile" Grid.Column="2">
+              <StackPanel Spacing="4">
+                <TextBlock Classes="eyebrow" Text="{DynamicResource L.dash.metricCpu}" />
+                <TextBlock Classes="metric" Text="{Binding Monitor.CpuText}" FontSize="16" />
               </StackPanel>
             </Border>
-            <Border Classes="subcard" Padding="10,8" Grid.Column="3">
-              <StackPanel Spacing="2">
-                <TextBlock Classes="muted" Text="{DynamicResource L.dash.metricMemory}" FontSize="11" />
-                <TextBlock Text="{Binding Monitor.MemText}" FontSize="15" FontWeight="SemiBold" />
+            <Border Classes="stat-tile" Grid.Column="3">
+              <StackPanel Spacing="4">
+                <TextBlock Classes="eyebrow" Text="{DynamicResource L.dash.metricMemory}" />
+                <TextBlock Classes="metric" Text="{Binding Monitor.MemText}" FontSize="16" />
               </StackPanel>
             </Border>
-            <Border Classes="subcard" Padding="10,8" Grid.Column="4">
-              <StackPanel Spacing="2">
-                <TextBlock Classes="muted" Text="{DynamicResource L.dash.metricThreads}" FontSize="11" />
-                <TextBlock Text="{Binding Monitor.ThreadsText}" FontSize="15" FontWeight="SemiBold" />
+            <Border Classes="stat-tile" Grid.Column="4">
+              <StackPanel Spacing="4">
+                <TextBlock Classes="eyebrow" Text="{DynamicResource L.dash.metricThreads}" />
+                <TextBlock Classes="metric" Text="{Binding Monitor.ThreadsText}" FontSize="16" />
               </StackPanel>
             </Border>
-            <Border Classes="subcard" Padding="10,8" Grid.Column="5">
-              <StackPanel Spacing="2">
-                <TextBlock Classes="muted" Text="{DynamicResource L.dash.metricHandles}" FontSize="11" />
-                <TextBlock Text="{Binding Monitor.HandlesText}" FontSize="15" FontWeight="SemiBold" />
+            <Border Classes="stat-tile" Grid.Column="5">
+              <StackPanel Spacing="4">
+                <TextBlock Classes="eyebrow" Text="{DynamicResource L.dash.metricHandles}" />
+                <TextBlock Classes="metric" Text="{Binding Monitor.HandlesText}" FontSize="16" />
               </StackPanel>
             </Border>
           </Grid>
@@ -290,18 +372,19 @@
           <Grid ColumnDefinitions="*,*" ColumnSpacing="14" IsVisible="{Binding Monitor.IsRunning}">
             <Border Classes="subcard" Padding="14">
               <StackPanel Spacing="10">
-                <StackPanel Orientation="Horizontal" Spacing="8">
-                  <Path Classes="icon accent" Data="{StaticResource I.Activity}" Width="14" Height="14"
-                        VerticalAlignment="Center" />
-                  <TextBlock Classes="card-title" Text="{DynamicResource L.dash.cpuTitle}" FontSize="13" VerticalAlignment="Center" />
-                  <Border Classes="tag" Padding="10,4" CornerRadius="999" VerticalAlignment="Center">
-                    <TextBlock Text="{Binding Monitor.CpuText}" FontSize="11"
-                               Foreground="{DynamicResource Brush.TextSecondary}" />
-                  </Border>
-                </StackPanel>
-                <Border Background="{DynamicResource Brush.BgSecondary}" CornerRadius="8"
-                        BorderBrush="{DynamicResource Brush.Border}" BorderThickness="1"
-                        Height="140" Padding="1">
+                <Grid ColumnDefinitions="*,Auto">
+                  <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Path Classes="icon accent" Data="{StaticResource I.Activity}" Width="14" Height="14"
+                          VerticalAlignment="Center" />
+                    <TextBlock Classes="card-title" Text="{DynamicResource L.dash.cpuTitle}" FontSize="13"
+                               VerticalAlignment="Center" />
+                  </StackPanel>
+                  <TextBlock Grid.Column="1" Classes="metric" Text="{Binding Monitor.CpuText}" FontSize="14"
+                             VerticalAlignment="Center" />
+                </Grid>
+                <Border Background="{DynamicResource Brush.BgTertiary}" CornerRadius="10"
+                        BorderBrush="{DynamicResource Brush.BorderSecondary}" BorderThickness="1"
+                        Height="150" Padding="2">
                   <Canvas x:Name="CpuCanvas" SizeChanged="OnChartSizeChanged" />
                 </Border>
               </StackPanel>
@@ -309,18 +392,19 @@
 
             <Border Classes="subcard" Padding="14" Grid.Column="1">
               <StackPanel Spacing="10">
-                <StackPanel Orientation="Horizontal" Spacing="8">
-                  <Path Classes="icon accent" Data="{StaticResource I.HardDrive}" Width="14" Height="14"
-                        VerticalAlignment="Center" />
-                  <TextBlock Classes="card-title" Text="{DynamicResource L.dash.memoryTitle}" FontSize="13" VerticalAlignment="Center" />
-                  <Border Classes="tag" Padding="10,4" CornerRadius="999" VerticalAlignment="Center">
-                    <TextBlock Text="{Binding Monitor.MemText}" FontSize="11"
-                               Foreground="{DynamicResource Brush.TextSecondary}" />
-                  </Border>
-                </StackPanel>
-                <Border Background="{DynamicResource Brush.BgSecondary}" CornerRadius="8"
-                        BorderBrush="{DynamicResource Brush.Border}" BorderThickness="1"
-                        Height="140" Padding="1">
+                <Grid ColumnDefinitions="*,Auto">
+                  <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Path Classes="icon accent" Data="{StaticResource I.HardDrive}" Width="14" Height="14"
+                          VerticalAlignment="Center" />
+                    <TextBlock Classes="card-title" Text="{DynamicResource L.dash.memoryTitle}" FontSize="13"
+                               VerticalAlignment="Center" />
+                  </StackPanel>
+                  <TextBlock Grid.Column="1" Classes="metric" Text="{Binding Monitor.MemText}" FontSize="14"
+                             VerticalAlignment="Center" />
+                </Grid>
+                <Border Background="{DynamicResource Brush.BgTertiary}" CornerRadius="10"
+                        BorderBrush="{DynamicResource Brush.BorderSecondary}" BorderThickness="1"
+                        Height="150" Padding="2">
                   <Canvas x:Name="MemCanvas" SizeChanged="OnChartSizeChanged" />
                 </Border>
               </StackPanel>
@@ -329,105 +413,6 @@
         </StackPanel>
       </Border>
 
-      <!-- ===== 文档与链接（DocumentationCard） ===== -->
-      <Border Classes="card" Padding="18">
-        <StackPanel Spacing="12">
-          <Grid ColumnDefinitions="*,*" ColumnSpacing="14">
-            <!-- OpenList -->
-            <Border Classes="subcard" Padding="14">
-              <StackPanel Spacing="12">
-                <Grid ColumnDefinitions="*,Auto">
-                  <StackPanel Spacing="2">
-                    <TextBlock Classes="card-title" Text="OpenList" FontSize="13" />
-                    <TextBlock Classes="muted" Text="{DynamicResource L.dash.openListDesc}" />
-                  </StackPanel>
-                  <Border Width="32" Height="32" CornerRadius="8" VerticalAlignment="Top"
-                          Background="{DynamicResource Brush.Indigo}">
-                    <Path Classes="icon white" Data="{StaticResource I.BookOpen}" Width="17" Height="17" />
-                  </Border>
-                </Grid>
-                <StackPanel Orientation="Horizontal" Spacing="8">
-                  <Button Classes="btn btn-primary" HorizontalAlignment="Stretch" Command="{Binding OpenDocsCommand}">
-                    <StackPanel Orientation="Horizontal" Spacing="6">
-                      <Path Classes="icon white" Data="{StaticResource I.ExternalLink}" Width="13" Height="13" />
-                      <TextBlock Text="{DynamicResource L.dash.openDocs}" />
-                    </StackPanel>
-                  </Button>
-                  <Button Classes="btn btn-secondary" HorizontalAlignment="Stretch"
-                          Command="{Binding OpenOpenListGithubCommand}">
-                    <StackPanel Orientation="Horizontal" Spacing="6">
-                      <Path Classes="icon secondary" Data="{StaticResource I.Github}" Width="13" Height="13" />
-                      <TextBlock Text="GitHub" />
-                    </StackPanel>
-                  </Button>
-                </StackPanel>
-              </StackPanel>
-            </Border>
-
-            <!-- Rclone -->
-            <Border Classes="subcard" Padding="14" Grid.Column="1">
-              <StackPanel Spacing="12">
-                <Grid ColumnDefinitions="*,Auto">
-                  <StackPanel Spacing="2">
-                    <TextBlock Classes="card-title" Text="{DynamicResource L.dash.rclone}" FontSize="13" />
-                    <TextBlock Classes="muted" Text="{DynamicResource L.dash.rcloneDesc}" />
-                  </StackPanel>
-                  <Border Width="32" Height="32" CornerRadius="8" VerticalAlignment="Top"
-                          Background="{DynamicResource Brush.Success}">
-                    <Path Classes="icon white" Data="{StaticResource I.Cloud}" Width="17" Height="17" />
-                  </Border>
-                </Grid>
-                <StackPanel Orientation="Horizontal" Spacing="8">
-                  <Button Classes="btn btn-primary" HorizontalAlignment="Stretch"
-                          Command="{Binding OpenRcloneDocsCommand}">
-                    <StackPanel Orientation="Horizontal" Spacing="6">
-                      <Path Classes="icon white" Data="{StaticResource I.ExternalLink}" Width="13" Height="13" />
-                      <TextBlock Text="{DynamicResource L.dash.openDocs}" />
-                    </StackPanel>
-                  </Button>
-                  <Button Classes="btn btn-secondary" HorizontalAlignment="Stretch"
-                          Command="{Binding OpenRcloneGithubCommand}">
-                    <StackPanel Orientation="Horizontal" Spacing="6">
-                      <Path Classes="icon secondary" Data="{StaticResource I.Github}" Width="13" Height="13" />
-                      <TextBlock Text="GitHub" />
-                    </StackPanel>
-                  </Button>
-                </StackPanel>
-              </StackPanel>
-            </Border>
-          </Grid>
-
-          <Grid ColumnDefinitions="*,*,*,*" ColumnSpacing="10">
-            <Button Classes="btn btn-secondary" Command="{Binding OpenApiDocsCommand}" HorizontalAlignment="Stretch">
-              <StackPanel Orientation="Horizontal" Spacing="6">
-                <Path Classes="icon secondary" Data="{StaticResource I.Code}" Width="13" Height="13" />
-                <TextBlock Text="{DynamicResource L.dash.apiDocs}" />
-              </StackPanel>
-            </Button>
-            <Button Classes="btn btn-secondary" Grid.Column="1" Command="{Binding OpenMountCommandsCommand}"
-                    HorizontalAlignment="Stretch">
-              <StackPanel Orientation="Horizontal" Spacing="6">
-                <Path Classes="icon secondary" Data="{StaticResource I.Terminal}" Width="13" Height="13" />
-                <TextBlock Text="{DynamicResource L.dash.mountCommands}" />
-              </StackPanel>
-            </Button>
-            <Button Classes="btn btn-secondary" Grid.Column="2" Command="{Binding OpenIssuesCommand}"
-                    HorizontalAlignment="Stretch">
-              <StackPanel Orientation="Horizontal" Spacing="6">
-                <Path Classes="icon secondary" Data="{StaticResource I.Info}" Width="13" Height="13" />
-                <TextBlock Text="{DynamicResource L.dash.issues}" />
-              </StackPanel>
-            </Button>
-            <Button Classes="btn btn-secondary" Grid.Column="3" Command="{Binding OpenFaqCommand}"
-                    HorizontalAlignment="Stretch">
-              <StackPanel Orientation="Horizontal" Spacing="6">
-                <Path Classes="icon secondary" Data="{StaticResource I.MessageCircle}" Width="13" Height="13" />
-                <TextBlock Text="{DynamicResource L.dash.faq}" />
-              </StackPanel>
-            </Button>
-          </Grid>
-        </StackPanel>
-      </Border>
     </StackPanel>
   </ScrollViewer>
 </UserControl>
