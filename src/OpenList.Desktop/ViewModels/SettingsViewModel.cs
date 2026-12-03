@@ -18,6 +18,10 @@ public partial class SettingsViewModel : ViewModelBase
     [ObservableProperty] private string _coreExePath = "";
     [ObservableProperty] private string _dataDir = "";
     [ObservableProperty] private int _httpPort = 5244;
+    /// <summary>出站代理地址（传核心 --proxy）。空 = 直连。</summary>
+    [ObservableProperty] private string _proxyUrl = "";
+    /// <summary>代理直连名单（传核心 --proxy-bypass）。</summary>
+    [ObservableProperty] private string _proxyBypass = "";
     [ObservableProperty] private int _heartbeatIntervalSeconds = AppSettings.MinHeartbeatSeconds;
     [ObservableProperty] private bool _autoStartCore = true;
     [ObservableProperty] private bool _autoRestartCore = true;
@@ -68,6 +72,8 @@ public partial class SettingsViewModel : ViewModelBase
         _coreExePath = settings.CoreExePath;
         _dataDir = settings.DataDir;
         _httpPort = settings.HttpPort;
+        _proxyUrl = settings.ProxyUrl;
+        _proxyBypass = settings.ProxyBypass;
         _heartbeatIntervalSeconds = Math.Clamp(settings.HeartbeatIntervalSeconds,
             AppSettings.MinHeartbeatSeconds, AppSettings.MaxHeartbeatSeconds);
         _autoStartCore = settings.AutoStartCore;
@@ -136,9 +142,24 @@ public partial class SettingsViewModel : ViewModelBase
     [RelayCommand]
     private void Save()
     {
+        // 代理地址先校验再落盘：写进 settings.json 的必须是核心能直接吃的绝对 URI，
+        // 否则用户要等到「重启核心失败」才发现打错了。
+        if (!TryNormalizeProxy(ProxyUrl, out var proxyUrl))
+        {
+            StatusText = Localizer.Get("set.proxyInvalid");
+            return;
+        }
+
+        // 代理是核心的启动参数（--proxy），改了要重启核心才生效。
+        var proxyChanged =
+            !string.Equals(proxyUrl, _settings.ProxyUrl, StringComparison.Ordinal)
+            || !string.Equals(ProxyBypass.Trim(), _settings.ProxyBypass, StringComparison.Ordinal);
+
         _settings.CoreExePath = CoreExePath.Trim();
         _settings.DataDir = DataDir.Trim();
         _settings.HttpPort = HttpPort > 0 ? HttpPort : 5244;
+        _settings.ProxyUrl = proxyUrl;
+        _settings.ProxyBypass = ProxyBypass.Trim();
         _settings.HeartbeatIntervalSeconds = Math.Clamp(HeartbeatIntervalSeconds,
             AppSettings.MinHeartbeatSeconds, AppSettings.MaxHeartbeatSeconds);
         _settings.AutoStartCore = AutoStartCore;
@@ -162,7 +183,9 @@ public partial class SettingsViewModel : ViewModelBase
                     AutostartHelper.SetEnabled(false, "");
             }
             _settings.LaunchOnSystemStartup = LaunchOnSystemStartup;
-            StatusText = Localizer.Get("set.saved");
+            StatusText = proxyChanged && _core.Status == CoreStatus.Running
+                ? Localizer.Get("set.proxyRestartHint")
+                : Localizer.Get("set.saved");
             _log.Info(LogSources.Settings, Localizer.Get("set.savedLog"));
         }
         catch (Exception ex)
@@ -177,6 +200,8 @@ public partial class SettingsViewModel : ViewModelBase
         CoreExePath = _settings.CoreExePath;
         DataDir = _settings.DataDir;
         HttpPort = _settings.HttpPort;
+        ProxyUrl = _settings.ProxyUrl;
+        ProxyBypass = _settings.ProxyBypass;
         HeartbeatIntervalSeconds = Math.Clamp(_settings.HeartbeatIntervalSeconds,
             AppSettings.MinHeartbeatSeconds, AppSettings.MaxHeartbeatSeconds);
         AutoStartCore = _settings.AutoStartCore;
@@ -199,6 +224,34 @@ public partial class SettingsViewModel : ViewModelBase
         StatusText = resolved is null
             ? Localizer.Get("set.coreAutoFailed")
             : Localizer.Format("set.coreAutoOk", resolved);
+    }
+
+    /// <summary>核心的 <c>SocketsHttpHandler</c> 认可的代理协议。</summary>
+    private static readonly string[] ProxySchemes = ["http", "https", "socks4", "socks4a", "socks5"];
+
+    /// <summary>
+    /// 校验并规范化代理地址：空 / <c>none</c> / <c>direct</c> 表示不配置；
+    /// 其余必须是带主机名的绝对 URI，且协议在 <see cref="ProxySchemes"/> 之内。
+    /// 规范化结果只保留 <c>scheme://host:port</c>，与核心端 <c>MediaProxy.Parse</c> 一致。
+    /// </summary>
+    private static bool TryNormalizeProxy(string raw, out string normalized)
+    {
+        normalized = raw.Trim();
+        if (normalized.Length == 0) return true;
+        if (normalized.Equals("none", StringComparison.OrdinalIgnoreCase)
+            || normalized.Equals("direct", StringComparison.OrdinalIgnoreCase)
+            || normalized.Equals("off", StringComparison.OrdinalIgnoreCase))
+        {
+            normalized = "";
+            return true;
+        }
+
+        if (!Uri.TryCreate(normalized, UriKind.Absolute, out var uri)) return false;
+        if (!ProxySchemes.Contains(uri.Scheme, StringComparer.OrdinalIgnoreCase)) return false;
+        if (string.IsNullOrEmpty(uri.Host)) return false;
+
+        normalized = uri.GetLeftPart(UriPartial.Authority);
+        return true;
     }
 
     /// <summary>

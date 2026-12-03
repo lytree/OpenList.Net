@@ -315,8 +315,20 @@ public sealed class OpenListCoreService : IDisposable
             // 若解析到的是托管 dll（构建时关掉了 apphost），改用 `dotnet <dll>` 启动
             if (exe.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
             {
-                psi.Arguments = $"\"{exe}\"";
+                psi.ArgumentList.Add(exe);
                 psi.FileName = "dotnet";
+            }
+            // 出站代理从设置页来，作为核心的启动参数（核心读 --proxy / --proxy-bypass）。
+            // 用 ArgumentList 交给运行时转义：代理地址里可能带特殊字符。
+            if (!string.IsNullOrWhiteSpace(_settings.ProxyUrl))
+            {
+                psi.ArgumentList.Add("--proxy");
+                psi.ArgumentList.Add(_settings.ProxyUrl.Trim());
+            }
+            if (!string.IsNullOrWhiteSpace(_settings.ProxyBypass))
+            {
+                psi.ArgumentList.Add("--proxy-bypass");
+                psi.ArgumentList.Add(_settings.ProxyBypass.Trim());
             }
             // 核心读取 OpenList__ 前缀环境变量覆盖 appsettings；
             // 但 Kestrel 实际监听地址由 ASPNETCORE_URLS 决定，必须一并注入

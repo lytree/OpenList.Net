@@ -70,6 +70,13 @@ public sealed class MediaMetadata
     public string? Studio { get; set; }
     /// <summary>系列，可为空。填写规则同 <see cref="Studio"/>。</summary>
     public string? Series { get; set; }
+
+    /// <summary>
+    /// 这份结果的可信度（0-1）。只有 <c>code</c> 来源链会填：由「几家独立来源说的一致」算出，
+    /// 单家社区索引站给的结果会低于复核阈值，从而落到「人工复核」里。
+    /// null 表示不表态 —— 由 <c>IMediaMetadataService</c> 按原有口径（标题相似度）计算。
+    /// </summary>
+    public double? Confidence { get; set; }
 }
 
 /// <summary>元数据中的创作者。</summary>

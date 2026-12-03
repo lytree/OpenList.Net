@@ -663,6 +663,17 @@ public static class DbInitializer
         // 老库升级时由 SeedDefaultSettingsAsync 补行，不需要手工插库。
         // Text 而不是 String：模板里有查询串与占位符，单行输入框编辑体验太差。
         ("media_code_api_url", "", SettingValueType.Text, SettingFlag.Private, 12, null),
+        // 番号来源链启用的内置来源（逗号分隔，按番号形态再挑顺序）；none = 全关，只用上面的自定义 API。
+        // 默认 r18.dev + 两家索引站：r18 免配置、字段最全，索引站负责补缺与交叉印证。
+        ("media_code_sources", "r18,javbus,javdb", SettingValueType.String, SettingFlag.Private, 12, "r18,javbus,javdb,avsox,none"),
+        // 各来源的站点地址：换域名 / 走镜像时改这里，不用发版。
+        ("media_code_r18_base_url", "https://r18.dev", SettingValueType.String, SettingFlag.Private, 12, null),
+        ("media_code_javbus_base_url", "https://www.javbus.com", SettingValueType.String, SettingFlag.Private, 12, null),
+        ("media_code_javdb_base_url", "https://javdb.com", SettingValueType.String, SettingFlag.Private, 12, null),
+        ("media_code_avsox_base_url", "https://avsox.click", SettingValueType.String, SettingFlag.Private, 12, null),
+        // Cookie：JavBus 要先过年龄确认、JavDB 遇登录墙时用。Text 而不是 String —— Cookie 很长。
+        ("media_code_javbus_cookie", "", SettingValueType.Text, SettingFlag.Private, 12, null),
+        ("media_code_javdb_cookie", "", SettingValueType.Text, SettingFlag.Private, 12, null),
         ("media_metadata_language", "zh-CN", SettingValueType.String, SettingFlag.Public, 12, "zh-CN,zh-TW,en-US,ja-JP"),
         ("media_opensubtitles_api_key", "", SettingValueType.String, SettingFlag.Private, 12, null),
         ("media_subtitle_language", "zh-cn", SettingValueType.String, SettingFlag.Public, 12, "zh-cn,zh-tw,en"),

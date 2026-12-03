@@ -63,6 +63,24 @@ public sealed class AppConfiguration
     public MCPConfig MCP { get; set; } = new();
 
     /// <summary>
+    /// 媒体域出站代理（刮削 / 封面 / 字幕 / 找资源）。空或 <c>none</c> / <c>direct</c> 表示不配置。
+    /// <para>
+    /// 这是<b>进程级</b>参数：命令行 <c>--proxy http://127.0.0.1:7890</c>、
+    /// 环境变量 <c>OpenList__Proxy</c>、<c>appsettings.json</c> 的 <c>Proxy</c> 三处任一即可，
+    /// 优先级按 ASP.NET Core 默认配置顺序（命令行 &gt; 环境变量 &gt; 文件）。
+    /// 桌面端设置页会把这里的值拼进核心子进程的启动参数。
+    /// </para>
+    /// </summary>
+    public string Proxy { get; set; } = string.Empty;
+
+    /// <summary>
+    /// 代理的直连名单（逗号 / 分号 / 空格分隔）。支持 <c>localhost</c>、
+    /// <c>example.com</c>、<c>*.example.com</c>、<c>.example.com</c>（后两者含子域）。
+    /// 留空表示全部走代理（回环地址始终直连）。
+    /// </summary>
+    public string ProxyBypass { get; set; } = string.Empty;
+
+    /// <summary>
     /// 启动期配置校验（对应 Go bootstrap 的配置检查）：不合法时抛出异常并中止启动。
     /// </summary>
     /// <exception cref="InvalidOperationException">任一关键配置非法时抛出，消息含具体原因。</exception>

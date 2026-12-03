@@ -43,7 +43,7 @@ P0 / P1 的产品项（任务中心写操作、统计页 / 标记·未看、资�
 | 存储驱动 | 89 个 | 本地 / SMB / 115 / PikPak（经 CloudDrive2） | 9 个（Local / S3 / WebDAV / FTP / SFTP / SMB / AliyundriveOpen / 115 / PikPak；后两个只读）+ 地基 | P2-4 逐个移植（云驱动 3 / 89） |
 | WebDAV / S3 / FTP / SFTP 服务端 | ✓ | ✗ | ✓ | 保持 |
 | 离线下载 | aria2/qbit/transmission/115/pikpak/thunder… | 115（CD2 gRPC）/PikPak/qBittorrent **+ 番号/磁力搜索 + 完成后整理入库** | ✓ 6 个工具（SimpleHttp / Aria2 / qBittorrent / Transmission / Thunder / 115 Cloud / PikPak）+ 资源搜索 + 想看→下载→扫描入库 | P1-2/P1-4 已落地（云工具 2026-12-02） |
-| 元数据刮削 | ✗ | 多源 + 字段所有权 + NFO 读写 + 人工复核 + 合并 | TMDB / 番号 / OpenSubtitles，NFO 读写（Kodi 兼容）；**字段所有权 + 低置信人工复核已落地**；多源合并未做 | P2-3（部分落地） |
+| 元数据刮削 | ✗ | 多源 + 字段所有权 + NFO 读写 + 人工复核 + 合并 | TMDB / OpenSubtitles / 番号来源链（r18.dev·JavBus·JavDB·AVSOX + 自定义 API，按番号形态选源 + 交叉印证），NFO 读写（Kodi 兼容）；字段所有权 + 低置信人工复核已落地 | P2-3 已落地（番号域多源合并 2026-12-03，见 §9） |
 | 媒体库 / 海报墙 / 筛选 | ✗ | ✓ | ✓ | §4 美化 |
 | 播放 | 预览级 | 内嵌 + 外部播放器 + 字幕轨道 + 倍速 + 旋转 + 时间轴预览 + 沉浸模式 | 内嵌 `<video>` + 字幕搜索 + **多字幕轨道切换 + 画面旋转** + 外部播放器 + 倍速 + 时间轴预览 + 沉浸路由 + 片头卡 / 下一集浮层 | P2-1 / §4.3 已落地 |
 | 继续观看 / 历史 / 想看 / 收藏 / 标记 / 未看 | ✗ | ✓ | ✓ 后端 + 前端独立页（继续观看 / 历史 / 想看 / 收藏 / 标记 / 未看），另有关注 / 待下载 / 口味 / 统计 / 任务 | P0-4 / 主计划 §63 已落地 |
@@ -257,7 +257,10 @@ P0 / P1 的产品项（任务中心写操作、统计页 / 标记·未看、资�
 ## 6. 风险与不做的事
 
 - **Peach 代码零复制**是硬约束；若未来要直接复用其前端，整个前端须 AGPL 化（`docs/frontend-stack-decision.md` R-AGPL 已评估并否决）。
-- **Peach 的 JAV 专用源**（javdb / javbus / FANBOX 等）不在本方案内：本项目是通用媒体库（TMDB 主线 + 番号一条辅线），只保留「可配置站点列表」的通用搜索口。
+- **Peach 的 JAV 专用源**：2026-12-03 起**部分纳入**（详见 `docs/code-source-chain.md`）——
+  只接「免浏览器、免逐站代理」的四家（r18.dev / JavBus / JavDB / AVSOX），作为 `code` provider 的来源链；
+  需要本机 Chrome 过 Cloudflare 的站（FC2PPV-DB、JAVten、minnano-av）、片商官网（Prestige/FALENO/DAHLIA）
+  与订阅类来源（FANBOX / Iwara / SimpCity）仍不做。资源搜索仍是 `media_resource_search_sites` 那套 JSON/RSS 配置。
 - **Peach 的双机同步 / ledger 备份**不做：本项目已有 `backup-restore` 页，且单机定位。
 - **云驱动逐个移植**周期最长，放在最后且不阻塞媒体域迭代。
 
@@ -337,3 +340,36 @@ P0 / P1 的产品项（任务中心写操作、统计页 / 标记·未看、资�
 4. **OpenList 底座**：BitTorrent 无下载引擎（`/api/fs/torrent/generate` 与遗留 `list|info|add|cancel` 均为 501）；
    `IFileSystemDirectUploader` / `IFileSystemWithDetails` 无实现；`/debug/pprof/*` 无；`search_index=bleve` 回退实时搜索。
 5. **刻意不做**：Peach 的双机同步 / ledger 备份、JAV 专用源；OpenList 的分享 / 站内信 / 角色 / BasePath（单用户产品已移除）。
+
+## 9. 2026-12-03 补齐：番号来源链
+
+原先 `code` provider 只有一条「用户自填 `{code}` URL 模板」，没配就完全不可用；
+同时 §6 把 Peach 的 JAV 专用源整体排除。本轮按 Peach `SOURCES.md` 的**行为**（不复制代码）补成来源链。
+
+### 9.1 做了什么
+
+| 项 | 内容 |
+|---|---|
+| 形态分类 | `CodeClassifier`：有码 / 素人 / 无码 / FC2 / 韩国 MIB / 其它，决定问哪些站 |
+| 来源 | `r18`（官方 JSON，免配置）、`javbus`、`javdb`、`avsox`、`custom`（旧 API 模板） |
+| 路由 | 有码 r18→JavBus→JavDB；素人 JavBus→JavDB→r18；无码 JavBus→JavDB→AVSOX→r18；FC2 只问 JavDB；韩国 MIB 不问 |
+| 停法 | 标题 + 封面 + 年份 + 演员齐了就停；单家 12s、整链 25s 预算 |
+| 合并 | 链序优先取字段，类别/演员取并集；封面取第一个有图的来源 |
+| 置信度 | 两家标题一致 0.95 / 单源官方 0.85 / 单源社区 0.65 / 说法不一 0.50 → 后两者进「人工复核」（阈值 0.75） |
+| 设置 | `media_code_sources` + 四家 `base_url` + JavBus/JavDB 的 Cookie（Group 12） |
+| 图片 | 封面下载自动带同源 Referer（番号图床防盗链） |
+| 代理 | 进程级 `--proxy` / `OpenList__Proxy` / `appsettings.json:Proxy`，作用于 tmdb/opensubtitles/code/resource_search 四个客户端；桌面设置页可填，拼成核心启动参数（详见 `code-source-chain.md` §5.1） |
+
+### 9.2 复用了已有的什么
+
+- `IMetadataProvider` / `MediaMetadataService.ApplyCoreAsync` 原样不动：来源链只是让 `GetAsync` 能返回内容，
+  字段所有权（manual > nfo > provider）、NFO/海报写回、`MetadataProvider="code"` 这些语义全不变。
+- `MediaMetadata.Confidence`（新增可选字段）把链算出的置信度接到既有的 `MediaItem.MatchConfidence`，
+  于是「低置信度 → 人工复核」这条 2026-12-01 就落地的能力直接生效。
+- `Task` 控制、限流、`/items/{id}/scrape?provider=code` 端点、整库刮削（固定走 TMDB）都不受影响。
+
+### 9.3 验收
+
+- `dotnet build` 0 error；全量 TUnit 通过；新增 `MediaCodeSourceTests` 14 例（形态分类、两家站点的 HTML 解析、
+  JavDB 两步查询、链的顺序/停法/置信度/韩国不查）。
+- 受影响的 3 个旧用例按新语义改写：默认内置来源=已配置、`none` 才关闭、自定义 API 配置后仍排第一。

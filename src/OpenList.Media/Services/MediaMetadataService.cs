@@ -11,6 +11,7 @@ using OpenList.Infrastructure.Data;
 using OpenList.Media.Domain;
 using OpenList.Media.Domain.Abstractions;
 using OpenList.Media.Providers;
+using OpenList.Media.Providers.Code;
 
 namespace OpenList.Media.Services;
 
@@ -81,7 +82,7 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
         if (!await provider.IsConfiguredAsync(ct))
         {
             var hint = string.Equals(provider.Name, "code", StringComparison.OrdinalIgnoreCase)
-                ? $"metadata provider 'code' is not configured (set {CodeMetadataProvider.ApiUrlSetting})"
+                ? $"metadata provider 'code' is not configured (enable a source in {CodeSourceKeys.Enabled})"
                 : "metadata provider is not configured (set media_tmdb_api_key)";
             return Resp<MediaItem>.Fail(hint, RespCodes.BadRequest);
         }
@@ -119,9 +120,12 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
         var meta = await provider.GetAsync(providerId, item.Type, language, ct);
         if (meta is null) return Resp<MediaItem>.Fail("metadata detail unavailable", 502);
 
-        var confidence = string.Equals(provider.Name, "code", StringComparison.OrdinalIgnoreCase)
-            ? 1.0
-            : TitleSimilarity(item.Title, meta.Title);
+        // 番号来源链会把「几家来源说的一致」算成置信度放进 meta.Confidence；
+        // 没表态时（TMDB）仍按标题相似度，code 单源的老口径 1.0 只作最后兜底。
+        var confidence = meta.Confidence
+            ?? (string.Equals(provider.Name, "code", StringComparison.OrdinalIgnoreCase)
+                ? 1.0
+                : TitleSimilarity(item.Title, meta.Title));
         await ApplyAsync(item, meta, provider, confidence, ct);
         return Resp<MediaItem>.Ok(item);
     }

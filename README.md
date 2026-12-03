@@ -13,6 +13,16 @@ dotnet test                                 # TUnit
 dotnet format
 ```
 
+媒体刮削/字幕的**出站代理**是进程级参数（不在数据库里）：
+
+```bash
+dotnet run --project src/OpenList.Server -- --proxy http://127.0.0.1:7890 --proxy-bypass "localhost,*.lan"
+# 也可用 OpenList__Proxy 环境变量或 appsettings.json 的 "Proxy"；none 表示直连
+```
+
+桌面端「设置 → OpenList 服务 → 出站代理」填同一个地址，会作为 `--proxy` 传给核心子进程，
+保存后需重启核心生效。细节见 `docs/code-source-chain.md` §5.1。
+
 ## Project Layout
 
 | Project | Purpose |

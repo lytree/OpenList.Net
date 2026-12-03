@@ -45,7 +45,7 @@ public static class Program
         // 裸跑（无子命令）时启动 Web Server —— System.CommandLine 对「无子命令且无 action」
         // 只会打印帮助，因此先自行判断，再交回解析器。
         if (args.Length == 0)
-            return await StartServerAsync();
+            return await StartServerAsync(null, null);
 
         return await root.Parse(args).InvokeAsync();
     }
@@ -54,6 +54,18 @@ public static class Program
 
     private static RootCommand BuildRootCommand()
     {
+        // 启动参数（不带子命令时生效）：目前只有出站代理。放在 root 上而不是子命令里，
+        // 是因为它们描述「怎么起服务」，与 admin/storage 这些运维动作无关。
+        var proxy = new Option<string?>("--proxy")
+        {
+            Description = "媒体出站代理（刮削 / 封面 / 字幕 / 找资源），如 http://127.0.0.1:7890、" +
+                          "socks5://127.0.0.1:1080；none / direct 表示直连（默认）",
+        };
+        var proxyBypass = new Option<string?>("--proxy-bypass")
+        {
+            Description = "代理直连名单，逗号分隔；支持 *.example.com 这类子域通配",
+        };
+
         var root = new RootCommand("OpenList 运维命令行工具。裸跑则启动 Web 服务。")
         {
             Subcommands =
@@ -66,6 +78,12 @@ public static class Program
                 BuildVersionCommand(),
             },
         };
+        root.Options.Add(proxy);
+        root.Options.Add(proxyBypass);
+        // 没有任何子命令时（只给了 --proxy 等启动参数，或带了 --help）落到这里：
+        // 与裸跑同义 —— 拉起核心，并把代理参数原样传下去。
+        root.SetAction((ctx, _) =>
+            StartServerAsync(ctx.GetValue(proxy), ctx.GetValue(proxyBypass)));
         return root;
     }
 
@@ -445,13 +463,15 @@ public static class Program
     /// <summary>
     /// 裸跑时启动 Web Server，对齐 Go 的 <c>openlist</c> 无子命令即起服务。
     /// </summary>
+    /// <param name="proxy">出站代理地址；null/空表示不传，核心按配置与环境变量决定。</param>
+    /// <param name="proxyBypass">代理直连名单；null/空表示不传。</param>
     /// <remarks>
     /// 采用<em>拉起子进程</em>而非在当前进程里调用 Server 的入口点：两个 ASP.NET Host
     /// 共处一个进程会共享静态状态（实测直接触发 <c>DefaultHttpClientFactory</c> 的
     /// <see cref="NullReferenceException"/>），且原生库的探测基准是进程目录而非程序集目录。
     /// 子进程则与桌面端 <c>OpenListCoreService</c> 托管核心的做法一致，各 concerns 互不干扰。
     /// </remarks>
-    private static async Task<int> StartServerAsync()
+    private static async Task<int> StartServerAsync(string? proxy, string? proxyBypass)
     {
         var (serverDir, exeName) = LocateServer();
         if (serverDir is null)
@@ -472,6 +492,20 @@ public static class Program
             WorkingDirectory = serverDir,
             UseShellExecute = false,
         };
+        // 启动参数直接透传给核心（核心用 ASP.NET Core 的命令行配置提供器读 --proxy）。
+        // 用 ArgumentList 而不是拼 Arguments 串：代理地址里可能有特殊字符，交给运行时转义。
+        if (!string.IsNullOrWhiteSpace(proxy))
+        {
+            psi.ArgumentList.Add("--proxy");
+            psi.ArgumentList.Add(proxy.Trim());
+        }
+        if (!string.IsNullOrWhiteSpace(proxyBypass))
+        {
+            psi.ArgumentList.Add("--proxy-bypass");
+            psi.ArgumentList.Add(proxyBypass.Trim());
+        }
+        if (psi.ArgumentList.Count > 0)
+            Console.WriteLine($"Core arguments: {string.Join(' ', psi.ArgumentList)}");
         // 转发 ASPNETCORE_URLS 等，让 CLI 侧的监听配置生效。
         foreach (var key in new[] { "ASPNETCORE_URLS", "ASPNETCORE_ENVIRONMENT", "DOTNET_ENVIRONMENT" })
         {

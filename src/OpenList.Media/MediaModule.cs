@@ -4,6 +4,7 @@ using OpenList.Media.Endpoints;
 using OpenList.Media.Hosting;
 using OpenList.Media.Domain.Abstractions;
 using OpenList.Media.Providers;
+using OpenList.Media.Providers.Code;
 using OpenList.Media.Services;
 
 namespace OpenList.Media;
@@ -30,17 +31,29 @@ public static class MediaModule
     /// 由它自己在后台任务里 <c>CreateScope</c>，避免长任务拖住请求作用域的上下文。
     /// </para>
     /// </summary>
-    public static IServiceCollection AddMediaModule(this IServiceCollection services)
+    /// <param name="proxy">
+    /// 媒体域出站代理（命令行 <c>--proxy</c> / <c>OpenList__Proxy</c>）。为 null 时保持
+    /// 框架默认 handler，系统代理与 <c>HTTPS_PROXY</c> 等环境变量照旧生效。
+    /// </param>
+    public static IServiceCollection AddMediaModule(this IServiceCollection services, MediaProxy? proxy = null)
     {
+        proxy ??= MediaProxy.Disabled;
+
         // 刮削与字幕走独立的命名 HttpClient，便于统一配置超时/代理。
-        services.AddHttpClient("tmdb");
-        services.AddHttpClient("opensubtitles");
+        // 代理只在这四个客户端上生效：存储驱动的出网是另一套（每个存储自己的下载代理字段），
+        // 不能因为「刮削要走梯子」就把整个网盘流量也塞进代理。
+        services.AddHttpClient("tmdb").UseMediaProxy(proxy);
+        services.AddHttpClient("opensubtitles").UseMediaProxy(proxy);
+        // 番号来源链共用这一个客户端：超时压到 20s（单家还有 12s 预算，双重兜底），
+        // UA 由每个请求自己带 —— 番号站对默认 UA 很敏感，不在客户端层面钉死。
+        services.AddHttpClient("code", client => client.Timeout = TimeSpan.FromSeconds(20))
+            .UseMediaProxy(proxy);
         // 「找资源」按关键词并发请求多个索引站；超时压短，避免弹层等一个挂掉的站点。
         services.AddHttpClient("resource_search", client =>
         {
             client.Timeout = TimeSpan.FromSeconds(12);
             client.DefaultRequestHeaders.UserAgent.ParseAdd("OpenList.Net/1.0");
-        });
+        }).UseMediaProxy(proxy);
 
         services.AddScoped<IMediaLibraryService, MediaLibraryService>();
         services.AddScoped<IMediaCatalogService, MediaCatalogService>();
@@ -53,6 +66,15 @@ public static class MediaModule
         // 两个元数据 provider：单例解析（GetRequiredService<IMetadataProvider>）回到 TMDB；
         // MediaMetadataService 注入 IEnumerable<IMetadataProvider> 拿到全部两个，按 Name 解析。
         services.AddScoped<TmdbMetadataProvider>();
+        // 番号域：provider 只做「番号 → 元数据」的壳，真正的查询由来源链按番号形态分发。
+        // 新增一个站 = 新增一个 ICodeSource 实现（链的注册是一行），顺序在 CodeSourceChain.Routes。
+        services.AddScoped<ICodeSourceOptions, SettingCodeSourceOptions>();
+        services.AddScoped<ICodeSource, R18DevSource>();
+        services.AddScoped<ICodeSource, JavBusSource>();
+        services.AddScoped<ICodeSource, JavDbSource>();
+        services.AddScoped<ICodeSource, AvsoxSource>();
+        services.AddScoped<ICodeSource, CustomApiCodeSource>();
+        services.AddScoped<CodeSourceChain>();
         services.AddScoped<CodeMetadataProvider>();
         services.AddScoped<IMetadataProvider>(sp => sp.GetRequiredService<TmdbMetadataProvider>());
         services.AddScoped<IMetadataProvider>(sp => sp.GetRequiredService<CodeMetadataProvider>());
@@ -95,6 +117,18 @@ public static class MediaModule
 
         return services;
     }
+
+    /// <summary>
+    /// 给命名客户端挂上媒体域的出站代理。
+    /// <para>
+    /// 未配置代理时<b>不替换</b> primary handler —— 保持框架默认，系统代理与
+    /// <c>HTTPS_PROXY</c> 环境变量的既有行为不变；配置了才换成带 <see cref="System.Net.WebProxy"/> 的那一个。
+    /// </para>
+    /// </summary>
+    private static IHttpClientBuilder UseMediaProxy(this IHttpClientBuilder builder, MediaProxy proxy)
+        => proxy.Enabled
+            ? builder.ConfigurePrimaryHttpMessageHandler(() => proxy.CreatePrimaryHandler())
+            : builder;
 
     /// <summary>挂载 <c>/api/media</c> 路由组（全部需要登录，权限在端点内按用户校验）。</summary>
     public static IEndpointRouteBuilder MapMediaModule(this IEndpointRouteBuilder app)

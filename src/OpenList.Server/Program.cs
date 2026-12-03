@@ -65,6 +65,22 @@ var appConfig = builder.Configuration.Get<AppConfiguration>() ?? new AppConfigur
 // Phase 16: fail fast on invalid critical config (mirrors Go bootstrap checks).
 appConfig.Validate();
 
+// 媒体域出站代理：命令行 --proxy / OpenList__Proxy / appsettings.json 的 Proxy。
+// 配错就启动失败 —— 悄悄直连然后「刮不到东西」比启动报错更难查。
+MediaProxy mediaProxy;
+try
+{
+    mediaProxy = MediaProxy.Parse(appConfig.Proxy, appConfig.ProxyBypass);
+}
+catch (FormatException ex)
+{
+    throw new InvalidOperationException(
+        $"Invalid proxy configuration: {ex.Message} " +
+        "Set it via --proxy, OpenList__Proxy, or the Proxy field in appsettings.json.", ex);
+}
+
+Log.Information("Outbound proxy for media requests: {Proxy}", mediaProxy.Describe());
+
 // Phase 16: Serilog — console sink always on; file sink (with Go-style
 // rotation settings MaxSize/MaxBackups/MaxAge) when Log.Enable. ILogger<T>
 // used across the app (incl. RequestLogMiddleware) flows to both sinks.
@@ -241,7 +257,7 @@ builder.Services.AddSingleton<RateLimitManager>();
 // 媒体域（独立模块 OpenList.Media）：DI 与路由都由模块自身提供，宿主只调用两行。
 // 注册细节、生命周期约定与依赖方向见 src/OpenList.Media/MediaModule.cs。
 // ---------------------------------------------------------------------
-builder.Services.AddMediaModule();
+builder.Services.AddMediaModule(mediaProxy);
 // FileSystemService is a singleton; the 4-arg constructor wires in ISignService,
 // IOfflineDownloadService (both singletons) and the IObjsUpdateHooks registry so
 // AddOfflineDownloadAsync and incremental index publishing can delegate.

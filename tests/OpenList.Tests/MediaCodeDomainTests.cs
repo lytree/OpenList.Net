@@ -8,7 +8,9 @@ using OpenList.Core.Models;
 using OpenList.Infrastructure.Data;
 using OpenList.Media.Domain;
 using OpenList.Media.Domain.Abstractions;
+using Microsoft.Extensions.Logging.Abstractions;
 using OpenList.Media.Providers;
+using OpenList.Media.Providers.Code;
 using OpenList.Media.Services;
 
 namespace OpenList.Tests;
@@ -124,7 +126,7 @@ public class MediaCodeDomainTests
     [Test]
     public async Task CodeProvider_Search_Parses_Code_From_Title()
     {
-        var provider = new CodeMetadataProvider(FakeHttp.Fail(), new FakeSettings(new Dictionary<string, string>()));
+        var provider = BuildProvider(FakeHttp.Fail(), new());
         var results = await provider.SearchAsync("[MIDE-883] whatever", null, MediaLibraryType.Movie, "zh-CN");
         await Assert.That(results).HasCount().EqualTo(1);
         await Assert.That(results[0].Id).IsEqualTo("MIDE-883");
@@ -134,16 +136,26 @@ public class MediaCodeDomainTests
     }
 
     [Test]
-    public async Task CodeProvider_Not_Configured_Without_Setting()
+    public async Task CodeProvider_Configured_By_Default_Sources_Unless_Disabled()
     {
-        var provider = new CodeMetadataProvider(FakeHttp.Fail(), new FakeSettings(new Dictionary<string, string>()));
-        await Assert.That(await provider.IsConfiguredAsync()).IsFalse();
+        // 内置来源（默认 r18 + 两家索引站）开箱可用：不再依赖手工填 API 模板。
+        var provider = BuildProvider(FakeHttp.Fail(), new());
+        await Assert.That(await provider.IsConfiguredAsync()).IsTrue();
 
-        var configured = new CodeMetadataProvider(FakeHttp.Fail(), new FakeSettings(new Dictionary<string, string>
+        // 显式写 none 才能把内置来源全关掉（此时没配自定义 API 就真的不可用）。
+        var disabled = BuildProvider(FakeHttp.Fail(), new Dictionary<string, string>
         {
+            [CodeSourceKeys.Enabled] = "none",
+        });
+        await Assert.That(await disabled.IsConfiguredAsync()).IsFalse();
+
+        // 自定义 API 一旦配置就参与，且不受启用列表约束。
+        var custom = BuildProvider(FakeHttp.Fail(), new Dictionary<string, string>
+        {
+            [CodeSourceKeys.Enabled] = "none",
             [CodeMetadataProvider.ApiUrlSetting] = "https://example.com/api/{code}",
-        }));
-        await Assert.That(await configured.IsConfiguredAsync()).IsTrue();
+        });
+        await Assert.That(await custom.IsConfiguredAsync()).IsTrue();
     }
 
     [Test]
@@ -166,12 +178,12 @@ public class MediaCodeDomainTests
               ]
             }
             """;
-        var provider = new CodeMetadataProvider(
+        var provider = BuildProvider(
             FakeHttp.RespondingWith(json, "application/json"),
-            new FakeSettings(new Dictionary<string, string>
+            new Dictionary<string, string>
             {
                 [CodeMetadataProvider.ApiUrlSetting] = "https://example.com/api/{code}",
-            }));
+            });
 
         var meta = await provider.GetAsync("MIDE-883", MediaLibraryType.Movie, "zh-CN");
         await Assert.That(meta).IsNotNull();
@@ -192,10 +204,34 @@ public class MediaCodeDomainTests
     }
 
     [Test]
-    public async Task CodeProvider_Get_Returns_Null_When_Unconfigured()
+    public async Task CodeProvider_Get_Returns_Null_When_No_Source_Answers()
     {
-        var provider = new CodeMetadataProvider(FakeHttp.Fail(), new FakeSettings(new Dictionary<string, string>()));
+        // 全部来源都取不到（网络失败 / 站上没有）：返回 null，而不是造一份空元数据。
+        var provider = BuildProvider(FakeHttp.Fail(), new());
         await Assert.That(await provider.GetAsync("MIDE-883", MediaLibraryType.Movie, "zh-CN")).IsNull();
+    }
+
+    /// <summary>按生产接线方式拼一个 code provider：来源链 + 自定义 API + 三家内置站。</summary>
+    private static CodeMetadataProvider BuildProvider(IHttpClientFactory http, Dictionary<string, string> settings)
+    {
+        var options = new DictOptions(settings);
+        ICodeSource[] sources =
+        [
+            new CustomApiCodeSource(http, options),
+            new R18DevSource(http, options),
+            new JavBusSource(http, options),
+            new JavDbSource(http, options),
+            new AvsoxSource(http, options),
+        ];
+        var chain = new CodeSourceChain(sources, options, NullLogger<CodeSourceChain>.Instance);
+        return new CodeMetadataProvider(chain, http);
+    }
+
+    /// <summary>字典形态的来源配置（生产环境是设置表）。</summary>
+    private sealed class DictOptions(Dictionary<string, string> values) : ICodeSourceOptions
+    {
+        public Task<string?> GetAsync(string key, CancellationToken ct = default)
+            => Task.FromResult(values.TryGetValue(key, out var value) ? value : null);
     }
 
     // ------------------------------------------------------------------

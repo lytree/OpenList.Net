@@ -29,6 +29,16 @@ public sealed class AppSettings
     public string DataDir { get; set; } = "";
     public int HttpPort { get; set; } = 5244;
     /// <summary>
+    /// 媒体出站代理（刮削 / 封面 / 字幕 / 找资源）。空表示直连（或沿用系统代理）。
+    /// <para>
+    /// 桌面端不自己发这些请求 —— 它把值拼成 <c>--proxy</c> 传给核心子进程，
+    /// 由核心的 HttpClient 出网。因此改完要重启核心才生效。
+    /// </para>
+    /// </summary>
+    public string ProxyUrl { get; set; } = "";
+    /// <summary>代理直连名单（逗号分隔，支持 <c>*.example.com</c>）。</summary>
+    public string ProxyBypass { get; set; } = "";
+    /// <summary>
     /// 心跳采样间隔（秒）。桌面端用它决定 <c>GET /ping</c> 的探测频率：
     /// 主页心跳图与监控页延迟值都按这个节奏更新。间隔越短曲线越密、也越频繁地
     /// 唤醒 HttpClient 与服务端线程；默认 10 秒对「看个趋势」已经够用。
@@ -134,6 +144,9 @@ public sealed class AppSettings
         if (s.HeartbeatIntervalSeconds is < MinHeartbeatSeconds or > MaxHeartbeatSeconds)
             s.HeartbeatIntervalSeconds = new AppSettings().HeartbeatIntervalSeconds;
         if (s.HttpPort is <= 0 or > 65535) s.HttpPort = 5244;
+        // 手改 settings.json 写成 null 时兜底成空串，避免拼命令行参数时抛 NRE。
+        s.ProxyUrl = s.ProxyUrl?.Trim() ?? "";
+        s.ProxyBypass = s.ProxyBypass?.Trim() ?? "";
         return s;
     }
 
