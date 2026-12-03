@@ -1,7 +1,7 @@
 import { defineComponent, onMounted, onUnmounted, ref, watch } from "vue"
 import { RouterLink, RouterView, useRoute, useRouter } from "vue-router"
 import { UiButton, UiDropdown, UiDropdownItem, UiDropdownMenu, UiIcon, UiTooltip } from "~/ui"
-import { FolderOpened, Menu, Moon, Search, Setting, Sunny } from "~/ui/icons"
+import { FolderOpened, Fold, Expand, Menu, Moon, Search, Setting, Sunny } from "~/ui/icons"
 import { availableLanguages, locale, setLocale, t } from "~/i18n"
 import { useSettingsStore } from "~/stores/settings"
 import { useUserStore } from "~/stores/user"
@@ -43,6 +43,19 @@ export default defineComponent({
     watch(() => route.fullPath, () => (navOpen.value = false))
 
     /**
+     * 桌面左栏折叠（248px ↔ 72px）。
+     *
+     * 折叠状态写进 localStorage：海报墙用户希望「进来就是宽的」，每次刷新都回弹成
+     * 248px 等于白折。窄屏（≤900px）左栏是抽屉，折叠类不生效（见 media-shell.scss）。
+     */
+    const COLLAPSE_KEY = "ol.rail.collapsed"
+    const collapsed = ref(localStorage.getItem(COLLAPSE_KEY) === "1")
+    function toggleRail() {
+      collapsed.value = !collapsed.value
+      localStorage.setItem(COLLAPSE_KEY, collapsed.value ? "1" : "0")
+    }
+
+    /**
      * Ctrl/⌘+K → 全局搜索。
      *
      * 监听挂在 window 上而不是某个输入框：这是「任何页面都能唤起」的快捷键，
@@ -59,7 +72,7 @@ export default defineComponent({
     onUnmounted(() => window.removeEventListener("keydown", onKeydown))
 
     return () => (
-      <div class="olm-shell">
+      <div class={["olm-shell", collapsed.value && "is-collapsed"]}>
         {/* 窄屏抽屉的遮罩：桌面端 display:none（断点见 styles/media-shell.scss）。 */}
         <div
           class={["olm-side-mask", navOpen.value && "is-open"]}
@@ -67,16 +80,27 @@ export default defineComponent({
         />
 
         <aside class={["olm-side", navOpen.value && "is-open"]}>
-          <RouterLink to="/media" class="olm-brand" title={settings.siteTitle}>
-            {settings.logo ? (
-              <img class="olm-logo" src={settings.logo} alt={settings.siteTitle} />
-            ) : (
-              <>
-                <span class="olm-logo-mark">{(settings.siteTitle || "O").slice(0, 1)}</span>
-                <span class="olm-site">{settings.siteTitle}</span>
-              </>
-            )}
-          </RouterLink>
+          <div class="olm-side-head">
+            <RouterLink to="/media" class="olm-brand" title={settings.siteTitle}>
+              {settings.logo ? (
+                <img class="olm-logo" src={settings.logo} alt={settings.siteTitle} />
+              ) : (
+                <>
+                  <span class="olm-logo-mark">{(settings.siteTitle || "O").slice(0, 1)}</span>
+                  <span class="olm-site">{settings.siteTitle}</span>
+                </>
+              )}
+            </RouterLink>
+            <button
+              type="button"
+              class="olm-rail-toggle"
+              title={collapsed.value ? t("global.expand_nav") : t("global.collapse_nav")}
+              aria-label={collapsed.value ? t("global.expand_nav") : t("global.collapse_nav")}
+              onClick={toggleRail}
+            >
+              <UiIcon>{collapsed.value ? <Expand /> : <Fold />}</UiIcon>
+            </button>
+          </div>
 
           <div class="olm-side-scroll">
             <MediaNav />

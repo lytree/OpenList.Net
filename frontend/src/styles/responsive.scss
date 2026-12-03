@@ -14,6 +14,20 @@
 
 /* 移动端浏览器地址栏占位：用 dvh 修正 100vh 把按钮顶到屏幕外的问题。
  * 先写 vh 作回退，再写 dvh（支持的浏览器取后者）。 */
+
+/* 页面水平留白随视口收窄：与顶栏共用同一个 --ol-gutter，边线始终对齐。 */
+@media (max-width: 1024px) {
+  :root {
+    --ol-gutter: 16px;
+  }
+}
+
+@media (max-width: 640px) {
+  :root {
+    --ol-gutter: 12px;
+  }
+}
+
 .ol-view {
   min-height: 100vh;
   min-height: 100dvh;
@@ -43,7 +57,7 @@
   }
 
   .ol-view-header-inner {
-    padding: 0 var(--ol-space-3);
+    padding: 0 var(--ol-gutter);
     gap: var(--ol-space-2);
   }
 
@@ -59,7 +73,7 @@
   }
 
   .ol-view-inner {
-    padding: 4px 12px 0;
+    padding: var(--ol-space-4) var(--ol-gutter) 0;
   }
 
   /* ---- 网格：手机上普通视图 3 列、图墙 2 列 ---- */

@@ -9,7 +9,7 @@ import {
   UiTooltip,
 } from "~/ui"
 import { VexTable, VexColumn } from "~/components/table"
-import { Refresh } from "~/ui/icons"
+import { Coin, Odometer, Refresh, Search, VideoCamera } from "~/ui/icons"
 import { getIndexProgress, getScanProgress, listStorages } from "~/api/admin"
 import {
   mediaListScrapeTasks,
@@ -146,7 +146,13 @@ export default defineComponent({
 
     return () => {
       const media = stats.value
-      const cards: { key: string; value: string | number; label: string; sub: string }[] = [
+      const cards: {
+        key: string
+        value: string | number
+        label: string
+        sub: string
+        icon: unknown
+      }[] = [
         {
           key: "storages",
           value: storage.value.total,
@@ -155,12 +161,14 @@ export default defineComponent({
             enabled: storage.value.enabled,
             disabled: storage.value.disabled,
           }),
+          icon: Coin,
         },
         {
           key: "libraries",
           value: media?.library_count ?? 0,
           label: t("manage.dashboard.card_libraries"),
           sub: t("manage.dashboard.sub_libraries", { count: media?.item_count ?? 0 }),
+          icon: VideoCamera,
         },
         {
           key: "capacity",
@@ -170,6 +178,7 @@ export default defineComponent({
             hours: hoursOf(media?.total_duration_seconds ?? 0),
             files: media?.file_count ?? 0,
           }),
+          icon: Odometer,
         },
         {
           key: "index",
@@ -181,6 +190,7 @@ export default defineComponent({
               : t("manage.dashboard.sub_index", {
                   time: formatTime(index.value?.last_done_time),
                 }),
+          icon: Search,
         },
       ]
 
@@ -222,13 +232,21 @@ export default defineComponent({
           ) : (
             <>
               <div class="ol-dash-cards">
-                {cards.map((card) => (
-                  <div class="ol-dash-card" key={card.key}>
-                    <span class="ol-dash-card-label">{card.label}</span>
-                    <span class="ol-dash-card-value">{card.value}</span>
-                    <span class="ol-dash-card-sub">{card.sub}</span>
-                  </div>
-                ))}
+                {cards.map((card) => {
+                  const Icon = card.icon as typeof Refresh
+                  return (
+                    <div class="ol-dash-card" key={card.key}>
+                      <span class="ol-dash-card-icon">
+                        <UiIcon>
+                          <Icon />
+                        </UiIcon>
+                      </span>
+                      <span class="ol-dash-card-label">{card.label}</span>
+                      <span class="ol-dash-card-value">{card.value}</span>
+                      <span class="ol-dash-card-sub">{card.sub}</span>
+                    </div>
+                  )
+                })}
               </div>
 
               <section class="ol-dash-panel">

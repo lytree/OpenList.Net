@@ -14,58 +14,72 @@
 }
 
 /* ---- 顶部指标卡 ---- */
-/* 140px 的最小宽度是量出来的：内容区约 940px，6 张卡 + 5 个间隙需要 ≤ 940，
-   用 170px 会排成 5+1（最后一张孤零零一行）。 */
 .ol-dash-cards {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
-  gap: var(--ol-space-3);
-  margin-bottom: var(--ol-space-4);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--ol-space-4);
+  margin-bottom: var(--ol-space-5);
+}
+
+@media (max-width: 1100px) {
+  .ol-dash-cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 600px) {
+  .ol-dash-cards {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .ol-dash-card {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: 16px 20px;
+  gap: 6px;
+  padding: var(--ol-space-5);
   border: 1px solid var(--ol-border-subtle);
-  border-radius: var(--ol-radius-lg);
+  border-radius: var(--ol-radius-md);
   background-color: var(--ol-bg-surface);
-  /* 与媒体页统计卡同一套「顶部淡渐变」处理，两套门面的数据卡读起来是一族 */
-  background-image: linear-gradient(
-    180deg,
-    var(--ol-bg-tint-lighter),
-    transparent 60%
-  );
-  box-shadow: var(--ol-shadow-card);
+}
+
+.ol-dash-card-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  margin-bottom: 2px;
+  border-radius: var(--ol-radius-sm);
+  background: var(--ol-bg-tint-light);
+  color: var(--ol-brand-text, var(--ol-brand));
 }
 
 .ol-dash-card-label {
-  font-size: 14px;
-  color: var(--ol-text-secondary);
+  font-size: var(--ol-fs-meta);
+  color: var(--ol-text-muted);
 }
 
 .ol-dash-card-value {
-  font-size: 24px;
+  font-size: var(--ol-fs-display);
   font-weight: 600;
-  line-height: 1.35;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
   color: var(--ol-text);
   font-variant-numeric: tabular-nums;
 }
 
 .ol-dash-card-sub {
-  font-size: 12px;
+  font-size: var(--ol-fs-meta);
   color: var(--ol-text-secondary);
 }
 
 /* ---- 面板 ---- */
 .ol-dash-panel {
-  padding: 20px;
-  margin-bottom: var(--ol-space-3);
+  padding: var(--ol-space-5);
+  margin-bottom: var(--ol-space-4);
   border: 1px solid var(--ol-border-subtle);
-  border-radius: var(--ol-radius-lg);
+  border-radius: var(--ol-radius-md);
   background: var(--ol-bg-surface);
-  box-shadow: var(--ol-shadow-card);
 }
 
 .ol-dash-panel-head {
@@ -74,12 +88,12 @@
   justify-content: space-between;
   gap: var(--ol-space-3);
   flex-wrap: wrap;
-  margin-bottom: var(--ol-space-2);
+  margin-bottom: var(--ol-space-3);
 }
 
 .ol-dash-panel-title {
   margin: 0;
-  font-size: 15px;
+  font-size: var(--ol-fs-title);
   font-weight: 600;
   color: var(--ol-text);
 }
@@ -134,7 +148,7 @@
 
 .ol-dash-meter-track {
   flex: 1;
-  height: 8px;
+  height: 6px;
   border-radius: 999px;
   background: var(--ol-bg-tint-light);
   overflow: hidden;
@@ -144,7 +158,6 @@
   height: 100%;
   border-radius: 999px;
   background-color: var(--ol-brand);
-  background-image: var(--ol-brand-gradient);
 }
 
 .ol-dash-meter-value {

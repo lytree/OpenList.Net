@@ -11,8 +11,12 @@
 // ============================================================================
 
 .ui-card {
-  // shadcn 新版 Card 是 rounded-xl（比控件圆角大一档）
-  @include surface($radius: var(--ui-radius-xl), $border: var(--ui-border-subtle));
+  // 卡片靠「白容器 / 淡紫底」的明度差分層，默认只有描边，投影留给 hover 与浮层。
+  @include surface(
+    $radius: var(--ui-radius-lg),
+    $shadow: none,
+    $border: var(--ui-border-subtle)
+  );
   @include color-transition;
 
   display: flex;

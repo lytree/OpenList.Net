@@ -53,5 +53,7 @@
   "password_mismatch": "The two passwords do not match",
   "password_updated": "Password updated",
   "language": "Language",
+  "collapse_nav": "Collapse navigation",
+  "expand_nav": "Expand navigation",
   "under_construction": "This section is under construction and will be delivered in a later milestone."
 }

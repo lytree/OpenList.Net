@@ -3,8 +3,8 @@
  *
  * 版式参照 Peach：**左侧常驻竖导航 + 右侧宽幅内容**。
  * 与文件门面（`.ol-view*`，见 layout.scss）是两套独立的视觉语言：
- * - 文件门面是「管理工具」：980px 居中列 + 面包屑 + 悬浮操作条，信息密度优先；
- * - 媒体门面是「内容站」：左栏栏目常驻 + 1360px 宽幅内容，海报/封面优先。
+ * - 文件门面是「管理工具」：1120px 居中列 + 面包屑 + 悬浮操作条，信息密度优先；
+ * - 媒体门面是「内容站」：左栏栏目常驻 + 1440px 宽幅内容，海报/封面优先。
  *
  * 两边共用 tokens.scss 的变量，所以切换主题（浅/深）时观感一致，但类名互不重叠 ——
  * 这样改媒体外壳时不会顺手把文件浏览器的顶栏样式带偏。
@@ -29,20 +29,56 @@
   height: 100vh;
   display: flex;
   flex-direction: column;
-  gap: var(--ol-space-4);
-  padding: 16px 10px 12px;
+  gap: var(--ol-space-3);
+  padding: 14px 12px 12px;
   box-sizing: border-box;
   border-right: 1px solid var(--ol-border-subtle);
-  /* 左栏是纯中性面板：顶部一层极淡的灰白渐变只为不让整栏死平，
-     紫粉不再进背景，留给选中的胶囊。 */
+  /* 纯中性面板：不再叠顶部渐变，层次交给描边与留白 */
   background-color: var(--ol-bg-surface);
-  background-image: linear-gradient(180deg, rgba(24, 22, 32, 0.025), transparent 26%);
-  background-repeat: no-repeat;
+  transition: width var(--ol-dur-slow) var(--ol-ease);
 }
 
-/* 深色下顶部提一点白，保持同一套「面板有光」的感觉，但不引入色相 */
-html.dark .olm-side {
-  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.035), transparent 30%);
+/* 折叠态：只留图标。宽度与内边距一起收，避免图标被挤到边缘。 */
+.olm-shell.is-collapsed .olm-side {
+  width: var(--ol-aside-width-collapsed);
+  padding-inline: 8px;
+}
+
+.olm-side-head {
+  display: flex;
+  align-items: center;
+  gap: var(--ol-space-2);
+  flex: none;
+  min-width: 0;
+}
+
+.olm-rail-toggle {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: var(--ol-radius-sm);
+  background: transparent;
+  color: var(--ol-text-muted);
+  cursor: pointer;
+  transition:
+    color var(--ol-dur) var(--ol-ease),
+    background var(--ol-dur) var(--ol-ease);
+}
+
+.olm-rail-toggle:hover {
+  color: var(--ol-text);
+  background: var(--ol-bg-hover);
+}
+
+.olm-shell.is-collapsed .olm-side-head {
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
 }
 
 /* 抽屉遮罩：桌面端不参与布局也不可见（窄屏的定位与过渡见文件末尾的媒体查询）。 */
@@ -62,10 +98,24 @@ html.dark .olm-side {
   display: flex;
   align-items: center;
   gap: 10px;
-  flex: none;
+  flex: 1;
   min-width: 0;
-  padding: 2px 8px;
+  padding: 0 2px;
   text-decoration: none;
+}
+
+.olm-shell.is-collapsed .olm-brand {
+  flex: none;
+  justify-content: center;
+  padding: 0;
+}
+
+.olm-shell.is-collapsed .olm-site {
+  display: none;
+}
+
+.olm-shell.is-collapsed .olm-logo {
+  max-width: 32px;
 }
 
 .olm-logo {
@@ -77,9 +127,8 @@ html.dark .olm-side {
 .olm-logo-mark {
   width: 28px;
   height: 28px;
-  border-radius: 9px;
+  border-radius: var(--ol-radius-sm);
   background-color: var(--ol-brand);
-  background-image: var(--ol-brand-gradient);
   color: #fff;
   font-weight: 700;
   font-size: 15px;
@@ -87,9 +136,6 @@ html.dark .olm-side {
   align-items: center;
   justify-content: center;
   flex: none;
-  box-shadow:
-    var(--ol-shadow-brand),
-    inset 0 1px 0 rgba(255, 255, 255, 0.28);
 }
 
 .olm-site {
@@ -112,23 +158,23 @@ html.dark .olm-side {
   min-width: 0;
 }
 
-/* 一行一项：图标 + 文字，选中是一块紫粉渐变胶囊。竖排不需要下划线那种「横向位置」提示。 */
+/* 一行一项：图标 + 文字。选中态是「淡紫底 + 左侧竖条 + 品牌文字」，
+   不做渐变实底与发光 —— 一屏只有一处选中，安静一点反而更清楚。 */
 .olm-nav-link {
   position: relative;
   display: flex;
   align-items: center;
   gap: 10px;
-  height: 36px;
+  height: 38px;
   padding: 0 10px;
-  border-radius: var(--ol-radius-md);
-  font-size: 14px;
+  border-radius: 10px;
+  font-size: var(--ol-fs-sm);
   line-height: 20px;
   color: var(--ol-text-secondary);
   text-decoration: none;
   transition:
     color var(--ol-dur) var(--ol-ease),
-    background-color var(--ol-dur) var(--ol-ease),
-    box-shadow var(--ol-dur) var(--ol-ease);
+    background-color var(--ol-dur) var(--ol-ease);
 }
 
 .olm-nav-link:hover {
@@ -136,34 +182,61 @@ html.dark .olm-side {
   background: var(--ol-bg-hover);
 }
 
-/* 选中项：靛蓝紫渐变实底 + 白字 + 主色发光。
-   侧栏只有一处选中，实底胶囊是这一列最响亮的「当前位置」；
-   左侧竖条因此不再需要，只保留悬停时的颜色变化。 */
 .olm-nav-link.is-active {
-  color: #fff;
-  background-color: var(--ol-brand);
-  background-image: var(--ol-brand-gradient);
+  color: var(--ol-brand-text, var(--ol-brand));
+  background-color: var(--ol-bg-tint);
   font-weight: 600;
-  box-shadow:
-    var(--ol-shadow-brand),
-    inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+
+.olm-nav-link.is-active::before {
+  content: "";
+  position: absolute;
+  left: 2px;
+  top: 50%;
+  width: 2px;
+  height: 18px;
+  border-radius: var(--ol-radius-pill);
+  background: var(--ol-brand);
+  transform: translateY(-50%);
 }
 
 .olm-nav-link.is-active:hover {
-  color: #fff;
+  color: var(--ol-brand-text, var(--ol-brand));
 }
 
 .olm-nav-link.is-active .olm-nav-icon {
-  color: #fff;
+  color: var(--ol-brand-text, var(--ol-brand));
+}
+
+.olm-shell.is-collapsed .olm-nav-link,
+.olm-shell.is-collapsed .olm-side-link {
+  justify-content: center;
+  padding: 0;
+}
+
+.olm-shell.is-collapsed .olm-nav-label {
+  display: none;
+}
+
+.olm-shell.is-collapsed .olm-nav-caption {
+  display: none;
+}
+
+.olm-shell.is-collapsed .olm-nav-link.is-active::before {
+  left: 2px;
+}
+
+.olm-shell.is-collapsed .olm-nav-sep {
+  margin-inline: 2px;
 }
 
 /* 分组小标题：「浏览」「我的」这类栏目标签，小字 + 宽字距，只做扫读锚点。 */
 .olm-nav-caption {
-  padding: 10px 10px 6px;
-  font-size: 11px;
+  padding: 12px 10px 6px;
+  font-size: var(--ol-fs-overline);
   font-weight: 600;
   line-height: 16px;
-  letter-spacing: 0.12em;
+  letter-spacing: 0.1em;
   text-transform: uppercase;
   color: var(--ol-text-muted);
 }
@@ -250,35 +323,18 @@ html.dark .olm-side {
   position: sticky;
   top: 0;
   z-index: 100;
-  background: color-mix(in srgb, var(--ol-bg-surface) 82%, transparent);
-  backdrop-filter: saturate(160%) blur(14px);
-  border-bottom: 1px solid transparent;
+  background: color-mix(in srgb, var(--ol-bg-surface) 88%, transparent);
+  backdrop-filter: saturate(160%) blur(12px);
+  border-bottom: 1px solid var(--ol-border-subtle);
 }
 
-/* 顶栏底边的「紫粉发丝线」：左起薰衣草、右收洋红，两端淡出。
-   两套门面（媒体 / 文件）共用这一笔，滚动时能看出结构与品牌的关系。 */
-.olm-header::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: -1px;
-  height: 1px;
-  pointer-events: none;
-  background: linear-gradient(
-    90deg,
-    transparent,
-    color-mix(in srgb, var(--ol-brand) 24%, transparent) 24%,
-    color-mix(in srgb, var(--ol-accent) 22%, transparent) 76%,
-    transparent
-  );
-}
-
+/* 顶栏与内容区**共用同一个容器宽度与 gutter**：之前顶栏多算 3%、两边再加不同内边距，
+   滚动时左右边线会错开 20px。 */
 .olm-header-inner {
-  width: min(100%, calc(var(--ol-content-width-wide) + 3%));
+  width: min(100%, var(--ol-content-width-wide));
   margin: 0 auto;
-  height: 52px;
-  padding: 0 calc(1.5% + 8px);
+  height: var(--ol-topbar-h);
+  padding: 0 var(--ol-gutter);
   box-sizing: border-box;
   display: flex;
   align-items: center;
@@ -318,8 +374,8 @@ html.dark .olm-side {
   align-items: center;
   gap: 8px;
   min-width: 0;
-  max-width: 300px;
-  height: 34px;
+  max-width: 280px;
+  height: 36px;
   padding: 0 10px 0 12px;
   border: 1px solid var(--ol-border-subtle);
   border-radius: var(--ol-radius-pill);
@@ -369,14 +425,14 @@ html.dark .olm-side {
   flex: 1;
   width: min(100%, var(--ol-content-width-wide));
   margin: 0 auto;
-  padding: var(--ol-space-5) calc(1.5% + 8px) var(--ol-space-8);
+  padding: var(--ol-space-5) var(--ol-gutter) var(--ol-space-8);
   box-sizing: border-box;
 }
 
 .olm-footer {
   width: min(100%, var(--ol-content-width-wide));
   margin: 0 auto;
-  padding: 18px calc(1.5% + 8px) 28px;
+  padding: 18px var(--ol-gutter) 28px;
   box-sizing: border-box;
   font-size: 12px;
   color: var(--ol-text-muted);
@@ -515,7 +571,6 @@ html.dark .olm-side {
   height: 100%;
   border-radius: 2px;
   background-color: var(--ol-brand);
-  background-image: var(--ol-brand-gradient);
   transition: width 0.2s ease;
 }
 
@@ -638,7 +693,7 @@ html.dark .olm-side {
 }
 
 .ol-resource-row:hover {
-  border-color: var(--ol-primary);
+  border-color: var(--ui-primary);
   background: var(--ol-bg-hover);
 }
 
@@ -670,7 +725,7 @@ html.dark .olm-side {
 /* ---------------------------------------------------------------- 窄屏 */
 
 @media (max-width: 900px) {
-  /* 左栏在窄屏收成抽屉：常驻 232px 在 900px 以下是硬切内容区的一半。 */
+  /* 左栏在窄屏收成抽屉：常驻 248px 在 900px 以下是硬切内容区的一半。 */
   .olm-side {
     position: fixed;
     top: 0;
@@ -682,6 +737,39 @@ html.dark .olm-side {
     transform: translateX(-100%);
     transition: transform var(--ol-dur) var(--ol-ease);
     box-shadow: none;
+  }
+
+  /* 抽屉是临时展开的，折叠态在这里没有意义：宽度、文案与对齐全部还原。 */
+  .olm-shell.is-collapsed .olm-side {
+    width: 264px;
+    padding-inline: 12px;
+  }
+
+  .olm-shell.is-collapsed .olm-side-head {
+    flex-direction: row;
+    align-items: center;
+  }
+
+  .olm-shell.is-collapsed .olm-nav-link,
+  .olm-shell.is-collapsed .olm-side-link {
+    justify-content: flex-start;
+    padding: 0 10px;
+  }
+
+  .olm-shell.is-collapsed .olm-nav-label,
+  .olm-shell.is-collapsed .olm-nav-caption,
+  .olm-shell.is-collapsed .olm-site {
+    display: block;
+  }
+
+  .olm-shell.is-collapsed .olm-brand {
+    flex: 1;
+    justify-content: flex-start;
+  }
+
+  /* 折叠开关只在桌面出现：抽屉本身已经是「临时展开」的入口。 */
+  .olm-rail-toggle {
+    display: none;
   }
 
   .olm-side.is-open {
@@ -737,7 +825,7 @@ html.dark .olm-side {
 
   /* 手机端搜索条只剩一枚图标键，文字与 Ctrl K 提示都收起来 */
   .olm-search-trigger {
-    width: 34px;
+    width: 36px;
     padding: 0;
     justify-content: center;
   }
@@ -748,11 +836,11 @@ html.dark .olm-side {
   }
 
   .olm-body {
-    padding: 12px 10px 32px;
+    padding: 12px var(--ol-gutter) 32px;
   }
 
   .olm-footer {
-    padding: 14px 10px 24px;
+    padding: 14px var(--ol-gutter) 24px;
   }
 
   .olm-history-thumb {

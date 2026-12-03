@@ -4,9 +4,9 @@
  * 颜色一律走 tokens.scss 的 --ol-* / --ol-*，保证深浅色自动跟随。
  *
  * 两套外壳都对齐 OpenList-Frontend：
- * - 浏览侧（`.ol-view*`）：顶栏只有一条 logo 栏 + 居中定宽内容列（980px）+ 页脚。
+ * - 浏览侧（`.ol-view*`）：顶栏只有一条 logo 栏 + 居中定宽内容列（1120px）+ 页脚。
  *   旧前端没有左侧导航，导航/操作条都是浮在内容上的挂件。
- * - 管理侧（`.ol-manage*`）：整页独立，64px 标题栏 + 224px 图标侧栏 + 内容区。
+ * - 管理侧（`.ol-manage*`）：整页独立，56px 标题栏 + 248px 图标侧栏 + 内容区。
  */
 
 /* ---------- 浏览侧 ---------- */
@@ -19,42 +19,21 @@
   background: transparent;
 }
 
-/* 顶栏：与媒体门面同一种「半透明 + 磨砂」处理。
- * 内容滚到下面时，顶栏保持一点点透光会让页面显得更轻，
- * 且两套外壳（文件 / 媒体）的顶部观感统一。 */
+/* 顶栏：半透明 + 磨砂，与媒体门面同一套顶栏规格（高 56、1px 中性描边）。 */
 .ol-view-header {
   position: sticky;
   top: 0;
   z-index: 100;
-  background: color-mix(in srgb, var(--ol-bg-surface) 82%, transparent);
-  backdrop-filter: saturate(160%) blur(14px);
-  /* 底边交给下面这条「紫粉发丝线」，与媒体门面同一笔 */
-  border-bottom: 1px solid transparent;
-}
-
-.ol-view-header::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: -1px;
-  height: 1px;
-  pointer-events: none;
-  background: linear-gradient(
-    90deg,
-    transparent,
-    color-mix(in srgb, var(--ol-brand) 24%, transparent) 24%,
-    color-mix(in srgb, var(--ol-accent) 22%, transparent) 76%,
-    transparent
-  );
+  background: color-mix(in srgb, var(--ol-bg-surface) 88%, transparent);
+  backdrop-filter: saturate(160%) blur(12px);
+  border-bottom: 1px solid var(--ol-border-subtle);
 }
 
 .ol-view-header-inner {
-  width: min(99%, var(--ol-content-width));
+  width: min(100%, var(--ol-content-width));
   margin: 0 auto;
-  height: var(--ol-header-height);
-  /* 参考前端头部水平内边距是 calc(2% + 0.5rem)：2% 跟随容器宽度，0.5rem 保证窄屏不贴边 */
-  padding: 0 calc(2% + 8px);
+  height: var(--ol-topbar-h);
+  padding: 0 var(--ol-gutter);
   box-sizing: border-box;
   display: flex;
   align-items: center;
@@ -92,17 +71,13 @@
 .ol-view-logo-mark {
   width: 32px;
   height: 32px;
-  border-radius: 9px;
+  border-radius: var(--ol-radius-sm);
   background-color: var(--ol-brand);
-  background-image: var(--ol-brand-gradient);
   color: #fff;
   font-weight: 700;
   font-size: 16px;
   display: grid;
   place-items: center;
-  box-shadow:
-    var(--ol-shadow-brand),
-    inset 0 1px 0 rgba(255, 255, 255, 0.28);
 }
 
 .ol-view-links {
@@ -138,7 +113,7 @@
   bottom: 0;
   height: 2px;
   border-radius: var(--ol-radius-pill);
-  background-image: var(--ol-brand-gradient);
+  background: var(--ol-brand);
   opacity: 0;
   transition: opacity var(--ol-dur) var(--ol-ease);
 }
@@ -172,7 +147,7 @@
 }
 
 .ol-view-body {
-  width: min(99%, var(--ol-content-width));
+  width: min(100%, var(--ol-content-width));
   margin: 0 auto;
   flex: 1 0 auto;
   min-width: 0;
@@ -180,16 +155,14 @@
   box-sizing: border-box;
 }
 
-/* 参考前端的内容列：容器 980，内部再内缩 2%（=19.6px），顶部离头部 4px。
- * 2% 必须挂在**定宽容器内部**才等于 19.6px —— 直接写在 .ol-view-body 上会按
- * 1440 的视口算成 28.8px，内容列凭空窄了 20px。 */
+/* 内容列与顶栏共用同一个容器宽度与 gutter，左右边线严格对齐。 */
 .ol-view-inner {
-  padding: var(--ol-space-4) 2% 0;
+  padding: var(--ol-space-5) var(--ol-gutter) 0;
 }
 
-/* 媒体库这类多列页面放宽到 1280px，否则 4 列海报会被压成 2 列 */
+/* 媒体库这类多列页面放宽到 1440px，否则海报墙会被压窄 */
 .ol-view-body.is-wide {
-  width: min(99%, var(--ol-content-width-wide));
+  width: min(100%, var(--ol-content-width-wide));
 }
 
 .ol-view-footer {
@@ -240,7 +213,7 @@
 }
 
 /* ---------------------------------------------------------------------------
- * 登录 / 安装页（复刻旧前端 LoginBg + 364px 卡片）
+ * 登录 / 安装页（复刻旧前端 LoginBg + 400px 卡片）
  * ------------------------------------------------------------------------- */
 .ol-auth {
   position: fixed;
@@ -249,12 +222,13 @@
   place-items: center;
   overflow: hidden;
   padding: var(--ol-space-4);
-  /* 登录页底色同样是「布局底 + 氛围光」：AuthBg 的紫色色块压在外圈，
-     中间留白靠一层淡淡的品牌光托住卡片。 */
+  /* 与全站一致：一层顶部极淡光，色块装饰只做很弱的氛围 */
   background-color: var(--ol-bg-page);
-  background-image:
-    radial-gradient(900px 560px at 50% -10%, var(--ol-bg-glow-1), transparent 62%),
-    radial-gradient(700px 460px at 50% 112%, var(--ol-bg-glow-2), transparent 60%);
+  background-image: radial-gradient(
+    1000px 560px at 50% -12%,
+    var(--ol-bg-glow-1),
+    transparent 62%
+  );
 }
 
 .ol-auth-bg {
@@ -269,11 +243,11 @@
   position: absolute;
   display: block;
   /* 装饰色块是淡紫，只靠透明度融进雾白底；不做大面积高饱和紫 */
-  opacity: 0.55;
+  opacity: 0.32;
 }
 
 html.dark .ol-auth-blob {
-  opacity: 0.14;
+  opacity: 0.1;
 }
 
 /* 位置取自旧前端的 `@sm` 断点：右上压一块、左下压一块，卡片正好落在中间的空隙里 */
@@ -291,43 +265,27 @@ html.dark .ol-auth-blob {
   position: relative;
   z-index: 1;
   box-sizing: border-box;
-  width: min(90vw, 384px);
-  padding: 38px 30px 28px;
-  border-radius: var(--ol-radius-xl);
-  /* 卡片顶部压一条极淡中性渐变 + 一圈淡主色描边：底色保持中性，紫色只留在描边上 */
-  border: 1px solid color-mix(in srgb, var(--ol-brand) 20%, var(--ol-border-subtle));
+  width: min(90vw, 400px);
+  padding: var(--ol-space-8) var(--ol-space-6) var(--ol-space-6);
+  border-radius: var(--ol-radius-lg);
+  border: 1px solid var(--ol-border-subtle);
   background-color: var(--ol-bg-surface);
-  background-image: linear-gradient(180deg, var(--ol-bg-tint-lighter), transparent 52%);
-  box-shadow:
-    var(--ol-shadow-lg),
-    0 0 100px -30px var(--ol-bg-glow-2),
-    inset 0 1px 0 rgba(255, 255, 255, 0.6);
+  box-shadow: var(--ol-shadow-lg);
   display: flex;
   flex-direction: column;
   gap: var(--ol-space-4);
 }
 
-.ol-auth-card::before {
-  content: "";
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: 3px;
-  border-radius: var(--ol-radius-xl) var(--ol-radius-xl) 0 0;
-  background-image: var(--ol-brand-gradient);
-}
-
 /* 安装向导字段更多，稍微放宽 */
 .ol-auth-card.is-wide {
-  width: min(92vw, 420px);
+  width: min(92vw, 440px);
 }
 
 .ol-auth-head {
   display: flex;
   align-items: center;
-  justify-content: space-around;
-  gap: var(--ol-space-2);
+  justify-content: center;
+  gap: var(--ol-space-3);
 }
 
 .ol-auth-logo {
@@ -340,9 +298,8 @@ html.dark .ol-auth-blob {
 .ol-auth-mark {
   width: 48px;
   height: 48px;
-  border-radius: var(--ol-radius-lg);
+  border-radius: var(--ol-radius-md);
   background-color: var(--ol-brand);
-  background-image: var(--ol-brand-gradient);
   color: #fff;
   font-size: 22px;
   font-weight: 700;
@@ -350,30 +307,15 @@ html.dark .ol-auth-blob {
   align-items: center;
   justify-content: center;
   flex: none;
-  box-shadow:
-    var(--ol-shadow-brand),
-    inset 0 1px 0 rgba(255, 255, 255, 0.3);
 }
 
 .ol-auth-title {
   margin: 0;
-  font-size: 24px;
-  font-weight: 700;
-  line-height: 1.25;
-  letter-spacing: -0.02em;
-  /* 兜底色：渐变裁字在极端环境下会整段透明，先给一个能读的实色。 */
-  color: var(--ol-brand-text);
-}
-
-/* 品牌渐变文字：登录页唯一的「大字」，用紫 → 洋红做视觉锚点。
-   只在支持 background-clip: text 的环境启用，避免文字整个消失。 */
-@supports (-webkit-background-clip: text) {
-  .ol-auth-title {
-    background-image: linear-gradient(120deg, var(--ol-brand-text) 0%, var(--ol-accent) 100%);
-    -webkit-background-clip: text;
-    background-clip: text;
-    -webkit-text-fill-color: transparent;
-  }
+  font-size: var(--ol-fs-page);
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -0.015em;
+  color: var(--ol-text);
 }
 
 .ol-auth-row {
@@ -423,12 +365,12 @@ html.dark .ol-auth-blob {
   color: var(--ol-text-muted);
 }
 
-/* 登录/初始化页的输入框用填充式：浅灰底、无描边，聚焦才出现主色环 */
+/* 登录/初始化页的输入框用填充式：浅底、无描边，聚焦才出现主色环 */
 .ol-auth .ui-input {
-  height: 38px;
+  height: 40px;
   border-color: transparent;
-  border-radius: var(--ol-radius-md);
-  background: var(--ol-bg-tint-light);
+  border-radius: var(--ol-radius-sm);
+  background: var(--ol-bg-subtle);
 }
 
 .ol-auth .ui-input:focus-within {
@@ -436,7 +378,7 @@ html.dark .ol-auth-blob {
 }
 
 .ol-auth .ui-input__control {
-  height: 30px;
+  height: 32px;
 }
 
 .ol-init-head {
@@ -459,9 +401,9 @@ html.dark .ol-auth-blob {
 
 .ol-init-title {
   margin: 0;
-  font-size: 22px;
+  font-size: var(--ol-fs-page);
   font-weight: 600;
-  color: var(--ol-brand);
+  color: var(--ol-text);
 }
 
 .ol-init-sub {
@@ -506,9 +448,7 @@ html.dark .ol-auth-blob {
 
 .ol-init-step.is-active .ol-init-step-no {
   background-color: var(--ol-brand);
-  background-image: var(--ol-brand-gradient);
   color: #fff;
-  box-shadow: 0 4px 10px -4px rgba(114, 46, 209, 0.5);
 }
 
 .ol-init-alert {
@@ -601,8 +541,8 @@ html.dark .ol-auth-blob {
  * 层级主要靠「白容器 / 淡紫布局底」的明度差，投影只负责让卡片从氛围光里浮起来。 */
 .ol-view-body .ui-card {
   border: 1px solid var(--ui-border-subtle);
-  border-radius: var(--ol-radius-lg);
-  box-shadow: var(--ol-shadow-card);
+  border-radius: var(--ol-radius-md);
+  box-shadow: none;
   background: var(--ol-bg-surface);
   overflow: hidden;
 }
@@ -613,7 +553,7 @@ html.dark .ol-auth-blob {
   justify-content: space-between;
   gap: var(--ol-space-4);
   flex-wrap: wrap;
-  min-height: 32px;
+  min-height: 40px;
   padding: 0;
 }
 
@@ -647,8 +587,8 @@ html.dark .ol-auth-blob {
   color: var(--ol-text-secondary);
 }
 
-/* 空目录：自绘（图标 + 标题 + 说明 + CTA），不用 ElEmpty 那张大灰盒子 ——
- * 那张图在深色主题下几乎看不见，而且没有「现在能做什么」的出口。 */
+/* 空目录：自绘（图标 + 标题 + 说明 + CTA），用中性表面而不是品牌渐变球 ——
+ * 空态是「还没有内容」，不该比内容本身更抢眼。 */
 .ol-files-empty {
   display: flex;
   flex-direction: column;
@@ -662,24 +602,23 @@ html.dark .ol-auth-blob {
 .ol-files-empty-art {
   display: grid;
   place-items: center;
-  width: 64px;
-  height: 64px;
-  margin-bottom: 6px;
-  border-radius: 50%;
-  border: 1px solid color-mix(in srgb, var(--ol-brand) 30%, transparent);
-  background-image: var(--ol-brand-gradient-soft);
-  color: var(--ol-brand);
-  box-shadow: 0 10px 28px -10px rgba(114, 46, 209, 0.55);
+  width: 56px;
+  height: 56px;
+  margin-bottom: 10px;
+  border-radius: var(--ol-radius-lg);
+  border: 1px solid var(--ol-border);
+  background: var(--ol-bg-subtle);
+  color: var(--ol-text-muted);
 }
 
 .ol-files-empty-title {
-  font-size: 15px;
+  font-size: var(--ol-fs-title);
   font-weight: 600;
   color: var(--ol-text);
 }
 
 .ol-files-empty-hint {
-  font-size: 13px;
+  font-size: var(--ol-fs-sm);
   color: var(--ol-text-secondary);
 }
 
@@ -693,12 +632,12 @@ html.dark .ol-auth-blob {
  * 选择器要压过 `.ui-input` 的 `width: 100%`（同权重时后者后注入 → 会赢），
  * 否则输入框在 flex 行里被撑成整条宽度，把后面的按钮全挤到第二行。 */
 .ol-files-bar .ol-files-search {
-  width: 160px;
-  flex: 0 0 160px;
+  width: 200px;
+  flex: 0 0 200px;
 }
 
 .ol-files-sort {
-  width: 96px;
+  width: 104px;
 }
 
 /* 批量选择条：antd 的浮层观感 —— 白底、8px 圆角、一层 boxShadowSecondary，无描边光晕 */
@@ -711,8 +650,9 @@ html.dark .ol-auth-blob {
   display: flex;
   align-items: center;
   gap: var(--ol-space-3);
-  padding: 10px 16px;
-  border-radius: var(--ol-radius-lg);
+  height: 48px;
+  padding: 0 16px;
+  border-radius: var(--ol-radius-pill);
   background: var(--ol-bg-surface);
   border: 1px solid var(--ol-border-subtle);
   box-shadow: var(--ol-shadow-md);
@@ -724,11 +664,11 @@ html.dark .ol-auth-blob {
   white-space: nowrap;
 }
 
-/* 面包屑：参考前端是 16px 的普通文本，当前层加粗，可点项 hover 只有浅底 */
+/* 面包屑：13px 普通文本，当前层加粗，可点项 hover 转品牌色 */
 .ol-crumb {
   cursor: pointer;
-  color: var(--ol-text);
-  font-size: 15px;
+  color: var(--ol-text-secondary);
+  font-size: var(--ol-fs-sm);
 }
 
 .ol-crumb:hover {
@@ -949,7 +889,7 @@ html.dark .ol-auth-blob {
 
 /* ---------------------------------------------------------------------------
  * 管理台（复刻 OpenList-Frontend pages/manage）
- * 整页独立：64px 标题栏 + 224px 图标侧栏 + 独立滚动的内容区。
+ * 整页独立：56px 标题栏 + 248px 图标侧栏 + 独立滚动的内容区。
  * ------------------------------------------------------------------------- */
 .ol-manage {
   display: flex;
@@ -966,30 +906,12 @@ html.dark .ol-auth-blob {
   align-items: center;
   justify-content: space-between;
   gap: var(--ol-space-3);
-  padding: 0 var(--ol-space-6);
+  padding: 0 var(--ol-gutter);
   position: relative;
-  background: color-mix(in srgb, var(--ol-bg-surface) 86%, transparent);
+  background: color-mix(in srgb, var(--ol-bg-surface) 88%, transparent);
   backdrop-filter: saturate(160%) blur(12px);
-  border-bottom: 1px solid transparent;
+  border-bottom: 1px solid var(--ol-border-subtle);
   z-index: 30;
-}
-
-/* 与两个门面同一条紫粉发丝线：管理台也是同一套身份 */
-.ol-manage-header::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: -1px;
-  height: 1px;
-  pointer-events: none;
-  background: linear-gradient(
-    90deg,
-    transparent,
-    color-mix(in srgb, var(--ol-brand) 24%, transparent) 24%,
-    color-mix(in srgb, var(--ol-accent) 22%, transparent) 76%,
-    transparent
-  );
 }
 
 .ol-manage-header-left,
@@ -1033,17 +955,10 @@ html.dark .ol-auth-blob {
   width: var(--ol-aside-width);
   display: flex;
   flex-direction: column;
-  /* 管理台左栏也是纯中性面板：顶部极淡灰白渐变，紫粉不参与背景 */
+  /* 纯中性面板：层次交给描边与留白，不叠渐变 */
   background-color: var(--ol-bg-surface);
-  background-image: linear-gradient(180deg, rgba(24, 22, 32, 0.025), transparent 26%);
-  background-repeat: no-repeat;
   border-right: 1px solid var(--ol-border-subtle);
   overflow-y: auto;
-}
-
-/* 深色下顶部提一点白，保持面板层次，不引入色相 */
-html.dark .ol-manage-side {
-  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.035), transparent 30%);
 }
 
 .ol-manage-menu {
@@ -1067,10 +982,12 @@ html.dark .ol-manage-side {
 
 .ol-manage-group-title {
   padding: 4px 12px 2px;
-  font-size: 12px;
+  font-size: var(--ol-fs-overline);
   line-height: 18px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
   color: var(--ol-text-muted);
-  letter-spacing: 0.04em;
 }
 
 .ol-manage-item {
@@ -1078,9 +995,10 @@ html.dark .ol-manage-side {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 8px 12px;
-  border-radius: var(--ol-radius-lg);
-  font-size: 14px;
+  height: 38px;
+  padding: 0 12px;
+  border-radius: 10px;
+  font-size: var(--ol-fs-sm);
   color: var(--ol-text-secondary);
   text-decoration: none;
   white-space: nowrap;
@@ -1094,20 +1012,27 @@ html.dark .ol-manage-side {
   color: var(--ol-text);
 }
 
-/* 选中态：与媒体左栏同一块「紫粉渐变胶囊 + 白字 + 主色发光」。
-   管理台一屏只有一处选中，实底比淡染更能说明当前位置。 */
+/* 选中态与媒体左栏同一套：淡紫底 + 左侧 2px 竖条 + 品牌文字，不做渐变与发光。 */
 .ol-manage-item.is-active {
-  color: #fff;
-  background-color: var(--ol-brand);
-  background-image: var(--ol-brand-gradient);
+  color: var(--ol-brand-text, var(--ol-brand));
+  background-color: var(--ol-bg-tint);
   font-weight: 600;
-  box-shadow:
-    var(--ol-shadow-brand),
-    inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+
+.ol-manage-item.is-active::before {
+  content: "";
+  position: absolute;
+  left: 2px;
+  top: 50%;
+  width: 2px;
+  height: 18px;
+  border-radius: var(--ol-radius-pill);
+  background: var(--ol-brand);
+  transform: translateY(-50%);
 }
 
 .ol-manage-item.is-active:hover {
-  color: #fff;
+  color: var(--ol-brand-text, var(--ol-brand));
 }
 
 .ol-manage-item-icon {
@@ -1131,7 +1056,12 @@ html.dark .ol-manage-side {
   flex: 1;
   min-width: 0;
   overflow-y: auto;
-  padding: var(--ol-space-6) var(--ol-space-6) var(--ol-space-8);
+  padding: var(--ol-space-6) var(--ol-space-8) var(--ol-space-8);
+}
+
+.ol-manage-page {
+  max-width: var(--ol-content-width-manage);
+  margin: 0 auto;
 }
 
 .ol-manage-scrim {
@@ -1150,7 +1080,7 @@ html.dark .ol-manage-side {
 
   .ol-manage-side {
     position: fixed;
-    top: 64px;
+    top: var(--ol-manage-header-height);
     bottom: 0;
     left: 0;
     z-index: 40;
@@ -1166,7 +1096,7 @@ html.dark .ol-manage-side {
   .ol-manage-scrim {
     display: block;
     position: fixed;
-    inset: 64px 0 0;
+    inset: var(--ol-manage-header-height) 0 0;
     background: rgba(0, 0, 0, 0.35);
     z-index: 35;
   }
@@ -1185,7 +1115,7 @@ html.dark .ol-manage-side {
 }
 
 .ol-manage-page {
-  /* 表格类页面（users/metas）固定列宽合计约 1150px，980 会横向截断；1320 兼顾留白。 */
+  /* 表格类页面（users/metas）固定列宽合计约 1150px，1120 会横向截断；1280 兼顾留白。 */
   max-width: 1320px;
   margin: 0 auto;
 }
@@ -1200,8 +1130,9 @@ html.dark .ol-manage-side {
 
 .ol-manage-h2 {
   margin: 0;
-  font-size: 18px;
+  font-size: var(--ol-fs-page);
   font-weight: 600;
+  letter-spacing: -0.015em;
   color: var(--ol-text);
 }
 
@@ -1217,10 +1148,10 @@ html.dark .ol-manage-side {
   gap: 2px;
 }
 
-/* 分组小标题：antd 的 section 标题 —— 14px/600 + 一条次级描边分隔 */
+/* 分组小标题：16px/600 + 一条次级描边分隔 */
 .ol-manage-section {
   margin: var(--ol-space-5) 0 var(--ol-space-3);
-  font-size: 14px;
+  font-size: var(--ol-fs-title);
   font-weight: 600;
   color: var(--ol-text);
   border-bottom: 1px solid var(--ol-border-subtle);
@@ -1824,7 +1755,7 @@ html.dark .ol-manage-side {
  * ========================================================================== */
 
 /* 左树右列表：树是**浮在左侧空白里**的卡片（旧前端 Sidebar 也是这样，不占内容列宽度），
- * 内容列仍然是居中的 980px。窗口不够宽时直接隐藏，避免盖住列表。 */
+ * 内容列仍然是居中的 1120px。窗口不够宽时直接隐藏，避免盖住列表。 */
 .ol-home-split {
   display: flex;
   align-items: flex-start;
@@ -1875,7 +1806,7 @@ html.dark .ol-manage-side {
   color: var(--ol-text-secondary);
 }
 
-/* 容器 1040 + 两侧留白 < 196+20 时藏起目录树：宁可少一个面板，也不压住列表 */
+/* 容器 1120 + 两侧留白 < 196+20 时藏起目录树：宁可少一个面板，也不压住列表 */
 @media (max-width: 1299px) {
   .ol-home-aside {
     display: none;
@@ -1899,9 +1830,9 @@ html.dark .ol-manage-side {
 /* ---- 网格 / 图墙 ---- */
 .ol-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
-  gap: var(--ol-space-3);
-  padding: var(--ol-space-3);
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: var(--ol-space-4) var(--ol-space-3);
+  padding: var(--ol-space-4);
 }
 
 .ol-grid-image {
@@ -1914,7 +1845,7 @@ html.dark .ol-manage-side {
   display: flex;
   flex-direction: column;
   border: 1px solid var(--ol-border-subtle);
-  border-radius: var(--ol-radius-lg);
+  border-radius: var(--ol-radius-md);
   overflow: hidden;
   background: var(--ol-bg-surface);
   cursor: pointer;
@@ -1988,8 +1919,8 @@ html.dark .ol-grid-check {
 }
 
 .ol-grid-name {
-  padding: 6px 8px 8px;
-  font-size: 12.5px;
+  padding: 8px 10px 10px;
+  font-size: var(--ol-fs-sm);
   line-height: 1.45;
   color: var(--ol-text);
   word-break: break-all;
@@ -2000,7 +1931,7 @@ html.dark .ol-grid-check {
 }
 
 .ol-grid-image .ol-grid-name {
-  font-size: 12px;
+  font-size: var(--ol-fs-meta);
   -webkit-line-clamp: 1;
 }
 
@@ -2722,7 +2653,8 @@ html.dark .ol-grid-check {
  * 媒体库（M4）：浏览页 / 详情页 / 播放器
  * ========================================================================== */
 .ol-media {
-  padding: var(--ol-space-4);
+  /* 外层 .olm-body 已经有 gutter，这里不再叠一层内边距，否则与顶栏边线错开。 */
+  padding: 0;
 }
 
 .ol-media-toolbar {
@@ -2747,29 +2679,26 @@ html.dark .ol-grid-check {
 }
 
 .ol-media-section {
-  margin-bottom: var(--ol-space-4);
+  margin-bottom: var(--ol-space-8);
 }
 
-/* 分栏标题：左侧 3px 品牌渐变竖条是媒体门面的「板块记号」，
-   与左栏选中项、设置页分节同一套语言，扫读时能立刻定位 section 起点。 */
+/* 分栏标题：16px/600，配一枚弱计数。不再用品牌渐变竖条 —— 一屏里
+   竖条、选中块、按钮都在抢紫色，板块记号反而失效。 */
 .ol-media-section-title {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 14px;
+  font-size: var(--ol-fs-title);
   font-weight: 600;
   color: var(--ol-text);
   margin-bottom: var(--ol-space-2);
 }
 
-.ol-media-section-title::before {
-  content: "";
-  flex: none;
-  width: 4px;
-  height: 16px;
-  border-radius: var(--ol-radius-pill);
-  background-image: var(--ol-brand-gradient);
-  box-shadow: 0 0 12px -2px var(--ol-bg-glow-1);
+.ol-media-section-count {
+  font-size: var(--ol-fs-meta);
+  font-weight: 500;
+  color: var(--ol-text-muted);
+  font-variant-numeric: tabular-nums;
 }
 
 /* 分栏标题行：标题靠左，「查看全部 →」靠右（媒体首页三个 section） */
@@ -2778,7 +2707,7 @@ html.dark .ol-grid-check {
   align-items: center;
   justify-content: space-between;
   gap: var(--ol-space-2);
-  margin-bottom: var(--ol-space-2);
+  margin-bottom: var(--ol-space-4);
 }
 
 .ol-media-section-head .ol-media-section-title {
@@ -2791,31 +2720,34 @@ html.dark .ol-grid-check {
   gap: var(--ol-space-3);
   overflow-x: auto;
   padding-bottom: var(--ol-space-2);
+  scroll-snap-type: x proximity;
+  scrollbar-width: none;
+}
+
+.ol-media-strip::-webkit-scrollbar {
+  display: none;
+}
+
+.ol-media-strip > * {
+  scroll-snap-align: start;
 }
 
 .ol-media-card {
-  width: 150px;
+  width: 168px;
   flex: none;
   cursor: pointer;
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  transition: transform var(--ol-dur) var(--ol-ease);
+  gap: 6px;
 }
 
-/* 整卡轻微上浮 + 海报投影：悬停时有明确的「可点」反馈，但不位移到抖动。 */
-.ol-media-card:hover {
-  transform: translateY(-2px);
-}
-
+/* 悬停：海报轻微放大 + 一层浮起阴影；整卡不位移，长列表里不会抖。 */
 .ol-media-card:hover .ol-media-poster {
-  box-shadow:
-    var(--ol-shadow-md),
-    0 14px 34px -18px rgba(217, 70, 239, 0.55);
+  box-shadow: var(--ol-shadow-md);
 }
 
 .ol-media-card:hover .ol-media-card-title {
-  color: var(--ol-brand);
+  color: var(--ol-brand-text, var(--ol-brand));
 }
 
 /* 用户开了「减少动效」时不做位移，只保留颜色反馈 */
@@ -2834,7 +2766,7 @@ html.dark .ol-grid-check {
 }
 
 .ol-media-strip .ol-media-card.is-strip {
-  width: 130px;
+  width: 140px;
 }
 
 .ol-media-poster {
@@ -2842,14 +2774,14 @@ html.dark .ol-grid-check {
   aspect-ratio: 2 / 3;
   border-radius: var(--ol-radius-md);
   overflow: hidden;
-  background: var(--ol-bg-tint-light);
+  background: var(--ol-bg-subtle);
   transition:
     box-shadow var(--ol-dur) var(--ol-ease),
     transform var(--ol-dur) var(--ol-ease);
 }
 
 /* 悬停的「播放」圆钮：整张海报都可点，这枚钮只是把「点了会播放」说清楚。
-   叠一层自下而上的暗角，让白字标题与圆钮落在同一块暗部里。 */
+   白底深色图标，在深浅两套主题与任意海报上都成立，不依赖品牌色。 */
 .ol-media-play {
   position: absolute;
   inset: 0;
@@ -2857,7 +2789,7 @@ html.dark .ol-grid-check {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: linear-gradient(180deg, transparent 38%, rgba(22, 8, 34, 0.55));
+  background: linear-gradient(180deg, transparent 46%, rgba(16, 10, 22, 0.42));
   opacity: 0;
   pointer-events: none;
   transition: opacity var(--ol-dur) var(--ol-ease);
@@ -2868,18 +2800,15 @@ html.dark .ol-grid-check {
 }
 
 .ol-media-play-icon {
-  width: 52px;
-  height: 52px;
+  width: 48px;
+  height: 48px;
   border-radius: 50%;
   display: grid;
   place-items: center;
-  color: #fff;
-  background-color: var(--ol-brand);
-  background-image: var(--ol-brand-gradient);
-  box-shadow:
-    0 10px 30px -10px rgba(217, 70, 239, 0.75),
-    inset 0 1px 0 rgba(255, 255, 255, 0.35);
-  transform: scale(0.86);
+  color: #1a1320;
+  background: rgba(255, 255, 255, 0.94);
+  box-shadow: 0 10px 26px -14px rgba(0, 0, 0, 0.65);
+  transform: scale(0.9);
   transition: transform var(--ol-dur) var(--ol-ease);
 }
 
@@ -2892,6 +2821,19 @@ html.dark .ol-grid-check {
   height: 100%;
   object-fit: cover;
   display: block;
+  transition: transform var(--ol-dur-slow) var(--ol-ease);
+}
+
+.ol-media-card:hover .ol-media-poster img {
+  transform: scale(1.03);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ol-media-poster img,
+  .ol-media-card:hover .ol-media-poster img {
+    transition: none;
+    transform: none;
+  }
 }
 
 /* 悬停 3 秒后的静音预告：盖在海报上，移出卸载即停止加载。 */
@@ -2925,12 +2867,28 @@ html.dark .ol-grid-check {
 .ol-media-rating {
   position: absolute;
   left: 6px;
+  top: 6px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.62);
+  color: var(--ol-warning);
+  font-size: 11px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 继续观看：已看时长（总时长来自文件表，列表端点不提供，所以这里只报时长不画比例） */
+.ol-media-progress {
+  position: absolute;
+  right: 6px;
   bottom: 6px;
   padding: 1px 6px;
-  border-radius: 4px;
-  background: rgba(0, 0, 0, 0.65);
-  color: var(--ol-warning);
-  font-size: 12px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.62);
+  color: #fff;
+  font-size: 11px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
 }
 
 .ol-media-fav {
@@ -2949,7 +2907,8 @@ html.dark .ol-grid-check {
 }
 
 .ol-media-card-title {
-  font-size: 13px;
+  font-size: var(--ol-fs-body);
+  font-weight: 500;
   color: var(--ol-text);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2961,16 +2920,54 @@ html.dark .ol-grid-check {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 12px;
+  font-size: var(--ol-fs-meta);
   color: var(--ol-text-muted);
   min-height: 20px;
+}
+
+.ol-media-card-meta-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ol-media-dot {
+  opacity: 0.6;
 }
 
 /* ---- 网格 ---- */
 .ol-media-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-  gap: var(--ol-space-4) var(--ol-space-3);
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: var(--ol-space-6) var(--ol-space-3);
+}
+
+@media (max-width: 1399px) {
+  .ol-media-grid {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 1199px) {
+  .ol-media-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 767px) {
+  .ol-media-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 520px) {
+  .ol-media-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 .ol-media-grid .ol-media-card {

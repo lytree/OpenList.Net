@@ -30,16 +30,16 @@
   --vxe-input-placeholder-color: var(--ui-muted-foreground);
 
   /* ---- 表格框线：只留横向分隔线，竖线交给容器边界（shadcn 的口径） ---- */
-  --vxe-table-border-color: var(--ui-border);
+  --vxe-table-border-color: var(--ui-border-subtle);
   --vxe-table-border-width: 1px;
   --vxe-table-border-radius: var(--ui-radius-sm);
   --vxe-table-popup-border-color: var(--ui-border);
 
-  /* ---- 表头：muted 底 + 次级文字 ---- */
-  --vxe-table-header-background-color: var(--ui-muted);
+  /* ---- 表头：透明底 + 次级文字 + 一条下边线（不再铺一层灰底） ---- */
+  --vxe-table-header-background-color: transparent;
   --vxe-table-header-font-color: var(--ui-muted-foreground);
   --vxe-table-header-font-weight: 500;
-  --vxe-table-footer-background-color: var(--ui-muted);
+  --vxe-table-footer-background-color: transparent;
   --vxe-table-footer-font-color: var(--ui-muted-foreground);
   --vxe-table-body-background-color: transparent;
 
@@ -55,11 +55,11 @@
   --vxe-table-column-hover-background-color: transparent;
   --vxe-table-column-current-background-color: transparent;
 
-  /* ---- 行高：size="small" 映射到 vxe mini = 32px ---- */
-  --vxe-table-row-height-small: 36px;
-  --vxe-table-column-padding-small: 7px 0;
-  --vxe-table-row-height-mini: 32px;
-  --vxe-table-column-padding-mini: 5px 0;
+  /* ---- 行高：文件列表的行距取 44px，扫读时不会挤成一片 ---- */
+  --vxe-table-row-height-small: 44px;
+  --vxe-table-column-padding-small: 10px 0;
+  --vxe-table-row-height-mini: 36px;
+  --vxe-table-column-padding-mini: 8px 0;
 
   /* ---- 固定列滚动时的分界阴影：一层轻投影，别做成硬竖线 ---- */
   --vxe-table-fixed-left-scrolling-box-shadow: -8px 0 8px -8px rgb(0 0 0 / 0.15);

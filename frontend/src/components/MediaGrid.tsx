@@ -26,6 +26,14 @@ export default defineComponent({
     items: { type: Array as PropType<MediaItem[]>, default: () => [] },
     /** 已收藏的条目 id（父组件持有，切换后回传刷新）。 */
     favoriteIds: { type: Array as PropType<number[]>, default: () => [] },
+    /**
+     * 每条目的已看秒数（`UserMediaState.progress_seconds`）。
+     * 只有「继续观看」这类上下文才有值；有值时卡片左下角显示「已看 N 分钟」。
+     */
+    progressSeconds: {
+      type: Object as PropType<Record<number, number>>,
+      default: () => ({}),
+    },
     emptyText: { type: String, default: "" },
     /** 是否显示右上角收藏星标（播放列表等场景可以关掉）。 */
     showFavorite: { type: Boolean, default: true },
@@ -111,6 +119,7 @@ export default defineComponent({
         <div class={strip ? "ol-media-strip" : "ol-media-grid"}>
           {props.items.map((item) => {
             const fav = favoriteSet.has(item.id)
+            const progress = props.progressSeconds[item.id] ?? 0
             return (
               <div
                 key={item.id}
@@ -168,6 +177,11 @@ export default defineComponent({
                     </span>
                   ) : null}
                   {item.rating ? <span class="ol-media-rating">★ {item.rating.toFixed(1)}</span> : null}
+                  {progress > 0 ? (
+                    <span class="ol-media-progress">
+                      {t("media.minutes_value", { minutes: Math.max(1, Math.round(progress / 60)) })}
+                    </span>
+                  ) : null}
                   {props.showFavorite ? (
                     <span
                       class={fav ? "ol-media-fav is-on" : "ol-media-fav"}
@@ -185,8 +199,11 @@ export default defineComponent({
                   {item.title}
                 </div>
                 <div class="ol-media-card-sub">
-                  {item.year ? <span>{item.year}</span> : null}
-                  {item.code ? <span class="ol-media-code">{item.code}</span> : null}
+                  <span class="ol-media-card-meta-line">
+                    {item.year ? <span>{item.year}</span> : null}
+                    {item.year && item.code ? <span class="ol-media-dot">·</span> : null}
+                    {item.code ? <span class="ol-media-code">{item.code}</span> : null}
+                  </span>
                   {statusTag(item) ? (
                     <UiTag size="sm" type="warning">
                       {statusTag(item)}

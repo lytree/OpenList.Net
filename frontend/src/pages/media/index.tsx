@@ -103,6 +103,8 @@ export default defineComponent({
     const ratingMin = ref(0)
     /** 收藏态缓存：网格卡片上直接点星切换，不用进详情页。 */
     const favorites = ref<Set<number>>(new Set())
+    /** 已看秒数（用于「继续观看」卡片左下角的提示）。 */
+    const progressMap = ref<Record<number, number>>({})
 
     /** URL 记住当前库与筛选，刷新/返回不掉状态（排序/状态也回写，便于分享当前视图）。 */
     const syncQuery = () => {
@@ -163,10 +165,13 @@ export default defineComponent({
       const resp = await mediaBatchStates(items.value.map((item) => item.id))
       if (resp.code !== 200) return
       const set = new Set<number>()
+      const progress: Record<number, number> = {}
       for (const state of resp.data ?? []) {
         if (state.favorite) set.add(state.item_id)
+        if (state.progress_seconds > 0) progress[state.item_id] = state.progress_seconds
       }
       favorites.value = set
+      progressMap.value = progress
     }
 
     /** facets 跟着库切换刷新：换了库，题材/年份的可选项本来就不同。 */
@@ -455,6 +460,7 @@ export default defineComponent({
                 <MediaGrid
                   items={items.value}
                   favoriteIds={canPersonalize.value ? [...favorites.value] : []}
+                  progressSeconds={progressMap.value}
                   showFavorite={canPersonalize.value}
                   onOpen={openItem}
                   onFavorite={(item: MediaItem) => void toggleFavorite(item)}

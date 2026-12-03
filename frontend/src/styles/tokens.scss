@@ -31,19 +31,34 @@
   --ol-space-6: 24px;
   --ol-space-8: 32px;
 
-  /* 圆角阶梯：控件 12、容器 12–16，比旧 antd 的 6px 更松弛 */
-  --ol-radius-sm: 7px;
+  /* 圆角阶梯：控件 8 / 卡片 12 / 面板 16，三档各司其职，不再出现 md=lg 的重复档 */
+  --ol-radius-sm: 8px;
   --ol-radius-md: 12px;
-  --ol-radius-lg: 12px;
-  --ol-radius-xl: 16px;
+  --ol-radius-lg: 16px;
+  --ol-radius-xl: 20px;
   --ol-radius-pill: 999px;
 
-  /* 布局尺寸 */
-  --ol-header-height: 64px;
-  --ol-content-width: 1040px;
-  --ol-content-width-wide: 1360px;
-  --ol-manage-header-height: 64px;
-  --ol-aside-width: 232px;
+  /* 布局尺寸：三套外壳共用 56px 顶栏；容器宽度按门面分档 */
+  --ol-header-height: 56px;
+  --ol-topbar-h: 56px;
+  --ol-content-width: 1120px;
+  --ol-content-width-wide: 1440px;
+  --ol-content-width-manage: 1280px;
+  --ol-gutter: 24px;
+  --ol-manage-header-height: 56px;
+  --ol-aside-width: 248px;
+  --ol-aside-width-collapsed: 72px;
+  /* 吸顶筛选条从这里开始，避免钻到顶栏下面 */
+  --ol-filter-sticky-top: var(--ol-topbar-h);
+
+  /* 字号阶梯：9 档收到 7 档 */
+  --ol-fs-overline: 11px;
+  --ol-fs-meta: 12px;
+  --ol-fs-sm: 13px;
+  --ol-fs-body: 14px;
+  --ol-fs-title: 16px;
+  --ol-fs-page: 22px;
+  --ol-fs-display: clamp(24px, 2.6vw, 32px);
 
   /* 字体：系统字体栈（无外链） */
   --ol-font-sans:
@@ -54,32 +69,33 @@
   /* ---- 表面：雾白页面底 + 纯白容器 ----
      页面底取极淡紫调（soft-cloud），容器仍是纯白；
      紫色只出现在按钮、选中胶囊、链接与描边这些点缀上。 */
-  --ol-bg-page: #fbfaff;
+  --ol-bg-page: #f7f6fb;
   --ol-bg-surface: #ffffff;
-  --ol-bg-subtle: #f6f1ff;
+  --ol-bg-subtle: #f3f0f9;
   --ol-bg-overlay: #ffffff;
-  --ol-bg-hover: rgba(124, 77, 255, 0.06);
+  --ol-bg-hover: rgba(124, 77, 255, 0.05);
   /* 淡紫淡染的三档：填充块 / 次级按钮底 / 极轻分隔 */
-  --ol-bg-tint: rgba(124, 77, 255, 0.075);
-  --ol-bg-tint-light: rgba(124, 77, 255, 0.055);
-  --ol-bg-tint-lighter: rgba(124, 77, 255, 0.035);
-  /* 背景氛围光：雾紫的极淡光晕，只负责让大留白不死平。 */
-  --ol-bg-glow-1: rgba(167, 139, 250, 0.16);
-  --ol-bg-glow-2: rgba(142, 162, 255, 0.13);
-  --ol-bg-glow-3: rgba(198, 92, 255, 0.09);
+  --ol-bg-tint: rgba(124, 77, 255, 0.07);
+  --ol-bg-tint-light: rgba(124, 77, 255, 0.05);
+  --ol-bg-tint-lighter: rgba(124, 77, 255, 0.03);
+  /* 背景氛围光：只保留顶部一层极淡光，不再四层叠加 */
+  --ol-bg-glow-1: rgba(167, 139, 250, 0.1);
+  --ol-bg-glow-2: rgba(142, 162, 255, 0.08);
+  --ol-bg-glow-3: rgba(198, 92, 255, 0.06);
 
   /* ---- 描边：雾灰紫，负责在白底上画出「纸的边界」 ---- */
-  --ol-border-subtle: #ecebf2;
-  --ol-border-faint: rgba(107, 90, 120, 0.08);
-  --ol-border: #e2ddeb;
-  --ol-border-strong: #d3cbe0;
+  --ol-border-subtle: #edebf3;
+  --ol-border-faint: rgba(107, 90, 120, 0.07);
+  --ol-border: #e0dcec;
+  --ol-border-strong: #d2cbe0;
   --ol-border-stronger: #bfb4ca;
 
-  /* ---- 文字：墨紫（#24172F），禁止纯黑，保持「白纸上的印刷感」 ---- */
-  --ol-text: #24172f;
-  --ol-text-secondary: #6b5a78;
-  --ol-text-muted: #9688a3;
-  --ol-text-placeholder: #bfb4ca;
+  /* ---- 文字：墨紫（#22172E），禁止纯黑，保持「白纸上的印刷感」 ---- */
+  --ol-text: #22172e;
+  --ol-text-secondary: #665677;
+  /* muted 需要满足白底 AA（旧值 #9688A3 只有约 3:1） */
+  --ol-text-muted: #7b6c89;
+  --ol-text-placeholder: #a99bb8;
 
   /* ---- 语义色 ---- */
   --ol-success: #16a34a;
@@ -90,12 +106,13 @@
   --ol-danger-subtle: #fff1f4;
 
   /* ---- 投影：墨紫调，比纯黑透气；三档依次是「贴边 / 浮起 / 模态」。 ---- */
-  --ol-shadow-card: 0 1px 2px -1px rgba(36, 23, 47, 0.08),
-    0 2px 6px -2px rgba(36, 23, 47, 0.06);
-  --ol-shadow-md: 0 2px 4px -2px rgba(36, 23, 47, 0.1),
-    0 12px 28px -10px rgba(36, 23, 47, 0.2);
-  --ol-shadow-lg: 0 4px 8px -4px rgba(36, 23, 47, 0.12),
-    0 28px 56px -16px rgba(36, 23, 47, 0.26);
+  /* 卡片默认只有描边，投影只在 hover / 浮层出现 */
+  --ol-shadow-card: 0 1px 2px -1px rgba(34, 23, 46, 0.05),
+    0 10px 24px -18px rgba(34, 23, 46, 0.18);
+  --ol-shadow-md: 0 2px 4px -2px rgba(34, 23, 46, 0.08),
+    0 14px 32px -12px rgba(34, 23, 46, 0.2);
+  --ol-shadow-lg: 0 4px 8px -4px rgba(34, 23, 46, 0.1),
+    0 30px 60px -18px rgba(34, 23, 46, 0.24);
   /* 主色发光：只给「品牌时刻」用（主按钮 hover / 选中态 / 关键卡片），
      大面积铺会让主色变廉价。 */
   --ol-shadow-brand: 0 8px 22px -6px rgba(124, 77, 255, 0.38);
@@ -103,8 +120,9 @@
 
   /* ---- 动效 ---- */
   --ol-dur-fast: 100ms;
-  --ol-dur: 200ms;
-  --ol-ease: cubic-bezier(0.645, 0.045, 0.355, 1);
+  --ol-dur: 160ms;
+  --ol-dur-slow: 220ms;
+  --ol-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
 
   /* ---- 点缀色（亮紫 / 天蓝紫）----
      主色是紫罗兰（#7C4DFF），这一组只用于氛围光、悬停描边、装饰竖条，
@@ -127,11 +145,9 @@
   --ol-brand-light-9: #f6f1ff;
 
   /* ---- 品牌渐变（紫罗兰）----
-     由品牌阶梯派生（brand → light-3）：左端深一档保证白字可读，右端提亮，
-     体积感与空气感兼顾；站点换主色后渐变自动跟随。
-     只用于主按钮、logo 方块、选中态这类「品牌时刻」。 */
+     由品牌阶梯派生（brand → light-3）：左端深一档保证白字可读，右端提亮。
+     只留给「主按钮 / 当前选中」这类品牌时刻；logo 方块改用实色。 */
   --ol-brand-gradient: linear-gradient(135deg, var(--ol-brand) 0%, var(--ol-brand-light-3) 100%);
-  --ol-brand-gradient-soft: rgba(124, 77, 255, 0.14);
   --ol-brand-gradient-soft: linear-gradient(
     135deg,
     color-mix(in srgb, var(--ol-brand) 15%, transparent),
@@ -146,23 +162,23 @@
 html.dark {
   /* 深色同样不用紫做底：中性石墨带紫调 + 一档亮的容器，
      亮淡紫只留在光晕、选中态与按钮上，否则整块背景会泛紫。 */
-  --ol-bg-page: #15121b;
-  --ol-bg-surface: #1e1a27;
-  --ol-bg-subtle: #26212f;
-  --ol-bg-overlay: #2a2434;
-  --ol-bg-hover: rgba(255, 255, 255, 0.06);
-  --ol-bg-tint: rgba(255, 255, 255, 0.07);
-  --ol-bg-tint-light: rgba(255, 255, 255, 0.05);
-  --ol-bg-tint-lighter: rgba(255, 255, 255, 0.035);
-  --ol-bg-glow-1: rgba(196, 181, 224, 0.05);
-  --ol-bg-glow-2: rgba(196, 181, 224, 0.04);
+  --ol-bg-page: #141119;
+  --ol-bg-surface: #1c1824;
+  --ol-bg-subtle: #241f2e;
+  --ol-bg-overlay: #272132;
+  --ol-bg-hover: rgba(255, 255, 255, 0.055);
+  --ol-bg-tint: rgba(255, 255, 255, 0.065);
+  --ol-bg-tint-light: rgba(255, 255, 255, 0.045);
+  --ol-bg-tint-lighter: rgba(255, 255, 255, 0.03);
+  --ol-bg-glow-1: rgba(196, 181, 224, 0.045);
+  --ol-bg-glow-2: rgba(196, 181, 224, 0.035);
   --ol-bg-glow-3: rgba(196, 181, 224, 0.03);
 
-  --ol-border-subtle: #332c40;
-  --ol-border-faint: rgba(255, 255, 255, 0.1);
-  --ol-border: #433a52;
-  --ol-border-strong: #554a66;
-  --ol-border-stronger: #6a5e7c;
+  --ol-border-subtle: #2c2637;
+  --ol-border-faint: rgba(255, 255, 255, 0.09);
+  --ol-border: #3a3347;
+  --ol-border-strong: #4b4359;
+  --ol-border-stronger: #615570;
 
   --ol-text: rgba(247, 244, 255, 0.92);
   --ol-text-secondary: rgba(232, 226, 242, 0.7);
@@ -176,12 +192,12 @@ html.dark {
   --ol-danger: #fb7185;
   --ol-danger-subtle: #2c1418;
 
-  --ol-shadow-card: 0 1px 2px -1px rgba(0, 0, 0, 0.5),
-    0 2px 8px -2px rgba(0, 0, 0, 0.36);
-  --ol-shadow-md: 0 2px 4px -2px rgba(0, 0, 0, 0.55),
-    0 14px 32px -10px rgba(0, 0, 0, 0.55);
-  --ol-shadow-lg: 0 4px 8px -4px rgba(0, 0, 0, 0.6),
-    0 32px 64px -16px rgba(0, 0, 0, 0.7);
+  --ol-shadow-card: 0 1px 2px -1px rgba(0, 0, 0, 0.45),
+    0 12px 28px -20px rgba(0, 0, 0, 0.5);
+  --ol-shadow-md: 0 2px 4px -2px rgba(0, 0, 0, 0.5),
+    0 16px 36px -14px rgba(0, 0, 0, 0.55);
+  --ol-shadow-lg: 0 4px 8px -4px rgba(0, 0, 0, 0.55),
+    0 34px 68px -20px rgba(0, 0, 0, 0.68);
   /* 深色下用同一条紫罗兰，整体提亮一档（暗底上更「发光」），白字仍然可读 */
   --ol-shadow-brand: 0 8px 24px -6px rgba(139, 92, 246, 0.5);
   --ol-shadow-brand-strong: 0 16px 40px -8px rgba(168, 121, 255, 0.55);
@@ -232,14 +248,12 @@ body {
   line-height: 1.5714;
   color: var(--ol-text);
   background-color: var(--ol-bg-page);
-  /* 氛围光：雾紫的极淡光晕，只让大留白不死平。
-     组件容器是不透明的 --ol-bg-surface，光只会出现在留白里，
-     所以大空态 / 文件浏览页不再是「一块死平的白」。 */
-  background-image:
-    radial-gradient(1200px 700px at 4% -14%, var(--ol-bg-glow-1), transparent 64%),
-    radial-gradient(1000px 620px at 106% -4%, var(--ol-bg-glow-2), transparent 62%),
-    radial-gradient(880px 520px at 97% 90%, var(--ol-bg-glow-3), transparent 66%),
-    radial-gradient(1300px 780px at 44% 122%, var(--ol-bg-glow-1), transparent 68%);
+  /* 氛围光只保留顶部一层：它负责让大留白不死平，不承担任何层级语义。 */
+  background-image: radial-gradient(
+    1200px 640px at 8% -16%,
+    var(--ol-bg-glow-1),
+    transparent 60%
+  );
   background-repeat: no-repeat;
   background-attachment: fixed;
   -webkit-font-smoothing: antialiased;

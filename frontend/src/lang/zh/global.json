@@ -53,5 +53,7 @@
   "password_mismatch": "两次输入的密码不一致",
   "password_updated": "密码已更新",
   "language": "语言",
+  "collapse_nav": "折叠导航",
+  "expand_nav": "展开导航",
   "under_construction": "这个模块还在建设中，会在后续里程碑交付。"
 }

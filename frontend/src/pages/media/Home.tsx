@@ -5,6 +5,7 @@ import {
   mediaBatchStates,
   mediaHome,
   mediaImageLink,
+  mediaListItemFiles,
   mediaListWatchLater,
   mediaUpdateState,
   type MediaItem,
@@ -43,6 +44,10 @@ export default defineComponent({
     const loading = ref(true)
     /** 收藏态缓存：各 section 共用一份，任一入口切换后同步。 */
     const favoriteIds = ref<Set<number>>(new Set())
+    /** 已看秒数：继续观看的卡片与 hero 进度条共用。 */
+    const progressMap = ref<Record<number, number>>({})
+    /** hero 条目的时长（来自文件表）；拿不到就只显示已看时长，不画百分比。 */
+    const heroDuration = ref(0)
 
     /**
      * 收藏态要单独问一次 `/media/items/states`：
@@ -54,10 +59,13 @@ export default defineComponent({
       const resp = await mediaBatchStates(ids)
       if (resp.code !== 200) return
       const set = new Set(favoriteIds.value)
+      const progress: Record<number, number> = {}
       for (const state of resp.data ?? []) {
         if (state.favorite) set.add(state.item_id)
+        if (state.progress_seconds > 0) progress[state.item_id] = state.progress_seconds
       }
       favoriteIds.value = set
+      progressMap.value = progress
     }
 
     async function load() {
@@ -87,6 +95,21 @@ export default defineComponent({
           for (const item of list) ids.add(item.id)
         }
         await loadFavoriteStates([...ids])
+
+        // hero 的进度条需要「总时长」，而聚合端点只给条目。只对首屏这一条补一次
+        // 文件列表请求；拿不到 duration 就退化成「已看 N 分钟」，不画百分比。
+        if (heroItem.value && progressMap.value[heroItem.value.id]) {
+          try {
+            const files = await mediaListItemFiles(heroItem.value.id)
+            if (files.code === 200) {
+              heroDuration.value =
+                (files.data ?? []).find((row) => row.duration_seconds)?.duration_seconds ?? 0
+            }
+          } catch {
+            // 拿不到时长就退化成「已看 N 分钟」，不影响首屏其它内容
+            heroDuration.value = 0
+          }
+        }
       } finally {
         loading.value = false
       }
@@ -137,6 +160,27 @@ export default defineComponent({
         : "",
     )
 
+    /** hero 的继续观看进度：有进度才画条，没有就只显示标题与详情入口。 */
+    const heroProgressSeconds = computed(() =>
+      heroItem.value ? (progressMap.value[heroItem.value.id] ?? 0) : 0,
+    )
+    const heroPercent = computed(() =>
+      heroDuration.value > 0
+        ? Math.min(100, Math.round((heroProgressSeconds.value / heroDuration.value) * 100))
+        : 0,
+    )
+    /** 题材列（后端把 JSON 数组当字符串透传，解析失败就当没有）。 */
+    const heroGenres = computed(() => {
+      const raw = heroItem.value?.genres
+      if (!raw) return [] as string[]
+      try {
+        const parsed = JSON.parse(raw)
+        return Array.isArray(parsed) ? parsed.map(String).slice(0, 3) : []
+      } catch {
+        return []
+      }
+    })
+
     /** 收藏是按用户的状态，游客只读，不渲染星标。 */
     const canFavorite = user.isLogin
 
@@ -158,7 +202,10 @@ export default defineComponent({
       return (
         <section class="ol-media-section">
           <div class="ol-media-section-head">
-            <div class="ol-media-section-title">{title}</div>
+            <div class="ol-media-section-title">
+              {title}
+              <span class="ol-media-section-count">{items.length}</span>
+            </div>
             {onMore ? (
               <UiButton size="small" text={true} onClick={onMore}>
                 {t("media.view_all")}
@@ -169,6 +216,7 @@ export default defineComponent({
             items={items}
             layout={layout}
             favoriteIds={favoriteIdList.value}
+            progressSeconds={progressMap.value}
             showFavorite={canFavorite}
             onOpen={openItem}
             onFavorite={(item: MediaItem) => void toggleFavorite(item)}
@@ -185,24 +233,73 @@ export default defineComponent({
           <>
             {heroItem.value ? (
               <section
-                class="ol-media-hero"
+                class={["ol-media-hero", heroBackdrop.value && "is-image"]}
                 style={heroBackdrop.value ? { backgroundImage: heroBackdrop.value } : undefined}
               >
                 <div class="ol-media-hero-body">
-                  <div class="ol-media-hero-kicker">{t("media.home_hero_kicker")}</div>
+                  <div class="ol-media-hero-kicker">
+                    {heroProgressSeconds.value > 0
+                      ? t("media.continue_watching")
+                      : t("media.home_hero_kicker")}
+                  </div>
                   <div class="ol-media-hero-title">{heroItem.value.title}</div>
+                  <div class="ol-media-hero-meta">
+                    {heroItem.value.year ? <span>{heroItem.value.year}</span> : null}
+                    {heroGenres.value.map((genre) => (
+                      <span key={genre}>{genre}</span>
+                    ))}
+                    {heroItem.value.rating ? (
+                      <span class="ol-media-hero-rating">★ {heroItem.value.rating.toFixed(1)}</span>
+                    ) : null}
+                  </div>
                   {heroItem.value.overview ? (
                     <p class="ol-media-hero-overview">{heroItem.value.overview}</p>
+                  ) : null}
+                  {heroProgressSeconds.value > 0 ? (
+                    <div class="ol-media-hero-progress">
+                      <div class="ol-media-hero-track">
+                        <div
+                          class="ol-media-hero-fill"
+                          style={{ width: `${heroPercent.value}%` }}
+                        />
+                      </div>
+                      <span class="ol-media-hero-progress-label">
+                        {heroPercent.value > 0
+                          ? `${heroPercent.value}%`
+                          : t("media.minutes_value", {
+                              minutes: Math.max(1, Math.round(heroProgressSeconds.value / 60)),
+                            })}
+                      </span>
+                    </div>
                   ) : null}
                   <div class="ol-media-hero-actions">
                     <UiButton
                       type="primary"
                       onClick={() => heroItem.value && openItem(heroItem.value)}
                     >
-                      {t("media.home_hero_open")}
+                      {heroProgressSeconds.value > 0
+                        ? t("media.continue_watching")
+                        : t("media.home_hero_open")}
                     </UiButton>
+                    {heroProgressSeconds.value > 0 ? (
+                      <UiButton
+                        class="ol-media-hero-secondary"
+                        onClick={() => heroItem.value && openItem(heroItem.value)}
+                      >
+                        {t("media.home_hero_open")}
+                      </UiButton>
+                    ) : null}
                   </div>
                 </div>
+                {heroItem.value.poster_path ? (
+                  <div class="ol-media-hero-poster">
+                    <img
+                      src={mediaImageLink(heroItem.value.id)}
+                      alt={heroItem.value.title}
+                      loading="lazy"
+                    />
+                  </div>
+                ) : null}
               </section>
             ) : null}
             {/* 「继续观看」用横滑条：它是「接着上次看」的临时状态，不该占满整屏 */}
