@@ -121,6 +121,20 @@ public class MediaCodeSourceTests
     }
 
     [Test]
+    public async Task Absolute_Keeps_Root_Relative_Url_On_Site_Origin()
+    {
+        // 站点根相对地址在 Unix 上会被 Uri 当成绝对 file 路径，绝不能放行成 file:///pics/..。
+        await Assert.That(CodeHttp.Absolute("/pics/cover/ssis001_b.jpg", "https://www.javbus.com"))
+            .IsEqualTo("https://www.javbus.com/pics/cover/ssis001_b.jpg");
+        await Assert.That(CodeHttp.Absolute("pics/cover/a.jpg", "https://www.javbus.com"))
+            .IsEqualTo("https://www.javbus.com/pics/cover/a.jpg");
+        await Assert.That(CodeHttp.Absolute("//cdn.example.com/a.jpg", "https://www.javbus.com"))
+            .IsEqualTo("https://cdn.example.com/a.jpg");
+        await Assert.That(CodeHttp.Absolute("https://pics.dmm.co.jp/a.jpg", "https://www.javbus.com"))
+            .IsEqualTo("https://pics.dmm.co.jp/a.jpg");
+    }
+
+    [Test]
     public async Task JavBus_Uses_Configured_Base_Url_And_Cookie()
     {
         var http = new StubHttp(_ => Html(JavBusPage));

@@ -160,7 +160,11 @@ internal static class CodeHttp
         if (string.IsNullOrWhiteSpace(url)) return null;
         var trimmed = url.Trim();
         if (trimmed.StartsWith("//", StringComparison.Ordinal)) return "https:" + trimmed;
-        if (Uri.TryCreate(trimmed, UriKind.Absolute, out var abs)) return abs.ToString();
+        // 只认 http(s)：Unix 上 "/pics/x.jpg" 会被 Uri 当成绝对 file 路径（Windows 不会），
+        // 不限定 scheme 的话站点根的相对封面会变成 file:///pics/x.jpg。
+        if (Uri.TryCreate(trimmed, UriKind.Absolute, out var abs)
+            && (abs.Scheme == Uri.UriSchemeHttp || abs.Scheme == Uri.UriSchemeHttps))
+            return abs.ToString();
         return Uri.TryCreate(new Uri(baseUrl.TrimEnd('/') + "/"), trimmed, out var combined)
             ? combined.ToString()
             : null;
