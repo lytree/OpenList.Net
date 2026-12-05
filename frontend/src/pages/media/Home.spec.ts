@@ -103,6 +103,23 @@ describe("媒体首页 查看全部入口", () => {
     expect(heads[0]!.text()).toContain("Recently added")
   })
 
+  it("空库游客只看到公开入口，不出现管理、个人清单或默认受限的文件入口", async () => {
+    state.home = {
+      continue_watching: [],
+      recently_added: [],
+      recently_favorited: [],
+    }
+    const wrapper = await mountHome()
+
+    const destinations = wrapper.findAll(".ol-home-shortcut").map((node) => node.text())
+    expect(destinations).toHaveLength(3)
+    expect(destinations.join(" ")).toContain("Browse")
+    expect(destinations.join(" ")).toContain("Search")
+    expect(destinations.join(" ")).toContain("People")
+    expect(wrapper.find(".ol-home-welcome-actions .ui-button--primary").exists()).toBe(false)
+    expect(wrapper.find(".ol-home-source").exists()).toBe(false)
+  })
+
   it("各段带正确的去向：继续观看 → 历史、最近入库 / 收藏 → 预置筛选的媒体库", async () => {
     state.home = {
       continue_watching: [item(1, "Movie A")],

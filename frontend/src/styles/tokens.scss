@@ -16,6 +16,7 @@
  *   淡紫只做填充与氛围光，不铺大块高饱和紫；
  * - 深色：近黑紫调底 + 亮淡紫只做点缀（文字、描边、光晕），
  *   填充块仍取中深紫，保证白字可读。
+ * 新版页面的海报、留白与排版保持不变，只沿用这套雾紫色彩语言。
  *
  * 注意：定义在 :root 的变量不会自动进入深色 —— `html.dark`（特异性更高）
  * 会盖住 :root，所以每个变量都必须在两份块里各写一次。
@@ -41,13 +42,13 @@
   /* 布局尺寸：三套外壳共用 56px 顶栏；容器宽度按门面分档 */
   --ol-header-height: 56px;
   --ol-topbar-h: 56px;
-  --ol-content-width: 1120px;
-  --ol-content-width-wide: 1440px;
+  --ol-content-width: 1180px;
+  --ol-content-width-wide: 1480px;
   --ol-content-width-manage: 1280px;
-  --ol-gutter: 24px;
-  --ol-manage-header-height: 56px;
-  --ol-aside-width: 248px;
-  --ol-aside-width-collapsed: 72px;
+  --ol-gutter: 28px;
+  --ol-manage-header-height: 64px;
+  --ol-aside-width: 240px;
+  --ol-aside-width-collapsed: 76px;
   /* 吸顶筛选条从这里开始，避免钻到顶栏下面 */
   --ol-filter-sticky-top: var(--ol-topbar-h);
 
@@ -217,7 +218,6 @@ html.dark {
   --ol-brand-light-8: #261f35;
   --ol-brand-light-9: #221c2e;
 
-  /* 深色下的品牌渐变：同一条紫罗兰，暗底上亮一档 */
   --ol-brand-gradient: linear-gradient(135deg, var(--ol-brand) 0%, var(--ol-brand-light-3) 100%);
   --ol-brand-gradient-soft: rgba(196, 181, 224, 0.22);
   --ol-brand-gradient-soft: linear-gradient(

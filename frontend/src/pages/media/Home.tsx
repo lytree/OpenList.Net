@@ -1,6 +1,17 @@
 import { computed, defineComponent, onMounted, ref } from "vue"
 import { useRouter } from "vue-router"
-import { UiButton, UiEmpty } from "~/ui"
+import { UiButton, UiIcon } from "~/ui"
+import {
+  ArrowRight,
+  Clock,
+  Collection,
+  Film,
+  FolderOpened,
+  Search,
+  Setting,
+  User,
+  VideoPlay,
+} from "~/ui/icons"
 import {
   mediaBatchStates,
   mediaHome,
@@ -12,6 +23,7 @@ import {
 } from "~/api/media"
 import MediaGrid from "~/components/MediaGrid"
 import { useUserStore } from "~/stores/user"
+import { useSettingsStore } from "~/stores/settings"
 import { t } from "~/i18n"
 
 /**
@@ -36,6 +48,7 @@ export default defineComponent({
   setup() {
     const router = useRouter()
     const user = useUserStore()
+    const settings = useSettingsStore()
 
     const continueWatching = ref<MediaItem[]>([])
     const recentlyAdded = ref<MediaItem[]>([])
@@ -184,6 +197,49 @@ export default defineComponent({
     /** 收藏是按用户的状态，游客只读，不渲染星标。 */
     const canFavorite = user.isLogin
 
+    /** 空库不是死胡同：把仍可使用的发现、个人与文件入口直接摆在首页。 */
+    const quickDestinations = computed(() => [
+      {
+        key: "library",
+        title: t("media.tab_library"),
+        description: t("media.home_shortcut_library"),
+        icon: Film,
+        route: { name: "media-library" },
+      },
+      {
+        key: "search",
+        title: t("media.search"),
+        description: t("media.home_shortcut_search"),
+        icon: Search,
+        route: { name: "media-search" },
+      },
+      ...(user.isLogin
+        ? [
+            {
+              key: "history",
+              title: t("media.tab_history"),
+              description: t("media.home_shortcut_history"),
+              icon: Clock,
+              route: { name: "media-history" },
+            },
+            {
+              key: "playlists",
+              title: t("media.tab_playlists"),
+              description: t("media.home_shortcut_playlists"),
+              icon: Collection,
+              route: { name: "media-playlists" },
+            },
+          ]
+        : []),
+      {
+        key: "people",
+        title: t("media.persons"),
+        description: t("media.home_shortcut_people"),
+        icon: User,
+        route: { name: "media-persons" },
+      },
+    ])
+
     /**
      * 「查看全部」的三种去向：按用户的两条去自己的页面（历史 / 想看），
      * 发现型的两条去媒体库并预置筛选（该页只认 `state` / `sort` 查询参数）。
@@ -225,10 +281,99 @@ export default defineComponent({
       )
     }
 
+    function renderEmptyHome() {
+      return (
+        <div class="ol-home-empty">
+          <section class="ol-home-welcome">
+            <div class="ol-home-welcome-copy">
+              <span class="ol-home-eyebrow">
+                <span class="ol-home-eyebrow-line" />
+                {t("media.home_empty_eyebrow")}
+              </span>
+              <h1>{t("media.home_empty_title")}</h1>
+              <p>{t("media.home_empty")}</p>
+              <div class="ol-home-welcome-actions">
+                {user.isLogin ? (
+                  <UiButton
+                    type="primary"
+                    size="large"
+                    onClick={() => void router.push({ name: "media-libraries" })}
+                  >
+                    <UiIcon><Setting /></UiIcon>
+                    {t("media.home_empty_action")}
+                  </UiButton>
+                ) : null}
+                <UiButton
+                  size="large"
+                  onClick={() => void router.push({ name: "media-library" })}
+                >
+                  {t("media.home_browse_library")}
+                  <UiIcon><ArrowRight /></UiIcon>
+                </UiButton>
+              </div>
+            </div>
+            <div class="ol-home-reel" aria-hidden="true">
+              <div class="ol-home-reel-halo" />
+              <div class="ol-home-reel-card is-back"><UiIcon><Film /></UiIcon></div>
+              <div class="ol-home-reel-card is-front">
+                <span class="ol-home-reel-index">01</span>
+                <UiIcon><VideoPlay /></UiIcon>
+                <span class="ol-home-reel-caption">{t("media.home_reel_caption")}</span>
+              </div>
+              <span class="ol-home-reel-dot is-one" />
+              <span class="ol-home-reel-dot is-two" />
+            </div>
+          </section>
+
+          <section class="ol-home-shortcuts" aria-label={t("media.home_shortcuts")}>
+            <div class="ol-home-shortcuts-head">
+              <h2>{t("media.home_shortcuts")}</h2>
+              <span>{t("media.home_shortcuts_hint")}</span>
+            </div>
+            <div class="ol-home-shortcut-grid">
+              {quickDestinations.value.map((entry) => (
+                <button
+                  key={entry.key}
+                  type="button"
+                  class="ol-home-shortcut"
+                  onClick={() => void router.push(entry.route)}
+                >
+                  <span class="ol-home-shortcut-icon"><UiIcon><entry.icon /></UiIcon></span>
+                  <span class="ol-home-shortcut-copy">
+                    <strong>{entry.title}</strong>
+                    <span>{entry.description}</span>
+                  </span>
+                  <UiIcon class="ol-home-shortcut-arrow"><ArrowRight /></UiIcon>
+                </button>
+              ))}
+            </div>
+          </section>
+
+          {user.isLogin || settings.homeGuestAccess ? (
+            <section class="ol-home-source">
+              <span class="ol-home-source-icon"><UiIcon><FolderOpened /></UiIcon></span>
+              <div>
+                <h2>{t("media.home_source_title")}</h2>
+                <p>{t("media.home_source_hint")}</p>
+              </div>
+              <button
+                type="button"
+                class="ol-text-link"
+                onClick={() => void router.push({ name: "files" })}
+              >
+                {t("media.home_open_files")}
+                <UiIcon><ArrowRight /></UiIcon>
+              </button>
+            </section>
+          ) : null}
+        </div>
+      )
+    }
+
     return () => (
       <div class="ol-media">
         {!loading.value && !hasContent.value ? (
-          <UiEmpty description={t("media.home_empty")} />
+          renderEmptyHome()
         ) : (
           <>
             {heroItem.value ? (

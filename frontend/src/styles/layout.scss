@@ -295,8 +295,8 @@
 .ol-auth-blob {
   position: absolute;
   display: block;
-  /* 装饰色块是淡紫，只靠透明度融进雾白底；不做大面积高饱和紫 */
-  opacity: 0.32;
+  /* 装饰色块是低饱和雾紫，只靠透明度融进浅紫底，不抢表单注意力 */
+  opacity: 0.28;
 }
 
 html.dark .ol-auth-blob {
@@ -318,15 +318,21 @@ html.dark .ol-auth-blob {
   position: relative;
   z-index: 1;
   box-sizing: border-box;
-  width: min(90vw, 400px);
-  padding: var(--ol-space-8) var(--ol-space-6) var(--ol-space-6);
-  border-radius: var(--ol-radius-lg);
+  width: min(90vw, 416px);
+  padding: 36px 34px 26px;
+  border-radius: 20px;
   border: 1px solid var(--ol-border-subtle);
-  background-color: var(--ol-bg-surface);
+  background-color: color-mix(in srgb, var(--ol-bg-surface) 96%, transparent);
   box-shadow: var(--ol-shadow-lg);
   display: flex;
   flex-direction: column;
-  gap: var(--ol-space-4);
+  gap: 18px;
+  animation: ol-auth-enter 360ms var(--ol-ease) both;
+}
+
+@keyframes ol-auth-enter {
+  from { opacity: 0; transform: translateY(8px) scale(0.99); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
 }
 
 /* 安装向导字段更多，稍微放宽 */
@@ -349,12 +355,13 @@ html.dark .ol-auth-blob {
 }
 
 .ol-auth-mark {
-  width: 48px;
-  height: 48px;
-  border-radius: var(--ol-radius-md);
-  background-color: var(--ol-brand);
+  width: 44px;
+  height: 44px;
+  border-radius: 13px;
+  background: var(--ol-brand-gradient);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
   color: #fff;
-  font-size: 22px;
+  font-size: 20px;
   font-weight: 700;
   display: inline-flex;
   align-items: center;
@@ -364,10 +371,10 @@ html.dark .ol-auth-blob {
 
 .ol-auth-title {
   margin: 0;
-  font-size: var(--ol-fs-page);
-  font-weight: 600;
+  font-size: 22px;
+  font-weight: 650;
   line-height: 1.3;
-  letter-spacing: -0.015em;
+  letter-spacing: -0.03em;
   color: var(--ol-text);
 }
 
@@ -402,7 +409,11 @@ html.dark .ol-auth-blob {
 /* 「以游客身份浏览」是次要动作：浅底、主色文字，别和 Login 抢注意力 */
 .ol-auth-btn.is-ghost {
   width: 100%;
-  color: var(--ol-brand);
+  height: 38px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--ol-brand-text);
+  font-size: 13px;
 }
 
 .ol-auth-ldap {
@@ -420,10 +431,10 @@ html.dark .ol-auth-blob {
 
 /* 登录/初始化页的输入框用填充式：浅底、无描边，聚焦才出现主色环 */
 .ol-auth .ui-input {
-  height: 40px;
-  border-color: transparent;
-  border-radius: var(--ol-radius-sm);
-  background: var(--ol-bg-subtle);
+  height: 44px;
+  border-color: var(--ol-border-faint);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--ol-bg-subtle) 62%, var(--ol-bg-surface));
 }
 
 .ol-auth .ui-input:focus-within {
@@ -431,7 +442,13 @@ html.dark .ol-auth-blob {
 }
 
 .ol-auth .ui-input__control {
-  height: 32px;
+  height: 36px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ol-auth-card {
+    animation: none;
+  }
 }
 
 .ol-init-head {
