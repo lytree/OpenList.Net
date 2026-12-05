@@ -88,12 +88,15 @@ public static class FsEndpoints
             return Results.Ok(await svc.DirsAsync(path, u));
         }).AllowAnonymous();
 
-        g.MapMethods("/search", ["GET", "POST"], async (HttpContext ctx, IFileSystemService svc, ClaimsPrincipal user) =>
+        g.MapMethods("/search", ["GET", "POST"], async (HttpContext ctx, IFileSystemService svc, IMetaService metaSvc, ClaimsPrincipal user, CancellationToken ct) =>
         {
             var req = await RequestBinder.BodyOrQueryAsync<SearchReq>(ctx, ctx.RequestAborted);
             var u = user.ToUser();
             req.Parent = Clean(req.Parent);
-            return Results.Ok(await svc.SearchAsync(req, u));
+            // 与 /list 一样先检查搜索根目录本身（含密码）；每个命中的隐藏/子目录规则
+            // 由 FileSystemService 在分页前逐条过滤，避免通过 total 推断受保护条目。
+            if (await AccessGateAsync(metaSvc, u, req.Parent, req.Password, ct) is { } denied) return denied;
+            return Results.Ok(await svc.SearchAsync(req, u, ct));
         }).AllowAnonymous();
 
         // --- Manage ---

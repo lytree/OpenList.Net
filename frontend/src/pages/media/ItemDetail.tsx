@@ -3,6 +3,7 @@ import { useRoute, useRouter } from "vue-router"
 import { UiButton, UiDialog, UiDialogBackdrop, UiDialogBody, UiDialogClose, UiDialogFooter, UiDialogHeader, UiDialogPopup, UiDialogPortal, UiDialogTitle, UiEmpty, UiIcon, UiInput, UiSelect, UiSelectOption, UiTag, toast } from "~/ui"
 import {
   ArrowLeft,
+  FolderOpened,
   Plus,
   Refresh,
   Select,
@@ -40,6 +41,7 @@ import {
 import { fsGet } from "~/api/fs"
 import { rawLink, thumbLink } from "~/utils/link"
 import { formatTime, humanSize } from "~/utils/format"
+import { sourceDirectoryLocation } from "~/utils/mediaLinks"
 import { createWatchTracker } from "~/utils/watchSession"
 import { parseExternalPlayers } from "~/utils/externalPlayers"
 import { subtitleToVtt } from "~/utils/subtitles"
@@ -711,36 +713,40 @@ export default defineComponent({
                 </div>
                 {/* 游客既不能收藏、记进度，也不能触发刮削 —— 整条动作区只对登录用户显示 */}
                 {user.isLogin && (
-                  <div class="ol-media-detail-actions">
-                    <UiButton size="small" type={state.value?.favorite ? "warning" : "default"} onClick={toggleFavorite}>
-                      <UiIcon style={{ marginRight: "4px" }}>
-                        {state.value?.favorite ? <StarFilled /> : <Star />}
-                      </UiIcon>
-                      {state.value?.favorite ? t("media.unfavorite") : t("media.favorite")}
-                    </UiButton>
-                    <UiButton size="small" type={state.value?.watched ? "success" : "default"} onClick={toggleWatched}>
-                      <UiIcon style={{ marginRight: "4px" }}><View /></UiIcon>
-                      {state.value?.watched ? t("media.mark_unwatched") : t("media.mark_watched")}
-                    </UiButton>
-                    <UiButton size="small" type={state.value?.watch_later ? "primary" : "default"} onClick={toggleLater}>
-                      {t("media.watch_later")}
-                    </UiButton>
-                    <UiButton size="small" type={state.value?.flagged ? "warning" : "default"} onClick={toggleFlagged}>
-                      <UiIcon style={{ marginRight: "4px" }}><Select /></UiIcon>
-                      {state.value?.flagged ? t("media.unflag") : t("media.flag")}
-                    </UiButton>
-                    <UiButton size="small" onClick={openPlaylistDialog}>
-                      <UiIcon style={{ marginRight: "4px" }}><Plus /></UiIcon>
-                      {t("media.add_to_playlist")}
-                    </UiButton>
-                    {/* 字幕搜索要登录（会写回媒体目录） */}
-                    <UiButton size="small" onClick={openSubtitleDialog}>
-                      {t("media.subtitles")}
-                    </UiButton>
-                    <UiButton size="small" loading={scraping.value} onClick={scrape}>
-                      <UiIcon style={{ marginRight: "4px" }}><Refresh /></UiIcon>
-                      {t("media.scrape")}
-                    </UiButton>
+                  <div class="ol-media-detail-action-groups">
+                    <div class="ol-media-detail-actions is-primary-actions">
+                      <UiButton size="small" type={state.value?.favorite ? "warning" : "default"} onClick={toggleFavorite}>
+                        <UiIcon style={{ marginRight: "4px" }}>
+                          {state.value?.favorite ? <StarFilled /> : <Star />}
+                        </UiIcon>
+                        {state.value?.favorite ? t("media.unfavorite") : t("media.favorite")}
+                      </UiButton>
+                      <UiButton size="small" type={state.value?.watched ? "success" : "default"} onClick={toggleWatched}>
+                        <UiIcon style={{ marginRight: "4px" }}><View /></UiIcon>
+                        {state.value?.watched ? t("media.mark_unwatched") : t("media.mark_watched")}
+                      </UiButton>
+                      <UiButton size="small" type={state.value?.watch_later ? "primary" : "default"} onClick={toggleLater}>
+                        {t("media.watch_later")}
+                      </UiButton>
+                    </div>
+                    <div class="ol-media-detail-actions is-secondary-actions">
+                      <UiButton size="small" text={true} type={state.value?.flagged ? "warning" : "default"} onClick={toggleFlagged}>
+                        <UiIcon style={{ marginRight: "4px" }}><Select /></UiIcon>
+                        {state.value?.flagged ? t("media.unflag") : t("media.flag")}
+                      </UiButton>
+                      <UiButton size="small" text={true} onClick={openPlaylistDialog}>
+                        <UiIcon style={{ marginRight: "4px" }}><Plus /></UiIcon>
+                        {t("media.add_to_playlist")}
+                      </UiButton>
+                      {/* 字幕搜索要登录（会写回媒体目录） */}
+                      <UiButton size="small" text={true} onClick={openSubtitleDialog}>
+                        {t("media.subtitles")}
+                      </UiButton>
+                      <UiButton size="small" text={true} loading={scraping.value} onClick={scrape}>
+                        <UiIcon style={{ marginRight: "4px" }}><Refresh /></UiIcon>
+                        {t("media.scrape")}
+                      </UiButton>
+                    </div>
                   </div>
                 )}
                 {state.value && state.value.progress_seconds > 0 && (
@@ -810,8 +816,20 @@ export default defineComponent({
           </div>
 
           <div class="ol-media-detail-foot">
-            {t("media.last_scan")}: {formatTime(current.updatedAt)} ·{" "}
-            {current.directory_path}
+            <span>{t("media.last_scan")}: {formatTime(current.updatedAt)}</span>
+            <span class="ol-media-source-path" title={current.directory_path}>
+              {current.directory_path}
+            </span>
+            {user.isLogin && current.directory_path ? (
+              <UiButton
+                size="small"
+                text={true}
+                onClick={() => void router.push(sourceDirectoryLocation(current.directory_path))}
+              >
+                <UiIcon style={{ marginRight: "4px" }}><FolderOpened /></UiIcon>
+                {t("media.show_in_files")}
+              </UiButton>
+            ) : null}
           </div>
 
           {/* 加入播放列表：选已有列表，或直接填名字让后端新建 */}

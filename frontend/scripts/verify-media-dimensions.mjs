@@ -254,24 +254,31 @@ await page.waitForSelector(".ol-media-facets", { timeout: 10000 })
 const facetChips = await page.locator(".ol-media-facets .ol-media-chip-tag").count()
 check("媒体库页渲染 facets 筛选条", facetChips > 3, `${facetChips} chips`)
 
-// 登录态下导航列是 9 项：首页 / 媒体库 / 演员 / 片商 / 系列 / 搜索 + 想看 / 关注 / 历史
-// （游客只有前 6 项：想看/关注/历史要登录）。**资源库（/files）不在这条导航里**：文件门面
-// 换的是整套外壳，摆进媒体左栏会被读成「同一批内容的另一种视角」，入口留在管理台。
-// 左栏底部只剩「管理」（去管理台，与"看内容"不同类）。
-const navCount = await page.locator(".olm-nav .olm-nav-link").count()
-const navTexts = (await page.locator(".olm-nav .olm-nav-link").allTextContents()).map((s) =>
+// 登录态下主导航直接展示 6 个发现/分类入口 + 5 个高频个人入口 +「更多」；
+// 待下载 / 标记 / 未看 / 口味收进更多组。资源库与管理台位于左栏底部。
+const navCount = await page.locator(".olm-nav a.olm-nav-link, .olm-nav-extra > a.olm-nav-link").count()
+const navTexts = (await page.locator(".olm-nav a.olm-nav-link, .olm-nav-extra > a.olm-nav-link").allTextContents()).map((s) =>
   s.trim(),
 )
 const footLinks = (await page.locator(".olm-side-foot .olm-side-link").allTextContents()).map((s) =>
   s.trim(),
 )
 check(
-  "媒体外壳导航 9 项，无跨门面的资源库，底部只有管理",
-  navCount === 9 &&
+  "媒体外壳导航收敛为发现/分类与高频个人入口，底部保留资源库和管理",
+  navCount === 11 &&
     navTexts.slice(0, 3).join("|") === "Media home|Libraries|People" &&
-    !navTexts.includes("File library") &&
-    footLinks.join("|") === "Management",
+    navTexts.includes("Watch later") &&
+    navTexts.includes("Playlists") &&
+    !navTexts.includes("Taste") &&
+    footLinks.join("|") === "File library|Management",
   `${navCount} links, head=${JSON.stringify(navTexts.slice(0, 3))}, foot=${JSON.stringify(footLinks)}`,
+)
+await page.locator(".olm-nav-more-toggle").click()
+const moreTexts = (await page.locator(".olm-nav-more a.olm-nav-link").allTextContents()).map((s) => s.trim())
+check(
+  "更多分组包含待下载 / 已标记 / 未看 / 口味",
+  JSON.stringify(moreTexts) === JSON.stringify(["Wanted", "Flagged", "Unseen", "Taste"]),
+  JSON.stringify(moreTexts),
 )
 
 const cardsBefore = await page.locator(".ol-media-grid .ol-media-card").count()
@@ -420,6 +427,7 @@ check(
 
 await page.goto(`${BASE}/media/taste`, { waitUntil: "networkidle" })
 await page.waitForSelector(".ol-media-taste-summary", { timeout: 10000 })
+check("直接访问低频口味页会自动展开更多分组", await page.locator(".olm-nav-more").isVisible())
 const tasteSummary = ((await page.locator(".ol-media-taste-summary").innerText()) ?? "")
   .replace(/\s+/g, " ")
   .trim()

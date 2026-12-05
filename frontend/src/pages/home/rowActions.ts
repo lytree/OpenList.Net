@@ -22,7 +22,10 @@ export interface RowAction {
  * - 可写时才有改名 / 移动 / 复制 / 删除，删除单独分组并标红。
  */
 export function rowActionsFor(obj: Obj, opts: { writable: boolean }): RowAction[] {
-  const items: RowAction[] = [{ command: "open", label: t("ops.open") }]
+  const items: RowAction[] = [
+    { command: "open", label: t("ops.open") },
+    { command: "search_media", label: t("media.search_in_media") },
+  ]
   if (!obj.is_dir) {
     items.push(
       { command: "download", label: t("home.toolbar.download") },

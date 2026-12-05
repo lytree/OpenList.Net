@@ -55,6 +55,31 @@ const STATES: { value: string; labelKey: string }[] = [
   { value: "in-progress", labelKey: "media.continue_watching" },
 ]
 
+/** 评分下限选项；URL 中的非法值退回 0。 */
+const RATINGS = [0, 6, 7, 8, 9] as const
+
+/** URL query 可能是 string 或 string[]；筛选参数只接受第一个值。 */
+function queryText(value: unknown): string {
+  if (Array.isArray(value)) return String(value[0] ?? "")
+  return value == null ? "" : String(value)
+}
+
+/** 逗号分隔的多选值：去空白/空项/重复项，避免把任意重复参数传给后端。 */
+function parseStringList(value: unknown): string[] {
+  return [...new Set(queryText(value).split(",").map((item) => item.trim()).filter(Boolean))]
+}
+
+/** 年份只接受正整数；评分只接受下拉框提供的阈值。 */
+function parseYearList(value: unknown): number[] {
+  return [
+    ...new Set(
+      parseStringList(value)
+        .map(Number)
+        .filter((year) => Number.isInteger(year) && year >= 1000 && year <= 9999),
+    ),
+  ]
+}
+
 /** 排序选项（value 对应后端 sort 参数）。 */
 const SORTS: { value: MediaSort; labelKey: string; desc: boolean }[] = [
   { value: "created", labelKey: "media.sort_added", desc: true },
@@ -78,11 +103,11 @@ export default defineComponent({
     const libraries = ref<MediaLibrary[]>([])
     const libraryId = ref(0) // 0 = 全部库
     /** 关键词可来自 URL（全局搜索页的「查看全部」带着 `?keyword=` 跳进来）。 */
-    const keyword = ref(String(route.query.keyword ?? ""))
+    const keyword = ref(queryText(route.query.keyword))
     /** 初始排序/状态可来自 URL（媒体首页「查看全部」预置筛选），非法值一律退回默认。 */
-    const urlState = String(route.query.state ?? "")
+    const urlState = queryText(route.query.state)
     const state = ref(STATES.some((item) => item.value === urlState) ? urlState : "")
-    const urlSort = String(route.query.sort ?? "")
+    const urlSort = queryText(route.query.sort)
     // 收藏筛选的默认排序是「按收藏时间」，与首页「最近收藏」同序；URL 显式给了 sort 则以 URL 为准
     const sort = ref<MediaSort>(
       SORTS.some((item) => item.value === urlSort)
@@ -98,9 +123,13 @@ export default defineComponent({
     /** 筛选条数据源（题材/年份聚合，只取可见库）。 */
     const facets = ref<MediaFacets | null>(null)
     /** 当前筛选（多选，OR 语义）：空数组表示不筛。与后端 `genres` / `years` 参数对应。 */
-    const genres = ref<string[]>([])
-    const years = ref<number[]>([])
-    const ratingMin = ref(0)
+    const genres = ref<string[]>(parseStringList(route.query.genres))
+    const years = ref<number[]>(parseYearList(route.query.years))
+    const urlRating = Number(queryText(route.query.rating_min))
+    const ratingMin = ref(RATINGS.includes(urlRating as (typeof RATINGS)[number]) ? urlRating : 0)
+    const filtersExpanded = ref(ratingMin.value > 0)
+    /** 首次恢复 URL 中的库时，跳过一次切库清理与重复加载。 */
+    let skipInitialLibraryWatch = false
     /** 收藏态缓存：网格卡片上直接点星切换，不用进详情页。 */
     const favorites = ref<Set<number>>(new Set())
     /** 已看秒数（用于「继续观看」卡片左下角的提示）。 */
@@ -115,6 +144,10 @@ export default defineComponent({
           library: libraryId.value ? String(libraryId.value) : undefined,
           state: state.value || undefined,
           sort: sort.value === "created" ? undefined : sort.value,
+          keyword: keyword.value.trim() || undefined,
+          genres: genres.value.length > 0 ? genres.value.join(",") : undefined,
+          years: years.value.length > 0 ? years.value.join(",") : undefined,
+          rating_min: ratingMin.value > 0 ? String(ratingMin.value) : undefined,
         },
       })
     }
@@ -122,8 +155,12 @@ export default defineComponent({
     async function loadLibraries() {
       const resp = await mediaListLibraries()
       if (resp.code === 200) libraries.value = resp.data ?? []
-      const fromUrl = Number(route.query.library ?? 0)
-      libraryId.value = libraries.value.some((lib) => lib.id === fromUrl) ? fromUrl : 0
+      const fromUrl = Number(queryText(route.query.library) || 0)
+      const nextLibrary = libraries.value.some((lib) => lib.id === fromUrl) ? fromUrl : 0
+      if (nextLibrary !== libraryId.value) {
+        skipInitialLibraryWatch = true
+        libraryId.value = nextLibrary
+      }
       void loadFacets()
       void loadItems()
     }
@@ -184,11 +221,19 @@ export default defineComponent({
       void loadLibraries()
     })
 
-    watch([libraryId, sort], () => {
+    watch([libraryId, sort], ([nextLibrary, nextSort], [previousLibrary, previousSort]) => {
+      // 首次恢复 URL 中的库由 loadLibraries 统一加载；若这里继续执行会把 URL 筛选清掉。
+      if (skipInitialLibraryWatch && nextLibrary !== previousLibrary && nextSort === previousSort) {
+        skipInitialLibraryWatch = false
+        return
+      }
+      skipInitialLibraryWatch = false
       page.value = 1
-      // 换库时清掉库相关的筛选：上一个库才有的题材留在 URL 里会得到空结果
-      genres.value = []
-      years.value = []
+      // 换库时清掉库相关的筛选：上一个库才有的题材留在 URL 里会得到空结果。
+      if (nextLibrary !== previousLibrary) {
+        genres.value = []
+        years.value = []
+      }
       syncQuery()
       void loadFacets()
       void loadItems()
@@ -199,11 +244,13 @@ export default defineComponent({
       if (keywordTimer) clearTimeout(keywordTimer)
       keywordTimer = setTimeout(() => {
         page.value = 1
+        syncQuery()
         void loadItems()
       }, 350)
     })
     watch([genres, years, ratingMin], () => {
       page.value = 1
+      syncQuery()
       void loadItems()
     })
     /**
@@ -232,6 +279,47 @@ export default defineComponent({
     const showFacets = computed(
       () => Boolean(facets.value && (facets.value.genres.length > 0 || facets.value.years.length > 0)),
     )
+    const activeFilterCount = computed(
+      () =>
+        genres.value.length +
+        years.value.length +
+        (ratingMin.value > 0 ? 1 : 0) +
+        (state.value ? 1 : 0) +
+        (keyword.value.trim() ? 1 : 0),
+    )
+    const selectedLibraryName = computed(
+      () => libraries.value.find((lib) => lib.id === libraryId.value)?.name ?? t("media.all_libraries"),
+    )
+
+    function clearFilters() {
+      keyword.value = ""
+      state.value = ""
+      genres.value = []
+      years.value = []
+      ratingMin.value = 0
+    }
+
+    function removeGenre(value: string) {
+      genres.value = genres.value.filter((row) => row !== value)
+    }
+
+    function removeYear(value: number) {
+      years.value = years.value.filter((row) => row !== value)
+    }
+
+    function visibleGenres() {
+      const values = facets.value?.genres ?? []
+      if (filtersExpanded.value) return values
+      const selected = new Set(genres.value)
+      return values.filter((bucket, index) => index < 10 || selected.has(bucket.value)).slice(0, 16)
+    }
+
+    function visibleYears() {
+      const values = facets.value?.years ?? []
+      if (filtersExpanded.value) return values
+      const selected = new Set(years.value.map(String))
+      return values.filter((bucket, index) => index < 10 || selected.has(bucket.value)).slice(0, 16)
+    }
 
     function openItem(item: MediaItem) {
       void router.push({ name: "media-item", params: { id: item.id } })
@@ -268,7 +356,27 @@ export default defineComponent({
 
     return () => (
       <div class="ol-media">
-        <div class="ol-media-toolbar">
+        <div class="ol-media-library-head">
+          <div>
+            <div class="ol-media-title-row">
+              <h1 class="ol-media-page-title">{t("media.tab_libraries")}</h1>
+              <span class="ol-media-result-count">
+                {loading.value ? t("global.loading") : t("media.filter_results_count", { count: total.value })}
+              </span>
+            </div>
+            <div class="ol-media-page-sub">{selectedLibraryName.value}</div>
+          </div>
+          {user.isLogin ? (
+            <UiButton size="small" onClick={() => void router.push({ name: "media-libraries" })}>
+              <UiIcon>
+                <VideoCamera />
+              </UiIcon>
+              {t("media.manage_libraries")}
+            </UiButton>
+          ) : null}
+        </div>
+
+        <div class="ol-media-toolbar ol-media-library-toolbar">
           <div class="ol-media-libs">
             <UiButton
               size="small"
@@ -320,8 +428,44 @@ export default defineComponent({
         </div>
 
         {/* 筛选条：状态行来自首页「查看全部」的入口，题材/年份行来自 /media/facets */}
-        {showFacets.value || canPersonalize.value ? (
-          <div class="ol-media-facets is-sticky">
+        {activeFilterCount.value > 0 ? (
+          <div class="ol-active-filters" aria-label={t("media.filter_active")}>
+            {state.value ? (
+              <button type="button" class="ol-active-filter" onClick={() => (state.value = "")}>
+                {STATES.find((item) => item.value === state.value)?.labelKey
+                  ? t(STATES.find((item) => item.value === state.value)!.labelKey)
+                  : state.value}
+                <span aria-hidden="true">×</span>
+              </button>
+            ) : null}
+            {genres.value.map((genre) => (
+              <button type="button" class="ol-active-filter" onClick={() => removeGenre(genre)}>
+                {genre}<span aria-hidden="true">×</span>
+              </button>
+            ))}
+            {years.value.map((year) => (
+              <button type="button" class="ol-active-filter" onClick={() => removeYear(year)}>
+                {year}<span aria-hidden="true">×</span>
+              </button>
+            ))}
+            {ratingMin.value > 0 ? (
+              <button type="button" class="ol-active-filter" onClick={() => (ratingMin.value = 0)}>
+                ≥ {ratingMin.value}<span aria-hidden="true">×</span>
+              </button>
+            ) : null}
+            {keyword.value.trim() ? (
+              <button type="button" class="ol-active-filter" onClick={() => (keyword.value = "")}>
+                {keyword.value.trim()}<span aria-hidden="true">×</span>
+              </button>
+            ) : null}
+            <button type="button" class="ol-active-filter-clear" onClick={clearFilters}>
+              {t("media.clear_filters")}
+            </button>
+          </div>
+        ) : null}
+
+        {facets.value || canPersonalize.value ? (
+          <div class="ol-media-facets">
             {canPersonalize.value ? (
               <div class="ol-media-facet-row">
                 <span class="ol-media-facet-label">{t("media.filter_state")}</span>
@@ -353,7 +497,7 @@ export default defineComponent({
                   >
                     {t("media.filter_all")}
                   </UiTag>
-                  {facets.value.genres.slice(0, 16).map((bucket) => (
+                  {visibleGenres().map((bucket) => (
                     <UiTag
                       key={bucket.value}
                       size="small"
@@ -382,7 +526,7 @@ export default defineComponent({
                   >
                     {t("media.filter_all")}
                   </UiTag>
-                  {facets.value.years.slice(0, 16).map((bucket) => {
+                  {visibleYears().map((bucket) => {
                     const value = Number(bucket.value)
                     return (
                       <UiTag
@@ -399,25 +543,37 @@ export default defineComponent({
                       </UiTag>
                     )
                   })}
-                  <span class="ol-media-facet-label" style={{ marginLeft: "12px" }}>
-                    {t("media.filter_rating")}
-                  </span>
-                  <UiSelect
-                    modelValue={ratingMin.value}
-                    size="xs"
-                    style={{ width: "90px" }}
-                    onUpdate:modelValue={(value: number) => (ratingMin.value = Number(value))}
-                  >
-                    {[0, 6, 7, 8, 9].map((value) => (
-                      <UiSelectOption
-                        key={value}
-                        label={value === 0 ? t("media.filter_all") : `≥ ${value}`}
-                        value={value}
-                      />
-                    ))}
-                  </UiSelect>
                 </div>
               </>
+            ) : null}
+            {filtersExpanded.value ? (
+              <div class="ol-media-facet-row is-more">
+                <span class="ol-media-facet-label">{t("media.filter_rating")}</span>
+                <UiSelect
+                  modelValue={ratingMin.value}
+                  size="xs"
+                  style={{ width: "90px" }}
+                  onUpdate:modelValue={(value: number) => (ratingMin.value = Number(value))}
+                >
+                  {RATINGS.map((value) => (
+                    <UiSelectOption
+                      key={value}
+                      label={value === 0 ? t("media.filter_all") : `≥ ${value}`}
+                      value={value}
+                    />
+                  ))}
+                </UiSelect>
+              </div>
+            ) : null}
+            {facets.value ? (
+              <button
+                type="button"
+                class="ol-media-filter-more"
+                aria-expanded={filtersExpanded.value}
+                onClick={() => (filtersExpanded.value = !filtersExpanded.value)}
+              >
+                {filtersExpanded.value ? t("media.less_filters") : t("media.more_filters")}
+              </button>
             ) : null}
           </div>
         ) : null}

@@ -56,6 +56,14 @@
     display: inline-flex;
   }
 
+  .ol-view-media-link {
+    margin-left: 0;
+  }
+
+  .ol-view-media-link span {
+    display: none;
+  }
+
   .ol-view-header-inner {
     padding: 0 var(--ol-gutter);
     gap: var(--ol-space-2);

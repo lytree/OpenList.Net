@@ -2,6 +2,8 @@ import { defineComponent, onMounted, onUnmounted, ref, watch } from "vue"
 import { RouterLink, RouterView, useRoute, useRouter } from "vue-router"
 import { UiButton, UiDropdown, UiDropdownItem, UiDropdownMenu, UiIcon, UiTooltip } from "~/ui"
 import { FolderOpened, Fold, Expand, Menu, Moon, Search, Setting, Sunny } from "~/ui/icons"
+import AccountMenu from "~/components/AccountMenu"
+import TaskCenterPopover from "~/components/TaskCenterPopover"
 import { availableLanguages, locale, setLocale, t } from "~/i18n"
 import { useSettingsStore } from "~/stores/settings"
 import { useUserStore } from "~/stores/user"
@@ -23,10 +25,8 @@ import MediaNav from "~/pages/media/MediaNav"
  * 收藏 / 已标记 / 未看 / 播放列表 / 口味），横排到十项时必然退化成一条要横向滑动的截断列表；竖排则一直挂在那儿，
  * 海报墙也不用再让出顶部一整条的高度。
  *
- * **不显示账户**：媒体是对外的公开内容门面，不是工作台。原来右上角那套「头像 + 用户名 +
- * 下拉菜单」既把私人数据摊在公开页面上，又与文件门面互相引流；现在两侧都不越界 —— 登录
- * 后的身份入口只在文件门面（`/files` 的账户菜单），媒体侧只保留游客态的「登录」按钮，
- * 管理台入口在左栏底部与页脚，按用户的页面走左栏「我的」分组。
+ * **账户入口**：媒体与文件门面共用 `AccountMenu`。游客看到登录按钮；登录后可从顶栏
+ * 进入资源库/管理台、修改密码或退出。媒体侧的管理台与资源库入口也保留在左栏底部。
  * 窄屏（≤900px）左栏收成抽屉，工具条左侧出现汉堡键。
  */
 export default defineComponent({
@@ -41,6 +41,15 @@ export default defineComponent({
     /** 窄屏抽屉开合。换页自动收起，否则点完导航抽屉还盖着内容。 */
     const navOpen = ref(false)
     watch(() => route.fullPath, () => (navOpen.value = false))
+
+    /** 退出后立即离开需要个人数据的页面，不能等下一个 401 才由全局守卫处理。 */
+    async function onLogout() {
+      navOpen.value = false
+      await router.push({
+        name: "login",
+        query: { redirect: encodeURIComponent(route.fullPath) },
+      })
+    }
 
     /**
      * 桌面左栏折叠（248px ↔ 72px）。
@@ -187,15 +196,8 @@ export default defineComponent({
                   </UiButton>
                 </UiTooltip>
 
-                {!user.isLogin && (
-                  <UiButton
-                    type="primary"
-                    size="small"
-                    onClick={() => router.push({ name: "login", query: { redirect: "/media" } })}
-                  >
-                    {t("login.login")}
-                  </UiButton>
-                )}
+                {user.isLogin && <TaskCenterPopover />}
+                <AccountMenu onLogout={() => void onLogout()} onNavigate={() => (navOpen.value = false)} />
               </div>
             </div>
           </header>

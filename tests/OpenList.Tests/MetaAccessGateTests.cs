@@ -162,6 +162,59 @@ public class MetaAccessGateTests
     }
 
     [Test]
+    public async Task Search_Filters_Hidden_And_Password_Results_Before_Total_And_Pagination()
+    {
+        var (factory, client) = await SetupAsync();
+        await using (factory)
+        {
+            await factory.WriteFileAsync("h/secret.txt", "hidden"u8.ToArray());
+            await factory.WriteFileAsync("locked/secret-locked.txt", "locked"u8.ToArray());
+            await factory.WriteFileAsync("open/secret-open.txt", "open"u8.ToArray());
+            await factory.SeedMetaAsync(new Meta { Path = "/test/h", Hide = "secret\\.txt", HideSub = true });
+            await factory.SeedMetaAsync(new Meta { Path = "/test/locked", Password = "pw", PSub = true });
+
+            async Task<JsonElement> SearchAsync(string? password = null)
+                => await PostAsync(client, "/api/fs/search", new
+                {
+                    parent = "/test",
+                    keywords = "secret",
+                    recursive = true,
+                    per_page = 50,
+                    password,
+                });
+
+            var anonymous = await SearchAsync();
+            await Assert.That(anonymous.GetProperty("code").GetInt32()).IsEqualTo(200);
+            var anonymousData = anonymous.GetProperty("data");
+            await Assert.That(anonymousData.GetProperty("total").GetInt32()).IsEqualTo(1);
+            var names = anonymousData.GetProperty("content").EnumerateArray()
+                .Select(node => node.GetProperty("name").GetString()!).ToList();
+            await Assert.That(names).IsEquivalentTo(["secret-open.txt"]);
+
+            // 搜索根本身受密码保护时，与 /list 一致直接拒绝，而不是返回空页。
+            var lockedRoot = await PostAsync(client, "/api/fs/search", new
+            {
+                parent = "/test/locked",
+                keywords = "secret",
+                recursive = true,
+            });
+            await Assert.That(lockedRoot.GetProperty("code").GetInt32()).IsEqualTo(403);
+
+            var unlocked = await SearchAsync("pw");
+            var unlockedData = unlocked.GetProperty("data");
+            await Assert.That(unlockedData.GetProperty("total").GetInt32()).IsEqualTo(2);
+            await Assert.That(unlockedData.GetProperty("content").EnumerateArray()
+                .Any(node => node.GetProperty("name").GetString() == "secret-locked.txt")).IsTrue();
+            await Assert.That(unlockedData.GetProperty("content").EnumerateArray()
+                .Any(node => node.GetProperty("name").GetString() == "secret.txt")).IsFalse();
+
+            await LoginAdminAsync(client);
+            var admin = await SearchAsync();
+            await Assert.That(admin.GetProperty("data").GetProperty("total").GetInt32()).IsEqualTo(3);
+        }
+    }
+
+    [Test]
     public async Task Hidden_Entry_Is_Denied_For_Guest_But_Allowed_For_Admin()
     {
         var (factory, client) = await SetupAsync();

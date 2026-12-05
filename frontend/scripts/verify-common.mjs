@@ -339,21 +339,21 @@ check("语言控件存在", (await langTrigger.count()) > 0)
 const langText = (await langTrigger.innerText().catch(() => "")) || ""
 check("语言控件显示当前语言", langText.trim().length > 0, langText.replace(/\s+/g, " "))
 
-// 媒体门面不显示账户（2026-11 起）：左栏是栏目导航 + 管理台，身份入口只在文件门面。
+// 两个门面共用 AccountMenu：媒体顶栏显示头像/用户名，游客则显示登录按钮。
 check(
-  "媒体顶栏不显示账户",
-  (await page.locator(".olm-shell .olm-user, .olm-user-name").count()) === 0,
-  `olm-user=${await page.locator(".olm-shell .olm-user").count()}`,
+  "媒体顶栏显示账户入口",
+  (await page.locator(".olm-header .ol-account-trigger").count()) === 1,
+  `account-trigger=${await page.locator(".olm-header .ol-account-trigger").count()}`,
 )
 
-// ---------- A. 退出登录（入口在文件门面的账户菜单） ----------
+// ---------- A. 退出登录（文件门面的共享账户菜单） ----------
 await goto("/files")
-const userMenu = page.locator(".ol-user").first()
-check("文件门面顶栏显示账户", (await userMenu.count()) === 1, `ol-user=${await userMenu.count()}`)
+const userMenu = page.locator(".ol-account-trigger").first()
+check("文件门面顶栏显示账户", (await userMenu.count()) === 1, `account=${await userMenu.count()}`)
 if ((await userMenu.count()) > 0) {
   await userMenu.click()
   await page.waitForTimeout(500)
-  const logout = page.locator(".el-dropdown-menu__item", { hasText: /Logout|Sign out/i }).first()
+  const logout = page.locator('[role="menuitem"]', { hasText: /Logout|Sign out/i }).first()
   if ((await logout.count()) > 0) {
     await logout.click()
     await page.waitForTimeout(1500)

@@ -1,7 +1,7 @@
 import { defineComponent, onMounted, ref, watch, type VNodeChild } from "vue"
 import { RouterLink, useRoute, useRouter } from "vue-router"
-import { UiButton, UiEmpty, UiInput } from "~/ui"
-import { Search } from "~/ui/icons"
+import { UiButton, UiEmpty, UiIcon, UiInput } from "~/ui"
+import { Document, Folder, Search } from "~/ui/icons"
 import {
   mediaBatchStates,
   mediaPersonImageLink,
@@ -11,8 +11,12 @@ import {
   type MediaSearchResult,
 } from "~/api/media"
 import MediaGrid from "~/components/MediaGrid"
+import { fsSearch, type SearchNode } from "~/api/fs"
 import { useUserStore } from "~/stores/user"
+import { useSettingsStore } from "~/stores/settings"
 import { t } from "~/i18n"
+import { humanSize } from "~/utils/format"
+import { fileLocation, searchNodeDirectory, searchNodePath } from "~/utils/mediaLinks"
 
 /**
  * 全局搜索页（`/media/search`）。
@@ -35,34 +39,56 @@ export default defineComponent({
     const route = useRoute()
     const router = useRouter()
     const user = useUserStore()
+    const settings = useSettingsStore()
 
     const keyword = ref(String(route.query.q ?? ""))
     const result = ref<MediaSearchResult | null>(null)
+    const fileResults = ref<SearchNode[]>([])
+    const fileSearchFailed = ref(false)
+    let searchGeneration = 0
     const loading = ref(false)
     /** 是否已经搜过一次：区分「还没搜」与「搜了没结果」两种空态。 */
     const searched = ref(false)
     const favoriteIds = ref<Set<number>>(new Set())
 
+    async function searchFiles(q: string, generation: number) {
+      fileResults.value = []
+      fileSearchFailed.value = false
+      if (!user.isLogin && !settings.homeGuestAccess) return
+      try {
+        const resp = await fsSearch("/", q, "", 0, 1, LIMIT)
+        if (generation !== searchGeneration) return
+        if (resp.code === 200) fileResults.value = resp.data?.content ?? []
+        else fileSearchFailed.value = true
+      } catch {
+        if (generation === searchGeneration) fileSearchFailed.value = true
+      }
+    }
+
     async function search() {
       const q = keyword.value.trim()
+      const generation = ++searchGeneration
       if (!q) {
         result.value = null
+        fileResults.value = []
         searched.value = false
         favoriteIds.value = new Set()
         return
       }
       loading.value = true
+      void searchFiles(q, generation)
       try {
         const resp = await mediaSearch(q, LIMIT)
+        if (generation !== searchGeneration) return
+        searched.value = true
         if (resp.code !== 200) {
           result.value = null
           return
         }
         result.value = resp.data
-        searched.value = true
         await loadFavoriteStates(resp.data?.items ?? [])
       } finally {
-        loading.value = false
+        if (generation === searchGeneration) loading.value = false
       }
     }
 
@@ -112,7 +138,9 @@ export default defineComponent({
             result.value.persons.length > 0 ||
             result.value.studios.length > 0 ||
             result.value.series.length > 0 ||
-            result.value.tags.length > 0),
+            result.value.tags.length > 0) ||
+          fileResults.value.length > 0 ||
+          fileSearchFailed.value,
       )
 
     function openItem(item: MediaItem) {
@@ -283,6 +311,43 @@ export default defineComponent({
                     ))}
                   </div>,
                 )
+              ) : null}
+
+              {fileResults.value.length > 0
+                ? section(
+                    t("media.search_group_files"),
+                    fileResults.value.length,
+                    <div class="ol-file-search-results">
+                      {fileResults.value.map((node) => {
+                        const path = searchNodePath(node)
+                        return (
+                          <RouterLink
+                            key={path}
+                            class="ol-file-search-row"
+                            to={fileLocation(path)}
+                            title={path}
+                          >
+                            <span class="ol-file-search-icon">
+                              <UiIcon>
+                                {node.is_dir ? <Folder /> : <Document />}
+                              </UiIcon>
+                            </span>
+                            <span class="ol-file-search-main">
+                              <span class="ol-file-search-name">{node.name}</span>
+                              <span class="ol-file-search-dir">{searchNodeDirectory(node)}</span>
+                            </span>
+                            <span class="ol-file-search-size">
+                              {node.is_dir ? t("media.search_folder") : humanSize(node.size)}
+                            </span>
+                          </RouterLink>
+                        )
+                      })}
+                    </div>,
+                  )
+                : null}
+
+              {fileSearchFailed.value ? (
+                <div class="ol-file-search-note">{t("media.search_files_failed")}</div>
               ) : null}
             </>
           )}

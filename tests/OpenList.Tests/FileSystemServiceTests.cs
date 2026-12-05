@@ -299,6 +299,22 @@ public class FileSystemServiceTests
     }
 
     [Test]
+    public async Task SearchAsync_RecursiveResult_Preserves_Real_Parent_And_Path()
+    {
+        var (mount, svc, _) = Setup();
+        mount.Root.CreateDirectory("/test/Movies/Album");
+        await WriteFileAsync(mount, "/test/Movies/Album/Target.mkv", new byte[] { 1 });
+
+        var r = await svc.SearchAsync(new SearchReq { Parent = "/test", Keywords = "Target" }, TestUser);
+
+        await Assert.That(r.Code).IsEqualTo(200);
+        var node = r.Data!.Content.Single();
+        await Assert.That(node.Parent).IsEqualTo("/test/Movies/Album");
+        await Assert.That(node.Path).IsEqualTo("/test/Movies/Album/Target.mkv");
+        await Assert.That(node.Name).IsEqualTo("Target.mkv");
+    }
+
+    [Test]
     public async Task RemoveEmptyDirectoryAsync_Removes_Empty_SubDirs_Keeps_Parent()
     {
         var (mount, svc, _) = Setup();

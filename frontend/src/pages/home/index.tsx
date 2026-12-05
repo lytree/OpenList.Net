@@ -1,4 +1,5 @@
 import { defineComponent, computed, nextTick, onUnmounted, ref, watch } from "vue"
+import { useRouter } from "vue-router"
 import {
   UiAlert,
   UiBreadcrumb,
@@ -64,6 +65,7 @@ import { PreviewHost } from "~/pages/home/previews"
 import { humanSize, formatTime } from "~/utils/format"
 import { downloadLink, thunderLink } from "~/utils/link"
 import { pathJoin, pathSegments } from "~/utils/path"
+import { mediaSearchLocation } from "~/utils/mediaLinks"
 import { t } from "~/i18n"
 import type { Obj } from "~/api/types"
 
@@ -76,6 +78,7 @@ import type { Obj } from "~/api/types"
 export default defineComponent({
   name: "HomePage",
   setup() {
+    const router = useRouter()
     const files = useFileList()
     const ops = useFileOps(files)
     const settings = useSettingsStore()
@@ -136,6 +139,11 @@ export default defineComponent({
     function rowMenuItems(obj: Obj): ContextMenuItem[] {
       const items: ContextMenuItem[] = [
         { key: "open", label: t("ops.open"), handler: () => openObj(obj) },
+        {
+          key: "search_media",
+          label: t("media.search_in_media"),
+          handler: () => void router.push(mediaSearchLocation(obj.name)),
+        },
       ]
       if (!obj.is_dir) {
         items.push(
@@ -448,6 +456,9 @@ export default defineComponent({
       switch (command) {
         case "open":
           openObj(obj)
+          break
+        case "search_media":
+          await router.push(mediaSearchLocation(obj.name))
           break
         case "download":
           window.open(downloadLink(objPath(obj), obj.sign), "_blank", "noopener")

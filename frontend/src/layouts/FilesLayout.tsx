@@ -1,12 +1,12 @@
 import { computed, defineComponent, ref, watch } from "vue"
 import { RouterLink, RouterView, useRoute, useRouter } from "vue-router"
-import { UiAvatar, UiButton, UiDialog, UiDialogBackdrop, UiDialogBody, UiDialogClose, UiDialogFooter, UiDialogHeader, UiDialogPopup, UiDialogPortal, UiDialogTitle, UiDropdown, UiDropdownItem, UiDropdownMenu, UiIcon, UiInput, UiTooltip, toast } from "~/ui"
-import { ArrowDown, Menu, Moon, Sunny, SwitchButton } from "~/ui/icons"
+import { UiButton, UiDropdown, UiDropdownItem, UiDropdownMenu, UiIcon, UiTooltip } from "~/ui"
+import { Menu, Moon, Sunny } from "~/ui/icons"
 import { availableLanguages, locale, setLocale, t } from "~/i18n"
-import { updateMe } from "~/api/auth"
 import { useSettingsStore } from "~/stores/settings"
 import { useUserStore } from "~/stores/user"
 import { useTheme } from "~/composables/useTheme"
+import AccountMenu from "~/components/AccountMenu"
 
 /**
  * 文件门面的外壳（原来的 `BasicLayout`）。
@@ -40,57 +40,11 @@ export default defineComponent({
 
     async function onLogout() {
       navOpen.value = false
-      await user.logout()
-      // 退出后文件树立刻不可见（默认要登录）。这里不再落媒体首页 —— 文件门面不引流
-      // 媒体，直接把登录页摆在面前；`redirect` 带上当前路径，重新登录后还能回到原目录。
-      await router.push({ name: "login", query: { redirect: loginRedirect(route.fullPath) } })
-    }
-
-    /** 登录回跳参数：与 router.ts 里的同名逻辑同口径（自己再编一次）。 */
-    function loginRedirect(fullPath: string): string {
-      return encodeURIComponent(fullPath)
-    }
-
-    function onUserCommand(command: string) {
-      if (command === "logout") void onLogout()
-      if (command === "manage") void router.push("/@manage")
-      if (command === "password") {
-        navOpen.value = false
-        password.value = ""
-        confirmPassword.value = ""
-        passwordVisible.value = true
-      }
-    }
-
-    /** 文件门面的账户菜单只做「改自己的密码」；管理台另有「用户管理」页（只放行编辑）。 */
-    const passwordVisible = ref(false)
-    const password = ref("")
-    const confirmPassword = ref("")
-    const passwordSaving = ref(false)
-
-    async function submitPassword() {
-      if (password.value.length < 4) {
-        toast.warning(t("global.password_too_short"))
-        return
-      }
-      if (password.value !== confirmPassword.value) {
-        toast.warning(t("global.password_mismatch"))
-        return
-      }
-      passwordSaving.value = true
-      const resp = await updateMe({ password: password.value })
-      passwordSaving.value = false
-      if (resp.code !== 200) {
-        toast.error(resp.message)
-        return
-      }
-      passwordVisible.value = false
-      toast.success(t("global.password_updated"))
-    }
-
-    function goManage() {
-      navOpen.value = false
-      void router.push("/@manage")
+      // 退出后文件树立刻不可见（默认要登录）。登录回跳带上当前路径，重新登录后还能回到原目录。
+      await router.push({
+        name: "login",
+        query: { redirect: encodeURIComponent(route.fullPath) },
+      })
     }
 
     return () => (
@@ -121,7 +75,13 @@ export default defineComponent({
               )}
             </RouterLink>
 
-            {/* 文件门面的顶栏不再挂任何板块链接：品牌之后直接是右侧功能区。 */}
+            <RouterLink to="/media" class="ol-view-media-link">
+              <UiIcon>
+                <Menu />
+              </UiIcon>
+              <span>{t("global.nav_media")}</span>
+            </RouterLink>
+
             <div class="ol-view-header-right">
               <UiDropdown
                 trigger="click"
@@ -150,47 +110,7 @@ export default defineComponent({
                 </UiButton>
               </UiTooltip>
 
-              {user.isLogin ? (
-                <UiDropdown
-                  trigger="click"
-                  onCommand={onUserCommand}
-                  v-slots={{
-                    default: () => (
-                      <span class="ol-user">
-                        <UiAvatar size={26}>
-                          {(user.username || "?").slice(0, 1).toUpperCase()}
-                        </UiAvatar>
-                        <span class="ol-user-name">{user.username}</span>
-                        <UiIcon size={12}>
-                          <ArrowDown />
-                        </UiIcon>
-                      </span>
-                    ),
-                    dropdown: () => (
-                      <UiDropdownMenu>
-                        <UiDropdownItem command="manage">{t("global.nav_manage")}</UiDropdownItem>
-                        <UiDropdownItem command="password">
-                          {t("global.change_password")}
-                        </UiDropdownItem>
-                        <UiDropdownItem command="logout" divided={true}>
-                          <UiIcon>
-                            <SwitchButton />
-                          </UiIcon>
-                          {t("global.logout")}
-                        </UiDropdownItem>
-                      </UiDropdownMenu>
-                    ),
-                  }}
-                />
-              ) : (
-                <UiButton
-                  type="primary"
-                  size="small"
-                  onClick={() => router.push({ name: "login", query: { redirect: encodeURIComponent(route.fullPath) } })}
-                >
-                  {t("login.login")}
-                </UiButton>
-              )}
+              <AccountMenu onLogout={() => void onLogout()} onNavigate={() => (navOpen.value = false)} />
             </div>
           </div>
         </header>
@@ -245,91 +165,15 @@ export default defineComponent({
 
           <div class="ol-view-drawer-sep" />
 
-          {user.isLogin ? (
-            <>
-              <div class="ol-view-drawer-user">
-                <UiAvatar size={28}>
-                  {(user.username || "?").slice(0, 1).toUpperCase()}
-                </UiAvatar>
-                <span class="ol-user-name">{user.username}</span>
-              </div>
-              {user.isLogin && (
-                <div class="ol-view-drawer-link" onClick={goManage}>
-                  {t("global.nav_manage")}
-                </div>
-              )}
-              <div
-                class="ol-view-drawer-link"
-                onClick={() => {
-                  navOpen.value = false
-                  password.value = ""
-                  confirmPassword.value = ""
-                  passwordVisible.value = true
-                }}
-              >
-                {t("global.change_password")}
-              </div>
-              <div class="ol-view-drawer-link" onClick={() => void onLogout()}>
-                {t("global.logout")}
-              </div>
-            </>
-          ) : (
-            <UiButton
-              type="primary"
-              onClick={() => {
-                navOpen.value = false
-                void router.push({ name: "login", query: { redirect: encodeURIComponent(route.fullPath) } })
-              }}
-            >
-              {t("login.login")}
-            </UiButton>
-          )}
+          <RouterLink class="ol-view-drawer-link" to="/media" onClick={() => (navOpen.value = false)}>
+            {t("global.nav_media")}
+          </RouterLink>
+          <AccountMenu
+            drawer={true}
+            onLogout={() => void onLogout()}
+            onNavigate={() => (navOpen.value = false)}
+          />
         </aside>
-
-        <UiDialog
-          open={passwordVisible.value}
-          onOpenChange={(open: boolean) => (passwordVisible.value = open)}
-        >
-          <UiDialogPortal>
-            <UiDialogBackdrop />
-            <UiDialogPopup style={{ "--ui-dialog-width": "360px" }}>
-              <UiDialogHeader>
-                <UiDialogTitle>{t("global.change_password")}</UiDialogTitle>
-              </UiDialogHeader>
-              <UiDialogBody>
-                <div class="ol-dialog-col">
-                  <UiInput
-                    modelValue={password.value}
-                    type="password"
-                    showPassword={true}
-                    placeholder={t("global.new_password")}
-                    data-autofocus=""
-                    onUpdate:modelValue={(value: string) => (password.value = value)}
-                  />
-                  <UiInput
-                    modelValue={confirmPassword.value}
-                    type="password"
-                    showPassword={true}
-                    placeholder={t("global.confirm_password")}
-                    onUpdate:modelValue={(value: string) => (confirmPassword.value = value)}
-                  />
-                </div>
-              </UiDialogBody>
-              <UiDialogFooter>
-                <UiDialogClose asChild>
-                  <UiButton>{t("global.cancel")}</UiButton>
-                </UiDialogClose>
-                <UiButton
-                  variant="default"
-                  loading={passwordSaving.value}
-                  onClick={() => void submitPassword()}
-                >
-                  {t("global.confirm")}
-                </UiButton>
-              </UiDialogFooter>
-            </UiDialogPopup>
-          </UiDialogPortal>
-        </UiDialog>
       </div>
     )
   },

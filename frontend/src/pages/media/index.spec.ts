@@ -16,14 +16,26 @@ import MediaLibraryPage from "~/pages/media/index"
  */
 
 /** 当前挂载时的路由查询串（每个测试替换）。 */
-const routeQuery = vi.hoisted(() => ({ value: {} as Record<string, string> }))
+const routeState = vi.hoisted(() => ({
+  query: {} as Record<string, unknown>,
+  replace: vi.fn(),
+}))
 
 /** `/media/items` 收到的查询参数（逐次记录）。 */
 const listCalls = vi.hoisted(() => ({ value: [] as Record<string, unknown>[] }))
 
+/** 每个测试可替换的题材/年份聚合。 */
+const facetsState = vi.hoisted(() => ({
+  value: {
+    total: 0,
+    genres: [] as { value: string; count: number }[],
+    years: [] as { value: string; count: number }[],
+  },
+}))
+
 vi.mock("vue-router", () => ({
-  useRoute: () => ({ name: "media-library", path: "/media/library", query: routeQuery.value }),
-  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
+  useRoute: () => ({ name: "media-library", path: "/media/library", query: routeState.query }),
+  useRouter: () => ({ push: vi.fn(), replace: routeState.replace }),
 }))
 
 vi.mock("~/api/media", async (importOriginal) => {
@@ -34,7 +46,7 @@ vi.mock("~/api/media", async (importOriginal) => {
     mediaFacets: async () => ({
       code: 200,
       message: "success",
-      data: { total: 0, genres: [], years: [] },
+      data: facetsState.value,
     }),
     // 只要记录查询参数，内容留空（断言与渲染无关）
     mediaListItems: async (query: Record<string, unknown>) => {
@@ -51,8 +63,8 @@ const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
 const firstQuery = () => listCalls.value[0] as MediaItemQuery
 const lastQuery = () => listCalls.value[listCalls.value.length - 1] as MediaItemQuery
 
-async function mountLibrary(query: Record<string, string>) {
-  routeQuery.value = query
+async function mountLibrary(query: Record<string, unknown>) {
+  routeState.query = query
   const wrapper = mount(MediaLibraryPage)
   await flush()
   await flush()
@@ -64,6 +76,8 @@ describe("媒体库页 接收首页预置筛选", () => {
     setActivePinia(createPinia())
     setLocale("en")
     listCalls.value = []
+    routeState.replace.mockClear()
+    facetsState.value = { total: 0, genres: [], years: [] }
   })
 
   it("?state=favorite 透传给 /media/items", async () => {
@@ -115,5 +129,106 @@ describe("媒体库页 接收首页预置筛选", () => {
     await mountLibrary({ state: "played; drop table", sort: "evil" })
     expect(firstQuery().state).toBeUndefined()
     expect(firstQuery().sort).toBe("created")
+  })
+
+  it("页头显示结果数，已选状态可单独移除，清空恢复默认查询", async () => {
+    setToken("test-token")
+    try {
+      const wrapper = await mountLibrary({ state: "favorite", keyword: "Movie" })
+      expect(wrapper.find(".ol-media-page-title").text()).toBe("Libraries")
+      expect(wrapper.find(".ol-media-result-count").text()).toContain("0 results")
+      expect(wrapper.find(".ol-media-library-head button").exists()).toBe(true)
+
+      const active = wrapper.findAll(".ol-active-filter")
+      expect(active.map((node) => node.text())).toEqual(["Favorite×", "Movie×"])
+      await active[0]!.trigger("click")
+      await flush()
+      expect(lastQuery().state).toBeUndefined()
+      expect(wrapper.find(".ol-active-filters").exists()).toBe(true)
+
+      // 重新选择后验证「清空」按钮；清空只重置筛选，不改变路由之外的库。
+      await wrapper.findAll(".ol-media-facet-row .ol-media-chip-tag")[1]!.trigger("click")
+      await flush()
+      expect(wrapper.find(".ol-active-filter-clear").exists()).toBe(true)
+      await wrapper.find(".ol-active-filter-clear").trigger("click")
+      await flush()
+      expect(lastQuery()).toMatchObject({ state: undefined, keyword: undefined })
+      expect(wrapper.find(".ol-active-filters").exists()).toBe(false)
+    } finally {
+      setToken(null)
+    }
+  })
+
+  it("游客不显示媒体库管理入口", async () => {
+    setToken(null)
+    const wrapper = await mountLibrary({})
+    expect(wrapper.find(".ol-media-library-head button").exists()).toBe(false)
+  })
+
+  it("恢复关键词/题材/年份/评分深链，非法值退回默认", async () => {
+    await mountLibrary({
+      keyword: " Movie ",
+      genres: "Drama,Comedy,Drama",
+      years: "2016,bad,2024",
+      rating_min: "7",
+    })
+    expect(firstQuery()).toMatchObject({
+      keyword: "Movie",
+      genres: "Drama,Comedy",
+      years: "2016,2024",
+      rating_min: 7,
+    })
+
+    listCalls.value = []
+    await mountLibrary({ genres: "../evil", years: "12,2026", rating_min: "99" })
+    expect(firstQuery()).toMatchObject({
+      genres: "../evil",
+      years: "2026",
+      rating_min: undefined,
+    })
+  })
+
+  it("筛选变化回写 URL，刷新后可完整恢复", async () => {
+    facetsState.value = {
+      total: 2,
+      genres: [{ value: "Drama", count: 2 }],
+      years: [{ value: "2026", count: 2 }],
+    }
+    const wrapper = await mountLibrary({})
+    const genre = wrapper.findAll(".ol-media-facet-row .ol-media-chip-tag").find((node) =>
+      node.text().includes("Drama"),
+    )
+    await genre!.trigger("click")
+    await flush()
+    expect(routeState.replace).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        query: expect.objectContaining({ genres: "Drama" }),
+      }),
+    )
+
+    const more = wrapper.find(".ol-media-filter-more")
+    expect(more.exists()).toBe(true)
+    await more.trigger("click")
+    expect(wrapper.find(".ol-media-facet-row.is-more").exists()).toBe(true)
+  })
+
+  it("题材/年份很少或为空时评分仍可通过更多筛选到达", async () => {
+    facetsState.value = {
+      total: 1,
+      genres: [{ value: "Drama", count: 1 }],
+      years: [{ value: "2026", count: 1 }],
+    }
+    let wrapper = await mountLibrary({})
+    expect(wrapper.find(".ol-media-facet-row.is-more").exists()).toBe(false)
+    await wrapper.find(".ol-media-filter-more").trigger("click")
+    expect(wrapper.find(".ol-media-facet-row.is-more").exists()).toBe(true)
+    expect(wrapper.find(".ol-media-facet-row.is-more").text()).toContain("Rating")
+    wrapper.unmount()
+
+    facetsState.value = { total: 0, genres: [], years: [] }
+    wrapper = await mountLibrary({})
+    expect(wrapper.find(".ol-media-filter-more").exists()).toBe(true)
+    await wrapper.find(".ol-media-filter-more").trigger("click")
+    expect(wrapper.find(".ol-media-facet-row.is-more").exists()).toBe(true)
   })
 })

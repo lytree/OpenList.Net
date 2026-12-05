@@ -575,8 +575,11 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .olm-history-track-fill {
+  .olm-history-track-fill,
+  .olm-nav-chevron,
+  .olm-task-state.is-running {
     transition: none;
+    animation: none;
   }
 }
 
@@ -645,6 +648,164 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* 顶栏任务摘要：浮层里的紧凑行与完整任务页共用 olm-task-row 名称，
+   因此这里明确覆盖成「状态点 + 两行文案」，避免继承完整任务卡的两端布局。 */
+.olm-task-trigger {
+  position: relative;
+}
+
+.olm-task-badge {
+  position: absolute;
+  top: 1px;
+  right: -1px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  border: 2px solid var(--ol-bg-surface);
+  border-radius: var(--ol-radius-pill);
+  background: var(--ol-brand);
+  color: var(--ol-text-on-brand, #fff);
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 11px;
+  text-align: center;
+}
+
+.olm-task-dot {
+  position: absolute;
+  top: 5px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  border: 1px solid var(--ol-bg-surface);
+  border-radius: 50%;
+}
+
+.olm-task-dot.is-failed {
+  background: var(--ol-danger);
+}
+
+.olm-task-panel {
+  width: min(360px, calc(100vw - 24px));
+  padding: 8px;
+  box-sizing: border-box;
+}
+
+.olm-task-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 8px 10px;
+  color: var(--ol-text-secondary);
+  font-size: 12px;
+}
+
+.olm-task-head strong {
+  color: var(--ol-text);
+  font-size: 13px;
+}
+
+.olm-task-empty {
+  padding: 18px 10px;
+  color: var(--ol-text-muted);
+  font-size: 12px;
+  text-align: center;
+}
+
+.olm-task-panel .olm-task-row {
+  align-items: flex-start;
+  gap: 10px;
+  padding: 9px 8px;
+  border: 0;
+  border-radius: var(--ol-radius-sm);
+  background: transparent;
+}
+
+.olm-task-panel .olm-task-state {
+  margin-top: 5px;
+}
+
+.olm-task-panel .olm-task-row + .olm-task-row {
+  margin-top: 2px;
+}
+
+.olm-task-state {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ol-text-muted);
+}
+
+.olm-task-state.is-running {
+  background: var(--ol-brand);
+  animation: olm-task-pulse 1.6s ease-in-out infinite;
+}
+
+.olm-task-state.is-failed {
+  background: var(--ol-danger);
+}
+
+.olm-task-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.olm-task-panel .olm-task-title {
+  display: block;
+  overflow: hidden;
+  gap: 6px;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.olm-task-kind {
+  margin-right: 6px;
+  color: var(--ol-text-muted);
+  font-size: 10px;
+  font-weight: 500;
+}
+
+.olm-task-detail {
+  margin-top: 3px;
+  overflow: hidden;
+  color: var(--ol-text-muted);
+  font-size: 11px;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@keyframes olm-task-pulse {
+  50% { opacity: 0.4; }
+}
+
+.olm-nav-more-toggle .olm-nav-chevron {
+  margin-left: auto;
+  color: var(--ol-text-muted);
+  transition: transform var(--ol-dur) var(--ol-ease);
+}
+
+.olm-nav-chevron.is-open {
+  transform: rotate(180deg);
+}
+
+.olm-nav-more {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-left: 12px;
+  padding-left: 8px;
+  border-left: 1px solid var(--ol-border-faint);
+}
+
+.olm-shell.is-collapsed .olm-nav-more {
+  display: none;
 }
 
 .olm-task-times {

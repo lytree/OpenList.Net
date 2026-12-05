@@ -30,6 +30,12 @@ function makeRouter(): Router {
     history: createMemoryHistory(),
     routes: [
       { path: "/media", component: Blank },
+      { path: "/media/history", component: Blank },
+      { path: "/media/search", component: Blank },
+      { path: "/media/taste", component: Blank },
+      { path: "/media/persons/:id", component: Blank },
+      { path: "/media/playlists/:id", component: Blank },
+      { path: "/media/item/:id", component: Blank },
       { path: "/@login", name: "login", component: Blank },
       { path: "/:pathMatch(.*)*", component: Blank },
     ],
@@ -47,7 +53,7 @@ async function mountNav(loggedIn: boolean) {
 }
 
 const labelsOf = (wrapper: Awaited<ReturnType<typeof mountNav>>) =>
-  wrapper.findAll(".olm-nav a.olm-nav-link").map((link) => link.text())
+  wrapper.findAll(".olm-nav a.olm-nav-link, .olm-nav-extra a.olm-nav-link, .olm-nav-more-toggle").map((link) => link.text())
 
 describe("媒体左栏导航", () => {
   beforeEach(() => {
@@ -83,7 +89,7 @@ describe("媒体左栏导航", () => {
     expect(router.currentRoute.value.query.redirect).toBe("/media")
   })
 
-  it("登录后：九个入口（含全局搜索），跨门面的资源库仍然不在其中", async () => {
+  it("登录后：发现/分类六项与高频个人入口直接可见，跨门面的资源库不在主导航中", async () => {
     const wrapper = await mountNav(true)
     const labels = labelsOf(wrapper)
 
@@ -95,24 +101,60 @@ describe("媒体左栏导航", () => {
       "Series",
       "Search",
       "Watch later",
-      "Following",
       "History",
+      "Favorites",
+      "Playlists",
+      "Following",
+      "More",
     ])
 
-    // 登录与否都不出现 `/files` 入口：文件门面换的是整套外壳，不是这一栏的兄弟页面。
+    // `/files` 由侧栏底部的跨门面按钮负责，不混入媒体内容路由。
     expect(labels).not.toContain("File library")
     const hrefs = wrapper.findAll(".olm-nav a.olm-nav-link").map((link) => link.attributes("href"))
     expect(hrefs).not.toContain("/files")
   })
 
-  it("登录后第二组是「我的」六项（待下载 / 收藏 / 标记 / 未看 / 播放列表 / 口味）", async () => {
+  it("详情页保留来源栏目的高亮；直接打开详情时回退媒体库", async () => {
     const wrapper = await mountNav(true)
-    const extra = wrapper.findAll(".olm-nav-extra .olm-nav-link").map((link) => link.text())
+    await router.push("/media/history")
+    await router.push("/media/item/42")
+    await flushPromises()
+    expect(wrapper.find('a[href="/media/history"]').classes()).toContain("is-active")
 
-    expect(extra).toEqual(["Wanted", "Favorites", "Flagged", "Unseen", "Playlists", "Taste"])
-    // 统计 / 标签 / 任务中心已迁入管理台，不应回流到媒体侧栏。
-    expect(extra).not.toContain("Stats")
-    expect(extra).not.toContain("Tags")
-    expect(extra).not.toContain("Tasks")
+    await router.push("/media/taste")
+    await router.push("/media/item/43")
+    await flushPromises()
+    expect(wrapper.find(".olm-nav-more").exists()).toBe(true)
+    expect(wrapper.find('a[href="/media/taste"]').classes()).toContain("is-active")
+
+    await router.push("/media/persons/7")
+    await router.push("/media/item/45")
+    await flushPromises()
+    expect(wrapper.find('a[href="/media/persons"]').classes()).toContain("is-active")
+
+    await router.push("/media/playlists/3")
+    await router.push("/media/item/46")
+    await flushPromises()
+    expect(wrapper.find('a[href="/media/playlists"]').classes()).toContain("is-active")
+
+    await router.push("/@manage/tasks")
+    await router.push("/media/item/44")
+    await flushPromises()
+    expect(wrapper.find('a[href="/media/library"]').classes()).toContain("is-active")
+  })
+
+  it("低频四项收进「更多」，展开后全部可达且不混入管理台页面", async () => {
+    const wrapper = await mountNav(true)
+    expect(wrapper.findAll(".olm-nav-more a.olm-nav-link")).toHaveLength(0)
+
+    await wrapper.find(".olm-nav-more-toggle").trigger("click")
+    const more = wrapper.findAll(".olm-nav-more a.olm-nav-link").map((link) => link.text())
+
+    expect(more).toEqual(["Wanted", "Flagged", "Unseen", "Taste"])
+    expect(wrapper.find(".olm-nav-more-toggle").attributes("aria-expanded")).toBe("true")
+    // 统计 / 标签 / 任务中心仍在管理台，不回流到媒体侧栏。
+    expect(more).not.toContain("Stats")
+    expect(more).not.toContain("Tags")
+    expect(more).not.toContain("Tasks")
   })
 })

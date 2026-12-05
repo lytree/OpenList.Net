@@ -1014,28 +1014,63 @@ public sealed class FileSystemService : IFileSystemService
         => Task.FromResult(Resp.Fail($"action '{action}' not implemented", RespCodes.NotImplemented));
 
     /// <summary>按关键字递归（或仅当前层）搜索文件系统，返回分页结果。</summary>
-    public Task<Resp<SearchResp>> SearchAsync(SearchReq req, User user, CancellationToken ct = default)
+    public async Task<Resp<SearchResp>> SearchAsync(SearchReq req, User user, CancellationToken ct = default)
     {
+        if (user.Disabled)
+            return Resp<SearchResp>.Fail("user disabled", RespCodes.Unauthorized);
+
         var parent = Normalize(req.Parent);
         if (!_mount.Root.DirectoryExists(parent))
-            return Task.FromResult(Resp<SearchResp>.Fail("parent not found", RespCodes.NotFound));
-        var results = new List<Obj>();
+            return Resp<SearchResp>.Fail("parent not found", RespCodes.NotFound);
+        var results = new List<(Obj Obj, UPath Parent)>();
         SearchRecursive(parent, req.Keywords, req.Recursive, results);
+
+        // 实时递归搜索此前直接返回所有命中，绕过了 fs/list、fs/get 的 meta 门禁。
+        // 必须在分页与 total 计算之前过滤，否则游客既能看到受保护的名字，也能从
+        // 总数/页码推断被隐藏条目的数量。meta 只加载一次，避免逐命中查库。
+        if (!user.IsAdmin() && _scopes is not null)
+        {
+            using var scope = _scopes.CreateScope();
+            var metaSvc = scope.ServiceProvider.GetService<IMetaService>();
+            if (metaSvc is null)
+                return Resp<SearchResp>.Fail("access metadata unavailable", RespCodes.InternalError);
+            var metaResp = await metaSvc.ListAsync(ct);
+            if (metaResp.Code != RespCodes.Ok)
+                return Resp<SearchResp>.Fail(metaResp.Message, metaResp.Code);
+            var metas = metaResp.Data ?? [];
+            results = results.Where(row => CanAccessSearchResult(row, user, metas, req.Password)).ToList();
+        }
+
         var total = results.Count;
         // 镜像 Go 的 PageReq.Validate()：page<1 → 1；per_page<1 → int.MaxValue（返回全部）。
         var page = Math.Max(1, req.Page);
         var perPage = req.PerPage < 1 ? int.MaxValue : req.PerPage;
         var paged = results.Skip((page - 1) * perPage).Take(perPage).ToList();
-        var nodes = paged.ConvertAll(o => new SearchNode
+        var nodes = paged.ConvertAll(row => new SearchNode
         {
-            Parent = UPath.Combine(parent, "").ToString(),
-            Name = o.Name,
-            IsDir = o.IsDir,
-            Size = o.Size,
-            Path = UPath.Combine(parent, o.Name).ToString(),
-            Type = o.Type,
+            // 递归命中可能位于任意子目录，必须保留其真实父目录；否则前端
+            // 会把深层结果拼到搜索根目录，跳到一个不存在的路径。
+            Parent = row.Parent.ToString(),
+            Name = row.Obj.Name,
+            IsDir = row.Obj.IsDir,
+            Size = row.Obj.Size,
+            Path = UPath.Combine(row.Parent, row.Obj.Name).ToString(),
+            Type = row.Obj.Type,
         });
-        return Task.FromResult(Resp<SearchResp>.Ok(new SearchResp { Content = nodes, Total = total }));
+        return Resp<SearchResp>.Ok(new SearchResp { Content = nodes, Total = total });
+    }
+
+    /// <summary>
+    /// 搜索结果的可见性。目录以自身路径解析 meta，文件以父目录解析，与
+    /// <c>SearchService.CanAccessNode</c> 保持一致；密码仍按完整命中路径判断。
+    /// </summary>
+    private static bool CanAccessSearchResult(
+        (Obj Obj, UPath Parent) row, User user, IReadOnlyList<Meta> metas, string? password)
+    {
+        var fullPath = UPath.Combine(row.Parent, row.Obj.Name).ToString();
+        var metaPath = row.Obj.IsDir ? fullPath : row.Parent.ToString();
+        var meta = MetaAccess.FindNearest(metas, metaPath);
+        return MetaAccess.CanAccess(user, meta, fullPath, password);
     }
 
     // --- 辅助方法 ---
@@ -1166,7 +1201,7 @@ public sealed class FileSystemService : IFileSystemService
     }
 
     /// <summary>递归（或仅当前层）按关键字匹配名称并收集命中对象。</summary>
-    private void SearchRecursive(UPath path, string keywords, bool recursive, List<Obj> results)
+    private void SearchRecursive(UPath path, string keywords, bool recursive, List<(Obj Obj, UPath Parent)> results)
     {
         foreach (var p in _mount.Root.EnumeratePaths(path))
         {
@@ -1174,7 +1209,7 @@ public sealed class FileSystemService : IFileSystemService
                 ? _mount.Root.GetFileEntry(p)
                 : _mount.Root.GetDirectoryEntry(p);
             if (entry.Name.Contains(keywords, StringComparison.OrdinalIgnoreCase))
-                results.Add(ToObj(entry));
+                results.Add((ToObj(entry), path));
             if (entry is DirectoryEntry && recursive)
                 SearchRecursive(p, keywords, recursive, results);
         }

@@ -29,6 +29,7 @@ describe("rowActionsFor", () => {
   it("只读时文件只有打开 / 下载 / 复制直链 / 迅雷下载", () => {
     expect(commands(rowActionsFor(obj(), { writable: false }))).toEqual([
       "open",
+      "search_media",
       "download",
       "copy_link",
       "thunder",
@@ -36,12 +37,13 @@ describe("rowActionsFor", () => {
   })
 
   it("只读时目录没有字节流相关的操作", () => {
-    expect(commands(rowActionsFor(obj({ is_dir: true }), { writable: false }))).toEqual(["open"])
+    expect(commands(rowActionsFor(obj({ is_dir: true }), { writable: false }))).toEqual(["open", "search_media"])
   })
 
   it("可写时目录追加改名 / 移动 / 复制 / 删除", () => {
     expect(commands(rowActionsFor(obj({ is_dir: true }), { writable: true }))).toEqual([
       "open",
+      "search_media",
       "rename",
       "move",
       "copy",
@@ -52,6 +54,7 @@ describe("rowActionsFor", () => {
   it("可写时文件在下载项之后接写操作", () => {
     expect(commands(rowActionsFor(obj(), { writable: true }))).toEqual([
       "open",
+      "search_media",
       "download",
       "copy_link",
       "thunder",
