@@ -1,4 +1,4 @@
-import { defineComponent, reactive, ref, computed, watch } from "vue"
+import { defineComponent, reactive, ref, computed } from "vue"
 import { useRoute, useRouter } from "vue-router"
 import {
   UiAlert,
@@ -39,7 +39,10 @@ import { t } from "~/i18n"
  *   webdav_policy/enable_sign/extract_folder/order_by/order_direction）走
  *   `CreateStorageReq` 顶层；其余 common 项 + 全部 additional 项塞进 `addition`
  *   JSON（驱动挂载时反序列化为 ConfigItems）。`disabled` 是独立开关、不在 common。
- * - 编辑时从 `storage.addition` 反序列化回填 additional + 非顶层 common 项。
+ * - 编辑态回填因此也是**两条来源**：顶层字段读 storage 的列，其余读
+ *   `storage.addition`。只读 addition 会让挂载路径/备注/排序/代理开关全部停在
+ *   默认值（表现为「编辑时看不到已保存的信息」）；只读列则丢掉缓存有效期一类的
+ *   通用项。两者缺一不可。
  */
 const TOP_LEVEL = new Set([
   "mount_path",
@@ -65,6 +68,29 @@ function defaultValue(item: DriverInfoItem): unknown {
       return d ? Number(d) : 0
     default:
       return d ?? ""
+  }
+}
+
+/**
+ * 把 addition JSON 里的原始值按字段类型归一。
+ *
+ * 不能直接塞进 formModel：老数据（Go 版 OpenList 写下的）里数字常是字符串
+ * `"90"`、布尔也可能是 `"false"`，而 `UiSwitch` 走的是 `Boolean(value)` ——
+ * `Boolean("false") === true`，开关会反着显示。数字同理，`UiInputNumber` 拿到
+ * 字符串虽然能转，但值非法时会变成 NaN。
+ */
+function coerceValue(item: DriverInfoItem, raw: unknown): unknown {
+  switch (item.type) {
+    case "bool":
+      return raw === true || raw === "true" || raw === 1 || raw === "1"
+    case "number":
+    case "float": {
+      if (raw === "" || raw === null || raw === undefined) return 0
+      const n = Number(raw)
+      return Number.isFinite(n) ? n : defaultValue(item)
+    }
+    default:
+      return raw === null || raw === undefined ? "" : String(raw)
   }
 }
 
@@ -104,14 +130,52 @@ export default defineComponent({
       return resp.data
     }
 
-    watch(driver, async (name) => {
+    /**
+     * 把已保存的存储回填进表单。
+     *
+     * 前半段是 `x_storages` 的独立列（即 `TOP_LEVEL`，`buildAddition` 不会把它们
+     * 写进 addition），后半段才是 addition 里的通用项 + 驱动扩展项。漏掉前半段
+     * 就是「编辑页全是默认值、看不到已保存信息」那个 bug。
+     */
+    function hydrate(st: StorageWithDriver, d: DriverInfo) {
+      formModel["mount_path"] = st.mount_path ?? ""
+      formModel["order"] = st.order ?? 0
+      formModel["remark"] = st.remark ?? ""
+      formModel["web_proxy"] = Boolean(st.web_proxy)
+      formModel["webdav_policy"] = st.webdav_policy ?? ""
+      formModel["enable_sign"] = Boolean(st.enable_sign)
+      formModel["extract_folder"] = st.extract_folder ?? ""
+      formModel["order_by"] = st.order_by ?? ""
+      formModel["order_direction"] = st.order_direction ?? ""
+
+      let addition: Record<string, unknown> = {}
+      try {
+        addition = JSON.parse(st.addition || "{}")
+      } catch {
+        /* 旧数据非法 JSON 时忽略，按默认值呈现 */
+      }
+      for (const item of [...d.common, ...d.additional]) {
+        if (TOP_LEVEL.has(item.name)) continue
+        if (!(item.name in addition)) continue
+        formModel[item.name] = coerceValue(item, addition[item.name])
+      }
+    }
+
+    /**
+     * 切换驱动：拉取驱动信息并重置为该驱动的默认值。
+     *
+     * 这里刻意**不用 `watch(driver, …)`**：编辑态回填时 `driver.value = st.driver`
+     * 也会触发 watcher，而 watcher 的 job 排在微任务里，会在 init 回填之后执行
+     * `applyDefaults()`，把刚填好的值又抹回默认值。
+     */
+    async function selectDriver(name: string) {
       if (!name) return
       const d = await ensureInfo(name)
-      if (d) {
-        info.value = d
-        applyDefaults(d)
-      }
-    })
+      // 连点两个驱动时，先发的请求可能后返回；只认当前选中的那个。
+      if (!d || driver.value !== name) return
+      info.value = d
+      applyDefaults(d)
+    }
 
     async function init() {
       loading.value = true
@@ -137,17 +201,10 @@ export default defineComponent({
           disabled.value = st.disabled
           info.value = d
           applyDefaults(d)
-          let addition: Record<string, unknown> = {}
-          try {
-            addition = JSON.parse(st.addition || "{}")
-          } catch {
-            /* 旧数据非法 JSON 时忽略，按默认值呈现 */
-          }
-          for (const item of [...d.common, ...d.additional]) {
-            if (item.name in addition) formModel[item.name] = addition[item.name]
-          }
+          hydrate(st, d)
         } else if (Object.keys(resp.data).length) {
           driver.value = Object.keys(resp.data)[0]
+          await selectDriver(driver.value)
         }
       } finally {
         loading.value = false
@@ -245,7 +302,10 @@ export default defineComponent({
                 <UiSelect
                   modelValue={driver.value}
                   disabled={editId.value != null}
-                  onUpdate:modelValue={(v: string | number | boolean) => (driver.value = v as string)}
+                  onUpdate:modelValue={(v: string | number | boolean) => {
+                    driver.value = v as string
+                    void selectDriver(v as string)
+                  }}
                 >
                   {driverOptions.value.map((name) => (
                     <UiSelectOption key={name} label={driverLabel(name)} value={name} />

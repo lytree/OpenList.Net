@@ -3,6 +3,12 @@
 本项目遵循语义化版本，发布包由 `v*` tag 触发构建（见 `.github/workflows/release.yml`）。
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，日期为 tag 创建日期。
 
+## [未发布]
+
+### 修复
+
+- **存储编辑页不显示已保存配置**：编辑态回填原先只反序列化 `addition`，而挂载路径 / 排序 / 备注 / 网页代理 / WebDAV 策略 / 启用签名 / 文件夹位置 / 排序字段与方向是 `x_storages` 的独立列，导致这些格子始终停在默认值（挂载路径空白、排序 0、开关全关）；改为「列 + addition」两条来源回填，并按字段类型归一旧数据里的字符串数字 / 布尔。同时去掉 `driver` 上的 watcher —— 它在回填之后的微任务里又跑一遍 `applyDefaults()`，会把刚填好的值抹掉。
+
 ## [0.5.0-beta.16] - 2026-12-03
 
 ### 变更
