@@ -147,6 +147,10 @@ public partial class DashboardViewModel : ViewModelBase
 
         RefreshCredentials();
 
+        // 设置页改密后会把新密码写回 AppSettings（见 SettingsViewModel.ChangeAdminPasswordAsync），
+        // 这里订阅它的广播把凭据卡片同步过来 —— 否则主页会一直展示/复制已经失效的旧密码。
+        settings.AdminCredentialsChanged += OnAdminCredentialsChanged;
+
         _timer = new DispatcherTimer { Interval = settings.HeartbeatInterval };
         _timer.Tick += async (_, _) => await TickAsync();
         _timer.Start();
@@ -168,8 +172,25 @@ public partial class DashboardViewModel : ViewModelBase
     /// <param name="visible">主页是否处于前台。</param>
     public void SetVisible(bool visible)
     {
-        if (visible) _timer.Start();
+        if (visible)
+        {
+            // 切回主页时重读一次本机凭据：密码可能是在设置页之外被改掉的
+            //（例如网页端改密、核心重启后从日志读到新的初始密码）。
+            RefreshCredentials();
+            _timer.Start();
+        }
         else _timer.Stop();
+    }
+
+    /// <summary>
+    /// <see cref="AppSettings.AdminCredentialsChanged"/> 的回调：本机记得的管理员凭据变了
+    /// （设置页改密、主页重置密码、从核心日志读到初始密码），把卡片同步过来。
+    /// </summary>
+    private void OnAdminCredentialsChanged()
+    {
+        // 写入方可能是后台线程（核心日志解析），属性通知必须回到 UI 线程。
+        if (Dispatcher.UIThread.CheckAccess()) RefreshCredentials();
+        else Dispatcher.UIThread.Post(RefreshCredentials);
     }
 
     private void OnCoreStatusChanged(CoreStatus s)

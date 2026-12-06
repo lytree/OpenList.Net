@@ -120,7 +120,7 @@ internal static class Strings
         ["dash.credHide"] = "隐藏",
         ["dash.credNoPassword"] = "（本机未记录）",
         ["dash.credCoreDown"] = "核心未运行。核心就绪后这里会显示管理员账号与密码；若系统还没有管理员，桌面端会自动创建并把密码复制到剪贴板。",
-        ["dash.credHintKnown"] = "首次启动时自动创建（或从核心日志读到）的密码，已复制到剪贴板。若你已在网页里改过密码，这里显示的是旧值 —— 点右上方的重置按钮可换一个新的。",
+        ["dash.credHintKnown"] = "首次启动时自动创建（或从核心日志读到）的密码，已复制到剪贴板。在设置页改密、或点上方的重置按钮，这里都会同步为最新的值；只有在网页端改过的密码，这里才会过期。",
         ["dash.credHintUnknown"] = "本机没有记录密码（可能是之前手动创建或改过密码）。点右上方的重置按钮可生成一个新密码。",
         ["dash.copiedTitle"] = "已复制",
         ["dash.usernameCopied"] = "管理员用户名 {0} 已复制到剪贴板",
@@ -297,7 +297,7 @@ internal static class Strings
         ["set.adminPwdTooShort"] = "密码至少 4 个字符",
         ["set.adminPwdNeedLogin"] = "请先在管理界面登录 admin 账号后再修改密码",
         ["set.adminPwdCoreDown"] = "OpenList 核心未运行，无法修改密码",
-        ["set.adminPwdDone"] = "管理员密码已修改",
+        ["set.adminPwdDone"] = "管理员密码已修改，主页登录凭据已同步更新",
         ["set.adminPwdFailed"] = "修改失败: {0}",
 
         // ---------- upd ----------
@@ -452,7 +452,7 @@ internal static class Strings
         ["dash.credHide"] = "Hide",
         ["dash.credNoPassword"] = "(not recorded on this machine)",
         ["dash.credCoreDown"] = "Core is not running. Once it is ready, the admin account and password appear here; if the server has no admin yet, the desktop app creates one and copies the password to the clipboard.",
-        ["dash.credHintKnown"] = "Generated on first launch (or read from the core log) and copied to the clipboard. If you changed it in the web UI, the value here is stale — use the reset button above to get a new one.",
+        ["dash.credHintKnown"] = "Generated on first launch (or read from the core log) and copied to the clipboard. Changing it on the Settings page or with the reset button above updates this value too; only a change made in the web UI leaves it stale.",
         ["dash.credHintUnknown"] = "No password is recorded on this machine (it was probably created manually or changed). Use the reset button above to generate a new one.",
         ["dash.copiedTitle"] = "Copied",
         ["dash.usernameCopied"] = "Admin username {0} copied to the clipboard",
@@ -629,7 +629,7 @@ internal static class Strings
         ["set.adminPwdTooShort"] = "Password must be at least 4 characters",
         ["set.adminPwdNeedLogin"] = "Sign in as admin in the web UI first, then change the password here",
         ["set.adminPwdCoreDown"] = "The OpenList core is not running, cannot change the password",
-        ["set.adminPwdDone"] = "Admin password changed",
+        ["set.adminPwdDone"] = "Admin password changed — the home page credentials are updated",
         ["set.adminPwdFailed"] = "Change failed: {0}",
 
         // ---------- upd ----------
