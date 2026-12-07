@@ -342,7 +342,7 @@ Element Plus 是 VDOM 组件库，性能热点（el-table 内部）也在 VDOM �
 | `api/types.ts` | `DriverInfoItem`（name/type/default/options/required/help）、`DriverInfo`（common/additional/config）、`StorageWithDriver`、`CreateStorageReq`、`PageResp` |
 | `components/DriverForm.tsx` | 按后端 `type` 字符串渲染控件：`bool→ElSwitch`、`number/float→ElInputNumber`、有 `options` 的 `string/select→ElSelect`、`text→ElInput textarea`、其余 `ElInput` |
 | `pages/manage/storages/Storages.tsx` | 列表 + 编辑/启停/删除/重载全部 |
-| `pages/manage/storages/StorageEdit.tsx` | 驱动下拉 + 动态表单 + 公共字段；编辑态从 `addition` JSON 回填 |
+| `pages/manage/storages/StorageEdit.tsx` | 驱动下拉 + 动态表单 + 公共字段；编辑态回填**两条来源**：顶层列（`TOP_LEVEL`）读 `storage.*` 列、其余读 `addition` JSON（`StorageEdit.spec.ts` 钉住） |
 | `layouts/ManageLayout.tsx` | 管理台外壳（12 模块子导航，仅 Storages 实装） |
 
 **关键决策（避免保存错位）**：后端 `Create/Update` 只吃 `CreateStorageReq` 顶层字段 + **原样存 `addition` JSON**，所以动态表单做「分流」——`common` 里命中顶层列的（mount_path/order/remark/web_proxy/webdav_policy/enable_sign/extract_folder/order_by/order_direction）走顶层，其余 common + 全部 additional 进 `addition`，与后端 round-trip 逐字一致。

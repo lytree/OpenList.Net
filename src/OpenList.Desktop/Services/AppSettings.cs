@@ -112,6 +112,17 @@ public sealed class AppSettings
     /// </summary>
     public event Action? HeartbeatIntervalChanged;
 
+    /// <summary>
+    /// <see cref="AdminUsername"/> / <see cref="AdminPassword"/> 在 <see cref="Save"/> 后发生变化时触发。
+    ///
+    /// <para>
+    /// 主页「登录凭据」卡片读的是这两个字段，写它们的却是两处（主页的「重置密码」、设置页的
+    /// 「修改密码」）。没有这条事件时，在设置页改完密码主页仍展示/复制旧值 —— 面向用户就是
+    /// 「首页没同步」。统一由 <see cref="Save"/> 兜底触发，任何写入方都不会漏掉广播。
+    /// </para>
+    /// </summary>
+    public event Action? AdminCredentialsChanged;
+
     private static readonly JsonSerializerOptions JsonOpts = new()
     {
         WriteIndented = true,
@@ -162,15 +173,24 @@ public sealed class AppSettings
 
     public void Save()
     {
-        var before = HeartbeatIntervalSeconds;
+        var beforeInterval = HeartbeatIntervalSeconds;
+        var beforeAdminUser = AdminUsername;
+        var beforeAdminPassword = AdminPassword;
         Normalize(this);
         Directory.CreateDirectory(DirPath);
         File.WriteAllText(FilePath, JsonSerializer.Serialize(this, JsonOpts));
-        if (HeartbeatIntervalSeconds != before)
-        {
-            try { HeartbeatIntervalChanged?.Invoke(); }
-            catch { /* 订阅方异常不影响保存 */ }
-        }
+        if (HeartbeatIntervalSeconds != beforeInterval)
+            Raise(HeartbeatIntervalChanged);
+        if (!string.Equals(AdminUsername, beforeAdminUser, StringComparison.Ordinal)
+            || !string.Equals(AdminPassword, beforeAdminPassword, StringComparison.Ordinal))
+            Raise(AdminCredentialsChanged);
+    }
+
+    /// <summary>广播设置变更；订阅方异常不影响保存本身。</summary>
+    private static void Raise(Action? handler)
+    {
+        try { handler?.Invoke(); }
+        catch { /* 订阅方异常不影响保存 */ }
     }
 
     public static string SettingsFilePath => FilePath;

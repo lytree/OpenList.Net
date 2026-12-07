@@ -255,6 +255,13 @@ public partial class SettingsViewModel : ViewModelBase
     }
 
     /// <summary>
+    /// 内置管理员的登录名。以本机记录（<see cref="AppSettings.AdminUsername"/>）为准，
+    /// 未记录时退化为 <c>admin</c> —— 首次自动建号可能用了别的名字，硬编码会让改密失败。
+    /// </summary>
+    private string AdminLoginName() =>
+        string.IsNullOrWhiteSpace(_settings.AdminUsername) ? "admin" : _settings.AdminUsername.Trim();
+
+    /// <summary>
     /// 修改内置管理员密码。
     ///
     /// 流程是「用当前密码登录 → 换token → 调 reset_admin_password」：服务端把内置 admin
@@ -304,7 +311,7 @@ public partial class SettingsViewModel : ViewModelBase
                     return;
                 }
                 _api.ServerUrl = _settings.ServerUrl;
-                await _api.LoginAsync("admin", AdminPassword, null);
+                await _api.LoginAsync(AdminLoginName(), AdminPassword, null);
             }
             else
             {
@@ -312,6 +319,13 @@ public partial class SettingsViewModel : ViewModelBase
             }
 
             await _api.ResetAdminPasswordAsync(AdminPasswordNew);
+
+            // 关键一步：把新密码写回本机凭据。主页「登录凭据」卡片与「复制密码」读的都是
+            // AppSettings.AdminPassword，不回写就会继续展示/复制已经失效的旧密码 ——
+            // 表现就是「桌面端改了密码，首页没同步」。Save() 会广播 AdminCredentialsChanged，
+            // 主页据此立即刷新；下次自动登录也才能用上新密码。
+            _settings.AdminPassword = AdminPasswordNew;
+            _settings.Save();
 
             StatusText = Localizer.Get("set.adminPwdDone");
             _log.Info(LogSources.Settings, Localizer.Get("set.adminPwdDone"));

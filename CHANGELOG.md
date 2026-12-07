@@ -3,6 +3,13 @@
 本项目遵循语义化版本，发布包由 `v*` tag 触发构建（见 `.github/workflows/release.yml`）。
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，日期为 tag 创建日期。
 
+## [未发布]
+
+### 修复
+
+- **桌面端设置页改密后首页不同步**：设置页只调了服务端 `reset_admin_password`，没有回写本机的 `AppSettings.AdminPassword`，首页「登录凭据」卡片（以及「复制密码」、下次自动登录、首页「重置密码」的兜底登录）都还在用旧密码。现在改密成功后把新密码写回本机并 `Save()`，由新增的 `AppSettings.AdminCredentialsChanged` 广播让首页立即刷新；切回首页时也会重读一次，覆盖网页端改密 / 核心日志读到新密码这类外部变更。顺带把设置页硬编码的 `admin` 登录名换成本机记录的管理员名。
+- **存储编辑页不显示已保存配置**：编辑态回填原先只反序列化 `addition`，而挂载路径 / 排序 / 备注 / 网页代理 / WebDAV 策略 / 启用签名 / 文件夹位置 / 排序字段与方向是 `x_storages` 的独立列，导致这些格子始终停在默认值（挂载路径空白、排序 0、开关全关）；改为「列 + addition」两条来源回填，并按字段类型归一旧数据里的字符串数字 / 布尔。同时去掉 `driver` 上的 watcher —— 它在回填之后的微任务里又跑一遍 `applyDefaults()`，会把刚填好的值抹掉。
+
 ## [0.5.0-beta.16] - 2026-12-03
 
 ### 变更
