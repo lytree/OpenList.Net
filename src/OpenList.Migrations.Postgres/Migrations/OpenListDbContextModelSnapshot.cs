@@ -523,6 +523,12 @@ namespace OpenList.Migrations.Postgres.Migrations
                     b.Property<string>("Resolution")
                         .HasColumnType("text");
 
+                    b.Property<bool>("ScrapeEnabled")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(true)
+                        .HasJsonPropertyName("scrape_enabled");
+
                     b.Property<long>("Size")
                         .HasColumnType("bigint");
 
@@ -817,6 +823,14 @@ namespace OpenList.Migrations.Postgres.Migrations
                     b.Property<long>("CreatedBy")
                         .HasColumnType("bigint")
                         .HasJsonPropertyName("created_by");
+
+                    b.Property<string>("ExcludeRegexes")
+                        .HasColumnType("text")
+                        .HasJsonPropertyName("exclude_regexes");
+
+                    b.Property<string>("IncludeRegexes")
+                        .HasColumnType("text")
+                        .HasJsonPropertyName("include_regexes");
 
                     b.Property<DateTimeOffset?>("LastScanAt")
                         .HasColumnType("timestamp with time zone")

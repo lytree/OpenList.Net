@@ -38,6 +38,10 @@ public interface IMediaLibraryService
     bool CanSeeItem(User user, MediaItem item);
     /// <summary>条目可见性（含所属媒体库的公开/私有）。游客对私有库的条目一律不可见。</summary>
     Task<bool> CanSeeItemAsync(User user, MediaItem item, CancellationToken ct = default);
+    /// <summary>
+    /// 设置单个视频文件是否参与刮削。条目下全部文件都关闭时，整条不再进入自动/单条刮削。
+    /// </summary>
+    Task<Resp<MediaFile>> SetFileScrapeEnabledAsync(long itemId, long fileId, bool enabled, User user, CancellationToken ct = default);
 }
 
 /// <summary>创建媒体库请求。</summary>
@@ -58,6 +62,12 @@ public sealed class CreateMediaLibraryReq
     /// <summary>刮削语言（可选）。</summary>
     [JsonPropertyName("metadata_language")]
     public string? MetadataLanguage { get; set; }
+    /// <summary>扫描白名单（一行一个正则，相对库根或完整 VFS 路径匹配）；空表示不限制。</summary>
+    [JsonPropertyName("include_regexes")]
+    public string? IncludeRegexes { get; set; }
+    /// <summary>扫描黑名单（一行一个正则，命中即排除，优先于白名单）。</summary>
+    [JsonPropertyName("exclude_regexes")]
+    public string? ExcludeRegexes { get; set; }
 }
 
 /// <summary>更新媒体库请求。字段为 null 表示不修改。</summary>
@@ -76,6 +86,12 @@ public sealed class UpdateMediaLibraryReq
     /// <summary>刮削语言。</summary>
     [JsonPropertyName("metadata_language")]
     public string? MetadataLanguage { get; set; }
+    /// <summary>扫描白名单（一行一个正则）；null 表示不修改，空串表示清除。</summary>
+    [JsonPropertyName("include_regexes")]
+    public string? IncludeRegexes { get; set; }
+    /// <summary>扫描黑名单（一行一个正则）；null 表示不修改，空串表示清除。</summary>
+    [JsonPropertyName("exclude_regexes")]
+    public string? ExcludeRegexes { get; set; }
 }
 
 /// <summary>媒体条目分页查询。</summary>

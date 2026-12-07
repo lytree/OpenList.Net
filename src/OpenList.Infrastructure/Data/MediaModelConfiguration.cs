@@ -58,6 +58,8 @@ internal static class MediaModelConfiguration
             e.HasKey(f => f.Id);
             e.HasIndex(f => f.ItemId);
             e.HasIndex(f => f.Path).IsUnique();
+            // 存量行在迁移时必须默认「参与刮削」，否则升级后所有文件都会被当成已关闭。
+            e.Property(f => f.ScrapeEnabled).HasDefaultValue(true);
         });
         b.Entity<MediaPerson>(e =>
         {

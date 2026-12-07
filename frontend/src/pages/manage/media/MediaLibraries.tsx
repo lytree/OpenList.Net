@@ -57,10 +57,22 @@ interface LibraryForm {
   autoScan: boolean
   isPrivate: boolean
   language: string
+  /** 白名单 / 黑名单：一行一个正则（相对库根路径匹配视频文件）。 */
+  include: string
+  exclude: string
 }
 
 function emptyForm(): LibraryForm {
-  return { name: "", path: "", type: 2, autoScan: true, isPrivate: false, language: "" }
+  return {
+    name: "",
+    path: "",
+    type: 2,
+    autoScan: true,
+    isPrivate: false,
+    language: "",
+    include: "",
+    exclude: "",
+  }
 }
 
 export default defineComponent({
@@ -165,6 +177,8 @@ export default defineComponent({
         autoScan: row.auto_scan,
         isPrivate: row.private === true,
         language: row.metadata_language ?? "",
+        include: row.include_regexes ?? "",
+        exclude: row.exclude_regexes ?? "",
       })
       dialogVisible.value = true
     }
@@ -184,6 +198,9 @@ export default defineComponent({
         auto_scan: form.autoScan,
         private: form.isPrivate,
         metadata_language: form.language.trim() || undefined,
+        // 空串 = 清除名单；null/undefined 才是「不修改」，所以这里必须显式发送。
+        include_regexes: form.include,
+        exclude_regexes: form.exclude,
       }
       saving.value = true
       const resp = editing.value
@@ -641,6 +658,30 @@ export default defineComponent({
                       modelValue={form.language}
                       placeholder="zh-CN"
                       onUpdate:modelValue={(v: string) => (form.language = v)}
+                    />
+                  </UiFormField>
+                  <UiFormField
+                    label={t("media.manage.field_include")}
+                    description={t("media.manage.field_include_hint")}
+                  >
+                    <UiInput
+                      type="textarea"
+                      rows={3}
+                      modelValue={form.include}
+                      placeholder={"^/Movies/\n/剧集/.*\\.mkv$"}
+                      onUpdate:modelValue={(v: string) => (form.include = v)}
+                    />
+                  </UiFormField>
+                  <UiFormField
+                    label={t("media.manage.field_exclude")}
+                    description={t("media.manage.field_exclude_hint")}
+                  >
+                    <UiInput
+                      type="textarea"
+                      rows={3}
+                      modelValue={form.exclude}
+                      placeholder={"^/Sample/\n\\.trailer\\.mp4$"}
+                      onUpdate:modelValue={(v: string) => (form.exclude = v)}
                     />
                   </UiFormField>
                 </UiForm>

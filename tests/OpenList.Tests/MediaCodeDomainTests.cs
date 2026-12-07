@@ -548,5 +548,7 @@ public class MediaCodeDomainTests
         public bool CanSeeLibrary(User user, MediaLibrary library) => true;
         public bool CanSeeItem(User user, MediaItem item) => true;
         public Task<bool> CanSeeItemAsync(User user, MediaItem item, CancellationToken ct = default) => Task.FromResult(CanSeeItem(user, item));
+        public Task<Resp<MediaFile>> SetFileScrapeEnabledAsync(long itemId, long fileId, bool enabled, User user, CancellationToken ct = default)
+            => Task.FromResult(Resp<MediaFile>.Fail("not implemented", 500));
     }
 }

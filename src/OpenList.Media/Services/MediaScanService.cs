@@ -64,7 +64,10 @@ public sealed class MediaScanService : IMediaScanService
             var cts = new CancellationTokenSource();
             _running[libraryId] = cts;
             _progress[libraryId] = new MediaScanProgress { State = "running", StartedAt = _time.GetUtcNow() };
-            _ = Task.Run(() => RunAsync(libraryId, lib.Path, lib.Type, cts.Token, lease), CancellationToken.None);
+            // 名单在启动时编译一次：旧库里即使残留非法正则也会退化为「不过滤」，
+            // 真正的校验发生在库的创建/更新入口。
+            var filter = MediaLibraryFilter.Create(lib.IncludeRegexes, lib.ExcludeRegexes, lib.Path);
+            _ = Task.Run(() => RunAsync(libraryId, lib.Path, lib.Type, filter, cts.Token, lease), CancellationToken.None);
         }
         return Resp.Ok();
     }
@@ -184,6 +187,7 @@ public sealed class MediaScanService : IMediaScanService
         long libraryId,
         string rootPath,
         MediaLibraryType libraryType,
+        MediaLibraryFilter filter,
         CancellationToken ct,
         IDisposable? maintenanceLease)
     {
@@ -206,7 +210,7 @@ public sealed class MediaScanService : IMediaScanService
                 // 实时刷新进度，让管理台看到"边遍历边落库"的推进。
                 progress.Added = added;
                 progress.Updated = updated;
-            });
+            }, filter: filter);
 
             // 尾部不足一批的剩余文件也要落库。
             if (pending.Count > 0)

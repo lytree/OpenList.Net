@@ -76,6 +76,11 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
         var library = await _db.MediaLibraries.AsNoTracking().FirstOrDefaultAsync(l => l.Id == item.LibraryId, ct);
         if (library is null) return Resp<MediaItem>.Fail("library not found", RespCodes.NotFound);
 
+        // 文件级「参与刮削」开关：全部关闭时这条不进入刮削（人工匹配 match 仍可用，
+        // 那是显式覆盖意图，不受自动刮削的开关约束）。
+        if (!await _db.MediaFiles.AnyAsync(f => f.ItemId == itemId && f.ScrapeEnabled, ct))
+            return Resp<MediaItem>.Fail("scraping is disabled for all files of this item", RespCodes.BadRequest);
+
         var provider = await PickProviderAsync(item, providerName, ct);
         if (provider is null)
             return Resp<MediaItem>.Fail($"unknown metadata provider '{providerName}'", RespCodes.BadRequest);
@@ -173,7 +178,8 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
             return Resp.Fail("metadata provider is not configured (set media_tmdb_api_key)", RespCodes.BadRequest);
 
         var startPending = await _db.MediaItems
-            .CountAsync(i => i.LibraryId == libraryId && i.Status == MediaItemStatus.Pending, ct);
+            .CountAsync(i => i.LibraryId == libraryId && i.Status == MediaItemStatus.Pending
+                && _db.MediaFiles.Any(f => f.ItemId == i.Id && f.ScrapeEnabled), ct);
 
         // 空批次早退：没有待刮削条目时启动一轮「什么都不做」的任务，界面会显示
         // 「已在刮削」却永远不动。管理台据此把按钮置灰，这里是服务端兜底。
@@ -207,6 +213,7 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
 
                 var pending = await db.MediaItems
                     .Where(i => i.LibraryId == libraryId && i.Status == MediaItemStatus.Pending)
+                    .Where(i => db.MediaFiles.Any(f => f.ItemId == i.Id && f.ScrapeEnabled))
                     .OrderBy(i => i.Id)
                     .Take(MediaScrapeCoordinator.MaxBatch)
                     .ToListAsync(token);
@@ -305,6 +312,16 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
             .ToListAsync(ct);
         var byLibrary = counts.GroupBy(c => c.LibraryId).ToDictionary(g => g.Key, g => g.ToList());
 
+        // 「待刮削」要扣掉全部文件都关闭了刮削开关的条目：否则管理台会显示还有待刮削，
+        // 点「整库刮削」却得到 400（服务端只挑有启用文件的条目）。
+        var scrapeablePending = await _db.MediaItems.AsNoTracking()
+            .Where(i => i.Status == MediaItemStatus.Pending)
+            .Where(i => _db.MediaFiles.Any(f => f.ItemId == i.Id && f.ScrapeEnabled))
+            .GroupBy(i => i.LibraryId)
+            .Select(g => new { LibraryId = g.Key, Count = g.Count() })
+            .ToListAsync(ct);
+        var pendingByLibrary = scrapeablePending.ToDictionary(x => x.LibraryId, x => x.Count);
+
         var result = new List<MediaScrapeStatus>(libraries.Count);
         foreach (var lib in libraries)
         {
@@ -314,7 +331,7 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
             var rows = byLibrary.GetValueOrDefault(lib.Id) ?? [];
             int CountOf(MediaItemStatus status) => rows.Where(r => r.Status == status).Sum(r => r.Count);
 
-            var pending = CountOf(MediaItemStatus.Pending);
+            var pending = pendingByLibrary.GetValueOrDefault(lib.Id);
             var run = _scrape.Get(lib.Id);
             // 结束的一轮会保留记录（为了带上失败原因），所以「在跑」看的是 Running 而不是记录是否存在。
             var running = run?.Running == true;

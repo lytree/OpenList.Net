@@ -36,6 +36,10 @@ export interface MediaLibrary {
   /** 回收站目录（VFS 路径）：为空表示删除文件时直接删，不做回收。 */
   trash_directory?: string | null
   metadata_language?: string | null
+  /** 扫描白名单：一行一个正则，按相对库根路径匹配视频文件；空表示不限制。 */
+  include_regexes?: string | null
+  /** 扫描黑名单：一行一个正则，命中即排除（优先于白名单）。 */
+  exclude_regexes?: string | null
   created_by: number
   last_scan_at?: string | null
   /** 注意：实体的 CreatedAt/UpdatedAt 没有 [JsonPropertyName]，线上是 camelCase */
@@ -80,6 +84,8 @@ export interface MediaFile {
   size: number
   duration_seconds?: number | null
   resolution?: string | null
+  /** 是否参与刮削（默认 true）；条目下全部文件关闭后整条不再自动刮削。 */
+  scrape_enabled: boolean
   createdAt: string
 }
 
@@ -163,6 +169,9 @@ export type CreateMediaLibraryReq = {
   /** 私有库：只对登录用户可见。 */
   private?: boolean
   metadata_language?: string
+  /** 白名单/黑名单：一行一个正则；空串表示清除。 */
+  include_regexes?: string
+  exclude_regexes?: string
 }
 
 export const mediaCreateLibrary = (req: CreateMediaLibraryReq): Promise<Resp<MediaLibrary>> =>
@@ -287,6 +296,17 @@ export const mediaGetItem = (id: number): Promise<Resp<MediaItem>> =>
 
 export const mediaListItemFiles = (id: number): Promise<Resp<MediaFile[]>> =>
   http.get<MediaFile[]>(`/media/items/${id}/files`) as Promise<Resp<MediaFile[]>>
+
+/** 设置单个视频文件是否参与刮削（全部关闭时整条不再自动刮削）。 */
+export const mediaSetFileScrape = (
+  itemId: number,
+  fileId: number,
+  enabled: boolean,
+): Promise<Resp<MediaFile>> =>
+  http.post<MediaFile>(
+    `/media/items/${itemId}/files/${fileId}/scrape?enabled=${enabled ? "true" : "false"}`,
+    {},
+  ) as Promise<Resp<MediaFile>>
 
 export const mediaScrapeItem = (id: number): Promise<Resp<unknown>> =>
   http.post(`/media/items/${id}/scrape`, {}) as Promise<Resp<unknown>>

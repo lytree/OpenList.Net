@@ -77,11 +77,12 @@ public sealed class MediaLibraryScanner
     /// <param name="sidecars">sidecar 收集器；增量模式下**不分批**，由收尾阶段统一处理。</param>
     /// <param name="onBatch">批次回调；为 null 表示一次性收集。</param>
     /// <param name="batchSize">批次大小（仅在传入 <paramref name="onBatch"/> 时生效）。</param>
+    /// <param name="filter">库级白/黑名单过滤；null 表示不做过滤。</param>
     public async Task WalkAsync(
         string path, List<MediaFileCandidate> sink, MediaScanProgress progress,
         CancellationToken ct, List<MediaSidecarCandidate>? sidecars = null,
         Func<IReadOnlyList<MediaFileCandidate>, CancellationToken, Task>? onBatch = null,
-        int batchSize = DefaultBatchSize)
+        int batchSize = DefaultBatchSize, MediaLibraryFilter? filter = null)
     {
         ct.ThrowIfCancellationRequested();
         progress.CurrentPath = path;
@@ -98,10 +99,10 @@ public sealed class MediaLibraryScanner
                 var childPath = path == "/" ? "/" + entry.Name : path.TrimEnd('/') + "/" + entry.Name;
                 if (entry.IsDir)
                 {
-                    await WalkAsync(childPath, sink, progress, ct, sidecars, onBatch, batchSize);
+                    await WalkAsync(childPath, sink, progress, ct, sidecars, onBatch, batchSize, filter);
                     continue;
                 }
-                if (MediaNaming.IsVideoFile(entry.Name))
+                if (MediaNaming.IsVideoFile(entry.Name) && (filter is null || filter.IsIncluded(childPath)))
                 {
                     sink.Add(new MediaFileCandidate(childPath, entry.Size, entry.Modified));
                     progress.Found++;
@@ -140,10 +141,14 @@ public sealed class MediaLibraryScanner
     public async Task<ScanChanges> PersistAsync(
         OpenListDbContext db, long libraryId, string rootPath, MediaLibraryType libraryType,
         IReadOnlyList<MediaFileCandidate> discovered, DateTimeOffset now, CancellationToken ct,
-        IReadOnlyList<MediaSidecarCandidate>? sidecars = null)
+        IReadOnlyList<MediaSidecarCandidate>? sidecars = null, MediaLibraryFilter? filter = null)
     {
+        // 一次性收集的旧路径也要遵守库级名单，否则它与增量扫描的口径会不一致。
+        var accepted = filter is null
+            ? discovered
+            : discovered.Where(candidate => filter.IsIncluded(candidate.Path)).ToList();
         var session = await MediaScanSession.CreateAsync(db, _fs, libraryId, rootPath, libraryType, ct);
-        await session.FlushAsync(discovered, now, ct);
+        await session.FlushAsync(accepted, now, ct);
         return await session.FinalizeAsync(sidecars, now, ct);
     }
 

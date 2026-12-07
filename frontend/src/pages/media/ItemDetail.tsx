@@ -1,6 +1,6 @@
 import { computed, defineComponent, onMounted, onUnmounted, ref, watch } from "vue"
 import { useRoute, useRouter } from "vue-router"
-import { UiButton, UiDialog, UiDialogBackdrop, UiDialogBody, UiDialogClose, UiDialogFooter, UiDialogHeader, UiDialogPopup, UiDialogPortal, UiDialogTitle, UiEmpty, UiIcon, UiInput, UiSelect, UiSelectOption, UiTag, toast } from "~/ui"
+import { UiButton, UiDialog, UiDialogBackdrop, UiDialogBody, UiDialogClose, UiDialogFooter, UiDialogHeader, UiDialogPopup, UiDialogPortal, UiDialogTitle, UiEmpty, UiIcon, UiInput, UiSelect, UiSelectOption, UiSwitch, UiTag, toast } from "~/ui"
 import {
   ArrowLeft,
   FolderOpened,
@@ -28,6 +28,7 @@ import {
   mediaReportWatch,
   mediaScrapeItem,
   mediaSearchSubtitles,
+  mediaSetFileScrape,
   mediaSetItemTags,
   mediaSubtitleRawUrl,
   mediaUpdateState,
@@ -271,6 +272,17 @@ export default defineComponent({
       if (/\.(ja|jp|jpn)([.\-]|$)/.test(lower)) return "ja"
       if (/\.(ko|kor)([.\-]|$)/.test(lower)) return "ko"
       return "und"
+    }
+
+    /** 切换单个视频文件的「参与刮削」开关（仅登录用户可见）。 */
+    async function toggleFileScrape(file: MediaFile, enabled: boolean) {
+      const resp = await mediaSetFileScrape(itemId.value, file.id, enabled)
+      if (resp.code !== 200 || !resp.data) {
+        toast.error(resp.message || t("media.scrape_file"))
+        return
+      }
+      const index = files.value.findIndex((row) => row.id === file.id)
+      if (index >= 0) files.value[index] = resp.data
     }
 
     function closePlayer() {
@@ -801,6 +813,17 @@ export default defineComponent({
                     {file.resolution || "-"} · {formatDuration(file.duration_seconds)} ·{" "}
                     {humanSize(file.size)}
                   </span>
+                  {user.isLogin ? (
+                    <label class="ol-media-file-scrape" title={t("media.scrape_file_hint")}>
+                      <UiSwitch
+                        modelValue={file.scrape_enabled !== false}
+                        onUpdate:modelValue={(v: boolean | string | number) =>
+                          void toggleFileScrape(file, !!v)
+                        }
+                      />
+                      <span>{t("media.scrape_file")}</span>
+                    </label>
+                  ) : null}
                   <UiButton size="small" type="primary" plain={true} onClick={() => void play(file)}>
                     {t("media.play")}
                   </UiButton>

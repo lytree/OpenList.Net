@@ -502,6 +502,12 @@ namespace OpenList.Migrations.Sqlite.Migrations
                     b.Property<string>("Resolution")
                         .HasColumnType("TEXT");
 
+                    b.Property<bool>("ScrapeEnabled")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(true)
+                        .HasJsonPropertyName("scrape_enabled");
+
                     b.Property<long>("Size")
                         .HasColumnType("INTEGER");
 
@@ -784,6 +790,14 @@ namespace OpenList.Migrations.Sqlite.Migrations
                     b.Property<long>("CreatedBy")
                         .HasColumnType("INTEGER")
                         .HasJsonPropertyName("created_by");
+
+                    b.Property<string>("ExcludeRegexes")
+                        .HasColumnType("TEXT")
+                        .HasJsonPropertyName("exclude_regexes");
+
+                    b.Property<string>("IncludeRegexes")
+                        .HasColumnType("TEXT")
+                        .HasJsonPropertyName("include_regexes");
 
                     b.Property<DateTimeOffset?>("LastScanAt")
                         .HasColumnType("TEXT")

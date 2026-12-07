@@ -1789,6 +1789,83 @@ html.dark .ol-auth-blob {
   background: var(--ol-bg-surface);
 }
 
+/* ---- pdf.js 自绘预览（Android Chromium 不支持 iframe 内嵌 PDF） ---- */
+.ol-pdf-preview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ol-space-2);
+}
+
+.ol-pdf-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ol-pdf-page {
+  min-width: 64px;
+  text-align: center;
+  color: var(--ol-text-muted);
+  font-size: 12px;
+}
+
+.ol-pdf-sep {
+  width: 1px;
+  height: 16px;
+  margin: 0 4px;
+  background: var(--ol-border);
+}
+
+.ol-pdf-spacer {
+  flex: 1;
+}
+
+.ol-pdf-zoom {
+  min-width: 48px;
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+  color: var(--ol-text);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ol-pdf-hint {
+  padding: var(--ol-space-4);
+  color: var(--ol-text-muted);
+  font-size: 13px;
+  text-align: center;
+}
+
+.ol-pdf-error {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--ol-space-2);
+  padding: var(--ol-space-3) 0;
+}
+
+.ol-pdf-canvas-wrap {
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  height: calc(100vh - 280px);
+  min-height: 420px;
+  overflow: auto;
+  padding: 8px;
+  border: 1px solid var(--ol-border);
+  border-radius: var(--ol-radius-md);
+  background: var(--ol-bg-surface);
+}
+
+.ol-pdf-canvas-wrap canvas {
+  display: block;
+  background: #fff;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 18%);
+}
+
 /* ---- 文件信息 / 下载兜底 ---- */
 .ol-info-preview {
   padding: var(--ol-space-4);
@@ -3640,6 +3717,17 @@ html.dark .ol-grid-check {
   flex: none;
   color: var(--ol-text-muted);
   font-size: 12px;
+}
+
+.ol-media-file-scrape {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  color: var(--ol-text-muted);
+  font-size: 12px;
+  cursor: pointer;
+  user-select: none;
 }
 
 .ol-media-detail-foot {

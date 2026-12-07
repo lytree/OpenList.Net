@@ -55,6 +55,19 @@ public sealed class MediaLibrary
     /// <summary>刮削元数据语言（如 "zh-CN"），为空时使用全局设置。</summary>
     [JsonPropertyName("metadata_language")]
     public string? MetadataLanguage { get; set; }
+    /// <summary>
+    /// 扫描白名单：每行一个正则，按**相对库根**或**完整 VFS 路径**匹配视频文件
+    /// （例如 <c>^/Movies/</c> 或 <c>^/media/Movies/</c>），任一命中即可。
+    /// 非空时只有命中任一白名单的视频文件才会入库；为空表示不限制。非法正则会在保存时被拒绝。
+    /// </summary>
+    [JsonPropertyName("include_regexes")]
+    public string? IncludeRegexes { get; set; }
+    /// <summary>
+    /// 扫描黑名单：每行一个正则，匹配口径同上；命中即排除，优先于白名单。
+    /// 重新扫描后被排除的既有条目会与其他「已消失文件」一样被清理。
+    /// </summary>
+    [JsonPropertyName("exclude_regexes")]
+    public string? ExcludeRegexes { get; set; }
     /// <summary>创建者用户 id。</summary>
     [JsonPropertyName("created_by")]
     public long CreatedBy { get; set; }

@@ -132,6 +132,12 @@ public sealed class MediaFile
     public int? DurationSeconds { get; set; }
     /// <summary>分辨率描述（如 "1920x1080"），可为空（未探测）。</summary>
     public string? Resolution { get; set; }
+    /// <summary>
+    /// 是否参与刮削（默认 true）。关闭后该视频文件不再进入自动刮削的候选；
+    /// 当条目下全部文件都关闭时，整条不再被批量/单条刮削。
+    /// </summary>
+    [JsonPropertyName("scrape_enabled")]
+    public bool ScrapeEnabled { get; set; } = true;
     /// <summary>创建时间。</summary>
     public DateTimeOffset CreatedAt { get; set; }
 }

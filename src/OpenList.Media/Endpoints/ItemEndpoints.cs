@@ -227,6 +227,16 @@ internal static class ItemEndpoints
 
         // ---------- 刮削 ----------
 
+        // POST /api/media/items/{id}/files/{fileId}/scrape?enabled=true|false
+        // 单个视频文件的「参与刮削」开关；全部文件都关闭时该条目不再自动刮削。
+        g.MapPost("/items/{id:long}/files/{fileId:long}/scrape", async (
+            long id, long fileId, HttpContext ctx, ClaimsPrincipal principal, IMediaLibraryService libraries) =>
+        {
+            var enabled = MediaQuery.BoolOrNull(ctx.Request.Query, "enabled") ?? true;
+            return Results.Ok(await libraries.SetFileScrapeEnabledAsync(
+                id, fileId, enabled, principal.ToUser(), ctx.RequestAborted));
+        });
+
         // POST /api/media/items/{id}/scrape — 自动刮削单条（?provider= 可选：tmdb 默认 / code 番号）
         g.MapPost("/items/{id:long}/scrape", async (long id, HttpContext ctx, ClaimsPrincipal principal, IMediaMetadataService metadata) =>
         {

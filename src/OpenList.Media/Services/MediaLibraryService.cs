@@ -39,6 +39,9 @@ public sealed class MediaLibraryService : IMediaLibraryService
         if (await _db.MediaLibraries.AnyAsync(l => l.Path == path, ct))
             return Resp<MediaLibrary>.Fail("library path already exists", RespCodes.Conflict);
 
+        if (!MediaLibraryFilter.TryCreate(req.IncludeRegexes, req.ExcludeRegexes, path, out _, out var filterError))
+            return Resp<MediaLibrary>.Fail(filterError!, RespCodes.BadRequest);
+
         var now = _time.GetUtcNow();
         var lib = new MediaLibrary
         {
@@ -48,6 +51,8 @@ public sealed class MediaLibraryService : IMediaLibraryService
             AutoScan = req.AutoScan,
             Private = req.Private,
             MetadataLanguage = req.MetadataLanguage,
+            IncludeRegexes = MediaLibraryFilter.Normalize(req.IncludeRegexes),
+            ExcludeRegexes = MediaLibraryFilter.Normalize(req.ExcludeRegexes),
             CreatedBy = user.Id,
             CreatedAt = now,
             UpdatedAt = now,
@@ -69,6 +74,20 @@ public sealed class MediaLibraryService : IMediaLibraryService
         if (req.AutoScan is not null) lib.AutoScan = req.AutoScan.Value;
         if (req.Private is not null) lib.Private = req.Private.Value;
         if (req.MetadataLanguage is not null) lib.MetadataLanguage = req.MetadataLanguage;
+
+        // 名单字段：null = 不修改；空串 = 清除。写入前统一按「合并后的最终值」校验，
+        // 避免只改黑名单时把库里已有的非法白名单一起带进过滤器。
+        var nextInclude = req.IncludeRegexes is null
+            ? lib.IncludeRegexes
+            : MediaLibraryFilter.Normalize(req.IncludeRegexes);
+        var nextExclude = req.ExcludeRegexes is null
+            ? lib.ExcludeRegexes
+            : MediaLibraryFilter.Normalize(req.ExcludeRegexes);
+        if (!MediaLibraryFilter.TryCreate(nextInclude, nextExclude, lib.Path, out _, out var filterError))
+            return Resp.Fail(filterError!, RespCodes.BadRequest);
+        if (req.IncludeRegexes is not null) lib.IncludeRegexes = nextInclude;
+        if (req.ExcludeRegexes is not null) lib.ExcludeRegexes = nextExclude;
+
         lib.UpdatedAt = _time.GetUtcNow();
         await _db.SaveChangesAsync(ct);
         return Resp.Ok();
@@ -306,6 +325,25 @@ public sealed class MediaLibraryService : IMediaLibraryService
             .OrderBy(f => f.Path)
             .ToListAsync(ct);
         return Resp<List<MediaFile>>.Ok(files);
+    }
+
+    /// <inheritdoc />
+    public async Task<Resp<MediaFile>> SetFileScrapeEnabledAsync(
+        long itemId, long fileId, bool enabled, User user, CancellationToken ct = default)
+    {
+        if (!user.IsAdmin()) return Resp<MediaFile>.Fail("permission denied", 403);
+        var item = await _db.MediaItems.AsNoTracking().FirstOrDefaultAsync(i => i.Id == itemId, ct);
+        if (item is null) return Resp<MediaFile>.Fail("item not found", RespCodes.NotFound);
+        if (!await CanSeeItemAsync(user, item, ct))
+            return Resp<MediaFile>.Fail("item not found", RespCodes.NotFound);
+
+        // 必须同时校验 file.Id 与 itemId：只按文件 id 查会让任意条目 id 命中别人的文件。
+        var file = await _db.MediaFiles.FirstOrDefaultAsync(f => f.Id == fileId && f.ItemId == itemId, ct);
+        if (file is null) return Resp<MediaFile>.Fail("file not found", RespCodes.NotFound);
+
+        file.ScrapeEnabled = enabled;
+        await _db.SaveChangesAsync(ct);
+        return Resp<MediaFile>.Ok(file);
     }
 
     /// <summary>
