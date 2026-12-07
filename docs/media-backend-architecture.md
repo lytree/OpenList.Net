@@ -168,7 +168,9 @@ MediaScanService（单例）        并发互斥、进度登记、取消、扫�
   `media_code_api_url`（含 `{code}` 占位符的 JSON API 模板，未配置则 provider 不可用），
   响应按宽松映射解析（title/year/studio/series/genres/poster/actors 等，字段缺失即留空）。
   刮削入口：`POST /items/{id}/scrape?provider=code`；省略 provider 时若条目已有番号且
-  code provider 已配置则自动走 code，否则走默认 TMDB。**批量刮削固定走 TMDB 不变**。
+  code provider 已配置则自动走 code，否则走默认 TMDB。**整库刮削按条目选 provider**：
+  有条目番号且番号来源可用就走 code，其余走 TMDB —— 此前整批固定 TMDB，番号库（FC2 / 有码）
+  一条都匹配不到，整库会一次性被标成 Unmatched。
 - **应用规则**：`ApplyCoreAsync` 对 code provider 走专用路径——番号写入 `Code`
   （不碰 `TmdbId`），片商/系列只在 code 路径维护（TMDB 结果不含这两个字段，
   不触碰既有关联）；NFO 写回时 `uniqueid type=code` 并带 `<studio>`/`<set>`。

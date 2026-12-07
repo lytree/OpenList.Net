@@ -27,9 +27,15 @@ r18.dev 开箱可用，JavBus / JavDB / AVSOX 补缺，自定义 JSON API 配了
 |---|---|---|---|---|
 | r18.dev | `r18` | 有码 / 素人 / 无码 | 无（内置默认地址） | 标题、女优、片商、系列、发行日、类别、封面 |
 | JavBus | `javbus` | 有码 / 素人 / 无码 | 年龄确认 Cookie | 标题、片商、发行商、系列、发行日、类别、封面、女优 |
-| JavDB | `javdb` | 有码 / 素人 / 无码 / FC2 | 登录墙时用 Cookie | 标题、片商、系列、日期、类别、女优、评分、封面 |
+| JavDB | `javdb` | 有码 / 素人 / 无码 / FC2 | FC2 详情页强制登录，要 Cookie | 标题、片商、系列、日期、类别、女优、评分、封面；**无 Cookie 时 FC2 只有搜索卡片字段**（标题/封面/日期/评分） |
 | AVSOX | `avsox` | 无码 | 无 | 标题、片商、系列、发行日、类别、封面、女优 |
 | 自定义 API | `custom` | 全部 | `media_code_api_url` | 由模板响应决定（见 §5） |
+
+**FC2 的登录墙**：JavDB 对未登录访客把 `/v/{id}` 302 到 `/login`（登录页同样返回 200，只看状态码会
+把登录页当详情页解析、结果全空）。搜索页仍可用，因此 `JavDbSource` 会检测登录页/重定向，
+退回搜索结果卡片的字段；填了 `media_code_javdb_cookie` 才走完整详情页（片商、类别、女优、评分）。
+卡片上的 FC2 番号写作 `FC2-5003435`（省掉 PPV），匹配时只比数字段且必须完全相等，
+不会把 `FC2-453062` 当成 `FC2-PPV-4530624`。
 
 **刻意没接**：DMM / FANZA（要独立解析 + 登录，且图片主机在国内运营商直连不通）、MGStage（年龄确认页要浏览器）、
 FC2 专站（FC2PPV-DB / JAVten 要过 Cloudflare 人机验证）、Prestige/FALENO/DAHLIA 片商官网（各家页面差异大且频繁改版）。
@@ -75,7 +81,7 @@ FC2 专站（FC2PPV-DB / JAVten 要过 Cloudflare 人机验证）、Prestige/FAL
 | `media_code_javdb_base_url` | `https://javdb.com` | 同上 |
 | `media_code_avsox_base_url` | `https://avsox.click` | 同上 |
 | `media_code_javbus_cookie` | 空 | 过年龄确认后的整段 Cookie（要含 `existmag=mag`） |
-| `media_code_javdb_cookie` | 空 | 只在遇登录墙时用；JavDB 按出口 IP 计配额 |
+| `media_code_javdb_cookie` | 空 | 只在遇登录墙时用；JavDB 按出口 IP 计配额。**FC2 详情页对未登录访客强制跳登录**，不填就只有搜索卡片字段 |
 | `media_code_api_url` | 空 | 自定义 JSON API 模板，含 `{code}`；配了就参与且排第一 |
 
 自定义 API 的宽松映射字段：`title / original_title / year / overview / rating / studio / series /
@@ -140,3 +146,7 @@ genres[] / poster / backdrop / actors[]`（对象或字符串，对象可带 `ch
   取不到时条目仍有标题/演员，封面留空。
 - **JavBus / JavDB 的 DOM 可能改版**：解析只用「`标签: 值` + `og:` 元信息」这些稳定特征，
   真被改坏时是「取不到该字段」而不是「取到错字段」，条目会落到人工复核。
+- **FC2 无 Cookie 时字段不全**：只有搜索卡片能给的标题 / 封面 / 发行日 / 评分（没有女优、类别、片商），
+  置信度按「单一社区索引站」记为 0.65，会落在「管理 → 人工复核」；填了 JavDB Cookie 才拿全。
+- **多段文件**：`FC2-PPV-4999223_1.mp4` / `SSIS-001_1.mp4` 这类分段命名，番号仍解析为前段
+  （`FC2-PPV-4999223` / `SSIS-001`），分段号的条目共用同一部片的元数据。

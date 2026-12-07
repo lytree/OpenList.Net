@@ -188,6 +188,67 @@ public class MediaCodeSourceTests
         await Assert.That(http.Requests).Count().IsEqualTo(1);
     }
 
+    [Test]
+    public async Task JavDb_Falls_Back_To_Search_Card_When_Detail_Requires_Login()
+    {
+        // FC2 详情页对未登录访客 302 到 /login，搜索页却能用：
+        // 卡片上的标题/封面/日期/评分必须带出来，而不是当成「站上没有」。
+        var http = new StubHttp(request => request.RequestUri!.AbsolutePath switch
+        {
+            "/search" => Html(JavDbFc2SearchPage),
+            "/v/Fc2Card" => Html(JavDbLoginWallPage),
+            _ => new HttpResponseMessage(HttpStatusCode.NotFound),
+        });
+        var source = new JavDbSource(http, new DictOptions(new()));
+
+        var result = await source.LookupAsync(new CodeLookup("FC2-PPV-5003435", CodeKind.Fc2));
+
+        await Assert.That(result).IsNotNull();
+        await Assert.That(result!.Title).IsEqualTo("Sample Fc2 Title");
+        await Assert.That(result.PosterUrl).IsEqualTo("https://c0.jdbstatic.com/covers/ab/abcd.jpg");
+        await Assert.That(result.ReleaseDate).IsEqualTo("2019-05-24");
+        await Assert.That(result.Year).IsEqualTo(2019);
+        await Assert.That(result.Rating).IsEqualTo(4.1);
+        // 只发搜索 + 详情两个请求：卡片兜底不是「再查一次」。
+        await Assert.That(http.Requests).Count().IsEqualTo(2);
+    }
+
+    [Test]
+    public async Task JavDb_Matches_Fc2_Card_That_Omits_Ppv_Segment()
+    {
+        var http = new StubHttp(request => request.RequestUri!.AbsolutePath switch
+        {
+            "/search" => Html(JavDbFc2SearchPage),
+            "/v/Fc2Card" => Html(JavDbLoginWallPage),
+            _ => new HttpResponseMessage(HttpStatusCode.NotFound),
+        });
+        var source = new JavDbSource(http, new DictOptions(new()));
+
+        // 站上把 FC2-PPV-5003435 写成 FC2-5003435，数字段一致就算同一部。
+        var result = await source.LookupAsync(new CodeLookup("FC2-5003435", CodeKind.Fc2));
+
+        await Assert.That(result).IsNotNull();
+        await Assert.That(result!.Title).IsEqualTo("Sample Fc2 Title");
+    }
+
+    [Test]
+    public async Task JavDb_Rejects_Fc2_Card_With_Different_Digits()
+    {
+        // 数字段不同 = 另一部片：FC2-453062 不能当成 FC2-PPV-4530624。
+        var http = new StubHttp(request => request.RequestUri!.AbsolutePath switch
+        {
+            "/search" => Html(JavDbFc2SearchPage),
+            "/v/Fc2Card" => Html(JavDbLoginWallPage),
+            _ => new HttpResponseMessage(HttpStatusCode.NotFound),
+        });
+        var source = new JavDbSource(http, new DictOptions(new()));
+
+        var result = await source.LookupAsync(new CodeLookup("FC2-PPV-4530624", CodeKind.Fc2));
+
+        await Assert.That(result).IsNull();
+        await Assert.That(http.Requests).Count().IsEqualTo(1);
+    }
+
     // ------------------------------------------------------------------
     // 来源链：顺序、停法、置信度
     // ------------------------------------------------------------------
@@ -360,6 +421,38 @@ public class MediaCodeSourceTests
 
     private const string Fc2SearchPage = """
         <a href="/v/Fc2Abc" class="box" title="FC2-PPV-3312576">FC2-PPV-3312576</a>
+        """;
+
+    /// <summary>真实搜素结果卡片的形状（JavDB 把 FC2-PPV-5003435 写成 FC2-5003435）。</summary>
+    private const string JavDbFc2SearchPage = """
+        <div class="movie-list h cols-4 vcols-8">
+        <div class="item">
+        <a href="/v/Fc2Card" class="box" title="Sample Fc2 Title">
+        <div class="cover ">
+        <img loading="lazy" src="https://c0.jdbstatic.com/covers/ab/abcd.jpg" />
+        </div>
+        <div class="video-title"><strong>FC2-5003435</strong> Sample Fc2 Title</div>
+        <div class="score">
+        <span class="value"><span class="score-stars"><i class="icon-star"></i><i class="icon-star"></i><i class="icon-star"></i><i class="icon-star"></i><i class="icon-star gray"></i></span>
+        &nbsp;
+        4.1分, 由12人評價</span>
+        </div>
+        <div class="meta">
+        2019-05-24
+        </div>
+        <div class="tags has-addons">
+        <span class="tag is-success">含磁鏈</span>
+        </div>
+        </a>
+        </div>
+        </div>
+        """;
+
+    /// <summary>登录页：与普通页面共用 auth 弹层，但 page-value 是 true（详情页被 302 到这里）。</summary>
+    private const string JavDbLoginWallPage = """
+        <html><body>
+        <div class="auth-panel" data-auth-page-value="true" data-auth-view-value="signin"></div>
+        </body></html>
         """;
 
     private const string JavDbSearchPage = """

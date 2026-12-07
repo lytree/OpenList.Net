@@ -174,6 +174,13 @@ public sealed class MediaScrapeRun
     }
 
     /// <summary>
+    /// 只留一条说明、不计入失败数与熔断（如「TMDB 未配置，无番号的条目被跳过」）。
+    /// 这类情况不是站点错误，重跑就能恢复，不该把整轮推向中止。
+    /// </summary>
+    /// <param name="note">说明文本，会作为最近状态透给管理台。</param>
+    public void RecordNote(string note) => _error = note;
+
+    /// <summary>
     /// 本轮已处理条目数 = 起始待刮削数 − 当前待刮削数，夹在 <c>[0, BatchSize]</c>。
     /// 夹取不是防御性冗余：运行期间若有扫描插进来新增了条目，差值会变小甚至为负，
     /// 进度条不该因此倒着走或溢出。

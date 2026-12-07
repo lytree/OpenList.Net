@@ -58,6 +58,17 @@ public class MediaCodeDomainTests
     }
 
     [Test]
+    public async Task ExtractCode_MultiPart_Suffix_Still_Yields_Code()
+    {
+        // 多段文件（_1 / -2）在番号后面还挂着分段数字：旧的 \b 收尾会整条匹配失败，
+        // 条目的 Code 变成 null，连 code provider 都选不上（FC2 库整库刮不到的直接原因之一）。
+        await Assert.That(MediaNaming.ExtractCode("FC2-PPV-4999223_1.mp4")).IsEqualTo("FC2-PPV-4999223");
+        await Assert.That(MediaNaming.ExtractCode("FC2-PPV-4999223-2.mp4")).IsEqualTo("FC2-PPV-4999223");
+        await Assert.That(MediaNaming.ExtractCode("SSIS-001_1.mp4")).IsEqualTo("SSIS-001");
+        await Assert.That(MediaNaming.ExtractCode("SSIS-001-cd2")).IsEqualTo("SSIS-001");
+    }
+
+    [Test]
     public async Task ExtractCode_Rejects_Years_And_NonCodes()
     {
         await Assert.That(MediaNaming.ExtractCode("Blade2049")).IsNull();

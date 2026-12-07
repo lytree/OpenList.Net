@@ -123,7 +123,19 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
         }
 
         var meta = await provider.GetAsync(providerId, item.Type, language, ct);
-        if (meta is null) return Resp<MediaItem>.Fail("metadata detail unavailable", 502);
+        if (meta is null)
+        {
+            // 番号域的「查不到」几乎都不是网络抖动：要么站上没有，要么这家站把详情页锁了。
+            // 把可操作的原因带回前端，比一句 502 metadata detail unavailable 有用得多。
+            if (string.Equals(provider.Name, "code", StringComparison.OrdinalIgnoreCase))
+            {
+                var hint = CodeClassifier.Classify(providerId) == CodeKind.Fc2
+                    ? $"no metadata found for {providerId} (JavDB serves FC2 details only to signed-in users; set {CodeSourceKeys.Cookie(JavDbSource.SourceName)} to scrape the full page)"
+                    : $"no metadata found for {providerId}";
+                return Resp<MediaItem>.Fail(hint, 502);
+            }
+            return Resp<MediaItem>.Fail("metadata detail unavailable", 502);
+        }
 
         // 番号来源链会把「几家来源说的一致」算成置信度放进 meta.Confidence；
         // 没表态时（TMDB）仍按标题相似度，code 单源的老口径 1.0 只作最后兜底。
@@ -174,8 +186,14 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
         if (!user.IsAdmin()) return Resp.Fail("permission denied", 403);
         var library = await _db.MediaLibraries.AsNoTracking().FirstOrDefaultAsync(l => l.Id == libraryId, ct);
         if (library is null) return Resp.Fail("library not found", RespCodes.NotFound);
-        if (!await _provider.IsConfiguredAsync(ct))
-            return Resp.Fail("metadata provider is not configured (set media_tmdb_api_key)", RespCodes.BadRequest);
+        // 番号库不需要 TMDB key：只要任意一个 provider 能用就允许开跑，
+        // 具体哪条走哪家由循环里的 per-item 选择决定。
+        var tmdbReady = await _provider.IsConfiguredAsync(ct);
+        var codeReady = _codeProvider is not null && await _codeProvider.IsConfiguredAsync(ct);
+        if (!tmdbReady && !codeReady)
+            return Resp.Fail(
+                "metadata provider is not configured (set media_tmdb_api_key or enable a code source)",
+                RespCodes.BadRequest);
 
         var startPending = await _db.MediaItems
             .CountAsync(i => i.LibraryId == libraryId && i.Status == MediaItemStatus.Pending
@@ -193,8 +211,9 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
         var run = _scrape.Get(libraryId);
 
         // 后台批量刮削：每条之间留出间隔，避免触发 provider 频率限制。
-        // 批量任务固定走默认 provider（TMDB）；番号内容请对单条目调用
-        // POST /items/{id}/scrape?provider=code，或保持 local 元数据不被覆盖。
+        // provider 按条目挑：有条目番号且番号来源可用 → code（单条刮削同款规则），
+        // 其余走默认 TMDB。此前整批固定走 TMDB，番号库（FC2 / 有码）永远匹配不到、
+        // 50 条一口气全被标成 Unmatched，看起来就像「FC2 刮削失败」。
         _ = Task.Run(async () =>
         {
             // 本轮的中止令牌：管理员可通过 POST /libraries/{id}/scrape/cancel 停掉整批。
@@ -205,10 +224,13 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
                 var sp = scope.ServiceProvider;
                 var db = sp.GetRequiredService<OpenListDbContext>();
                 var fs = sp.GetRequiredService<IFileSystemService>();
-                // 批量任务固定走 TMDB：多 provider 注册后单个解析会取到最后一个，必须按名挑。
-                var provider = sp.GetServices<IMetadataProvider>()
-                    .FirstOrDefault(p => string.Equals(p.Name, "tmdb", StringComparison.OrdinalIgnoreCase))
-                    ?? sp.GetRequiredService<IMetadataProvider>();
+                // 多 provider 注册后单个解析会取到最后一个，必须按名挑。
+                var providers = sp.GetServices<IMetadataProvider>().ToArray();
+                var provider = providers.FirstOrDefault(p => string.Equals(p.Name, "tmdb", StringComparison.OrdinalIgnoreCase))
+                    ?? providers[0];
+                var codeProvider = providers.FirstOrDefault(p => string.Equals(p.Name, "code", StringComparison.OrdinalIgnoreCase));
+                var codeReady = codeProvider is not null && await codeProvider.IsConfiguredAsync(token);
+                var tmdbReady = await provider.IsConfiguredAsync(token);
                 var settings = sp.GetRequiredService<ISettingService>();
 
                 var pending = await db.MediaItems
@@ -234,6 +256,35 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
 
                     try
                     {
+                        // 番号条目：番号即 provider id，没有「候选列表」这一步。
+                        if (codeReady && !string.IsNullOrWhiteSpace(item.Code))
+                        {
+                            var codeMeta = await codeProvider!.GetAsync(item.Code!, item.Type, language, token);
+                            if (codeMeta is null)
+                            {
+                                // 不标 Unmatched、保持 Pending：站方挡掉（登录墙 / 配额 / 出口网络）
+                                // 是能恢复的，连续失败触发熔断后任务状态里会带出原因。
+                                run?.RecordFailure($"code sources returned no result for {item.Code}");
+                            }
+                            else
+                            {
+                                await ApplyCoreAsync(db, fs, codeProvider!, _time, item, codeMeta,
+                                    overwrite: true, codeMeta.Confidence, token);
+                                run?.RecordSuccess();
+                            }
+                            await Task.Delay(250, token);
+                            continue;
+                        }
+
+                        // 剩下的只能走 TMDB：没配 key 就跳过（保持 Pending，配好后重跑即可），
+                        // 只留一条说明，不把「没配置」也算成失败。
+                        if (!tmdbReady)
+                        {
+                            run?.RecordNote("metadata provider is not configured (set media_tmdb_api_key); items without a code were skipped");
+                            await Task.Delay(250, token);
+                            continue;
+                        }
+
                         var results = await provider.SearchAsync(item.Title, item.Year, item.Type, language, token);
                         var best = PickBest(item, results);
                         if (best is null)

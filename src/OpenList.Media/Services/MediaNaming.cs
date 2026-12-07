@@ -295,12 +295,16 @@ internal static partial class MediaNaming
     [GeneratedRegex(@"[\[\(【（]\s*(?<l>[A-Za-z][A-Za-z0-9]{1,9})-(?<n>\d{2,7})\s*[\]\)】）]")]
     private static partial Regex BracketedCodeRegex();
 
+    // 收尾不用 \b：多段文件常写成 FC2-PPV-1234567_1 / SSIS-001_1，
+    // 数字后面的 _ 仍是单词字符，\b 会让整条正则匹配失败、条目的 Code 变成 null。
+    // 改成「后面不能紧跟字母或数字」—— 允许 _ - . 这类分段符，又不至于把 xxx123abc 当番号。
+
     /// <summary>FC2 系列编号，PPV 段可选。</summary>
-    [GeneratedRegex(@"\bFC2(?:[-_ ]?(?<ppv>PPV))?[-_ ]?(?<n>\d{6,10})\b", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"\bFC2(?:[-_ ]?(?<ppv>PPV))?[-_ ]?(?<n>\d{6,10})(?![0-9A-Za-z])", RegexOptions.IgnoreCase)]
     private static partial Regex Fc2CodeRegex();
 
     /// <summary>带连字符的常规编号：MIDE-883、ssis-007。</summary>
-    [GeneratedRegex(@"\b(?<l>[A-Za-z]{2,8})-(?<n>\d{2,7})\b")]
+    [GeneratedRegex(@"\b(?<l>[A-Za-z]{2,8})-(?<n>\d{2,7})(?![0-9A-Za-z])")]
     private static partial Regex PlainCodeRegex();
 
     /// <summary>字母数字连写：MIDE883、abp123。</summary>

@@ -124,8 +124,22 @@ internal static class CodeHttp
     private const string UserAgent =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36";
 
+    /// <summary>
+    /// 一次 GET 的结果：正文 + 跟随跳转之后的最终地址。
+    /// 最终地址是「站点有没有把我们踢到登录页」的唯一可靠信号 ——
+    /// 登录页本身返回 200，只看状态码会把登录页当成详情页来解析。
+    /// </summary>
+    /// <param name="Html">响应正文；非 2xx 或网络失败时为 null。</param>
+    /// <param name="FinalUri">跟随跳转后的地址；无法确定时为 null。</param>
+    public readonly record struct CodePageResponse(string? Html, Uri? FinalUri);
+
     /// <summary>GET 一段文本。非 2xx 一律返回 null —— 「取不到」和「站上没有」由上层区分。</summary>
     public static async Task<string?> GetStringAsync(
+        IHttpClientFactory factory, string url, string? cookie, CancellationToken ct)
+        => (await GetPageAsync(factory, url, cookie, ct)).Html;
+
+    /// <summary>GET 一个页面，同时带回最终地址（用于识别登录墙重定向）。</summary>
+    public static async Task<CodePageResponse> GetPageAsync(
         IHttpClientFactory factory, string url, string? cookie, CancellationToken ct)
     {
         try
@@ -140,17 +154,18 @@ internal static class CodeHttp
 
             var client = factory.CreateClient(ClientName);
             using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
-            if (!response.IsSuccessStatusCode) return null;
-            return await response.Content.ReadAsStringAsync(ct);
+            var finalUri = response.RequestMessage?.RequestUri;
+            if (!response.IsSuccessStatusCode) return new CodePageResponse(null, finalUri);
+            return new CodePageResponse(await response.Content.ReadAsStringAsync(ct), finalUri);
         }
         catch (HttpRequestException)
         {
-            return null;
+            return default;
         }
         catch (TaskCanceledException) when (!ct.IsCancellationRequested)
         {
             // HttpClient.Timeout 触发：这一家超时，交给链去记一笔。
-            return null;
+            return default;
         }
     }
 
