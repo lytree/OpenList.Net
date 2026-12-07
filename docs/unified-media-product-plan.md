@@ -357,7 +357,7 @@ Element Plus 是 VDOM 组件库，性能热点（el-table 内部）也在 VDOM �
 |---|---|
 | `types.ts` | `PreviewDef`（key/type/exts/provider/match/order/available）、`PreviewEntry`、`PreviewChildProps` |
 | `registry.ts` | 注册表 + `resolvePreviews` 排序 + `parseIframePreviews`/`convertUrl`（设置驱动的外部 iframe 预览） |
-| `PreviewHost.tsx` | 预览器切换（写 URL `?preview=`）、`onErrorCaptured` 收敛为提示、下载/新窗口/全屏 |
+| `PreviewHost.tsx` | 预览器切换（写 URL `?preview=`）、`onErrorCaptured` 收敛为提示、下载/新窗口/全屏（全屏按钮按状态换文案与强调色）；视频另有**剧院模式**开关，状态归宿主、与播放器工具条共用 |
 | `useTextContent.ts` | 流式取文本 + `TextDecoder` 多编码 + 字节缓存 |
 | 组件 ×10 | `ImagePreview` / `VideoPreview` / `AudioPreview` / `PdfPreview` / `MarkdownPreview` / `TextPreview` / `HtmlPreview` / `IframePreview` / `InfoPreview` / `DownloadPreview` |
 | `registry.spec.ts` | 13 用例：匹配优先级、兜底顺序、iframe 注入、`convertUrl` 变量 |
@@ -1056,7 +1056,7 @@ node scripts/verify-ops.mjs     # 后跑（会重建装置并改数据）
 | `api/media.ts` | 媒体域类型（对齐**线上字段名**：实体的 `CreatedAt` 没有 `[JsonPropertyName]`，线上是 `createdAt`）与全部浏览/状态端点封装 |
 | `pages/media/index.tsx` | 库页签（含跨库「全部」）+ 继续观看横滑条 + 海报网格 + 关键词防抖过滤 + 排序 + 复用自绘分页条 |
 | `pages/media/ItemDetail.tsx` | 详情页：backdrop 头图、NFO 元信息、收藏/看过/稍后/刮削（按 `manage_media` 权限显隐）、文件清单 |
-| `pages/media/MediaPlayer.tsx` | 内嵌播放器：原生 `<video>`、断点续播、倍速、播完自动下一文件 |
+| `pages/media/MediaPlayer.tsx` | 内嵌播放器：原生 `<video>`、断点续播、倍速、播完自动下一文件、**剧院模式**（铺满视口只留画面 + 工具条，Esc/按钮退出） |
 | `ItemEndpoints.cs` | 新增 `GET /api/media/items/{id}/image?kind=poster\|backdrop` |
 | `MediaLibraryService.cs` | `library_id=0` 跨库浏览（原来直接 404 "library not found"） |
 | `Program.cs` | JWT `OnMessageReceived` 补 `?access_token=` 回退 |

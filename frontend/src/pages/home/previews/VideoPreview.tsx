@@ -1,11 +1,22 @@
-import { computed, defineComponent, ref, watch, type PropType } from "vue"
+import {
+  computed,
+  defineComponent,
+  nextTick,
+  onMounted,
+  onUnmounted,
+  ref,
+  watch,
+  type PropType,
+} from "vue"
 import { useRoute, useRouter } from "vue-router"
-import { UiButton, UiSwitch, UiTag } from "~/ui"
+import { UiButton, UiIcon, UiSwitch } from "~/ui"
+import { Close, VideoPlay } from "~/ui/icons"
 import { pathDir, pathJoin } from "~/utils/path"
 import { humanSize } from "~/utils/format"
 import { useSettingsStore } from "~/stores/settings"
 import { t } from "~/i18n"
 import VideoJsStage from "~/components/player/VideoJsStage"
+import TheaterIcon from "~/components/player/TheaterIcon"
 import type { Obj } from "~/api/types"
 import type { PreviewChildProps } from "./types"
 
@@ -22,10 +33,14 @@ interface PlaylistEntry {
  *
  * 媒体源直接用 `/p/{path}`（后端签名代理，支持 Range，拖动进度条不会整份重下）。
  * 播放内核与媒体详情页共用 `VideoJsStage`（本地打包的 Video.js）：控制条、全屏、
- * 画中画、倍速与字幕都交给它，这里只保留「同目录切集 / 自动连播」这一层。
+ * 画中画、倍速与字幕都交给它，这里只保留「同目录切集 / 自动连播 / 视图模式」这一层。
  *
  * 播放列表：宿主会注入「同目录全部视频」，这是切上一集/下一集的主来源；
  * 后端 `related`（同目录同前缀兄弟）只在目录列表拿不到时兜底。
+ *
+ * **剧院模式**：状态由宿主（`PreviewHost`）持有 —— 右上角工具条与播放器下方工具条
+ * 都要能切换它，两处共用同一份状态才不会打架。这里只负责「处于剧院模式时的排布」
+ * 与退出动作（Esc / 关闭按钮）。
  */
 export default defineComponent({
   name: "VideoPreview",
@@ -35,8 +50,14 @@ export default defineComponent({
     path: { type: String, required: true },
     playlist: { type: Array as PropType<Obj[]>, default: () => [] },
     playlistPlay: { type: Function as PropType<(index: number) => void>, default: undefined },
+    /** 是否处于剧院模式（宿主持有，见文件头注释）。 */
+    theater: { type: Boolean, default: false },
   },
-  setup(props) {
+  emits: {
+    /** 请求切换剧院模式；真正的状态写回由宿主完成。 */
+    theaterChange: (_open: boolean) => true,
+  },
+  setup(props, { emit }) {
     const route = useRoute()
     const router = useRouter()
     const settings = useSettingsStore()
@@ -46,6 +67,7 @@ export default defineComponent({
 
     const autoNext = ref(localStorage.getItem(AUTO_NEXT_KEY) !== "false")
     const failed = ref(false)
+    const listRef = ref<HTMLElement | null>(null)
 
     // 宿主切换播放列表条目时组件不重建（只有 path/src 变化），失败态要跟着新片源复位。
     watch(
@@ -113,8 +135,82 @@ export default defineComponent({
       localStorage.setItem(AUTO_NEXT_KEY, String(autoNext.value))
     }
 
+    // ---- 剧院模式 --------------------------------------------------------
+    /**
+     * 剧院模式开关的「本地位」：宿主会给 `theater` 并接 `theaterChange`，
+     * 但组件也想在没接监听时自洽（否则点按钮毫无反应）。两边同步见下面的 watch。
+     */
+    const theaterOpen = ref(props.theater)
+    watch(
+      () => props.theater,
+      (open) => {
+        theaterOpen.value = open
+      },
+    )
+
+    /** 当前集滚进可视区：剧院模式下列表是独立滚动容器，切集后不跟过去就找不到。 */
+    function revealActive() {
+      void nextTick(() => {
+        const row = listRef.value?.querySelector(".ol-playlist-row.is-active") as HTMLElement | null
+        row?.scrollIntoView?.({ block: "nearest" })
+      })
+    }
+
+    function setTheater(open: boolean) {
+      if (theaterOpen.value === open) return
+      theaterOpen.value = open
+      emit("theaterChange", open)
+    }
+
+    function closeTheater() {
+      setTheater(false)
+    }
+
+    // 剧院模式铺满视口：锁住页面滚动，否则滚轮会滚到被盖住的背景内容。
+    watch(
+      theaterOpen,
+      (open) => {
+        document.body.classList.toggle("ol-theater-lock", open)
+        if (open) revealActive()
+      },
+      { immediate: true },
+    )
+
+    // 切集（列表换行）后也把当前集带到视野里。
+    watch(currentIndex, () => {
+      if (theaterOpen.value) revealActive()
+    })
+
+    function onKeydown(event: KeyboardEvent) {
+      if (event.key !== "Escape" || !theaterOpen.value) return
+      event.preventDefault()
+      closeTheater()
+    }
+
+    onMounted(() => window.addEventListener("keydown", onKeydown))
+
+    onUnmounted(() => {
+      window.removeEventListener("keydown", onKeydown)
+      document.body.classList.remove("ol-theater-lock")
+    })
+
     return () => (
-      <div class="ol-video-preview">
+      <div class={["ol-video-preview", theaterOpen.value && "is-theater"]}>
+        {/* 剧院模式的标题行：铺满视口后需要知道「现在在放什么」，以及一个明确的出口。 */}
+        {theaterOpen.value ? (
+          <div class="ol-theater-head">
+            <span class="ol-theater-title" title={props.obj.name}>
+              {props.obj.name}
+            </span>
+            <button type="button" class="ol-theater-exit" onClick={closeTheater}>
+              <UiIcon>
+                <Close />
+              </UiIcon>
+              {t("global.exit_theater")}
+            </button>
+          </div>
+        ) : null}
+
         <div class="ol-media-stage">
           {failed.value ? (
             <div class="ol-preview-empty">{t("home.preview.play_failed")}</div>
@@ -145,21 +241,50 @@ export default defineComponent({
             <UiButton size="small" disabled={playlist.value.length <= 1} onClick={playNext}>
               {t("home.preview.next")}
             </UiButton>
+            <span title={theaterOpen.value ? t("global.exit_theater") : t("global.theater")}>
+              <UiButton
+                size="small"
+                type={theaterOpen.value ? "primary" : "default"}
+                onClick={() => setTheater(!theaterOpen.value)}
+              >
+                <UiIcon>
+                  <TheaterIcon />
+                </UiIcon>
+              </UiButton>
+            </span>
           </div>
         </div>
 
+        {/* 播放列表：竖向列表（每行序号 + 文件名 + 大小），剧院模式下列表移到右侧栏。 */}
         {playlist.value.length > 1 && (
-          <div class="ol-playlist">
-            {playlist.value.map((item, index) => (
-              <UiTag
-                key={item.name}
-                size="small"
-                class="ol-playlist-item"
-                onClick={() => playAt(index)}
-              >
-                <span title={`${item.name} · ${humanSize(item.size ?? 0)}`}>{item.name}</span>
-              </UiTag>
-            ))}
+          <div class="ol-playlist-panel">
+            <div class="ol-playlist-head">
+              <UiIcon>
+                <VideoPlay />
+              </UiIcon>
+              <span>{t("global.playlist")}</span>
+              <span class="ol-playlist-count">{playlist.value.length}</span>
+            </div>
+            <ul class="ol-playlist" ref={listRef}>
+              {playlist.value.map((item, index) => (
+                <li key={item.name}>
+                  <button
+                    type="button"
+                    class={["ol-playlist-row", index === currentIndex.value && "is-active"]}
+                    aria-current={index === currentIndex.value ? "true" : undefined}
+                    onClick={() => playAt(index)}
+                  >
+                    <span class="ol-playlist-index">{String(index + 1).padStart(2, "0")}</span>
+                    <span class="ol-playlist-name" title={item.name}>
+                      {item.name}
+                    </span>
+                    {(item.size ?? 0) > 0 ? (
+                      <span class="ol-playlist-size">{humanSize(item.size ?? 0)}</span>
+                    ) : null}
+                  </button>
+                </li>
+              ))}
+            </ul>
           </div>
         )}
       </div>

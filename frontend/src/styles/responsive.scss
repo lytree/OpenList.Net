@@ -175,6 +175,21 @@
     padding: var(--ol-space-1) var(--ol-space-2);
   }
 
+  /* ---- 剧院模式：手机上放不下右栏，列表收起，切集靠上一个/下一个 ---- */
+  .ol-video-preview.is-theater {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "head"
+      "stage"
+      "bar";
+    padding: var(--ol-space-2);
+    gap: var(--ol-space-2);
+  }
+
+  .ol-video-preview.is-theater .ol-playlist-panel {
+    display: none;
+  }
+
   /* ---- 权限位复选框：手机上单列 ---- */
   .ol-perm-grid {
     grid-template-columns: 1fr;

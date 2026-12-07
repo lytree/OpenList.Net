@@ -1,7 +1,18 @@
-import { computed, defineComponent, h, onErrorCaptured, ref, watch, type PropType } from "vue"
+import {
+  computed,
+  defineComponent,
+  h,
+  onErrorCaptured,
+  onMounted,
+  onUnmounted,
+  ref,
+  watch,
+  type PropType,
+} from "vue"
 import { useRoute, useRouter } from "vue-router"
 import { UiAlert, UiButton, UiIcon, UiSelect, UiSelectOption, UiTag } from "~/ui"
 import { Download, FullScreen, Link, Refresh } from "~/ui/icons"
+import TheaterIcon from "~/components/player/TheaterIcon"
 import { useSettingsStore } from "~/stores/settings"
 import { humanSize, formatTime } from "~/utils/format"
 import { downloadLink, rawLink } from "~/utils/link"
@@ -42,6 +53,9 @@ export default defineComponent({
     const route = useRoute()
     const router = useRouter()
     const settings = useSettingsStore()
+
+    /** 剧院模式：只对视频有意义，状态放在宿主 —— 右上角工具条与播放器工具条都要切换它。 */
+    const theater = ref(false)
 
     /** 四类可配置扩展名（`audio_types` 等）：配了就整表替换内置表。 */
     const typeExts = computed<TypeExtMap>(() => ({
@@ -142,6 +156,15 @@ export default defineComponent({
       })
     }
 
+    /**
+     * 换预览器（视频 → 图片 / 文本）时剧院模式必须复位：否则离开视频后整页仍被
+     * 锁定滚动，而铺满视口的容器已经不存在。换集（只有 `path` 变化）不算，剧院保持不变。
+     */
+    watch(
+      () => current.value?.key,
+      () => (theater.value = false),
+    )
+
     // ---- 子组件异常收敛 -------------------------------------------------
     const error = ref("")
     onErrorCaptured((err) => {
@@ -159,6 +182,20 @@ export default defineComponent({
 
     const stageRef = ref<HTMLElement | null>(null)
     const reloadTick = ref(0)
+
+    /**
+     * 全屏状态：按钮要跟着变 —— 全屏时换文案与强调色，否则同一颗按钮
+     * 在两种状态下长得一模一样，看不出当前处于哪一档（退出全屏只能靠猜）。
+     */
+    const isFullscreen = ref(false)
+
+    function syncFullscreen() {
+      isFullscreen.value = Boolean(stageRef.value) && document.fullscreenElement === stageRef.value
+    }
+
+    onMounted(() => document.addEventListener("fullscreenchange", syncFullscreen))
+    onUnmounted(() => document.removeEventListener("fullscreenchange", syncFullscreen))
+
     function toggleFullscreen() {
       const el = stageRef.value
       if (!el) return
@@ -187,7 +224,14 @@ export default defineComponent({
       // 播放列表只注入给认这两个 prop 的图片/视频预览器，
       // 否则会作为普通 attrs 落到其它预览器根节点上
       if (!mediaKind.value) return base
-      return { ...base, playlist: playlist.value, playlistPlay }
+      const media = { ...base, playlist: playlist.value, playlistPlay }
+      // 剧院模式只有视频预览实现；图片预览没有这套排布，别把控制它的 prop 递过去
+      if (mediaKind.value !== "video") return media
+      return {
+        ...media,
+        theater: theater.value,
+        onTheaterChange: (open: boolean) => (theater.value = open),
+      }
     })
 
     return () => {
@@ -250,15 +294,41 @@ export default defineComponent({
                 </UiIcon>
                 {t("home.toolbar.download")}
               </UiButton>
-              <UiButton size="small" onClick={toggleFullscreen}>
-                <UiIcon>
-                  <FullScreen />
-                </UiIcon>
-              </UiButton>
+              {/*
+                视频才有剧院模式：右上角只放「切换视图」的开关，图标保持与播放器工具条一致。
+                剧场态下这颗按钮会被铺满视口的播放器盖住，出口在播放器自己的标题行。
+                原生 title 不能直接挂组件（TSX 类型拒绝），包一层 span 承载提示。
+              */}
+              {mediaKind.value === "video" ? (
+                <span title={theater.value ? t("global.exit_theater") : t("global.theater")}>
+                  <UiButton
+                    size="small"
+                    type={theater.value ? "primary" : "default"}
+                    onClick={() => (theater.value = !theater.value)}
+                  >
+                    <UiIcon>
+                      <TheaterIcon />
+                    </UiIcon>
+                  </UiButton>
+                </span>
+              ) : null}
+              <span
+                title={isFullscreen.value ? t("home.preview.exit_fullscreen") : t("home.preview.fullscreen")}
+              >
+                <UiButton
+                  size="small"
+                  type={isFullscreen.value ? "primary" : "default"}
+                  onClick={toggleFullscreen}
+                >
+                  <UiIcon>
+                    <FullScreen />
+                  </UiIcon>
+                </UiButton>
+              </span>
             </div>
           </div>
 
-          <div class="ol-preview-stage" ref={stageRef}>
+          <div class={["ol-preview-stage", mediaKind.value === "video" && "is-video"]} ref={stageRef}>
             {error.value ? (
               <UiAlert
                 type="error"

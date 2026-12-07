@@ -1568,19 +1568,101 @@ html.dark .ol-auth-blob {
   background: #000;
 }
 
-.ol-playlist {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--ol-space-2);
-  padding: var(--ol-space-3);
+/* ---- 播放列表（竖向列表） ----
+ * 以前是同目录视频排成一行标签，集数一多就折行、也看不出「当前第几集」；
+ * 现在固定成列表：序号（等宽数字）+ 文件名 + 大小，当前集高亮。
+ */
+.ol-playlist-panel {
+  padding: var(--ol-space-2) var(--ol-space-3) var(--ol-space-3);
   border-top: 1px solid var(--ol-border);
 }
 
-.ol-playlist-item {
+.ol-playlist-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: var(--ol-space-2) 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ol-text-secondary);
+}
+
+.ol-playlist-head .ui-icon {
+  color: var(--ol-brand);
+}
+
+.ol-playlist-count {
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ol-text-muted);
+  background: var(--ol-bg-tint-light);
+}
+
+.ol-playlist {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 240px;
+  overflow: auto;
+}
+
+.ol-playlist-row {
+  display: flex;
+  align-items: center;
+  gap: var(--ol-space-2);
+  width: 100%;
+  padding: 6px var(--ol-space-2);
+  border: 0;
+  border-radius: var(--ol-radius-sm);
+  background: transparent;
+  color: var(--ol-text);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
   cursor: pointer;
-  max-width: 260px;
+}
+
+.ol-playlist-row:hover {
+  background: var(--ol-bg-tint-light);
+}
+
+.ol-playlist-row.is-active {
+  background: var(--ol-brand-light-9);
+  color: var(--ol-brand);
+  font-weight: 600;
+}
+
+.ol-playlist-index {
+  flex: none;
+  width: 22px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ol-text-muted);
+}
+
+.ol-playlist-row.is-active .ol-playlist-index {
+  color: var(--ol-brand);
+}
+
+.ol-playlist-name {
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ol-playlist-size {
+  flex: none;
+  font-size: 11px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  color: var(--ol-text-muted);
 }
 
 .ol-audio-preview {
@@ -3495,11 +3577,245 @@ html.dark .ol-grid-check {
   max-width: calc((100vh - 170px) * 16 / 9);
 }
 
+/* ---- 视频全屏：铺满整屏、黑底 ----
+ * 原生全屏下视频不按 16:9 反推宽度，而是吃满可用高度（竖屏素材靠 object-fit 留黑边），
+ * 否则全屏后画面还是中间那一块，跟「全屏」这个动作的预期不符。
+ * 播放列表在全屏里收起：切集交给工具条的上一个/下一个。
+ */
+.ol-preview-stage.is-video:fullscreen {
+  padding: 0;
+  background: #000;
+}
+
+.ol-preview-stage.is-video:fullscreen .ol-video-preview {
+  height: 100%;
+}
+
+.ol-preview-stage.is-video:fullscreen .ol-media-stage {
+  flex: 1;
+  min-height: 0;
+}
+
+.ol-preview-stage.is-video:fullscreen .ol-video-preview .ol-vjs-host {
+  flex: 1;
+  height: 100%;
+  min-height: 0;
+}
+
+.ol-preview-stage.is-video:fullscreen .ol-video-preview .ol-vjs-host .video-js {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  aspect-ratio: auto;
+  border-radius: 0;
+}
+
+.ol-preview-stage.is-video:fullscreen .ol-video-preview .ol-preview-toolbar {
+  padding: var(--ol-space-2) var(--ol-space-4);
+  border-top: 1px solid rgba(255, 255, 255, 0.14);
+  border-bottom: 0;
+  background: #000;
+  color: #fff;
+}
+
+.ol-preview-stage.is-video:fullscreen .ol-preview-hint {
+  color: rgba(255, 255, 255, 0.66);
+}
+
+.ol-preview-stage.is-video:fullscreen .ol-playlist-panel {
+  display: none;
+}
+
+/* ---- 剧院模式（视频预览） ----
+ * 不换路由、不挪 DOM：只把 `.ol-video-preview` 从「卡片里的竖向排布」改成
+ * 「铺满视口的网格」，播放器独占左栏、播放列表移到右栏。视频元素原地不动，
+ * 所以切换模式不会打断播放（重建播放器会从头开始）。
+ */
+body.ol-theater-lock {
+  overflow: hidden;
+}
+
+.ol-video-preview.is-theater {
+  position: fixed;
+  inset: 0;
+  z-index: 900;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-areas:
+    "head head"
+    "stage side"
+    "bar side";
+  gap: var(--ol-space-3) var(--ol-space-4);
+  padding: var(--ol-space-4);
+  background: #0a0a0b;
+  color: #fff;
+}
+
+.ol-theater-head {
+  grid-area: head;
+  display: flex;
+  align-items: center;
+  gap: var(--ol-space-3);
+  min-width: 0;
+}
+
+.ol-theater-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+  font-weight: 600;
+  color: #fff;
+}
+
+.ol-theater-exit {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  padding: 4px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  border-radius: var(--ol-radius-sm);
+  background: transparent;
+  color: rgba(255, 255, 255, 0.86);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.ol-theater-exit:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+}
+
+.ol-video-preview.is-theater .ol-media-stage {
+  grid-area: stage;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  border-radius: var(--ol-radius-md);
+}
+
+.ol-video-preview.is-theater .ol-vjs-host {
+  flex: 1;
+  height: 100%;
+  min-height: 0;
+}
+
+.ol-video-preview.is-theater .ol-vjs-host .video-js {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  aspect-ratio: auto;
+  border-radius: 0;
+}
+
+.ol-video-preview.is-theater .ol-preview-toolbar {
+  grid-area: bar;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #fff;
+}
+
+.ol-video-preview.is-theater .ol-preview-hint {
+  color: rgba(255, 255, 255, 0.66);
+}
+
+.ol-video-preview.is-theater .ol-playlist-panel {
+  grid-area: side;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: var(--ol-radius-md);
+  overflow: hidden;
+}
+
+.ol-video-preview.is-theater .ol-playlist-head {
+  flex: none;
+  padding: var(--ol-space-2) var(--ol-space-3);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  color: rgba(255, 255, 255, 0.8);
+}
+
+.ol-video-preview.is-theater .ol-playlist {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+  padding: var(--ol-space-2);
+}
+
+.ol-video-preview.is-theater .ol-playlist-row {
+  color: rgba(255, 255, 255, 0.82);
+}
+
+.ol-video-preview.is-theater .ol-playlist-row:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.ol-video-preview.is-theater .ol-playlist-row.is-active {
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
+}
+
+.ol-video-preview.is-theater .ol-playlist-index,
+.ol-video-preview.is-theater .ol-playlist-size {
+  color: rgba(255, 255, 255, 0.5);
+}
+
+.ol-video-preview.is-theater .ol-playlist-row.is-active .ol-playlist-index {
+  color: #fff;
+}
+
+.ol-video-preview.is-theater .ol-playlist-count {
+  color: rgba(255, 255, 255, 0.8);
+  background: rgba(255, 255, 255, 0.14);
+}
+
 /* 视频与浮层（片头标题卡 / 下一集）的定位容器。 */
 .ol-mediaplayer-stage {
   position: relative;
   display: flex;
   flex-direction: column;
+}
+
+/* 剧院模式：详情页里铺满视口，画面吃满高度；工具条在深色底上改浅色文字。 */
+.ol-mediaplayer.is-theater {
+  position: fixed;
+  inset: 0;
+  z-index: 900;
+  padding: var(--ol-space-3) var(--ol-space-4);
+  background: #0a0a0b;
+}
+
+.ol-mediaplayer.is-theater .ol-mediaplayer-bar {
+  color: rgba(255, 255, 255, 0.8);
+}
+
+.ol-mediaplayer.is-theater .ol-mediaplayer-title {
+  color: #fff;
+}
+
+.ol-mediaplayer.is-theater .ol-mediaplayer-stage {
+  flex: 1;
+  min-height: 0;
+}
+
+.ol-mediaplayer.is-theater .ol-vjs-host {
+  flex: 1;
+  min-height: 0;
+}
+
+.ol-mediaplayer.is-theater .ol-vjs-host .video-js {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  aspect-ratio: auto;
 }
 
 /* 控制条配色沿用站点品牌色，其余交给 Video.js 自带皮肤。 */

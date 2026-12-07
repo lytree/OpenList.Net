@@ -121,4 +121,13 @@ export interface PreviewChildProps extends PreviewProps {
   playlist?: Obj[]
   /** 仅图片/视频预览使用：切到播放列表的指定下标（真正的导航由宿主改 URL 完成）。 */
   playlistPlay?: (index: number) => void
+  /**
+   * 仅视频预览使用：是否处于剧院模式（铺满视口，列表移到右侧栏）。
+   *
+   * 状态归宿主所有 —— 右上角工具条与播放器工具条都要能切换它；
+   * 切换请求由子组件 `emit("theaterChange")`，宿主写回这个 prop。
+   */
+  theater?: boolean
+  /** 仅视频预览使用：剧院模式切换请求的回调（与 `theater` 配套）。 */
+  onTheaterChange?: (open: boolean) => void
 }

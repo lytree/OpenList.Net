@@ -1,6 +1,7 @@
 import { computed, defineComponent, onMounted, onUnmounted, ref, watch, type PropType } from "vue"
 import { UiButton, UiDropdown, UiDropdownItem, UiDropdownMenu, UiIcon, UiTag } from "~/ui"
 import { Close, RefreshRight } from "~/ui/icons"
+import TheaterIcon from "~/components/player/TheaterIcon"
 import {
   buildExternalPlayerUrl,
   type ExternalPlayer,
@@ -79,6 +80,33 @@ export default defineComponent({
       rotation.value = (rotation.value + 90) % 360
     }
 
+    // ---- 剧院模式 --------------------------------------------------------
+    /**
+     * 铺满视口、画面顶到可用高度（右侧不再有别的内容），退出用同一颗按钮或 Esc。
+     * 与首页视频预览的剧院模式是同一套语义：不改页面路由，纯前端视图切换。
+     */
+    const theater = ref(false)
+
+    function toggleTheater() {
+      theater.value = !theater.value
+    }
+
+    watch(
+      theater,
+      (open) => {
+        // 铺满视口后锁住页面滚动，否则滚轮会滚到被盖住的详情页
+        document.body.classList.toggle("ol-theater-lock", open)
+        if (open) pokeBar()
+      },
+      // 不用 immediate：初始态是「关」，而且这时工具条的时间器还没建好
+    )
+
+    function onKeydown(event: KeyboardEvent) {
+      if (event.key !== "Escape" || !theater.value) return
+      event.preventDefault()
+      theater.value = false
+    }
+
     // ---- 片头标题卡 / 工具条收起 / 下一集浮层 --------------------------
     /** 片头标题卡：起播后显示 5 秒（CSS 动画负责淡出，计时到点卸载）。 */
     const showTitleCard = ref(false)
@@ -101,6 +129,8 @@ export default defineComponent({
     let barTimer: ReturnType<typeof setTimeout> | null = null
 
     function hideBarLater() {
+      // 剧院模式里工具条是唯一的出口（关闭 / 退出剧院 / 旋转），不自动收起
+      if (theater.value) return
       if (barTimer) clearTimeout(barTimer)
       barTimer = setTimeout(() => {
         barTimer = null
@@ -172,16 +202,25 @@ export default defineComponent({
       },
     )
 
-    onMounted(pokeBar)
+    onMounted(() => {
+      pokeBar()
+      window.addEventListener("keydown", onKeydown)
+    })
 
     onUnmounted(() => {
+      window.removeEventListener("keydown", onKeydown)
+      document.body.classList.remove("ol-theater-lock")
       if (titleTimer) clearTimeout(titleTimer)
       if (barTimer) clearTimeout(barTimer)
       // 最后位置由 VideoJsStage 在 dispose 前上报，这里不再重复读 DOM。
     })
 
     return () => (
-      <div class="ol-mediaplayer" onMousemove={pokeBar} onMouseleave={leaveBar}>
+      <div
+        class={["ol-mediaplayer", theater.value && "is-theater"]}
+        onMousemove={pokeBar}
+        onMouseleave={leaveBar}
+      >
         {/* 工具条：3 秒无操作收起（`.is-hidden` 只改透明度/位移，不影响布局跳变）。 */}
         <div class={["ol-mediaplayer-bar", !barVisible.value && "is-hidden"]} aria-hidden={!barVisible.value}>
           <span class="ol-mediaplayer-title">{props.title}</span>
@@ -215,6 +254,18 @@ export default defineComponent({
             <UiButton size="small" text={true} onClick={rotate}>
               <UiIcon style={{ transform: `rotate(${rotation.value}deg)` }}>
                 <RefreshRight />
+              </UiIcon>
+            </UiButton>
+          </span>
+          <span title={theater.value ? t("global.exit_theater") : t("global.theater")}>
+            <UiButton
+              size="small"
+              text={true}
+              type={theater.value ? "primary" : "default"}
+              onClick={toggleTheater}
+            >
+              <UiIcon>
+                <TheaterIcon />
               </UiIcon>
             </UiButton>
           </span>
