@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using OpenList.Core.Interfaces;
 using OpenList.Core.Models;
+using OpenList.Infrastructure.Backup;
 using OpenList.Infrastructure.Data;
 using OpenList.Infrastructure.Tasks;
 
@@ -32,6 +33,7 @@ public sealed class TaskService : ITaskService
     private readonly TimeProvider _time;
     private readonly ITaskConcurrencyProvider? _concurrency;
     private readonly IServiceScopeFactory? _scopes;
+    private readonly BackupMaintenanceGate? _maintenance;
     private readonly ILogger<TaskService>? _logger;
     private readonly ConcurrentDictionary<string, TaskRecord> _tasks = new();
     private readonly ConcurrentDictionary<string, CancellationTokenSource> _cts = new();
@@ -51,12 +53,14 @@ public sealed class TaskService : ITaskService
         TimeProvider? time = null,
         ITaskConcurrencyProvider? concurrency = null,
         IServiceScopeFactory? scopes = null,
-        ILogger<TaskService>? logger = null)
+        ILogger<TaskService>? logger = null,
+        BackupMaintenanceGate? maintenance = null)
     {
         _time = time ?? TimeProvider.System;
         _concurrency = concurrency;
         _scopes = scopes;
         _logger = logger;
+        _maintenance = maintenance;
     }
 
     /// <summary>
@@ -221,6 +225,8 @@ public sealed class TaskService : ITaskService
         if (rec.Work is null)
             return Resp.Fail("task cannot be retried after server restart", RespCodes.BadRequest);
 
+        rec.MaintenanceLease ??= _maintenance?.EnterBackgroundOperation();
+
         // 重置状态并重新执行原始工作。
         rec.Info.State = TaskState.Pending;
         rec.Info.Error = null;
@@ -235,9 +241,18 @@ public sealed class TaskService : ITaskService
         rec.Cts = cts;
         _cts[tid] = cts;
 
-        await PersistAsync(rec);
-        ScheduleRun(tid, rec);
-        return Resp.Ok();
+        try
+        {
+            await PersistAsync(rec);
+            ScheduleRun(tid, rec);
+            return Resp.Ok();
+        }
+        catch
+        {
+            rec.MaintenanceLease?.Dispose();
+            rec.MaintenanceLease = null;
+            throw;
+        }
     }
 
     /// <summary>
@@ -270,13 +285,57 @@ public sealed class TaskService : ITaskService
             Work = work,
             Cts = cts,
         };
-        _tasks[tid] = rec;
+        try
+        {
+            rec.MaintenanceLease = _maintenance?.EnterBackgroundOperation();
+            _cts[tid] = cts;
+            _tasks[tid] = rec;
+            // 先落库再调度：任务通常在毫秒级完成，先写一条 Pending 记录能保证
+            // 「创建成功但立即结束」的任务也不会漏掉；后续状态转换会覆盖这一行。
+            await PersistAsync(rec);
+            ScheduleRun(tid, rec);
+            return tid;
+        }
+        catch
+        {
+            rec.MaintenanceLease?.Dispose();
+            rec.MaintenanceLease = null;
+            _tasks.TryRemove(tid, out _);
+            _cts.TryRemove(tid, out _);
+            cts.Dispose();
+            throw;
+        }
+    }
 
-        // 先落库再调度：任务通常在毫秒级完成，先写一条 Pending 记录能保证
-        // 「创建成功但立即结束」的任务也不会漏掉；后续状态转换会覆盖这一行。
-        await PersistAsync(rec);
-        ScheduleRun(tid, rec);
-        return tid;
+    /// <summary>
+    /// 完整数据库恢复提交后丢弃旧进程内任务记录。已结束任务的 Work 与旧 Id 不应在新库上重试，
+    /// 正在运行的任务在恢复前已被维护门拒绝，因此这里只处理已结束/已取消的残留记录。
+    /// </summary>
+    public async Task ReloadAfterRestoreAsync()
+    {
+        // 调用方仍持有恢复独占许可，因此这里不会与新的任务创建/释放竞争。
+        foreach (var rec in _tasks.Values)
+        {
+            rec.Removed = true;
+            rec.MaintenanceLease?.Dispose();
+            rec.MaintenanceLease = null;
+        }
+        foreach (var cts in _cts.Values) cts.Dispose();
+        _tasks.Clear();
+        _cts.Clear();
+        if (_scopes is null) return;
+        await using var scope = _scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+        var rows = await db.BackgroundTasks.AsNoTracking().ToListAsync();
+        var maxSeq = 0;
+        foreach (var row in rows)
+        {
+            var dash = row.Id.LastIndexOf('-');
+            if (dash >= 0 && int.TryParse(row.Id[(dash + 1)..], out var n) && n > maxSeq)
+                maxSeq = n;
+            _tasks[row.Id] = new TaskRecord { Info = MapToInfo(row) };
+        }
+        if (maxSeq > Volatile.Read(ref _seq)) _seq = maxSeq;
     }
 
     /// <summary>查询任务创建者；任务不存在返回 null。</summary>
@@ -353,6 +412,8 @@ public sealed class TaskService : ITaskService
             _cts.TryRemove(tid, out _);
             // 已删除的任务不再回写：否则并发删除之后迟到的收尾写入会把记录插回去。
             await PersistAsync(rec);
+            rec.MaintenanceLease?.Dispose();
+            rec.MaintenanceLease = null;
         }
     }
 
@@ -535,6 +596,7 @@ public sealed class TaskService : ITaskService
         public DateTimeOffset LastPersistedAt { get; set; }
         /// <summary>已被删除：迟到的状态写入不得把该行重新插回库里。</summary>
         public volatile bool Removed;
+        public IDisposable? MaintenanceLease;
     }
 
     /// <summary>

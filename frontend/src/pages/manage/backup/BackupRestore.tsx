@@ -22,8 +22,10 @@ import {
 import type { Meta, SettingItem, StorageWithDriver } from "~/api/types"
 import {
   backupFileName,
+  canConfirmFullRestore,
   countBackup,
   openBackup,
+  parseBackupText,
   reconcile,
   restorableSettings,
   sealBackup,
@@ -33,6 +35,13 @@ import {
   type OpenFailure,
 } from "~/utils/backup"
 import { useSettingsStore } from "~/stores/settings"
+import { useUserStore } from "~/stores/user"
+import {
+  exportFullBackup,
+  previewFullBackup,
+  restoreFullBackup,
+  type FullBackupPreview,
+} from "~/api/backup"
 import { t } from "~/i18n"
 
 /**
@@ -86,6 +95,16 @@ export default defineComponent({
   name: "BackupRestorePage",
   setup() {
     const settingsStore = useSettingsStore()
+    const userStore = useUserStore()
+
+    const fullPassword = ref("")
+    const fullExporting = ref(false)
+    const fullFile = ref<File | null>(null)
+    const fullRestorePassword = ref("")
+    const fullPreview = ref<FullBackupPreview | null>(null)
+    const fullBusy = ref(false)
+    const fullFileInput = ref<HTMLInputElement | null>(null)
+    const fullResult = ref<{ rows: number; safety: string | null; warnings: string[] } | null>(null)
 
     const password = ref("")
     const backingUp = ref(false)
@@ -108,6 +127,102 @@ export default defineComponent({
       const file = restoreFile.value
       return file ? `${file.name} · ${(file.size / 1024).toFixed(1)} KB` : ""
     })
+
+    // ---------------------------------------------------------------------
+    // 完整数据库逻辑备份（ZIP；与下方旧三配置 JSON 流程并存）
+    // ---------------------------------------------------------------------
+
+    function saveBlob(blob: Blob, name: string) {
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement("a")
+      a.href = url
+      a.download = name
+      a.click()
+      setTimeout(() => URL.revokeObjectURL(url), 0)
+    }
+
+    async function doFullExport() {
+      if (fullExporting.value) return
+      fullExporting.value = true
+      try {
+        const blob = await exportFullBackup(fullPassword.value)
+        saveBlob(blob, `openlist-full-${new Date().toISOString().replace(/[:.]/g, "-")}.zip`)
+        toast.success(t("backup.full_export_saved"))
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : t("backup.full_failed"))
+      } finally {
+        fullExporting.value = false
+      }
+    }
+
+    function pickFullFile(file: File) {
+      if (!/\.zip$/i.test(file.name)) {
+        toast.warning(t("backup.only_zip"))
+        return
+      }
+      fullFile.value = file
+      fullPreview.value = null
+      fullResult.value = null
+    }
+
+    function onFullFilePicked(event: Event) {
+      const input = event.target as HTMLInputElement
+      const file = input.files?.[0]
+      if (file) pickFullFile(file)
+      input.value = ""
+    }
+
+    async function doFullPreview() {
+      if (!fullFile.value || fullBusy.value) return
+      fullBusy.value = true
+      fullResult.value = null
+      try {
+        const resp = await previewFullBackup(fullFile.value, fullRestorePassword.value)
+        if (resp.code !== 200 || !resp.data) {
+          toast.error(resp.message || t("backup.full_preview_failed"))
+          return
+        }
+        fullPreview.value = resp.data
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : t("backup.full_failed"))
+      } finally {
+        fullBusy.value = false
+      }
+    }
+
+    async function doFullRestore() {
+      const file = fullFile.value
+      const preview = fullPreview.value
+      if (!file || !preview || !canConfirmFullRestore(preview) || fullBusy.value) return
+      const confirmed = await confirm({
+        title: t("backup.full_confirm_title"),
+        description: t("backup.full_confirm_body", { rows: preview.totalRows }),
+        confirmText: t("backup.full_confirm_restore"),
+        cancelText: t("global.cancel"),
+        danger: true,
+      })
+      if (!confirmed) return
+
+      fullBusy.value = true
+      try {
+        const result = await restoreFullBackup(file, fullRestorePassword.value)
+        fullResult.value = {
+          rows: result.restoredRows,
+          safety: result.safetyBackupFile,
+          warnings: result.warnings.filter((warning) => !fullPreview.value?.warnings.includes(warning)),
+        }
+        toast.success(t("backup.full_restore_success"))
+        // 管理员账号/密码可能已被备份替换；直接清除本地凭据，避免使用已失效 token。
+        userStore.clear()
+        window.setTimeout(() => {
+          window.location.assign("/@login?redirect=%2F%40manage%2Fbackup-restore")
+        }, 1200)
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : t("backup.full_restore_failed"))
+      } finally {
+        fullBusy.value = false
+      }
+    }
 
     // ---------------------------------------------------------------------
     // 采集 / 备份
@@ -211,7 +326,15 @@ export default defineComponent({
       logs.value = []
       summary.value = []
       try {
-        const opened = openBackup(await file.text(), restorePassword.value)
+        const text = await file.text()
+        // 双重防线：扩展名过滤之外，ZIP/无效内容也不进入旧 JSON 解密与恢复流程。
+        const parsed = parseBackupText(text)
+        if (!parsed.ok) {
+          log("error", t(FAILURE_TEXT[parsed.reason]))
+          if (/^PK/.test(text)) toast.warning(t("backup.only_zip"))
+          return
+        }
+        const opened = openBackup(text, restorePassword.value)
         if (!opened.ok) {
           log("error", t(FAILURE_TEXT[opened.reason]))
           return
@@ -395,6 +518,117 @@ export default defineComponent({
           closable={false}
           title={t("backup.intro")}
         />
+
+        <UiCard shadow="never" class="ol-br-card ol-br-full">
+          <div class="ol-br-card-head">
+            <span class="ol-br-card-title">{t("backup.full_title")}</span>
+            <span class="ol-br-card-note">{t("backup.full_note")}</span>
+          </div>
+          <UiAlert type="warning" showIcon={true} closable={false} title={t("backup.full_media_warning")} />
+          <div class="ol-br-full-grid">
+            <div class="ol-br-full-col">
+              <label class="ol-br-label">{t("backup.full_export_password")}</label>
+              <UiInput
+                modelValue={fullPassword.value}
+                onUpdate:modelValue={(v: string) => (fullPassword.value = v)}
+                type="password"
+                showPassword={true}
+                clearable={true}
+                placeholder={t("backup.full_password_placeholder")}
+              />
+              <div class="ol-field-help">{t("backup.full_export_hint")}</div>
+              <UiButton type="primary" loading={fullExporting.value} onClick={() => void doFullExport()}>
+                <UiIcon style={{ marginRight: "4px" }}><Download /></UiIcon>
+                {t("backup.full_export")}
+              </UiButton>
+            </div>
+            <div class="ol-br-full-col">
+              <label class="ol-br-label">{t("backup.full_restore_file")}</label>
+              <input
+                ref={fullFileInput}
+                type="file"
+                accept=".zip,application/zip"
+                class="ol-br-file-input"
+                onChange={onFullFilePicked}
+              />
+              <div class="ol-br-full-file">
+                <span>{fullFile.value?.name ?? t("backup.full_no_file")}</span>
+                <UiButton size="small" onClick={() => fullFileInput.value?.click()}>
+                  {t("backup.choose_file")}
+                </UiButton>
+              </div>
+              <UiInput
+                modelValue={fullRestorePassword.value}
+                onUpdate:modelValue={(v: string) => {
+                  fullRestorePassword.value = v
+                  fullPreview.value = null
+                }}
+                type="password"
+                showPassword={true}
+                clearable={true}
+                placeholder={t("backup.full_restore_password_placeholder")}
+              />
+              <div class="ol-br-full-actions">
+                <UiButton loading={fullBusy.value} disabled={!fullFile.value} onClick={() => void doFullPreview()}>
+                  {t("backup.full_preview")}
+                </UiButton>
+                <UiButton
+                  type="danger"
+                  loading={fullBusy.value}
+                  disabled={!canConfirmFullRestore(fullPreview.value)}
+                  onClick={() => void doFullRestore()}
+                >
+                  {t("backup.full_restore")}
+                </UiButton>
+              </div>
+            </div>
+          </div>
+
+          {fullPreview.value ? (
+            <div class="ol-br-full-preview">
+              <div class="ol-br-card-note">
+                {t("backup.full_preview_summary", {
+                  app: fullPreview.value.appVersion,
+                  provider: fullPreview.value.provider,
+                  rows: fullPreview.value.totalRows,
+                  tables: fullPreview.value.tables.length,
+                })}
+              </div>
+              {fullPreview.value.errors.map((error) => (
+                <UiAlert type="error" showIcon={true} closable={false} title={error} />
+              ))}
+              {fullPreview.value.warnings.map((warning) => (
+                <UiAlert type="warning" showIcon={true} closable={false} title={warning} />
+              ))}
+              <div class="ol-br-full-tables">
+                {fullPreview.value.tables.map((table) => (
+                  <span class="ol-br-full-chip" key={table.name} title={table.name}>
+                    {table.name.replace(/^x_/, "")} <b>{table.rows}</b>
+                  </span>
+                ))}
+              </div>
+            </div>
+          ) : null}
+          {fullResult.value ? (
+            <>
+              <UiAlert
+                type="success"
+                showIcon={true}
+                closable={false}
+                title={t("backup.full_result", {
+                  rows: fullResult.value.rows,
+                  safety: fullResult.value.safety ?? "-",
+                })}
+              />
+              {fullResult.value.warnings.map((warning) => (
+                <UiAlert type="warning" showIcon={true} closable={false} title={warning} />
+              ))}
+            </>
+          ) : null}
+        </UiCard>
+
+        <div class="ol-br-section-title">{t("backup.legacy_title")}</div>
+        <UiAlert class="ol-br-alert" type="info" showIcon={false} closable={false} title={t("backup.intro")} />
 
         <div class="ol-br-grid">
           <UiCard shadow="never" class="ol-br-card">

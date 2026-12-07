@@ -23,6 +23,7 @@ public sealed class MediaScanService : IMediaScanService
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly MediaLibraryScanner _scanner;
     private readonly TimeProvider _time;
+    private readonly IOperationMaintenanceGate? _maintenance;
 
     private readonly ConcurrentDictionary<long, MediaScanProgress> _progress = new();
     private readonly ConcurrentDictionary<long, CancellationTokenSource> _running = new();
@@ -32,11 +33,16 @@ public sealed class MediaScanService : IMediaScanService
     /// <param name="scopeFactory">作用域工厂：后台任务需要独立创建 DbContext。</param>
     /// <param name="scanner">扫描执行器（transient，只依赖单例的文件系统服务）。</param>
     /// <param name="time">时间源（可选，默认系统时钟）。</param>
-    public MediaScanService(IServiceScopeFactory scopeFactory, MediaLibraryScanner scanner, TimeProvider? time = null)
+    public MediaScanService(
+        IServiceScopeFactory scopeFactory,
+        MediaLibraryScanner scanner,
+        TimeProvider? time = null,
+        IOperationMaintenanceGate? maintenance = null)
     {
         _scopeFactory = scopeFactory;
         _scanner = scanner;
         _time = time ?? TimeProvider.System;
+        _maintenance = maintenance;
     }
 
     /// <inheritdoc />
@@ -52,10 +58,13 @@ public sealed class MediaScanService : IMediaScanService
         lock (_gate)
         {
             if (_running.ContainsKey(libraryId)) return Resp.Fail("scan already running", RespCodes.Conflict);
+            var lease = _maintenance?.TryEnterBackgroundOperation();
+            if (_maintenance is not null && lease is null)
+                return Resp.Fail("database restore is in progress", RespCodes.Conflict);
             var cts = new CancellationTokenSource();
             _running[libraryId] = cts;
             _progress[libraryId] = new MediaScanProgress { State = "running", StartedAt = _time.GetUtcNow() };
-            _ = Task.Run(() => RunAsync(libraryId, lib.Path, lib.Type, cts.Token), CancellationToken.None);
+            _ = Task.Run(() => RunAsync(libraryId, lib.Path, lib.Type, cts.Token, lease), CancellationToken.None);
         }
         return Resp.Ok();
     }
@@ -171,7 +180,12 @@ public sealed class MediaScanService : IMediaScanService
     /// 这就是扫描的断点续跑。注意中断时**不做删除清理**（否则会误删还没遍历到的文件）。
     /// </para>
     /// </summary>
-    private async Task RunAsync(long libraryId, string rootPath, MediaLibraryType libraryType, CancellationToken ct)
+    private async Task RunAsync(
+        long libraryId,
+        string rootPath,
+        MediaLibraryType libraryType,
+        CancellationToken ct,
+        IDisposable? maintenanceLease)
     {
         var progress = _progress[libraryId];
         var pending = new List<MediaFileCandidate>();
@@ -249,6 +263,7 @@ public sealed class MediaScanService : IMediaScanService
         finally
         {
             if (_running.TryRemove(libraryId, out var cts)) cts.Dispose();
+            maintenanceLease?.Dispose();
         }
     }
 

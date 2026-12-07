@@ -1,0 +1,820 @@
+using System.Data.Common;
+using System.IO.Compression;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Globalization;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
+using Microsoft.Extensions.Logging;
+using OpenList.Core.Configuration;
+using OpenList.Core.Interfaces;
+using OpenList.Infrastructure.Data;
+using OpenList.Infrastructure.Services;
+
+namespace OpenList.Infrastructure.Backup;
+
+/// <summary>
+/// 版本化完整逻辑备份。使用 EF 模型获取真实表/列名，使用 ADO.NET 流式读取和参数化写入。
+/// </summary>
+public sealed class FullBackupService
+{
+    private const int MaxRowsPerTable = 5_000_000;
+
+    private readonly OpenListDbContext _db;
+    private readonly DatabaseConfig _database;
+    private readonly BackupMaintenanceGate _maintenance;
+    private readonly TimeProvider _time;
+    private readonly ILogger<FullBackupService>? _logger;
+    private readonly TaskService? _tasks;
+
+    internal Func<string, long, Task>? BeforeRowInsertAsync { get; set; }
+
+    public FullBackupService(
+        OpenListDbContext db,
+        DatabaseConfig database,
+        BackupMaintenanceGate maintenance,
+        TimeProvider? time = null,
+        ILogger<FullBackupService>? logger = null,
+        TaskService? tasks = null)
+    {
+        _db = db;
+        _database = database;
+        _maintenance = maintenance;
+        _time = time ?? TimeProvider.System;
+        _logger = logger;
+        _tasks = tasks;
+    }
+
+    public async Task<BackupManifest> ExportAsync(Stream output, string? password, CancellationToken ct = default)
+    {
+        var tables = BackupSchema.Included(_db);
+        var now = _time.GetUtcNow().ToString("O");
+        var descriptor = new BackupDescriptor { CreatedAt = now };
+        if (!string.IsNullOrEmpty(password))
+        {
+            var (salt, nonce, verifier) = BackupCrypto.CreateParameters(password);
+            descriptor.Encrypted = true;
+            descriptor.Kdf = "PBKDF2-SHA256";
+            descriptor.Iterations = FullBackupFormat.Pbkdf2Iterations;
+            descriptor.Salt = salt;
+            descriptor.Nonce = nonce;
+            descriptor.ChunkSize = FullBackupFormat.ChunkSize;
+            descriptor.PasswordVerifier = verifier;
+        }
+
+        var manifest = new BackupManifest
+        {
+            CreatedAt = now,
+            Provider = _db.Database.ProviderName ?? _database.Type,
+            AppVersion = typeof(FullBackupService).Assembly.GetName().Version?.ToString(3) ?? "unknown",
+            Migrations = (await _db.Database.GetAppliedMigrationsAsync(ct)).ToList(),
+            ExcludedTables = BackupSchema.Discover(_db).Where(t => t.Excluded).Select(t => t.Name).ToList(),
+            Warnings =
+            [
+                "Media files, thumbnails, subtitles and other on-disk assets are not included.",
+                "Restore replaces all included tables with the records in this backup.",
+                "Unfinished task states are historical only; running work is not resumed by restore.",
+            ],
+        };
+
+        byte[]? key = descriptor.Encrypted
+            ? BackupCrypto.DeriveKey(password!, descriptor.Salt!, descriptor.Iterations!.Value)
+            : null;
+        await using var zip = new ZipArchive(output, ZipArchiveMode.Create, leaveOpen: true);
+        WriteJsonEntry(zip, FullBackupFormat.DescriptorEntry, descriptor);
+        var connection = _db.Database.GetDbConnection();
+        var ownsConnection = connection.State != System.Data.ConnectionState.Open;
+        if (ownsConnection) await connection.OpenAsync(ct);
+        try
+        {
+            foreach (var table in tables)
+            {
+                ct.ThrowIfCancellationRequested();
+                var tableManifest = new BackupTableManifest
+                {
+                    Name = table.Name,
+                    Entry = table.Entry,
+                    Columns = BackupSchema.GetColumnNames(table).ToList(),
+                    PrimaryKey = BackupSchema.GetPrimaryKeyNames(table).ToList(),
+                };
+                if (key is not null)
+                {
+                    tableManifest.Nonce = Convert.ToBase64String(RandomNumberGenerator.GetBytes(FullBackupFormat.NonceSize));
+                }
+
+                var entry = zip.CreateEntry(table.Entry, CompressionLevel.Optimal);
+                await using var entryStream = entry.Open();
+                await using var temporary = new FileStream(
+                    Path.Combine(Path.GetTempPath(), $"openlist-backup-{Guid.NewGuid():N}.json"),
+                    FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 64 * 1024, FileOptions.DeleteOnClose | FileOptions.SequentialScan);
+                using var sha = SHA256.Create();
+                var hashing = new CryptoStream(temporary, sha, CryptoStreamMode.Write, leaveOpen: true);
+                var writer = new Utf8JsonWriter(hashing);
+                try
+                {
+                    writer.WriteStartArray();
+                    await using var command = connection.CreateCommand();
+                    command.CommandText = $"SELECT {string.Join(", ", table.Columns.Select((c, i) => $"{BackupTable.Quote(c.Name)} AS c{i}"))} FROM {table.QualifiedName}";
+                    command.CommandTimeout = 300;
+                    await using var reader = await command.ExecuteReaderAsync(System.Data.CommandBehavior.SequentialAccess, ct);
+                    while (await reader.ReadAsync(ct))
+                    {
+                        writer.WriteStartObject();
+                        for (var i = 0; i < table.Columns.Count; i++)
+                        {
+                            var column = table.Columns[i];
+                            writer.WritePropertyName(column.Name);
+                            if (await reader.IsDBNullAsync(i, ct))
+                            {
+                                writer.WriteNullValue();
+                                continue;
+                            }
+                            var value = reader.GetValue(i);
+                            JsonSerializer.Serialize(writer, value, value.GetType(), BackupJson.Options);
+                        }
+                        writer.WriteEndObject();
+                        tableManifest.Rows++;
+                        if (tableManifest.Rows > MaxRowsPerTable)
+                            throw new BackupException($"Table {table.Name} exceeds the backup row limit.");
+                    }
+                    writer.WriteEndArray();
+                    await writer.FlushAsync(ct);
+                    await hashing.FlushFinalBlockAsync(ct);
+                }
+                finally
+                {
+                    await writer.DisposeAsync();
+                    await hashing.DisposeAsync();
+                }
+
+                tableManifest.Sha256 = Convert.ToHexString(sha.Hash ?? []).ToLowerInvariant();
+                temporary.Position = 0;
+                if (key is not null)
+                    await BackupCrypto.EncryptAsync(temporary, entryStream, key, tableManifest.Nonce!, table.Name, ct);
+                else
+                    await temporary.CopyToAsync(entryStream, 64 * 1024, ct);
+                manifest.Tables.Add(tableManifest);
+            }
+        }
+        finally
+        {
+            if (ownsConnection) await connection.CloseAsync();
+        }
+
+        var manifestJson = JsonSerializer.Serialize(manifest, BackupJson.Options);
+        WriteTextEntry(zip, FullBackupFormat.ManifestEntry, manifestJson);
+        if (key is not null)
+        {
+            var mac = BackupCrypto.ComputeManifestMac(key, manifestJson);
+            WriteBinaryEntry(zip, FullBackupFormat.ManifestMacEntry, mac);
+        }
+        return manifest;
+    }
+
+    public async Task<BackupPreview> PreviewAsync(Stream archiveStream, string? password, CancellationToken ct = default)
+    {
+        using var archive = OpenArchive(archiveStream);
+        var descriptor = ReadDescriptor(archive);
+        ValidateVersion(descriptor);
+        var manifestJson = await ReadManifestTextAsync(archive, ct);
+        var manifest = DeserializeManifest(manifestJson);
+        var preview = new BackupPreview
+        {
+            Format = manifest.Format,
+            Version = manifest.Version,
+            AppVersion = manifest.AppVersion,
+            CreatedAt = manifest.CreatedAt,
+            Provider = manifest.Provider,
+            Encrypted = descriptor.Encrypted,
+            Warnings = [.. manifest.Warnings],
+        };
+
+        var current = BackupSchema.Included(_db).ToDictionary(t => t.Name, StringComparer.OrdinalIgnoreCase);
+        var appliedMigrations = (await _db.Database.GetAppliedMigrationsAsync(ct)).ToHashSet(StringComparer.Ordinal);
+        foreach (var migration in manifest.Migrations)
+        {
+            if (!appliedMigrations.Contains(migration))
+                preview.Errors.Add($"Backup contains a migration unknown to this application version: {migration}");
+        }
+        ValidateArchiveEntries(archive, preview.Errors);
+        var provider = NormalizeProvider(manifest.Provider);
+        var currentProvider = NormalizeProvider(_db.Database.ProviderName ?? _database.Type);
+        if (provider != currentProvider)
+            preview.Errors.Add($"Cross-database restore is not supported: backup={manifest.Provider}, current={_db.Database.ProviderName}.");
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var table in manifest.Tables)
+        {
+            if (!seen.Add(table.Name)) { preview.Errors.Add($"Duplicate manifest table: {table.Name}"); continue; }
+            if (!current.TryGetValue(table.Name, out var schema))
+            {
+                preview.Errors.Add($"Unknown or excluded table: {table.Name}");
+                continue;
+            }
+            if (!table.Columns.SequenceEqual(BackupSchema.GetColumnNames(schema), StringComparer.Ordinal))
+                preview.Errors.Add($"Column mismatch: {table.Name}");
+            if (!table.PrimaryKey.SequenceEqual(BackupSchema.GetPrimaryKeyNames(schema), StringComparer.Ordinal))
+                preview.Errors.Add($"Primary key mismatch: {table.Name}");
+            if (table.Entry != schema.Entry) preview.Errors.Add($"Invalid entry path: {table.Name}");
+            if (table.Rows is < 0 or > MaxRowsPerTable) preview.Errors.Add($"Invalid row count: {table.Name}");
+            preview.Tables.Add(new BackupTablePreview { Name = table.Name, Rows = table.Rows });
+            preview.TotalRows += Math.Max(0, table.Rows);
+        }
+        foreach (var missing in current.Keys.Where(name => !seen.Contains(name)))
+            preview.Errors.Add($"Missing table: {missing}");
+
+        byte[]? key = null;
+        if (descriptor.Encrypted)
+        {
+            if (string.IsNullOrEmpty(password))
+            {
+                preview.Errors.Add("Backup password is required.");
+                return preview;
+            }
+            try
+            {
+                key = BackupCrypto.DeriveKey(password, descriptor.Salt!, descriptor.Iterations!.Value);
+                BackupCrypto.VerifyPassword(key, descriptor.Nonce!, descriptor.PasswordVerifier!);
+                VerifyManifestMac(archive, manifestJson, key);
+            }
+            catch (BackupException ex)
+            {
+                preview.Errors.Add(ex.Message);
+                return preview;
+            }
+        }
+        else if (archive.GetEntry(FullBackupFormat.ManifestMacEntry) is not null)
+        {
+            preview.Errors.Add("Unencrypted backup must not contain a manifest MAC.");
+            return preview;
+        }
+
+        if (preview.Errors.Count > 0) return preview;
+        var hasUser = false;
+        var usersSchema = current.Values.FirstOrDefault(t => BackupSchema.ShortName(t.Name).Equals("users", StringComparison.OrdinalIgnoreCase));
+        if (usersSchema is null)
+        {
+            preview.Errors.Add("The users table is missing from the current model.");
+            return preview;
+        }
+        var usernameColumn = usersSchema.Columns.FirstOrDefault(c => c.Name.Equals("Username", StringComparison.OrdinalIgnoreCase));
+        var disabledColumn = usersSchema.Columns.FirstOrDefault(c => c.Name.Equals("Disabled", StringComparison.OrdinalIgnoreCase));
+        if (usernameColumn is null) preview.Errors.Add("The users table has no Username column.");
+        if (usersSchema.PrimaryKey.Count != 1) preview.Errors.Add("The users table must have exactly one primary key.");
+        var budget = new DecompressedBudget();
+        foreach (var table in manifest.Tables)
+        {
+            try
+            {
+                var count = 0L;
+                var schema = current[table.Name];
+                await foreach (var row in ReadRowsAsync(archive, descriptor, table, schema, key, budget, ct))
+                {
+                    count++;
+                    if (BackupSchema.ShortName(table.Name).Equals("users", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var id = Convert.ToInt64(GetRowValue(row, table.PrimaryKey[0]), System.Globalization.CultureInfo.InvariantCulture);
+                        var username = row.GetValueOrDefault(usernameColumn!.Name) as string;
+                        var disabled = disabledColumn is not null && row.GetValueOrDefault(disabledColumn.Name) is true;
+                        if (id > 0 && !string.IsNullOrWhiteSpace(username) && !disabled)
+                            hasUser = true;
+                        else if (id == 0)
+                            preview.Errors.Add("The users table contains the anonymous guest id 0.");
+                    }
+                }
+                if (count != table.Rows)
+                    preview.Errors.Add($"Row count mismatch for {table.Name}: expected {table.Rows}, actual {count}.");
+            }
+            catch (Exception ex) when (ex is BackupException or JsonException or NotSupportedException or FormatException)
+            {
+                preview.Errors.Add($"{table.Name}: {ex.Message}");
+            }
+        }
+        if (!hasUser) preview.Errors.Add("Backup does not contain an administrator user row.");
+        preview.CanRestoreAfterValidation();
+        return preview;
+    }
+
+    public async Task<BackupRestoreResult> RestoreAsync(
+        Stream archiveStream,
+        string? password,
+        string? safetyBackupDirectory,
+        CancellationToken ct = default)
+    {
+        _maintenance.EnsureWritesAllowed("restore");
+        using var restoreScope = _maintenance.BeginRestore();
+        if (await HasUnfinishedTasksAsync(ct))
+            throw new BackupException("Wait for running tasks to finish or cancel them before restoring.", 409);
+
+        var preview = await PreviewAsync(archiveStream, password, ct);
+        if (!preview.CanRestore)
+            throw new BackupException("Backup validation failed: " + string.Join(" ", preview.Errors));
+        if (!archiveStream.CanSeek) throw new BackupException("Restore requires a seekable stream.");
+        archiveStream.Position = 0;
+
+        string? safetyFile = null;
+        if (!string.IsNullOrWhiteSpace(safetyBackupDirectory))
+        {
+            Directory.CreateDirectory(safetyBackupDirectory);
+            safetyFile = Path.Combine(safetyBackupDirectory, $"pre-restore-{_time.GetUtcNow():yyyyMMdd-HHmmss-fff}.zip");
+            await using var file = new FileStream(safetyFile, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            await ExportAsync(file, null, ct);
+        }
+
+        await using var transaction = await _db.Database.BeginTransactionAsync(ct);
+        var connection = _db.Database.GetDbConnection();
+        var committed = false;
+        var warnings = new List<string>();
+        var total = 0L;
+        var results = new List<BackupTablePreview>();
+        try
+        {
+            using var archive = OpenArchive(archiveStream);
+            var descriptor = ReadDescriptor(archive);
+            ValidateVersion(descriptor);
+            var manifest = DeserializeManifest(await ReadManifestTextAsync(archive, ct));
+            warnings.AddRange(manifest.Warnings);
+            var key = descriptor.Encrypted
+                ? BackupCrypto.DeriveKey(password!, descriptor.Salt!, descriptor.Iterations!.Value)
+                : null;
+            if (key is not null)
+                VerifyManifestMac(archive, await ReadManifestTextAsync(archive, ct), key);
+            var schemas = BackupSchema.Included(_db);
+            var ordered = BackupSchema.OrderForRestore(schemas);
+
+            foreach (var table in ordered.Reverse())
+            {
+                await using var delete = connection.CreateCommand();
+                delete.Transaction = transaction.GetDbTransaction();
+                delete.CommandText = $"DELETE FROM {table.QualifiedName}";
+                delete.CommandTimeout = 300;
+                await delete.ExecuteNonQueryAsync(ct);
+            }
+
+            var budget = new DecompressedBudget();
+            foreach (var table in ordered)
+            {
+                var tableManifest = manifest.Tables.Single(t => t.Name == table.Name);
+                var inserted = 0L;
+                await foreach (var row in ReadRowsAsync(archive, descriptor, tableManifest, table, key, budget, ct))
+                {
+                    if (BeforeRowInsertAsync is not null) await BeforeRowInsertAsync(table.Name, inserted);
+                    await using var insert = connection.CreateCommand();
+                    insert.Transaction = transaction.GetDbTransaction();
+                    var columns = table.Columns;
+                    insert.CommandText = $"INSERT INTO {table.QualifiedName} ({string.Join(", ", columns.Select(c => BackupTable.Quote(c.Name)))}) VALUES ({string.Join(", ", columns.Select((_, i) => $"@p{i}"))})";
+                    if (BackupSchema.ShortName(table.Name).Equals("tasks", StringComparison.OrdinalIgnoreCase))
+                        NormalizeInterruptedTaskRow(row, columns);
+                    for (var i = 0; i < columns.Count; i++)
+                        BackupSchema.AddParameter(insert, $"@p{i}", row.GetValueOrDefault(columns[i].Name), columns[i]);
+                    await insert.ExecuteNonQueryAsync(ct);
+                    inserted++;
+                }
+                if (inserted != tableManifest.Rows)
+                    throw new BackupException($"Row count changed during restore of {table.Name}.");
+                total += inserted;
+                results.Add(new BackupTablePreview { Name = table.Name, Rows = inserted });
+            }
+
+            await ResetSequencesAsync(connection, transaction.GetDbTransaction(), ct);
+            await transaction.CommitAsync(ct);
+            committed = true;
+            _db.ChangeTracker.Clear();
+        }
+        catch (Exception ex)
+        {
+            if (committed)
+            {
+                // 提交后清理异常：数据已恢复，绝不能回滚已提交事务或闭锁写入。
+                _logger?.LogError(ex, "Full restore committed but post-commit cleanup failed; safety={Safety}", safetyFile);
+                throw new BackupException(
+                    $"Database restore completed, but post-commit cleanup failed. Verify the data (safety backup: {safetyFile ?? "not created"}). Original error: {ex.Message}",
+                    500, ex);
+            }
+            var rollbackFailed = false;
+            try { await transaction.RollbackAsync(CancellationToken.None); }
+            catch (Exception rollbackEx)
+            {
+                rollbackFailed = true;
+                _maintenance.FaultAfterRollbackFailure();
+                _logger?.LogCritical(rollbackEx,
+                    "Failed to roll back failed full restore; maintenance is locked. Safety backup: {SafetyBackup}",
+                    safetyFile ?? "(none)");
+            }
+            _db.ChangeTracker.Clear();
+            if (rollbackFailed)
+                throw new BackupException(
+                    $"Restore failed and rollback also failed. Writes are locked until recovery. Safety backup: {safetyFile ?? "not created"}. Original error: {ex.Message}",
+                    500, ex);
+            if (!string.IsNullOrEmpty(safetyFile))
+                _logger?.LogError(ex, "Full restore failed and was rolled back; safety backup: {SafetyBackup}", safetyFile);
+            throw;
+        }
+
+        // 数据已提交。任务中心重载失败只降级为 warning，仍按恢复成功返回。
+        if (_tasks is not null)
+        {
+            try { await _tasks.ReloadAfterRestoreAsync(); }
+            catch (Exception ex)
+            {
+                _logger?.LogError(ex, "Full restore committed, but task registry reload failed");
+                warnings.Add("Database restored, but task history could not be reloaded. Restart the server to refresh the task center.");
+            }
+        }
+        _logger?.LogInformation("Full backup restored: {Rows} rows; safety={Safety}", total, safetyFile);
+        return new BackupRestoreResult { RestoredRows = total, Tables = results, Warnings = warnings, SafetyBackupFile = safetyFile };
+    }
+
+    private static async IAsyncEnumerable<Dictionary<string, object?>> ReadRowsAsync(
+        ZipArchive archive,
+        BackupDescriptor descriptor,
+        BackupTableManifest manifest,
+        BackupTable schema,
+        byte[]? key,
+        DecompressedBudget budget,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+    {
+        var entry = archive.GetEntry(manifest.Entry) ?? throw new BackupException($"Missing entry {manifest.Entry}");
+        await using var compressed = entry.Open();
+        await using var temporary = new FileStream(
+            Path.Combine(Path.GetTempPath(), $"openlist-restore-{Guid.NewGuid():N}.json"),
+            FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 64 * 1024, FileOptions.DeleteOnClose | FileOptions.SequentialScan);
+        string actualHash;
+        using (var sha = SHA256.Create())
+        {
+            await using (var hashing = new CryptoStream(temporary, sha, CryptoStreamMode.Write, leaveOpen: true))
+            {
+                if (descriptor.Encrypted)
+                {
+                    if (string.IsNullOrWhiteSpace(manifest.Nonce)) throw new BackupException($"Missing table nonce: {manifest.Name}");
+                    var plainBytes = await BackupCrypto.DecryptAsync(compressed, hashing, key!, manifest.Nonce, manifest.Name,
+                        FullBackupFormat.MaxUncompressedBytes - budget.Total, ct);
+                    budget.Add(plainBytes);
+                }
+                else
+                {
+                    await using var limited = new LimitedReadStream(compressed, budget, FullBackupFormat.MaxUncompressedBytes);
+                    await limited.CopyToAsync(hashing, 64 * 1024, ct);
+                }
+                await hashing.FlushFinalBlockAsync(ct);
+            }
+            actualHash = Convert.ToHexString(sha.Hash ?? []).ToLowerInvariant();
+        }
+        if (!string.Equals(actualHash, manifest.Sha256, StringComparison.OrdinalIgnoreCase))
+            throw new BackupException($"SHA-256 mismatch for {manifest.Name}.");
+        temporary.Position = 0;
+
+        var options = new JsonSerializerOptions { PropertyNameCaseInsensitive = false };
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var uniqueSeen = schema.UniqueIndexes
+            .Select(_ => new HashSet<string>(StringComparer.Ordinal))
+            .ToList();
+        long count = 0;
+        await foreach (var element in JsonSerializer.DeserializeAsyncEnumerable<JsonElement>(temporary, options, ct))
+        {
+            if (element.ValueKind != JsonValueKind.Object) throw new BackupException($"Invalid row in {manifest.Name}");
+            var row = new Dictionary<string, object?>(StringComparer.Ordinal);
+            foreach (var columnName in manifest.Columns)
+            {
+                if (!element.TryGetProperty(columnName, out var value))
+                    throw new BackupException($"Missing column {columnName} in {manifest.Name}");
+                var column = schema.Columns.Single(c => c.Name == columnName);
+                row[columnName] = BackupSchema.DecodeValue(column, value);
+            }
+            var identity = EncodeKey(manifest.PrimaryKey.Select(k => row.GetValueOrDefault(k)));
+            if (!seen.Add(identity)) throw new BackupException($"Duplicate primary key in {manifest.Name}: {identity}");
+            for (var i = 0; i < schema.UniqueIndexes.Count; i++)
+            {
+                var keyColumns = schema.UniqueIndexes[i];
+                // SQL 唯一索引允许任意多个 NULL；只有所有索引列均非 NULL 时才检查重复。
+                if (keyColumns.Any(c => row.GetValueOrDefault(c) is null or DBNull)) continue;
+                var unique = EncodeKey(keyColumns.Select(c => row.GetValueOrDefault(c)));
+                if (!uniqueSeen[i].Add(unique))
+                    throw new BackupException($"Duplicate unique key ({string.Join(", ", keyColumns)}) in {manifest.Name}.");
+            }
+            count++;
+            yield return row;
+        }
+
+        if (count != manifest.Rows)
+            throw new BackupException($"Row count mismatch for {manifest.Name}: expected {manifest.Rows}, actual {count}.");
+    }
+
+    private static string EncodeKey(IEnumerable<object?> values)
+    {
+        // 长度前缀避免分隔符本身出现在字符串值中时把两个不同元组编码成同一文本。
+        var builder = new System.Text.StringBuilder();
+        foreach (var value in values)
+        {
+            var text = Convert.ToString(value, CultureInfo.InvariantCulture) ?? "\0";
+            builder.Append(text.Length.ToString(CultureInfo.InvariantCulture)).Append(':').Append(text).Append(';');
+        }
+        return builder.ToString();
+    }
+
+    private static object? GetRowValue(Dictionary<string, object?> row, string column) => row.GetValueOrDefault(column);
+
+    private async Task<bool> HasUnfinishedTasksAsync(CancellationToken ct)
+    {
+        return await _db.BackgroundTasks.AnyAsync(t =>
+            t.State == TaskState.Pending ||
+            t.State == TaskState.Running ||
+            t.State == TaskState.Canceling, ct);
+    }
+
+    private static ZipArchive OpenArchive(Stream stream)
+    {
+        try { return new ZipArchive(stream, ZipArchiveMode.Read, leaveOpen: true); }
+        catch (InvalidDataException ex) { throw new BackupException("Invalid backup ZIP: " + ex.Message); }
+    }
+
+    private static BackupDescriptor ReadDescriptor(ZipArchive archive)
+    {
+        var entry = archive.GetEntry(FullBackupFormat.DescriptorEntry) ?? throw new BackupException("Backup descriptor is missing.");
+        if (entry.Length > 64 * 1024) throw new BackupException("Backup descriptor is too large.");
+        using var limited = new LimitedEntryStream(entry.Open(), 64 * 1024);
+        using var reader = new StreamReader(limited, Encoding.UTF8);
+        try
+        {
+            return JsonSerializer.Deserialize<BackupDescriptor>(reader.ReadToEnd(), BackupJson.Options) ?? throw new BackupException("Empty backup descriptor.");
+        }
+        catch (JsonException) { throw new BackupException("Invalid backup descriptor."); }
+    }
+
+    private static async Task<string> ReadManifestTextAsync(ZipArchive archive, CancellationToken ct)
+    {
+        var entry = archive.GetEntry(FullBackupFormat.ManifestEntry) ?? throw new BackupException("Backup manifest is missing.");
+        if (entry.Length > 4 * 1024 * 1024) throw new BackupException("Backup manifest is too large.");
+        await using var stream = entry.Open();
+        using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true,
+            bufferSize: 64 * 1024, leaveOpen: true);
+        var text = await reader.ReadToEndAsync(ct);
+        if (Encoding.UTF8.GetByteCount(text) > 4 * 1024 * 1024)
+            throw new BackupException("Backup manifest is too large.");
+        return text;
+    }
+
+    private static BackupManifest DeserializeManifest(string json)
+    {
+        try
+        {
+            return JsonSerializer.Deserialize<BackupManifest>(json, BackupJson.Options)
+                ?? throw new BackupException("Empty backup manifest.");
+        }
+        catch (JsonException ex) { throw new BackupException("Invalid backup manifest.", innerException: ex); }
+    }
+
+    private static void VerifyManifestMac(ZipArchive archive, string manifestJson, byte[] key)
+    {
+        var entry = archive.GetEntry(FullBackupFormat.ManifestMacEntry)
+            ?? throw new BackupException("Encrypted backup manifest authentication tag is missing.");
+        if (entry.Length != 32) throw new BackupException("Invalid backup manifest authentication tag.");
+        using var stream = entry.Open();
+        var actual = new byte[32];
+        var read = 0;
+        while (read < actual.Length)
+        {
+            var n = stream.Read(actual, read, actual.Length - read);
+            if (n == 0) break;
+            read += n;
+        }
+        if (read != actual.Length) throw new BackupException("Invalid backup manifest authentication tag.");
+        var expected = BackupCrypto.ComputeManifestMac(key, manifestJson);
+        if (!CryptographicOperations.FixedTimeEquals(actual, expected))
+            throw new BackupException("Backup manifest authentication failed; the manifest may have been tampered with.");
+    }
+
+    private static void ValidateArchiveEntries(ZipArchive archive, List<string> errors)
+    {
+        if (archive.Entries.Count > FullBackupFormat.MaxTableEntries + 4)
+            errors.Add("Backup contains too many ZIP entries.");
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var entry in archive.Entries)
+        {
+            var name = entry.FullName;
+            if (string.IsNullOrWhiteSpace(name) || name.StartsWith('/') || name.Contains('\\') ||
+                name.Split('/').Any(part => part is "." or "..") ||
+                !seen.Add(name))
+            {
+                errors.Add($"Unsafe or duplicate ZIP entry: {name}");
+            }
+        }
+    }
+
+    private static void NormalizeInterruptedTaskRow(Dictionary<string, object?> row, IReadOnlyList<BackupColumn> columns)
+    {
+        var stateColumn = columns.FirstOrDefault(c => c.Name.Equals("State", StringComparison.OrdinalIgnoreCase));
+        if (stateColumn is null || !row.TryGetValue(stateColumn.Name, out var value)) return;
+        var state = Convert.ToInt32(value, System.Globalization.CultureInfo.InvariantCulture);
+        // 与启动恢复一致：Pending/Running/Canceling 的工作负载不会随备份恢复执行。
+        if (state is 0 or 1 or 4)
+        {
+            row[stateColumn.Name] = (int)TaskState.Errored;
+            var endColumn = columns.FirstOrDefault(c => c.Name.Equals("EndTime", StringComparison.OrdinalIgnoreCase));
+            var now = DateTimeOffset.UtcNow;
+            if (endColumn is not null) row[endColumn.Name] = now;
+            var completedColumn = columns.FirstOrDefault(c => c.Name.Equals("CompletedAt", StringComparison.OrdinalIgnoreCase));
+            if (completedColumn is not null) row[completedColumn.Name] = now;
+            var errorColumn = columns.FirstOrDefault(c => c.Name.Equals("Error", StringComparison.OrdinalIgnoreCase));
+            if (errorColumn is not null) row[errorColumn.Name] = "Interrupted by full backup restore; task cannot continue.";
+        }
+    }
+
+    private static string NormalizeProvider(string provider)
+    {
+        if (provider.Contains("Sqlite", StringComparison.OrdinalIgnoreCase) ||
+            provider.Equals("sqlite", StringComparison.OrdinalIgnoreCase)) return "sqlite";
+        if (provider.Contains("Npgsql", StringComparison.OrdinalIgnoreCase) ||
+            provider.Contains("Postgre", StringComparison.OrdinalIgnoreCase)) return "postgresql";
+        return provider.Trim();
+    }
+
+    private static string QuoteSqlLiteral(string value) => value.Replace("'", "''");
+
+    private static void ValidateVersion(BackupDescriptor descriptor)
+    {
+        if (descriptor.Format != FullBackupFormat.Format || descriptor.Version < 1 || descriptor.Version > FullBackupFormat.Version)
+            throw new BackupException("Unsupported backup format or version.");
+        if (descriptor.Encrypted && (string.IsNullOrWhiteSpace(descriptor.Salt) || string.IsNullOrWhiteSpace(descriptor.Nonce) ||
+            string.IsNullOrWhiteSpace(descriptor.PasswordVerifier) || descriptor.Iterations is null))
+            throw new BackupException("Incomplete encryption metadata.");
+    }
+
+    private async Task ResetSequencesAsync(DbConnection connection, DbTransaction transaction, CancellationToken ct)
+    {
+        if (_db.Database.IsSqlite()) return; // SQLite 在显式 id 插入后自动推进 sqlite_sequence。
+        if (!_db.Database.IsNpgsql()) return;
+        foreach (var table in BackupSchema.Included(_db))
+        {
+            if (table.PrimaryKey.Count != 1) continue;
+            var pk = table.PrimaryKey[0];
+            if (pk.ClrType != typeof(long) && pk.ClrType != typeof(int)) continue;
+            await using var query = connection.CreateCommand();
+            query.Transaction = transaction;
+            query.CommandText = $"SELECT pg_get_serial_sequence('{QuoteSqlLiteral(table.QualifiedName)}', '{QuoteSqlLiteral(pk.Name)}')";
+            var sequence = (await query.ExecuteScalarAsync(ct)) as string;
+            if (string.IsNullOrEmpty(sequence)) continue;
+            await using var setval = connection.CreateCommand();
+            setval.Transaction = transaction;
+            setval.CommandText = $"SELECT setval('{QuoteSqlLiteral(sequence)}', COALESCE((SELECT MAX({BackupTable.Quote(pk.Name)}) FROM {table.QualifiedName}), 1), true)";
+            await setval.ExecuteNonQueryAsync(ct);
+        }
+    }
+
+    private static void WriteJsonEntry(ZipArchive zip, string name, object value)
+    {
+        var entry = zip.CreateEntry(name, CompressionLevel.Optimal);
+        using var stream = entry.Open();
+        using var writer = new Utf8JsonWriter(stream);
+        JsonSerializer.Serialize(writer, value, BackupJson.Options);
+    }
+
+    private static void WriteTextEntry(ZipArchive zip, string name, string text)
+    {
+        var entry = zip.CreateEntry(name, CompressionLevel.Optimal);
+        using var stream = entry.Open();
+        using var writer = new StreamWriter(stream, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        writer.Write(text);
+    }
+
+    private static void WriteBinaryEntry(ZipArchive zip, string name, byte[] bytes)
+    {
+        var entry = zip.CreateEntry(name, CompressionLevel.NoCompression);
+        using var stream = entry.Open();
+        stream.Write(bytes);
+    }
+}
+
+internal sealed class LimitedEntryStream : Stream
+{
+    private readonly Stream _inner;
+    private readonly long _maxBytes;
+    private long _read;
+
+    public LimitedEntryStream(Stream inner, long maxBytes) { _inner = inner; _maxBytes = maxBytes; }
+    public override bool CanRead => _inner.CanRead;
+    public override bool CanSeek => false;
+    public override bool CanWrite => false;
+    public override long Length => throw new NotSupportedException();
+    public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+    public override void Flush() => throw new NotSupportedException();
+    public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+    public override void SetLength(long value) => throw new NotSupportedException();
+    public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+    public override int Read(byte[] buffer, int offset, int count)
+    {
+        if (_read >= _maxBytes) throw new BackupException("Backup metadata entry exceeds its size limit.");
+        var n = _inner.Read(buffer, offset, (int)Math.Min(count, _maxBytes - _read + 1));
+        _read += n;
+        if (_read > _maxBytes) throw new BackupException("Backup metadata entry exceeds its size limit.");
+        return n;
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) _inner.Dispose();
+        base.Dispose(disposing);
+    }
+}
+
+internal sealed class DecompressedBudget
+{
+    public long Total { get; private set; }
+
+    public void Add(long bytes)
+    {
+        Total += bytes;
+        if (Total > FullBackupFormat.MaxUncompressedBytes)
+            throw new BackupException("Backup payload exceeds the 16 GiB total uncompressed-data safety limit.");
+    }
+}
+
+internal sealed class LimitedReadStream : Stream
+{
+    private readonly Stream _inner;
+    private readonly DecompressedBudget _budget;
+    private bool _disposed;
+
+    public LimitedReadStream(Stream inner, DecompressedBudget budget, long maxTotal)
+    {
+        _inner = inner;
+        _budget = budget;
+        if (maxTotal != FullBackupFormat.MaxUncompressedBytes)
+            throw new ArgumentOutOfRangeException(nameof(maxTotal));
+    }
+
+    public override bool CanRead => _inner.CanRead;
+    public override bool CanSeek => false;
+    public override bool CanWrite => false;
+    public override long Length => throw new NotSupportedException();
+    public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+    public override void Flush() => throw new NotSupportedException();
+    public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+    public override void SetLength(long value) => throw new NotSupportedException();
+    public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+    public override int Read(byte[] buffer, int offset, int count)
+    {
+        var allowed = Remaining(count);
+        if (allowed == 0) return 0;
+        var read = _inner.Read(buffer, offset, allowed);
+        _budget.Add(read);
+        return read;
+    }
+
+    public override async Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+    {
+        var allowed = Remaining(count);
+        if (allowed == 0) return 0;
+        var read = await _inner.ReadAsync(buffer.AsMemory(offset, allowed), cancellationToken);
+        _budget.Add(read);
+        return read;
+    }
+
+    public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+    {
+        var allowed = Remaining(buffer.Length);
+        if (allowed == 0) return 0;
+        var read = await _inner.ReadAsync(buffer[..allowed], cancellationToken);
+        _budget.Add(read);
+        return read;
+    }
+
+    private int Remaining(int requested)
+    {
+        var remaining = FullBackupFormat.MaxUncompressedBytes - _budget.Total;
+        if (remaining <= 0)
+            throw new BackupException("Backup payload exceeds the 16 GiB total uncompressed-data safety limit.");
+        return (int)Math.Min(requested, remaining);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (!_disposed)
+        {
+            if (disposing) _inner.Dispose();
+            _disposed = true;
+        }
+        base.Dispose(disposing);
+    }
+
+    public override async ValueTask DisposeAsync()
+    {
+        if (!_disposed)
+        {
+            await _inner.DisposeAsync();
+            _disposed = true;
+        }
+        GC.SuppressFinalize(this);
+    }
+}
+
+internal static class BackupPreviewExtensions
+{
+    public static void CanRestoreAfterValidation(this BackupPreview preview)
+    {
+        // CanRestore 是计算属性；此方法仅保留显式校验完成语义，不修改结果。
+        _ = preview.CanRestore;
+    }
+}

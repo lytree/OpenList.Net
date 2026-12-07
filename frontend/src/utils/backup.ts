@@ -19,6 +19,7 @@
  * 且**只用于读写这个历史格式**，不用于任何新协议。
  */
 import CryptoJS from "crypto-js"
+import type { FullBackupPreview } from "~/api/backup"
 import type { Meta, SettingItem, StorageWithDriver } from "~/api/types"
 
 /** 我们自己写的格式标记（旧文件没有这两个字段，导入时按缺省处理）。 */
@@ -185,7 +186,22 @@ export type ParseResult =
   | { ok: true; file: BackupFile }
   | { ok: false; reason: ParseFailure }
 
+/** ZIP 本地文件头/空 ZIP 的常见魔数；只用于在旧 JSON 流程前快速分流。 */
+export function looksLikeZip(bytes: Uint8Array): boolean {
+  return bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b &&
+    (bytes[2] === 0x03 || bytes[2] === 0x05 || bytes[2] === 0x07)
+}
+
+/** 只有后端明确给出 canRestore 且无错误时才允许进入危险确认。 */
+export function canConfirmFullRestore(preview: FullBackupPreview | null): boolean {
+  return preview !== null && preview.canRestore && preview.errors.length === 0
+}
+
 export function parseBackupText(text: string): ParseResult {
+  // ZIP 是二进制；即使调用方按 latin1/utf8 误读成文本，也不能进入 JSON 解析。
+  if (text.length >= 4 && text.charCodeAt(0) === 0x50 && text.charCodeAt(1) === 0x4b) {
+    return { ok: false, reason: "invalid_json" }
+  }
   let raw: unknown
   try {
     raw = JSON.parse(text)

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using OpenList.Core.Models;
+using OpenList.Infrastructure.Backup;
 
 namespace OpenList.Server.Middleware;
 
@@ -25,6 +26,13 @@ public sealed class ErrorHandlingMiddleware
         try
         {
             await _next(ctx);
+        }
+        catch (BackupException ex)
+        {
+            if (ctx.Response.HasStarted) throw;
+            ctx.Response.Clear();
+            ctx.Response.StatusCode = ex.StatusCode;
+            await WriteAsync(ctx, Resp.Fail(ex.Message, ex.StatusCode == 409 ? RespCodes.Conflict : RespCodes.BadRequest));
         }
         catch (BadHttpRequestException ex)
         {

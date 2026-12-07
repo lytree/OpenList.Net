@@ -24,6 +24,16 @@ public sealed class RateLimitManager
         _scopes = scopes;
     }
 
+    /// <summary>恢复设置后强制下一次请求重新读取，而不是等待 10 秒缓存过期。</summary>
+    public void Invalidate()
+    {
+        lock (_lock)
+        {
+            _initialized = false;
+            _lastRefreshTicks = 0;
+        }
+    }
+
     /// <summary>客户端（用户侧）下载限速器。</summary>
     public RateLimiter ClientDownload { get; } = new();
 

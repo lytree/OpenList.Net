@@ -4,6 +4,7 @@ import type { Meta, SettingItem, StorageWithDriver } from "~/api/types"
 import {
   BackupCryptoError,
   backupFileName,
+  canConfirmFullRestore,
   countBackup,
   decryptValue,
   emptyPayload,
@@ -210,6 +211,12 @@ describe("parseBackupText", () => {
     expect(parseBackupText('{"foo":1}')).toEqual({ ok: false, reason: "no_sections" })
   })
 
+  it("完整备份 ZIP 即使被误读成文本也不会进入旧 JSON 流程", () => {
+    const zipLike = "PK\u0003\u0004" + "binary"
+    expect(parseBackupText(zipLike)).toEqual({ ok: false, reason: "invalid_json" })
+    expect(openBackup(zipLike, "pw").ok).toBe(false)
+  })
+
   it("旧前端的文件（没有 format/version）也能认出来，缺失数组补空", () => {
     const legacy = JSON.stringify({
       encrypted: "",
@@ -225,6 +232,29 @@ describe("parseBackupText", () => {
     expect(parsed.file.metas).toEqual([])
     // 用户数组不再属于备份格式，恢复时被忽略
     expect("users" in parsed.file).toBe(false)
+  })
+})
+
+describe("canConfirmFullRestore", () => {
+  const preview = {
+    format: "openlist-net-full-backup",
+    version: 1,
+    appVersion: "1",
+    createdAt: "",
+    provider: "sqlite",
+    encrypted: false,
+    totalRows: 1,
+    tables: [],
+    warnings: ["media files excluded"],
+    errors: [],
+    canRestore: true,
+  }
+
+  it("仅在预览可恢复且无 error 时允许确认；warning 不阻止", () => {
+    expect(canConfirmFullRestore(null)).toBe(false)
+    expect(canConfirmFullRestore(preview)).toBe(true)
+    expect(canConfirmFullRestore({ ...preview, canRestore: false })).toBe(false)
+    expect(canConfirmFullRestore({ ...preview, errors: ["bad table"] })).toBe(false)
   })
 })
 

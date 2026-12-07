@@ -38,10 +38,11 @@ using Serilog;
 // 路由均以 Extension 方式写在 Endpoints/ 目录的各个静态类中（见 MapXxxApi）。
 // =====================================================================
 // Bootstrap logger — captures startup failures before the host is built.
-// WebApplicationFactory<Program> 在测试进程里会多次调用顶层语句，先冻结 Log.Logger 后再次 CreateBootstrapLogger 会抛；
-// 用 try/catch 兜底，复用已存在的 logger 即可。
+// WebApplicationFactory<Program> 在测试进程里会多次调用顶层语句，先冻结 Log.Logger 后再次 CreateBootstrapLogger 会抛。
+// 此时不能复用已冻结的 ReloadableLogger：UseSerilog 构建宿主时会再次 Freeze 并抛 "logger is already frozen"。
+// 改为换一个普通 Logger，UseSerilog 会自建宿主 logger，不再冻结静态实例。
 try { Log.Logger = new LoggerConfiguration().WriteTo.Console().CreateBootstrapLogger(); }
-catch (InvalidOperationException) { /* Serilog 已冻结（测试 fixture 多次实例化），复用现有 logger。 */ }
+catch (InvalidOperationException) { Log.Logger = new LoggerConfiguration().WriteTo.Console().CreateLogger(); }
 try
 {
 
@@ -162,6 +163,10 @@ builder.Services.AddSingleton<ILdapAuthenticator, LdapAuthenticator>();
 // fields (BasePath/Permission/Role) change, and the JwtBearer OnTokenValidated hook reads from
 // it. Must be a singleton so both sides share the same instance.
 builder.Services.AddSingleton<UserTokenCutoffRegistry>();
+var tokenEpochFile = Path.Combine(
+    Path.GetDirectoryName(Path.GetFullPath(appConfig.Database.DBFile)) ?? AppContext.BaseDirectory,
+    "auth_epoch");
+builder.Services.AddSingleton(new GlobalTokenEpoch(tokenEpochFile));
 // RevokedTokenRegistry（登出吊销）同样必须是单例：JwtService 是 Scoped，若吊销集合挂在它身上，
 // 登出请求一结束集合就丢了，后续请求仍然放行该 token（详见 RevokedTokenRegistry）。
 builder.Services.AddSingleton<RevokedTokenRegistry>();
@@ -190,7 +195,18 @@ builder.Services.AddSingleton<ISearchService, SearchService>();
 // TaskService 是单例：运行态只在内存，状态快照落 x_tasks（持久化失败不影响任务本身），
 // 重启后由 RestoreAsync 读回历史任务并把未完成的标记为失败。必须先于 ITaskService 注册（构造注入）。
 builder.Services.AddSingleton<ITaskConcurrencyProvider, TaskConcurrencyProvider>();
-builder.Services.AddSingleton<ITaskService, TaskService>();
+builder.Services.AddSingleton<TaskService>();
+builder.Services.AddSingleton<ITaskService>(sp => sp.GetRequiredService<TaskService>());
+builder.Services.AddSingleton<OpenList.Infrastructure.Backup.BackupMaintenanceGate>();
+builder.Services.AddSingleton<OpenList.Core.Interfaces.IOperationMaintenanceGate>(
+    sp => sp.GetRequiredService<OpenList.Infrastructure.Backup.BackupMaintenanceGate>());
+builder.Services.AddScoped<OpenList.Infrastructure.Backup.FullBackupService>(sp =>
+    new OpenList.Infrastructure.Backup.FullBackupService(
+        sp.GetRequiredService<OpenListDbContext>(),
+        sp.GetRequiredService<DatabaseConfig>(),
+        sp.GetRequiredService<OpenList.Infrastructure.Backup.BackupMaintenanceGate>(),
+        logger: sp.GetRequiredService<ILogger<OpenList.Infrastructure.Backup.FullBackupService>>(),
+        tasks: sp.GetRequiredService<TaskService>()));
 // SignService must be singleton (matches MountService lifetime) so FileSystemService
 // can resolve it. Uses the same JWT secret for HMAC signing.
 builder.Services.AddSingleton<ISignService, SignService>();
@@ -344,6 +360,10 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
             {
                 // 账号被禁用（或权限相关字段变更）后，旧 token 必须停止工作；截止点登记表
                 // 记录变更时刻，这里拒绝早于它签发的 token，强制重新登录。
+                var tokenEpoch = ctx.HttpContext.RequestServices.GetRequiredService<GlobalTokenEpoch>();
+                if (tokenEpoch.IsStale(ctx.SecurityToken.ValidFrom))
+                    ctx.Fail("token revoked by global authentication epoch");
+
                 var cutoffs = ctx.HttpContext.RequestServices.GetRequiredService<UserTokenCutoffRegistry>();
                 var idClaim = ctx.Principal?.FindFirst(ClaimTypes.NameIdentifier)?.Value;
                 if (long.TryParse(idClaim, out var userId) && cutoffs.IsStale(userId, ctx.SecurityToken.ValidFrom))
@@ -477,6 +497,7 @@ app.MapAuthnApi();
 app.MapMeApi();
 // Phase 3: Admin (storage + driver + user management)
 app.MapAdminApi();
+app.MapBackupApi();
 // Phase 4: Filesystem operations
 app.MapFsApi();
 // Phase 6: Task management

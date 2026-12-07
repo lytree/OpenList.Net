@@ -1,6 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using OpenList.Core.Interfaces;
 using OpenList.Media.Domain.Abstractions;
 
 namespace OpenList.Media.Hosting;
@@ -23,15 +24,18 @@ public sealed class MediaDownloadWatchHostedService : BackgroundService
     private static readonly TimeSpan StartupDelay = TimeSpan.FromSeconds(45);
 
     private readonly IServiceScopeFactory _scopeFactory;
+    private readonly IOperationMaintenanceGate? _maintenance;
     private readonly ILogger<MediaDownloadWatchHostedService> _logger;
 
     /// <summary>创建下载轮询宿主。</summary>
     public MediaDownloadWatchHostedService(
         IServiceScopeFactory scopeFactory,
-        ILogger<MediaDownloadWatchHostedService> logger)
+        ILogger<MediaDownloadWatchHostedService> logger,
+        IOperationMaintenanceGate? maintenance = null)
     {
         _scopeFactory = scopeFactory;
         _logger = logger;
+        _maintenance = maintenance;
     }
 
     /// <inheritdoc />
@@ -50,6 +54,12 @@ public sealed class MediaDownloadWatchHostedService : BackgroundService
         {
             try
             {
+                using var maintenanceLease = _maintenance?.TryEnterBackgroundOperation();
+                if (_maintenance is not null && maintenanceLease is null)
+                {
+                    await Task.Delay(Tick, stoppingToken);
+                    continue;
+                }
                 using var scope = _scopeFactory.CreateScope();
                 var downloads = scope.ServiceProvider.GetRequiredService<IMediaDownloadService>();
                 var changed = await downloads.RefreshAsync(stoppingToken);

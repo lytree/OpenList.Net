@@ -58,6 +58,10 @@ instance.interceptors.response.use(
   // 拦截器把 AxiosResponse 换成业务信封；类型层面用双重断言收口，
   // 对外的 `http.*` 再统一转成 Promise<Resp<T>>，调用方看不到这层转换。
   (response) => {
+    // 二进制下载（例如完整备份 ZIP）没有 Resp 信封，必须保留原始 AxiosResponse。
+    if (response.config.responseType === "blob" || response.config.responseType === "arraybuffer") {
+      return response
+    }
     const body = response.data as Envelope
     // 少数后端错误也会用 200 + code:401 返回，两条路径都要触发未授权处理
     if (body?.code === 401) unauthorizedHandler?.()

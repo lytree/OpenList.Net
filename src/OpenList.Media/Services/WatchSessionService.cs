@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using OpenList.Core.Interfaces;
 using OpenList.Core.Models;
 using OpenList.Infrastructure.Data;
 
@@ -35,13 +36,16 @@ public sealed class WatchSessionService : IWatchSessionService
     private readonly OpenListDbContext _db;
     private readonly IMediaLibraryService _libraries;
     private readonly TimeProvider _time;
+    private readonly IOperationMaintenanceGate? _maintenance;
 
     /// <summary>创建观看会话服务。</summary>
-    public WatchSessionService(OpenListDbContext db, IMediaLibraryService libraries, TimeProvider? time = null)
+    public WatchSessionService(OpenListDbContext db, IMediaLibraryService libraries, TimeProvider? time = null,
+        IOperationMaintenanceGate? maintenance = null)
     {
         _db = db;
         _libraries = libraries;
         _time = time ?? TimeProvider.System;
+        _maintenance = maintenance;
     }
 
     /// <inheritdoc />
@@ -286,6 +290,11 @@ public sealed class WatchSessionService : IWatchSessionService
     /// <inheritdoc />
     public async Task<int> PruneAsync(DateTimeOffset cutoff, CancellationToken ct = default)
     {
+        // ExecuteDelete 绕过 EF 的 SaveChanges 门；许可必须覆盖“读取待删 Id + 全部删除”，
+        // 否则恢复可能在读取与删除之间提交，旧清理逻辑会按相同 Id 删掉恢复回来的行。
+        using var maintenanceLease = _maintenance?.TryEnterBackgroundOperation();
+        if (_maintenance is not null && maintenanceLease is null)
+            throw new InvalidOperationException("Database restore is in progress; watch-session pruning is blocked.");
         // 与读取侧同理：SQLite 不支持 DateTimeOffset 的下推比较。这里只取 Id + LastAt，
         // 内存筛选后按批 ExecuteDelete —— 不做逐行删除，也不把整行会话读进内存。
         var rows = await _db.MediaWatchSessions.AsNoTracking()

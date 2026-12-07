@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using OpenList.Core.Configuration;
 using OpenList.Core.Models;
+using OpenList.Infrastructure.Backup;
 using OpenList.Media.Domain;
 
 namespace OpenList.Infrastructure.Data;
@@ -12,15 +13,35 @@ namespace OpenList.Infrastructure.Data;
 public sealed class OpenListDbContext : DbContext
 {
     private readonly DatabaseConfig _config;
+    private readonly BackupMaintenanceGate? _maintenance;
 
     /// <summary>
     /// 创建数据库上下文实例。
     /// </summary>
     /// <param name="options">EF Core 选项（含数据库提供程序配置）。</param>
     /// <param name="config">数据库配置，用于读取表前缀等。</param>
-    public OpenListDbContext(DbContextOptions<OpenListDbContext> options, DatabaseConfig config) : base(options)
+    /// <param name="maintenance">可选的恢复维护门；恢复期间阻止普通 EF 写入。</param>
+    public OpenListDbContext(
+        DbContextOptions<OpenListDbContext> options,
+        DatabaseConfig config,
+        BackupMaintenanceGate? maintenance = null) : base(options)
     {
         _config = config;
+        _maintenance = maintenance;
+    }
+
+    public override int SaveChanges(bool acceptAllChangesOnSuccess)
+    {
+        // 许可覆盖整个保存过程，而不只是入口检查：恢复与保存谁先取得状态由锁决定，
+        // 不会出现“检查通过后恢复开始，随后普通写入落入恢复事务”的竞态。
+        using var lease = _maintenance?.EnterBackgroundOperation();
+        return base.SaveChanges(acceptAllChangesOnSuccess);
+    }
+
+    public override async Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
+    {
+        using var lease = _maintenance?.EnterBackgroundOperation();
+        return await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
     }
 
     /// <summary>用户表。</summary>

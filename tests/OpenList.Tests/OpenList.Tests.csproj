@@ -16,6 +16,7 @@
     <ProjectReference Include="..\..\src\OpenList.Drivers\OpenList.Drivers.csproj" />
     <ProjectReference Include="..\..\src\OpenList.Infrastructure\OpenList.Infrastructure.csproj" />
     <ProjectReference Include="..\..\src\OpenList.Media\OpenList.Media.csproj" />
+    <ProjectReference Include="..\..\src\OpenList.Migrations.Sqlite\OpenList.Migrations.Sqlite.csproj" />
     <ProjectReference Include="..\..\src\OpenList.Server\OpenList.Server.csproj" />
   </ItemGroup>
 </Project>
