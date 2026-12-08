@@ -4301,3 +4301,81 @@ shadcn 观感由 `vxe-theme.scss` 一层承担即可，全站表格的视觉与�
 - 前端：`pnpm typecheck` 通过、`pnpm test` 272/272、`pnpm build` 通过。
 - 真机冒烟（临时库 + 5401 端口）：匿名 `/cleanup/orphans` 401；登录后孤儿与重复均 200 空列表；
   空 id 列表 200；未知库清空回收站 404；不存在的条目删除 200（幂等）。
+
+## 65. 刮削三种粒度 + 刮削源可选（2026-12-08）
+
+之前刮削只有两个入口：整库批刮（`POST /media/libraries/{id}/scrape`，只吃 `Pending`）和条目级
+`POST /media/items/{id}/scrape`。用户要的三件事——**单个视频刮、勾选几个条目刮、刮削源自己挑**——
+一个都做不到：条目级没有文件粒度，批量只能整库，源固定走「按序自动挑第一个能用的 provider」。
+本轮补齐，并把三处重复的「search → detail → 写回」逻辑收敛成一条实现。
+
+### 65.1 交付清单
+
+**后端**
+
+| 改动 | 位置 |
+|---|---|
+| 三种粒度共用一条核心（重构） | `Media/Services/MediaMetadataService.cs`：新增 `private static ScrapeOneAsync(db, fs, providers, settings, time, item, providerName, file, language, overwrite, ct)`，返回 `ScrapeOutcome(Kind, Message)`（`Success` / `Unmatched` / `NoDetail` / `NoCode` / `NotConfigured` / `UnknownProvider`） |
+| 文件级刮削（新增） | `ScrapeItemAsync(itemId, user, providerName?, fileId?, ct)`：带 `fileId` 时校验文件属于该条目（否则 404），搜索词改用文件名，且**绕过**「全部文件都关掉刮削」的闸门 |
+| 选中批量刮削（新增） | `ScrapeItemsAsync(ids, user, providerName?, ct)` → `MediaScrapeLaunch(run_key, total)`，后台 `Task.Run` + 独立 DI scope，逐条 250 ms 间隔 |
+| 刮削源列表（新增） | `ListScrapeSourcesAsync(user)` → `MediaScrapeSource[]`（`name` / `default` / `configured` / `detail` / `sites`） |
+| 运行状态（新增） | `GetScrapeRunAsync(runKey)` → `MediaScrapeRunStatus`（`running` / `total` / `done` / `failed` / `error`） |
+| 协调器第二套注册表（新增） | `MediaScrapeCoordinator`：`TryBeginSelection(runKey, total)` / `EndSelection` / `GetSelection`，`_selectionRuns` 上限 `MaxSelectionRuns = 32`，`TrimFinishedSelections()` 只裁已结束的 |
+| 端点（新增） | `Media/Endpoints/ItemEndpoints.cs`：`GET /media/scrape/providers`、`POST /media/items/scrape`、`GET /media/scrape/runs/{key}`、`POST /media/items/{id}/files/{fileId}/scrape/run?provider=` |
+| 用例（新增） | `tests/OpenList.Tests/MediaScrapeTargetTests.cs` 9 条；`MediaScrapeCoordinatorTests.cs` 补 4 条 |
+
+**前端**
+
+| 改动 | 位置 |
+|---|---|
+| API 与类型 | `api/media.ts`：`mediaListScrapeSources` / `mediaScrapeItems` / `mediaGetScrapeRun`，`mediaScrapeItem` 补 `fileId` |
+| 源选择对话框（新增） | `components/ScrapeDialog.tsx`：条目 / 多选 / 单文件三种 `ScrapeTarget` 共用；「自动（推荐）」+ 每个源一行，未配置的置灰并说明原因 |
+| 选择模式 | `components/MediaGrid.tsx` 补 `selectable` / `selectedIds` / `select` 事件（海报右上角勾选片，选中卡片描边，选择时隐藏播放蒙层与收藏星）；`pages/media/index.tsx` 补 `selectMode` / `selectedIds` / 底部操作条 / 进度回读 |
+| 单视频入口 | `pages/media/ItemDetail.tsx`：文件行「刮削此视频」，与条目级「刮削元数据」各走各的 target |
+| 文案 / 样式 | `lang/{zh,en}/media.json` 补 `scrape_dialog.*` 与 `select_*` / `scrape_*`；`styles/layout.scss`（选择条、进度轨）、`styles/media-extra.scss`（源列表样式） |
+
+### 65.2 六个口径
+
+1. **搜索词按「离文件最近」的那一层取。** 单文件 → 解析文件名（`MediaNaming.ParseTitle`：抽标题 + 年份，
+   纯数字与 `movie` / `video` 之类泛名一律不认，退到下一条）→ 条目标题。番号源另走 `CodeForSearch`，
+   优先从文件名里的番号匹配。所以 `The.Matrix.1999.1080p.mkv` 这个文件搜的是「The Matrix / 1999」，
+   而不是条目上那个用户手写的名字。
+2. **单文件刮削不再看文件开关。** 条目级/整库级的 `scrape_enabled` 是「这个文件要不要被批量带上」的
+   意愿，用户手动点了「刮削此视频」就是明确覆盖：全组关掉也照刮，否则这个入口会静默失败。
+   条目级仍然保留闸门（全关 → 400），因为那是批量语义。
+3. **文件必须属于该条目。** `fileId` 不在 `item.Files` 里直接 404，不做「跨条目猜一个文件」的兜底，
+   避免拿 A 条目的文件名去改 B 条目的元数据。
+4. **选中批量用一次性 `run_key`，不复用库 key。** 整库批刮的 key 是库 id（同库天然互斥），
+   但「勾选 3 个刮一次、再勾 5 个刮一次」是两件独立的事，共用一个 key 会互相顶掉。
+   故每次 `Guid.NewGuid()`，注册表按 `MaxSelectionRuns = 32` 有界回收，且**永不裁掉还在跑的**。
+5. **进度必须显式计数，不能用 pending 差值。** 被选中的条目大多不是 `Pending`（可能是已匹配后重刮），
+   「总数 − 待刮数」永远是 0。故 `MediaScrapeRun` 新增 `Done` 与 `RecordDone()`；`RecordMiss()`
+   计入 `Failed` 但**不喂**熔断器——「没搜到」不是源坏了，不该让一批离线条目把整批中断。
+6. **源列表回答「为什么不能用」。** `tmdb` 未配置时 `detail` 直接指向设置项 `media_tmdb_api_key`；
+   `code` 源带上 `sites`（`r18` / `javbus` / `javdb` / 自定义）。前端据此置灰 + 提示，
+   而不是让用户点了之后吃一个 400。
+
+### 65.3 边界
+
+- 一次选中最多 **200 条**（`MaxSelectionItems`），超过直接 400；批量是**后台任务**，关掉页面不会中止，
+  但要靠 `run_key` 重新接上进度（刷新后进度条会丢，这是已知取舍）。
+- 逐条 250 ms 间隔，200 条约 50 秒 + 网络时间；没有并发、没有重试。
+- 单文件刮削是**同步**的（一次搜索 + 一次详情），沿用条目级那套超时；批量才是异步的。
+- 选择模式只在当前库的当前页内生效（翻页/切库会清空选择），「全选本页」不做跨页累积。
+
+### 65.4 验证
+
+- `dotnet build`：Media / Server 0 warning 0 error。
+- 后端全量 **764/765**，唯一失败是 `Backup_Endpoints_Require_Auth_And_Return_Zip_And_Errors`
+  （`Serilog: The logger is already frozen`，测试并行导致的老问题，单跑 `FullBackupTests` 17/17 通过，
+  与本轮改动无关）。新增 13 条：文件名当搜索词、条目级仍用条目标题、跨条目 fileId 404、
+  条目级闸门 vs 单文件绕过、未配置源在搜索前就报 `media_tmdb_api_key`、源列表解释不可用原因、
+  选中批量后台跑并报进度、未知 provider / 空选择 400、未知 run key 404；协调器侧的独立 key、
+  `RecordDone` 计数、有界回收、运行中的不回收。
+- 前端：`pnpm typecheck` 通过、`pnpm test` **417/417**（43 个文件）、`pnpm build` 通过（chunk 体积告警为既有）。
+- 真机（后端 :5245 + vite :5173，`/e2e` 挂真实媒体库）：选择模式勾 2 项 → 底部条「已选 2 项 / 全选本页 /
+  清空 / 刮削选中」；对话框列出「自动 / TMDB（置灰，说明缺 `media_tmdb_api_key`）/ 番号（r18, javbus, javdb）」；
+  选「番号」确认后进度条「刮削中 0 / 2」→ toast「已开始刮削 2 个条目」→ 结束 toast「处理 2 个，其中 2 个
+  未匹配或失败」，两张卡从「待刮削」翻成「未匹配」（离线环境连不上番号站点，属预期）。
+  详情页两个入口文案分别是「刮削元数据」与「按文件名「movie.mp4」去搜索元数据」。
+  390 px 宽度下工具区换行、「批量刮削」不再被挤出视口；暗色主题对话框可读；全程 0 控制台报错。

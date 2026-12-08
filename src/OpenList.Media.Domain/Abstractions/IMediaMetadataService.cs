@@ -13,8 +13,34 @@ public interface IMediaMetadataService
     /// 刮削单个条目（自动搜索最佳匹配并写回）。
     /// <paramref name="providerName"/> 显式指定 provider（如 <c>tmdb</c> / <c>code</c>）；
     /// 省略时自动选择：条目已有番号且 code provider 已配置则走 code，否则走默认（TMDB）。
+    /// <paramref name="fileId"/> 指定「只针对这一个视频文件」时，检索用的标题/年份/番号改从
+    /// 文件名解析（目录名是「新建文件夹」这类垃圾名、文件名才靠谱时，这是唯一的修正入口）。
     /// </summary>
-    Task<Resp<MediaItem>> ScrapeItemAsync(long itemId, User user, string? providerName = null, CancellationToken ct = default);
+    Task<Resp<MediaItem>> ScrapeItemAsync(
+        long itemId, User user, string? providerName = null, long? fileId = null, CancellationToken ct = default);
+
+    /// <summary>
+    /// 刮削「手动选中的若干条目」（后台任务化，立即返回批次键）。
+    /// <para>
+    /// 与 <see cref="ScrapeLibraryAsync"/> 的区别：库批量只挑 Pending 条目，选中批次**不看状态**
+    /// —— 用户明确点了几条就是想重刮它们（复核页发现匹配错了正是这个场景）。
+    /// 同一批内的条目逐条处理、间隔 250ms，进度用 <see cref="GetScrapeRunAsync"/> 轮询。
+    /// </para>
+    /// </summary>
+    Task<Resp<MediaScrapeLaunch>> ScrapeItemsAsync(
+        IReadOnlyList<long> itemIds, User user, string? providerName = null, CancellationToken ct = default);
+
+    /// <summary>查一次选中批次的运行态（前端提交后轮询进度）。</summary>
+    Task<Resp<MediaScrapeRunStatus>> GetScrapeRunAsync(string runKey, CancellationToken ct = default);
+
+    /// <summary>
+    /// 可用的刮削源及其配置状态。
+    /// <para>
+    /// 「能选哪些源」必须由后端回答而不是前端写死：TMDB 要 api key、番号域要至少启用一家来源，
+    /// 没配置的源在下拉框里应当置灰并说明原因，而不是让用户选完才收到 400。
+    /// </para>
+    /// </summary>
+    Task<Resp<List<MediaScrapeSource>>> ListScrapeSourcesAsync(User user, CancellationToken ct = default);
     /// <summary>用人工指定的 provider 条目 id 修正匹配并写回。</summary>
     Task<Resp<MediaItem>> MatchItemAsync(long itemId, string providerId, User user, CancellationToken ct = default);
     /// <summary>
@@ -81,7 +107,52 @@ public sealed class PersonAggregateItem
 }
 
 /// <summary>
-/// 单个媒体库的刮削状态。
+/// 一个可选的刮削源（元数据 provider）。
+///
+/// <see cref="Configured"/> 为 false 时前端把这一项置灰并显示 <see cref="Detail"/> 的说明 ——
+/// 「为什么不能选」比「选了之后报错」早一步到达用户。
+/// </summary>
+public sealed class MediaScrapeSource
+{
+    /// <summary>provider 名（请求里回传这个值：<c>tmdb</c> / <c>code</c>）。</summary>
+    public string Name { get; set; } = string.Empty;
+    /// <summary>是否是默认源（省略 provider 时走它）。</summary>
+    public bool Default { get; set; }
+    /// <summary>是否已配置（未配置的源不可提交）。</summary>
+    public bool Configured { get; set; }
+    /// <summary>补充说明：番号域列出已启用的站点名，未配置时给出要改哪个设置项。</summary>
+    public string? Detail { get; set; }
+    /// <summary>番号源已启用的站点名（品牌名不翻译，原样透传给前端展示）。</summary>
+    [System.Text.Json.Serialization.JsonPropertyName("sites")]
+    public List<string> Sites { get; set; } = [];
+}
+
+/// <summary>选中批次提交之后的凭据：用 <see cref="RunKey"/> 轮询进度。</summary>
+public sealed class MediaScrapeLaunch
+{
+    /// <summary>一次性批次键。</summary>
+    [System.Text.Json.Serialization.JsonPropertyName("run_key")]
+    public string RunKey { get; set; } = string.Empty;
+    /// <summary>本批实际处理的条目数（已剔除不可见/不存在的 id）。</summary>
+    public int Total { get; set; }
+}
+
+/// <summary>选中批次的一次运行快照。</summary>
+public sealed class MediaScrapeRunStatus
+{
+    /// <summary>是否仍在跑。</summary>
+    public bool Running { get; set; }
+    /// <summary>本批总条目数。</summary>
+    public int Total { get; set; }
+    /// <summary>已处理条目数（成功与失败都算）。</summary>
+    public int Done { get; set; }
+    /// <summary>批内失败条目数。</summary>
+    public int Failed { get; set; }
+    /// <summary>最近一次失败/说明文本。</summary>
+    public string? Error { get; set; }
+}
+
+/// <summary>单个媒体库的刮削状态。
 ///
 /// 三个计数不是同一件事，管理台必须分开看：
 /// <see cref="Pending"/> 会被批量任务消费；<see cref="Unmatched"/> 表示自动匹配失败过，

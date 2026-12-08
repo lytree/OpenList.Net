@@ -4136,3 +4136,107 @@ body.ol-theater-lock {
   gap: var(--ol-space-3);
   flex-wrap: wrap;
 }
+
+/* ==========================================================================
+ * 媒体库页：批量选择 + 刮削进度浮条
+ *
+ * 选择模式不改布局（同一套网格里既能逛也能挑），只加三样东西：
+ * 海报左上角的复选框、已选卡片的品牌色描边、底部浮条。浮条固定在视口底部
+ * 居中，不遮挡网格最后一行 —— 页脚留出的空间由下面的 padding 兜。
+ * ========================================================================== */
+.ol-media-card.is-selected .ol-media-poster {
+  box-shadow: 0 0 0 2px var(--ol-brand), var(--ol-shadow-brand);
+}
+
+/* 复选框只作视觉锚点：整卡点击负责勾选，这里不接收事件（见 MediaGrid）。
+ * 放右上角而不是左上角：左上被评分徽标（★ 8.1）占着，压上去会把读数挡掉一半；
+ * 右上原本是收藏星标的位置，而选择模式下星标本来就让位了。 */
+.ol-media-select {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 3;
+  display: inline-flex;
+  padding: 3px;
+  border-radius: var(--ol-radius-sm);
+  background: color-mix(in srgb, var(--ol-bg-surface) 88%, transparent);
+  backdrop-filter: blur(4px);
+}
+
+.ol-media-select-bar {
+  position: fixed;
+  bottom: var(--ol-space-6);
+  left: 50%;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: var(--ol-space-3);
+  min-width: min(560px, calc(100vw - 2 * var(--ol-space-6)));
+  max-width: calc(100vw - 2 * var(--ol-space-6));
+  padding: 10px var(--ol-space-4);
+  border: 1px solid var(--ol-border);
+  border-radius: var(--ol-radius-pill);
+  background: var(--ol-bg-overlay);
+  box-shadow: var(--ol-shadow-lg);
+  transform: translateX(-50%);
+}
+
+.ol-media-select-bar.is-progress {
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--ol-space-2);
+  border-radius: var(--ol-radius-md);
+}
+
+.ol-media-select-count {
+  font-size: var(--ol-fs-sm);
+  font-weight: 600;
+  color: var(--ol-text);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.ol-media-select-hint {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--ol-fs-meta);
+  color: var(--ol-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ol-media-select-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--ol-space-2);
+  margin-left: auto;
+}
+
+/* 批次进度：细轨 + 品牌色填充，和「已处理 / 总数」读数并排。 */
+.ol-media-scrape-track {
+  display: block;
+  height: 4px;
+  border-radius: var(--ol-radius-pill);
+  background: var(--ol-bg-subtle);
+  overflow: hidden;
+}
+
+.ol-media-scrape-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--ol-brand-gradient);
+  transition: width var(--ol-dur-slow) var(--ol-ease);
+}
+
+@media (max-width: 767px) {
+  .ol-media-select-bar {
+    flex-wrap: wrap;
+    border-radius: var(--ol-radius-md);
+  }
+
+  .ol-media-select-hint {
+    display: none;
+  }
+}

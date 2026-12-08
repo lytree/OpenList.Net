@@ -2402,3 +2402,48 @@
     transition: none;
   }
 }
+
+/* ==========================================================================
+ * 刮削源选择框（详情页单条 / 文件级 / 列表页批量共用）
+ *
+ * 单选列表承载三个信息层级：源名（第一行）、规则说明（第二行灰字）、
+ * 未配置时的告警。灰字必须留在控件内部，否则「TMDB / 番号」两个名字
+ * 在用户眼里没有任何区别。
+ * ========================================================================== */
+.ol-scrape-summary {
+  padding: 10px 12px;
+  border-radius: var(--ol-radius-sm);
+  background: var(--ol-bg-tint-lighter);
+  color: var(--ol-text-secondary);
+  font-size: var(--ol-fs-sm);
+  line-height: 1.6;
+}
+
+.ol-scrape-source {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ol-space-2);
+}
+
+.ol-scrape-source-label {
+  font-size: var(--ol-fs-meta);
+  font-weight: 600;
+  color: var(--ol-text-secondary);
+}
+
+.ol-scrape-source-hint {
+  display: block;
+  margin-top: 2px;
+  font-size: var(--ol-fs-meta);
+  font-weight: 400;
+  color: var(--ol-text-muted);
+}
+
+.ol-scrape-source-warn {
+  padding: 8px 10px;
+  border-radius: var(--ol-radius-sm);
+  background: var(--ol-warning-subtle);
+  color: var(--ol-warning-text);
+  font-size: var(--ol-fs-meta);
+  line-height: 1.5;
+}

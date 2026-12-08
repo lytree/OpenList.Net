@@ -30,7 +30,22 @@ public sealed class MediaScrapeCoordinator
     /// <summary>连续失败多少条就中止本轮（见 <see cref="MediaScrapeRun.ShouldAbort"/>）。</summary>
     public const int AbortAfterConsecutiveFailures = 5;
 
+    /// <summary>
+    /// 选中批次最多保留多少条运行记录。
+    /// <para>
+    /// 选中批次按一次性 key 登记（不像整库刮削那样按键复用），记录只用于「提交之后前端看进度」；
+    /// 全部留在字典里会随每次点击缓慢泄漏，因此在登记新批次时顺手淘汰已结束的旧记录。
+    /// </para>
+    /// </summary>
+    public const int MaxSelectionRuns = 32;
+
     private readonly ConcurrentDictionary<long, MediaScrapeRun> _runs = new();
+
+    /// <summary>手动选中条目的批次运行态（键是一次性 run key）。</summary>
+    private readonly ConcurrentDictionary<string, MediaScrapeRun> _selectionRuns = new();
+
+    /// <summary>选中批次的登记顺序，用于淘汰最老的已结束记录。</summary>
+    private readonly ConcurrentQueue<string> _selectionOrder = new();
 
     /// <summary>
     /// 尝试为指定库登记一轮批量刮削。已有一轮在跑时返回 <c>false</c>。
@@ -88,6 +103,56 @@ public sealed class MediaScrapeCoordinator
     /// <summary>取运行态（含上一轮已结束的记录）；该库从未刮过返回 <c>null</c>。</summary>
     /// <param name="libraryId">媒体库 id。</param>
     public MediaScrapeRun? Get(long libraryId) => _runs.TryGetValue(libraryId, out var run) ? run : null;
+
+    /// <summary>
+    /// 为一次「手动选中若干条目」刮削登记运行态。
+    /// <para>
+    /// 与整库刮削的差别在键：整库用库 id（同一库天然互斥），选中批次用一次性 run key ——
+    /// 用户可以在同一个库里反复选不同的子集，互不影响。进度也不用「待刮削数差值」推算
+    /// （选中的条目本来就不是 Pending），而是逐条 <see cref="MediaScrapeRun.RecordDone"/>。
+    /// </para>
+    /// </summary>
+    /// <param name="runKey">一次性批次键（调用方生成）。</param>
+    /// <param name="total">本批条目数。</param>
+    /// <returns>登记成功返回 <c>true</c>；键已被占用返回 <c>false</c>。</returns>
+    public bool TryBeginSelection(string runKey, int total)
+    {
+        TrimFinishedSelections();
+        var fresh = new MediaScrapeRun(total, total);
+        if (!_selectionRuns.TryAdd(runKey, fresh)) return false;
+        _selectionOrder.Enqueue(runKey);
+        return true;
+    }
+
+    /// <summary>结束一次选中批次（务必放在 <c>finally</c> 里）；记录保留供前端读末态。</summary>
+    /// <param name="runKey">一次性批次键。</param>
+    public void EndSelection(string runKey)
+    {
+        if (_selectionRuns.TryGetValue(runKey, out var run)) run.Finish();
+    }
+
+    /// <summary>取选中批次的运行态；键不存在返回 <c>null</c>。</summary>
+    /// <param name="runKey">一次性批次键。</param>
+    public MediaScrapeRun? GetSelection(string runKey)
+        => _selectionRuns.TryGetValue(runKey, out var run) ? run : null;
+
+    /// <summary>淘汰最老的已结束批次，保证字典不随点击次数无限增长。</summary>
+    private void TrimFinishedSelections()
+    {
+        // 最多扫一圈队列（scan 递减保证有界）：运行中的批次放回队尾、不淘汰 ——
+        // 把还在跑的一批挤掉会让前端轮询突然 404。
+        var scan = _selectionOrder.Count;
+        while (_selectionRuns.Count >= MaxSelectionRuns && scan-- > 0
+               && _selectionOrder.TryDequeue(out var oldest))
+        {
+            if (_selectionRuns.TryGetValue(oldest, out var run) && run.Running)
+            {
+                _selectionOrder.Enqueue(oldest);
+                continue;
+            }
+            _selectionRuns.TryRemove(oldest, out _);
+        }
+    }
 }
 
 /// <summary>
@@ -97,6 +162,7 @@ public sealed class MediaScrapeCoordinator
 public sealed class MediaScrapeRun
 {
     private int _failed;
+    private int _done;
     private int _consecutiveFailures;
     private string? _error;
     private volatile bool _running = true;
@@ -123,6 +189,12 @@ public sealed class MediaScrapeRun
 
     /// <summary>本轮累计失败条目数。</summary>
     public int Failed => Volatile.Read(ref _failed);
+
+    /// <summary>
+    /// 本轮已处理条目数。只对「手动选中批次」有效 ——
+    /// 整库刮削的进度由「待刮削数差值」推算（<see cref="DoneOf"/>），不走这个计数。
+    /// </summary>
+    public int Done => Volatile.Read(ref _done);
 
     /// <summary>最近一次失败的错误信息，可为空。</summary>
     public string? Error => _error;
@@ -163,6 +235,15 @@ public sealed class MediaScrapeRun
 
     /// <summary>记录一次成功（重置连续失败计数）。</summary>
     public void RecordSuccess() => Interlocked.Exchange(ref _consecutiveFailures, 0);
+
+    /// <summary>记录一条处理完毕（选中批次的进度来源；成功与失败都要计一次）。</summary>
+    public void RecordDone() => Interlocked.Increment(ref _done);
+
+    /// <summary>
+    /// 记录一条「没匹配上」：计入失败数（用户要看到「6 条里 2 条没匹配」），
+    /// 但**不推熔断** —— 冷门条目连撞几条不该把整批停掉。
+    /// </summary>
+    public void RecordMiss() => Interlocked.Increment(ref _failed);
 
     /// <summary>记录一次失败。</summary>
     /// <param name="error">错误信息，会作为最近错误透给管理台。</param>

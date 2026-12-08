@@ -138,4 +138,77 @@ public class MediaScrapeCoordinatorTests
         // 但累计失败数保留，用于界面上的「N failed」
         await Assert.That(run.Failed).IsEqualTo(MediaScrapeCoordinator.AbortAfterConsecutiveFailures);
     }
+
+    [Test]
+    public async Task Selection_Runs_Use_Their_Own_Key_And_Do_Not_Block_Each_Other()
+    {
+        var coordinator = new MediaScrapeCoordinator();
+
+        // 选中批次与整库刮削共用库 id 会互相误伤，所以它们走两套表。
+        await Assert.That(coordinator.TryBegin(1, 5)).IsTrue();
+        await Assert.That(coordinator.TryBeginSelection("run-a", 3)).IsTrue();
+        await Assert.That(coordinator.TryBeginSelection("run-b", 3)).IsTrue();
+
+        // 同一个 key 重复登记必须失败（一次性键，不该被复用来跑第二批）。
+        await Assert.That(coordinator.TryBeginSelection("run-a", 3)).IsFalse();
+
+        // 整库刮削的运行态不受选中批次影响。
+        await Assert.That(coordinator.Get(1)!.Running).IsTrue();
+    }
+
+    [Test]
+    public async Task Selection_Progress_Comes_From_RecordDone_Not_Pending_Diff()
+    {
+        var coordinator = new MediaScrapeCoordinator();
+        coordinator.TryBeginSelection("run", 2);
+        var run = coordinator.GetSelection("run")!;
+
+        // 选中的条目本来就不是 Pending，进度只能靠逐条计数（DoneOf 是整库口径）。
+        await Assert.That(run.BatchSize).IsEqualTo(2);
+        await Assert.That(run.Done).IsEqualTo(0);
+
+        run.RecordDone();
+        run.RecordMiss();   // 没匹配上：计进 Failed，但不推熔断
+        run.RecordDone();
+
+        await Assert.That(run.Done).IsEqualTo(2);
+        await Assert.That(run.Failed).IsEqualTo(1);
+        await Assert.That(run.ShouldAbort).IsFalse();
+    }
+
+    [Test]
+    public async Task Finished_Selection_Runs_Are_Trimmed_So_The_Dictionary_Does_Not_Grow()
+    {
+        var coordinator = new MediaScrapeCoordinator();
+        var keys = Enumerable.Range(0, MediaScrapeCoordinator.MaxSelectionRuns).Select(i => $"run-{i}").ToArray();
+
+        foreach (var key in keys)
+        {
+            await Assert.That(coordinator.TryBeginSelection(key, 1)).IsTrue();
+            coordinator.EndSelection(key);
+        }
+
+        // 再登记一批：最老的那条会被淘汰，最新的仍然可查。
+        coordinator.TryBeginSelection("fresh", 1);
+        await Assert.That(coordinator.GetSelection(keys[0])).IsNull();
+        await Assert.That(coordinator.GetSelection("fresh")).IsNotNull();
+    }
+
+    [Test]
+    public async Task Running_Selection_Run_Is_Never_Trimmed()
+    {
+        var coordinator = new MediaScrapeCoordinator();
+
+        // 先占满：一批还在跑（没 End），其余都结束。
+        coordinator.TryBeginSelection("live", 1);
+        for (var i = 0; i < MediaScrapeCoordinator.MaxSelectionRuns; i++)
+        {
+            coordinator.TryBeginSelection($"done-{i}", 1);
+            coordinator.EndSelection($"done-{i}");
+        }
+
+        // 在跑的那批不能被挤掉，否则前端轮询会突然 404。
+        await Assert.That(coordinator.GetSelection("live")).IsNotNull();
+        await Assert.That(coordinator.GetSelection("live")!.Running).IsTrue();
+    }
 }

@@ -40,6 +40,7 @@ import {
   type UserMediaState,
 } from "~/api/media"
 import { fsGet } from "~/api/fs"
+import ScrapeDialog from "~/components/ScrapeDialog"
 import { rawLink, thumbLink } from "~/utils/link"
 import { formatTime, humanSize } from "~/utils/format"
 import { sourceDirectoryLocation } from "~/utils/mediaLinks"
@@ -445,12 +446,45 @@ export default defineComponent({
       void saveTags(itemTags.value.filter((row) => row.id !== tag.id).map((row) => row.name))
     }
 
-    async function scrape() {
+    // ---- 刮削 --------------------------------------------------------------
+    //
+    // 两个入口共用同一个源选择框：
+    //   · 条目级「刮削」——用条目标题/年份去搜；
+    //   · 文件级「刮削此视频」——改用那个文件名去搜（目录名是「新建文件夹」时唯一的解）。
+    // 源选择由 ScrapeDialog 拉 `/media/scrape/providers` 决定，这里只管发请求。
+    const scrapeDialog = ref(false)
+    /** 对话框针对的文件；null = 针对整条。 */
+    const scrapeFile = ref<MediaFile | null>(null)
+
+    const scrapeTarget = computed(() =>
+      scrapeFile.value
+        ? {
+            kind: "file" as const,
+            count: 1,
+            fileLabel: scrapeFile.value.path.split("/").pop() ?? "",
+          }
+        : { kind: "item" as const, count: 1 },
+    )
+
+    function openScrape(file: MediaFile | null = null) {
+      scrapeFile.value = file
+      scrapeDialog.value = true
+    }
+
+    async function runScrape(provider: string) {
       scraping.value = true
       try {
-        const resp = await mediaScrapeItem(itemId.value)
-        if (resp.code !== 200) toast.error(resp.message || "failed")
-        else toast.success(t("media.scrape_queued"))
+        const resp = await mediaScrapeItem(
+          itemId.value,
+          provider || undefined,
+          scrapeFile.value?.id,
+        )
+        if (resp.code !== 200) {
+          toast.error(resp.message || t("media.scrape"))
+          return
+        }
+        toast.success(t("media.scrape_queued"))
+        scrapeDialog.value = false
         await load()
       } finally {
         scraping.value = false
@@ -754,7 +788,7 @@ export default defineComponent({
                       <UiButton size="small" text={true} onClick={openSubtitleDialog}>
                         {t("media.subtitles")}
                       </UiButton>
-                      <UiButton size="small" text={true} loading={scraping.value} onClick={scrape}>
+                      <UiButton size="small" text={true} loading={scraping.value} onClick={() => openScrape()}>
                         <UiIcon style={{ marginRight: "4px" }}><Refresh /></UiIcon>
                         {t("media.scrape")}
                       </UiButton>
@@ -823,6 +857,12 @@ export default defineComponent({
                       />
                       <span>{t("media.scrape_file")}</span>
                     </label>
+                  ) : null}
+                  {/* 「只刮这个视频」：用文件名而不是条目名去搜（多集混装 / 目录名是垃圾名时用） */}
+                  {user.isLogin ? (
+                    <UiButton size="small" text={true} onClick={() => openScrape(file)}>
+                      {t("media.scrape_file_run")}
+                    </UiButton>
                   ) : null}
                   <UiButton size="small" type="primary" plain={true} onClick={() => void play(file)}>
                     {t("media.play")}
@@ -984,6 +1024,15 @@ export default defineComponent({
               </UiDialogPopup>
             </UiDialogPortal>
           </UiDialog>
+
+          {/* 刮削源选择：条目级与文件级共用，区别只在 target 文案 */}
+          <ScrapeDialog
+            visible={scrapeDialog.value}
+            target={scrapeTarget.value}
+            pending={scraping.value}
+            onUpdate:visible={(visible: boolean) => (scrapeDialog.value = visible)}
+            onConfirm={(provider: string) => void runScrape(provider)}
+          />
         </div>
       )
     }

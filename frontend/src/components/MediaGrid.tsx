@@ -1,6 +1,6 @@
 import { defineComponent, onUnmounted, ref, type PropType } from "vue"
 import { Star, StarFilled, VideoCamera, VideoPlay } from "~/ui/icons"
-import { UiEmpty, UiIcon, UiTag } from "~/ui"
+import { UiCheckbox, UiEmpty, UiIcon, UiTag } from "~/ui"
 import {
   MediaItemStatus,
   mediaImageLink,
@@ -48,11 +48,20 @@ export default defineComponent({
      * 只有「想看」这类**自己攒的清单**需要它：从清单里移除而不是打开条目。
      */
     removeLabel: { type: String, default: "" },
+    /**
+     * 选择模式（批量刮削）。
+     * 打开后：整卡点击变成「勾选/取消」，海报左上角出现复选框，已选卡片描边高亮 ——
+     * 这样在同一个网格里既能逛也能挑，不必再做一套「选择页」。
+     */
+    selectable: { type: Boolean, default: false },
+    /** 已选条目 id（父级持有）。 */
+    selectedIds: { type: Array as PropType<number[]>, default: () => [] },
   },
   emits: {
     open: (_item: MediaItem) => true,
     favorite: (_item: MediaItem) => true,
     remove: (_item: MediaItem) => true,
+    select: (_item: MediaItem) => true,
   },
   setup(props, { emit }) {
     /** 海报加载失败的条目：换成占位块而不是裂图（无 sidecar 的条目很常见）。 */
@@ -114,21 +123,40 @@ export default defineComponent({
         return <UiEmpty description={props.emptyText || t("media.no_items")} />
       }
       const favoriteSet = new Set(props.favoriteIds)
+      const selectedSet = new Set(props.selectedIds)
       const strip = props.layout === "strip"
       return (
         <div class={strip ? "ol-media-strip" : "ol-media-grid"}>
           {props.items.map((item) => {
             const fav = favoriteSet.has(item.id)
+            const selected = selectedSet.has(item.id)
             const progress = props.progressSeconds[item.id] ?? 0
             return (
               <div
                 key={item.id}
-                class={strip ? "ol-media-card is-strip" : "ol-media-card"}
-                onClick={() => emit("open", item)}
+                class={[
+                  strip ? "ol-media-card is-strip" : "ol-media-card",
+                  selected ? "is-selected" : "",
+                ]
+                  .filter(Boolean)
+                  .join(" ")}
+                onClick={() => (props.selectable ? emit("select", item) : emit("open", item))}
                 onMouseenter={() => startPreview(item)}
                 onMouseleave={stopPreview}
               >
                 <div class="ol-media-poster">
+                  {props.selectable ? (
+                    // 选择模式下复选框只是视觉锚点：整卡点击已经负责勾选，
+                    // 这里 stop 掉冒泡避免「点一次勾、再冒泡到卡片又取消」。
+                    <span class="ol-media-select" onClick={(event: MouseEvent) => event.stopPropagation()}>
+                      <UiCheckbox
+                        size="small"
+                        modelValue={selected}
+                        aria-label={item.title}
+                        onUpdate:modelValue={() => emit("select", item)}
+                      />
+                    </span>
+                  ) : null}
                   {item.poster_path && !broken.value.has(item.id) ? (
                     <img
                       src={mediaImageLink(item.id)}
@@ -156,14 +184,17 @@ export default defineComponent({
                       onError={stopPreview}
                     />
                   ) : null}
-                  {/* 悬停播放入口：整张海报都可点，这枚圆钮只是把「点了会播放」说清楚。 */}
-                  <span class="ol-media-play" aria-hidden="true">
-                    <span class="ol-media-play-icon">
-                      <UiIcon size={20}>
-                        <VideoPlay />
-                      </UiIcon>
+                  {/* 悬停播放入口：整张海报都可点，这枚圆钮只是把「点了会播放」说清楚。
+                      选择模式下它会让位给勾选，否则「点了会播放」与「点了会勾选」互相打架。 */}
+                  {props.selectable ? null : (
+                    <span class="ol-media-play" aria-hidden="true">
+                      <span class="ol-media-play-icon">
+                        <UiIcon size={20}>
+                          <VideoPlay />
+                        </UiIcon>
+                      </span>
                     </span>
-                  </span>
+                  )}
                   {props.removeLabel ? (
                     <span
                       class="ol-media-remove"
@@ -182,7 +213,8 @@ export default defineComponent({
                       {t("media.minutes_value", { minutes: Math.max(1, Math.round(progress / 60)) })}
                     </span>
                   ) : null}
-                  {props.showFavorite ? (
+                  {/* 选择模式下星标让位：同一张海报上「点星」与「点卡勾选」两种意图会互相误触。 */}
+                  {props.showFavorite && !props.selectable ? (
                     <span
                       class={fav ? "ol-media-fav is-on" : "ol-media-fav"}
                       title={fav ? t("media.unfavorite") : t("media.favorite")}
@@ -193,8 +225,7 @@ export default defineComponent({
                     >
                       <UiIcon size={13}>{fav ? <StarFilled /> : <Star />}</UiIcon>
                     </span>
-                  ) : null}
-                </div>
+                  ) : null}                </div>
                 <div class="ol-media-card-title" title={item.title}>
                   {item.title}
                 </div>
