@@ -68,7 +68,7 @@
   overflow: hidden;
   box-sizing: border-box;
   border-radius: var(--ol-radius-lg);
-  background-color: #17121f;
+  background-color: #120f1c;
   background-position: center;
   background-size: cover;
   border: 1px solid var(--ol-border-subtle);
@@ -88,8 +88,8 @@
 .ol-media-hero:not(.is-image)::after {
   background:
     radial-gradient(620px 320px at 16% 12%, rgba(255, 255, 255, 0.07), transparent 62%),
-    radial-gradient(560px 320px at 84% 18%, rgba(139, 92, 246, 0.2), transparent 70%),
-    linear-gradient(135deg, #241d2f 0%, #141018 100%);
+    radial-gradient(560px 320px at 84% 18%, rgba(157, 142, 199, 0.22), transparent 70%),
+    linear-gradient(135deg, #221d33 0%, #1b1729 100%);
 }
 
 .ol-media-hero-body {
@@ -335,7 +335,7 @@
 .ol-media-chip-tag.is-on {
   background-color: var(--ol-brand);
   border-color: transparent;
-  color: #fff;
+  color: var(--ol-text-on-brand);
 }
 
 .ol-media-facet-count {
@@ -1315,7 +1315,7 @@
   padding: 0 4px;
   border-radius: 999px;
   background-color: var(--ol-brand);
-  color: #fff;
+  color: var(--ol-text-on-brand);
   font-size: 10.5px;
   line-height: 16px;
   font-variant-numeric: tabular-nums;
@@ -1564,14 +1564,14 @@
   border-color: rgba(255, 255, 255, 0.08);
   border-radius: 20px;
   box-shadow: var(--ol-shadow-md);
-  background: #17121f;
+  background: #120f1c;
 }
 
 /* 没有 backdrop 时也有一层足够深的雾紫黑底，避免标题落到浅色变量上。 */
 .ol-media-detail-head:not(:has(.ol-media-backdrop)) {
   background:
-    radial-gradient(900px 420px at 88% -10%, rgba(139, 92, 246, 0.24), transparent 68%),
-    linear-gradient(135deg, #241d2f, #120e18 72%);
+    radial-gradient(900px 420px at 88% -10%, rgba(157, 142, 199, 0.26), transparent 68%),
+    linear-gradient(135deg, #221d33, #120f1c 72%);
 }
 
 .ol-media-backdrop {
@@ -1614,12 +1614,12 @@
 .ol-media-detail-meta {
   gap: 13px;
   padding-top: 6px;
-  color: rgba(247, 244, 255, 0.82);
+  color: rgba(246, 245, 248, 0.82);
 }
 
 .ol-media-detail-title,
 .ol-media-detail-head .ol-media-detail-title {
-  color: #f7f4ff;
+  color: #f6f5f8;
   font-size: clamp(26px, 2.5vw, 38px);
   font-weight: 650;
   line-height: 1.2;
@@ -1628,7 +1628,7 @@
 }
 
 .ol-media-detail-year {
-  color: rgba(247, 244, 255, 0.58);
+  color: rgba(246, 245, 248, 0.58);
   font-size: 0.52em;
   font-weight: 450;
   white-space: nowrap;
@@ -1637,21 +1637,21 @@
 .ol-media-detail-overview {
   max-width: 780px;
   margin-top: 3px;
-  color: rgba(247, 244, 255, 0.76);
+  color: rgba(246, 245, 248, 0.76);
   font-size: 13.5px;
   line-height: 1.85;
 }
 
 .ol-media-detail-taglabel {
-  color: rgba(247, 244, 255, 0.58);
+  color: rgba(246, 245, 248, 0.58);
 }
 
 .ol-media-detail-head .ol-dialog-hint {
-  color: rgba(247, 244, 255, 0.48);
+  color: rgba(246, 245, 248, 0.48);
 }
 
 .ol-media-detail-actions.is-secondary-actions .ui-button {
-  color: rgba(247, 244, 255, 0.7);
+  color: rgba(246, 245, 248, 0.7);
 }
 
 .ol-media-detail-actions.is-secondary-actions .ui-button:hover {
@@ -1662,7 +1662,7 @@
 .ol-media-detail-meta .ui-button--default:not(.ui-button--text) {
   border-color: rgba(255, 255, 255, 0.16);
   background: rgba(255, 255, 255, 0.09);
-  color: #f7f4ff;
+  color: #f6f5f8;
 }
 
 .ol-media-detail-meta .ui-button--default:not(.ui-button--text):hover {
@@ -2068,10 +2068,10 @@
   flex-direction: column;
   justify-content: space-between;
   padding: 17px;
-  color: #f7f4ff;
+  color: #f6f5f8;
   background:
     linear-gradient(155deg, rgba(255, 255, 255, 0.11), transparent 45%),
-    linear-gradient(160deg, #51366f, #1b1427 72%);
+    linear-gradient(160deg, #3b3355, #120f1c 72%);
   transform: rotate(5deg);
 }
 
@@ -2088,7 +2088,7 @@
 }
 
 .ol-home-reel-index {
-  color: rgba(247, 244, 255, 0.56);
+  color: rgba(246, 245, 248, 0.56);
   font-family: var(--ol-font-mono);
   font-size: 10px;
   letter-spacing: 0.12em;
@@ -2099,7 +2099,7 @@
   z-index: 1;
   align-self: center;
   font-size: 40px;
-  color: rgba(247, 244, 255, 0.88);
+  color: rgba(246, 245, 248, 0.88);
 }
 
 .ol-home-reel-caption {
@@ -2107,7 +2107,7 @@
   z-index: 1;
   font-size: 11px;
   letter-spacing: 0.08em;
-  color: rgba(247, 244, 255, 0.68);
+  color: rgba(246, 245, 248, 0.68);
 }
 
 .ol-home-reel-dot {

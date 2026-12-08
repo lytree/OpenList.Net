@@ -33,23 +33,28 @@
   align-items: flex-start;
   width: 100%;
   padding: 11px 12px;
-  border: 1px solid var(--ui-border);
+  /* 全局轻通知是「品牌重色」：亮色用暮霭深紫反色浮层，暗色换一档更深的紫，
+     文字与描边都走 --ol-feedback-*，不再是一张白卡片。 */
+  border: 1px solid var(--ol-feedback-border);
   border-radius: var(--ui-radius);
-  background-color: var(--ui-popover);
-  color: var(--ui-popover-foreground);
+  background-color: var(--ol-feedback-bg);
+  backdrop-filter: blur(16px);
+  color: var(--ol-feedback-fg);
   box-shadow: var(--ui-shadow-lg);
   pointer-events: auto;
 
+  /* 反色底上的图标取语义「主色」而不是填充色：填充色是给白字当底用的，压深紫会发闷 */
   &[data-variant="success"] {
-    --ui-toast-accent: var(--ui-success);
+    --ui-toast-accent: var(--ol-success);
   }
 
   &[data-variant="warning"] {
-    --ui-toast-accent: var(--ui-warning);
+    --ui-toast-accent: var(--ol-warning);
   }
 
   &[data-variant="error"] {
-    --ui-toast-accent: var(--ui-destructive);
+    /* 枯玫瑰红在深紫底上只有 2.86:1，向白提一档补足图形 3:1 */
+    --ui-toast-accent: color-mix(in srgb, var(--ol-danger) 84%, #ffffff);
   }
 
   &[data-variant="info"] {
@@ -87,7 +92,7 @@
 .ui-toast__desc {
   font-size: 12.3px;
   line-height: 1.5;
-  color: var(--ui-muted-foreground);
+  color: var(--ol-feedback-muted);
   overflow-wrap: anywhere;
 }
 
@@ -103,7 +108,7 @@
   border: 0;
   border-radius: var(--ui-radius-sm);
   background: transparent;
-  color: var(--ui-muted-foreground);
+  color: var(--ol-feedback-muted);
   opacity: 0;
   cursor: pointer;
 
@@ -115,8 +120,8 @@
   }
 
   &:hover {
-    background-color: var(--ui-accent);
-    color: var(--ui-foreground);
+    background-color: rgba(255, 255, 255, 0.12);
+    color: var(--ol-feedback-fg);
   }
 
   @include focus-ring(var(--ui-ring-width), 1px);

@@ -39,7 +39,7 @@
 
       <!-- ===== WinFSP 提示条 ===== -->
       <Border Padding="14,10" CornerRadius="10" IsVisible="{Binding WinFspTipVisible}"
-              Background="#26F1930F" BorderBrush="#40F1930F" BorderThickness="1">
+              Background="#26C99557" BorderBrush="#40C99557" BorderThickness="1">
         <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
           <Path Classes="icon warning" Data="{StaticResource I.AlertTriangle}" Width="20" Height="20"
                 VerticalAlignment="Center" />
@@ -52,8 +52,8 @@
           <Button Grid.Column="2" Classes="btn-icon" Command="{Binding DismissWinFspTipCommand}"
                   VerticalAlignment="Center">
             <Panel>
-              <Ellipse Width="20" Height="20" Fill="#CCFF3B30" />
-              <Path Classes="icon white" Data="{StaticResource I.X}" Width="10" Height="10" />
+              <Ellipse Width="20" Height="20" Fill="#C25E70" />
+              <Path Classes="icon white" Stroke="White" Data="{StaticResource I.X}" Width="10" Height="10" />
             </Panel>
           </Button>
         </Grid>

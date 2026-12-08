@@ -88,8 +88,8 @@ public partial class DashboardView : UserControl
         AvPoint Map(HeartbeatPoint p) => new(7 + p.Index * stepX, baseline - p.Ms / maxMs * (h - 22));
         var mapped = points.Select(Map).ToList();
 
-        var accent = ThemeBrush("Brush.Accent", "#2C5BFF");
-        var danger = ThemeBrush("Brush.Danger", "#DC4348");
+        var accent = ThemeBrush("Brush.Accent", "#9D8EC7");
+        var danger = ThemeBrush("Brush.Danger", "#C25E70");
 
         // 面积渐变 + 辉光 + 主线
         AddArea(canvas, mapped, accent, baseline, 0.26);
@@ -130,9 +130,9 @@ public partial class DashboardView : UserControl
         var vm = Vm?.Monitor;
         if (vm is null) return;
         DrawMetricSeries(this.FindControl<Canvas>("CpuCanvas"), vm.CpuPoints,
-            ThemeBrush("Brush.Accent", "#2C5BFF"), min => Math.Max(10, min));
+            ThemeBrush("Brush.Accent", "#9D8EC7"), min => Math.Max(10, min));
         DrawMetricSeries(this.FindControl<Canvas>("MemCanvas"), vm.MemPoints,
-            ThemeBrush("Brush.Indigo", "#5B5BD6"), min => Math.Max(1, min));
+            ThemeBrush("Brush.Indigo", "#8776B5"), min => Math.Max(1, min));
     }
 
     /// <summary>绘制一条监控曲线（网格 + 面积渐变 + 折线 + 末点光晕，带 ToolTip）。</summary>
@@ -245,7 +245,7 @@ public partial class DashboardView : UserControl
     /// <summary>水平虚线网格：只保留横向参考线，避免把图表切成棋盘。</summary>
     private void DrawGrid(Canvas canvas, double w, double h)
     {
-        var gridBrush = ThemeBrush("Brush.ChartGrid", "#12000000");
+        var gridBrush = ThemeBrush("Brush.ChartGrid", "#EFEDF4");
         var dash = new AvaloniaList<double> { 2, 6 };
 
         for (var i = 1; i <= 4; i++)

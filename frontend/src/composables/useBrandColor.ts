@@ -38,18 +38,22 @@ function mix(from: string, to: string, weight: number): string {
 
 const LIGHT_STEPS = [3, 5, 7, 8, 9] as const
 
-/** 站点没配 `main_color` 时的兜底：紫罗兰 #7C4DFF（白字可读）。 */
-export const DEFAULT_BRAND = "#7c4dff"
+/** 站点没配 `main_color` 时的兜底：烟霞紫 #9D8EC7（配暮霭深紫字，5.52:1）。 */
+export const DEFAULT_BRAND = "#9d8ec7"
 
-/** 历史默认值（antd purple-6 / 上一版长春花紫 / 上一版靛蓝紫）：老库里存的是它们，仍映射到内置调色板。 */
-const LEGACY_BRANDS = ["#722ed1", "#7d61ca", "#6564df"]
+/**
+ * 历史默认值（antd purple-6 / 上一版长春花紫 / 上一版靛蓝紫 / 上一版紫罗兰）：
+ * 老库里存的是它们，仍映射到内置调色板，「雾白紫」升级后不会留一批亮紫站点。
+ */
+const LEGACY_BRANDS = ["#722ed1", "#7d61ca", "#6564df", "#7c4dff", "#8b5cf6"]
 
 /**
  * 内置品牌色的浅/深两套阶梯（与 tokens.scss 的兜底值一一对应）。
  * 默认色走这张表，自定义色才退回混色。
  *
- * - 浅色 3/5 档压在中深区间（主按钮渐变起点要保证白字可读），7/8/9 档是纯淡紫底；
- * - 深色填充取中深紫、亮紫只出现在文字与描边上，7/8/9 档改用中性深灰紫，
+ * - 浅色 3/5 档是「逐级提亮」：深紫字能配的最深填充约 #8E7EBB，
+ *   所以按下态只能提亮不能压暗；7/8/9 档是纯淡紫底；
+ * - 深色主色映射为晴岚紫 #B3A4DB（暗底上不发灰），7/8/9 档改用实色紫阶海拔，
  *   避免深色界面里出现整块深紫。
  */
 interface BrandPalette {
@@ -59,15 +63,29 @@ interface BrandPalette {
 }
 
 const BUILTIN_LIGHT: BrandPalette = {
-  primary: "#7c4dff",
-  dark2: "#6a3fe0",
-  steps: { 3: "#a879ff", 5: "#c6aeff", 7: "#e7dcff", 8: "#eee6ff", 9: "#f6f1ff" },
+  primary: "#9d8ec7",
+  dark2: "#8776b5",
+  steps: { 3: "#b3a4db", 5: "#c4b7de", 7: "#dcd7e8", 8: "#ede9f3", 9: "#f6f5f8" },
 }
 
 const BUILTIN_DARK: BrandPalette = {
-  primary: "#8b5cf6",
-  dark2: "#7343e6",
-  steps: { 3: "#b18cff", 5: "#c9b0ff", 7: "#2e2540", 8: "#261f35", 9: "#221c2e" },
+  primary: "#b3a4db",
+  dark2: "#9d8ec7",
+  steps: { 3: "#c4b7e6", 5: "#dcd7e8", 7: "#342d4b", 8: "#2a243d", 9: "#221d33" },
+}
+
+/** WCAG 相对亮度（用于判断主色该配深字还是白字）。 */
+function luminance(hex: string): number {
+  const [r, g, b] = parseHex(hex).map((v) => {
+    const c = v / 255
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
+  })
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
+function contrast(a: string, b: string): number {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x)
+  return (hi + 0.05) / (lo + 0.05)
 }
 
 export function applyBrandColor(color: string, dark: boolean) {
@@ -81,7 +99,7 @@ export function applyBrandColor(color: string, dark: boolean) {
         : BUILTIN_LIGHT
       : null
   // 自定义色没有官方阶梯，只能按主题混向容器底色
-  const base = dark ? "#1e1a27" : "#ffffff"
+  const base = dark ? "#221d33" : "#ffffff"
   const primary = palette ? palette.primary : seed
 
   root.setProperty("--ol-brand", primary)
@@ -94,6 +112,24 @@ export function applyBrandColor(color: string, dark: boolean) {
     root.setProperty(
       `--ol-brand-light-${step}`,
       palette ? palette.steps[step] : mix(seed, base, step / 10),
+    )
+  }
+
+  /* 主色底上的文字色：烟霞紫上不能用纯白（仅 2.95:1），
+     要在「暮霭深紫 / 纯白」里挑对比度更高的那一个。
+     这样自定义主色（比如站点换成深蓝或亮黄）也不会出现读不清的按钮。 */
+  const deep = dark ? "#1b1729" : "#221d33"
+  const onBrand = contrast(primary, deep) >= contrast(primary, "#ffffff") ? deep : "#ffffff"
+  root.setProperty("--ol-text-on-brand", onBrand)
+
+  /* 主色作为「文字」时的取值：浅色要压到 violet-700 档（约 5:1），
+     深色向白提亮；自定义色按同一规则现算，内置色交给 tokens.scss 的精确值。 */
+  if (palette) {
+    root.removeProperty("--ol-brand-text")
+  } else {
+    root.setProperty(
+      "--ol-brand-text",
+      dark ? mix(seed, "#ffffff", 0.45) : mix(seed, "#221d33", 0.45),
     )
   }
 }

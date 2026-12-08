@@ -7,18 +7,20 @@
 // 颜色只靠 --ui-alert-* 三个变量，effect 用 data-effect 覆盖同一组变量。
 // ============================================================================
 
-@mixin alert-tone($color) {
+// $solid-fg：实心（data-effect="dark"）时的前景 —— 品牌色底用深紫字（5.52:1），
+// 不用纯白（#9D8EC7 上只有 2.95:1）。
+@mixin alert-tone($color, $solid-fg: #fff) {
   --ui-alert-bg: color-mix(in srgb, #{$color} 8%, var(--ui-card));
   --ui-alert-fg: #{$color};
   --ui-alert-border: color-mix(in srgb, #{$color} 30%, transparent);
 
   &[data-effect="dark"] {
     --ui-alert-bg: #{$color};
-    --ui-alert-fg: #fff;
+    --ui-alert-fg: #{$solid-fg};
     --ui-alert-border: #{$color};
 
     .ui-alert__description {
-      color: color-mix(in srgb, #fff 82%, transparent);
+      color: color-mix(in srgb, #{$solid-fg} 82%, transparent);
     }
   }
 }
@@ -51,7 +53,7 @@
   }
 
   &--info {
-    @include alert-tone(var(--ui-primary));
+    @include alert-tone(var(--ui-primary), var(--ui-primary-foreground));
   }
 
   &--success {

@@ -26,18 +26,18 @@ public partial class LogRowViewModel : ObservableObject
 
     public Avalonia.Media.IBrush LevelBackground => Level switch
     {
-        LogLevels.Warn => BrushCache.Of("#33F1930F"),
-        LogLevels.Error => BrushCache.Of("#33FF3B30"),
-        LogLevels.Debug => BrushCache.Of("#1A86868B"),
-        _ => BrushCache.Of("#1A007AFF"),
+        LogLevels.Warn => BrushCache.Of("#33C99557"),
+        LogLevels.Error => BrushCache.Of("#33C25E70"),
+        LogLevels.Debug => BrushCache.Of("#1A736C87"),
+        _ => BrushCache.Of("#1A7082A6"),
     };
 
     public Avalonia.Media.IBrush LevelForeground => Level switch
     {
-        LogLevels.Warn => BrushCache.Of("#B378450C"),
-        LogLevels.Error => BrushCache.Of("#B3CB2431"),
-        LogLevels.Debug => BrushCache.Of("#FF86868B"),
-        _ => BrushCache.Of("#FF007AFF"),
+        LogLevels.Warn => BrushCache.Of("#FF8F6229"),
+        LogLevels.Error => BrushCache.Of("#FFA8475B"),
+        LogLevels.Debug => BrushCache.Of("#FF635D73"),
+        _ => BrushCache.Of("#FF5A6C91"),
     };
 
     public string LevelText => Level switch

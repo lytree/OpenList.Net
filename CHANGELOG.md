@@ -5,6 +5,18 @@
 
 ## [未发布]
 
+## [0.6.0-beta.13] - 2026-12-08
+
+### 新增
+
+- **品牌配色换成「雾白紫」跨端设计系统**：主色由高饱和紫罗兰 `#7C4DFF` 换为烟霞紫 `#9D8EC7`，品牌底上的文字改用暮霭深紫 `#221D33`（5.52:1；白字压在 `#9D8EC7` 上只有 2.95:1，因此全局不再用白字）。前端在 token 层整份重写：品牌 11 阶、晨曦微金 6 阶、语义色双轨（`-text` / `-subtle`）、深色主题改紫调实色海拔、焦点环换 2px 实色以达 ≥3:1；桌面端 Avalonia 浅/深两套字典同步换色，主按钮与压在品牌底上的图标一律改深紫前景。自定义主色时按亮度自动挑 on-brand 前景，旧主色自动迁移到新调色板。
+- **刮削三种粒度 + 刮削源可选**：详情页可只刮某个视频（搜索词取文件名解析出的标题与年份，不再用条目名，且不受该文件「参与批量刮削」开关限制）；媒体库新增选择模式，勾选条目后只刮选中的（后台任务、单批上限 200 条、可按 run key 回读进度）；三处入口共用同一个源选择对话框，可指定 TMDB 或番号源，未配置的源置灰并指出缺哪个设置项。三种粒度收敛到同一条实现，字段归属与封面 / NFO 写回口径一致。
+- **整库逻辑备份与还原**：按表导出 `payload.bin` + 清单（记录 schema 迁移、排除表与告警），可选口令加密（AES-GCM 分块 + PBKDF2 21 万次）；上传上限 4 GiB、解压上限 16 GiB。还原期间挂起扫描与下载监听等后台任务，还原后作废旧令牌强制重新登录。
+- **媒体库白 / 黑名单**：扫描按库配置的路径白 / 黑名单过滤（`MediaLibraryFilter`），条目内每个文件也可单独开关是否参与刮削。
+- **PDF 预览改用 pdf.js 渲染**：不再依赖浏览器内嵌阅读器，带翻页与缩放。
+- **JavDB 登录墙降级**：命中登录墙时降级处理，不再让整条番号源链失败。
+- **视频预览剧院模式**：预览页可切剧院模式，播放列表改竖排，全屏状态有独立指示。
+
 ### 修复
 
 - **桌面端设置页改密后首页不同步**：设置页只调了服务端 `reset_admin_password`，没有回写本机的 `AppSettings.AdminPassword`，首页「登录凭据」卡片（以及「复制密码」、下次自动登录、首页「重置密码」的兜底登录）都还在用旧密码。现在改密成功后把新密码写回本机并 `Save()`，由新增的 `AppSettings.AdminCredentialsChanged` 广播让首页立即刷新；切回首页时也会重读一次，覆盖网页端改密 / 核心日志读到新密码这类外部变更。顺带把设置页硬编码的 `admin` 登录名换成本机记录的管理员名。
@@ -72,7 +84,8 @@
 
 - 前端整体观感对齐 shadcn/ui，移除 Element Plus，表格引擎保留 vxe。
 
-[未发布]: https://github.com/lytree/OpenList.Net/compare/v0.5.0-beta.16...main
+[未发布]: https://github.com/lytree/OpenList.Net/compare/v0.6.0-beta.13...main
+[0.6.0-beta.13]: https://github.com/lytree/OpenList.Net/releases/tag/v0.6.0-beta.13
 [0.5.0-beta.16]: https://github.com/lytree/OpenList.Net/releases/tag/v0.5.0-beta.16
 [0.5.0-beta.15]: https://github.com/lytree/OpenList.Net/releases/tag/v0.5.0-beta.15
 [0.5.0-beta.14]: https://github.com/lytree/OpenList.Net/releases/tag/v0.5.0-beta.14

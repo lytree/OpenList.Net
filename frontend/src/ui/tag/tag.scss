@@ -8,7 +8,9 @@
 // 组合数从 7×3 降到 7 + 3 段样式。
 // ============================================================================
 
-@mixin tag-tone($color) {
+// $solid-fg：实心（data-effect="dark"）时的前景。品牌色底不能用纯白
+//（#9D8EC7 上只有 2.95:1），所以主色 tone 传入 --ui-primary-foreground。
+@mixin tag-tone($color, $solid-fg: #fff) {
   --ui-tag-bg: color-mix(in srgb, #{$color} 12%, var(--ui-card));
   --ui-tag-fg: #{$color};
   --ui-tag-border: color-mix(in srgb, #{$color} 26%, transparent);
@@ -16,7 +18,7 @@
   // 实心
   &[data-effect="dark"] {
     --ui-tag-bg: #{$color};
-    --ui-tag-fg: #fff;
+    --ui-tag-fg: #{$solid-fg};
     --ui-tag-border: #{$color};
   }
 
@@ -71,7 +73,7 @@
   // ---- tone ----
 
   &--default {
-    @include tag-tone(var(--ui-primary));
+    @include tag-tone(var(--ui-primary), var(--ui-primary-foreground));
   }
 
   &--secondary {

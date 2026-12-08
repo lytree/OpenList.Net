@@ -518,7 +518,7 @@ html.dark .ol-auth-blob {
 
 .ol-init-step.is-active .ol-init-step-no {
   background-color: var(--ol-brand);
-  color: #fff;
+  color: var(--ol-text-on-brand);
 }
 
 .ol-init-alert {
@@ -3057,10 +3057,14 @@ html.dark .ol-grid-check {
   flex-wrap: wrap;
 }
 
+/* 工具区（搜索 / 排序 / 批量选择）在 390px 宽度上放不下：允许换行，
+   否则「批量刮削」按钮会被挤出视口，整页横向溢出。 */
 .ol-media-tools {
   display: flex;
   gap: var(--ol-space-2);
   align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
 }
 
 .ol-media-section {
@@ -3190,7 +3194,7 @@ html.dark .ol-grid-check {
   border-radius: 50%;
   display: grid;
   place-items: center;
-  color: #1a1320;
+  color: #221d33;
   background: rgba(255, 255, 255, 0.94);
   box-shadow: 0 10px 26px -14px rgba(0, 0, 0, 0.65);
   transform: scale(0.9);
@@ -3648,7 +3652,7 @@ body.ol-theater-lock {
     "bar side";
   gap: var(--ol-space-3) var(--ol-space-4);
   padding: var(--ol-space-4);
-  background: #0a0a0b;
+  background: #120f1c;
   color: #fff;
 }
 
@@ -3790,7 +3794,7 @@ body.ol-theater-lock {
   inset: 0;
   z-index: 900;
   padding: var(--ol-space-3) var(--ol-space-4);
-  background: #0a0a0b;
+  background: #120f1c;
 }
 
 .ol-mediaplayer.is-theater .ol-mediaplayer-bar {

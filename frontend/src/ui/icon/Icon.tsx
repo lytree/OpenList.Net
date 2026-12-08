@@ -14,7 +14,7 @@ import "./icon.scss"
  *
  *   <UiIcon><Search /></UiIcon>                  // 跟随父级字号
  *   <UiIcon size={16}><Search /></UiIcon>        // 数字按 px 写死
- *   <UiIcon size={16} color="#e6a23c"><Folder /></UiIcon>
+ *   <UiIcon size={16} color="#a88654"><Folder /></UiIcon>
  *   <UiIcon class="ui-icon--right"><ArrowDown /></UiIcon>   // 按钮里的尾随图标
  *   <UiIcon class="is-loading"><Refresh /></UiIcon>          // 转圈
  */

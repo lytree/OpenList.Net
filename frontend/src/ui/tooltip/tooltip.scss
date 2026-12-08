@@ -22,9 +22,13 @@
   box-sizing: border-box;
   max-width: 280px;
   padding: 6px 12px;
+  border: 1px solid var(--ol-feedback-border);
   border-radius: var(--ui-radius-sm);
-  background-color: var(--ui-primary);
-  color: var(--ui-primary-foreground);
+  /* 反色「暮霭深紫」磨砂浮层：提示压在浅色页面上必须足够醒目，
+     且不能是纯黑 —— 要带冷紫底调（设计系统的硬性约束）。 */
+  background-color: var(--ol-feedback-bg);
+  backdrop-filter: blur(12px);
+  color: var(--ol-feedback-fg);
   font-size: 12px;
   font-weight: 500;
   line-height: 1.45;

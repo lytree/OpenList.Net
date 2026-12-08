@@ -51,30 +51,36 @@
   --ui-input: var(--ol-border);
 
   /* ---- 主色：跟随站点品牌色（useBrandColor 写的就是 --ol-brand） ---- */
-  --ui-primary: var(--ol-brand, #7c4dff);
-  --ui-primary-foreground: #ffffff;
-  --ui-primary-hover: color-mix(in srgb, var(--ui-primary) 88%, #000);
-  /* 「主色文字」：浅色下就是主色；深色下由 tokens.scss 的 --ol-brand-text
-     统一向白提亮（对站点自定义主色同样成立）。填充 / 边框仍用 --ui-primary。 */
-  --ui-primary-text: var(--ol-brand-text, var(--ui-primary));
+  --ui-primary: var(--ol-brand, #9d8ec7);
+  /* 烟霞紫底上必须配暮霭深紫字（5.52:1）；纯白只有 2.95:1，低 AA 大字门槛。
+     具体色值由 useBrandColor 按主色亮度算出，这里接它的结果。 */
+  --ui-primary-foreground: var(--ol-text-on-brand, #221d33);
+  /* 亮色主按钮的按下 / 悬停是**逐级提亮**（深紫字能配的最深填充约 #8E7EBB），
+     压暗会让文字对比度跌到 4.09:1 而不达标。 */
+  --ui-primary-hover: var(--ol-brand-light-3);
+  /* 「主色文字」：烟霞紫在浅底上只有 2.71:1，小字必须降到 violet-700（5.06:1）。
+     填充 / 边框仍用 --ui-primary。 */
+  --ui-primary-text: var(--ol-brand-text, var(--ol-violet-700));
   /* 主色渐变：只在「品牌时刻」用 —— 主按钮、logo 方块、选中块。
      引用 --ol-brand-gradient，所以站点换主色后自动跟随。 */
   --ui-primary-gradient: var(--ol-brand-gradient);
 
-  /* ---- 语义色：shadcn 只有 destructive，项目还需要 success / warning ---- */
-  --ui-destructive: #e5484d;
+  /* ---- 语义色：shadcn 只有 destructive，项目还需要 success / warning ----
+     填充（按钮）取语义「文字色」那一列：它才是能压白字或深字的安全档；
+     --ol-success / --ol-danger 这些主色留给图标、色块、描边与图表。 */
+  --ui-destructive: var(--ol-danger-text);
   --ui-destructive-foreground: #ffffff;
   --ui-destructive-hover: color-mix(in srgb, var(--ui-destructive) 88%, #000);
 
-  --ui-success: #2f9e44;
+  --ui-success: var(--ol-success-text);
   --ui-success-foreground: #ffffff;
-  --ui-warning: #d9822b;
+  --ui-warning: var(--ol-warning-text);
   --ui-warning-foreground: #ffffff;
 
-  /* ---- 阴影：与页面层同一套中性墨蓝投影（见 tokens.scss 的说明）。 ---- */
-  --ui-shadow-sm: 0 1px 2px -1px rgba(36, 39, 54, 0.09);
-  --ui-shadow-md: 0 2px 4px -2px rgba(36, 39, 54, 0.1), 0 12px 28px -10px rgba(36, 39, 54, 0.2);
-  --ui-shadow-lg: 0 4px 8px -4px rgba(36, 39, 54, 0.12), 0 28px 56px -16px rgba(36, 39, 54, 0.26);
+  /* ---- 阴影：与页面层同一套暮霭深紫投影（见 tokens.scss 的说明）。 ---- */
+  --ui-shadow-sm: 0 1px 2px -1px rgba(59, 51, 85, 0.05);
+  --ui-shadow-md: 0 2px 8px rgba(59, 51, 85, 0.05), 0 8px 24px rgba(59, 51, 85, 0.08);
+  --ui-shadow-lg: 0 8px 24px rgba(59, 51, 85, 0.08), 0 16px 40px rgba(59, 51, 85, 0.14);
   --ui-shadow-brand: var(--ol-shadow-brand);
 
   /* ---- 动效：shadcn 用 150ms，比旧 antd 的 200ms 更跟手 ---- */
@@ -102,24 +108,32 @@
   --ui-z-modal: 2100;
   --ui-z-toast: 2200;
 
-  /* ---- 聚焦环：shadcn 是 ring-2 + ring-offset-2，这里拆成可组合的三件套 ---- */
-  --ui-ring: color-mix(in srgb, var(--ui-primary) 55%, transparent);
-  --ui-ring-width: 3px;
+  /* ---- 聚焦环：设计系统要求「2px 实色环 + 2px 偏移」。
+     原来的 55% 半透明品牌环在雾白底上只有约 1.5:1，远低于 ≥3:1 的门槛，
+     所以这里直接用 violet-700（浅色 5.50:1 / 深色晴岚紫）。 ---- */
+  --ui-ring: var(--ol-border-focus);
+  --ui-ring-width: 2px;
   --ui-ring-offset: 2px;
 }
 
 // 深色下只有「语义色本身」需要重算 —— 主色与描边已经由 --ol-* 覆盖。
 html.dark {
-  --ui-primary: var(--ol-brand, #8b5cf6);
-  --ui-primary-foreground: #ffffff;
+  --ui-primary: var(--ol-brand, #b3a4db);
+  /* 晴岚紫是高明度色，文字回到深紫（7.70:1） */
+  --ui-primary-foreground: var(--ol-text-on-brand, #1b1729);
 
-  --ui-destructive: #f2555a;
-  --ui-success: #3fbf5f;
-  --ui-warning: #e59b3c;
+  /* 暗色语义主色已达 5.28:1 以上，填充也够亮，文字同样回到深紫 */
+  --ui-destructive: var(--ol-danger-text);
+  --ui-destructive-foreground: #1b1729;
 
-  --ui-shadow-sm: 0 1px 2px -1px rgb(0 0 0 / 0.5);
-  --ui-shadow-md: 0 2px 4px -2px rgb(0 0 0 / 0.55), 0 14px 32px -10px rgb(0 0 0 / 0.55);
-  --ui-shadow-lg: 0 4px 8px -4px rgb(0 0 0 / 0.6), 0 32px 64px -16px rgb(0 0 0 / 0.7);
+  --ui-success: var(--ol-success-text);
+  --ui-success-foreground: #1b1729;
+  --ui-warning: var(--ol-warning-text);
+  --ui-warning-foreground: #1b1729;
+
+  --ui-shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.35);
+  --ui-shadow-md: 0 8px 24px rgba(0, 0, 0, 0.5);
+  --ui-shadow-lg: 0 16px 40px rgba(0, 0, 0, 0.7);
   --ui-shadow-brand: var(--ol-shadow-brand);
 }
 
