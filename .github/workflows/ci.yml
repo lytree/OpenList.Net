@@ -28,24 +28,25 @@ env:
   CONFIGURATION: Release
 
 jobs:
-  # Compute the semantic version so the build stamps the same version a release
-  # of this commit would carry.
+  # Compute the version so the build stamps the same value a release of this
+  # commit would carry. Branch builds get `<nearest tag>-edge.<shortsha>`.
   resolve-version:
     runs-on: ubuntu-latest
     outputs:
-      semver: ${{ steps.gv.outputs.semver }}
-      fullSemVer: ${{ steps.gv.outputs.fullSemVer }}
-      assemblyVer: ${{ steps.gv.outputs.assemblyVer }}
-      fileVer: ${{ steps.gv.outputs.fileVer }}
-      infoVer: ${{ steps.gv.outputs.infoVer }}
-      sha: ${{ steps.gv.outputs.sha }}
-      shortSha: ${{ steps.gv.outputs.shortSha }}
+      semver: ${{ steps.ver.outputs.semver }}
+      fullSemVer: ${{ steps.ver.outputs.fullSemVer }}
+      assemblyVer: ${{ steps.ver.outputs.assemblyVer }}
+      fileVer: ${{ steps.ver.outputs.fileVer }}
+      infoVer: ${{ steps.ver.outputs.infoVer }}
+      sha: ${{ steps.ver.outputs.sha }}
+      shortSha: ${{ steps.ver.outputs.shortSha }}
     steps:
-      # fetch-depth: 0 is REQUIRED — GitVersion needs tags + full history.
+      # fetch-depth: 0 is REQUIRED — the version script runs `git describe` to
+      # find the nearest tag; a shallow clone would see no tags at all.
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - id: gv
+      - id: ver
         uses: ./.github/actions/resolve-version
 
   build-test:

@@ -9,8 +9,8 @@ name: Build bundles (reusable)
 # two drifted apart. One definition, one place to add a platform.
 #
 # Callers pass the already-resolved version/frontend values in, so this workflow
-# never re-runs GitVersion (that job needs `fetch-depth: 0` and a checkout of the
-# exact ref — cheaper to do once upstream).
+# never resolves the version itself (that job needs `fetch-depth: 0` and a checkout
+# of the exact ref — cheaper to do once upstream).
 on:
   workflow_call:
     inputs:

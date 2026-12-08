@@ -28,7 +28,7 @@ RUN mkdir -p /fe-out \
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
 
-# Version build-args (forwarded by CI/release workflows from GitVersion).
+# Version build-args (forwarded by CI/release workflows, resolved from the git tag).
 # Defaults produce 0.0.0.0 so a local `docker build` without args still works.
 ARG VERSION=0.0.0.0
 ARG ASSEMBLY_VERSION=0.0.0.0
@@ -57,7 +57,7 @@ COPY src/OpenList.Server/OpenList.Server.csproj src/OpenList.Server/
 RUN dotnet restore src/OpenList.Server/OpenList.Server.csproj
 
 # Copy source and publish. MSBuild version props are forwarded so the assemblies
-# carry the GitVersion-derived metadata (visible via file properties / dotnet --version).
+# carry the tag-derived metadata (visible via file properties / dotnet --version).
 COPY src/ src/
 RUN dotnet publish src/OpenList.Server/OpenList.Server.csproj \
       -c Release -o /app/publish \

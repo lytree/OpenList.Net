@@ -43,24 +43,30 @@ jobs:
   resolve-version:
     runs-on: ubuntu-latest
     outputs:
-      semver: ${{ steps.gv.outputs.semver }}
-      fullSemVer: ${{ steps.gv.outputs.fullSemVer }}
-      assemblyVer: ${{ steps.gv.outputs.assemblyVer }}
-      fileVer: ${{ steps.gv.outputs.fileVer }}
-      infoVer: ${{ steps.gv.outputs.infoVer }}
-      sha: ${{ steps.gv.outputs.sha }}
-      shortSha: ${{ steps.gv.outputs.shortSha }}
-      majorMinor: ${{ steps.gv.outputs.majorMinor }}
+      semver: ${{ steps.ver.outputs.semver }}
+      fullSemVer: ${{ steps.ver.outputs.fullSemVer }}
+      assemblyVer: ${{ steps.ver.outputs.assemblyVer }}
+      fileVer: ${{ steps.ver.outputs.fileVer }}
+      infoVer: ${{ steps.ver.outputs.infoVer }}
+      sha: ${{ steps.ver.outputs.sha }}
+      shortSha: ${{ steps.ver.outputs.shortSha }}
+      majorMinor: ${{ steps.ver.outputs.majorMinor }}
     steps:
       # Check out the exact tag being released (not the triggering branch) so a
       # manual dispatch cannot publish a different commit than the tag points at.
-      # fetch-depth: 0 is REQUIRED for GitVersion to resolve the clean tag version.
+      # The version is read from the tag name itself, but the full history is kept
+      # so the shared script can fall back to `git describe` if a dispatch lands
+      # on a commit that is not tagged.
       - uses: actions/checkout@v4
         with:
           ref: ${{ env.RELEASE_REF }}
           fetch-depth: 0
-      - id: gv
+      - id: ver
         uses: ./.github/actions/resolve-version
+        # 版本必须取自 tag，不能取自触发 ref：workflow_dispatch 的 GITHUB_REF 是分支名，
+        # 而真正要发布的是 RELEASE_TAG 指向的提交。
+        env:
+          GITHUB_REF: refs/tags/${{ env.RELEASE_TAG }}
 
   # Gate: never publish a tag whose commit does not build or pass tests.
   build-test:

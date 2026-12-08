@@ -5,7 +5,7 @@
 // Run a task:
 //   dotnet run --project build -- --target=Test
 //   dotnet run --project build -- --target=Format
-//   dotnet run --project build -- --target=Version                            # compute & print GitVersion
+//   dotnet run --project build -- --target=Version                            # compute & print the version from git
 //   dotnet run --project build -- --target=Package --rid=linux-x64 --archive=tar.gz
 //   dotnet run --project build -- --target=CI                                 # framework-dependent bundle
 //   dotnet run --project build -- --target=Bundle --frontend-dist=frontend    # use committed frontend, skip fetch
@@ -22,7 +22,7 @@
 //   --frontend-dist=<path>     Frontend output dir (default: frontend/, built from this repo)
 //   --frontend-version=<tag>   Legacy escape hatch: download an upstream OpenList-Frontend release
 //   --archive=zip|tar.gz       Package format (Package target)
-//   --semver=<x.y.z>           Pre-computed semver (skips local GitVersion; CI uses this)
+//   --semver=<x.y.z>           Pre-computed semver (skips the git lookup; CI uses this)
 //
 // Runtime layout (RID builds only):
 //   Every app in a bundle is published **framework-dependent, RID-specific, single-file** — the
@@ -61,8 +61,8 @@ var dest          = Argument("dest", "");
 var frontendDist  = Argument("frontend-dist", "");
 var frontendVer   = Argument("frontend-version", "");
 var archive       = Argument("archive", "zip");
-// Allow callers to inject a pre-computed semver (e.g. CI workflow that runs GitVersion itself).
-// When empty, the Version task computes it locally via `dotnet gitversion`.
+// Allow callers to inject a pre-computed semver (e.g. CI, which resolves it from the tag).
+// When empty, the Version task derives it from git tags locally.
 var semverArg     = Argument("semver", "");
 
 const string SolutionFile    = "OpenList.slnx";
@@ -90,7 +90,7 @@ bool IsDesktopApp() => app.Equals("desktop", StringComparison.OrdinalIgnoreCase)
 string FeOutDir() => string.IsNullOrEmpty(frontendDist) ? RepoFrontendOut : frontendDist;
 
 // Computed by the Version task. Empty until that task runs; consumers (Build/Publish/Bundle/Package)
-// treat empty as "no versioning" so local dev builds don't require GitVersion to be installed.
+// treat empty as "no versioning" so local dev builds don't need a tagged checkout.
 string _semver = semverArg;
 string _assemblyVer = "";
 string _fileVer = "";
@@ -137,74 +137,72 @@ Setup(_ =>
 // VERSION
 //////////////////////////////////////////////////////////////////////
 
-// Ensure the GitVersion .NET tool is installed locally (.config/dotnet-tools.json).
-void EnsureGitVersionTool()
+// Run a git command and return its trimmed stdout; "" on failure (callers decide
+// whether that is fatal). System.Diagnostics.Process is used directly because
+// Cake's ProcessSettings does not capture output reliably across versions.
+string Git(params string[] args)
 {
-    var exit = StartProcess("dotnet", $"tool restore");
-    if (exit != 0)
-        throw new InvalidOperationException($"dotnet tool restore exited with {exit}");
-}
-
-// Run `dotnet gitversion` and parse the JSON output into the version variables.
-// Respects GitVersion.yml at the repo root. Uses -output json for parseable output
-// and -nocache to avoid stale caches in CI runners.
-void ComputeGitVersion()
-{
-    EnsureGitVersionTool();
-
-    // Use System.Diagnostics.Process directly so we can capture stdout/stderr reliably
-    // (Cake's ProcessSettings output redirection quirks vary across versions).
     var psi = new System.Diagnostics.ProcessStartInfo
     {
-        FileName = "dotnet",
-        Arguments = "gitversion -output json -nocache",
+        FileName = "git",
         RedirectStandardOutput = true,
         RedirectStandardError = true,
         UseShellExecute = false,
         WorkingDirectory = System.IO.Directory.GetCurrentDirectory(),
     };
+    foreach (var a in args) psi.ArgumentList.Add(a);
+
     var stdout = new System.Text.StringBuilder();
-    var stderr = new System.Text.StringBuilder();
     using var proc = new System.Diagnostics.Process { StartInfo = psi };
     proc.OutputDataReceived += (_, e) => { if (e.Data != null) stdout.AppendLine(e.Data); };
-    proc.ErrorDataReceived  += (_, e) => { if (e.Data != null) stderr.AppendLine(e.Data); };
     proc.Start();
     proc.BeginOutputReadLine();
-    proc.BeginErrorReadLine();
     proc.WaitForExit();
-    var exit = proc.ExitCode;
+    return proc.ExitCode == 0 ? stdout.ToString().Trim() : "";
+}
 
-    if (exit != 0)
-        throw new InvalidOperationException(
-            $"dotnet gitversion exited with {exit}.\nSTDOUT:\n{stdout}\nSTDERR:\n{stderr}");
+// Version rules — identical to .github/scripts/resolve-version.sh, which CI runs:
+//   1. HEAD sits exactly on a v* tag  -> the tag is the version (v1.2.3 -> 1.2.3)
+//   2. otherwise                      -> "<nearest tag>-edge.<shortsha>"
+//   3. no tag at all                  -> "0.0.0-edge.<shortsha>"
+// There is deliberately no commit counter: a prerelease number that grows with
+// every commit makes releases skip numbers and never match their tag.
+void ComputeVersionFromGit()
+{
+    _sha = Git("rev-parse", "HEAD");
+    if (string.IsNullOrEmpty(_sha))
+        throw new InvalidOperationException("git rev-parse HEAD failed — not a git checkout?");
+    _commitDate = Git("log", "-1", "--format=%cI");
 
-    using var doc = JsonDocument.Parse(stdout.ToString());
-    var root = doc.RootElement;
+    var shortSha = _sha.Length >= 7 ? _sha[..7] : _sha;
 
-    string Get(string name) =>
-        root.TryGetProperty(name, out var p) && p.ValueKind == JsonValueKind.String
-            ? p.GetString() ?? ""
-            : "";
+    var tag = Git("describe", "--tags", "--exact-match");
+    if (!string.IsNullOrEmpty(tag))
+    {
+        _semver = tag.StartsWith('v') ? tag[1..] : tag;
+    }
+    else
+    {
+        var baseTag = Git("describe", "--tags", "--abbrev=0");
+        var baseVer = string.IsNullOrEmpty(baseTag) ? "0.0.0"
+            : baseTag.StartsWith('v') ? baseTag[1..] : baseTag;
+        _semver = $"{baseVer}-edge.{shortSha}";
+    }
 
-    _semver      = Get("SemVer");
-    _fullSemVer  = Get("FullSemVer");
-    _assemblyVer = Get("AssemblySemVer");
-    _fileVer     = Get("AssemblySemFileVer");
-    _infoVer     = Get("InformationalVersion");
-    _sha         = Get("Sha");
-    _commitDate  = Get("CommitDate");
+    // MAJOR.MINOR.PATCH only — the 4th field is always 0, prerelease metadata is dropped.
+    var core = _semver.Split('-')[0].Split('+')[0].Split('.');
+    int Part(int i) => i < core.Length && int.TryParse(core[i], out var v) ? v : 0;
+    _assemblyVer = $"{Part(0)}.{Part(1)}.{Part(2)}.0";
+    _fileVer     = _assemblyVer;
+    _fullSemVer  = _semver;
+    _infoVer     = $"{_semver}+Sha.{_sha}";
 
-    if (string.IsNullOrEmpty(_assemblyVer)) _assemblyVer = $"{_semver.Split('+')[0]}.0";
-    if (string.IsNullOrEmpty(_fileVer))     _fileVer     = _assemblyVer;
-    if (string.IsNullOrEmpty(_infoVer))     _infoVer     = string.IsNullOrEmpty(_fullSemVer) ? _semver : _fullSemVer;
-
-    Information($"GitVersion: SemVer={_semver} FullSemVer={_fullSemVer}");
+    Information($"Version: SemVer={_semver} FullSemVer={_fullSemVer}");
     Information($"  AssemblyVer={_assemblyVer} FileVer={_fileVer}");
     Information($"  InformationalVer={_infoVer} Sha={_sha} CommitDate={_commitDate}");
 }
 
 // Apply version properties to an MSBuild settings object.
-// These match the MSBuild properties GitVersion normally injects via its /updateassemblyinfo path.
 DotNetMSBuildSettings WithVersionProps(DotNetMSBuildSettings settings)
 {
     if (string.IsNullOrEmpty(_semver)) return settings;
@@ -653,11 +651,10 @@ Task("Format")
         throw new InvalidOperationException($"dotnet format exited with {exit}");
 });
 
-// Compute the version. If --semver is passed it is used as-is (CI mode: the workflow runs
-// `dotnet gitversion` itself and forwards the result via --semver). Otherwise the task
-// restores the local GitVersion tool and runs it.
+// Compute the version. If --semver is passed it is used as-is (CI mode: the workflow
+// resolves the version from the tag and forwards it). Otherwise it is derived from git.
 Task("Version")
-    .Description("Compute semantic version via GitVersion (or honor --semver=<x.y.z>)")
+    .Description("Compute the version from git tags (or honor --semver=<x.y.z>)")
     .Does(() =>
 {
     if (!string.IsNullOrEmpty(_semver))
@@ -677,7 +674,7 @@ Task("Version")
         return;
     }
 
-    ComputeGitVersion();
+    ComputeVersionFromGit();
 });
 
 Task("Restore")
@@ -693,8 +690,7 @@ Task("Build")
     .Does(() =>
 {
     // Version props are applied only when Version has already run (e.g. via Publish or explicit
-    // --target=Version). For local dev (Default = Restore+Build+Test) this is a no-op so the
-    // build does not require GitVersion to be installed.
+    // --target=Version). For local dev (Default = Restore+Build+Test) this is a no-op.
     DotNetBuild(SolutionFile, new DotNetBuildSettings
     {
         Configuration = configuration,

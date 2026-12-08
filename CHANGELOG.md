@@ -5,6 +5,10 @@
 
 ## [未发布]
 
+### 变更
+
+- **版本号改由 git tag 直接决定，移除 GitVersion**：GitVersion 的预发布序号随提交数自增，`v0.6.0-beta.2` 之后累积 11 个提交就直接算成 `beta.13`，于是每次发布都跳过一批序号，tag 号与计算结果也永远对不上。现在规则只有两条：tag 构建用 tag 本身（`v1.2.3` → `1.2.3`），其它构建用 `<最近 tag>-edge.<shortsha>`（无 tag 时 `0.0.0-edge.<sha>`），一眼能区分「正式版本」和「某次提交的临时构建」。规则集中在新增的 `.github/scripts/resolve-version.sh`，CI 与本地共用（`bash .github/scripts/resolve-version.sh` 可自查）；`build/build.cs` 的 `--target=Version` 用同一套规则，不再 `dotnet tool restore`。顺带删掉 `GitVersion.yml` 与 `.config/dotnet-tools.json` 里的 `gitversion.tool`，`resolve-version` 作业也不再需要 .NET SDK（省掉一次 setup + tool restore）。
+
 ## [0.6.0-beta.13] - 2026-12-08
 
 ### 新增
