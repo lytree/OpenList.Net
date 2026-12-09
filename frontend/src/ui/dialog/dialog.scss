@@ -29,7 +29,8 @@
 .ui-dialog__backdrop {
   position: absolute;
   inset: 0;
-  background-color: rgb(12 9 18 / 0.45);
+  // 遮罩带冷紫底调（暮霭深紫 45% / 暗色 70%），不用纯黑：纯黑会把雾白画布压成灰
+  background-color: var(--ol-bg-mask, rgb(27 23 41 / 0.45));
   animation: ui-dialog-fade-in var(--ui-dur) var(--ui-ease);
 
   &[data-state="closed"] {

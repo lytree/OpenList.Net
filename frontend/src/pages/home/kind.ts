@@ -31,13 +31,15 @@ export const KIND_ICON: Record<FileKind, FileKindIcon> = {
 }
 
 export const KIND_COLOR: Record<FileKind, string> = {
-  folder: "#e6a23c",
-  video: "#409eff",
-  audio: "#67c23a",
-  image: "#909399",
-  // 文本用中性灰而不是更深的 #606266：深色主题下 #606266 几乎看不见，而图标颜色不跟主题走。
-  text: "#909399",
-  other: "#909399",
+  // 图标色不跟主题走，所以每个色值都要同时通过白底与中性黑底：
+  // 目录用暮金棕（图形 3.39:1）、视频用信息蓝灰、音频用青瓷绿、图片/文本用含紫中性灰。
+  folder: "#a88654",
+  video: "#7082a6",
+  audio: "#5d9685",
+  image: "#a6a0b5",
+  // 文本与图片同为中性灰：深色主题下也不至于消失（旧的 #606266 在暗底几乎看不见）。
+  text: "#a6a0b5",
+  other: "#a6a0b5",
 }
 
 /** 条目的种类（目录 / 视频 / 音频 / 图片 / 文本 / 其他）。 */

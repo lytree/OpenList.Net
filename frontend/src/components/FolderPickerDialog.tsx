@@ -139,7 +139,7 @@ const FolderPickerDialog = defineComponent({
                 {!loading.value &&
                   children.value.map((name) => (
                     <div key={name} class="ol-picker-item" onClick={() => enter(name)}>
-                      <UiIcon size={16} color="#e6a23c">
+                      <UiIcon size={16} color="#a88654">
                         <Folder />
                       </UiIcon>
                       <span>{name}</span>

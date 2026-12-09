@@ -1,11 +1,13 @@
 @use "../styles/mixins" as *;
 
 // ============================================================================
-// Tooltip —— shadcn/ui 的 Tooltip（主色气泡 + 反相文字、12px 字、6px 圆角、无箭头）
+// Tooltip —— shadcn/ui 的 Tooltip（暮霭深紫气泡 + 雾白字、12px 字、6px 圆角、无箭头）
 // ----------------------------------------------------------------------------
 // 浮层是 Teleport 到 body 的 fixed 元素，位置由 useFloating 写进 style，
 // 这里只负责「长什么样」。进出场用 opacity + 2px 位移，120ms 就够 ——
 // 提示是附属信息，动效再长就会打断阅读。
+// 底色取反相深紫（#3B3355）而不是主色：烟霞紫太浅，压不住「提示」这个层级，
+// 且主色底配深字在 12px 小字上读起来发闷（方案 §6.8）。
 // ============================================================================
 
 /// 触发器包装：本身不产生视觉，只是定位锚点。
@@ -23,8 +25,8 @@
   max-width: 280px;
   padding: 6px 12px;
   border-radius: var(--ui-radius-sm);
-  background-color: var(--ui-primary);
-  color: var(--ui-primary-foreground);
+  background-color: var(--ol-bg-inverse, #3b3355);
+  color: var(--ol-text-inverse, #f6f5f8);
   font-size: 12px;
   font-weight: 500;
   line-height: 1.45;

@@ -129,7 +129,7 @@
   height: 28px;
   border-radius: var(--ol-radius-sm);
   background-color: var(--ol-brand);
-  color: #fff;
+  color: var(--ol-text-on-brand);
   font-weight: 700;
   font-size: 15px;
   display: inline-flex;
@@ -323,8 +323,8 @@
   position: sticky;
   top: 0;
   z-index: 100;
-  background: color-mix(in srgb, var(--ol-bg-surface) 88%, transparent);
-  backdrop-filter: saturate(160%) blur(12px);
+  background: var(--ol-bg-glass);
+  backdrop-filter: saturate(160%) blur(16px);
   border-bottom: 1px solid var(--ol-border-subtle);
 }
 
@@ -447,7 +447,7 @@
 }
 
 .olm-footer a:hover {
-  color: var(--ol-brand);
+  color: var(--ol-brand-text);
 }
 
 .olm-footer-sep {

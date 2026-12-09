@@ -19,13 +19,15 @@
   background: transparent;
 }
 
-/* 顶栏：半透明 + 磨砂，与媒体门面同一套顶栏规格（高 56、1px 中性描边）。 */
+/* 顶栏：半透明 + 磨砂，与媒体门面同一套顶栏规格（高 56、1px 中性描边）。
+   底色取「晨雾白毛玻璃」（--ol-bg-glass），不是纯白半透明 —— 纯白会让顶栏
+   在雾白画布上显出一道亮边。 */
 .ol-view-header {
   position: sticky;
   top: 0;
   z-index: 100;
-  background: color-mix(in srgb, var(--ol-bg-surface) 88%, transparent);
-  backdrop-filter: saturate(160%) blur(12px);
+  background: var(--ol-bg-glass);
+  backdrop-filter: saturate(160%) blur(16px);
   border-bottom: 1px solid var(--ol-border-subtle);
 }
 
@@ -73,7 +75,7 @@
   height: 32px;
   border-radius: var(--ol-radius-sm);
   background-color: var(--ol-brand);
-  color: #fff;
+  color: var(--ol-text-on-brand);
   font-weight: 700;
   font-size: 16px;
   display: grid;
@@ -124,7 +126,7 @@
 }
 
 .ol-view-link.is-active {
-  color: var(--ol-brand);
+  color: var(--ol-brand-text);
   background: var(--ol-brand-gradient-soft);
   font-weight: 600;
 }
@@ -182,7 +184,7 @@
 }
 
 .ol-view-footer a:hover {
-  color: var(--ol-brand);
+  color: var(--ol-brand-text);
 }
 
 .ol-view-footer-page {
@@ -360,7 +362,7 @@ html.dark .ol-auth-blob {
   border-radius: 13px;
   background: var(--ol-brand-gradient);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
-  color: #fff;
+  color: var(--ol-text-on-brand);
   font-size: 20px;
   font-weight: 700;
   display: inline-flex;
@@ -394,7 +396,7 @@ html.dark .ol-auth-blob {
 }
 
 .ol-auth-forget:hover {
-  color: var(--ol-brand);
+  color: var(--ol-brand-text);
 }
 
 .ol-auth-actions {
@@ -512,13 +514,13 @@ html.dark .ol-auth-blob {
 }
 
 .ol-init-step.is-active {
-  color: var(--ol-brand);
+  color: var(--ol-brand-text);
   font-weight: 600;
 }
 
 .ol-init-step.is-active .ol-init-step-no {
   background-color: var(--ol-brand);
-  color: #fff;
+  color: var(--ol-text-on-brand);
 }
 
 .ol-init-alert {
@@ -582,7 +584,7 @@ html.dark .ol-auth-blob {
 .ol-init-fact a {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 12px;
-  color: var(--ol-brand);
+  color: var(--ol-brand-text);
   word-break: break-all;
   text-align: right;
 }
@@ -742,7 +744,7 @@ html.dark .ol-auth-blob {
 }
 
 .ol-crumb:hover {
-  color: var(--ol-brand);
+  color: var(--ol-brand-text);
 }
 
 .ol-crumb-current {
@@ -776,7 +778,7 @@ html.dark .ol-auth-blob {
 }
 
 .ol-file-name:hover > span:last-child {
-  color: var(--ol-brand);
+  color: var(--ol-brand-text);
   text-decoration: underline;
 }
 
@@ -978,8 +980,8 @@ html.dark .ol-auth-blob {
   gap: var(--ol-space-3);
   padding: 0 var(--ol-gutter);
   position: relative;
-  background: color-mix(in srgb, var(--ol-bg-surface) 88%, transparent);
-  backdrop-filter: saturate(160%) blur(12px);
+  background: var(--ol-bg-glass);
+  backdrop-filter: saturate(160%) blur(16px);
   border-bottom: 1px solid var(--ol-border-subtle);
   z-index: 30;
 }
@@ -1588,7 +1590,7 @@ html.dark .ol-auth-blob {
 }
 
 .ol-playlist-head .ui-icon {
-  color: var(--ol-brand);
+  color: var(--ol-brand-text);
 }
 
 .ol-playlist-count {
@@ -1633,7 +1635,7 @@ html.dark .ol-auth-blob {
 
 .ol-playlist-row.is-active {
   background: var(--ol-brand-light-9);
-  color: var(--ol-brand);
+  color: var(--ol-brand-text);
   font-weight: 600;
 }
 
@@ -1646,7 +1648,7 @@ html.dark .ol-auth-blob {
 }
 
 .ol-playlist-row.is-active .ol-playlist-index {
-  color: var(--ol-brand);
+  color: var(--ol-brand-text);
 }
 
 .ol-playlist-name {
@@ -1793,7 +1795,7 @@ html.dark .ol-auth-blob {
 }
 
 .ol-markdown a {
-  color: var(--ol-brand);
+  color: var(--ol-brand-text);
   text-decoration: none;
 }
 
@@ -2448,7 +2450,7 @@ html.dark .ol-grid-check {
 .ol-url-target {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 12.5px;
-  color: var(--ol-brand);
+  color: var(--ol-brand-text);
   word-break: break-all;
   flex: 1;
   min-width: 0;
@@ -2498,7 +2500,7 @@ html.dark .ol-grid-check {
 
 .ol-archive-icon {
   flex: none;
-  color: var(--ol-brand);
+  color: var(--ol-brand-text);
 }
 
 .ol-archive-name {
@@ -2858,7 +2860,7 @@ html.dark .ol-grid-check {
 
 .ol-torrent-icon {
   flex: none;
-  color: var(--ol-brand);
+  color: var(--ol-brand-text);
 }
 
 .ol-torrent-name {
@@ -3825,7 +3827,7 @@ body.ol-theater-lock {
 }
 
 .ol-vjs-host .video-js .vjs-play-progress::before {
-  color: var(--ol-brand);
+  color: var(--ol-brand-text);
 }
 
 .ol-vjs-host .video-js .vjs-slider {
@@ -4015,7 +4017,7 @@ body.ol-theater-lock {
 }
 
 .ol-media-file-icon {
-  color: var(--ol-brand);
+  color: var(--ol-brand-text);
   flex: none;
 }
 
