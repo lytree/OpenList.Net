@@ -3558,16 +3558,45 @@ html.dark .ol-media-poster {
 .ol-mediaplayer {
   display: flex;
   flex-direction: column;
-  gap: var(--ol-space-2);
+  gap: 10px;
+  min-width: 0;
 }
 
 .ol-mediaplayer-bar {
+  position: relative;
+  z-index: 2;
   display: flex;
   align-items: center;
-  gap: var(--ol-space-2);
+  gap: 8px;
+  min-height: 34px;
+  padding: 0;
   transition:
     opacity 0.24s ease,
     transform 0.24s ease;
+}
+
+.ol-mediaplayer-bar-spacer {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.ol-mediaplayer-resume {
+  flex: none;
+  color: var(--ol-text-muted);
+  font-size: 11.5px;
+}
+
+/* 宽屏 / 沉浸模式里浮在画面顶部；普通模式占据画面下方的标题行。 */
+.ol-mediaplayer.is-theater > .ol-mediaplayer-bar,
+.ol-media-immersive .ol-mediaplayer > .ol-mediaplayer-bar {
+  position: absolute;
+  top: 10px;
+  left: 18px;
+  right: 18px;
+  z-index: 8;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0.58), transparent);
 }
 
 /* 3 秒无操作后收起：只用透明度 + 轻微上移，不改变布局（否则下面的视频会跳）。 */
@@ -3578,13 +3607,22 @@ html.dark .ol-media-poster {
 }
 
 .ol-mediaplayer-title {
-  flex: 1;
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-weight: 600;
+  font-size: 15px;
+  font-weight: 650;
   color: var(--ol-text);
+}
+
+.ol-mediaplayer-bar .ui-button {
+  color: var(--ol-text-secondary);
+}
+
+.ol-mediaplayer-bar .ol-mediaplayer-close {
+  margin-left: 2px;
 }
 
 /* Video.js 实例里的原生 video 元素：e2e 用它判断播放器已挂载，这里只留背景色。 */
@@ -3600,9 +3638,13 @@ html.dark .ol-media-poster {
 
 .ol-vjs-host .video-js {
   width: 100%;
+  /* Video.js 会按片源真实分辨率写一条 .vjs_xxx-dimensions { height: Npx }；
+     普通模式必须压回 auto + 固定画框，否则竖屏片源会把页面撑到上千像素。
+     剧院 / 沉浸 / 全屏在更具体的规则里显式设置 height: 100%。 */
+  height: auto;
   aspect-ratio: 16 / 9;
   background: #000;
-  border-radius: var(--ol-radius-md);
+  border-radius: 10px 10px 0 0;
   font-family: inherit;
   color: #fff;
 }
@@ -3617,14 +3659,14 @@ html.dark .ol-media-poster {
   object-fit: contain;
 }
 
-/* 详情页：按 16:9 反推最大宽度，避免竖屏里播放器占满整屏。 */
+/* 详情页：播放器填满主栏，右侧选集与画面顶部对齐。 */
 .ol-mediaplayer .ol-vjs-host {
-  display: flex;
-  justify-content: center;
+  display: block;
+  width: 100%;
 }
 
 .ol-mediaplayer .ol-vjs-host .video-js {
-  max-width: calc(62vh * 16 / 9);
+  max-width: none;
 }
 
 /* 文件预览：同样限高，顶部还有面包屑与工具条。 */
@@ -3853,16 +3895,29 @@ body.ol-theater-lock {
   position: fixed;
   inset: 0;
   z-index: 900;
-  padding: var(--ol-space-3) var(--ol-space-4);
-  background: var(--ol-deep-2);
+  gap: 0;
+  padding: 14px 18px;
+  background: #0b0d12;
 }
 
-.ol-mediaplayer.is-theater .ol-mediaplayer-bar {
+.ol-mediaplayer.is-theater .ol-mediaplayer-bar,
+.ol-media-immersive .ol-mediaplayer-bar {
   color: rgba(255, 255, 255, 0.8);
 }
 
-.ol-mediaplayer.is-theater .ol-mediaplayer-title {
+.ol-mediaplayer.is-theater .ol-mediaplayer-title,
+.ol-media-immersive .ol-mediaplayer-title {
   color: #fff;
+}
+
+.ol-mediaplayer.is-theater .ol-mediaplayer-resume,
+.ol-media-immersive .ol-mediaplayer-resume {
+  color: rgba(255, 255, 255, 0.48);
+}
+
+.ol-mediaplayer.is-theater .ol-mediaplayer-bar .ui-button,
+.ol-media-immersive .ol-mediaplayer-bar .ui-button {
+  color: rgba(255, 255, 255, 0.78);
 }
 
 .ol-mediaplayer.is-theater .ol-mediaplayer-stage {
@@ -3875,36 +3930,38 @@ body.ol-theater-lock {
   min-height: 0;
 }
 
-.ol-mediaplayer.is-theater .ol-vjs-host .video-js {
+.ol-mediaplayer.is-theater .ol-vjs-host .video-js,
+.ol-media-immersive .ol-mediaplayer .ol-vjs-host .video-js {
   width: 100%;
   height: 100%;
   max-width: none;
   aspect-ratio: auto;
 }
 
-/* 控制条配色沿用站点品牌色，其余交给 Video.js 自带皮肤。 */
-.ol-vjs-host .video-js .vjs-play-progress,
-.ol-vjs-host .video-js .vjs-volume-level {
-  background-color: var(--ol-brand);
-}
-
-.ol-vjs-host .video-js .vjs-play-progress::before {
-  color: var(--ol-brand);
-}
-
-.ol-vjs-host .video-js .vjs-slider {
-  background-color: rgba(255, 255, 255, 0.2);
-}
-
+/* 大播放键：B 站式居中圆形按钮，hover 时使用主题蓝。 */
 .ol-vjs-host .video-js .vjs-big-play-button {
-  background: rgba(0, 0, 0, 0.55);
-  border-color: rgba(255, 255, 255, 0.65);
+  top: 50%;
+  left: 50%;
+  width: 68px;
+  height: 68px;
+  margin: -34px 0 0 -34px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 50%;
+  background: rgba(12, 14, 19, 0.62);
+  backdrop-filter: blur(8px);
+  transition: background-color 0.18s ease, border-color 0.18s ease, transform 0.18s ease;
+}
+
+.ol-vjs-host .video-js .vjs-big-play-button .vjs-icon-placeholder::before {
+  font-size: 38px;
+  line-height: 66px;
 }
 
 .ol-vjs-host .video-js:hover .vjs-big-play-button,
 .ol-vjs-host .video-js .vjs-big-play-button:focus {
-  background: var(--ol-brand);
-  border-color: var(--ol-brand);
+  border-color: #fb7299;
+  background: #fb7299;
+  transform: scale(1.04);
 }
 
 /* 片头 5 秒标题卡：出现 → 停留 → 自动淡出（5s 与组件里的卸载计时一致）。 */

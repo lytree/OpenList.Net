@@ -112,6 +112,9 @@ export default defineComponent({
     danmaku: { type: Array as PropType<DanmakuItem[]>, default: () => [] },
     /** 是否处于宽屏（剧院）模式：宽屏按钮据此高亮，状态由父组件持有。 */
     theater: { type: Boolean, default: false },
+    /** 选集导航：没有上/下一集时对应按钮置灰。 */
+    hasPrev: { type: Boolean, default: false },
+    hasNext: { type: Boolean, default: false },
   },
   emits: {
     /** 元数据加载完，片长已知。 */
@@ -126,6 +129,9 @@ export default defineComponent({
     theaterChange: (_open: boolean) => true,
     /** 弹幕已落盘（参数是 VFS 路径），父组件据此刷新本地弹幕清单。 */
     danmakuSaved: (_path: string) => true,
+    /** 控制条里的上一集 / 下一集。 */
+    prev: () => true,
+    next: () => true,
   },
   setup(props, { emit }) {
     const hostRef = ref<HTMLDivElement | null>(null)
@@ -137,23 +143,25 @@ export default defineComponent({
     // ---- 弹幕 ------------------------------------------------------------
     /** 在线拉取到、还没落盘的弹幕（落盘后父组件会用同一份内容刷新 props）。 */
     const onlineDanmaku = ref<DanmakuItem[]>([])
+    /** 用户在底部输入框即时发送的弹幕：只进当前画布，不伪装成已上传到第三方。 */
+    const sentDanmaku = ref<DanmakuItem[]>([])
     const panelOpen = ref(false)
     const pullInput = ref("")
     const pullBusy = ref(false)
     const pullMessage = ref("")
     const pullError = ref("")
+    const draft = ref("")
+    const draftRef = ref<HTMLInputElement | null>(null)
 
     /**
-     * 合并两路来源并按 (时间, 文本) 去重：
+     * 合并本地文件、在线拉取与本次发送三路来源，并按 (时间, 模式, 文本) 去重：
      * 「拉取并保存」之后父组件会把落盘的文件读回来放进 props，与在线那份完全重复，
      * 不去重就会同一句话叠两层。
      */
     const danmakuItems = computed<DanmakuItem[]>(() => {
-      if (props.danmaku.length === 0) return onlineDanmaku.value
-      if (onlineDanmaku.value.length === 0) return props.danmaku
       const seen = new Set<string>()
       const merged: DanmakuItem[] = []
-      for (const item of [...props.danmaku, ...onlineDanmaku.value]) {
+      for (const item of [...props.danmaku, ...onlineDanmaku.value, ...sentDanmaku.value]) {
         const key = `${item.time.toFixed(2)}|${item.mode}|${item.text}`
         if (seen.has(key)) continue
         seen.add(key)
@@ -169,6 +177,36 @@ export default defineComponent({
 
     function currentTimeSeconds(): number {
       return techVideo()?.currentTime ?? 0
+    }
+
+    /**
+     * 发送一条本地即时弹幕。
+     *
+     * 这里没有「发送到 B 站」的语义：本站不是弹幕服务端，现有接口也只支持拉取。
+     * 因此文案明确为「发送到当前画面」，刷新或切集后不保留，避免让用户误以为已公开上传。
+     */
+    function sendDraft() {
+      const text = draft.value.trim()
+      if (!text) return
+      sentDanmaku.value = [
+        ...sentDanmaku.value,
+        {
+          time: currentTimeSeconds(),
+          text: text.slice(0, 100),
+          mode: 1,
+          color: "#ffffff",
+          big: false,
+        },
+      ]
+      draft.value = ""
+      danmakuSettings.enabled = true
+      const video = techVideo()
+      if (video?.paused) void video.play().catch(() => undefined)
+    }
+
+    function focusDraft() {
+      danmakuSettings.enabled = true
+      draftRef.value?.focus()
     }
 
     async function pullOnline(save: boolean) {
@@ -416,12 +454,16 @@ export default defineComponent({
       danmaku?: { syncState: (on: boolean) => void }
       theater?: { syncActive: (on: boolean) => void }
       fullscreen?: { syncActive: (on: boolean) => void }
+      prev?: { syncAvailable: (available: boolean) => void }
+      next?: { syncAvailable: (available: boolean) => void }
     } = {}
 
     function syncControlStates() {
       controlRefs.danmaku?.syncState(danmakuSettings.enabled)
       controlRefs.theater?.syncActive(props.theater)
       controlRefs.fullscreen?.syncActive(isShellFullscreen())
+      controlRefs.prev?.syncAvailable(props.hasPrev)
+      controlRefs.next?.syncAvailable(props.hasNext)
     }
 
     function onFullscreenChange() {
@@ -561,6 +603,8 @@ export default defineComponent({
         controlRefs.danmaku = bar?.getChild("OlDanmakuToggle") as typeof controlRefs.danmaku
         controlRefs.theater = bar?.getChild("OlTheaterToggle") as typeof controlRefs.theater
         controlRefs.fullscreen = bar?.getChild("OlFullscreenToggle") as typeof controlRefs.fullscreen
+        controlRefs.prev = bar?.getChild("OlPrevToggle") as typeof controlRefs.prev
+        controlRefs.next = bar?.getChild("OlNextToggle") as typeof controlRefs.next
         syncControlStates()
 
         resizeObserver = new ResizeObserver(() => applyRotation())
@@ -573,6 +617,12 @@ export default defineComponent({
       })
       p.on("oltheater:toggle", () => emit("theaterChange", !props.theater))
       p.on("olfullscreen:toggle", () => toggleFullscreen())
+      p.on("olprev:click", () => {
+        if (props.hasPrev) emit("prev")
+      })
+      p.on("olnext:click", () => {
+        if (props.hasNext) emit("next")
+      })
       p.on("oldanmaku:settings", () => {
         panelOpen.value = !panelOpen.value
       })
@@ -627,8 +677,10 @@ export default defineComponent({
         disposeSprite()
         spriteMeta = null
         spriteRequested = false
-        // 换片源后旧的在线弹幕不再属于这一集；本地那份由父组件换掉
+        // 换片源后旧的在线/即时弹幕不再属于这一集；本地那份由父组件换掉
         onlineDanmaku.value = []
+        sentDanmaku.value = []
+        draft.value = ""
         pullMessage.value = ""
         pullError.value = ""
         p.src({ src, type: guessType(src) })
@@ -670,7 +722,7 @@ export default defineComponent({
     )
 
     watch(
-      () => props.theater,
+      () => [props.theater, props.hasPrev, props.hasNext],
       () => syncControlStates(),
     )
 
@@ -713,7 +765,11 @@ export default defineComponent({
     function onShellClick(event: MouseEvent) {
       const target = event.target as HTMLElement | null
       // 控制条、大播放按钮、设置面板有自己的行为，不算「点画面」
-      if (target?.closest(".vjs-control-bar, .vjs-big-play-button, .ol-danmaku-panel, .vjs-menu")) {
+      if (
+        target?.closest(
+          ".vjs-control-bar, .vjs-big-play-button, .ol-danmaku-panel, .ol-danmaku-composer, .vjs-menu",
+        )
+      ) {
         return
       }
       // 面板开着时，第一次点画面只关面板 —— 顺手把播放也暂停掉是误伤
@@ -735,7 +791,7 @@ export default defineComponent({
     function onDoubleClick(event: MouseEvent) {
       const target = event.target as HTMLElement | null
       // 控制条 / 设置面板上的双击不该触发全屏
-      if (target?.closest(".vjs-control-bar, .ol-danmaku-panel")) return
+      if (target?.closest(".vjs-control-bar, .ol-danmaku-panel, .ol-danmaku-composer")) return
       if (clickTimer) {
         clearTimeout(clickTimer)
         clickTimer = null
@@ -882,6 +938,57 @@ export default defineComponent({
               </div>
             </div>
           ) : null}
+        </div>
+
+        {/* B 站式弹幕发送条：位于画面外，全屏时仍属于宿主；不遮挡字幕与进度条。 */}
+        <div class="ol-danmaku-composer">
+          <button
+            type="button"
+            class={["ol-danmaku-composer-toggle", danmakuSettings.enabled && "is-on"]}
+            title={danmakuSettings.enabled ? t("global.danmaku_hide") : t("global.danmaku_show")}
+            aria-pressed={danmakuSettings.enabled}
+            onClick={() => (danmakuSettings.enabled = !danmakuSettings.enabled)}
+          >
+            弹
+          </button>
+          <button
+            type="button"
+            class="ol-danmaku-composer-settings"
+            title={t("global.danmaku_settings")}
+            onClick={() => (panelOpen.value = !panelOpen.value)}
+          >
+            <svg viewBox="2 2 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+              <path d="M4 7h9M19 7h1M4 17h3M13 17h7" stroke-linecap="round" />
+              <circle cx="16" cy="7" r="2.2" />
+              <circle cx="9.5" cy="17" r="2.2" />
+            </svg>
+          </button>
+          <input
+            ref={draftRef}
+            type="text"
+            maxlength={100}
+            enterkeyhint="send"
+            placeholder={t("global.danmaku_input_placeholder")}
+            aria-label={t("global.danmaku_input_placeholder")}
+            value={draft.value}
+            onFocus={focusDraft}
+            onInput={(event: Event) => (draft.value = (event.target as HTMLInputElement).value)}
+            onKeydown={(event: KeyboardEvent) => {
+              event.stopPropagation()
+              if (event.key === "Enter" && !event.isComposing) {
+                event.preventDefault()
+                sendDraft()
+              }
+            }}
+          />
+          <button
+            type="button"
+            class="ol-danmaku-send"
+            disabled={!draft.value.trim()}
+            onClick={sendDraft}
+          >
+            {t("global.danmaku_send")}
+          </button>
         </div>
       </div>
     )

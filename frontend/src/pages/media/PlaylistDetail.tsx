@@ -464,6 +464,10 @@ export default defineComponent({
                   ? `${active.title} · ${activeFile.path.split("/").pop()}`
                   : active.title
               }
+              hasPrev={Boolean(prevPos.value)}
+              hasNext={Boolean(nextPos.value)}
+              onPrev={previous}
+              onNext={next}
               onProgress={onProgress}
               onDuration={onDuration}
               onSeek={onSeek}

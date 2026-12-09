@@ -288,7 +288,9 @@
 }
 
 .ol-media-immersive .ol-mediaplayer {
+  position: relative;
   height: 100%;
+  gap: 0;
 }
 
 .ol-media-immersive .ol-mediaplayer-stage {

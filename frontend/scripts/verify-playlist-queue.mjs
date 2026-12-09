@@ -354,7 +354,7 @@ check("没有裸 key 上屏", !(await page.locator(".ol-media-title-row").innerT
 await page.locator(".ol-media-title-row .el-button", { hasText: "播放全部" }).click()
 await page.waitForSelector(".ol-mediaplayer", { timeout: 10000 })
 check("中文态也能连播", (await posText()) === "1 / 2", await posText())
-const stopText = await page.locator(".ol-mediaplayer-bar .el-button").last().innerText()
+const stopText = await page.locator(".ol-mediaplayer-bar .ui-button").last().innerText()
 check("播放器按钮已中文化", stopText.includes("关闭播放器"), stopText)
 
 // ---------- 7. 收尾 ----------

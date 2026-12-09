@@ -17,11 +17,15 @@ import type videojs from "video.js"
 const THEATER_PATH =
   "M160 256a64 64 0 0 0-64 64v384a64 64 0 0 0 64 64h704a64 64 0 0 0 64-64V320a64 64 0 0 0-64-64zm32 64h640v384H192z"
 
-const THEATER_SVG = `<svg viewBox="0 0 1024 1024" fill="currentColor" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="${THEATER_PATH}"></path></svg>`
+const THEATER_SVG = `<svg viewBox="128 224 768 512" fill="currentColor" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="${THEATER_PATH}"></path></svg>`
 
-const FULLSCREEN_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V4h5"></path><path d="M20 9V4h-5"></path><path d="M4 15v5h5"></path><path d="M20 15v5h-5"></path></svg>`
+const FULLSCREEN_SVG = `<svg viewBox="2 2 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V4h5"></path><path d="M20 9V4h-5"></path><path d="M4 15v5h5"></path><path d="M20 15v5h-5"></path></svg>`
 
-const GEAR_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h3M13 17h7"></path><circle cx="16" cy="7" r="2.2"></circle><circle cx="9.5" cy="17" r="2.2"></circle></svg>`
+const GEAR_SVG = `<svg viewBox="2 2 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h3M13 17h7"></path><circle cx="16" cy="7" r="2.2"></circle><circle cx="9.5" cy="17" r="2.2"></circle></svg>`
+
+const PREV_SVG = `<svg viewBox="3 3 18 18" fill="currentColor" aria-hidden="true"><path d="M6 5.5a1 1 0 0 1 2 0v13a1 1 0 1 1-2 0z"></path><path d="M19.2 5.7a1 1 0 0 1 1.6.8v11a1 1 0 0 1-1.6.8l-8-5.5a1 1 0 0 1 0-1.6z"></path></svg>`
+
+const NEXT_SVG = `<svg viewBox="3 3 18 18" fill="currentColor" aria-hidden="true"><path d="M18 5.5a1 1 0 0 0-2 0v13a1 1 0 1 0 2 0z"></path><path d="M4.8 5.7A1 1 0 0 0 3.2 6.5v11a1 1 0 0 0 1.6.8l8-5.5a1 1 0 0 0 0-1.6z"></path></svg>`
 
 /**
  * 控制条从左到右的排列（B 站观感）。
@@ -31,15 +35,18 @@ const GEAR_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" str
  * 就等于移除 —— `children` 是白名单语义。
  */
 export const CONTROL_BAR_CHILDREN = [
+  "OlPrevToggle",
   "playToggle",
-  "volumePanel",
+  "OlNextToggle",
   "currentTimeDisplay",
   "timeDivider",
   "durationDisplay",
   "progressControl",
+  "customControlSpacer",
   "OlDanmakuToggle",
   "OlDanmakuSettingsToggle",
   "playbackRateMenuButton",
+  "volumePanel",
   "subsCapsButton",
   "pictureInPictureToggle",
   "OlTheaterToggle",
@@ -90,6 +97,14 @@ function iconButton(
     syncActive(active: boolean) {
       this.el()?.classList.toggle("is-active", active)
     }
+
+    /** 上/下一集没有目标时置灰；保留按钮位置，避免切集时控制条跳动。 */
+    syncAvailable(available: boolean) {
+      this.el()?.classList.toggle("is-disabled", !available)
+      this.el()?.setAttribute("aria-disabled", String(!available))
+      if (available) this.el()?.removeAttribute("tabindex")
+      else this.el()?.setAttribute("tabindex", "-1")
+    }
   }
 
   register(vjs, componentName, Component)
@@ -105,6 +120,8 @@ export function installPlayerSkin(vjs: typeof videojs): void {
 
   iconButton(vjs, "OlTheaterToggle", "vjs-ol-theater", THEATER_SVG, "宽屏", "oltheater:toggle")
   iconButton(vjs, "OlFullscreenToggle", "vjs-ol-fullscreen", FULLSCREEN_SVG, "全屏", "olfullscreen:toggle")
+  iconButton(vjs, "OlPrevToggle", "vjs-ol-prev", PREV_SVG, "上一集", "olprev:click")
+  iconButton(vjs, "OlNextToggle", "vjs-ol-next", NEXT_SVG, "下一集", "olnext:click")
 
   const Button = vjs.getComponent("Button") as any
 

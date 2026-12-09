@@ -1,5 +1,5 @@
 import { computed, defineComponent, onMounted, onUnmounted, ref, watch, type PropType } from "vue"
-import { UiButton, UiDropdown, UiDropdownItem, UiDropdownMenu, UiIcon, UiTag } from "~/ui"
+import { UiButton, UiDropdown, UiDropdownItem, UiDropdownMenu, UiIcon } from "~/ui"
 import { Close, RefreshRight } from "~/ui/icons"
 import TheaterIcon from "~/components/player/TheaterIcon"
 import {
@@ -9,7 +9,8 @@ import {
 import { t } from "~/i18n"
 import VideoJsStage from "~/components/player/VideoJsStage"
 import type { DanmakuItem } from "~/components/player/danmaku/types"
-import type { PlayerSubtitleTrack } from "~/components/player/types"
+import type { PlayerEpisode, PlayerSubtitleTrack } from "~/components/player/types"
+import { formatDuration } from "~/utils/format"
 
 /**
  * 媒体详情页的内嵌播放器。
@@ -43,7 +44,8 @@ export default defineComponent({
       type: Array as PropType<ExternalPlayer[]>,
       default: () => [],
     },
-    /** 是否有「下一集」（同一条目的下一个文件，或同一系列的下一条目）。 */
+    /** 是否有「上一集 / 下一集」（同一条目的相邻文件，或同系列条目）。 */
+    hasPrev: { type: Boolean, default: false },
     hasNext: { type: Boolean, default: false },
     /** 下一集的展示名（文件名 / 条目标题）；空则浮层只显示「下一集」。 */
     nextLabel: { type: String, default: "" },
@@ -59,9 +61,11 @@ export default defineComponent({
       type: Array as PropType<DanmakuItem[]>,
       default: () => [],
     },
-    /** 宽屏模式右侧的选集列表（同一部作品的其它文件）；空数组则不显示侧栏。 */
+    /** 独立沉浸路由：标题操作栏与宽屏一样浮在画面上，并沿用自动收起逻辑。 */
+    immersive: { type: Boolean, default: false },
+    /** 右侧选集列表（同一部作品的其它文件）；空数组则不显示侧栏。 */
     episodes: {
-      type: Array as PropType<{ path: string; name: string; size: number }[]>,
+      type: Array as PropType<PlayerEpisode[]>,
       default: () => [],
     },
   },
@@ -78,8 +82,10 @@ export default defineComponent({
     /** 用户拖了一次进度条。父组件只计数，不单独发请求。 */
     seek: () => true,
     ended: () => true,
-    /** 用户点了「下一集」浮层（父组件决定跳文件还是跳条目）。 */
+    /** 用户点了「下一集」浮层或控制条按钮（父组件决定跳文件还是跳条目）。 */
     next: () => true,
+    /** 控制条里的上一集。 */
+    prev: () => true,
     close: () => true,
     /** 宽屏侧栏里点了某一集（参数是文件路径）。 */
     episode: (_path: string) => true,
@@ -103,6 +109,8 @@ export default defineComponent({
      * 与首页视频预览的剧院模式是同一套语义：不改页面路由，纯前端视图切换。
      */
     const theater = ref(false)
+    /** 只有一集时不渲染右侧空列表，把宽度还给画面。 */
+    const hasEpisodeList = computed(() => props.episodes.length > 1)
 
     function toggleTheater() {
       theater.value = !theater.value
@@ -234,67 +242,18 @@ export default defineComponent({
 
     return () => (
       <div
-        class={["ol-mediaplayer", theater.value && "is-theater"]}
+        class={[
+          "ol-mediaplayer",
+          theater.value && "is-theater",
+          hasEpisodeList.value && "has-episodes",
+        ]}
         onMousemove={pokeBar}
         onMouseleave={leaveBar}
       >
-        {/* 工具条：3 秒无操作收起（`.is-hidden` 只改透明度/位移，不影响布局跳变）。 */}
-        <div class={["ol-mediaplayer-bar", !barVisible.value && "is-hidden"]} aria-hidden={!barVisible.value}>
-          <span class="ol-mediaplayer-title">{props.title}</span>
-          <UiTag size="small" type="info">
-            {t("media.resume_hint")}
-          </UiTag>
-          {props.externalPlayers.length > 0 ? (
-            <UiDropdown
-              trigger="click"
-              onCommand={(id: string) => openExternal(id)}
-              v-slots={{
-                default: () => (
-                  <UiButton size="small" text={true}>
-                    {t("media.external_player")}
-                  </UiButton>
-                ),
-                dropdown: () => (
-                  <UiDropdownMenu>
-                    {props.externalPlayers.map((player) => (
-                      <UiDropdownItem key={player.id} command={player.id}>
-                        {player.name}
-                      </UiDropdownItem>
-                    ))}
-                  </UiDropdownMenu>
-                ),
-              }}
-            />
-          ) : null}
-          {/* 原生 title 不能直接挂组件（TSX 类型拒绝），包一层 span 承载提示 */}
-          <span title={t("media.rotate")}>
-            <UiButton size="small" text={true} onClick={rotate}>
-              <UiIcon style={{ transform: `rotate(${rotation.value}deg)` }}>
-                <RefreshRight />
-              </UiIcon>
-            </UiButton>
-          </span>
-          <span title={theater.value ? t("global.exit_theater") : t("global.theater")}>
-            <UiButton
-              size="small"
-              text={true}
-              type={theater.value ? "primary" : "default"}
-              onClick={toggleTheater}
-            >
-              <UiIcon>
-                <TheaterIcon />
-              </UiIcon>
-            </UiButton>
-          </span>
-          <UiButton size="small" onClick={() => emit("close")}>
-            <UiIcon style={{ marginRight: "4px" }}><Close /></UiIcon>
-            {t("media.stop")}
-          </UiButton>
-        </div>
         {failed.value ? (
           <div class="ol-mediaplayer-failed">{t("media.play_failed")}</div>
         ) : (
-          <div class={["ol-mediaplayer-body", theater.value && props.episodes.length > 0 && "has-aside"]}>
+          <div class={["ol-mediaplayer-body", hasEpisodeList.value && "has-aside"]}>
             <div class="ol-mediaplayer-stage">
               <VideoJsStage
                 src={props.src}
@@ -306,7 +265,11 @@ export default defineComponent({
                 tracks={props.tracks}
                 danmaku={props.danmaku}
                 theater={theater.value}
+                hasPrev={props.hasPrev}
+                hasNext={props.hasNext}
                 onTheaterChange={(open: boolean) => (theater.value = open)}
+                onPrev={() => emit("prev")}
+                onNext={() => emit("next")}
                 onDanmakuSaved={(path: string) => emit("danmakuSaved", path)}
                 onLoaded={onLoaded}
                 onProgress={onProgress}
@@ -331,8 +294,8 @@ export default defineComponent({
               ) : null}
             </div>
 
-            {/* 宽屏模式的选集侧栏：只在剧院模式里出现，普通模式由页面下方的文件列表承担。 */}
-            {theater.value && props.episodes.length > 0 ? (
+            {/* B 站式选集侧栏：常驻右侧；窄屏由 CSS 折到播放器下方，剧院/沉浸模式固定满高。 */}
+            {hasEpisodeList.value ? (
               <aside class="ol-player-episodes">
                 <div class="ol-player-episodes-head">
                   <span>{t("global.playlist")}</span>
@@ -356,6 +319,11 @@ export default defineComponent({
                           {String(index + 1).padStart(2, "0")}
                         </span>
                         <span class="ol-player-episode-name">{episode.name}</span>
+                        {episode.duration ? (
+                          <span class="ol-player-episode-duration">
+                            {formatDuration(episode.duration, "")}
+                          </span>
+                        ) : null}
                       </button>
                     </li>
                   ))}
@@ -364,6 +332,63 @@ export default defineComponent({
             ) : null}
           </div>
         )}
+
+        {/* 普通模式：标题与播放操作位于画面下方；宽屏/沉浸模式由 CSS 浮在顶部。 */}
+        <div
+          class={[
+            "ol-mediaplayer-bar",
+            !barVisible.value && (theater.value || props.immersive) && "is-hidden",
+          ]}
+        >
+          <span class="ol-mediaplayer-title" title={props.title}>{props.title}</span>
+          <span class="ol-mediaplayer-resume">{t("media.resume_hint")}</span>
+          <span class="ol-mediaplayer-bar-spacer" />
+          {props.externalPlayers.length > 0 ? (
+            <UiDropdown
+              trigger="click"
+              onCommand={(id: string) => openExternal(id)}
+              v-slots={{
+                default: () => (
+                  <UiButton size="small" text={true}>
+                    {t("media.external_player")}
+                  </UiButton>
+                ),
+                dropdown: () => (
+                  <UiDropdownMenu>
+                    {props.externalPlayers.map((player) => (
+                      <UiDropdownItem key={player.id} command={player.id}>
+                        {player.name}
+                      </UiDropdownItem>
+                    ))}
+                  </UiDropdownMenu>
+                ),
+              }}
+            />
+          ) : null}
+          <span title={t("media.rotate")}>
+            <UiButton size="small" text={true} onClick={rotate}>
+              <UiIcon style={{ transform: `rotate(${rotation.value}deg)` }}>
+                <RefreshRight />
+              </UiIcon>
+            </UiButton>
+          </span>
+          <span title={theater.value ? t("global.exit_theater") : t("global.theater")}>
+            <UiButton
+              size="small"
+              text={true}
+              type={theater.value ? "primary" : "default"}
+              onClick={toggleTheater}
+            >
+              <UiIcon>
+                <TheaterIcon />
+              </UiIcon>
+            </UiButton>
+          </span>
+          <UiButton size="small" class="ol-mediaplayer-close" onClick={() => emit("close")}>
+            <UiIcon style={{ marginRight: "4px" }}><Close /></UiIcon>
+            {t("media.stop")}
+          </UiButton>
+        </div>
       </div>
     )
   },

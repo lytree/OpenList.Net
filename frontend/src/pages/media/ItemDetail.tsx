@@ -115,6 +115,7 @@ export default defineComponent({
         path: file.path,
         name: file.path.split("/").pop() ?? file.path,
         size: file.size,
+        duration: file.duration_seconds ?? 0,
       })),
     )
 
@@ -401,10 +402,17 @@ export default defineComponent({
       if (playing.value) void loadDanmaku(playing.value)
     }
 
-    /** 当前文件在同一清单里的下一条（多文件条目 = 多集）。 */
+    /** 当前文件在同一清单里的相邻集（多文件条目 = 多集）。 */
+    const currentFileIndex = computed(() =>
+      files.value.findIndex((file) => file.id === playing.value?.id),
+    )
     const nextFile = computed<MediaFile | null>(() => {
-      const index = files.value.findIndex((file) => file.id === playing.value?.id)
+      const index = currentFileIndex.value
       return index >= 0 ? (files.value[index + 1] ?? null) : null
+    })
+    const prevFile = computed<MediaFile | null>(() => {
+      const index = currentFileIndex.value
+      return index > 0 ? (files.value[index - 1] ?? null) : null
     })
 
     /**
@@ -422,12 +430,13 @@ export default defineComponent({
     })
 
     const hasNext = computed(() => Boolean(nextFile.value || nextSeriesItem.value))
+    const hasPrev = computed(() => Boolean(prevFile.value))
     const nextLabel = computed(() => {
       if (nextFile.value) return nextFile.value.path.split("/").pop() ?? ""
       return nextSeriesItem.value?.title ?? ""
     })
 
-    /** 「下一集」浮层点击：能切文件就切文件，否则整页跳到系列里的下一条目。 */
+    /** 「下一集」浮层/按钮：能切文件就切文件，否则整页跳到系列里的下一条目。 */
     function onNext() {
       if (nextFile.value) {
         void play(nextFile.value)
@@ -436,6 +445,10 @@ export default defineComponent({
       if (nextSeriesItem.value) {
         void router.push({ name: "media-play", params: { id: nextSeriesItem.value.id } })
       }
+    }
+
+    function onPrev() {
+      if (prevFile.value) void play(prevFile.value)
     }
 
     // ---- 状态开关 ----------------------------------------------------------
@@ -642,6 +655,7 @@ export default defineComponent({
                 : playing.value.path
             }
             externalPlayers={externalPlayers.value}
+            hasPrev={hasPrev.value}
             hasNext={hasNext.value}
             nextLabel={nextLabel.value}
             tracks={subtitleTracks.value}
@@ -654,7 +668,9 @@ export default defineComponent({
             onDuration={onDuration}
             onSeek={onSeek}
             onEnded={onEnded}
+            onPrev={onPrev}
             onNext={onNext}
+            immersive={true}
             onClose={exitImmersive}
           />
         </div>
@@ -809,6 +825,7 @@ export default defineComponent({
               poster={playerPoster.value}
               title={`${current.title} · ${playing.value.path.split("/").pop()}`}
               externalPlayers={externalPlayers.value}
+              hasPrev={hasPrev.value}
               hasNext={hasNext.value}
               nextLabel={nextLabel.value}
               tracks={subtitleTracks.value}
@@ -821,6 +838,7 @@ export default defineComponent({
               onDuration={onDuration}
               onSeek={onSeek}
               onEnded={onEnded}
+              onPrev={onPrev}
               onNext={onNext}
               onClose={closePlayer}
             />

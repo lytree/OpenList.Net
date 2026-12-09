@@ -220,6 +220,10 @@ export default defineComponent({
               autoplay={autoplay}
               filePath={props.path}
               theater={theaterOpen.value}
+              hasPrev={playlist.value.length > 1}
+              hasNext={playlist.value.length > 1}
+              onPrev={playPrev}
+              onNext={playNext}
               onTheaterChange={(open: boolean) => setTheater(open)}
               onEnded={onEnded}
               onError={() => (failed.value = true)}
