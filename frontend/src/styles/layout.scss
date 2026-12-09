@@ -24,8 +24,9 @@
   position: sticky;
   top: 0;
   z-index: 100;
-  background: color-mix(in srgb, var(--ol-bg-surface) 88%, transparent);
-  backdrop-filter: saturate(160%) blur(12px);
+  /* 毛玻璃导航：亮色 78% 雾白、暗色 82% 中性黑（v2.0 的水位，不再比画布更亮） */
+  background: var(--ol-bg-glass);
+  backdrop-filter: saturate(160%) blur(16px);
   border-bottom: 1px solid var(--ol-border-subtle);
 }
 
@@ -926,6 +927,11 @@ html.dark .ol-auth-blob {
   user-select: none;
 }
 
+/* 暗色右键菜单与卡片同海拔（#202020），描边必须提亮到 #404040 才分得开 */
+html.dark .ol-ctx-menu {
+  border-color: var(--ol-border-strong);
+}
+
 .ol-ctx-item {
   padding: 7px 12px;
   border-radius: 6px;
@@ -979,8 +985,9 @@ html.dark .ol-auth-blob {
   gap: var(--ol-space-3);
   padding: 0 var(--ol-gutter);
   position: relative;
-  background: color-mix(in srgb, var(--ol-bg-surface) 88%, transparent);
-  backdrop-filter: saturate(160%) blur(12px);
+  /* 毛玻璃导航：亮色 78% 雾白、暗色 82% 中性黑（v2.0 的水位，不再比画布更亮） */
+  background: var(--ol-bg-glass);
+  backdrop-filter: saturate(160%) blur(16px);
   border-bottom: 1px solid var(--ol-border-subtle);
   z-index: 30;
 }
@@ -1030,6 +1037,12 @@ html.dark .ol-auth-blob {
   background-color: var(--ol-bg-surface);
   border-right: 1px solid var(--ol-border-subtle);
   overflow-y: auto;
+}
+
+/* 深色侧栏落在海拔 2（#171717），与卡片 #202020 分开一档 —— 五级海拔里
+   侧栏与画布本来就是不同的层级，不能和卡片共用同一块底色。 */
+html.dark .ol-manage-side {
+  background-color: var(--ol-bg-subtle);
 }
 
 .ol-manage-menu {
@@ -3200,12 +3213,20 @@ html.dark .ol-grid-check {
 .ol-media-poster {
   position: relative;
   aspect-ratio: 2 / 3;
+  box-sizing: border-box;
+  /* 透明描边占位：暗色下换成实色，深浅两套主题的尺寸不因描边变化 */
+  border: 1px solid transparent;
   border-radius: var(--ol-radius-md);
   overflow: hidden;
   background: var(--ol-bg-subtle);
   transition:
     box-shadow var(--ol-dur) var(--ol-ease),
     transform var(--ol-dur) var(--ol-ease);
+}
+
+/* 暗色海报底与画布亮度只差 1.08：没有描边，占位块会直接融进背景 */
+html.dark .ol-media-poster {
+  border-color: var(--ol-border-subtle);
 }
 
 /* 悬停的「播放」圆钮：整张海报都可点，这枚钮只是把「点了会播放」说清楚。
@@ -3691,7 +3712,7 @@ body.ol-theater-lock {
     "bar side";
   gap: var(--ol-space-3) var(--ol-space-4);
   padding: var(--ol-space-4);
-  background: #120f1c;
+  background: var(--ol-deep-2);
   color: #fff;
 }
 
@@ -3833,7 +3854,7 @@ body.ol-theater-lock {
   inset: 0;
   z-index: 900;
   padding: var(--ol-space-3) var(--ol-space-4);
-  background: #120f1c;
+  background: var(--ol-deep-2);
 }
 
 .ol-mediaplayer.is-theater .ol-mediaplayer-bar {

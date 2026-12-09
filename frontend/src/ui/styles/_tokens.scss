@@ -119,17 +119,17 @@
 // 深色下只有「语义色本身」需要重算 —— 主色与描边已经由 --ol-* 覆盖。
 html.dark {
   --ui-primary: var(--ol-brand, #b3a4db);
-  /* 晴岚紫是高明度色，文字回到深紫（7.70:1） */
-  --ui-primary-foreground: var(--ol-text-on-brand, #1b1729);
+  /* 晴岚紫是高明度色，文字回到极夜黑（8.98:1） */
+  --ui-primary-foreground: var(--ol-text-on-brand, #050505);
 
-  /* 暗色语义主色已达 5.28:1 以上，填充也够亮，文字同样回到深紫 */
+  /* 暗色语义主色已达 5.28:1 以上，填充也够亮，文字同样回到极夜黑 */
   --ui-destructive: var(--ol-danger-text);
-  --ui-destructive-foreground: #1b1729;
+  --ui-destructive-foreground: #050505;
 
   --ui-success: var(--ol-success-text);
-  --ui-success-foreground: #1b1729;
+  --ui-success-foreground: #050505;
   --ui-warning: var(--ol-warning-text);
-  --ui-warning-foreground: #1b1729;
+  --ui-warning-foreground: #050505;
 
   --ui-shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.35);
   --ui-shadow-md: 0 8px 24px rgba(0, 0, 0, 0.5);

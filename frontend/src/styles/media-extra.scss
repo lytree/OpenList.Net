@@ -68,7 +68,8 @@
   overflow: hidden;
   box-sizing: border-box;
   border-radius: var(--ol-radius-lg);
-  background-color: #120f1c;
+  /* 图面深底：亮色暮霭紫、暗色中性近黑（与页面海拔解耦） */
+  background-color: var(--ol-deep-2);
   background-position: center;
   background-size: cover;
   border: 1px solid var(--ol-border-subtle);
@@ -81,15 +82,15 @@
   inset: 0;
   content: "";
   background:
-    linear-gradient(90deg, rgba(12, 8, 18, 0.94), rgba(12, 8, 18, 0.58) 58%, rgba(12, 8, 18, 0.12)),
-    linear-gradient(0deg, rgba(12, 8, 18, 0.5), transparent 58%);
+    linear-gradient(90deg, color-mix(in srgb, var(--ol-deep-2) 94%, transparent), color-mix(in srgb, var(--ol-deep-2) 58%, transparent) 58%, color-mix(in srgb, var(--ol-deep-2) 12%, transparent)),
+    linear-gradient(0deg, color-mix(in srgb, var(--ol-deep-2) 50%, transparent), transparent 58%);
 }
 
 .ol-media-hero:not(.is-image)::after {
   background:
     radial-gradient(620px 320px at 16% 12%, rgba(255, 255, 255, 0.07), transparent 62%),
     radial-gradient(560px 320px at 84% 18%, rgba(157, 142, 199, 0.22), transparent 70%),
-    linear-gradient(135deg, #221d33 0%, #1b1729 100%);
+    linear-gradient(135deg, var(--ol-deep-1) 0%, var(--ol-deep-2) 100%);
 }
 
 .ol-media-hero-body {
@@ -1438,6 +1439,11 @@
     linear-gradient(180deg, color-mix(in srgb, var(--ol-brand) 3.5%, var(--ol-bg-surface)), var(--ol-bg-surface) 210px);
 }
 
+/* 暗色侧栏改实色海拔 #171717：中性黑底上再叠 3.5% 紫的渐变会显脏 */
+html.dark .olm-side {
+  background: var(--ol-bg-subtle);
+}
+
 .olm-brand {
   gap: 11px;
   padding-inline: 4px;
@@ -1568,14 +1574,14 @@
   border-color: rgba(255, 255, 255, 0.08);
   border-radius: 20px;
   box-shadow: var(--ol-shadow-md);
-  background: #120f1c;
+  background: var(--ol-deep-2);
 }
 
 /* 没有 backdrop 时也有一层足够深的雾紫黑底，避免标题落到浅色变量上。 */
 .ol-media-detail-head:not(:has(.ol-media-backdrop)) {
   background:
     radial-gradient(900px 420px at 88% -10%, rgba(157, 142, 199, 0.26), transparent 68%),
-    linear-gradient(135deg, #221d33, #120f1c 72%);
+    linear-gradient(135deg, var(--ol-deep-1), var(--ol-deep-2) 72%);
 }
 
 .ol-media-backdrop {
@@ -1591,8 +1597,8 @@
   z-index: 0;
   pointer-events: none;
   background:
-    linear-gradient(90deg, rgba(10, 7, 15, 0.88), rgba(10, 7, 15, 0.6) 62%, rgba(10, 7, 15, 0.46)),
-    linear-gradient(0deg, rgba(10, 7, 15, 0.72), transparent 62%);
+    linear-gradient(90deg, color-mix(in srgb, var(--ol-deep-2) 88%, transparent), color-mix(in srgb, var(--ol-deep-2) 60%, transparent) 62%, color-mix(in srgb, var(--ol-deep-2) 46%, transparent)),
+    linear-gradient(0deg, color-mix(in srgb, var(--ol-deep-2) 72%, transparent), transparent 62%);
 }
 
 .ol-media-detail-top {
@@ -2075,7 +2081,7 @@
   color: #f6f5f8;
   background:
     linear-gradient(155deg, rgba(255, 255, 255, 0.11), transparent 45%),
-    linear-gradient(160deg, #3b3355, #120f1c 72%);
+    linear-gradient(160deg, var(--ol-deep-1), var(--ol-deep-2) 72%);
   transform: rotate(5deg);
 }
 

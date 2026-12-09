@@ -29,7 +29,8 @@
 .ui-dialog__backdrop {
   position: absolute;
   inset: 0;
-  background-color: rgb(12 9 18 / 0.45);
+  /* 亮色带冷紫底调、暗色近纯黑的遮罩（设计系统 Backdrop Mask 规范） */
+  background-color: var(--ol-bg-backdrop, rgb(12 9 18 / 0.45));
   animation: ui-dialog-fade-in var(--ui-dur) var(--ui-ease);
 
   &[data-state="closed"] {
@@ -51,7 +52,8 @@
   padding: 24px;
   border: 1px solid var(--ui-border);
   border-radius: var(--ui-radius-xl);
-  background-color: var(--ui-popover);
+  /* 弹窗站在浮层海拔上（暗色 #2C2C2C），不与卡片共用 --ui-popover */
+  background-color: var(--ol-bg-overlay, var(--ui-popover));
   color: var(--ui-popover-foreground);
   box-shadow: var(--ui-shadow-lg);
   outline: none;
@@ -207,4 +209,9 @@
   .ui-dialog__backdrop[data-state="closed"] {
     animation: none;
   }
+}
+
+/* 暗色弹窗描边必须用 #404040：在 #2C2C2C 上 #2E2E2E 只有 1.03:1，等于没有边界 */
+html.dark .ui-dialog__popup {
+  border-color: var(--ui-border-strong);
 }

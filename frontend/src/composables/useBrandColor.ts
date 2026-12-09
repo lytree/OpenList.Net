@@ -36,7 +36,16 @@ function mix(from: string, to: string, weight: number): string {
   ])
 }
 
+/** 主色淡染：暗色海拔上直接叠透明紫，不再铺不透明紫阶（会显脏）。 */
+function tint(hex: string, alpha: number): string {
+  const [r, g, b] = parseHex(hex)
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`
+}
+
 const LIGHT_STEPS = [3, 5, 7, 8, 9] as const
+
+/** 暗色下 7/8/9 档的淡染透明度：极淡底 / 次级淡染 / 选中淡染。 */
+const DARK_TINTS: Record<number, number> = { 7: 0.26, 8: 0.16, 9: 0.12 }
 
 /** 站点没配 `main_color` 时的兜底：烟霞紫 #9D8EC7（配暮霭深紫字，5.52:1）。 */
 export const DEFAULT_BRAND = "#9d8ec7"
@@ -53,8 +62,9 @@ const LEGACY_BRANDS = ["#722ed1", "#7d61ca", "#6564df", "#7c4dff", "#8b5cf6"]
  *
  * - 浅色 3/5 档是「逐级提亮」：深紫字能配的最深填充约 #8E7EBB，
  *   所以按下态只能提亮不能压暗；7/8/9 档是纯淡紫底；
- * - 深色主色映射为晴岚紫 #B3A4DB（暗底上不发灰），7/8/9 档改用实色紫阶海拔，
- *   避免深色界面里出现整块深紫。
+ * - 深色主色映射为晴岚紫 #B3A4DB（暗底上不发灰），7/8/9 档改用透明紫淡染，
+ *   不再写实色紫阶 —— 设计系统 v2.0 起暗色基底是中性黑灰阶，
+ *   整块暗紫底会与中性黑画布「打架」。
  */
 interface BrandPalette {
   primary: string
@@ -71,7 +81,13 @@ const BUILTIN_LIGHT: BrandPalette = {
 const BUILTIN_DARK: BrandPalette = {
   primary: "#b3a4db",
   dark2: "#9d8ec7",
-  steps: { 3: "#c4b7e6", 5: "#dcd7e8", 7: "#342d4b", 8: "#2a243d", 9: "#221d33" },
+  steps: {
+    3: "#c4b7e6",
+    5: "#dcd7e8",
+    7: "rgba(179, 164, 219, 0.26)",
+    8: "rgba(179, 164, 219, 0.16)",
+    9: "rgba(179, 164, 219, 0.12)",
+  },
 }
 
 /** WCAG 相对亮度（用于判断主色该配深字还是白字）。 */
@@ -99,7 +115,7 @@ export function applyBrandColor(color: string, dark: boolean) {
         : BUILTIN_LIGHT
       : null
   // 自定义色没有官方阶梯，只能按主题混向容器底色
-  const base = dark ? "#221d33" : "#ffffff"
+  const base = dark ? "#202020" : "#ffffff"
   const primary = palette ? palette.primary : seed
 
   root.setProperty("--ol-brand", primary)
@@ -111,14 +127,18 @@ export function applyBrandColor(color: string, dark: boolean) {
   for (const step of LIGHT_STEPS) {
     root.setProperty(
       `--ol-brand-light-${step}`,
-      palette ? palette.steps[step] : mix(seed, base, step / 10),
+      palette
+        ? palette.steps[step]
+        : dark && DARK_TINTS[step]
+          ? tint(seed, DARK_TINTS[step])
+          : mix(seed, base, step / 10),
     )
   }
 
   /* 主色底上的文字色：烟霞紫上不能用纯白（仅 2.95:1），
-     要在「暮霭深紫 / 纯白」里挑对比度更高的那一个。
+     需要在「极夜黑 / 纯白」里挑对比度更高的那一个。
      这样自定义主色（比如站点换成深蓝或亮黄）也不会出现读不清的按钮。 */
-  const deep = dark ? "#1b1729" : "#221d33"
+  const deep = dark ? "#050505" : "#221d33"
   const onBrand = contrast(primary, deep) >= contrast(primary, "#ffffff") ? deep : "#ffffff"
   root.setProperty("--ol-text-on-brand", onBrand)
 

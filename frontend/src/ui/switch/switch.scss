@@ -47,8 +47,11 @@
     position: absolute;
     top: 50%;
     left: 2px;
+    box-sizing: border-box;
     width: calc(var(--ui-switch-track-h) - 4px);
     height: calc(var(--ui-switch-track-h) - 4px);
+    // 白滑块在浅灰/淡紫轨上只有 1.4~2.9:1，1px 深紫描边把边界补到 5:1
+    border: 1px solid var(--ui-primary-text);
     border-radius: 999px;
     background-color: var(--ui-background);
     // 轻微外投影让白块在浅色主题的浅灰轨上也立得住
@@ -84,8 +87,17 @@
   &[data-disabled="true"] {
     cursor: not-allowed;
 
+    // 禁用态用实色降级而不是透明度：透明会透出底层杂色，产生脏污感
     .ui-switch__track {
-      opacity: 0.55;
+      background-color: color-mix(in srgb, var(--ui-border) 40%, var(--ui-background));
+      background-image: none;
+      box-shadow: none;
+    }
+
+    .ui-switch__thumb {
+      border-color: transparent;
+      background-color: var(--ui-border-strong);
+      box-shadow: none;
     }
   }
 
@@ -103,4 +115,19 @@
       --ui-switch-track-h: 18px;
     }
   }
+}
+
+/* ---- 暗色：关闭态滑块改中性灰 #969696（对 #383838 轨道约 3.9:1），
+   开启态回到极夜黑 #050505（对晴岚紫轨 8.98:1）。中性轨上不再需要深紫描边。 ---- */
+html.dark .ui-switch .ui-switch__thumb {
+  border-color: transparent;
+  background-color: #969696;
+}
+
+html.dark .ui-switch[data-state="checked"] .ui-switch__thumb {
+  background-color: #050505;
+}
+
+html.dark .ui-switch[data-disabled="true"] .ui-switch__thumb {
+  background-color: #4d4d4d;
 }

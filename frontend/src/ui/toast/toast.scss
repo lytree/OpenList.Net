@@ -37,7 +37,7 @@
      文字与描边都走 --ol-feedback-*，不再是一张白卡片。 */
   border: 1px solid var(--ol-feedback-border);
   border-radius: var(--ui-radius);
-  background-color: var(--ol-feedback-bg);
+  background-color: var(--ol-toast-bg, var(--ol-feedback-bg));
   backdrop-filter: blur(16px);
   color: var(--ol-feedback-fg);
   box-shadow: var(--ui-shadow-lg);
