@@ -276,7 +276,7 @@
 
   .ol-view-drawer-link.is-active {
     background: var(--ol-brand-light-9);
-    color: var(--ol-brand);
+    color: var(--ol-brand-text, var(--ol-brand));
     font-weight: 600;
   }
 

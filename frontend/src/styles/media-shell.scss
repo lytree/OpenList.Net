@@ -129,7 +129,7 @@
   height: 28px;
   border-radius: var(--ol-radius-sm);
   background-color: var(--ol-brand);
-  color: #fff;
+  color: var(--ol-text-on-brand);
   font-weight: 700;
   font-size: 15px;
   display: inline-flex;
@@ -447,7 +447,7 @@
 }
 
 .olm-footer a:hover {
-  color: var(--ol-brand);
+  color: var(--ol-brand-text, var(--ol-brand));
 }
 
 .olm-footer-sep {

@@ -73,7 +73,8 @@
   height: 32px;
   border-radius: var(--ol-radius-sm);
   background-color: var(--ol-brand);
-  color: #fff;
+  /* 烟霞紫底上压白字只有 2.95:1，品牌方块一律用暮霭深紫字 */
+  color: var(--ol-text-on-brand);
   font-weight: 700;
   font-size: 16px;
   display: grid;
@@ -124,7 +125,7 @@
 }
 
 .ol-view-link.is-active {
-  color: var(--ol-brand);
+  color: var(--ol-brand-text, var(--ol-brand));
   background: var(--ol-brand-gradient-soft);
   font-weight: 600;
 }
@@ -182,7 +183,7 @@
 }
 
 .ol-view-footer a:hover {
-  color: var(--ol-brand);
+  color: var(--ol-brand-text, var(--ol-brand));
 }
 
 .ol-view-footer-page {
@@ -360,7 +361,7 @@ html.dark .ol-auth-blob {
   border-radius: 13px;
   background: var(--ol-brand-gradient);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
-  color: #fff;
+  color: var(--ol-text-on-brand);
   font-size: 20px;
   font-weight: 700;
   display: inline-flex;
@@ -394,7 +395,7 @@ html.dark .ol-auth-blob {
 }
 
 .ol-auth-forget:hover {
-  color: var(--ol-brand);
+  color: var(--ol-brand-text, var(--ol-brand));
 }
 
 .ol-auth-actions {
@@ -512,7 +513,7 @@ html.dark .ol-auth-blob {
 }
 
 .ol-init-step.is-active {
-  color: var(--ol-brand);
+  color: var(--ol-brand-text, var(--ol-brand));
   font-weight: 600;
 }
 
@@ -582,7 +583,7 @@ html.dark .ol-auth-blob {
 .ol-init-fact a {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 12px;
-  color: var(--ol-brand);
+  color: var(--ol-brand-text, var(--ol-brand));
   word-break: break-all;
   text-align: right;
 }
@@ -742,7 +743,7 @@ html.dark .ol-auth-blob {
 }
 
 .ol-crumb:hover {
-  color: var(--ol-brand);
+  color: var(--ol-brand-text, var(--ol-brand));
 }
 
 .ol-crumb-current {
@@ -776,7 +777,7 @@ html.dark .ol-auth-blob {
 }
 
 .ol-file-name:hover > span:last-child {
-  color: var(--ol-brand);
+  color: var(--ol-brand-text, var(--ol-brand));
   text-decoration: underline;
 }
 
@@ -1626,7 +1627,7 @@ html.dark .ol-auth-blob {
 }
 
 .ol-playlist-head .ui-icon {
-  color: var(--ol-brand);
+  color: var(--ol-brand-text, var(--ol-brand));
 }
 
 .ol-playlist-count {
@@ -1671,7 +1672,7 @@ html.dark .ol-auth-blob {
 
 .ol-playlist-row.is-active {
   background: var(--ol-brand-light-9);
-  color: var(--ol-brand);
+  color: var(--ol-brand-text, var(--ol-brand));
   font-weight: 600;
 }
 
@@ -1684,7 +1685,7 @@ html.dark .ol-auth-blob {
 }
 
 .ol-playlist-row.is-active .ol-playlist-index {
-  color: var(--ol-brand);
+  color: var(--ol-brand-text, var(--ol-brand));
 }
 
 .ol-playlist-name {
@@ -1831,7 +1832,7 @@ html.dark .ol-auth-blob {
 }
 
 .ol-markdown a {
-  color: var(--ol-brand);
+  color: var(--ol-brand-text, var(--ol-brand));
   text-decoration: none;
 }
 
@@ -2486,7 +2487,7 @@ html.dark .ol-grid-check {
 .ol-url-target {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 12.5px;
-  color: var(--ol-brand);
+  color: var(--ol-brand-text, var(--ol-brand));
   word-break: break-all;
   flex: 1;
   min-width: 0;
@@ -2536,7 +2537,7 @@ html.dark .ol-grid-check {
 
 .ol-archive-icon {
   flex: none;
-  color: var(--ol-brand);
+  color: var(--ol-brand-text, var(--ol-brand));
 }
 
 .ol-archive-name {
@@ -2896,7 +2897,7 @@ html.dark .ol-grid-check {
 
 .ol-torrent-icon {
   flex: none;
-  color: var(--ol-brand);
+  color: var(--ol-brand-text, var(--ol-brand));
 }
 
 .ol-torrent-name {
@@ -4057,7 +4058,7 @@ body.ol-theater-lock {
 }
 
 .ol-media-file-icon {
-  color: var(--ol-brand);
+  color: var(--ol-brand-text, var(--ol-brand));
   flex: none;
 }
 

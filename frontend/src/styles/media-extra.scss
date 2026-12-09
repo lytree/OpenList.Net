@@ -1028,6 +1028,8 @@
 
 .ol-follow-badge.is-in {
   background-color: var(--ol-brand);
+  /* 继承来的白字压在烟霞紫上只有 2.95:1，进「已关注」态换暮霭深紫字 */
+  color: var(--ol-text-on-brand);
 }
 
 .ol-follow-card-body {
@@ -1056,7 +1058,7 @@
 }
 
 .ol-follow-person-link {
-  color: var(--ol-brand);
+  color: var(--ol-brand-text, var(--ol-brand));
   cursor: pointer;
 }
 
@@ -1107,7 +1109,7 @@
 }
 
 .ol-follow-person-name:hover {
-  color: var(--ol-brand);
+  color: var(--ol-brand-text, var(--ol-brand));
 }
 
 .ol-follow-person-tags {
@@ -1274,7 +1276,7 @@
 }
 
 .ol-tag-name:hover {
-  color: var(--ol-brand);
+  color: var(--ol-brand-text, var(--ol-brand));
 }
 
 .ol-tag-count {
@@ -1448,6 +1450,8 @@
   border-radius: 10px;
   background: var(--ol-brand-gradient);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2);
+  /* 首字母压在品牌渐变上：显式取 on-brand，别继承正文色（深色主题下正文近白，会糊掉） */
+  color: var(--ol-text-on-brand);
   font-size: 15px;
   letter-spacing: -0.04em;
 }

@@ -133,7 +133,7 @@
 }
 
 .ol-about-links a {
-  color: var(--ol-brand);
+  color: var(--ol-brand-text, var(--ol-brand));
   text-decoration: none;
 }
 
