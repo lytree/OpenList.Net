@@ -218,6 +218,9 @@ export default defineComponent({
             <VideoJsStage
               src={props.src}
               autoplay={autoplay}
+              filePath={props.path}
+              theater={theaterOpen.value}
+              onTheaterChange={(open: boolean) => setTheater(open)}
               onEnded={onEnded}
               onError={() => (failed.value = true)}
             />

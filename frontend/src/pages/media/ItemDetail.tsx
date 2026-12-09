@@ -1,11 +1,10 @@
 import { computed, defineComponent, onMounted, onUnmounted, ref, watch } from "vue"
 import { useRoute, useRouter } from "vue-router"
-import { UiButton, UiDialog, UiDialogBackdrop, UiDialogBody, UiDialogClose, UiDialogFooter, UiDialogHeader, UiDialogPopup, UiDialogPortal, UiDialogTitle, UiEmpty, UiIcon, UiInput, UiSelect, UiSelectOption, UiSwitch, UiTag, toast } from "~/ui"
+import { UiButton, UiDialog, UiDialogBackdrop, UiDialogBody, UiDialogClose, UiDialogFooter, UiDialogHeader, UiDialogPopup, UiDialogPortal, UiDialogTitle, UiEmpty, UiIcon, UiInput, UiSelect, UiSelectOption, UiTag, toast } from "~/ui"
 import {
   ArrowLeft,
   FolderOpened,
   Plus,
-  Refresh,
   Select,
   Star,
   StarFilled,
@@ -26,10 +25,10 @@ import {
   mediaListPlaylists,
   mediaListTaxonomyItems,
   mediaReportWatch,
-  mediaScrapeItem,
   mediaSearchSubtitles,
-  mediaSetFileScrape,
   mediaSetItemTags,
+  mediaDanmakuRawUrl,
+  mediaListItemDanmaku,
   mediaSubtitleRawUrl,
   mediaUpdateState,
   type MediaFile,
@@ -40,9 +39,8 @@ import {
   type UserMediaState,
 } from "~/api/media"
 import { fsGet } from "~/api/fs"
-import ScrapeDialog from "~/components/ScrapeDialog"
 import { rawLink, thumbLink } from "~/utils/link"
-import { formatTime, humanSize } from "~/utils/format"
+import { formatDuration, formatTime, humanSize } from "~/utils/format"
 import { sourceDirectoryLocation } from "~/utils/mediaLinks"
 import { createWatchTracker } from "~/utils/watchSession"
 import { parseExternalPlayers } from "~/utils/externalPlayers"
@@ -51,6 +49,8 @@ import { useUserStore } from "~/stores/user"
 import { useSettingsStore } from "~/stores/settings"
 import { t } from "~/i18n"
 import MediaPlayer, { type PlayerSubtitleTrack } from "./MediaPlayer"
+import { parseDanmaku } from "~/components/player/danmaku/parse"
+import type { DanmakuItem } from "~/components/player/danmaku/types"
 
 /**
  * 条目详情页（/media/item/:id）。
@@ -67,17 +67,6 @@ import MediaPlayer, { type PlayerSubtitleTrack } from "./MediaPlayer"
 /** 进度写回间隔（秒）。太密会把 /media/items/{id}/state 打成心跳接口。 */
 const SAVE_INTERVAL_SECONDS = 10
 
-/** 秒 → h:mm:ss（文件时长显示用）。 */
-function formatDuration(seconds?: number | null): string {
-  if (!seconds || seconds <= 0) return "-"
-  const h = Math.floor(seconds / 3600)
-  const m = Math.floor((seconds % 3600) / 60)
-  const s = Math.floor(seconds % 60)
-  const mm = String(m).padStart(2, "0")
-  const ss = String(s).padStart(2, "0")
-  return h > 0 ? `${h}:${mm}:${ss}` : `${m}:${ss}`
-}
-
 export default defineComponent({
   name: "MediaItemDetail",
   setup() {
@@ -90,7 +79,6 @@ export default defineComponent({
     const files = ref<MediaFile[]>([])
     const state = ref<UserMediaState | null>(null)
     const loading = ref(true)
-    const scraping = ref(false)
     /** 同系列的其它条目（「下一集」浮层用；单品 / 无系列时为空）。 */
     const seriesItems = ref<MediaItem[]>([])
 
@@ -115,8 +103,20 @@ export default defineComponent({
     let subtitleBlobUrls: string[] = []
     /** 字幕加载令牌：快速切集时丢弃过期的结果。 */
     let subtitleToken = 0
+    /** 当前文件的本地弹幕（目录里的 `.danmaku.xml`）；没找到就是空数组。 */
+    const danmakuItems = ref<DanmakuItem[]>([])
+    let danmakuToken = 0
     let lastSavedSeconds = 0
     let lastSavedAt = 0
+
+    /** 宽屏侧栏的选集列表：条目下的全部文件。 */
+    const episodes = computed(() =>
+      files.value.map((file) => ({
+        path: file.path,
+        name: file.path.split("/").pop() ?? file.path,
+        size: file.size,
+      })),
+    )
 
     /** 观看会话：起播/换文件各开一段，播完或关播放器收尾（口径见 utils/watchSession）。 */
     const watchSession = createWatchTracker(mediaReportWatch)
@@ -201,6 +201,7 @@ export default defineComponent({
         playingSign.value = ""
         startAt.value = 0
         void loadSubtitles(file)
+        void loadDanmaku(file)
         return
       }
       // 直链要靠 fs/get 拿 raw_url（签名代理 /p/...）；没有 raw_url 就退回 /d。
@@ -219,6 +220,7 @@ export default defineComponent({
       // 观看会话要登录（写库 + 计时长），游客纯看不记。
       if (user.isLogin) watchSession.start(itemId.value, file.id, startAt.value)
       void loadSubtitles(file)
+      void loadDanmaku(file)
     }
 
     /** 回收字幕 Blob URL（换文件 / 关播放器 / 离开页面都要做）。 */
@@ -264,6 +266,33 @@ export default defineComponent({
       subtitleTracks.value = tracks
     }
 
+    /**
+     * 准备当前文件的弹幕。
+     *
+     * 与字幕不同，弹幕不是 `<track>` 而是引擎自己的数据：服务端只给出目录里的候选
+     * 文件（同名优先），文本读回来由前端解析，XML / JSON 都行。没有弹幕文件就让数组
+     * 保持空 —— 播放器那边不渲染画布，用户仍可手动在线拉取。
+     */
+    async function loadDanmaku(file: MediaFile) {
+      const token = ++danmakuToken
+      danmakuItems.value = []
+      const resp = await mediaListItemDanmaku(itemId.value)
+      if (token !== danmakuToken || resp.code !== 200) return
+      const related = (resp.data ?? []).filter(
+        (item) => !item.video_path || item.video_path === file.path,
+      )
+      const first = related[0]
+      if (!first) return
+      try {
+        const raw = await fetch(mediaDanmakuRawUrl(itemId.value, first.path))
+        if (!raw.ok) return
+        const items = parseDanmaku(await raw.text())
+        if (token === danmakuToken) danmakuItems.value = items
+      } catch {
+        // 弹幕读失败不影响播放
+      }
+    }
+
     /** 从文件名猜语言标签（`movie.zh-CN.srt` → `zh-CN`）；猜不到给 `und`。 */
     function guessSubtitleLang(name: string): string {
       const lower = name.toLowerCase()
@@ -275,20 +304,11 @@ export default defineComponent({
       return "und"
     }
 
-    /** 切换单个视频文件的「参与刮削」开关（仅登录用户可见）。 */
-    async function toggleFileScrape(file: MediaFile, enabled: boolean) {
-      const resp = await mediaSetFileScrape(itemId.value, file.id, enabled)
-      if (resp.code !== 200 || !resp.data) {
-        toast.error(resp.message || t("media.scrape_file"))
-        return
-      }
-      const index = files.value.findIndex((row) => row.id === file.id)
-      if (index >= 0) files.value[index] = resp.data
-    }
-
     function closePlayer() {
       watchSession.end(lastSavedSeconds)
       resetSubtitles()
+      danmakuToken++
+      danmakuItems.value = []
       playing.value = null
       playerSrc.value = ""
       playingSign.value = ""
@@ -355,6 +375,7 @@ export default defineComponent({
     onUnmounted(() => {
       // 字幕 Blob URL 与页面同寿命：离开时必须回收（游客也要做，不能跟着下面的登录判断提前返回）。
       resetSubtitles()
+      danmakuToken++
       // 离开页面兜底：播放器组件自己的 onUnmounted 也会 emit，双保险但不重复写
       if (!user.isLogin) return
       watchSession.end(lastSavedSeconds)
@@ -364,6 +385,21 @@ export default defineComponent({
     })
 
     // ---- 「下一集」 ---------------------------------------------------------
+
+    /**
+     * 宽屏侧栏里点了某一集：按路径找回文件对象再起播。
+     * 点当前这一集不做任何事 —— 重新起播会把进度清零，属于误操作。
+     */
+    function onEpisode(path: string) {
+      const file = files.value.find((item) => item.path === path)
+      if (!file || file.id === playing.value?.id) return
+      void play(file)
+    }
+
+    /** 弹幕落盘后重读本地清单，否则要等下次打开这一集才看得到。 */
+    function onDanmakuSaved() {
+      if (playing.value) void loadDanmaku(playing.value)
+    }
 
     /** 当前文件在同一清单里的下一条（多文件条目 = 多集）。 */
     const nextFile = computed<MediaFile | null>(() => {
@@ -446,50 +482,9 @@ export default defineComponent({
       void saveTags(itemTags.value.filter((row) => row.id !== tag.id).map((row) => row.name))
     }
 
-    // ---- 刮削 --------------------------------------------------------------
-    //
-    // 两个入口共用同一个源选择框：
-    //   · 条目级「刮削」——用条目标题/年份去搜；
-    //   · 文件级「刮削此视频」——改用那个文件名去搜（目录名是「新建文件夹」时唯一的解）。
-    // 源选择由 ScrapeDialog 拉 `/media/scrape/providers` 决定，这里只管发请求。
-    const scrapeDialog = ref(false)
-    /** 对话框针对的文件；null = 针对整条。 */
-    const scrapeFile = ref<MediaFile | null>(null)
-
-    const scrapeTarget = computed(() =>
-      scrapeFile.value
-        ? {
-            kind: "file" as const,
-            count: 1,
-            fileLabel: scrapeFile.value.path.split("/").pop() ?? "",
-          }
-        : { kind: "item" as const, count: 1 },
-    )
-
-    function openScrape(file: MediaFile | null = null) {
-      scrapeFile.value = file
-      scrapeDialog.value = true
-    }
-
-    async function runScrape(provider: string) {
-      scraping.value = true
-      try {
-        const resp = await mediaScrapeItem(
-          itemId.value,
-          provider || undefined,
-          scrapeFile.value?.id,
-        )
-        if (resp.code !== 200) {
-          toast.error(resp.message || t("media.scrape"))
-          return
-        }
-        toast.success(t("media.scrape_queued"))
-        scrapeDialog.value = false
-        await load()
-      } finally {
-        scraping.value = false
-      }
-    }
+    // 刮削已收口到管理台（`/@manage/media-items`）：客户访问界面只负责看和播，
+    // 元数据维护是管理动作。需要恢复时把这块 state / 函数与下面对应按钮一并加回，
+    // `ScrapeDialog` 与 `/media/items/{id}/scrape` 接口都还在。
 
     // ---- 加入播放列表 ------------------------------------------------------
 
@@ -650,6 +645,11 @@ export default defineComponent({
             hasNext={hasNext.value}
             nextLabel={nextLabel.value}
             tracks={subtitleTracks.value}
+            filePath={playing.value.path}
+            danmaku={danmakuItems.value}
+            episodes={episodes.value}
+            onEpisode={onEpisode}
+            onDanmakuSaved={onDanmakuSaved}
             onProgress={onProgress}
             onDuration={onDuration}
             onSeek={onSeek}
@@ -788,10 +788,6 @@ export default defineComponent({
                       <UiButton size="small" text={true} onClick={openSubtitleDialog}>
                         {t("media.subtitles")}
                       </UiButton>
-                      <UiButton size="small" text={true} loading={scraping.value} onClick={() => openScrape()}>
-                        <UiIcon style={{ marginRight: "4px" }}><Refresh /></UiIcon>
-                        {t("media.scrape")}
-                      </UiButton>
                     </div>
                   </div>
                 )}
@@ -816,6 +812,11 @@ export default defineComponent({
               hasNext={hasNext.value}
               nextLabel={nextLabel.value}
               tracks={subtitleTracks.value}
+              filePath={playing.value.path}
+              danmaku={danmakuItems.value}
+              episodes={episodes.value}
+              onEpisode={onEpisode}
+              onDanmakuSaved={onDanmakuSaved}
               onProgress={onProgress}
               onDuration={onDuration}
               onSeek={onSeek}
@@ -847,23 +848,6 @@ export default defineComponent({
                     {file.resolution || "-"} · {formatDuration(file.duration_seconds)} ·{" "}
                     {humanSize(file.size)}
                   </span>
-                  {user.isLogin ? (
-                    <label class="ol-media-file-scrape" title={t("media.scrape_file_hint")}>
-                      <UiSwitch
-                        modelValue={file.scrape_enabled !== false}
-                        onUpdate:modelValue={(v: boolean | string | number) =>
-                          void toggleFileScrape(file, !!v)
-                        }
-                      />
-                      <span>{t("media.scrape_file")}</span>
-                    </label>
-                  ) : null}
-                  {/* 「只刮这个视频」：用文件名而不是条目名去搜（多集混装 / 目录名是垃圾名时用） */}
-                  {user.isLogin ? (
-                    <UiButton size="small" text={true} onClick={() => openScrape(file)}>
-                      {t("media.scrape_file_run")}
-                    </UiButton>
-                  ) : null}
                   <UiButton size="small" type="primary" plain={true} onClick={() => void play(file)}>
                     {t("media.play")}
                   </UiButton>
@@ -1024,15 +1008,6 @@ export default defineComponent({
               </UiDialogPopup>
             </UiDialogPortal>
           </UiDialog>
-
-          {/* 刮削源选择：条目级与文件级共用，区别只在 target 文案 */}
-          <ScrapeDialog
-            visible={scrapeDialog.value}
-            target={scrapeTarget.value}
-            pending={scraping.value}
-            onUpdate:visible={(visible: boolean) => (scrapeDialog.value = visible)}
-            onConfirm={(provider: string) => void runScrape(provider)}
-          />
         </div>
       )
     }

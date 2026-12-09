@@ -905,6 +905,54 @@ export function mediaSubtitleRawUrl(itemId: number, file: string): string {
   return `${location.origin}/api/media/items/${itemId}/subtitles/raw?file=${encodeURIComponent(file)}${auth}`
 }
 
+// ---- 弹幕 ------------------------------------------------------------------
+
+/** 条目目录里的一个弹幕文件（`.xml` / `.json`）。 */
+export interface ItemDanmakuFile {
+  path: string
+  name: string
+  format: string
+  /** 对应的视频文件路径；匹配不到时为空。 */
+  video_path?: string | null
+}
+
+/** 列出条目目录里的弹幕文件（公开读，可见性按条目判定）。 */
+export const mediaListItemDanmaku = (itemId: number): Promise<Resp<ItemDanmakuFile[]>> =>
+  http.get<ItemDanmakuFile[]>(`/media/items/${itemId}/danmaku`) as Promise<Resp<ItemDanmakuFile[]>>
+
+/**
+ * 弹幕文本的直链（原始文本，不是 Resp 信封）。
+ *
+ * 与字幕同一条做法：`fetch` 带 Authorization 不方便，令牌放查询参数。
+ */
+export function mediaDanmakuRawUrl(itemId: number, file: string): string {
+  const token = getToken()
+  const auth = token ? `&access_token=${encodeURIComponent(token)}` : ""
+  return `${location.origin}/api/media/items/${itemId}/danmaku/raw?file=${encodeURIComponent(file)}${auth}`
+}
+
+/**
+ * 手动拉取 B 站弹幕（只读，不落盘）。`input` 可以是 BV 号 / av 号 / 视频链接。
+ *
+ * 注意这是**显式动作**：没有任何自动匹配，前端只在用户点按钮时调用。
+ */
+export const mediaFetchBiliDanmaku = (input: string, page = 1): Promise<Resp<string>> =>
+  http.get<string>("/media/danmaku/bili", { params: { input, page } }) as Promise<Resp<string>>
+
+/**
+ * 拉取并落盘到视频同目录（`<视频名>.danmaku.xml`，已存在则覆盖）。
+ * 返回写入的 VFS 路径。
+ */
+export const mediaSaveBiliDanmaku = (
+  itemId: number,
+  input: string,
+  page = 1,
+  file = "",
+): Promise<Resp<string>> =>
+  http.post<string>(`/media/items/${itemId}/danmaku/save`, { input, page, file }) as Promise<
+    Resp<string>
+  >
+
 // ---- 元数据复核（管理台） ------------------------------------------------
 
 /** 人工修正条目关键字段；未提供的字段保持不变。 */

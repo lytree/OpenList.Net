@@ -1,24 +1,51 @@
-import { defineComponent, onBeforeUnmount, onMounted, ref, watch, type PropType } from "vue"
+import {
+  computed,
+  defineComponent,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  watch,
+  type PropType,
+} from "vue"
 import videojs from "video.js"
 import "video.js/dist/video-js.css"
 import zhCN from "video.js/dist/lang/zh-CN.json"
-import { locale } from "~/i18n"
-import { mediaSpriteMeta, mediaSpriteUrl, type MediaSpriteMeta } from "~/api/media"
+import { locale, t } from "~/i18n"
+import {
+  mediaDanmakuRawUrl,
+  mediaFetchBiliDanmaku,
+  mediaSaveBiliDanmaku,
+  mediaSpriteMeta,
+  mediaSpriteUrl,
+  type MediaSpriteMeta,
+} from "~/api/media"
+import { parseDanmaku } from "./danmaku/parse"
+import { danmakuSettings, resetDanmakuSettings } from "./danmaku/settings"
+import type { DanmakuItem } from "./danmaku/types"
+import DanmakuLayer from "./DanmakuLayer"
+import { CONTROL_BAR_CHILDREN, installPlayerSkin } from "./skin"
 import type { PlayerSubtitleTrack } from "./types"
 
 /**
  * Video.js 播放舞台。
  *
  * 与 Peach 的做法一致：**本地打包固定版本的 Video.js**（不使用 CDN），
- * 由它接管 `<video>`、控制条、全屏与画中画；本组件只负责「片源 / 字幕 / 起播位置」
- * 以及与业务相关的那一层——进度上报、时间轴精灵图预览、画面旋转。
+ * 由它接管解码、控制条、字幕与倍速。本组件负责三件事：
  *
- * 为什么把 `<video>` 用命令式创建而不是交给 Vue 渲染：Video.js 会原地包一层
- * `.video-js` 容器并接管子节点，Vue 的 diff 不认识这层结构；让 Vue 只拥有外层挂载点，
- * 卸载时先 `dispose()` 再移除，才不会出现「DOM 被两个框架同时改」。
+ * 1. **外壳**：Vue 拥有 `.ol-vjs-fit`，Video.js 只拥有里面的 `.ol-vjs-mount` ——
+ *    两层分开才不会出现「DOM 被两个框架同时改」。
+ * 2. **弹幕**：一块盖在画面上的 Canvas（`DanmakuLayer`），与播放内核解耦，
+ *    数据来自父组件（本地文件）与组件自己的在线拉取。
+ * 3. **全屏归属**：全屏请求发给 `.ol-vjs-host` 而不是 `player.el()` —— 否则弹幕
+ *    画布不在全屏元素里，一进全屏就消失。原生 `fullscreenToggle` 因此被移除，
+ *    换成本文件注册的 `OlFullscreenToggle`（它只抛事件，真正的调用在这里）。
+ *
+ * 为什么 `<video>` 仍然命令式创建：Video.js 会原地包一层 `.video-js` 并接管子节点，
+ * Vue 的 diff 不认识这层结构；卸载时先 `dispose()` 再移除才安全。
  */
 
 videojs.addLanguage("zh-CN", zhCN)
+installPlayerSkin(videojs)
 
 /** 倍速菜单项（与控制条内置的 PlaybackRateMenuButton 对应）。 */
 export const PLAYBACK_RATES = [0.5, 0.75, 1, 1.25, 1.5, 2]
@@ -46,6 +73,24 @@ function formatClock(seconds: number): string {
   return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`
 }
 
+/** 播放器内快捷键白名单（只有这些键会被拦下来）。 */
+const SHORTCUT_KEYS = new Set([
+  " ",
+  "Spacebar",
+  "ArrowLeft",
+  "ArrowRight",
+  "ArrowUp",
+  "ArrowDown",
+  "f",
+  "F",
+  "m",
+  "M",
+  "d",
+  "D",
+  "[",
+  "]",
+])
+
 export default defineComponent({
   name: "VideoJsStage",
   props: {
@@ -56,11 +101,17 @@ export default defineComponent({
     autoplay: { type: Boolean, default: false },
     /** 画面旋转角度（0/90/180/270）。 */
     rotation: { type: Number, default: 0 },
-    /** 条目 id：用于取时间轴预览精灵图（0 = 不请求）。 */
+    /** 条目 id：取时间轴精灵图；>0 才有「拉取并保存弹幕」的能力。 */
     itemId: { type: Number, default: 0 },
+    /** 正在播的文件 VFS 路径：弹幕落盘时按它取名。 */
+    filePath: { type: String, default: "" },
     rates: { type: Array as PropType<number[]>, default: () => PLAYBACK_RATES },
     /** 字幕轨道（空数组则不出现字幕按钮）。 */
     tracks: { type: Array as PropType<PlayerSubtitleTrack[]>, default: () => [] },
+    /** 父组件解析好的弹幕（本地文件）；在线拉取的结果在组件内部另存一份。 */
+    danmaku: { type: Array as PropType<DanmakuItem[]>, default: () => [] },
+    /** 是否处于宽屏（剧院）模式：宽屏按钮据此高亮，状态由父组件持有。 */
+    theater: { type: Boolean, default: false },
   },
   emits: {
     /** 元数据加载完，片长已知。 */
@@ -71,13 +122,104 @@ export default defineComponent({
     seek: () => true,
     ended: () => true,
     error: () => true,
+    /** 请求切换宽屏；真正的状态写回由父组件完成。 */
+    theaterChange: (_open: boolean) => true,
+    /** 弹幕已落盘（参数是 VFS 路径），父组件据此刷新本地弹幕清单。 */
+    danmakuSaved: (_path: string) => true,
   },
   setup(props, { emit }) {
     const hostRef = ref<HTMLDivElement | null>(null)
+    const mountRef = ref<HTMLDivElement | null>(null)
+
     let player: VjsPlayer | null = null
     let startAtConsumed = false
 
-    // ---- 字幕轨道 ----
+    // ---- 弹幕 ------------------------------------------------------------
+    /** 在线拉取到、还没落盘的弹幕（落盘后父组件会用同一份内容刷新 props）。 */
+    const onlineDanmaku = ref<DanmakuItem[]>([])
+    const panelOpen = ref(false)
+    const pullInput = ref("")
+    const pullBusy = ref(false)
+    const pullMessage = ref("")
+    const pullError = ref("")
+
+    /**
+     * 合并两路来源并按 (时间, 文本) 去重：
+     * 「拉取并保存」之后父组件会把落盘的文件读回来放进 props，与在线那份完全重复，
+     * 不去重就会同一句话叠两层。
+     */
+    const danmakuItems = computed<DanmakuItem[]>(() => {
+      if (props.danmaku.length === 0) return onlineDanmaku.value
+      if (onlineDanmaku.value.length === 0) return props.danmaku
+      const seen = new Set<string>()
+      const merged: DanmakuItem[] = []
+      for (const item of [...props.danmaku, ...onlineDanmaku.value]) {
+        const key = `${item.time.toFixed(2)}|${item.mode}|${item.text}`
+        if (seen.has(key)) continue
+        seen.add(key)
+        merged.push(item)
+      }
+      return merged.sort((a, b) => a.time - b.time)
+    })
+
+    /** 当前播放时间：直接读 tech 元素，浏览器逐帧更新，不需要插值。 */
+    function techVideo(): HTMLVideoElement | null {
+      return (player?.el()?.querySelector("video.vjs-tech") as HTMLVideoElement | null) ?? null
+    }
+
+    function currentTimeSeconds(): number {
+      return techVideo()?.currentTime ?? 0
+    }
+
+    async function pullOnline(save: boolean) {
+      const input = pullInput.value.trim()
+      if (!input || pullBusy.value) return
+      if (save && props.itemId <= 0) {
+        pullError.value = t("global.danmaku_need_media")
+        return
+      }
+
+      pullBusy.value = true
+      pullError.value = ""
+      pullMessage.value = ""
+      try {
+        if (save) {
+          const saved = await mediaSaveBiliDanmaku(props.itemId, input, 1, props.filePath)
+          if (saved.code !== 200 || !saved.data) {
+            throw new Error(saved.message || t("global.danmaku_pull_failed"))
+          }
+          // 服务端已落盘，沿同一条读取路径取回文本 —— 「刚存的」与「下次自动读的」完全一致
+          const raw = await fetch(mediaDanmakuRawUrl(props.itemId, saved.data))
+          if (!raw.ok) throw new Error(t("global.danmaku_pull_failed"))
+          onlineDanmaku.value = parseDanmaku(await raw.text())
+          pullMessage.value = t("global.danmaku_saved")
+          emit("danmakuSaved", saved.data)
+        } else {
+          const resp = await mediaFetchBiliDanmaku(input, 1)
+          if (resp.code !== 200 || typeof resp.data !== "string") {
+            throw new Error(resp.message || t("global.danmaku_pull_failed"))
+          }
+          onlineDanmaku.value = parseDanmaku(resp.data)
+        }
+
+        if (onlineDanmaku.value.length === 0) {
+          pullError.value = t("global.danmaku_empty")
+          return
+        }
+        // 拉到东西就打开弹幕，省得用户还要再点一次「弹」
+        danmakuSettings.enabled = true
+        if (!save) {
+          pullMessage.value = t("global.danmaku_pulled", { count: onlineDanmaku.value.length })
+          panelOpen.value = false
+        }
+      } catch (error) {
+        pullError.value = error instanceof Error ? error.message : t("global.danmaku_pull_failed")
+      } finally {
+        pullBusy.value = false
+      }
+    }
+
+    // ---- 字幕轨道 --------------------------------------------------------
     // Video.js 有自己的一套 Track 类型（不是 lib.dom 的 HTMLTrackElement）。
     let remoteTracks: Array<ReturnType<VjsPlayer["addRemoteTextTrack"]>> = []
 
@@ -211,13 +353,9 @@ export default defineComponent({
     }
 
     // ---- 画面旋转 ----
-    function techElement(): HTMLElement | null {
-      return (player?.el()?.querySelector("video.vjs-tech") as HTMLElement | null) ?? null
-    }
-
     function applyRotation() {
       const root = player?.el()
-      const video = techElement()
+      const video = techVideo()
       if (!root || !video) return
       video.style.removeProperty("width")
       video.style.removeProperty("height")
@@ -247,15 +385,134 @@ export default defineComponent({
 
     let resizeObserver: ResizeObserver | null = null
 
+    // ---- 全屏 / 宽屏 ------------------------------------------------------
+    /**
+     * 全屏对象是外壳而不是 `player.el()`：弹幕画布是外壳的子节点，只有外壳全屏它才会跟着进。
+     * iOS 上普通元素不支持 Fullscreen API（只有 video 元素可以），这时退回 Video.js
+     * 自己的实现 —— 宁可没有弹幕也不能没全屏。
+     */
+    function toggleFullscreen() {
+      const shell = hostRef.value
+      const p = player
+      if (!p) return
+      if (document.fullscreenElement) {
+        void Promise.resolve(document.exitFullscreen?.()).catch(() => undefined)
+        return
+      }
+      if (shell && typeof shell.requestFullscreen === "function") {
+        void shell.requestFullscreen().catch(() => {
+          p.requestFullscreen()
+        })
+        return
+      }
+      p.requestFullscreen()
+    }
+
+    function isShellFullscreen(): boolean {
+      return Boolean(hostRef.value) && document.fullscreenElement === hostRef.value
+    }
+
+    const controlRefs: {
+      danmaku?: { syncState: (on: boolean) => void }
+      theater?: { syncActive: (on: boolean) => void }
+      fullscreen?: { syncActive: (on: boolean) => void }
+    } = {}
+
+    function syncControlStates() {
+      controlRefs.danmaku?.syncState(danmakuSettings.enabled)
+      controlRefs.theater?.syncActive(props.theater)
+      controlRefs.fullscreen?.syncActive(isShellFullscreen())
+    }
+
+    function onFullscreenChange() {
+      syncControlStates()
+      applyRotation()
+    }
+
+    // ---- 快捷键 ----------------------------------------------------------
+    /** 鼠标是否停在播放器上：只有这时才接管键盘，避免抢页面的输入。 */
+    const hovering = ref(false)
+
+    function onKeydown(event: KeyboardEvent) {
+      const p = player
+      if (!p || !hovering.value) return
+      const target = event.target as HTMLElement | null
+      if (
+        target &&
+        (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)
+      ) {
+        return
+      }
+      if (!SHORTCUT_KEYS.has(event.key)) return
+
+      switch (event.key) {
+        case " ":
+        case "Spacebar":
+          event.preventDefault()
+          if (p.paused()) void p.play()
+          else p.pause()
+          return
+        case "ArrowLeft":
+          event.preventDefault()
+          p.currentTime(Math.max(0, (p.currentTime() ?? 0) - 5))
+          return
+        case "ArrowRight": {
+          event.preventDefault()
+          const limit = durationOf() || Number.MAX_SAFE_INTEGER
+          p.currentTime(Math.min(limit, (p.currentTime() ?? 0) + 5))
+          return
+        }
+        case "ArrowUp":
+          event.preventDefault()
+          p.volume(Math.min(1, (p.volume() ?? 1) + 0.1))
+          return
+        case "ArrowDown":
+          event.preventDefault()
+          p.volume(Math.max(0, (p.volume() ?? 1) - 0.1))
+          return
+        case "m":
+        case "M":
+          event.preventDefault()
+          p.muted(!p.muted())
+          return
+        case "f":
+        case "F":
+          event.preventDefault()
+          toggleFullscreen()
+          return
+        case "d":
+        case "D":
+          event.preventDefault()
+          danmakuSettings.enabled = !danmakuSettings.enabled
+          return
+        case "[":
+        case "]": {
+          // 倍速档位循环（与菜单同一份列表）
+          event.preventDefault()
+          const rates = props.rates.length > 0 ? props.rates : PLAYBACK_RATES
+          const current = p.playbackRate() ?? 1
+          const index = rates.indexOf(current)
+          const next =
+            event.key === "]"
+              ? Math.min(rates.length - 1, index + 1)
+              : Math.max(0, (index < 0 ? 2 : index) - 1)
+          p.playbackRate(rates[next] ?? 1)
+          return
+        }
+        default:
+          return
+      }
+    }
+
     // ---- 播放器生命周期 ----
     onMounted(() => {
-      const host = hostRef.value
-      if (!host) return
+      const mount = mountRef.value
+      if (!mount) return
 
       const video = document.createElement("video")
       video.className = "video-js vjs-big-play-centered"
       video.setAttribute("playsinline", "")
-      host.appendChild(video)
+      mount.appendChild(video)
 
       player = videojs(video, {
         controls: true,
@@ -264,8 +521,14 @@ export default defineComponent({
         poster: props.poster || undefined,
         language: locale.value === "zh" ? "zh-CN" : "en",
         playbackRates: props.rates,
+        // 3 秒无操作收起控制条（B 站的手感）：Video.js 用 vjs-user-inactive 实现，
+        // 默认是 2s，调长一点更像播放器而不是网页控件。
+        inactivityTimeout: 3000,
+        // 单击/双击都由本组件处理：Video.js 的双击全屏对象是 player.el()，
+        // 那里没有弹幕画布；而且它的单击在双击时会触发两次（暂停又播放）。
+        userActions: { click: false, doubleClick: false },
         controlBar: {
-          pictureInPictureToggle: true,
+          children: CONTROL_BAR_CHILDREN,
           // 进度条悬停提示由本组件的精灵图预览接管（没有精灵图时退化成时间标签），
           // 关掉 Video.js 自带的时间气泡，避免两层提示叠在一起。
           progressControl: {
@@ -293,8 +556,25 @@ export default defineComponent({
         syncTracks()
         ensureSprite()
         applyRotation()
+
+        const bar = p.getChild("controlBar") as unknown as { getChild: (name: string) => unknown } | null
+        controlRefs.danmaku = bar?.getChild("OlDanmakuToggle") as typeof controlRefs.danmaku
+        controlRefs.theater = bar?.getChild("OlTheaterToggle") as typeof controlRefs.theater
+        controlRefs.fullscreen = bar?.getChild("OlFullscreenToggle") as typeof controlRefs.fullscreen
+        syncControlStates()
+
         resizeObserver = new ResizeObserver(() => applyRotation())
         resizeObserver.observe(p.el())
+      })
+
+      // 三个自定义按钮只抛意图，状态全在 Vue 这一侧
+      p.on("oldanmaku:toggle", () => {
+        danmakuSettings.enabled = !danmakuSettings.enabled
+      })
+      p.on("oltheater:toggle", () => emit("theaterChange", !props.theater))
+      p.on("olfullscreen:toggle", () => toggleFullscreen())
+      p.on("oldanmaku:settings", () => {
+        panelOpen.value = !panelOpen.value
       })
 
       p.on("loadedmetadata", () => {
@@ -332,7 +612,10 @@ export default defineComponent({
       p.on("error", () => {
         if (player === p && p.error()) emit("error")
       })
-      p.on("fullscreenchange", applyRotation)
+      p.on("fullscreenchange", onFullscreenChange)
+
+      document.addEventListener("fullscreenchange", onFullscreenChange)
+      document.addEventListener("keydown", onKeydown)
     })
 
     watch(
@@ -344,6 +627,10 @@ export default defineComponent({
         disposeSprite()
         spriteMeta = null
         spriteRequested = false
+        // 换片源后旧的在线弹幕不再属于这一集；本地那份由父组件换掉
+        onlineDanmaku.value = []
+        pullMessage.value = ""
+        pullError.value = ""
         p.src({ src, type: guessType(src) })
         p.poster(props.poster || "")
         syncTracks()
@@ -382,14 +669,30 @@ export default defineComponent({
       () => applyRotation(),
     )
 
+    watch(
+      () => props.theater,
+      () => syncControlStates(),
+    )
+
+    watch(
+      () => danmakuSettings.enabled,
+      () => syncControlStates(),
+    )
+
     watch(locale, (next) => {
       player?.language(next === "zh" ? "zh-CN" : "en")
     })
 
     onBeforeUnmount(() => {
       disposeSprite()
+      if (clickTimer) {
+        clearTimeout(clickTimer)
+        clickTimer = null
+      }
       resizeObserver?.disconnect()
       resizeObserver = null
+      document.removeEventListener("fullscreenchange", onFullscreenChange)
+      document.removeEventListener("keydown", onKeydown)
       const p = player
       player = null
       if (!p) return
@@ -404,6 +707,183 @@ export default defineComponent({
       if (seconds > 0) emit("progress", seconds, length)
     })
 
-    return () => <div ref={hostRef} class="ol-vjs-host" />
+    /** 单击延迟 220ms：给双击让路，否则双击会「先暂停再播放」闪一下。 */
+    let clickTimer: ReturnType<typeof setTimeout> | null = null
+
+    function onShellClick(event: MouseEvent) {
+      const target = event.target as HTMLElement | null
+      // 控制条、大播放按钮、设置面板有自己的行为，不算「点画面」
+      if (target?.closest(".vjs-control-bar, .vjs-big-play-button, .ol-danmaku-panel, .vjs-menu")) {
+        return
+      }
+      // 面板开着时，第一次点画面只关面板 —— 顺手把播放也暂停掉是误伤
+      if (panelOpen.value) {
+        panelOpen.value = false
+        return
+      }
+      if (clickTimer) clearTimeout(clickTimer)
+      clickTimer = setTimeout(() => {
+        clickTimer = null
+        const p = player
+        if (!p) return
+        if (p.paused()) void p.play()
+        else p.pause()
+      }, 220)
+    }
+
+    /** 双击全屏：Video.js 的同名行为已关掉（它全屏的是 player.el()）。 */
+    function onDoubleClick(event: MouseEvent) {
+      const target = event.target as HTMLElement | null
+      // 控制条 / 设置面板上的双击不该触发全屏
+      if (target?.closest(".vjs-control-bar, .ol-danmaku-panel")) return
+      if (clickTimer) {
+        clearTimeout(clickTimer)
+        clickTimer = null
+      }
+      toggleFullscreen()
+    }
+
+    return () => (
+      <div
+        ref={hostRef}
+        class="ol-vjs-host"
+        onClick={onShellClick}
+        onDblclick={onDoubleClick}
+        onMouseenter={() => (hovering.value = true)}
+        onMouseleave={() => (hovering.value = false)}
+      >
+        <div class="ol-vjs-fit">
+          <div ref={mountRef} class="ol-vjs-mount" />
+          {danmakuItems.value.length > 0 ? (
+            <DanmakuLayer items={danmakuItems.value} getTime={currentTimeSeconds} />
+          ) : null}
+
+          {panelOpen.value ? (
+            <div class="ol-danmaku-panel">
+              <div class="ol-danmaku-panel-head">
+                <span>{t("global.danmaku_settings")}</span>
+                <button type="button" class="ol-danmaku-close" onClick={() => (panelOpen.value = false)}>
+                  ×
+                </button>
+              </div>
+
+              <label class="ol-danmaku-row">
+                <span>{t("global.danmaku_opacity")}</span>
+                <input
+                  type="range"
+                  min="0.1"
+                  max="1"
+                  step="0.05"
+                  value={danmakuSettings.opacity}
+                  onInput={(event: Event) =>
+                    (danmakuSettings.opacity = Number((event.target as HTMLInputElement).value))
+                  }
+                />
+              </label>
+              <label class="ol-danmaku-row">
+                <span>{t("global.danmaku_scale")}</span>
+                <input
+                  type="range"
+                  min="0.6"
+                  max="1.6"
+                  step="0.05"
+                  value={danmakuSettings.scale}
+                  onInput={(event: Event) =>
+                    (danmakuSettings.scale = Number((event.target as HTMLInputElement).value))
+                  }
+                />
+              </label>
+              <label class="ol-danmaku-row">
+                <span>{t("global.danmaku_speed")}</span>
+                <input
+                  type="range"
+                  min="0.5"
+                  max="2"
+                  step="0.1"
+                  value={danmakuSettings.speed}
+                  onInput={(event: Event) =>
+                    (danmakuSettings.speed = Number((event.target as HTMLInputElement).value))
+                  }
+                />
+              </label>
+              <label class="ol-danmaku-row">
+                <span>{t("global.danmaku_area")}</span>
+                <input
+                  type="range"
+                  min="0.25"
+                  max="1"
+                  step="0.25"
+                  value={danmakuSettings.area}
+                  onInput={(event: Event) =>
+                    (danmakuSettings.area = Number((event.target as HTMLInputElement).value))
+                  }
+                />
+              </label>
+              <label class="ol-danmaku-row">
+                <span>{t("global.danmaku_blocked")}</span>
+                <input
+                  type="text"
+                  placeholder={t("global.danmaku_blocked_hint")}
+                  value={danmakuSettings.blocked.join(" ")}
+                  onChange={(event: Event) =>
+                    (danmakuSettings.blocked = (event.target as HTMLInputElement).value
+                      .split(/\s+/)
+                      .filter(Boolean))
+                  }
+                />
+              </label>
+
+              <div class="ol-danmaku-online">
+                <div class="ol-danmaku-online-title">{t("global.danmaku_online")}</div>
+                <input
+                  type="text"
+                  placeholder={t("global.danmaku_online_hint")}
+                  value={pullInput.value}
+                  onInput={(event: Event) => (pullInput.value = (event.target as HTMLInputElement).value)}
+                />
+                <div class="ol-danmaku-actions">
+                  <button type="button" disabled={pullBusy.value} onClick={() => void pullOnline(false)}>
+                    {t("global.danmaku_pull_once")}
+                  </button>
+                  <button
+                    type="button"
+                    class="is-primary"
+                    disabled={pullBusy.value || props.itemId <= 0}
+                    onClick={() => void pullOnline(true)}
+                  >
+                    {t("global.danmaku_pull_save")}
+                  </button>
+                  <button
+                    type="button"
+                    class="is-ghost"
+                    onClick={() => {
+                      onlineDanmaku.value = []
+                      pullMessage.value = ""
+                      pullError.value = ""
+                    }}
+                  >
+                    {t("global.danmaku_clear")}
+                  </button>
+                </div>
+                {pullError.value ? <div class="ol-danmaku-feedback is-error">{pullError.value}</div> : null}
+                {pullMessage.value ? <div class="ol-danmaku-feedback">{pullMessage.value}</div> : null}
+                <div class="ol-danmaku-tip">
+                  {props.itemId > 0 ? t("global.danmaku_save_hint") : t("global.danmaku_need_media")}
+                </div>
+              </div>
+
+              <div class="ol-danmaku-panel-foot">
+                <span class="ol-danmaku-count">
+                  {t("global.danmaku_count", { count: danmakuItems.value.length })}
+                </span>
+                <button type="button" class="is-ghost" onClick={resetDanmakuSettings}>
+                  {t("global.danmaku_reset")}
+                </button>
+              </div>
+            </div>
+          ) : null}
+        </div>
+      </div>
+    )
   },
 })

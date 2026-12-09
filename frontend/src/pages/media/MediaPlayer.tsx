@@ -8,6 +8,7 @@ import {
 } from "~/utils/externalPlayers"
 import { t } from "~/i18n"
 import VideoJsStage from "~/components/player/VideoJsStage"
+import type { DanmakuItem } from "~/components/player/danmaku/types"
 import type { PlayerSubtitleTrack } from "~/components/player/types"
 
 /**
@@ -51,6 +52,18 @@ export default defineComponent({
       type: Array as PropType<PlayerSubtitleTrack[]>,
       default: () => [],
     },
+    /** 正在播的文件 VFS 路径：弹幕落盘按它取名，也用来高亮选集。 */
+    filePath: { type: String, default: "" },
+    /** 条目可用的弹幕（本地文件），由父组件解析后传入。 */
+    danmaku: {
+      type: Array as PropType<DanmakuItem[]>,
+      default: () => [],
+    },
+    /** 宽屏模式右侧的选集列表（同一部作品的其它文件）；空数组则不显示侧栏。 */
+    episodes: {
+      type: Array as PropType<{ path: string; name: string; size: number }[]>,
+      default: () => [],
+    },
   },
   emits: {
     /**
@@ -68,6 +81,10 @@ export default defineComponent({
     /** 用户点了「下一集」浮层（父组件决定跳文件还是跳条目）。 */
     next: () => true,
     close: () => true,
+    /** 宽屏侧栏里点了某一集（参数是文件路径）。 */
+    episode: (_path: string) => true,
+    /** 弹幕已落盘：父组件据此重新读一遍本地弹幕。 */
+    danmakuSaved: (_path: string) => true,
   },
   setup(props, { emit }) {
     const failed = ref(false)
@@ -277,34 +294,73 @@ export default defineComponent({
         {failed.value ? (
           <div class="ol-mediaplayer-failed">{t("media.play_failed")}</div>
         ) : (
-          <div class="ol-mediaplayer-stage">
-            <VideoJsStage
-              src={props.src}
-              startAt={props.startAt}
-              poster={props.poster}
-              itemId={props.itemId}
-              rotation={rotation.value}
-              tracks={props.tracks}
-              onLoaded={onLoaded}
-              onProgress={onProgress}
-              onSeek={() => emit("seek")}
-              onEnded={() => emit("ended")}
-              onError={() => (failed.value = true)}
-            />
-            {/* 片头 5 秒标题卡：覆盖在画面上方，CSS 动画自己淡出。 */}
-            {showTitleCard.value ? (
-              <div class="ol-mediaplayer-titlecard">
-                <span class="ol-mediaplayer-titlecard-text">{props.title}</span>
-              </div>
-            ) : null}
-            {/* 结束前 10 秒的「下一集」：点了立即切（不等播完）。 */}
-            {showNextOverlay.value ? (
-              <button type="button" class="ol-mediaplayer-next" onClick={() => emit("next")}>
-                <span class="ol-mediaplayer-next-kicker">{t("media.next_episode")}</span>
-                {props.nextLabel ? (
-                  <span class="ol-mediaplayer-next-name">{props.nextLabel}</span>
-                ) : null}
-              </button>
+          <div class={["ol-mediaplayer-body", theater.value && props.episodes.length > 0 && "has-aside"]}>
+            <div class="ol-mediaplayer-stage">
+              <VideoJsStage
+                src={props.src}
+                startAt={props.startAt}
+                poster={props.poster}
+                itemId={props.itemId}
+                filePath={props.filePath}
+                rotation={rotation.value}
+                tracks={props.tracks}
+                danmaku={props.danmaku}
+                theater={theater.value}
+                onTheaterChange={(open: boolean) => (theater.value = open)}
+                onDanmakuSaved={(path: string) => emit("danmakuSaved", path)}
+                onLoaded={onLoaded}
+                onProgress={onProgress}
+                onSeek={() => emit("seek")}
+                onEnded={() => emit("ended")}
+                onError={() => (failed.value = true)}
+              />
+              {/* 片头 5 秒标题卡：覆盖在画面上方，CSS 动画自己淡出。 */}
+              {showTitleCard.value ? (
+                <div class="ol-mediaplayer-titlecard">
+                  <span class="ol-mediaplayer-titlecard-text">{props.title}</span>
+                </div>
+              ) : null}
+              {/* 结束前 10 秒的「下一集」：点了立即切（不等播完）。 */}
+              {showNextOverlay.value ? (
+                <button type="button" class="ol-mediaplayer-next" onClick={() => emit("next")}>
+                  <span class="ol-mediaplayer-next-kicker">{t("media.next_episode")}</span>
+                  {props.nextLabel ? (
+                    <span class="ol-mediaplayer-next-name">{props.nextLabel}</span>
+                  ) : null}
+                </button>
+              ) : null}
+            </div>
+
+            {/* 宽屏模式的选集侧栏：只在剧院模式里出现，普通模式由页面下方的文件列表承担。 */}
+            {theater.value && props.episodes.length > 0 ? (
+              <aside class="ol-player-episodes">
+                <div class="ol-player-episodes-head">
+                  <span>{t("global.playlist")}</span>
+                  <span class="ol-player-episodes-count">{props.episodes.length}</span>
+                </div>
+                <ul class="ol-player-episode-list">
+                  {props.episodes.map((episode, index) => (
+                    <li key={episode.path}>
+                      <button
+                        type="button"
+                        class={[
+                          "ol-player-episode",
+                          episode.path === props.filePath && "is-active",
+                        ]
+                          .filter(Boolean)
+                          .join(" ")}
+                        title={episode.name}
+                        onClick={() => emit("episode", episode.path)}
+                      >
+                        <span class="ol-player-episode-index">
+                          {String(index + 1).padStart(2, "0")}
+                        </span>
+                        <span class="ol-player-episode-name">{episode.name}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </aside>
             ) : null}
           </div>
         )}

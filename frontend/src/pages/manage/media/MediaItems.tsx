@@ -1,0 +1,531 @@
+import { computed, defineComponent, onMounted, ref } from "vue"
+import { useRouter } from "vue-router"
+import {
+  UiButton,
+  UiCard,
+  UiDialog,
+  UiDialogBackdrop,
+  UiDialogBody,
+  UiDialogClose,
+  UiDialogFooter,
+  UiDialogHeader,
+  UiDialogPopup,
+  UiDialogPortal,
+  UiDialogTitle,
+  UiIcon,
+  UiInput,
+  UiSelect,
+  UiSelectOption,
+  UiSwitch,
+  UiTag,
+  toast,
+} from "~/ui"
+import { VexTable, VexColumn } from "~/components/table"
+import { ArrowLeft, Film, MagicStick, Refresh } from "~/ui/icons"
+import {
+  MediaItemStatus,
+  mediaImageLink,
+  mediaListItems,
+  mediaListLibraries,
+  mediaListItemFiles,
+  mediaScrapeItem,
+  mediaSetFileScrape,
+  type MediaFile,
+  type MediaItem,
+  type MediaLibrary,
+} from "~/api/media"
+import ScrapeDialog from "~/components/ScrapeDialog"
+import type { ScrapeTarget } from "~/components/ScrapeDialog"
+import { t } from "~/i18n"
+import { formatDuration, humanSize } from "~/utils/format"
+
+const PAGE_SIZE = 20
+
+/** 状态筛选项：空串 = 全部（不传 `status` 参数）。 */
+const STATUS_FILTERS: Array<{ value: "" | MediaItemStatus; labelKey: string }> = [
+  { value: "", labelKey: "media.items.all_status" },
+  { value: MediaItemStatus.Pending, labelKey: "media.status_pending" },
+  { value: MediaItemStatus.Matched, labelKey: "media.status_matched" },
+  { value: MediaItemStatus.Unmatched, labelKey: "media.status_unmatched" },
+]
+
+/**
+ * 媒体条目管理页 —— `/@manage/media-items`。
+ *
+ * 刮削入口此前散在客户侧（浏览页「选择模式」、详情页「刮削」「刮削此视频」），
+ * 现在统一收到这里：客户访问界面只负责看和播，元数据维护是管理动作。
+ *
+ * 三个粒度都能在这一页完成：
+ *   · 整库 —— 回媒体库页点行内 ✨（`/media/libraries/{id}/scrape`，后台跑）；
+ *   · 单条 —— 本页行内「刮削」（`/media/items/{id}/scrape`，同步返回结果）；
+ *   · 单文件 —— 文件面板里「刮削此视频」（`.../files/{fid}/scrape/run`，按文件名搜）。
+ *
+ * 单条与单文件都是同步接口：失败原因（provider 未配置 / 没匹配上 / FC2 要 cookie）
+ * 由后端原文带回，直接 toast 出来，比整库那种只剩一个 failed 计数好排查。
+ */
+export default defineComponent({
+  name: "MediaItems",
+  setup() {
+    const router = useRouter()
+
+    const libraries = ref<MediaLibrary[]>([])
+    /** 0 = 全部媒体库。 */
+    const libraryId = ref(0)
+    const keyword = ref("")
+    const status = ref<"" | MediaItemStatus>("")
+    const page = ref(1)
+
+    const items = ref<MediaItem[]>([])
+    const total = ref(0)
+    const loading = ref(false)
+
+    const libraryName = computed(() => {
+      const map = new Map<number, string>()
+      for (const lib of libraries.value) map.set(lib.id, lib.name)
+      return map
+    })
+
+    async function loadLibraries() {
+      const resp = await mediaListLibraries()
+      // 403/未登录：留空列表，筛选栏只显示「全部媒体库」，条目接口自己会报错。
+      libraries.value = resp.code === 200 ? resp.data : []
+    }
+
+    async function load() {
+      loading.value = true
+      try {
+        const resp = await mediaListItems({
+          library_id: libraryId.value || undefined,
+          keyword: keyword.value.trim() || undefined,
+          status: status.value === "" ? undefined : status.value,
+          page: page.value,
+          per_page: PAGE_SIZE,
+          sort: "updated",
+          desc: true,
+        })
+        if (resp.code !== 200) {
+          items.value = []
+          total.value = 0
+          toast.error(resp.message)
+          return
+        }
+        items.value = resp.data?.content ?? []
+        total.value = resp.data?.total ?? 0
+      } finally {
+        loading.value = false
+      }
+    }
+
+    function reload() {
+      page.value = 1
+      void load()
+    }
+
+    onMounted(() => {
+      void loadLibraries()
+      void load()
+    })
+
+    // ---- 刮削 ------------------------------------------------------------
+    //
+    // 条目级与文件级共用同一个源选择框，区别只在 target 文案与最终调用带不带 fileId。
+    const scrapeDialog = ref(false)
+    const scrapePending = ref(false)
+    /** 正在刮的条目；null 表示对话框没开。 */
+    const scrapeItem = ref<MediaItem | null>(null)
+    /** 正在刮的文件；null = 针对整条。 */
+    const scrapeFile = ref<MediaFile | null>(null)
+
+    const scrapeTarget = computed<ScrapeTarget>(() =>
+      scrapeFile.value
+        ? {
+            kind: "file" as const,
+            count: 1,
+            fileLabel: scrapeFile.value.path.split("/").pop() ?? "",
+          }
+        : { kind: "item" as const, count: 1 },
+    )
+
+    function openScrape(item: MediaItem, file: MediaFile | null = null) {
+      scrapeItem.value = item
+      scrapeFile.value = file
+      scrapeDialog.value = true
+    }
+
+    async function runScrape(provider: string) {
+      const item = scrapeItem.value
+      if (!item) return
+      scrapePending.value = true
+      try {
+        const resp = await mediaScrapeItem(item.id, provider || undefined, scrapeFile.value?.id)
+        if (resp.code !== 200) {
+          // 400/404/502 的 message 是后端写好的可操作原因，原样透出。
+          // 失败也会改状态（未匹配会落库），所以照样刷新一次。
+          toast.error(resp.message || t("media.items.scrape_fail"))
+          await load()
+          return
+        }
+        toast.success(t("media.items.scrape_ok", { title: resp.data?.title || item.title }))
+        scrapeDialog.value = false
+        // 文件级刮削也会改写整条元数据，两处都要刷新
+        await load()
+        if (filesItem.value && filesItem.value.id === item.id) await loadFiles(item.id)
+      } finally {
+        scrapePending.value = false
+      }
+    }
+
+    // ---- 文件面板 --------------------------------------------------------
+    const filesVisible = ref(false)
+    const filesItem = ref<MediaItem | null>(null)
+    const files = ref<MediaFile[]>([])
+    const filesLoading = ref(false)
+    /** 正在改开关的文件 id，逐行禁用避免连点。 */
+    const fileBusy = ref<number | null>(null)
+
+    async function loadFiles(itemId: number) {
+      filesLoading.value = true
+      try {
+        const resp = await mediaListItemFiles(itemId)
+        files.value = resp.code === 200 ? (resp.data ?? []) : []
+        if (resp.code !== 200) toast.error(resp.message)
+      } finally {
+        filesLoading.value = false
+      }
+    }
+
+    function openFiles(item: MediaItem) {
+      filesItem.value = item
+      files.value = []
+      filesVisible.value = true
+      void loadFiles(item.id)
+    }
+
+    async function toggleFileScrape(file: MediaFile, enabled: boolean) {
+      const item = filesItem.value
+      if (!item) return
+      fileBusy.value = file.id
+      try {
+        const resp = await mediaSetFileScrape(item.id, file.id, enabled)
+        if (resp.code !== 200 || !resp.data) {
+          toast.error(resp.message || t("media.scrape_file"))
+          return
+        }
+        const index = files.value.findIndex((row) => row.id === file.id)
+        if (index >= 0) files.value[index] = resp.data
+      } finally {
+        fileBusy.value = null
+      }
+    }
+
+    // ---- 展示 ------------------------------------------------------------
+    const pages = computed(() => Math.max(1, Math.ceil(total.value / PAGE_SIZE)))
+    const enabledFiles = computed(() => files.value.filter((f) => f.scrape_enabled !== false).length)
+    const allFilesOff = computed(
+      () => files.value.length > 0 && enabledFiles.value === 0,
+    )
+
+    function statusLabel(value: MediaItemStatus): string {
+      switch (value) {
+        case MediaItemStatus.Matched:
+          return t("media.status_matched")
+        case MediaItemStatus.Unmatched:
+          return t("media.status_unmatched")
+        case MediaItemStatus.Ignored:
+          return t("media.status_ignored")
+        default:
+          return t("media.status_pending")
+      }
+    }
+
+    function statusType(value: MediaItemStatus): "success" | "warning" | "danger" | "info" {
+      switch (value) {
+        case MediaItemStatus.Matched:
+          return "success"
+        case MediaItemStatus.Unmatched:
+          return "danger"
+        case MediaItemStatus.Ignored:
+          return "info"
+        default:
+          return "warning"
+      }
+    }
+
+    /** 来源显示：人工改过的记 local，其余显示 provider 名（tmdb / code）；空则是没刮过。 */
+    function providerLabel(item: MediaItem): string {
+      const provider = item.metadata_provider
+      if (!provider) return "—"
+      if (provider.toLowerCase() === "local") return t("media.items.provider_local")
+      return provider.toUpperCase()
+    }
+
+    return () => (
+      <div class="ol-manage-page">
+        <div class="ol-manage-toolbar">
+          <h2 class="ol-manage-h2">{t("media.items.title")}</h2>
+          <div class="ol-manage-actions">
+            <UiButton size="small" onClick={() => router.push("/@manage/media")}>
+              <UiIcon style={{ marginRight: "4px" }}>
+                <ArrowLeft />
+              </UiIcon>
+              {t("media.items.back")}
+            </UiButton>
+            <UiButton size="small" loading={loading.value} onClick={() => void load()}>
+              <UiIcon>
+                <Refresh />
+              </UiIcon>
+            </UiButton>
+          </div>
+        </div>
+
+        <UiCard shadow="never">
+          {/* 筛选栏：换库/换状态立刻回第一页 —— 留在第 7 页看一个只有 2 页的结果集是空页 */}
+          <div class="ol-media-items-filters">
+            <UiSelect
+              modelValue={libraryId.value}
+              size="small"
+              style={{ width: "180px" }}
+              onUpdate:modelValue={(value: number | string) => {
+                libraryId.value = Number(value)
+                reload()
+              }}
+            >
+              <UiSelectOption label={t("media.items.all_libraries")} value={0} />
+              {libraries.value.map((lib) => (
+                <UiSelectOption key={lib.id} label={lib.name} value={lib.id} />
+              ))}
+            </UiSelect>
+
+            <UiSelect
+              modelValue={status.value}
+              size="small"
+              style={{ width: "150px" }}
+              onUpdate:modelValue={(value: number | string) => {
+                status.value = value === "" ? "" : (Number(value) as MediaItemStatus)
+                reload()
+              }}
+            >
+              {STATUS_FILTERS.map((filter) => (
+                <UiSelectOption key={String(filter.value)} label={t(filter.labelKey)} value={filter.value} />
+              ))}
+            </UiSelect>
+
+            <UiInput
+              modelValue={keyword.value}
+              size="sm"
+              style={{ width: "220px" }}
+              placeholder={t("media.items.keyword_placeholder")}
+              onUpdate:modelValue={(value: string) => (keyword.value = value)}
+              onKeydown={(event: KeyboardEvent) => {
+                if (event.key === "Enter" && !event.isComposing) reload()
+              }}
+            />
+            <UiButton size="small" onClick={reload}>
+              {t("media.items.search")}
+            </UiButton>
+            <span class="ol-field-help">
+              {t("media.items.total", { count: total.value })}
+            </span>
+          </div>
+
+          <VexTable data={items.value} size="small" style={{ width: "100%" }} v-loading={loading.value}>
+            <VexColumn label={t("media.items.col_poster")} width={72}>
+              {{
+                default: ({ row }: { row: MediaItem }) => (
+                  // 没刮到海报时 /items/{id}/image 会 404：隐藏 img 露出底色占位，
+                  // 比在表格里挂一个破图标干净
+                  <span class="ol-media-items-poster">
+                    <img
+                      src={mediaImageLink(row.id)}
+                      alt=""
+                      onError={(event: Event) => {
+                        const img = event.currentTarget as HTMLImageElement
+                        img.style.visibility = "hidden"
+                      }}
+                    />
+                  </span>
+                ),
+              }}
+            </VexColumn>
+            <VexColumn label={t("media.items.col_title")} minWidth={260}>
+              {{
+                default: ({ row }: { row: MediaItem }) => (
+                  <div>
+                    <div>
+                      {row.title}
+                      {row.year ? <span class="ol-muted"> ({row.year})</span> : null}
+                      {row.code ? <span class="ol-muted"> · {row.code}</span> : null}
+                    </div>
+                    <div class="ol-field-help">{row.directory_path}</div>
+                  </div>
+                ),
+              }}
+            </VexColumn>
+            <VexColumn label={t("media.items.col_library")} width={130}>
+              {{
+                default: ({ row }: { row: MediaItem }) =>
+                  libraryName.value.get(row.library_id) ?? `#${row.library_id}`,
+              }}
+            </VexColumn>
+            <VexColumn label={t("media.items.col_status")} width={100}>
+              {{
+                default: ({ row }: { row: MediaItem }) => (
+                  <UiTag size="small" type={statusType(row.status)}>
+                    {statusLabel(row.status)}
+                  </UiTag>
+                ),
+              }}
+            </VexColumn>
+            <VexColumn label={t("media.items.col_provider")} width={110}>
+              {{ default: ({ row }: { row: MediaItem }) => providerLabel(row) }}
+            </VexColumn>
+            <VexColumn label={t("global.operations")} width={160} align="center" fixed="right">
+              {{
+                default: ({ row }: { row: MediaItem }) => (
+                  <div class="ol-manage-row-ops">
+                    <span title={t("media.items.action_scrape")}>
+                      <UiButton
+                        size="small"
+                        text={true}
+                        type="primary"
+                        onClick={() => openScrape(row)}
+                      >
+                        <UiIcon>
+                          <MagicStick />
+                        </UiIcon>
+                      </UiButton>
+                    </span>
+                    <span title={t("media.items.action_files")}>
+                      <UiButton size="small" text={true} onClick={() => openFiles(row)}>
+                        <UiIcon>
+                          <Film />
+                        </UiIcon>
+                      </UiButton>
+                    </span>
+                  </div>
+                ),
+              }}
+            </VexColumn>
+          </VexTable>
+
+          <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px", marginTop: "12px" }}>
+            <UiButton
+              size="small"
+              disabled={page.value <= 1}
+              onClick={() => {
+                page.value -= 1
+                void load()
+              }}
+            >
+              {t("media.items.prev")}
+            </UiButton>
+            <span class="ol-field-help" style={{ alignSelf: "center" }}>
+              {page.value} / {pages.value}
+            </span>
+            <UiButton
+              size="small"
+              disabled={page.value >= pages.value}
+              onClick={() => {
+                page.value += 1
+                void load()
+              }}
+            >
+              {t("media.items.next")}
+            </UiButton>
+          </div>
+        </UiCard>
+
+        {/* 文件面板：单条目录里混了多个视频时，条目级刮削只能挑一个名字去搜 */}
+        <UiDialog open={filesVisible.value} onOpenChange={(open: boolean) => (filesVisible.value = open)}>
+          <UiDialogPortal>
+            <UiDialogBackdrop />
+            <UiDialogPopup style={{ "--ui-dialog-width": "960px" }}>
+              <UiDialogHeader>
+                <UiDialogTitle>
+                  {t("media.items.files_title", { name: filesItem.value?.title ?? "" })}
+                </UiDialogTitle>
+              </UiDialogHeader>
+              <UiDialogBody>
+                <div class="ol-dialog-stack">
+                  <div class="ol-dialog-hint">{t("media.items.files_hint")}</div>
+                  {allFilesOff.value ? (
+                    <div class="ol-scrape-source-warn">{t("media.items.all_files_off")}</div>
+                  ) : null}
+
+                  <VexTable data={files.value} size="small" style={{ width: "100%" }} v-loading={filesLoading.value}>
+                    <VexColumn label={t("media.items.col_file")} minWidth={240}>
+                      {{
+                        default: ({ row }: { row: MediaFile }) => (
+                          <div class="ol-media-items-file">
+                            <div>{row.path.split("/").pop()}</div>
+                            <div class="ol-field-help">{row.path}</div>
+                          </div>
+                        ),
+                      }}
+                    </VexColumn>
+                    <VexColumn label={t("media.items.col_duration")} width={90}>
+                      {{ default: ({ row }: { row: MediaFile }) => formatDuration(row.duration_seconds) }}
+                    </VexColumn>
+                    <VexColumn label={t("media.items.col_resolution")} width={100}>
+                      {{ default: ({ row }: { row: MediaFile }) => row.resolution || "—" }}
+                    </VexColumn>
+                    <VexColumn label={t("media.items.col_size")} width={90}>
+                      {{ default: ({ row }: { row: MediaFile }) => humanSize(row.size) }}
+                    </VexColumn>
+                    <VexColumn label={t("media.scrape_file")} width={100}>
+                      {{
+                        default: ({ row }: { row: MediaFile }) => (
+                          <UiSwitch
+                            modelValue={row.scrape_enabled !== false}
+                            disabled={fileBusy.value === row.id}
+                            onUpdate:modelValue={(value: boolean | string | number) =>
+                              void toggleFileScrape(row, !!value)
+                            }
+                          />
+                        ),
+                      }}
+                    </VexColumn>
+                    <VexColumn label={t("global.operations")} width={150}>
+                      {{
+                        default: ({ row }: { row: MediaFile }) => (
+                          <span title={t("media.scrape_file_run_hint")}>
+                            <UiButton
+                              size="small"
+                              text={true}
+                              type="primary"
+                              onClick={() => filesItem.value && openScrape(filesItem.value, row)}
+                            >
+                              {t("media.scrape_file_run")}
+                            </UiButton>
+                          </span>
+                        ),
+                      }}
+                    </VexColumn>
+                  </VexTable>
+
+                  {files.value.length === 0 && !filesLoading.value ? (
+                    <div class="ol-muted" style={{ padding: "12px 0", textAlign: "center" }}>
+                      {t("media.items.no_files")}
+                    </div>
+                  ) : null}                </div>
+              </UiDialogBody>
+              <UiDialogFooter>
+                <UiDialogClose asChild>
+                  <UiButton>{t("global.close")}</UiButton>
+                </UiDialogClose>
+              </UiDialogFooter>
+            </UiDialogPopup>
+          </UiDialogPortal>
+        </UiDialog>
+
+        <ScrapeDialog
+          visible={scrapeDialog.value}
+          target={scrapeTarget.value}
+          pending={scrapePending.value}
+          onUpdate:visible={(visible: boolean) => (scrapeDialog.value = visible)}
+          onConfirm={(provider: string) => void runScrape(provider)}
+        />
+      </div>
+    )
+  },
+})

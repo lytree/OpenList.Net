@@ -9,7 +9,7 @@ import {
   pathSegments,
   standardizePath,
 } from "./path"
-import { formatTime, humanSize } from "./format"
+import { formatDuration, formatTime, humanSize } from "./format"
 
 describe("path", () => {
   it("standardizePath 补前导斜杠、去尾斜杠", () => {
@@ -68,5 +68,14 @@ describe("format", () => {
     expect(formatTime("")).toBe("-")
     expect(formatTime("not-a-date")).toBe("not-a-date")
     expect(formatTime("2026-10-25T09:05:00Z")).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/)
+  })
+
+  it("formatDuration 一秒以内/未知时长显示占位符", () => {
+    // 0 与空值都是「没有时长」，不是 0:00 —— 目录/未解析的文件会走到这里
+    expect(formatDuration(0)).toBe("-")
+    expect(formatDuration(undefined)).toBe("-")
+    expect(formatDuration(59)).toBe("0:59")
+    expect(formatDuration(61)).toBe("1:01")
+    expect(formatDuration(3661)).toBe("1:01:01")
   })
 })

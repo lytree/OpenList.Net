@@ -323,6 +323,13 @@ const routes: RouteRecordRaw[] = [
         meta: { title: "media.manage.title" },
       },
       {
+        // 条目维护同复核页：从媒体库页进，不占侧栏位。
+        path: "media-items",
+        name: "manage-media-items",
+        component: () => import("~/pages/manage/media/MediaItems"),
+        meta: { title: "media.items.title" },
+      },
+      {
         // 元数据复核同清理页：从媒体库页进，不占侧栏位。
         path: "media-review",
         name: "manage-media-review",

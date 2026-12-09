@@ -48,6 +48,15 @@ public static class MediaModule
         // UA 由每个请求自己带 —— 番号站对默认 UA 很敏感，不在客户端层面钉死。
         services.AddHttpClient("code", client => client.Timeout = TimeSpan.FromSeconds(20))
             .UseMediaProxy(proxy);
+        // 弹幕在线拉取：只在用户手动点击时出网，超时压到 15s。
+        // Referer 必须钉死成 b 站主页，否则 comment.bilibili.com 直接 403。
+        services.AddHttpClient("bilibili", client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(15);
+            client.DefaultRequestHeaders.UserAgent.ParseAdd(
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0 Safari/537.36");
+            client.DefaultRequestHeaders.Referrer = new Uri("https://www.bilibili.com/");
+        }).UseMediaProxy(proxy);
         // 「找资源」按关键词并发请求多个索引站；超时压短，避免弹层等一个挂掉的站点。
         services.AddHttpClient("resource_search", client =>
         {
@@ -80,6 +89,8 @@ public static class MediaModule
         services.AddScoped<IMetadataProvider>(sp => sp.GetRequiredService<CodeMetadataProvider>());
         services.AddScoped<ISubtitleProvider, OpenSubtitlesProvider>();
         services.AddScoped<ISubtitleService, SubtitleService>();
+        // 弹幕：本地文件读取 + 手动在线拉取（与字幕分开，见 IDanmakuService 的注释）。
+        services.AddScoped<IDanmakuService, DanmakuService>();
 
         // 关注 → 新作品更新流：provider 是 TMDB combined_credits，换 RSS 连接器时只换这一行。
         services.AddScoped<IPersonFeedProvider, TmdbPersonFeedProvider>();

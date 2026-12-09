@@ -4379,3 +4379,116 @@ shadcn 观感由 `vxe-theme.scss` 一层承担即可，全站表格的视觉与�
   未匹配或失败」，两张卡从「待刮削」翻成「未匹配」（离线环境连不上番号站点，属预期）。
   详情页两个入口文案分别是「刮削元数据」与「按文件名「movie.mp4」去搜索元数据」。
   390 px 宽度下工具区换行、「批量刮削」不再被挤出视口；暗色主题对话框可读；全程 0 控制台报错。
+
+## 66. 刮削入口收口到管理台（2026-12-09）
+
+第 65 节把刮削做成三种粒度，但入口全撒在客户侧：浏览页「选择模式」勾选批量刮、
+详情页「刮削元数据」与文件行「刮削此视频」。客户访问界面是给人看片的地方，
+不该承担元数据维护；而管理台当时只有「整库」一个按钮，逐条重试反而没地方点。
+
+### 66.1 交付清单
+
+| 文件 | 内容 |
+|---|---|
+| `pages/manage/media/MediaItems.tsx`（新增） | 「媒体条目」页：库 / 状态 / 关键词筛选 + 分页表格（海报、标题与目录、库、状态徽标、元数据来源）；行内「刮削这条」；「视频文件」面板列出文件并提供「刮削此视频」与「参与刮削」开关 |
+| `router.ts` | `/@manage/media-items`（`manage-media-items`），与复核/清理页一样从媒体库页进入，不占侧栏位 |
+| `pages/manage/media/MediaLibraries.tsx` | 工具栏加「媒体条目」按钮（Film 图标） |
+| `pages/media/ItemDetail.tsx` | 移除条目级「刮削」、「刮削此视频」、文件行「参与刮削」开关及 `ScrapeDialog` 挂载 |
+| `pages/media/index.tsx` | 移除「选择模式」、底部勾选条、批次轮询进度与 `ScrapeDialog` 挂载 |
+| `utils/format.ts` | `formatDuration` 从详情页内部提为公共函数（详情页与管理台两处都用） |
+| `lang/{zh,en}/media.json` | 新增 `media.items.*`（26 键） |
+
+**无后端改动** —— `/media/items`、`/media/items/{id}/scrape`、`/media/items/{id}/files/{fid}/scrape/run`、
+`/media/items/{id}/files/{fid}/scrape`、`/media/scrape/providers` 在 §65 已就位。
+`ScrapeDialog` 与 `mediaScrapeItem` / `mediaScrapeItems` / `mediaSetFileScrape` 等封装同样保留。
+
+### 66.2 设计决策
+
+1. **管理台默认按 `updated` 倒序**：逐条重刮的场景是「刚发现这条错了」，最近动过的排最前，
+   比 `created` 更容易找到目标；筛选换库/换状态立刻回第一页（避免停在一个空页）。
+2. **单条与单文件都同步，失败也刷新列表**：未匹配会把条目状态落成 `Unmatched`，
+   只 toast 不刷新会让表格显示旧状态；成功与失败都 `load()` 一次。
+3. **文件级刮削写回的是整条**：入口文案与面板说明都写明这一点 —— 它解决的是「检索词不对」，
+   不是「一个目录挂多部影片」，后者需要先拆条目。
+4. **客户侧是移除而非按角色隐藏**：本项目 `ClaimsPrincipalExtensions.IsAdmin()` 的定义就是
+   「已认证」，单用户产品没有独立角色位，`isLogin` 是唯一权限判据 —— 找不到能把「管理员」与
+   「登录用户」分开的判据，所以「仅管理员可见」在实现上会退化成现状（游客本就看不到）。
+   按「客户访问界面暂时不需要」的原意直接移除 UI，恢复成本是几行 JSX（注释已标位置）。
+
+### 66.3 验证
+
+- `pnpm typecheck` 通过；`pnpm test` **417/417**（43 文件）；`pnpm build` 通过（chunk 体积告警为既有）。
+- 真机路径：管理台 → 媒体库 → 工具栏「媒体条目」→ 筛选到目标库 → 行内 ✨ 选源 → 同步返回；
+  「视频文件」面板里逐文件开关与「刮削此视频」（离线环境连不上 TMDB/番号站点时报「未匹配」，属预期）。
+
+## 67. 播放器改成「B 站观感」+ 弹幕（2026-12-09）
+
+Video.js 换上来之后功能齐了、观感还是默认皮肤，而弹幕是媒体门面唯一缺的核心能力。
+这一节把「皮肤 / 全屏 / 宽屏选集 / 弹幕」一次补齐，并把「在线拉取」钉成手动动作。
+
+### 67.1 分层：全屏归属决定结构
+
+```
+.ol-vjs-host        全屏目标（弹幕画布是它的子节点）
+  .ol-vjs-fit       画面框：限宽/限高在这里，画布与浮层因此与画面严格对齐
+    .ol-vjs-mount   Video.js 的地盘（`.video-js` 由它命令式 append）
+    canvas          弹幕
+    .ol-danmaku-panel
+```
+
+1. **全屏必须发给外壳**。Video.js 原生 `fullscreenToggle` 调的是 `player.requestFullscreen()`，
+   全屏元素是 `player.el()`；弹幕画布若在外面，一进全屏就消失。所以原生按钮被移除，换成
+   自定义组件抛 `olfullscreen:toggle`，真正的调用在 `VideoJsStage` 里做。iOS 上普通元素
+   不支持 Fullscreen API（只有 video 元素支持），此时回退到 `player.requestFullscreen()` ——
+   宁可没有弹幕也不能没有全屏。
+2. **Vue 只拥有外壳与画面框**。Video.js 接管 `.ol-vjs-mount` 的内部，Vue 负责 canvas 与浮层，
+   两边不碰同一层子节点。这也是原来「`<video>` 命令式创建」那条约定的延续。
+3. **动作与状态分离**。四个自定义控制条按钮只 `trigger` 事件，不改自己的状态；开关态、
+   宽屏态、全屏态都在 Vue 一侧，再通过 `syncState` / `syncActive` 回写类名。否则「按钮里
+   存一份、组件里存一份」，切集或换页之后必然对不上。
+
+### 67.2 单击 / 双击
+
+Video.js 的 `userActions.click` 在双击时会触发两次（暂停又播放），`doubleClick` 又会把
+`player.el()` 全屏掉。两个都关掉，自己接管：单击延迟 220ms 再切换播放状态（给双击让路），
+双击取消计时器并全屏外壳；控制条、大播放按钮、设置面板上的点击不参与。
+
+### 67.3 弹幕引擎
+
+- **Canvas 单层**，不用 DOM：一部剧几万条弹幕，每条一个绝对定位 div 光进排版树就掉帧。
+- **预排布**：按时间顺序给每条分配轨道，记下 `enter/leave`，只在数据/尺寸/字号/速度/区域
+  变化时重算。滚动轨道的可用时刻是 `t_prev + (w_prev + gap) × 穿屏时间 / (宽 + w_prev)`。
+- **游标 + 二分**：渲染只看当前时间窗内的一段，拖进度条时二分重定位，不从头扫几万条。
+- **时间直接读 tech 元素**（`video.currentTime`）逐帧取，不用 `timeupdate` —— 后者只有 4Hz，
+  驱动画面会一顿一顿。
+- 同屏上限靠「轨道满了就丢这条」实现（与 B 站一致）；屏蔽词在排布阶段过滤，命中即不参与占轨。
+- 画布按 `devicePixelRatio` 放大位图尺寸，否则全屏下文字发糊。
+
+### 67.4 数据来源：本地优先，在线必须手动
+
+1. **本地同目录**：`IDanmakuService` 按条目文件所在目录列举 `.xml` / `.json`（名字以视频名
+   开头，或含 danmaku/弹幕），文本由前端解析。**没有复用字幕端点**：`SubtitleService` 的
+   白名单是 `srt/ass/ssa/vtt/sub`，xml 会被挡掉；而弹幕文件不在 `media_files` 里，也借不了
+   `/stream`。
+2. **在线拉取**：`GET /api/media/danmaku/bili?input=` 走服务端代理（`bilibili` 命名 HttpClient，
+   Referer 钉成 b 站主页，否则 `comment.bilibili.com` 直接 403）。**只由用户点按钮触发**，
+   没有任何自动匹配 —— 第三方站有风控，一次播放不能替所有条目打请求。
+3. **落盘可覆盖**：`POST /items/{id}/danmaku/save` 拉取后写入视频同目录的
+   `<视频名>.danmaku.xml`，已存在直接覆盖（「更新弹幕」只有这一个语义，留旧文件会让播放器
+   读到过期内容）。写盘用调用者身份，没写权限的账号在 `IFileSystemService` 就被拦住。
+
+### 67.5 宽屏选集
+
+宽屏（剧院模式）原来是「画面吃满、选集在页面下方」，切集要退出宽屏。现在 `MediaPlayer` 接受
+`episodes` 与 `episode` 事件，宽屏时右侧出一列选集（当前集高亮、点击按路径切文件）；文件预览
+那一侧继续用它自己的 `playlist` 面板。
+
+### 67.6 验证
+
+- `pnpm typecheck` / `pnpm build` 通过；新增 `danmaku/parse.spec.ts` 5 条（B 站 XML、两种 JSON
+  形态、BOM、颜色归一化）。
+- 临时冒烟页在 Edge 里跑过（验完已删）：控制条 13 个控件顺序正确、原生全屏按钮已移除、
+  240 条弹幕真的画进了 canvas、开关与设置面板可用、宽屏状态能回传成 `is-active`、
+  `document.fullscreenElement` 是 `.ol-vjs-host` 且画布在其中。
+- **冒烟抓到一个真 bug**：宽屏/全屏按钮初版只有 `syncActive` 没有 `handleClick`，点了没反应。
+  这类「类名对了、行为没接上」的问题类型检查抓不到，只能靠真浏览器点一次。

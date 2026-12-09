@@ -1218,6 +1218,44 @@ html.dark .ol-auth-blob {
   gap: 2px;
 }
 
+/* 条目管理页筛选栏：库 / 状态 / 关键词一行排开，窄屏换行而不是互相挤压 */
+.ol-media-items-filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--ol-space-2);
+  margin-bottom: var(--ol-space-3);
+  padding-bottom: var(--ol-space-3);
+  border-bottom: 1px solid var(--ol-border-faint);
+}
+
+/* 海报缩略：没有图时 404，img 自己隐藏，底色占位保留单元格高度 */
+.ol-media-items-poster {
+  display: inline-flex;
+  width: 36px;
+  height: 54px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--ol-bg-tint);
+}
+
+.ol-media-items-poster > img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* 文件面板：路径一行太长会把相邻列顶出去，单行省略 */
+.ol-media-items-file {
+  min-width: 0;
+}
+
+.ol-media-items-file > div {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* 分组小标题：16px/600 + 一条次级描边分隔 */
 .ol-manage-section {
   margin: var(--ol-space-5) 0 var(--ol-space-3);

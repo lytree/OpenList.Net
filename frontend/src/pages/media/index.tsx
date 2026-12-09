@@ -1,14 +1,12 @@
-import { computed, defineComponent, onMounted, onUnmounted, ref, watch } from "vue"
+import { computed, defineComponent, onMounted, ref, watch } from "vue"
 import { useRoute, useRouter } from "vue-router"
-import { UiButton, UiEmpty, UiIcon, UiInput, UiSelect, UiSelectOption, UiTag, toast } from "~/ui"
+import { UiButton, UiEmpty, UiIcon, UiInput, UiSelect, UiSelectOption, UiTag } from "~/ui"
 import { Lock, Search, VideoCamera } from "~/ui/icons"
 import {
   mediaBatchStates,
   mediaFacets,
-  mediaGetScrapeRun,
   mediaListItems,
   mediaListLibraries,
-  mediaScrapeItems,
   mediaUpdateState,
   type MediaFacets,
   type MediaItem,
@@ -16,7 +14,6 @@ import {
   type MediaLibrary,
 } from "~/api/media"
 import MediaGrid from "~/components/MediaGrid"
-import ScrapeDialog from "~/components/ScrapeDialog"
 import FilePager from "~/pages/home/Pager"
 import { useUserStore } from "~/stores/user"
 import { t } from "~/i18n"
@@ -138,101 +135,8 @@ export default defineComponent({
     /** 已看秒数（用于「继续观看」卡片左下角的提示）。 */
     const progressMap = ref<Record<number, number>>({})
 
-    // ---- 批量刮削（选择模式） ----------------------------------------------
-    //
-    // 为什么不放在管理台：要刮的往往是「这十条海报」，而管理台只有「整库」一个按钮，
-    // 选中哪几条只能在这一页点。勾选状态按 id 记（跨页保留），换库时清空 ——
-    // 跨库勾选虽然技术上可行，但「选了 12 条，其中 3 条在别的库」是没人能核对的。
-    const selectMode = ref(false)
-    const selectedIds = ref<number[]>([])
-    const scrapeDialog = ref(false)
-    /** 提交请求进行中（对话框的确认按钮转圈）。 */
-    const scrapePending = ref(false)
-    /** 正在跑的选中批次；null = 没在跑（进度条只在跑的时候出现）。 */
-    const scrapeRun = ref<{ key: string; total: number; done: number; failed: number } | null>(null)
-    let scrapeTimer: ReturnType<typeof setInterval> | null = null
-
-    function toggleSelectMode() {
-      selectMode.value = !selectMode.value
-      if (!selectMode.value) selectedIds.value = []
-    }
-
-    function toggleSelect(item: MediaItem) {
-      selectedIds.value = selectedIds.value.includes(item.id)
-        ? selectedIds.value.filter((id) => id !== item.id)
-        : [...selectedIds.value, item.id]
-    }
-
-    function selectAllVisible() {
-      selectedIds.value = items.value.map((item) => item.id)
-    }
-
-    function stopPollingScrape() {
-      if (scrapeTimer) {
-        clearInterval(scrapeTimer)
-        scrapeTimer = null
-      }
-    }
-
-    /**
-     * 轮询选中批次进度。
-     *
-     * 1.2 秒一次：后端每条之间固定 sleep 250ms，更快的轮询只是把同一个数字读两遍。
-     * 批次结束后立刻刷新列表 —— 刮削改的是标题/海报，页面上那些卡片必须跟着变。
-     */
-    function pollScrapeRun(key: string, total: number) {
-      stopPollingScrape()
-      scrapeRun.value = { key, total, done: 0, failed: 0 }
-      scrapeTimer = setInterval(async () => {
-        const resp = await mediaGetScrapeRun(key)
-        if (resp.code !== 200 || !resp.data) {
-          // 记录被淘汰或服务重启：静默收尾，别把用户卡在一个永远 0/0 的进度条上。
-          stopPollingScrape()
-          scrapeRun.value = null
-          return
-        }
-        const status = resp.data
-        scrapeRun.value = { key, total: status.total, done: status.done, failed: status.failed }
-        if (status.running) return
-
-        stopPollingScrape()
-        scrapeRun.value = null
-        if (status.failed > 0) {
-          toast.warning(t("media.scrape_done", { done: status.done, failed: status.failed }))
-        } else {
-          toast.success(t("media.scrape_done_ok", { count: status.done }))
-        }
-        void loadItems()
-      }, 1200)
-    }
-
-    async function confirmScrape(provider: string) {
-      if (selectedIds.value.length === 0) {
-        scrapeDialog.value = false
-        return
-      }
-      scrapePending.value = true
-      try {
-        const resp = await mediaScrapeItems(selectedIds.value, provider || undefined)
-        if (resp.code !== 200 || !resp.data) {
-          toast.error(resp.message || t("media.select_scrape"))
-          return
-        }
-        scrapeDialog.value = false
-        toast.success(t("media.scrape_started_count", { count: resp.data.total }))
-        pollScrapeRun(resp.data.run_key, resp.data.total)
-        exitSelectMode()
-      } finally {
-        scrapePending.value = false
-      }
-    }
-
-    function exitSelectMode() {
-      selectMode.value = false
-      selectedIds.value = []
-    }
-
-    onUnmounted(stopPollingScrape)
+    // 批量/选中刮削已迁到管理台 `/@manage/media-items`。客户访问界面只做浏览与播放：
+    // 之前的「选择模式」勾选条、批次轮询进度都随之下线，接口与组件仍然保留在 api 层。
 
     /** URL 记住当前库与筛选，刷新/返回不掉状态（排序/状态也回写，便于分享当前视图）。 */
     const syncQuery = () => {
@@ -332,8 +236,6 @@ export default defineComponent({
       if (nextLibrary !== previousLibrary) {
         genres.value = []
         years.value = []
-        // 勾选也不跨库保留（理由见 selectMode 的注释）。
-        exitSelectMode()
       }
       syncQuery()
       void loadFacets()
@@ -525,16 +427,6 @@ export default defineComponent({
                 <UiSelectOption key={item.value} label={t(item.labelKey)} value={item.value} />
               ))}
             </UiSelect>
-            {/* 批量刮削入口：只对登录用户出现（游客没有任何写权限）。 */}
-            {user.isLogin ? (
-              <UiButton
-                size="small"
-                type={selectMode.value ? "primary" : "default"}
-                onClick={toggleSelectMode}
-              >
-                {selectMode.value ? t("media.select_exit") : t("media.select_mode")}
-              </UiButton>
-            ) : null}
           </div>
         </div>
 
@@ -729,9 +621,6 @@ export default defineComponent({
                   favoriteIds={canPersonalize.value ? [...favorites.value] : []}
                   progressSeconds={progressMap.value}
                   showFavorite={canPersonalize.value}
-                  selectable={selectMode.value}
-                  selectedIds={selectedIds.value}
-                  onSelect={(item: MediaItem) => toggleSelect(item)}
                   onOpen={openItem}
                   onFavorite={(item: MediaItem) => void toggleFavorite(item)}
                 />
@@ -748,68 +637,7 @@ export default defineComponent({
           </>
         )}
 
-        {/* 底部浮条：选择模式显示勾选操作，批次在跑时优先显示进度（同一块区域，不叠加）。 */}
-        {scrapeRun.value ? (
-          <div class="ol-media-select-bar is-progress" role="status" aria-live="polite">
-            <span class="ol-media-select-count">
-              {t("media.scrape_progress", {
-                done: scrapeRun.value.done,
-                total: scrapeRun.value.total,
-              })}
-            </span>
-            <span class="ol-media-scrape-track" aria-hidden="true">
-              <span
-                class="ol-media-scrape-fill"
-                style={{
-                  width: `${Math.round((scrapeRun.value.done / Math.max(1, scrapeRun.value.total)) * 100)}%`,
-                }}
-              />
-            </span>
-          </div>
-        ) : selectMode.value ? (
-          <div class="ol-media-select-bar">
-            <span class="ol-media-select-count">
-              {t("media.select_selected", { count: selectedIds.value.length })}
-            </span>
-            <span class="ol-media-select-hint">
-              {selectedIds.value.length === 0 ? t("media.select_pick_hint") : ""}
-            </span>
-            <div class="ol-media-select-actions">
-              <UiButton
-                size="small"
-                text={true}
-                disabled={items.value.length === 0}
-                onClick={selectAllVisible}
-              >
-                {t("media.select_all_page")}
-              </UiButton>
-              <UiButton
-                size="small"
-                text={true}
-                disabled={selectedIds.value.length === 0}
-                onClick={() => (selectedIds.value = [])}
-              >
-                {t("media.select_clear")}
-              </UiButton>
-              <UiButton
-                size="small"
-                type="primary"
-                disabled={selectedIds.value.length === 0}
-                onClick={() => (scrapeDialog.value = true)}
-              >
-                {t("media.select_scrape")}
-              </UiButton>
-            </div>
-          </div>
-        ) : null}
-
-        <ScrapeDialog
-          visible={scrapeDialog.value}
-          target={{ kind: "items", count: selectedIds.value.length }}
-          pending={scrapePending.value}
-          onUpdate:visible={(visible: boolean) => (scrapeDialog.value = visible)}
-          onConfirm={(provider: string) => void confirmScrape(provider)}
-        />
+        {/* 批量刮削已迁到管理台（`/@manage/media-items`）：客户访问界面只保留浏览与播放。 */}
       </div>
     )
   },

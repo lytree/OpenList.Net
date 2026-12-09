@@ -5,6 +5,10 @@
 
 ## [未发布]
 
+### 新增
+
+- **播放器换成「B 站观感」+ 弹幕**：控制条按 B 站习惯重排，新增弹幕开关、弹幕设置、宽屏、全屏四个自定义按钮；单击延迟 220ms 切换播放（给双击让路），双击全屏的是**播放器外壳**而不是 `player.el()`（否则弹幕画布不在全屏元素里），3 秒无操作收起控制条，键位补齐（空格 / ←→ / ↑↓ / M / F / D / `[` `]`）。新增 Canvas 弹幕引擎（轨道预排布 + 游标二分、透明度 / 字号 / 速度 / 显示区域 / 屏蔽词可调，偏好存 localStorage）。弹幕来源两条：视频同目录的 `.danmaku.xml` / `.json` 自动加载；B 站按 BV 号 / av 号 / 链接**手动**拉取（服务端代理带 Referer），可直接落盘到视频同目录的 `<视频名>.danmaku.xml`，再次拉取即覆盖更新。宽屏模式右侧新增选集列表，切集不再需要退出宽屏。
+
 ### 变更
 
 - **版本号改由 git tag 直接决定，移除 GitVersion**：GitVersion 的预发布序号随提交数自增，`v0.6.0-beta.2` 之后累积 11 个提交就直接算成 `beta.13`，于是每次发布都跳过一批序号，tag 号与计算结果也永远对不上。现在规则只有两条：tag 构建用 tag 本身（`v1.2.3` → `1.2.3`），其它构建用 `<最近 tag>-edge.<shortsha>`（无 tag 时 `0.0.0-edge.<sha>`），一眼能区分「正式版本」和「某次提交的临时构建」。规则集中在新增的 `.github/scripts/resolve-version.sh`，CI 与本地共用（`bash .github/scripts/resolve-version.sh` 可自查）；`build/build.cs` 的 `--target=Version` 用同一套规则，不再 `dotnet tool restore`。顺带删掉 `GitVersion.yml` 与 `.config/dotnet-tools.json` 里的 `gitversion.tool`，`resolve-version` 作业也不再需要 .NET SDK（省掉一次 setup + tool restore）。

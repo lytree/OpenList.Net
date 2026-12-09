@@ -2,7 +2,7 @@ import { useRouter } from "vue-router"
 import { defineComponent, computed, onMounted, onUnmounted, reactive, ref } from "vue"
 import { UiAlert, UiButton, UiCard, UiDialog, UiDialogBackdrop, UiDialogBody, UiDialogClose, UiDialogFooter, UiDialogHeader, UiDialogPopup, UiDialogPortal, UiDialogTitle, UiForm, UiFormField, UiIcon, UiInput, UiProgress, UiSelect, UiSelectOption, UiSwitch, UiTag, confirm, toast } from "~/ui"
 import { VexTable, VexColumn } from "~/components/table"
-import { Close, Delete, Edit, List, MagicStick, Plus, Refresh, VideoPause, VideoPlay } from "~/ui/icons"
+import { Close, Delete, Edit, Film, List, MagicStick, Plus, Refresh, VideoPause, VideoPlay } from "~/ui/icons"
 import {
   mediaCancelScrape,
   mediaCreateLibrary,
@@ -318,6 +318,12 @@ export default defineComponent({
           <div class="ol-manage-toolbar">
             <h2 class="ol-manage-h2">{t("media.manage.title")}</h2>
             <div class="ol-manage-actions">
+              <UiButton size="small" onClick={() => router.push("/@manage/media-items")}>
+                <UiIcon style={{ marginRight: "4px" }}>
+                  <Film />
+                </UiIcon>
+                {t("media.items.title")}
+              </UiButton>
               <UiButton size="small" onClick={() => router.push("/@manage/media-review")}>
                 <UiIcon style={{ marginRight: "4px" }}>
                   <Edit />

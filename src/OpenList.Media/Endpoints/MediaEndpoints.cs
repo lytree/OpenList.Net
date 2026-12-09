@@ -61,6 +61,7 @@ public static class MediaEndpoints
         g.MapTagEndpoints();       // 自定义标签：列表 / 新建 / 删除 / 合并 / 条目标签
         g.MapReviewEndpoints();    // 元数据复核：低置信度列表 / 人工修正
         g.MapSubtitleEndpoints();  // 字幕搜索与写回
+        g.MapDanmakuEndpoints();   // 弹幕：目录内文件读取与手动在线拉取
 
         return app;
     }

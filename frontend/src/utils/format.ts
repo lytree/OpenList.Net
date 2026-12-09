@@ -30,3 +30,14 @@ export function formatTime(input: string | undefined | null, empty = "-"): strin
     date.getHours(),
   )}:${pad(date.getMinutes())}`
 }
+
+/** 秒 → `h:mm:ss` / `m:ss`（文件时长）。0 / 空值显示 `-`，不是 `0:00`。 */
+export function formatDuration(seconds: number | undefined | null, empty = "-"): string {
+  if (!seconds || seconds <= 0) return empty
+  const h = Math.floor(seconds / 3600)
+  const m = Math.floor((seconds % 3600) / 60)
+  const s = Math.floor(seconds % 60)
+  const mm = String(m).padStart(2, "0")
+  const ss = String(s).padStart(2, "0")
+  return h > 0 ? `${h}:${mm}:${ss}` : `${m}:${ss}`
+}
