@@ -3,7 +3,7 @@
 本项目遵循语义化版本，发布包由 `v*` tag 触发构建（见 `.github/workflows/release.yml`）。
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，日期为 tag 创建日期。
 
-## [未发布]
+## [0.6.0-beta.14] - 2026-12-09
 
 ### 新增
 
