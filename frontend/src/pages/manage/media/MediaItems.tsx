@@ -507,7 +507,8 @@ export default defineComponent({
                     <div class="ol-muted" style={{ padding: "12px 0", textAlign: "center" }}>
                       {t("media.items.no_files")}
                     </div>
-                  ) : null}                </div>
+                  ) : null}
+                </div>
               </UiDialogBody>
               <UiDialogFooter>
                 <UiDialogClose asChild>
