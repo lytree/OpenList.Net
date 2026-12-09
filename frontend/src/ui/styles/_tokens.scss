@@ -131,9 +131,10 @@ html.dark {
   --ui-warning: var(--ol-warning-text);
   --ui-warning-foreground: #050505;
 
-  --ui-shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.35);
-  --ui-shadow-md: 0 8px 24px rgba(0, 0, 0, 0.5);
-  --ui-shadow-lg: 0 16px 40px rgba(0, 0, 0, 0.7);
+  // 与页面层同一套紫黑投影：纯黑投在紫调海拔上会显出一圈冷灰
+  --ui-shadow-sm: 0 2px 8px rgba(6, 5, 11, 0.35);
+  --ui-shadow-md: 0 8px 24px rgba(6, 5, 11, 0.5);
+  --ui-shadow-lg: 0 16px 40px rgba(6, 5, 11, 0.7);
   --ui-shadow-brand: var(--ol-shadow-brand);
 }
 

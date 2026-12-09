@@ -40,7 +40,8 @@
   background-color: var(--ol-toast-bg, var(--ol-feedback-bg));
   backdrop-filter: blur(16px);
   color: var(--ol-feedback-fg);
-  box-shadow: var(--ui-shadow-lg);
+  /* 与弹窗同一套：暗色补顶缘晴岚紫微光，亮色为零尺寸占位 */
+  box-shadow: var(--ui-shadow-lg), var(--ol-overlay-highlight);
   pointer-events: auto;
 
   /* 反色底上的图标取语义「主色」而不是填充色：填充色是给白字当底用的，压深紫会发闷 */

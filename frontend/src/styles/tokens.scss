@@ -17,10 +17,12 @@
  *   暮霭深紫 #3B3355 承文字与重心（5%）、晨曦微金 #E2C89F 只做 3% 微光点缀；
  * - 浅色：雾白画布 + 纯白容器，主色烟霞紫**配暮霭深紫字**（5.52:1），
  *   不再用白字（白字在 #9D8EC7 上只有 2.95:1，不达 AA）；
- * - 深色（设计系统 v2.0/v2.1）：**中性黑灰阶实色海拔**（#0E0E0E 画布 →
- *   #171717 侧栏 → #202020 卡片 → #2C2C2C 浮层），不再用紫调实色，
- *   也不允许「纯黑叠白透明度」的雾化做法；品牌主色映射为晴岚紫 #B3A4DB，
- *   品牌紫只留在状态淡染与强调上，不参与背景。
+ * - 深色（设计系统 v2.2）：**极淡紫调实色海拔**（#0E0D12 画布 →
+ *   #18161C 侧栏 → #211F26 卡片 → #2D2B32 浮层）。v2.0/v2.1 一度做成纯中性
+ *   黑灰阶（Hue 0°），在 OLED 上读起来偏死、偏灰；v2.2 把品牌色相以**极低彩度**
+ *   （OKLCH C 0.011~0.014、与晴岚紫同为 297°）注入五级海拔，肉眼是「带一点
+ *   凉意的墨」，而不是「紫黑底」。仍然不允许「纯黑叠白透明度」的雾化做法，
+ *   品牌紫也仍然只做淡染与强调，不铺成背景块。
  *
  * 注意：定义在 :root 的变量不会自动进入深色 —— `html.dark`（特异性更高）
  * 会盖住 :root，所以每个变量都必须在两份块里各写一次。
@@ -165,6 +167,10 @@
   --ol-shadow-brand: 0 6px 16px rgba(157, 142, 199, 0.3);
   --ol-shadow-brand-strong: 0 8px 20px rgba(157, 142, 199, 0.36);
 
+  /* 浮层顶缘微光只在暗色启用（见 html.dark）。亮色这里给一个零尺寸占位，
+     组件就能无条件写 `box-shadow: var(--ui-shadow-lg), var(--ol-overlay-highlight)`。 */
+  --ol-overlay-highlight: inset 0 0 0 0 transparent;
+
   /* ---- 反色反馈浮层（Toast / Tooltip）----
      亮色用「暮霭深紫」磨砂反色浮层 —— 提示与数据读数在浅色页面上最醒目；
      严禁用纯黑遮罩/纯黑浮层，必须带冷紫底调才契合品牌意境。 */
@@ -173,7 +179,7 @@
   --ol-feedback-muted: rgba(246, 245, 248, 0.68);
   --ol-feedback-border: rgba(220, 215, 232, 0.2);
   /* 轻通知比 Tooltip 高一档（它要压在模态之上）：亮色同为暮霭紫，
-     暗色用弹窗海拔 #2C2C2C，不跟卡片的 #202020 混在一起。 */
+     暗色用弹窗海拔 #2D2B32，不跟卡片的 #211F26 混在一起。 */
   --ol-toast-bg: rgba(59, 51, 85, 0.94);
 
   /* ---- 动效 ---- */
@@ -219,20 +225,24 @@
   --ol-brand-text: #6f5fa0;
 }
 
-/* ---- 深色：中性黑灰阶实色海拔（v2.0 起去紫调） ----
- * 五级海拔 #0E0E0E → #2C2C2C 刻意只差 6%~10%：层级主要靠 1px 描边与阴影表达，
- * 相邻容器亮度差过大会在暗色下「发光」。**任何一级都不可省略描边。** */
+/* ---- 深色：极淡紫调实色海拔（v2.2） ----
+ * 五级海拔沿用 v2.0 的亮度（OKLCH L 0.163 → 0.294，刻意只差 6%~10%），
+ * 只是把色相从 0° 换成品牌晴岚紫的 297°、彩度压到 0.011~0.014：
+ * 换算到 sRGB 就是 R/B 差 3~7 的那一点点紫，成片看是「冷墨」而非「紫底」。
+ * 层级仍主要靠 1px 描边与阴影表达，相邻容器亮度差过大会在暗色下「发光」。
+ * **任何一级都不可省略描边。** */
 html.dark {
   /* 海拔：画布 / 侧栏与次级填充 / 卡片 / 浮层。 */
-  --ol-bg-page: #0e0e0e;
-  --ol-bg-surface: #202020;
-  --ol-bg-subtle: #171717;
-  --ol-bg-overlay: #2c2c2c;
-  --ol-bg-glass: rgba(14, 14, 14, 0.82);
-  --ol-bg-backdrop: rgba(5, 5, 5, 0.72);
-  /* 深底容器在暗色里也要离开紫调，只保留图面本身的层级 */
-  --ol-deep-1: #1c1c1c;
-  --ol-deep-2: #0b0b0b;
+  --ol-bg-page: #0e0d12;
+  --ol-bg-surface: #211f26;
+  --ol-bg-subtle: #18161c;
+  --ol-bg-overlay: #2d2b32;
+  --ol-bg-glass: rgba(14, 13, 18, 0.82);
+  --ol-bg-backdrop: rgba(5, 5, 7, 0.72);
+  /* 深底容器（hero / 详情头图 / 海报 / 剧院）比画布再压一档，
+     同样带极淡紫 —— 纯黑图面接在紫调画布上会显出一圈脏灰边。 */
+  --ol-deep-1: #1d1b21;
+  --ol-deep-2: #0b0a0f;
 
   /* 状态淡染仍用品牌紫：它是「强调」而不是背景，暗底上 10%~16% 恰好可辨 */
   --ol-bg-hover: rgba(179, 164, 219, 0.08);
@@ -241,29 +251,33 @@ html.dark {
   --ol-bg-tint-lighter: rgba(179, 164, 219, 0.07);
   --ol-bg-glow-1: rgba(179, 164, 219, 0.1);
   --ol-bg-glow-2: rgba(179, 164, 219, 0.06);
-  --ol-bg-glow-3: rgba(0, 0, 0, 0.4);
+  /* 压角暗光跟着海拔走，用紫黑而不是纯黑：纯黑会在紫调画布上压出一块灰斑 */
+  --ol-bg-glow-3: rgba(8, 6, 14, 0.4);
 
-  /* 描边：卡片 #2E2E2E、输入 / 控件 #383838、交互态 #404040（v2.1 收口）。
-     暗色相邻海拔亮度比只有 1.06~1.18，少一条描边两层容器就会糊成一片。 */
-  --ol-border-subtle: #2e2e2e;
+  /* 描边：卡片 #2F2D34、输入 / 控件 #39373F、交互态 #413F47（v2.2 随海拔同步转紫）。
+     暗色相邻海拔亮度比只有 1.06~1.19，少一条描边两层容器就会糊成一片；
+     描边彩度比海拔高 0.001~0.002，所以同样的亮度差在暗色下反而更「利」。 */
+  --ol-border-subtle: #2f2d34;
   --ol-border-faint: rgba(255, 255, 255, 0.06);
-  --ol-border: #383838;
-  --ol-border-strong: #404040;
-  --ol-border-stronger: #4d4d4d;
-  --ol-border-hover: #404040;
-  /* 暗色焦点环改用晴岚紫（中性黑底上的实色环才看得见） */
+  --ol-border: #39373f;
+  --ol-border-strong: #413f47;
+  --ol-border-stronger: #4e4b55;
+  --ol-border-hover: #413f47;
+  /* 暗色焦点环改用晴岚紫（极淡紫底上的实色环才看得见） */
   --ol-border-focus: #b3a4db;
 
-  /* 文字：纯中性灰，不带色相偏移（带紫会在中性黑底上产生轻微色相冲突） */
-  --ol-text: #ededed;
-  --ol-text-secondary: #b3b3b3;
-  --ol-text-muted: #969696;
-  --ol-text-placeholder: #757575;
-  --ol-text-disabled: #4d4d4d;
+  /* 文字：只带 0.005~0.010 彩度（比海拔还淡）。纯灰压在紫调底上会显得发绿、
+     发脏；这一点点点紫让它贴住背景，但读起来仍是「灰字」不是「彩字」。
+     对比度（对卡片 #211F26）：主文 13.9:1 / 次级 7.7:1 / 辅助 5.5:1。 */
+  --ol-text: #edecf0;
+  --ol-text-secondary: #b3b2b7;
+  --ol-text-muted: #96959a;
+  --ol-text-placeholder: #757479;
+  --ol-text-disabled: #4d4c52;
   /* 暗色品牌主色是晴岚紫（高明度），文字回到极夜黑（8.98:1） */
-  --ol-text-on-brand: #050505;
+  --ol-text-on-brand: #050507;
   /* 深底容器在暗色里仍是深色面板，文字继续用浅色 */
-  --ol-text-on-deep: #ededed;
+  --ol-text-on-deep: #edecf0;
 
   --ol-success: #7bb5a3;
   --ol-success-text: #7bb5a3;
@@ -278,20 +292,31 @@ html.dark {
   --ol-info-text: #8fa1c4;
   --ol-info-subtle: #212836;
 
-  /* 暗色阴影只压中性黑，不再借紫光「透气」 */
-  --ol-shadow-card: 0 2px 8px rgba(0, 0, 0, 0.35);
-  --ol-shadow-md: 0 8px 24px rgba(0, 0, 0, 0.5);
-  --ol-shadow-lg: 0 16px 40px rgba(0, 0, 0, 0.7);
+  /* ---- 晨曦微金阶梯：亮色那套是「压在雾白上」的深金，暗色必须整体提亮 ----
+     照搬 :root 会出事：gold-800 #8A6836 压在本套海拔上只有 3.19:1（不达 AA），
+     gold-700 #A88654 也只有 4.81:1。暗色从 #C4A47C 起跳，文字档取 #EBD4AE
+     （对卡片 11.3:1）；深金底 #3D2E17 保留做徽章 / 难度胶囊底板（金字 9.09:1）。 */
+  --ol-gold-100: #2b2117;
+  --ol-gold-300: #ebd4ae;
+  --ol-gold-500: #e2c89f;
+  --ol-gold-700: #c4a47c;
+  --ol-gold-800: #d9bd97;
+  --ol-gold-900: #3d2e17;
+
+  /* 暗色阴影用紫黑而不是纯黑：纯黑投在紫调海拔上会显出一圈冷灰，紫黑才「沉」得下去 */
+  --ol-shadow-card: 0 2px 8px rgba(6, 5, 11, 0.35);
+  --ol-shadow-md: 0 8px 24px rgba(6, 5, 11, 0.5);
+  --ol-shadow-lg: 0 16px 40px rgba(6, 5, 11, 0.7);
   --ol-shadow-brand: 0 8px 20px rgba(179, 164, 219, 0.2);
   --ol-shadow-brand-strong: 0 12px 28px rgba(179, 164, 219, 0.26);
 
-  /* 暗色反馈浮层改成中性深灰海拔（#2C2C2C），与卡片拉开一档 */
-  --ol-feedback-bg: rgba(32, 32, 32, 0.95);
-  --ol-feedback-fg: #ededed;
-  --ol-feedback-muted: rgba(237, 237, 237, 0.62);
-  --ol-feedback-border: #404040;
+  /* 暗色反馈浮层站在卡片海拔上（#211F26），Toast 再高一档到浮层（#2D2B32） */
+  --ol-feedback-bg: rgba(33, 31, 38, 0.95);
+  --ol-feedback-fg: #edecf0;
+  --ol-feedback-muted: rgba(237, 236, 240, 0.62);
+  --ol-feedback-border: #413f47;
   /* Toast 站在弹窗海拔上，比 Tooltip 亮一档 */
-  --ol-toast-bg: rgba(44, 44, 44, 0.95);
+  --ol-toast-bg: rgba(45, 43, 50, 0.95);
 
   /* 点缀色在深色里可以更亮：它们只出现在光晕、描边与文字上 */
   --ol-accent: #b3a4db;
@@ -299,9 +324,13 @@ html.dark {
   --ol-accent-rose: #cfa9bf;
   --ol-accent-soft: rgba(179, 164, 219, 0.16);
 
+  /* 浮层顶缘的 1px 晴岚紫微光：暗色浮层与卡片只差 6% 亮度，
+     这道高光负责把浮层「抬」起来 —— 比加粗描边轻，也不会糊住边界。 */
+  --ol-overlay-highlight: inset 0 1px 0 rgba(179, 164, 219, 0.35);
+
   /* 深色的品牌阶梯：主色映射为晴岚紫（暗底上不发灰）。
      7/8/9 档在暗色里是「极淡紫淡染」，改成透明紫 —— 直接写死紫阶实色
-     会在中性黑底上显出一块脏紫。 */
+     会在极淡紫底上显出一块脏紫。 */
   --ol-brand: #b3a4db;
   --ol-brand-dark: #9d8ec7;
   --ol-brand-light-3: #c4b7e6;
@@ -388,6 +417,13 @@ samp,
   background: var(--ol-brand);
 }
 
+/* 暗色选区不能沿用实底晴岚紫：整块高亮紫在深色页面上是一块亮斑。
+   改成 30% 淡染 + 一级主文（对混合后的 #4D475C 约 7.5:1），克制得多。 */
+html.dark ::selection {
+  color: var(--ol-text);
+  background: rgba(179, 164, 219, 0.3);
+}
+
 /* 聚焦环：2px 实色 + 2px offset。
    半透明品牌环（rgba(157,142,199,.45)）在雾白底上只有约 1.5:1，
    达不到焦点指示器 ≥3:1 的硬要求，所以这里用 violet-700 实色。 */
@@ -409,6 +445,11 @@ samp,
 }
 *::-webkit-scrollbar-thumb:hover {
   background: var(--ol-border-stronger);
+  background-clip: content-box;
+}
+/* 暗色滑块 hover 转晴岚紫：中性底上唯一的品牌触点，比再压深一档灰更像「有响应」 */
+html.dark *::-webkit-scrollbar-thumb:hover {
+  background: var(--ol-accent);
   background-clip: content-box;
 }
 *::-webkit-scrollbar-track {

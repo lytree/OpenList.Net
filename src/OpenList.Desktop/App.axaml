@@ -77,20 +77,23 @@
           </LinearGradientBrush>
         </ResourceDictionary>
 
-        <!-- ===== 深色：紫调实色海拔（#120F1C → #342D4B），不用纯黑叠白 ===== -->
+        <!-- ===== 深色：极淡紫调实色海拔（#0B0A0F → #2D2B32），与 Web 端 v2.2 同一套 =====
+             品牌色相 297° 只保留 0.011~0.014 彩度：读起来是「带凉意的冷墨」，
+             不是 v1.x 那种铺满画布的紫底（#120F1C → #342D4B，彩度约 0.045）。
+             层级仍靠 1px 描边与亮度差（相邻海拔只差 6%~10%）表达。 -->
         <ResourceDictionary x:Key="Dark">
-          <SolidColorBrush x:Key="Brush.TextMain">#ECE9F2</SolidColorBrush>
-          <SolidColorBrush x:Key="Brush.TextSecondary">#A9A2BA</SolidColorBrush>
-          <SolidColorBrush x:Key="Brush.TextTertiary">#938CA6</SolidColorBrush>
-          <SolidColorBrush x:Key="Brush.BgPrimary">#221D33</SolidColorBrush>
-          <SolidColorBrush x:Key="Brush.BgSecondary">#2A243D</SolidColorBrush>
-          <SolidColorBrush x:Key="Brush.BgTertiary">#120F1C</SolidColorBrush>
-          <SolidColorBrush x:Key="Brush.Border">#352E4A</SolidColorBrush>
-          <SolidColorBrush x:Key="Brush.BorderSecondary">#2B253E</SolidColorBrush>
+          <SolidColorBrush x:Key="Brush.TextMain">#EDECF0</SolidColorBrush>
+          <SolidColorBrush x:Key="Brush.TextSecondary">#B3B2B7</SolidColorBrush>
+          <SolidColorBrush x:Key="Brush.TextTertiary">#96959A</SolidColorBrush>
+          <SolidColorBrush x:Key="Brush.BgPrimary">#211F26</SolidColorBrush>
+          <SolidColorBrush x:Key="Brush.BgSecondary">#2A2831</SolidColorBrush>
+          <SolidColorBrush x:Key="Brush.BgTertiary">#18161C</SolidColorBrush>
+          <SolidColorBrush x:Key="Brush.Border">#2F2D34</SolidColorBrush>
+          <SolidColorBrush x:Key="Brush.BorderSecondary">#27252D</SolidColorBrush>
           <SolidColorBrush x:Key="Brush.Accent">#B3A4DB</SolidColorBrush>
           <SolidColorBrush x:Key="Brush.AccentHover">#C4B7E6</SolidColorBrush>
-          <!-- 晴岚紫是高明度色，主色底上的文字回到深紫（7.70:1） -->
-          <SolidColorBrush x:Key="Brush.AccentFg">#1B1729</SolidColorBrush>
+          <!-- 晴岚紫是高明度色，主色底上的文字回到极夜黑（8.98:1） -->
+          <SolidColorBrush x:Key="Brush.AccentFg">#050507</SolidColorBrush>
           <SolidColorBrush x:Key="Brush.Accent10">#26B3A4DB</SolidColorBrush>
           <SolidColorBrush x:Key="Brush.AccentBorder">#55B3A4DB</SolidColorBrush>
           <SolidColorBrush x:Key="Brush.Success">#7BB5A3</SolidColorBrush>
@@ -98,8 +101,8 @@
           <SolidColorBrush x:Key="Brush.Danger">#DE7E8F</SolidColorBrush>
           <SolidColorBrush x:Key="Brush.Indigo">#9D8EC7</SolidColorBrush>
 
-          <SolidColorBrush x:Key="Brush.SidebarText">#ECE9F2</SolidColorBrush>
-          <SolidColorBrush x:Key="Brush.SidebarMuted">#938CA6</SolidColorBrush>
+          <SolidColorBrush x:Key="Brush.SidebarText">#EDECF0</SolidColorBrush>
+          <SolidColorBrush x:Key="Brush.SidebarMuted">#96959A</SolidColorBrush>
           <SolidColorBrush x:Key="Brush.SidebarAccent">#C4B7E6</SolidColorBrush>
           <SolidColorBrush x:Key="Brush.SidebarHover">#0DB3A4DB</SolidColorBrush>
           <SolidColorBrush x:Key="Brush.SidebarActive">#16B3A4DB</SolidColorBrush>
@@ -108,22 +111,22 @@
 
           <SolidColorBrush x:Key="Brush.NavHover">#0DB3A4DB</SolidColorBrush>
           <SolidColorBrush x:Key="Brush.NavSelected">#16B3A4DB</SolidColorBrush>
-          <SolidColorBrush x:Key="Brush.SegmentedBg">#2A243D</SolidColorBrush>
+          <SolidColorBrush x:Key="Brush.SegmentedBg">#2A2831</SolidColorBrush>
           <SolidColorBrush x:Key="Brush.ChartGrid">#14B3A4DB</SolidColorBrush>
 
           <LinearGradientBrush x:Key="Brush.Canvas" StartPoint="0%,0%" EndPoint="100%,100%">
-            <GradientStop Color="#1B1729" Offset="0" />
-            <GradientStop Color="#120F1C" Offset="1" />
+            <GradientStop Color="#0E0D12" Offset="0" />
+            <GradientStop Color="#0B0A0F" Offset="1" />
           </LinearGradientBrush>
 
           <LinearGradientBrush x:Key="Brush.CardSurface" StartPoint="0%,0%" EndPoint="0%,100%">
-            <GradientStop Color="#221D33" Offset="0" />
-            <GradientStop Color="#1E1A2B" Offset="1" />
+            <GradientStop Color="#211F26" Offset="0" />
+            <GradientStop Color="#1D1B21" Offset="1" />
           </LinearGradientBrush>
 
           <LinearGradientBrush x:Key="Brush.Sidebar" StartPoint="0%,0%" EndPoint="0%,100%">
-            <GradientStop Color="#120F1C" Offset="0" />
-            <GradientStop Color="#1B1729" Offset="1" />
+            <GradientStop Color="#131117" Offset="0" />
+            <GradientStop Color="#1A181F" Offset="1" />
           </LinearGradientBrush>
 
           <LinearGradientBrush x:Key="Brush.AccentGradient" StartPoint="0%,0%" EndPoint="100%,100%">

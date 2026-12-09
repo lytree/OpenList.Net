@@ -24,7 +24,7 @@
   position: sticky;
   top: 0;
   z-index: 100;
-  /* 毛玻璃导航：亮色 78% 雾白、暗色 82% 中性黑（v2.0 的水位，不再比画布更亮） */
+  /* 毛玻璃导航：亮色 78% 雾白、暗色 82% 紫调近黑（v2.2 海拔，不再比画布更亮） */
   background: var(--ol-bg-glass);
   backdrop-filter: saturate(160%) blur(16px);
   border-bottom: 1px solid var(--ol-border-subtle);
@@ -927,7 +927,7 @@ html.dark .ol-auth-blob {
   user-select: none;
 }
 
-/* 暗色右键菜单与卡片同海拔（#202020），描边必须提亮到 #404040 才分得开 */
+/* 暗色右键菜单与卡片同海拔（#211F26），描边必须提亮到 #413F47 才分得开 */
 html.dark .ol-ctx-menu {
   border-color: var(--ol-border-strong);
 }
@@ -985,7 +985,7 @@ html.dark .ol-ctx-menu {
   gap: var(--ol-space-3);
   padding: 0 var(--ol-gutter);
   position: relative;
-  /* 毛玻璃导航：亮色 78% 雾白、暗色 82% 中性黑（v2.0 的水位，不再比画布更亮） */
+  /* 毛玻璃导航：亮色 78% 雾白、暗色 82% 紫调近黑（v2.2 海拔，不再比画布更亮） */
   background: var(--ol-bg-glass);
   backdrop-filter: saturate(160%) blur(16px);
   border-bottom: 1px solid var(--ol-border-subtle);
@@ -1039,7 +1039,7 @@ html.dark .ol-ctx-menu {
   overflow-y: auto;
 }
 
-/* 深色侧栏落在海拔 2（#171717），与卡片 #202020 分开一档 —— 五级海拔里
+/* 深色侧栏落在海拔 2（#18161C），与卡片 #211F26 分开一档 —— 五级海拔里
    侧栏与画布本来就是不同的层级，不能和卡片共用同一块底色。 */
 html.dark .ol-manage-side {
   background-color: var(--ol-bg-subtle);

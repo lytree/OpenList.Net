@@ -1439,7 +1439,7 @@
     linear-gradient(180deg, color-mix(in srgb, var(--ol-brand) 3.5%, var(--ol-bg-surface)), var(--ol-bg-surface) 210px);
 }
 
-/* 暗色侧栏改实色海拔 #171717：中性黑底上再叠 3.5% 紫的渐变会显脏 */
+/* 暗色侧栏改实色海拔 #18161C：海拔上再叠 3.5% 紫的渐变会显脏 */
 html.dark .olm-side {
   background: var(--ol-bg-subtle);
 }

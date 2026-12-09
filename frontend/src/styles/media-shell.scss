@@ -323,7 +323,7 @@
   position: sticky;
   top: 0;
   z-index: 100;
-  /* 毛玻璃导航：亮色 78% 雾白、暗色 82% 中性黑（v2.0 的水位，不再比画布更亮） */
+  /* 毛玻璃导航：亮色 78% 雾白、暗色 82% 紫调近黑（v2.2 海拔，不再比画布更亮） */
   background: var(--ol-bg-glass);
   backdrop-filter: saturate(160%) blur(16px);
   border-bottom: 1px solid var(--ol-border-subtle);

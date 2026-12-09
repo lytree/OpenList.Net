@@ -52,10 +52,12 @@
   padding: 24px;
   border: 1px solid var(--ui-border);
   border-radius: var(--ui-radius-xl);
-  /* 弹窗站在浮层海拔上（暗色 #2C2C2C），不与卡片共用 --ui-popover */
+  /* 弹窗站在浮层海拔上（暗色 #2D2B32），不与卡片共用 --ui-popover */
   background-color: var(--ol-bg-overlay, var(--ui-popover));
   color: var(--ui-popover-foreground);
-  box-shadow: var(--ui-shadow-lg);
+  /* 暗色下浮层与卡片只差一档亮度，顶缘那道 1px 晴岚紫微光负责把弹窗「抬」起来
+     （亮色时该变量是零尺寸占位，等于没加） */
+  box-shadow: var(--ui-shadow-lg), var(--ol-overlay-highlight);
   outline: none;
   animation: ui-dialog-pop-in 180ms var(--ui-ease);
 
@@ -211,7 +213,7 @@
   }
 }
 
-/* 暗色弹窗描边必须用 #404040：在 #2C2C2C 上 #2E2E2E 只有 1.03:1，等于没有边界 */
+/* 暗色弹窗描边必须用 #413F47：在 #2D2B32 上 #2F2D34 只有 1.04:1，等于没有边界 */
 html.dark .ui-dialog__popup {
   border-color: var(--ui-border-strong);
 }

@@ -63,8 +63,8 @@ const LEGACY_BRANDS = ["#722ed1", "#7d61ca", "#6564df", "#7c4dff", "#8b5cf6"]
  * - 浅色 3/5 档是「逐级提亮」：深紫字能配的最深填充约 #8E7EBB，
  *   所以按下态只能提亮不能压暗；7/8/9 档是纯淡紫底；
  * - 深色主色映射为晴岚紫 #B3A4DB（暗底上不发灰），7/8/9 档改用透明紫淡染，
- *   不再写实色紫阶 —— 设计系统 v2.0 起暗色基底是中性黑灰阶，
- *   整块暗紫底会与中性黑画布「打架」。
+ *   不再写实色紫阶 —— 设计系统 v2.2 起暗色基底是「极淡紫调海拔」（彩度
+ *   0.011~0.014），整块暗紫底仍会与它「打架」，只是不再像压在中性黑上那么刺。
  */
 interface BrandPalette {
   primary: string
@@ -114,8 +114,8 @@ export function applyBrandColor(color: string, dark: boolean) {
         ? BUILTIN_DARK
         : BUILTIN_LIGHT
       : null
-  // 自定义色没有官方阶梯，只能按主题混向容器底色
-  const base = dark ? "#202020" : "#ffffff"
+  // 自定义色没有官方阶梯，只能按主题混向容器底色（暗色取卡片海拔 #211F26）
+  const base = dark ? "#211f26" : "#ffffff"
   const primary = palette ? palette.primary : seed
 
   root.setProperty("--ol-brand", primary)

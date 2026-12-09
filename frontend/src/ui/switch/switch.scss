@@ -117,17 +117,18 @@
   }
 }
 
-/* ---- 暗色：关闭态滑块改中性灰 #969696（对 #383838 轨道约 3.9:1），
-   开启态回到极夜黑 #050505（对晴岚紫轨 8.98:1）。中性轨上不再需要深紫描边。 ---- */
+/* ---- 暗色：关闭态滑块落到辅助文字色 #96959A（对 #39373F 轨道约 3.9:1），
+   开启态回到极夜黑 #050507（对晴岚紫轨 8.98:1）。深色轨上不再需要深紫描边。
+   三个值都走 token：换肤 / 调海拔时开关跟着走，不留死值。 ---- */
 html.dark .ui-switch .ui-switch__thumb {
   border-color: transparent;
-  background-color: #969696;
+  background-color: var(--ol-text-muted);
 }
 
 html.dark .ui-switch[data-state="checked"] .ui-switch__thumb {
-  background-color: #050505;
+  background-color: var(--ol-text-on-brand);
 }
 
 html.dark .ui-switch[data-disabled="true"] .ui-switch__thumb {
-  background-color: #4d4d4d;
+  background-color: var(--ol-text-disabled);
 }
