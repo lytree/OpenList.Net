@@ -186,9 +186,16 @@ public sealed class MediaLibraryService : IMediaLibraryService
 
         if (!string.IsNullOrWhiteSpace(query.Keyword))
         {
-            var kw = query.Keyword.Trim();
-            // 关键字同时命中标题与番号（番号域主检索键，扫描/刮削后落在 Code 列）。
-            q = q.Where(i => i.Title.Contains(kw) || (i.Code != null && i.Code.Contains(kw)));
+            var kw = query.Keyword.Trim().ToLowerInvariant();
+            // 媒体库搜索不只匹配刮削后的标题：原始标题、番号、条目目录与具体源文件名
+            // 都是用户记得住的检索入口。统一 ToLower 后比较，避免 SQLite 的 instr 区分
+            // 大小写导致输入小写英文时漏掉大写标题。
+            q = q.Where(i =>
+                i.Title.ToLower().Contains(kw) ||
+                (i.OriginalTitle != null && i.OriginalTitle.ToLower().Contains(kw)) ||
+                (i.Code != null && i.Code.ToLower().Contains(kw)) ||
+                i.DirectoryPath.ToLower().Contains(kw) ||
+                _db.MediaFiles.Any(f => f.ItemId == i.Id && f.Path.ToLower().Contains(kw)));
         }
         // 能在 SQL 里收窄的条件先收窄，剩下的（题材 JSON、排序的 DateTimeOffset）留到内存。
         if (query.YearFrom is not null) q = q.Where(i => i.Year != null && i.Year >= query.YearFrom);

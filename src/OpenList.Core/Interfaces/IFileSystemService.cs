@@ -262,6 +262,13 @@ public sealed class SearchReq
     public int PerPage { get; set; } = 30;
     /// <summary>访问密码，可为空。</summary>
     public string? Password { get; set; }
+    /// <summary>排序字段：name / size / modified；空值保持后端默认顺序。</summary>
+    public string? Sort { get; set; }
+    /// <summary>排序方向：asc / desc。</summary>
+    public string? Order { get; set; }
+    /// <summary>仅保留目录与图片（图墙模式），必须在总数统计与分页之前过滤。</summary>
+    [JsonPropertyName("image_only")]
+    public bool ImageOnly { get; set; }
 }
 
 /// <summary>
@@ -291,6 +298,12 @@ public sealed class SearchNode
     public string Path { get; set; } = string.Empty;
     /// <summary>文件类型编码。</summary>
     public int Type { get; set; }
+    /// <summary>最后修改时间；索引后端未记录时为空。</summary>
+    public DateTimeOffset? Modified { get; set; }
+    /// <summary>缩略图地址（实时搜索返回；索引搜索为空）。</summary>
+    public string? Thumb { get; set; }
+    /// <summary>临时访问签名（搜索接口不生成，保留给结果对象统一转换）。</summary>
+    public string? Sign { get; set; }
 }
 
 /// <summary>

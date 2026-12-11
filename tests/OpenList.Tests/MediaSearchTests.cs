@@ -122,6 +122,36 @@ public class MediaSearchTests
     }
 
     [Test]
+    public async Task Search_And_Library_List_Match_Directory_And_Source_File_Path()
+    {
+        using var h = new Harness();
+        var lib = await SeedLibraryAsync(h.Db);
+        var byDirectory = await SeedItemAsync(h.Db, lib.Id, "目录条目");
+        byDirectory.DirectoryPath = "/mnt/depth/ALBUM-42";
+        var byFile = await SeedItemAsync(h.Db, lib.Id, "文件条目");
+        byFile.DirectoryPath = "/mnt/other";
+        await h.Db.SaveChangesAsync();
+        h.Db.MediaFiles.Add(new MediaFile
+        {
+            ItemId = byFile.Id,
+            Path = "/mnt/other/Season/Deep-File-77.mkv",
+            CreatedAt = Now,
+        });
+        await h.Db.SaveChangesAsync();
+
+        // 小写关键词也要命中大写标题/路径：SQLite 的 instr 区分大小写，不能直接 Contains。
+        var directoryList = await h.Libs.ListItemsAsync(
+            new MediaItemQuery { Keyword = "album-42", PerPage = 50 }, Admin);
+        var fileList = await h.Libs.ListItemsAsync(
+            new MediaItemQuery { Keyword = "deep-file-77", PerPage = 50 }, Admin);
+        var global = await h.Catalog.SearchAsync("deep-file-77", 12, Admin);
+
+        await Assert.That(directoryList.Data!.Content.Single().Id).IsEqualTo(byDirectory.Id);
+        await Assert.That(fileList.Data!.Content.Single().Id).IsEqualTo(byFile.Id);
+        await Assert.That(global.Data!.Items.Single().Id).IsEqualTo(byFile.Id);
+    }
+
+    [Test]
     public async Task Search_Respects_Limit_Per_Group()
     {
         using var h = new Harness();

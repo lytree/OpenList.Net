@@ -30,6 +30,10 @@ export interface Obj {
   type: ObjType
   /** 挂载点容量等详情，仅存储根目录返回。 */
   mount_details?: MountDetails
+  /** 搜索结果的完整 VFS 路径；普通当前目录列表不返回此字段。 */
+  path?: string
+  /** 搜索结果的真实父目录（用于展示位置）。 */
+  parent?: string
   /** 前端本地状态：列表选中。 */
   selected?: boolean
 }

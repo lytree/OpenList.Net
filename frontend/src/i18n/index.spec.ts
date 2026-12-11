@@ -14,6 +14,8 @@ describe("i18n", () => {
   it("按点路径取值", () => {
     expect(t("login.login")).toBe("Login")
     expect(t("global.nav_home")).toBe("Home")
+    expect(t("home.search.scope_current")).toBe("Current folder")
+    expect(t("home.search.location")).toBe("Location")
   })
 
   it("支持双花括号插值（现有字典的主流写法）", () => {

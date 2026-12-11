@@ -159,6 +159,9 @@ export type SearchNode = {
   size: number
   path: string
   type: number
+  modified?: string | null
+  thumb?: string | null
+  sign?: string | null
 }
 
 export const fsSearch = (
@@ -168,15 +171,28 @@ export const fsSearch = (
   scope = 0,
   page = 1,
   per_page = 100,
+  recursive = true,
+  signal?: AbortSignal,
+  sort?: string,
+  order?: string,
+  imageOnly = false,
 ): Promise<Resp<{ content: SearchNode[]; total: number }>> =>
-  http.post<{ content: SearchNode[]; total: number }>("/fs/search", {
-    parent,
-    keywords,
-    scope,
-    page,
-    per_page,
-    password,
-  })
+  http.post<{ content: SearchNode[]; total: number }>(
+    "/fs/search",
+    {
+      parent,
+      keywords,
+      scope,
+      page,
+      per_page,
+      password,
+      recursive,
+      sort,
+      order,
+      image_only: imageOnly,
+    },
+    { signal },
+  )
 
 export const fsPutFile = (
   path: string,

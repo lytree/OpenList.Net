@@ -29,10 +29,11 @@ export default defineComponent({
   props: {
     objs: { type: Array as PropType<Obj[]>, default: () => [] },
     mode: { type: String as PropType<"grid" | "image">, default: "grid" },
-    /** 已选中的文件名列表（父组件的唯一真源）。 */
+    /** 已选中的行标识（普通目录为文件名，搜索结果为完整路径）。 */
     selected: { type: Array as PropType<string[]>, default: () => [] },
     path: { type: String, default: "/" },
     selectable: { type: Boolean, default: true },
+    showLocation: { type: Boolean, default: false },
   },
   emits: {
     open: (_obj: Obj) => true,
@@ -52,11 +53,20 @@ export default defineComponent({
     const thumbFailed = ref(new Set<string>())
     const imageFailed = ref(new Set<string>())
 
+    function rowKey(obj: Obj) {
+      return obj.path || obj.name
+    }
+
+    function fullPath(obj: Obj) {
+      return obj.path || pathJoin(props.path, obj.name)
+    }
+
     function thumbSrc(obj: Obj): string {
       if (obj.is_dir) return ""
-      if (obj.thumb && !thumbFailed.value.has(obj.name)) return obj.thumb
-      if (obj.type === ObjType.IMAGE && !imageFailed.value.has(obj.name)) {
-        return downloadLink(pathJoin(props.path, obj.name), obj.sign)
+      const key = rowKey(obj)
+      if (obj.thumb && !thumbFailed.value.has(key)) return obj.thumb
+      if (obj.type === ObjType.IMAGE && !imageFailed.value.has(key)) {
+        return downloadLink(fullPath(obj), obj.sign)
       }
       return ""
     }
@@ -89,11 +99,12 @@ export default defineComponent({
 
     /** 记录一条加载失败的图：先淘汰缩略图，再淘汰原图，第三次才交给图标。 */
     function onImageError(obj: Obj) {
-      if (obj.thumb && !thumbFailed.value.has(obj.name)) {
-        thumbFailed.value = new Set([...thumbFailed.value, obj.name])
+      const key = rowKey(obj)
+      if (obj.thumb && !thumbFailed.value.has(key)) {
+        thumbFailed.value = new Set([...thumbFailed.value, key])
         return
       }
-      imageFailed.value = new Set([...imageFailed.value, obj.name])
+      imageFailed.value = new Set([...imageFailed.value, key])
     }
 
     return () => {
@@ -103,15 +114,17 @@ export default defineComponent({
       return (
         <div class={props.mode === "image" ? "ol-grid ol-grid-image" : "ol-grid"}>
           {visible.value.map((obj) => {
-            const checked = props.selected.includes(obj.name)
+            const key = rowKey(obj)
+            const checked = props.selected.includes(key)
             const src = thumbSrc(obj)
             const srcset = obj.thumb && src === obj.thumb ? thumbSrcSet(obj.thumb) : undefined
             const Icon = fallbackIcon(obj)
+            const directory = obj.parent || (obj.path ? obj.path.slice(0, obj.path.lastIndexOf("/")) : "")
             return (
               <div
-                key={obj.name}
+                key={key}
                 class={{ "ol-grid-card": true, "is-selected": checked }}
-                title={obj.name}
+                title={props.showLocation && directory ? `${obj.name}\n${directory}` : obj.name}
                 onClick={() => emit("open", obj)}
                 onContextmenu={(ev: MouseEvent) => {
                   ev.preventDefault()
@@ -147,6 +160,9 @@ export default defineComponent({
                   )}
                 </div>
                 <div class="ol-grid-name">{obj.name}</div>
+                {props.showLocation && directory && (
+                  <div class="ol-grid-location" title={directory}>{directory}</div>
+                )}
               </div>
             )
           })}

@@ -1041,6 +1041,10 @@ public sealed class FileSystemService : IFileSystemService
             results = results.Where(row => CanAccessSearchResult(row, user, metas, req.Password)).ToList();
         }
 
+        if (req.ImageOnly)
+            results = results.Where(row => row.Obj.IsDir || row.Obj.Type == TypeImage).ToList();
+        results = SortSearchResults(results, req.Sort, req.Order);
+
         var total = results.Count;
         // 镜像 Go 的 PageReq.Validate()：page<1 → 1；per_page<1 → int.MaxValue（返回全部）。
         var page = Math.Max(1, req.Page);
@@ -1056,8 +1060,57 @@ public sealed class FileSystemService : IFileSystemService
             Size = row.Obj.Size,
             Path = UPath.Combine(row.Parent, row.Obj.Name).ToString(),
             Type = row.Obj.Type,
+            Modified = row.Obj.Modified,
+            Thumb = row.Obj.Thumb,
+            Sign = row.Obj.Sign,
         });
+        await EnrichSearchNodesAsync(nodes, ct);
         return Resp<SearchResp>.Ok(new SearchResp { Content = nodes, Total = total });
+    }
+
+    /// <summary>
+    /// 只为当前页结果补签名与缩略图。搜索遍历阶段不解析签名上下文，避免为可能被分页丢弃的
+    /// 大量命中读设置/存储；深层结果必须按各自完整路径判断，不能沿用搜索根目录的签名。
+    /// </summary>
+    internal async Task EnrichSearchNodesAsync(IReadOnlyList<SearchNode> nodes, CancellationToken ct)
+    {
+        if (nodes.Count == 0 || (_signs is null && _thumbs is null)) return;
+        foreach (var node in nodes)
+        {
+            var signCtx = await ResolveSignContextAsync(node.Path, ct);
+            if (!node.IsDir && _signs is not null && signCtx.NeedSign)
+                node.Sign = _signs.Sign(node.Path, signCtx.ExpireAt);
+            if (_thumbs is null) continue;
+            var driver = _mount.FindDriverForPath(node.Path);
+            var allowsThumb = driver is not IThumbnailSwitch thumbSwitch || thumbSwitch.ThumbnailEnabled;
+            node.Thumb = _thumbs.Build(node.Path, node.Name, node.Size, node.IsDir, signCtx, allowsThumb);
+        }
+    }
+
+    /// <summary>搜索排序：目录恒在前，随后按选定字段；同名按完整路径稳定排序。</summary>
+    private static List<(Obj Obj, UPath Parent)> SortSearchResults(
+        List<(Obj Obj, UPath Parent)> results, string? sort, string? order)
+    {
+        if (string.IsNullOrWhiteSpace(sort)) return results;
+        var desc = string.Equals(order, "desc", StringComparison.OrdinalIgnoreCase);
+        // 目录分组键始终升序（false 在前），只有选定字段受方向影响。
+        var ordered = results.OrderBy(r => !r.Obj.IsDir);
+        ordered = sort switch
+        {
+            "size" => desc
+                ? ordered.ThenByDescending(r => r.Obj.Size)
+                : ordered.ThenBy(r => r.Obj.Size),
+            "modified" => desc
+                ? ordered.ThenByDescending(r => r.Obj.Modified)
+                : ordered.ThenBy(r => r.Obj.Modified),
+            _ => desc
+                ? ordered.ThenByDescending(r => r.Obj.Name, StringComparer.OrdinalIgnoreCase)
+                : ordered.ThenBy(r => r.Obj.Name, StringComparer.OrdinalIgnoreCase),
+        };
+        return ordered
+            .ThenBy(r => r.Obj.Name, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(r => UPath.Combine(r.Parent, r.Obj.Name).ToString(), StringComparer.Ordinal)
+            .ToList();
     }
 
     /// <summary>

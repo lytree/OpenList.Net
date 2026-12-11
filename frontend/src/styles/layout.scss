@@ -704,8 +704,62 @@ html.dark .ol-auth-blob {
  * 选择器要压过 `.ui-input` 的 `width: 100%`（同权重时后者后注入 → 会赢），
  * 否则输入框在 flex 行里被撑成整条宽度，把后面的按钮全挤到第二行。 */
 .ol-files-bar .ol-files-search {
-  width: 200px;
-  flex: 0 0 200px;
+  width: 180px;
+  flex: 0 1 180px;
+}
+
+.ol-files-search-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.ol-files-search-scope {
+  width: 126px;
+  flex: 0 0 126px;
+}
+
+.ol-result-location {
+  display: block;
+  overflow: hidden;
+  color: var(--ol-text-muted);
+  font-size: var(--ol-fs-meta);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ol-result-location:hover {
+  color: var(--ol-primary);
+  text-decoration: underline;
+}
+
+.ol-files-search-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 180px;
+  color: var(--ol-text-muted);
+  font-size: 13px;
+}
+
+.ol-row-location,
+.ol-grid-location {
+  margin-top: 2px;
+  overflow: hidden;
+  color: var(--ol-text-muted);
+  font-size: 11px;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ol-grid-location {
+  padding: 0 10px 8px;
+  margin-top: -4px;
 }
 
 .ol-files-sort {

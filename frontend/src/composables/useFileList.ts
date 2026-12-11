@@ -1,10 +1,10 @@
 import { computed, ref, watch } from "vue"
 import { useRoute, useRouter } from "vue-router"
-import { fsGet, fsList } from "~/api/fs"
+import { fsGet, fsList, fsSearch, type SearchNode } from "~/api/fs"
 import { ObjType, type FsGetData, type Obj } from "~/api/types"
 import { useSettingsStore } from "~/stores/settings"
 import { filterObjs, paginate, PAGE_SIZES } from "~/utils/list"
-import { standardizePath } from "~/utils/path"
+import { pathDir, pathJoin, standardizePath } from "~/utils/path"
 
 export type SortKey = "name" | "size" | "modified"
 export type SortOrder = "asc" | "desc"
@@ -35,6 +35,18 @@ export function useFileList() {
   const settings = useSettingsStore()
 
   const path = computed(() => standardizePath(String(route.query.path ?? "/")))
+  /** 搜索关键词是 URL 真源：从全局搜索/收藏等入口可直接带 `?q=` 到某个目录。 */
+  const keyword = ref(String(route.query.q ?? ""))
+  /** current=仅当前层；tree=当前目录及子目录；all=从站点根递归。 */
+  const searchScope = ref<"current" | "tree" | "all">(
+    route.query.scope === "current" || route.query.scope === "all" ? route.query.scope : "tree",
+  )
+  const searchResults = ref<Obj[]>([])
+  const searchTotal = ref(0)
+  const searchError = ref("")
+  const searchDone = ref(false)
+  let searchGeneration = 0
+  let searchTimer: ReturnType<typeof setTimeout> | null = null
   const password = ref("")
 
   const state = ref<ViewState>("loading")
@@ -52,9 +64,7 @@ export function useFileList() {
   const sortKey = ref<SortKey>("name")
   const sortOrder = ref<SortOrder>("asc")
 
-  /** 目录内过滤词（文件名子串，大小写不敏感）。 */
-  const keyword = ref("")
-  /** 当前页（1 基）。pageSize<=0 时无意义。 */
+  /** 当前页（1 基）。搜索时是服务端页码，浏览时是客户端分页页码。 */
   const page = ref(1)
   /**
    * 每页条数：跟随站点设置 `default_page_size`（Public 设置，默认 30）。
@@ -74,8 +84,13 @@ export function useFileList() {
    */
   const paged = computed(() => settings.get("pagination_type") !== "all")
 
-  /** 目录恒在前，再按选定字段排序；同名时退化为名字比较，保证顺序稳定。 */
+  /** 关键词非空时进入搜索模式；即使结果暂时为空，也不再显示“空目录”。 */
+  const filtering = computed(() => (keyword.value ?? "").trim().length > 0)
+  const searchLoading = ref(false)
+
+  /** 普通目录在前端排序；搜索结果已由后端对完整命中集排序并分页。 */
   const sortedObjs = computed(() => {
+    if (filtering.value) return searchResults.value
     const factor = sortOrder.value === "asc" ? 1 : -1
     return [...objs.value].sort((a, b) => {
       if (a.is_dir !== b.is_dir) return a.is_dir ? -1 : 1
@@ -88,23 +103,34 @@ export function useFileList() {
     })
   })
 
-  /** 过滤后的全集（分页的输入，也是「共 N 项」里 N 的来源之一）。 */
+  /**
+   * 浏览模式再做一次当前层过滤；搜索结果已经由后端按关键词匹配，不能再过滤
+   * （后端还可能匹配目录路径等扩展字段，二次按文件名过滤会把结果删掉）。
+   */
   const filteredObjs = computed(() => {
+    if (filtering.value) return sortedObjs.value
     const matched = filterObjs(sortedObjs.value, keyword.value)
     if (kindFilter.value === "all") return matched
     return matched.filter((obj) => obj.is_dir || obj.type === ObjType.IMAGE)
   })
 
-  /** 当前页要渲染的条目。排序/过滤/分页三者共用这一条流水线。 */
-  const pagedObjs = computed(() =>
-    paginate(filteredObjs.value, page.value, paged.value ? pageSize.value : 0),
-  )
+  /** 搜索走服务端分页；普通目录保持一次取全量后的客户端排序/分页。 */
+  const pagedObjs = computed(() => {
+    if (filtering.value) {
+      const size = paged.value ? pageSize.value : 0
+      return {
+        // 服务端已按页返回；这里不能再按当前页切片。
+        items: filteredObjs.value,
+        total: searchTotal.value,
+        pages: size > 0 ? Math.max(1, Math.ceil(searchTotal.value / size)) : 1,
+        page: page.value,
+      }
+    }
+    return paginate(filteredObjs.value, page.value, paged.value ? pageSize.value : 0)
+  })
 
   /** 供 UI 直接用：当前页的可见条目。 */
   const viewObjs = computed(() => pagedObjs.value.items)
-
-  /** 过滤是否生效（用于「无匹配结果」与「目录为空」两种空态的区分）。 */
-  const filtering = computed(() => (keyword.value ?? "").trim().length > 0)
 
   /**
    * 内容类型过滤。图墙视图下只保留「目录 + 图片」，
@@ -159,12 +185,103 @@ export function useFileList() {
     directUploadTools.value = listResp.data.direct_upload_tools
     page.value = 1
     state.value = "folder"
+    // page 在 state 仍为 loading 时重置，watcher 不会发搜索；这里明确补一次。
+    if (filtering.value) void runSearch()
+  }
+
+  /** SearchNode 缺少 modified 时补空串，兼容普通 Obj 渲染。 */
+  function toObj(node: SearchNode): Obj {
+    const fullPath = node.path || pathJoin(node.parent || "/", node.name)
+    return {
+      ...node,
+      path: fullPath,
+      modified: node.modified ?? "",
+      thumb: node.thumb ?? "",
+    } as Obj
+  }
+
+  function searchRoot() {
+    return searchScope.value === "all" ? "/" : path.value
+  }
+
+  async function runSearch() {
+    const q = keyword.value.trim()
+    if (!q || state.value !== "folder") return
+    const generation = ++searchGeneration
+    if (searchTimer) {
+      clearTimeout(searchTimer)
+      searchTimer = null
+    }
+    searchLoading.value = true
+    searchDone.value = false
+    searchError.value = ""
+    try {
+      const size = paged.value ? pageSize.value : 0
+      const resp = await fsSearch(
+        searchRoot(),
+        q,
+        password.value,
+        0,
+        page.value,
+        // 0 在后端表示返回全部；分页模式使用当前每页条数。
+        size || 0,
+        searchScope.value !== "current",
+        undefined,
+        sortKey.value,
+        sortOrder.value,
+        kindFilter.value === "image",
+      )
+      if (generation !== searchGeneration) return
+      if (resp.code === 403) {
+        state.value = "need-password"
+        return
+      }
+      if (resp.code !== 200) {
+        searchError.value = resp.message
+        searchResults.value = []
+        searchTotal.value = 0
+        return
+      }
+      searchResults.value = (resp.data?.content ?? []).map(toObj)
+      searchTotal.value = resp.data?.total ?? searchResults.value.length
+      searchDone.value = true
+    } catch (error) {
+      if (generation !== searchGeneration) return
+      searchError.value = (error as Error)?.message || "search failed"
+      searchResults.value = []
+      searchTotal.value = 0
+    } finally {
+      if (generation === searchGeneration) searchLoading.value = false
+    }
+  }
+
+  function scheduleSearch() {
+    if (searchTimer) clearTimeout(searchTimer)
+    searchTimer = setTimeout(() => void runSearch(), 300)
+  }
+
+  function syncSearchQuery() {
+    const q = keyword.value.trim()
+    void router.replace({
+      path: route.path,
+      query: {
+        ...route.query,
+        q: q || undefined,
+        scope: q && searchScope.value !== "tree" ? searchScope.value : undefined,
+      },
+    })
   }
 
   /** 进入新路径（写入 URL，由 watch 触发加载，保证「状态只跟 URL 走」）。 */
   function go(target: string, replace = false) {
     const next = standardizePath(target)
-    const query = { ...route.query, path: next === "/" ? undefined : next }
+    const query = {
+      ...route.query,
+      path: next === "/" ? undefined : next,
+      // 打开结果后回到普通目录浏览，避免新目录仍带着原关键词显示搜索态。
+      q: undefined,
+      scope: undefined,
+    }
     return replace ? router.replace({ path: route.path, query }) : router.push({ path: route.path, query })
   }
 
@@ -189,21 +306,69 @@ export function useFileList() {
    * 这样刷新/复制链接/前进后退都能回到同一个视图，且只保留一套类型判定逻辑。
    */
   function open(obj: Obj) {
-    return go(`${path.value === "/" ? "" : path.value}/${obj.name}`)
+    const target = obj.path || pathJoin(path.value, obj.name)
+    return go(target)
   }
 
-  // 只依赖 path：密码提交/手动刷新走 load()，避免 watch 里再判断一次来源
+  /** 搜索结果可能来自任意子目录，所有文件操作都必须使用它自己的完整路径。 */
+  function objPath(obj: Obj) {
+    return obj.path || pathJoin(path.value, obj.name)
+  }
+
+  // 只依赖 path：密码提交/手动刷新走 load()，避免 watch 里再判断一次来源。
+  // q 不随目录变化清空，因此「全部资源」搜索可以在跳转后保留关键词（go 会主动清除）。
   watch(path, () => {
-    // 换目录时过滤词与页码必须重置：否则会带着上一个目录的关键字把新目录过滤成空列表。
-    keyword.value = ""
     page.value = 1
     void load()
   }, { immediate: true })
 
-  // 过滤词或每页条数变化时回到第 1 页；删除文件后总数变小导致页码越界也靠下面夹回来。
-  watch([keyword, pageSize], () => (page.value = 1))
-  // 切换图墙会改变可见集合，同样要回第 1 页（否则可能停在已不存在的第 3 页）。
-  watch(kindFilter, () => (page.value = 1))
+  // 浏览器前进/后退或外部入口改变 ?q= 时，同步回输入框与范围选择器。
+  watch(
+    () => route.query.q,
+    (value) => {
+      const next = String(value ?? "")
+      if (next !== keyword.value) keyword.value = next
+    },
+  )
+  watch(
+    () => route.query.scope,
+    (value) => {
+      const next = value === "current" || value === "all" ? value : "tree"
+      if (next !== searchScope.value) searchScope.value = next
+    },
+  )
+
+  // 关键词 / 范围变化：回第 1 页、同步 URL 并防抖发起新搜索。
+  watch([keyword, searchScope], () => {
+    const wasFirstPage = page.value === 1
+    if (!wasFirstPage) page.value = 1
+    syncSearchQuery()
+    // 从第 2 页回到第 1 页时 page watcher 会立即搜索；这里不再叠加防抖请求。
+    if (filtering.value) {
+      if (wasFirstPage) scheduleSearch()
+    } else {
+      searchGeneration++
+      searchResults.value = []
+      searchTotal.value = 0
+      searchError.value = ""
+      searchDone.value = false
+      searchLoading.value = false
+    }
+  })
+  // 每页条数变化时回第 1 页；搜索需要按新的 pageSize 重新请求服务端。
+  watch(pageSize, () => {
+    page.value = 1
+    if (filtering.value) scheduleSearch()
+  })
+  watch(page, (next, previous) => {
+    if (next !== previous && filtering.value && state.value === "folder") void runSearch()
+  })
+  // 图墙过滤与排序在搜索时属于服务端查询条件；变化后回到第 1 页重新请求全集。
+  watch([kindFilter, sortKey, sortOrder], () => {
+    const wasFirstPage = page.value === 1
+    if (!wasFirstPage) page.value = 1
+    if (filtering.value && wasFirstPage) scheduleSearch()
+  })
   watch(
     () => pagedObjs.value.page,
     (p) => {
@@ -222,7 +387,13 @@ export function useFileList() {
     pagedObjs,
     viewObjs,
     keyword,
+    searchScope,
+    searchLoading,
+    searchError,
+    searchDone,
     filtering,
+    objPath,
+    searchNow: runSearch,
     kindFilter,
     page,
     pageSize,

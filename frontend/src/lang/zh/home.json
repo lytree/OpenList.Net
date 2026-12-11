@@ -353,6 +353,17 @@
   "search": {
     "search": "搜索",
     "no_result": "暂无结果",
+    "placeholder": "搜索文件名",
+    "scope": "搜索范围",
+    "scope_current": "当前目录",
+    "scope_tree": "当前及子目录",
+    "scope_all": "全部资源",
+    "location": "所在目录",
+    "open_location": "打开所在目录",
+    "loading": "正在搜索子目录…",
+    "no_results": "没有找到匹配「{{keyword}}」的文件或文件夹",
+    "failed": "搜索失败：{{message}}",
+    "result_count": "{{count}} 个结果",
     "scopes": {
       "all": "全部",
       "folder": "文件夹",

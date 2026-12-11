@@ -371,6 +371,25 @@ public class SearchServiceTests
         await Assert.That(allowed.Data!.Total).IsEqualTo(1);
     }
 
+    [Test]
+    public async Task SearchDatabaseAsync_Recursive_Does_Not_Include_Sibling_Prefix_Path()
+    {
+        await using var fixture = new Fixture();
+        fixture.SetDatabaseBackend();
+        await fixture.AddIndexEntry("/movies", "root-hit.mkv");
+        await fixture.AddIndexEntry("/movies/album", "child-hit.mkv");
+        await fixture.AddIndexEntry("/movies2", "outside-hit.mkv");
+
+        var admin = new User { Id = 2, Username = "p" };
+        var result = await fixture.Search.SearchAsync(
+            new SearchReq { Parent = "/movies", Keywords = "hit", Recursive = true, PerPage = 50 },
+            admin);
+
+        await Assert.That(result.Data!.Total).IsEqualTo(2);
+        await Assert.That(result.Data.Content.Select(n => n.Path).OrderBy(p => p))
+            .IsEquivalentTo(new[] { "/movies/album/child-hit.mkv", "/movies/root-hit.mkv" });
+    }
+
     // ---------------- 增量更新按父目录串行化（parent lock） ----------------
 
     [Test]

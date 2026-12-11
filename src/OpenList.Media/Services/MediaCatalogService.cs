@@ -267,9 +267,19 @@ public sealed class MediaCatalogService : IMediaCatalogService
         // 否则搜索页会泄漏私有库里的条目（游客能从计数与维度建议里看出它们存在）。
         var items = await LoadVisibleItemsAsync(null, user, ct);
         var visibleIds = items.Select(i => i.Id).ToHashSet();
+        // 源文件路径只用于“哪些条目命中”，不能把私有库文件路径直接放进搜索响应。
+        var needle = term.ToLowerInvariant();
+        var pathMatchedIds = visibleIds.Count == 0
+            ? new HashSet<long>()
+            : (await _db.MediaFiles.AsNoTracking()
+                .Where(f => visibleIds.Contains(f.ItemId) && f.Path.ToLower().Contains(needle))
+                .Select(f => f.ItemId)
+                .Distinct()
+                .ToListAsync(ct)).ToHashSet();
 
         var matchedItems = items
-            .Where(i => Contains(i.Title, term) || Contains(i.OriginalTitle, term) || Contains(i.Code, term))
+            .Where(i => Contains(i.Title, term) || Contains(i.OriginalTitle, term) || Contains(i.Code, term)
+                || Contains(i.DirectoryPath, term) || pathMatchedIds.Contains(i.Id))
             // 标题命中的排在只有番号/原名命中的前面；同组内新片在前。
             .OrderByDescending(i => Contains(i.Title, term))
             .ThenByDescending(i => i.Year ?? 0)

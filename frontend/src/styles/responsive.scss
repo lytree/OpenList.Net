@@ -111,8 +111,18 @@
     justify-content: flex-start;
   }
 
+  .ol-files-search-group {
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+  }
+
   .ol-files-search {
     width: 100% !important;
+    flex: 1 1 100%;
+  }
+
+  .ol-files-search-scope {
+    width: 100%;
     flex: 1 1 100%;
   }
 

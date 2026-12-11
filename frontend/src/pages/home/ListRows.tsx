@@ -23,9 +23,11 @@ export default defineComponent({
   name: "FileListRows",
   props: {
     objs: { type: Array as PropType<Obj[]>, default: () => [] },
-    /** 已选中的文件名（父组件的 `ops.selected` 是唯一真源）。 */
+    /** 已选中的行标识（普通目录为文件名，搜索结果为完整路径）。 */
     selected: { type: Array as PropType<string[]>, default: () => [] },
     selectable: { type: Boolean, default: true },
+    /** 搜索态显示每个结果的真实父目录。 */
+    showLocation: { type: Boolean, default: false },
     /** 行内菜单项。父组件按对象类型与权限算好后传入。 */
     actions: { type: Function as PropType<(obj: Obj) => RowAction[]>, required: true },
   },
@@ -39,10 +41,12 @@ export default defineComponent({
     return () => (
       <div class="ol-rowlist">
         {props.objs.map((obj) => {
-          const checked = props.selected.includes(obj.name)
+          const rowKey = obj.path || obj.name
+          const checked = props.selected.includes(rowKey)
+          const directory = obj.parent || (obj.path ? obj.path.slice(0, obj.path.lastIndexOf("/")) : "")
           return (
             <div
-              key={obj.name}
+              key={rowKey}
               class={{ "ol-row": true, "is-selected": checked }}
               onClick={() => emit("open", obj)}
               onContextmenu={(ev: MouseEvent) => {
@@ -62,6 +66,9 @@ export default defineComponent({
               <ThumbIcon class="ol-row-icon" obj={obj} size={36} iconSize={20} />
               <div class="ol-row-main">
                 <div class="ol-row-name">{obj.name}</div>
+                {props.showLocation && directory && (
+                  <div class="ol-row-location" title={directory}>{directory}</div>
+                )}
                 <div class="ol-row-meta">
                   <span>{obj.is_dir ? "文件夹" : humanSize(obj.size)}</span>
                   <span class="ol-row-dot">·</span>

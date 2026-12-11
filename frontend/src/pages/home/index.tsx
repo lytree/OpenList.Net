@@ -12,6 +12,8 @@ import {
   UiEmpty,
   UiIcon,
   UiInput,
+  UiSelect,
+  UiSelectOption,
   UiSpace,
   UiTag,
   UiToggleGroup,
@@ -64,7 +66,7 @@ import UploadPanel from "~/pages/home/upload/UploadPanel"
 import { PreviewHost } from "~/pages/home/previews"
 import { humanSize, formatTime } from "~/utils/format"
 import { downloadLink, thunderLink } from "~/utils/link"
-import { pathJoin, pathSegments } from "~/utils/path"
+import { pathDir, pathSegments } from "~/utils/path"
 import { mediaSearchLocation } from "~/utils/mediaLinks"
 import { t } from "~/i18n"
 import type { Obj } from "~/api/types"
@@ -116,7 +118,12 @@ export default defineComponent({
     const ctxMenu = ref<{ x: number; y: number; items: ContextMenuItem[] } | null>(null)
 
     function objPath(obj: Obj) {
-      return pathJoin(files.path.value, obj.name)
+      return files.objPath(obj)
+    }
+
+    /** 搜索结果的父目录；普通当前目录行不展示这一列。 */
+    function resultDirectory(obj: Obj) {
+      return obj.parent || (obj.path ? pathDir(obj.path) : files.path.value)
     }
 
     function copyObjLink(obj: Obj) {
@@ -166,7 +173,7 @@ export default defineComponent({
           items.push({ key: "package", label: "打包下载", handler: () => openDialog("package-download", [obj]) })
         }
       }
-      if (writable.value) {
+      if (canManageResults.value) {
         items.push(
           { key: "rename", label: t("ops.rename"), divided: true, handler: () => void promptRename(obj) },
           { key: "move", label: t("ops.move_to"), handler: () => openPicker("move", [obj]) },
@@ -180,6 +187,13 @@ export default defineComponent({
           })
         }
         items.push({ key: "delete", label: t("ops.delete"), danger: true, handler: () => void confirmRemove([obj]) })
+      } else if (obj.path && resultDirectory(obj) !== files.path.value) {
+        items.push({
+          key: "open_location",
+          label: t("home.search.open_location"),
+          divided: true,
+          handler: () => void files.go(resultDirectory(obj)),
+        })
       }
       return items
     }
@@ -190,7 +204,7 @@ export default defineComponent({
         { key: "refresh", label: t("global.refresh"), handler: () => void files.refresh() },
         { key: "select_all", label: t("home.toolbar.select_all"), handler: () => tableRef.value?.toggleAllSelection() },
       ]
-      if (writable.value) {
+      if (writable.value && !files.filtering.value) {
         items.unshift(
           { key: "mkdir", label: t("ops.new_folder"), handler: () => void promptMkdir() },
           { key: "new_file", label: "新建文件", handler: () => openDialog("new-file") },
@@ -199,7 +213,7 @@ export default defineComponent({
           { key: "remove_empty_dir", label: "删除空目录", handler: () => openDialog("remove-empty-dir") },
         )
       }
-      if (clipboard.value && writable.value) {
+      if (clipboard.value && writable.value && !files.filtering.value) {
         items.splice(2, 0, {
           key: "paste",
           label: `${t("global.paste")} (${clipboard.value.objs.length})`,
@@ -232,24 +246,26 @@ export default defineComponent({
 
     useShortcuts({
       onSelectAll: () => {
-        if (files.state.value !== "folder") return
+        if (files.state.value !== "folder" || files.filtering.value) return
         // 列表交给 VexTable（保证勾选框同步）；网格与手机卡片行没有表格实例，直接写选择数组。
         if (mode.value === "list" && !isPhone.value) tableRef.value?.toggleAllSelection()
         else ops.selected.value = [...files.viewObjs.value]
       },
       onDelete: () => {
-        if (writable.value && ops.selected.value.length > 0) void confirmRemove(ops.selected.value)
+        if (canManageResults.value && ops.selected.value.length > 0) void confirmRemove(ops.selected.value)
       },
       onRename: () => {
-        if (writable.value && ops.selected.value.length === 1) void promptRename(ops.selected.value[0])
+        if (canManageResults.value && ops.selected.value.length === 1) void promptRename(ops.selected.value[0])
       },
       onCopy: () => {
-        if (ops.selected.value.length > 0) clipboard.value = { mode: "copy", objs: [...ops.selected.value] }
+        if (!files.filtering.value && ops.selected.value.length > 0) clipboard.value = { mode: "copy", objs: [...ops.selected.value] }
       },
       onCut: () => {
-        if (writable.value && ops.selected.value.length > 0) clipboard.value = { mode: "move", objs: [...ops.selected.value] }
+        if (canManageResults.value && ops.selected.value.length > 0) clipboard.value = { mode: "move", objs: [...ops.selected.value] }
       },
-      onPaste: () => void pasteClipboard(),
+      onPaste: () => {
+        if (!files.filtering.value) void pasteClipboard()
+      },
       onEscape: () => {
         if (ops.selected.value.length > 0) {
           // 走表格的 clearSelection 让勾选框与状态同步；网格视图直接清数组。
@@ -334,10 +350,13 @@ export default defineComponent({
      * 选择态的唯一真源是 `ops.selected`（Obj[]）；网格视图按名字比对。
      * 两个视图写同一个数组，所以「列表里勾了几项 → 切网格继续勾」不会丢。
      */
-    const selectedNames = computed(() => ops.selected.value.map((obj) => obj.name))
+    const selectedNames = computed(() =>
+      ops.selected.value.map((obj) => (files.filtering.value && obj.path ? obj.path : obj.name)),
+    )
 
     function toggleSelect(obj: Obj, checked: boolean) {
-      const rest = ops.selected.value.filter((item) => item.name !== obj.name)
+      const key = files.objPath(obj)
+      const rest = ops.selected.value.filter((item) => files.objPath(item) !== key)
       ops.selected.value = checked ? [...rest, obj] : rest
     }
 
@@ -352,7 +371,7 @@ export default defineComponent({
         const table = tableRef.value
         if (!table) return
         const names = new Set(selectedNames.value)
-        files.viewObjs.value.forEach((row) => table.toggleRowSelection(row, names.has(row.name)))
+        files.viewObjs.value.forEach((row) => table.toggleRowSelection(row, names.has(files.filtering.value ? files.objPath(row) : row.name)))
       },
       { immediate: true },
     )
@@ -360,17 +379,25 @@ export default defineComponent({
     const segments = computed(() => pathSegments(files.path.value, t("global.nav_home")))
     /** 目录本身为空（不是被过滤词筛成空）。 */
     const isEmpty = computed(
-      () => files.state.value === "folder" && files.objs.value.length === 0,
+      () => !files.filtering.value && files.state.value === "folder" && files.objs.value.length === 0,
     )
-    /** 目录有内容，但当前过滤词一条都没命中 —— 空态文案要区分这两种情况。 */
+    /** 有关键词但没有可见结果（含图墙类型过滤后为空），与“空目录”分开提示。 */
     const noMatch = computed(
       () =>
         files.state.value === "folder" &&
-        files.objs.value.length > 0 &&
+        !files.searchLoading.value &&
         files.filtering.value &&
-        files.filteredObjs.value.length === 0,
+        files.filteredObjs.value.length === 0 &&
+        (files.searchDone.value || files.objs.value.length > 0),
     )
     const writable = computed(() => files.canWrite.value)
+    /** 跨目录搜索结果不能套用“当前目录 + 文件名”的批量写接口。 */
+    const canManageResults = computed(() => writable.value && !files.filtering.value)
+    const searchScopeOptions = computed(() => [
+      { value: "current", label: t("home.search.scope_current") },
+      { value: "tree", label: t("home.search.scope_tree") },
+      { value: "all", label: t("home.search.scope_all") },
+    ])
 
     const sortOptions: { value: SortKey; label: string }[] = [
       { value: "name", label: t("global.name") },
@@ -466,6 +493,9 @@ export default defineComponent({
         case "copy_link":
           await copyObjLink(obj)
           break
+        case "open_location":
+          await files.go(resultDirectory(obj))
+          break
         case "thunder":
           openWithThunder(obj)
           break
@@ -550,14 +580,35 @@ export default defineComponent({
                 分组之后主按钮只剩一个（上传），其余是图标或菜单。 */}
             <div class="ol-bar-right">
               {files.state.value === "folder" && (
-                <UiInput
-                  v-model={files.keyword.value}
-                  class="ol-files-search"
-                  size="small"
-                  placeholder="在当前目录筛选"
-                  clearable={true}
-                  v-slots={{ prefix: () => <UiIcon><Search /></UiIcon> }}
-                />
+                <div class="ol-files-search-group">
+                  <UiInput
+                    v-model={files.keyword.value}
+                    class="ol-files-search"
+                    size="small"
+                    placeholder={t("home.search.placeholder")}
+                    clearable={true}
+                    v-slots={{ prefix: () => <UiIcon><Search /></UiIcon> }}
+                    onKeydown={(event: KeyboardEvent) => {
+                      if (event.key === "Enter" && !event.isComposing) {
+                        event.preventDefault()
+                        if (files.keyword.value.trim()) void files.searchNow()
+                      }
+                    }}
+                  />
+                  <UiSelect
+                    modelValue={files.searchScope.value}
+                    size="xs"
+                    class="ol-files-search-scope"
+                    aria-label={t("home.search.scope")}
+                    onUpdate:modelValue={(value: string) => {
+                      files.searchScope.value = value as "current" | "tree" | "all"
+                    }}
+                  >
+                    {searchScopeOptions.value.map((item) => (
+                      <UiSelectOption key={item.value} value={item.value} label={item.label} />
+                    ))}
+                  </UiSelect>
+                </div>
               )}
               {/*
                 视图切换用自研的 UiToggleGroup（分段控件）而不是 ElButtonGroup：
@@ -583,9 +634,9 @@ export default defineComponent({
                 </UiToggleGroup>
               )}
 
-              {writable.value && files.state.value === "folder" && <span class="ol-bar-sep" />}
+              {canManageResults.value && files.state.value === "folder" && <span class="ol-bar-sep" />}
 
-              {writable.value && files.state.value === "folder" && (
+              {canManageResults.value && files.state.value === "folder" && (
                 <UiTooltip content={t("ops.new_folder")} placement="bottom">
                   <UiButton size="small" onClick={promptMkdir}>
                     <UiIcon>
@@ -594,7 +645,7 @@ export default defineComponent({
                   </UiButton>
                 </UiTooltip>
               )}
-              {writable.value && files.state.value === "folder" && (
+              {canManageResults.value && files.state.value === "folder" && (
                 <UiButton size="small" type="primary" onClick={() => (uploadVisible.value = true)}>
                   <UiIcon style={{ marginRight: "4px" }}>
                     <Upload />
@@ -602,7 +653,7 @@ export default defineComponent({
                   {t("home.upload.upload_files")}
                 </UiButton>
               )}
-              {writable.value && files.state.value === "folder" && (
+              {canManageResults.value && files.state.value === "folder" && (
                 <UiDropdown
                   trigger="click"
                   onCommand={(cmd: string) => openDialog(cmd as DialogKey)}
@@ -700,9 +751,11 @@ export default defineComponent({
                   面包屑 + 计数，多一个标签就会把控件挤到第二行。 */}
               {files.state.value === "folder" && (
                 <UiTag size="small" class="ol-count-tag">
-                  {files.pagedObjs.value.total === files.total.value
-                    ? `共 ${files.total.value} 项`
-                    : `显示 ${files.pagedObjs.value.total} / ${files.total.value} 项`}
+                  {files.filtering.value
+                    ? t("home.search.result_count", { count: files.pagedObjs.value.total })
+                    : files.pagedObjs.value.total === files.total.value
+                      ? `共 ${files.total.value} 项`
+                      : `显示 ${files.pagedObjs.value.total} / ${files.total.value} 项`}
                 </UiTag>
               )}
               {clipboard.value && (
@@ -718,7 +771,7 @@ export default defineComponent({
             </div>
           </div>
 
-          {ops.selected.value.length > 0 && (
+          {ops.selected.value.length > 0 && !files.filtering.value && (
             <div class="ol-batch-bar">
               <span class="ol-batch-count">
                 {t("ops.selected_count", { count: ops.selected.value.length })}
@@ -784,7 +837,9 @@ export default defineComponent({
           bodyStyle={{
             // 列表/网格自己贴边（表格自带分割线，网格自带 padding）；空态与预览要留白。
             padding:
-              files.state.value === "folder" && !isEmpty.value && !noMatch.value ? "0" : "20px",
+              files.state.value === "folder" && !isEmpty.value && !noMatch.value && !files.searchError.value
+                ? "0"
+                : "20px",
           }}
         >
           {files.state.value === "loading" && (
@@ -861,16 +916,32 @@ export default defineComponent({
             </div>
           )}
 
-          {noMatch.value && (
-            <UiEmpty description={`没有匹配「${files.keyword.value}」的条目`} />
+          {files.searchError.value && (
+            <UiAlert
+              type="error"
+              showIcon={true}
+              title={t("home.search.failed", { message: files.searchError.value })}
+              closable={false}
+            />
           )}
 
-          {files.state.value === "folder" && !isEmpty.value && !noMatch.value && mode.value === "list" && !isPhone.value && (
+          {noMatch.value && (
+            <UiEmpty description={t("home.search.no_results", { keyword: files.keyword.value.trim() })} />
+          )}
+
+          {files.searchLoading.value && files.filtering.value && (
+            <div class="ol-files-search-loading">
+              <UiIcon class="is-loading" size={18}><Refresh /></UiIcon>
+              <span>{t("home.search.loading")}</span>
+            </div>
+          )}
+
+          {files.state.value === "folder" && !isEmpty.value && !noMatch.value && !files.searchError.value && mode.value === "list" && !isPhone.value && (
             <VexTable
               ref={tableRef}
               class="ol-files-table"
               data={files.viewObjs.value}
-              rowKey="name"
+              rowKey={files.filtering.value ? "path" : "name"}
               size="small"
               style={{ width: "100%" }}
               onSelection-change={(rows: Obj[]) => (ops.selected.value = rows)}
@@ -878,8 +949,8 @@ export default defineComponent({
                 openRowCtx(row as Obj, event)
               }
             >
-              {writable.value && <VexColumn type="selection" width={42} />}
-              <VexColumn label={t("global.name")} minWidth={280}>
+              {canManageResults.value && <VexColumn type="selection" width={42} />}
+              <VexColumn label={t("global.name")} minWidth={files.filtering.value ? 240 : 280}>
                 {{
                   default: ({ row }) => {
                     const obj = row as unknown as Obj
@@ -892,6 +963,28 @@ export default defineComponent({
                   },
                 }}
               </VexColumn>
+              {files.filtering.value && (
+                <VexColumn label={t("home.search.location")} minWidth={180}>
+                  {{
+                    default: ({ row }) => {
+                      const obj = row as unknown as Obj
+                      const directory = resultDirectory(obj)
+                      return (
+                        <span
+                          class="ol-result-location"
+                          title={directory}
+                          onClick={(event: MouseEvent) => {
+                            event.stopPropagation()
+                            void files.go(directory)
+                          }}
+                        >
+                          {directory || "/"}
+                        </span>
+                      )
+                    },
+                  }}
+                </VexColumn>
+              )}
               <VexColumn label="大小" width={130}>
                 {{
                   default: ({ row }) => {
@@ -948,7 +1041,8 @@ export default defineComponent({
             <FileListRows
               objs={files.viewObjs.value}
               selected={selectedNames.value}
-              selectable={writable.value}
+              selectable={canManageResults.value}
+              showLocation={files.filtering.value}
               actions={rowActions}
               onOpen={(obj: Obj) => openObj(obj)}
               onToggle={(obj: Obj, checked: boolean) => toggleSelect(obj, checked)}
@@ -957,13 +1051,14 @@ export default defineComponent({
             />
           )}
 
-          {files.state.value === "folder" && !isEmpty.value && !noMatch.value && mode.value !== "list" && (
+          {files.state.value === "folder" && !isEmpty.value && !noMatch.value && !files.searchError.value && mode.value !== "list" && (
             <FileGridView
               objs={files.viewObjs.value}
               mode={mode.value === "image" ? "image" : "grid"}
               selected={selectedNames.value}
               path={files.path.value}
-              selectable={writable.value}
+              selectable={canManageResults.value}
+              showLocation={files.filtering.value}
               onOpen={(obj: Obj) => openObj(obj)}
               onToggle={(obj: Obj, checked: boolean) => toggleSelect(obj, checked)}
               onContextmenu={(obj: Obj, ev: MouseEvent) => openRowCtx(obj, ev)}

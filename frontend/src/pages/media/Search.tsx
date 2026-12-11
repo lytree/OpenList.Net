@@ -152,6 +152,14 @@ export default defineComponent({
       void router.push({ name: "media-library", query: { keyword: keyword.value.trim() } })
     }
 
+    /** 文件结果只预览前几条；完整递归结果与分页在资源库搜索页查看。 */
+    function openAllFiles() {
+      void router.push({
+        name: "files",
+        query: { q: keyword.value.trim(), scope: "all" },
+      })
+    }
+
     const chipLink = (kind: "studios" | "series", id: number) =>
       kind === "studios"
         ? { name: "media-studio", params: { id } }
@@ -342,6 +350,13 @@ export default defineComponent({
                           </RouterLink>
                         )
                       })}
+                      {fileResults.value.length >= LIMIT ? (
+                        <div class="ol-search-more">
+                          <UiButton size="small" text={true} onClick={openAllFiles}>
+                            {t("media.view_all_files")}
+                          </UiButton>
+                        </div>
+                      ) : null}
                     </div>,
                   )
                 : null}

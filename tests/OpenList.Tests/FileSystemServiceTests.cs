@@ -315,6 +315,32 @@ public class FileSystemServiceTests
     }
 
     [Test]
+    public async Task SearchAsync_ImageFilter_And_Sort_Apply_Before_Pagination()
+    {
+        var (mount, svc, _) = Setup();
+        mount.Root.CreateDirectory("/test/deep");
+        await WriteFileAsync(mount, "/test/a-match.txt", new byte[] { 1, 2, 3 });
+        await WriteFileAsync(mount, "/test/deep/b-match.png", new byte[] { 1 });
+        await WriteFileAsync(mount, "/test/deep/c-match.jpg", new byte[] { 1, 2 });
+
+        var images = await svc.SearchAsync(new SearchReq
+        {
+            Parent = "/test", Keywords = "match", ImageOnly = true,
+            Sort = "size", Order = "desc", Page = 1, PerPage = 1,
+        }, TestUser);
+
+        await Assert.That(images.Data!.Total).IsEqualTo(2);
+        await Assert.That(images.Data.Content.Single().Name).IsEqualTo("c-match.jpg");
+
+        var second = await svc.SearchAsync(new SearchReq
+        {
+            Parent = "/test", Keywords = "match", ImageOnly = true,
+            Sort = "size", Order = "desc", Page = 2, PerPage = 1,
+        }, TestUser);
+        await Assert.That(second.Data!.Content.Single().Name).IsEqualTo("b-match.png");
+    }
+
+    [Test]
     public async Task RemoveEmptyDirectoryAsync_Removes_Empty_SubDirs_Keeps_Parent()
     {
         var (mount, svc, _) = Setup();

@@ -353,6 +353,17 @@
   "search": {
     "search": "Search",
     "no_result": "No result yet",
+    "placeholder": "Search file names",
+    "scope": "Search scope",
+    "scope_current": "Current folder",
+    "scope_tree": "Folder and subfolders",
+    "scope_all": "All resources",
+    "location": "Location",
+    "open_location": "Open containing folder",
+    "loading": "Searching subfolders…",
+    "no_results": "No files or folders match “{{keyword}}”",
+    "failed": "Search failed: {{message}}",
+    "result_count": "{{count}} results",
     "scopes": {
       "all": "All",
       "folder": "Folder",

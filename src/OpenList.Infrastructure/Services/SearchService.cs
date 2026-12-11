@@ -189,9 +189,11 @@ public sealed class SearchService : ISearchService
     {
         // 根据 search_index 设置决定后端。
         var backend = await GetSettingAsync("search_index", "none");
-        if (!string.Equals(backend, "database", StringComparison.OrdinalIgnoreCase))
+        if (!string.Equals(backend, "database", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(req.Sort, "modified", StringComparison.OrdinalIgnoreCase))
         {
             // none / bleve（未实现）→ 实时文件系统搜索。
+            // 索引没有 modified 列；按修改时间排序时也必须走实时枚举，不能拿 Id/名称冒充时间。
             return await _fs.SearchAsync(req, user, ct);
         }
 
@@ -214,7 +216,12 @@ public sealed class SearchService : ISearchService
         var q = db.SearchIndex.AsNoTracking()
             .Where(e => EF.Functions.Like(e.Name, kw, "\\"));
         if (req.Recursive)
-            q = q.Where(e => e.Parent == "/" || e.Parent.StartsWith(parent));
+        {
+            // 必须带目录分隔符做前缀：直接 StartsWith("/Movies") 会把
+            // /Movies2 甚至 /Movies-old 的结果也算进 /Movies 的子树。
+            var parentPrefix = parent == "/" ? "/" : parent + "/";
+            q = q.Where(e => e.Parent == parent || e.Parent.StartsWith(parentPrefix));
+        }
         else
             q = q.Where(e => e.Parent == parent);
 
@@ -236,10 +243,29 @@ public sealed class SearchService : ISearchService
 
         // 过滤后重新计算总数与分页（对齐 Go 的 SearchFiltered 分页语义）。
         var filtered = rows.Where(node => CanAccessNode(node, req, user, metasByPath)).ToList();
+        if (req.ImageOnly)
+            filtered = filtered.Where(node => node.IsDir || node.Type == 5).ToList();
+        if (!string.IsNullOrWhiteSpace(req.Sort))
+        {
+            var desc = string.Equals(req.Order, "desc", StringComparison.OrdinalIgnoreCase);
+            IOrderedEnumerable<SearchNode> ordered = filtered.OrderBy(node => !node.IsDir);
+            ordered = req.Sort switch
+            {
+                "size" => desc
+                    ? ordered.ThenByDescending(node => node.Size)
+                    : ordered.ThenBy(node => node.Size),
+                _ => desc
+                    ? ordered.ThenByDescending(node => node.Name, StringComparer.OrdinalIgnoreCase)
+                    : ordered.ThenBy(node => node.Name, StringComparer.OrdinalIgnoreCase),
+            };
+            filtered = ordered.ThenBy(node => node.Path, StringComparer.Ordinal).ToList();
+        }
         var total = filtered.Count;
         var page = Math.Max(1, req.Page);
         var perPage = req.PerPage < 1 ? int.MaxValue : req.PerPage;
         var paged = filtered.Skip((page - 1) * perPage).Take(perPage).ToList();
+        if (_fs is FileSystemService liveFs)
+            await liveFs.EnrichSearchNodesAsync(paged, ct);
 
         return Resp<SearchResp>.Ok(new SearchResp { Content = paged, Total = total });
     }
@@ -659,7 +685,8 @@ public sealed class SearchService : ISearchService
     {
         if (string.IsNullOrWhiteSpace(path)) return "/";
         if (!path.StartsWith('/')) path = "/" + path;
-        return path.TrimEnd('/');
+        var normalized = path.TrimEnd('/');
+        return normalized.Length == 0 ? "/" : normalized;
     }
 
     /// <summary>拼接父目录与名称，保证根目录下只输出单个斜杠。</summary>
