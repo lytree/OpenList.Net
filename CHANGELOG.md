@@ -3,6 +3,30 @@
 本项目遵循语义化版本，发布包由 `v*` tag 触发构建（见 `.github/workflows/release.yml`）。
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，日期为 tag 创建日期。
 
+## [0.6.0] - 2026-12-12
+
+首个 0.6 稳定版，包含 `0.6.0-beta.13` 至 `0.6.0-beta.19` 的全部内容（逐条细节见下方各 beta 条目）。
+
+### 新增
+
+- **资源库多层级递归搜索**：搜索框可切换「当前目录 / 当前及子目录 / 全部资源」，结果由服务端分页、排序并应用图片筛选；每条结果显示真实所在目录，桌面表格、手机列表和图墙均可使用完整路径打开、下载与生成缩略图，关键词和范围同步到 URL。全局媒体搜索中的文件结果可一键进入完整的资源库搜索页。
+- **播放器换成「B 站观感」+ 弹幕**：控制条按播放控制、时间、弹幕、倍速、音量、画中画与全屏分组，新增画面下方弹幕发送栏；新增 Canvas 弹幕引擎（轨道预排布、透明度 / 字号 / 速度 / 显示区域 / 屏蔽词可调），支持视频同目录 `.danmaku.xml` / `.json` 自动加载与按 BV 号 / av 号拉取；多集提供常驻选集侧栏，窄屏自动折到画面下方，并统一桌面与手机端图标尺寸。
+- **整库逻辑备份与还原**：按表导出 `payload.bin` + 清单（记录 schema 迁移、排除表与告警），可选口令加密（AES-GCM 分块 + PBKDF2）；还原期间挂起扫描与下载监听等后台任务，还原后作废旧令牌强制重新登录。
+- **刮削三种粒度 + 刮削源可选**：支持单条 / 单个视频 / 勾选批量，三处入口共用同一个源选择对话框（TMDB 或番号源）；媒体库支持路径白 / 黑名单，文件可单独开关是否参与刮削。
+- **PDF 预览改用 pdf.js 渲染**（带翻页与缩放）；**JavDB 命中登录墙时降级**，不再让整条番号源链失败。
+
+### 变更
+
+- **品牌配色换成「雾白紫」跨端设计系统**：主色由高饱和紫罗兰 `#7C4DFF` 换为烟霞紫 `#9D8EC7`，品牌底上的文字改暮霭深紫；前端 token 层整份重写（品牌 11 阶、晨曦微金 6 阶、语义色双轨），桌面端 Avalonia 浅 / 深两套字典同步换色，自定义主色按亮度自动挑 on-brand 前景，旧主色自动迁移到新调色板。
+- **深色主题两轮收敛**：先去掉铺满画布的紫调、改中性黑灰阶，再按品牌晴岚紫 297° 加回极淡冷墨（彩度 0.011~0.014），并补齐晨曦微金暗色阶梯、选区、滚动条与浮层高光；桌面端同步重映射到同一套海拔。
+- **媒体库搜索覆盖更多元数据**：除标题外还可匹配原始标题、番号、条目目录与源文件名，并修复 SQLite 下小写英文关键词漏匹配大写标题的问题；顶部全局媒体搜索使用同一匹配口径。
+- **刮削入口收口到管理台**：新增「媒体条目」页（按库 / 状态 / 关键词筛选与分页，行内刮削单条、展开后刮削单个视频），客户访问界面只保留浏览与播放。
+
+### 修复
+
+- 修正数据库索引递归搜索时 `/Movies` 误包含 `/Movies2` 的路径前缀问题；按修改时间排序的搜索自动回退实时文件系统；搜索结果按各自完整路径生成签名与缩略图参数，并避免把跨目录条目误当作当前目录条目执行批量写操作。
+- 补齐暗色下的界面配色：22 处「主色当正文」改用 `--ol-brand-text`，6 处品牌实底白字改 `--ol-text-on-brand`，`ui-switch` 与海报占位块补描边，favicon 换成新配色。
+
 ## [0.6.0-beta.19] - 2026-12-12
 
 ### 新增
@@ -153,7 +177,14 @@
 
 - 前端整体观感对齐 shadcn/ui，移除 Element Plus，表格引擎保留 vxe。
 
-[未发布]: https://github.com/lytree/OpenList.Net/compare/v0.6.0-beta.13...main
+[未发布]: https://github.com/lytree/OpenList.Net/compare/v0.6.0...main
+[0.6.0]: https://github.com/lytree/OpenList.Net/releases/tag/v0.6.0
+[0.6.0-beta.19]: https://github.com/lytree/OpenList.Net/releases/tag/v0.6.0-beta.19
+[0.6.0-beta.18]: https://github.com/lytree/OpenList.Net/releases/tag/v0.6.0-beta.18
+[0.6.0-beta.17]: https://github.com/lytree/OpenList.Net/releases/tag/v0.6.0-beta.17
+[0.6.0-beta.16]: https://github.com/lytree/OpenList.Net/releases/tag/v0.6.0-beta.16
+[0.6.0-beta.15]: https://github.com/lytree/OpenList.Net/releases/tag/v0.6.0-beta.15
+[0.6.0-beta.14]: https://github.com/lytree/OpenList.Net/releases/tag/v0.6.0-beta.14
 [0.6.0-beta.13]: https://github.com/lytree/OpenList.Net/releases/tag/v0.6.0-beta.13
 [0.5.0-beta.16]: https://github.com/lytree/OpenList.Net/releases/tag/v0.5.0-beta.16
 [0.5.0-beta.15]: https://github.com/lytree/OpenList.Net/releases/tag/v0.5.0-beta.15
