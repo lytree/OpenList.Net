@@ -3,6 +3,23 @@
 本项目遵循语义化版本，发布包由 `v*` tag 触发构建（见 `.github/workflows/release.yml`）。
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，日期为 tag 创建日期。
 
+## [0.6.1] - 2026-12-13
+
+### 新增
+
+- **播放器「自定义清晰度」（本地盘按需 HLS 转码）**：控制条新增清晰度按钮，可选原画 / 360P / 480P / 720P / 1080P / 2K / 4K，只列出不高于源分辨率的档位（避免选高反而更糊），切档保留播放位置与播放状态。后端新增 `GET|POST /api/fs/video_qualities` 查询可用档位、`/p?type=hls`（分片带 `q` / `seg`）下发 m3u8 播放列表与 mpegts 分片：**无会话状态**，按 6 秒一片、每个分片请求独立拉起一次 ffmpeg（`-ss` 定位 + `-t` 限长），任意拖动都从目标时间点直接起编；分片落临时目录缓存复用，同时编码的分片数受 CPU 核数约束，排队超时返回 503 / `busy`。只对**本地盘**生效：驱动需同时声明 `IVideoTranscodeSwitch` 与 `IFileSystemLocalPath`；云盘、ffmpeg 缺失或探测不到时长时返回 `enabled=false` + 原因，前端完全不渲染清晰度入口。
+- 本地驱动新增 `transcode` 挂载配置项（默认开启），关掉后该挂载下的视频不再提供自定义清晰度。
+
+### 变更
+
+- 播放器工具栏与观感继续对齐 B 站：音量滑杆改为音量图标上方弹出的**竖排浮层**，不再横向撑开挤压其他按钮；宽屏 / 沉浸模式的标题区改为两行信息块，按钮换成半透明玻璃底并提高 hover 对比；控制条 3 秒无操作收起时，只要焦点仍在控制条内就不隐藏。
+- 选集侧栏显示「当前集 / 总集数」，切集时自动把当前集滚动进可视区域（只滚列表，不卷动详情页）。
+- 连播与切集落地即播：`MediaPlayer` 新增 `autoplay`，详情页与播放列表切集不再停在首帧等第二次点击；两个页面不再用 `key` 重建播放器，改为就地换源，全屏 / 宽屏状态得以保留。
+
+### 移除
+
+- 移除播放器画面下方的弹幕发送条（本地即时弹幕）：「发送」只进当前画面、刷新即失，本站也不是弹幕服务端，保留入口容易让用户误以为已公开上传。弹幕开关、设置面板、在线拉取与本地 `.danmaku.xml` / `.json` 加载全部保留。
+
 ## [0.6.0] - 2026-12-12
 
 首个 0.6 稳定版，包含 `0.6.0-beta.13` 至 `0.6.0-beta.19` 的全部内容（逐条细节见下方各 beta 条目）。
@@ -177,7 +194,8 @@
 
 - 前端整体观感对齐 shadcn/ui，移除 Element Plus，表格引擎保留 vxe。
 
-[未发布]: https://github.com/lytree/OpenList.Net/compare/v0.6.0...main
+[未发布]: https://github.com/lytree/OpenList.Net/compare/v0.6.1...main
+[0.6.1]: https://github.com/lytree/OpenList.Net/releases/tag/v0.6.1
 [0.6.0]: https://github.com/lytree/OpenList.Net/releases/tag/v0.6.0
 [0.6.0-beta.19]: https://github.com/lytree/OpenList.Net/releases/tag/v0.6.0-beta.19
 [0.6.0-beta.18]: https://github.com/lytree/OpenList.Net/releases/tag/v0.6.0-beta.18
