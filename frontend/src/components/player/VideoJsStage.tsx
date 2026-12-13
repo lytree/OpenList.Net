@@ -9,6 +9,7 @@ import {
 } from "vue"
 import videojs from "video.js"
 import "video.js/dist/video-js.css"
+import "~/styles/player.scss"
 import zhCN from "video.js/dist/lang/zh-CN.json"
 import { locale, t } from "~/i18n"
 import {

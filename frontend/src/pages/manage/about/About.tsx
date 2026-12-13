@@ -1,6 +1,7 @@
 import { computed, defineComponent, onMounted, ref } from "vue"
 import { UiAlert, UiButton, UiCard, UiEmpty, UiIcon, UiTag } from "~/ui"
 import { Refresh } from "~/ui/icons"
+import "~/styles/about-extra.scss"
 import { systemInfo, type SystemInfo } from "~/api/system"
 import { formatTime } from "~/utils/format"
 import {

@@ -10,6 +10,7 @@ import {
 } from "~/ui"
 import { VexTable, VexColumn } from "~/components/table"
 import { Coin, Odometer, Refresh, Search, VideoCamera } from "~/ui/icons"
+import "~/styles/dashboard-extra.scss"
 import { getIndexProgress, getScanProgress, listStorages } from "~/api/admin"
 import {
   mediaListScrapeTasks,

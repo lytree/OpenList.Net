@@ -10,6 +10,7 @@ import {
   toast,
 } from "~/ui"
 import { Download, Upload } from "~/ui/icons"
+import "~/styles/backup-extra.scss"
 import {
   createStorage,
   listMetas,
