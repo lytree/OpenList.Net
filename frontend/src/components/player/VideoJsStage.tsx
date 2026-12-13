@@ -116,6 +116,11 @@ export default defineComponent({
     /** 选集导航：没有上/下一集时对应按钮置灰。 */
     hasPrev: { type: Boolean, default: false },
     hasNext: { type: Boolean, default: false },
+    /**
+     * 外部触发的一次重新加载（点「重试」时递增）。
+     * 用计数器而不是布尔：同一次换源可能连续重试多次，每次都要生效。
+     */
+    reloadKey: { type: Number, default: 0 },
   },
   emits: {
     /** 元数据加载完，片长已知。 */
@@ -125,7 +130,10 @@ export default defineComponent({
     /** 用户拖动 / 跳转。 */
     seek: () => true,
     ended: () => true,
-    error: () => true,
+    /** 所有恢复手段都失败：参数是最接近的原因文本（可能为空）。 */
+    error: (_reason: string) => true,
+    /** 某档清晰度播不了，已自动退回原画（参数是失败的档位 id）。 */
+    qualityFallback: (_qualityId: string) => true,
     /** 请求切换宽屏；真正的状态写回由父组件完成。 */
     theaterChange: (_open: boolean) => true,
     /** 弹幕已落盘（参数是 VFS 路径），父组件据此刷新本地弹幕清单。 */
@@ -141,7 +149,7 @@ export default defineComponent({
     let player: VjsPlayer | null = null
     let startAtConsumed = false
 
-    // ---- 清晰度（按需转码） ----------------------------------------------
+    // ---- 清晰度（按需转码）与换源恢复 --------------------------------------
     /** 当前文件可用的转码档位；空数组表示不渲染清晰度入口（云盘 / 挂载关闭 / 无 ffmpeg）。 */
     const qualities = ref<VideoQualityOption[]>([])
     /** 当前播放档位：<c>original</c> 表示直接播原文件。 */
@@ -149,6 +157,41 @@ export default defineComponent({
     const qualityOpen = ref(false)
     /** 请求序号：切集很快时丢弃上一集的迟到响应。 */
     let qualityRequest = 0
+
+    /**
+     * 换源重试预算（毫秒）：第一档给网络抖动 / 分片临时 5xx，第二档给「刚才那一下太急」。
+     * 两次都失败才认为这一档不可用 —— 而不是让用户看到一个已经死掉的播放器。
+     */
+    const SWITCH_RETRY_DELAYS = [600, 1800]
+
+    /**
+     * 一次换源的上下文。
+     *
+     * 每次换源 `switchSeq` 递增，之后所有异步回调（loadedmetadata / error / 定时重试）
+     * 都先比对序号 —— 连续快速切档、暂停中切档、换集时旧请求迟到，全靠这一条丢弃。
+     */
+    interface SwitchContext {
+      seq: number
+      qualityId: string
+      /** 换源前的位置（秒）；0 表示从头（切集）。 */
+      restore: number
+      /** 换源前是否在播；恢复后据此决定要不要自动播。 */
+      wasPlaying: boolean
+      /** 换源前的倍速：Video.js 换 src 不会保留它。 */
+      rate: number
+      /** 已重试次数。 */
+      attempt: number
+    }
+
+    let switchSeq = 0
+    let active: SwitchContext = {
+      seq: 0,
+      qualityId: "original",
+      restore: 0,
+      wasPlaying: false,
+      rate: 1,
+      attempt: 0,
+    }
 
     async function loadQualities() {
       const path = props.filePath
@@ -180,32 +223,125 @@ export default defineComponent({
       return url.origin === location.origin ? `${url.pathname}${url.search}` : url.toString()
     }
 
+    /** 第 `attempt` 次尝试的地址：重试时加 nonce，避免浏览器 / 中间层复用上一次的失败结果。 */
+    function sourceFor(id: string, attempt: number): string {
+      const base = id === "original" ? props.src : qualitySrc(id)
+      if (attempt <= 0) return base
+      const url = new URL(base, location.origin)
+      url.searchParams.set("_r", String(attempt))
+      return url.origin === location.origin ? `${url.pathname}${url.search}` : url.toString()
+    }
+
+    function typeFor(id: string): string {
+      return id === "original" ? guessType(props.src) : "application/x-mpegURL"
+    }
+
     /**
-     * 切清晰度：记住位置与播放态，换源后回到同一秒继续播。
-     * 换源走 Video.js 自己的 `src()`，不会重建播放器外壳（全屏/宽屏都保持不变）。
+     * 换源：记住位置 / 播放态 / 倍速 → 换地址 → 元数据到位后恢复。
+     *
+     * 换源走 Video.js 自己的 `src()`，**不重建播放器外壳**（全屏、宽屏、弹幕画布都保持不变）。
+     * `consumeStart` 决定父组件传下来的续播位置要不要消费：手动换档要「保留当前位置」，
+     * 切集则要「消费新的 startAt」。
      */
+    function switchSource(
+      id: string,
+      options: { time?: number; play?: boolean; consumeStart?: boolean } = {},
+    ) {
+      const p = player
+      if (!p) return
+      const seq = ++switchSeq
+      const restore = options.time ?? p.currentTime() ?? 0
+      active = {
+        seq,
+        qualityId: id,
+        restore: restore > 0 ? restore : 0,
+        wasPlaying: options.play ?? !p.paused(),
+        rate: p.playbackRate() ?? 1,
+        attempt: 0,
+      }
+      if (options.consumeStart) startAtConsumed = true
+      loadSource(active)
+    }
+
+    /** 按当前上下文发一次请求；失败与否交给 `onSourceError` 决定重试还是降级。 */
+    function loadSource(context: SwitchContext) {
+      const p = player
+      if (!p) return
+      const seq = context.seq
+      p.src({ src: sourceFor(context.qualityId, context.attempt), type: typeFor(context.qualityId) })
+      p.one("loadedmetadata", () => {
+        if (seq !== switchSeq) return
+        if (context.restore > 0) {
+          try {
+            p.currentTime(context.restore)
+          } catch {
+            // 元数据刚到位时个别浏览器会拒绝 seek，忽略即可
+          }
+        }
+        p.playbackRate(context.rate)
+        if (context.wasPlaying) void p.play()?.catch(() => undefined)
+      })
+    }
+
+    /**
+     * 源出错：同一档按预算重试 → 仍失败则退回原画（上一可用档）→ 最后才报错。
+     * 全程不销毁外壳，用户不会因为一次换源失败被赶出播放器。
+     */
+    function onSourceError(seq: number) {
+      const p = player
+      if (!p || seq !== switchSeq) return
+      const context = active
+
+      if (context.attempt < SWITCH_RETRY_DELAYS.length) {
+        const delay = SWITCH_RETRY_DELAYS[context.attempt] ?? 0
+        context.attempt += 1
+        // 出错后 tech 可能已经把当前位置重置为 0：保留出错前更靠后的那个位置
+        context.restore = Math.max(context.restore, p.currentTime() || 0)
+        window.setTimeout(() => {
+          if (seq === switchSeq) loadSource(context)
+        }, delay)
+        return
+      }
+
+      if (context.qualityId !== "original") {
+        const failed = context.qualityId
+        qualityId.value = "original"
+        qualityOpen.value = false
+        syncControlStates()
+        emit("qualityFallback", failed)
+        switchSource("original", {
+          time: context.restore,
+          play: context.wasPlaying,
+          consumeStart: true,
+        })
+        return
+      }
+
+      emit("error", p.error()?.message ?? "")
+    }
+
+    /** 切清晰度：换源后回到同一秒继续播；同档重复点不动作。 */
     function applyQuality(id: string) {
       const p = player
       if (!p) return
       qualityOpen.value = false
       if (id === qualityId.value) return
       qualityId.value = id
-      const seconds = p.currentTime() ?? 0
-      const wasPlaying = !p.paused()
-      const src = qualitySrc(id)
-      p.src({
-        src,
-        type: id === "original" ? guessType(props.src) : "application/x-mpegURL",
-      })
-      p.one("loadedmetadata", () => {
-        try {
-          p.currentTime(seconds)
-        } catch {
-          // 元数据刚到位时个别浏览器会拒绝 seek，忽略即可
-        }
-        if (wasPlaying) void p.play()?.catch(() => undefined)
-      })
       syncControlStates()
+      switchSource(id, { consumeStart: true })
+    }
+
+    /** 外部「重试」：按当前档位重新加载，位置与播放态保持。 */
+    function reloadSource() {
+      const p = player
+      if (!p) return
+      switchSource(qualityId.value, {
+        // 出错后 tech 的 currentTime 可能已经是 0：退回父组件给的续播位置，
+        // 免得「点重试」变成「从头再看一遍」。
+        time: p.currentTime() || props.startAt || 0,
+        play: !p.paused(),
+        consumeStart: true,
+      })
     }
 
     // ---- 弹幕 ------------------------------------------------------------
@@ -706,7 +842,8 @@ export default defineComponent({
         if (player === p) emit("ended")
       })
       p.on("error", () => {
-        if (player === p && p.error()) emit("error")
+        // 初次加载产生的 error 也走同一条恢复链路：重试 → 降级 → 报错。
+        if (player === p) onSourceError(switchSeq)
       })
       p.on("fullscreenchange", onFullscreenChange)
 
@@ -716,7 +853,7 @@ export default defineComponent({
 
     watch(
       () => props.src,
-      (src) => {
+      () => {
         const p = player
         if (!p) return
         startAtConsumed = false
@@ -731,14 +868,20 @@ export default defineComponent({
         qualityId.value = "original"
         qualityOpen.value = false
         void loadQualities()
-        p.src({ src, type: guessType(src) })
+        // 切集从 0 开始（续播位置由父组件通过 startAt 给），播放态跟 autoplay 走
+        switchSource("original", { time: 0, play: props.autoplay })
         p.poster(props.poster || "")
-        if (props.autoplay) p.one("loadedmetadata", () => void p.play()?.catch(() => undefined))
         syncTracks()
         ensureSprite()
         void loadSprite()
         applyRotation()
       },
+    )
+
+    // 外部点了「重试」：按当前档位重新加载，位置与播放态保持。
+    watch(
+      () => props.reloadKey,
+      () => reloadSource(),
     )
 
     watch(

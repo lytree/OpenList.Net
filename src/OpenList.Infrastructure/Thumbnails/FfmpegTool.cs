@@ -179,8 +179,63 @@ public sealed class FfmpegProcessRunner : IDisposable
         }
     }
 
+    /// <summary>
+    /// 启动一个<b>长跑</b>的 ffmpeg 并立刻返回句柄：调用方可以边等边取产物，也可以随时 <see cref="FfmpegProcessHandle.Kill"/>。
+    /// </summary>
+    /// <remarks>
+    /// 与 <see cref="RunAsync"/> / <see cref="RunToFileAsync"/> 的差别只在「不等进程结束就返回」。
+    /// 分片会话必须这样跑：一次进程连续编出多个分片，产物要一片一片取走，
+    /// 而进程本身只有在窗口编完、没人再看、或服务停止时才结束。
+    /// 超时与外部取消都由句柄自己执行（强杀整棵进程树），进程同样登记在案，服务停止时统一清掉。
+    /// </remarks>
+    /// <param name="exe">可执行文件（绝对路径或 PATH 中的名字）。</param>
+    /// <param name="arguments">参数列表（不含可执行文件本身）。</param>
+    /// <param name="timeout">超时；到点强杀整棵进程树。</param>
+    /// <param name="ct">取消令牌；取消同样强杀。</param>
+    public FfmpegProcessHandle Start(
+        string exe,
+        IReadOnlyList<string> arguments,
+        TimeSpan timeout,
+        CancellationToken ct)
+    {
+        var psi = new ProcessStartInfo(exe)
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardInput = false,
+            // segment muxer 自己写文件，stdout 没有内容；不挂管道就不会有「没人读→写满→子进程阻塞」的风险。
+            RedirectStandardOutput = false,
+            RedirectStandardError = true,
+        };
+        foreach (var arg in arguments) psi.ArgumentList.Add(arg);
+
+        var process = new Process { StartInfo = psi };
+        try
+        {
+            if (!process.Start())
+            {
+                process.Dispose();
+                return FfmpegProcessHandle.NotStarted("failed to start process");
+            }
+        }
+        catch (Exception ex)
+        {
+            process.Dispose();
+            return FfmpegProcessHandle.NotStarted(ex.Message);
+        }
+
+        _running[process.Id] = process;
+        var stderr = process.StandardError.ReadToEndAsync(CancellationToken.None);
+        var handle = new FfmpegProcessHandle(this, process, stderr, timeout, ct);
+        handle.Watch();
+        return handle;
+    }
+
+    /// <summary>进程退出后从登记表里摘掉。</summary>
+    internal void Untrack(int pid) => _running.TryRemove(pid, out _);
+
     /// <summary>强杀某个进程树；已退出时静默忽略。</summary>
-    private static void KillTree(Process process)
+    internal static void KillTree(Process process)
     {
         try
         {
@@ -204,7 +259,7 @@ public sealed class FfmpegProcessRunner : IDisposable
         catch { /* 进程被杀时读端会同步断开，忽略即可 */ }
     }
 
-    private static string Tail(string text)
+    internal static string Tail(string text)
         => string.IsNullOrEmpty(text) ? string.Empty
             : text.Length <= MaxStderrChars ? text
             : text[^MaxStderrChars..];
@@ -219,6 +274,143 @@ public sealed class FfmpegProcessRunner : IDisposable
         }
         _running.Clear();
     }
+}
+
+/// <summary>
+/// 一个已启动、尚未结束的 ffmpeg 进程（<see cref="FfmpegProcessRunner.Start"/> 的返回值）。
+/// <para>
+/// 生命周期刻意不做「等它结束」：连续编码会话要一边跑一边把写完的分片取走，
+/// 所以调用方只在 <see cref="ExitTask"/> 上等，超时与取消由句柄自己强杀整棵进程树。
+/// </para>
+/// </summary>
+public sealed class FfmpegProcessHandle : IDisposable
+{
+    private readonly FfmpegProcessRunner? _runner;
+    private readonly Process? _process;
+    private readonly Task<string>? _stderr;
+    private readonly TimeSpan _timeout;
+    private readonly CancellationToken _external;
+    private readonly TaskCompletionSource<int> _exit = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly string? _startError;
+    private int _timedOut;
+
+    private FfmpegProcessHandle(string startError) => _startError = startError;
+
+    internal FfmpegProcessHandle(
+        FfmpegProcessRunner runner,
+        Process process,
+        Task<string> stderr,
+        TimeSpan timeout,
+        CancellationToken external)
+    {
+        _runner = runner;
+        _process = process;
+        _stderr = stderr;
+        _timeout = timeout;
+        _external = external;
+    }
+
+    /// <summary>进程是否成功启动（false 表示找不到可执行文件 / 无执行权限 / 启动即失败）。</summary>
+    public bool Started => _process is not null;
+
+    /// <summary>启动失败的原因（仅在 <see cref="Started"/> 为 false 时有值）。</summary>
+    public string StartError => _startError ?? "failed to start process";
+
+    /// <summary>进程退出（或被强杀）时完成，值是退出码；被杀时为 -1。</summary>
+    public Task<int> ExitTask => _exit.Task;
+
+    /// <summary>是否因为超过 <c>timeout</c> 被强杀（外部取消不算超时）。</summary>
+    public bool TimedOut => Volatile.Read(ref _timedOut) != 0;
+
+    /// <summary>stderr 的尾部（最多 4KB）；进程还在跑时为空。</summary>
+    public string StandardError
+        => _stderr is { IsCompletedSuccessfully: true } ? FfmpegProcessRunner.Tail(_stderr.Result) : string.Empty;
+
+    /// <summary>强杀整棵进程树；幂等，进程已退出时静默忽略。</summary>
+    public void Kill()
+    {
+        if (_process is null) return;
+        try
+        {
+            if (!_process.HasExited) FfmpegProcessRunner.KillTree(_process);
+        }
+        catch (Exception)
+        {
+            // 判活的瞬间进程自己退了 / 句柄已释放：都不需要处理。
+        }
+    }
+
+    internal static FfmpegProcessHandle NotStarted(string error)
+    {
+        var handle = new FfmpegProcessHandle(error);
+        handle._exit.TrySetResult(-1);
+        return handle;
+    }
+
+    /// <summary>启动后台观察者：超时、取消、退出三个事件都在这里收敛。</summary>
+    internal void Watch() => _ = WatchAsync();
+
+    private async Task WatchAsync()
+    {
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(_external);
+        cts.CancelAfter(_timeout);
+        using var registration = cts.Token.Register(() =>
+        {
+            if (!_external.IsCancellationRequested) Volatile.Write(ref _timedOut, 1);
+            Kill();
+        });
+
+        try
+        {
+            await _process!.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            // 进程句柄已释放 / 被杀：退出码下面统一兜底为 -1。
+        }
+
+        var code = -1;
+        try
+        {
+            if (_process!.HasExited) code = _process.ExitCode;
+        }
+        catch (Exception)
+        {
+            // 同上
+        }
+
+        try
+        {
+            await _stderr!.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            // stderr 读不完不影响退出码
+        }
+
+        try
+        {
+            _runner?.Untrack(_process!.Id);
+        }
+        catch (Exception)
+        {
+            // Id 在进程释放后不可用，忽略。
+        }
+
+        try
+        {
+            _process!.Dispose();
+        }
+        catch (Exception)
+        {
+            // 忽略
+        }
+
+        _exit.TrySetResult(code);
+    }
+
+    /// <summary>只需要「别留下孤儿进程」：真正的清理在 <see cref="WatchAsync"/> 里做。</summary>
+    public void Dispose() => Kill();
 }
 
 /// <summary>

@@ -1193,6 +1193,63 @@ namespace OpenList.Migrations.Sqlite.Migrations
                     b.ToTable("x_media_watch_sessions", (string)null);
                 });
 
+            modelBuilder.Entity("OpenList.Media.Domain.UserMediaFileState", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("AudioTrack")
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT")
+                        .HasJsonPropertyName("audio_track");
+
+                    b.Property<long?>("DurationSeconds")
+                        .HasColumnType("INTEGER")
+                        .HasJsonPropertyName("duration_seconds");
+
+                    b.Property<long>("FileId")
+                        .HasColumnType("INTEGER")
+                        .HasJsonPropertyName("file_id");
+
+                    b.Property<long>("ItemId")
+                        .HasColumnType("INTEGER")
+                        .HasJsonPropertyName("item_id");
+
+                    b.Property<DateTimeOffset?>("LastPlayedAt")
+                        .HasColumnType("TEXT")
+                        .HasJsonPropertyName("last_played_at");
+
+                    b.Property<long>("PositionSeconds")
+                        .HasColumnType("INTEGER")
+                        .HasJsonPropertyName("position_seconds");
+
+                    b.Property<string>("SubtitleTrack")
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT")
+                        .HasJsonPropertyName("subtitle_track");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("TEXT")
+                        .HasJsonPropertyName("updated_at");
+
+                    b.Property<long>("UserId")
+                        .HasColumnType("INTEGER")
+                        .HasJsonPropertyName("user_id");
+
+                    b.Property<bool>("Watched")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId", "FileId")
+                        .IsUnique();
+
+                    b.HasIndex("UserId", "ItemId");
+
+                    b.ToTable("x_user_media_file_states", (string)null);
+                });
+
             modelBuilder.Entity("OpenList.Media.Domain.UserMediaState", b =>
                 {
                     b.Property<long>("Id")

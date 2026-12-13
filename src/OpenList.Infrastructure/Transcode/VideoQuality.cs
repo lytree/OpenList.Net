@@ -48,27 +48,39 @@ public static class VideoQualities
 /// <summary>
 /// HLS 分片布局与播放列表拼装。
 /// <para>
-/// 采用「按需转码」而不是长驻 ffmpeg：播放列表按已知时长一次性列出全部分片，
-/// 每个分片请求单独 fork 一个 ffmpeg 只编码那 6 秒。好处是无会话状态、
-/// 可任意拖动进度（每个分片都能直接从目标时间点起编），进程崩了也不影响别的分片。
+/// 分片时长取「整帧」而不是硬编码 6.000 秒：23.976 / 29.97 这类非整数帧率下，
+/// 6 秒位置上根本没有帧，只能在 6.006 秒处切。若清单按 6.000 秒写、实际按 6.006 秒切，
+/// 一个 60 秒窗口就会多出 0.06 秒 —— 相邻窗口一重叠，播放器每分钟都要丢/重放一小段音频。
+/// 所以按帧率把周期吸附到整帧（25fps → 6.000，23.976fps → 6.006），清单与媒体时间线才真正一致。
 /// </para>
 /// </summary>
 public static class HlsLayout
 {
-    /// <summary>单个分片的时长（秒）。6 秒是 VHS / hls.js 的通用折中。</summary>
+    /// <summary>单个分片的时长（秒）。6 秒是 HLS / hls.js 的通用折中。</summary>
     public const int DefaultSegmentSeconds = 6;
 
+    /// <summary>
+    /// 按源帧率把分片周期吸附到整帧；帧率未知或不合理时退回 <see cref="DefaultSegmentSeconds"/>。
+    /// </summary>
+    /// <param name="fps">源平均帧率（0 表示探测不到）。</param>
+    public static double SegmentSecondsFor(double fps)
+    {
+        if (fps < 5 || fps > 120) return DefaultSegmentSeconds;
+        var frames = Math.Max(1, (int)Math.Round(DefaultSegmentSeconds * fps, MidpointRounding.AwayFromZero));
+        return frames / fps;
+    }
+
     /// <summary>分片总数（至少 1）。</summary>
-    public static int SegmentCount(double duration, int segmentSeconds = DefaultSegmentSeconds)
+    public static int SegmentCount(double duration, double segmentSeconds = DefaultSegmentSeconds)
     {
         if (duration <= 0 || segmentSeconds <= 0) return 0;
         return Math.Max(1, (int)Math.Ceiling(duration / segmentSeconds));
     }
 
     /// <summary>第 <paramref name="index"/> 个分片的时长：最后一篇是余数。</summary>
-    public static double SegmentDuration(double duration, int index, int segmentSeconds = DefaultSegmentSeconds)
+    public static double SegmentDuration(double duration, int index, double segmentSeconds = DefaultSegmentSeconds)
     {
-        var start = index * (double)segmentSeconds;
+        var start = index * segmentSeconds;
         return Math.Max(0.001, Math.Min(segmentSeconds, duration - start));
     }
 
@@ -77,19 +89,24 @@ public static class HlsLayout
     /// </summary>
     /// <param name="duration">片长（秒）。</param>
     /// <param name="segmentUrl">按下标生成分片 URL。</param>
-    /// <param name="segmentSeconds">单片时长（秒）。</param>
+    /// <param name="segmentSeconds">单片时长（秒，已按帧率吸附）。</param>
     public static string BuildPlaylist(
         double duration,
         Func<int, string> segmentUrl,
-        int segmentSeconds = DefaultSegmentSeconds)
+        double segmentSeconds = DefaultSegmentSeconds)
     {
         var count = SegmentCount(duration, segmentSeconds);
         var sb = new StringBuilder(256 + count * 80);
         sb.Append("#EXTM3U\n");
         sb.Append("#EXT-X-VERSION:3\n");
         sb.Append("#EXT-X-PLAYLIST-TYPE:VOD\n");
-        sb.Append("#EXT-X-TARGETDURATION:").Append(segmentSeconds.ToString(CultureInfo.InvariantCulture)).Append('\n');
+        sb.Append("#EXT-X-TARGETDURATION:")
+            .Append(((int)Math.Round(segmentSeconds, MidpointRounding.AwayFromZero)).ToString(CultureInfo.InvariantCulture))
+            .Append('\n');
         sb.Append("#EXT-X-MEDIA-SEQUENCE:0\n");
+        // 每个分片的第一帧都保证是关键帧（-force_key_frames 定在整周期上），
+        // 所以可以声明独立分片：播放器切档、拖动到任意位置都能直接从分片边界起播。
+        sb.Append("#EXT-X-INDEPENDENT-SEGMENTS\n");
         for (var i = 0; i < count; i++)
         {
             var length = SegmentDuration(duration, i, segmentSeconds);

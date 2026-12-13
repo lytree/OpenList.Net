@@ -383,6 +383,10 @@ public sealed class FullBackupTests
     }
 
     [Test]
+    // 这一个用例会启动真实 Web 主机。Serilog 的 ReloadableLogger 是进程级单例、只能冻结一次，
+    // 同进程里并发 build 两个主机就会抛「The logger is already frozen」。因此与其它
+    // 构建主机的用例共用 "WebIntegration" 串行键 —— 不是为了让测试更快，而是为了不崩。
+    [NotInParallel("WebIntegration")]
     public async Task Backup_Endpoints_Require_Auth_And_Return_Zip_And_Errors()
     {
         using var factory = new TestWebAppFactory();

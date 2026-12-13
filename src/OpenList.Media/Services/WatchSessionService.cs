@@ -135,6 +135,27 @@ public sealed class WatchSessionService : IWatchSessionService
 
         await ApplyToStateAsync(user, req.ItemId, session, opened, watchedDelta, seekDelta, ratio, now, ct);
 
+        // 文件级续播点：只有客户端报了 file_id 才写。与条目级聚合同一个事务落库，
+        // 于是「看到哪一集的哪一秒」不会出现会话记了、续播点没动的半截状态。
+        if (req.FileId is { } fileId)
+        {
+            var fileState = await _db.UserMediaFileStates
+                .FirstOrDefaultAsync(s => s.UserId == user.Id && s.FileId == fileId, ct);
+            // 起播那一发上报的位置是「这一集从哪开始」，不是「看到了哪」：对着一个已有进度的
+            // 文件点开播放器、几秒后关掉，不该把续播点抹成 0。收尾信号（closing）才无条件采纳。
+            var position = req.PositionSeconds;
+            if (!req.Closing && position == 0 && fileState?.PositionSeconds > 0)
+                position = fileState.PositionSeconds;
+
+            UserMediaFileStateService.Fold(
+                _db, fileState, user.Id, req.ItemId, fileId,
+                position,
+                duration,
+                // 只有「结束 + 播完」才算这一集看完；进行中的心跳不改这个标记。
+                req.Closing && req.Completed ? true : null,
+                now);
+        }
+
         await _db.SaveChangesAsync(ct);
         return Resp<MediaWatchSession>.Ok(session);
     }

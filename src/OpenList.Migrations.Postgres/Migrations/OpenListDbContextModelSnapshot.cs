@@ -1244,6 +1244,65 @@ namespace OpenList.Migrations.Postgres.Migrations
                     b.ToTable("x_media_watch_sessions", (string)null);
                 });
 
+            modelBuilder.Entity("OpenList.Media.Domain.UserMediaFileState", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<string>("AudioTrack")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasJsonPropertyName("audio_track");
+
+                    b.Property<long?>("DurationSeconds")
+                        .HasColumnType("bigint")
+                        .HasJsonPropertyName("duration_seconds");
+
+                    b.Property<long>("FileId")
+                        .HasColumnType("bigint")
+                        .HasJsonPropertyName("file_id");
+
+                    b.Property<long>("ItemId")
+                        .HasColumnType("bigint")
+                        .HasJsonPropertyName("item_id");
+
+                    b.Property<DateTimeOffset?>("LastPlayedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasJsonPropertyName("last_played_at");
+
+                    b.Property<long>("PositionSeconds")
+                        .HasColumnType("bigint")
+                        .HasJsonPropertyName("position_seconds");
+
+                    b.Property<string>("SubtitleTrack")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasJsonPropertyName("subtitle_track");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasJsonPropertyName("updated_at");
+
+                    b.Property<long>("UserId")
+                        .HasColumnType("bigint")
+                        .HasJsonPropertyName("user_id");
+
+                    b.Property<bool>("Watched")
+                        .HasColumnType("boolean");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId", "FileId")
+                        .IsUnique();
+
+                    b.HasIndex("UserId", "ItemId");
+
+                    b.ToTable("x_user_media_file_states", (string)null);
+                });
+
             modelBuilder.Entity("OpenList.Media.Domain.UserMediaState", b =>
                 {
                     b.Property<long>("Id")

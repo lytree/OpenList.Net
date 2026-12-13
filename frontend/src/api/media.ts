@@ -116,6 +116,37 @@ export interface MediaStatePatch {
   progress_seconds?: number
 }
 
+/**
+ * 文件级观看状态（按文件续播）。
+ *
+ * 与 {@link UserMediaState} 的分工：那个回答「这部片看到哪」，这个回答「这一集看到哪」——
+ * 多集条目、分段影片、同片多版本都靠它区分。只包含播过的文件。
+ */
+export interface UserMediaFileState {
+  id: number
+  user_id: number
+  item_id: number
+  file_id: number
+  /** 最后上报的播放位置（秒）。 */
+  position_seconds: number
+  /** 最后上报的片长（秒）；扫描期探不到时为 null。 */
+  duration_seconds?: number | null
+  /** 这一集是否看完（不是整个条目）。 */
+  watched: boolean
+  audio_track?: string | null
+  subtitle_track?: string | null
+  last_played_at?: string | null
+  updated_at: string
+}
+
+export interface UserMediaFileStatePatch {
+  position_seconds?: number
+  duration_seconds?: number
+  watched?: boolean
+  audio_track?: string
+  subtitle_track?: string
+}
+
 /** 分页载荷（与后端 PageResp<T> 对齐）。 */
 export interface Page<T> {
   content: T[]
@@ -405,6 +436,22 @@ export const mediaGetState = (id: number): Promise<Resp<UserMediaState | null>> 
 
 export const mediaUpdateState = (id: number, patch: MediaStatePatch): Promise<Resp<UserMediaState>> =>
   http.post<UserMediaState>(`/media/items/${id}/state`, patch) as Promise<Resp<UserMediaState>>
+
+/** 取某个条目下「播过」的全部文件状态（没播过的文件不会出现）。 */
+export const mediaListItemFileStates = (id: number): Promise<Resp<UserMediaFileState[]>> =>
+  http.get<UserMediaFileState[]>(`/media/items/${id}/file-states`) as Promise<Resp<UserMediaFileState[]>>
+
+/**
+ * 显式写回某个文件的观看状态。
+ *
+ * 心跳（watch/report 带 `file_id`）已经会更新位置，这条用于没有心跳的场合：
+ * 手动标记已看、换轨后记住选择。
+ */
+export const mediaUpdateFileState = (
+  fileId: number,
+  patch: UserMediaFileStatePatch,
+): Promise<Resp<UserMediaFileState>> =>
+  http.post<UserMediaFileState>(`/media/files/${fileId}/state`, patch) as Promise<Resp<UserMediaFileState>>
 
 /**
  * 批量取个人状态（列表页/播放队列打「已看」角标用）。

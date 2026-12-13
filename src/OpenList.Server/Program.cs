@@ -233,6 +233,9 @@ builder.Services.AddSingleton<ThumbnailOptionsProvider>();
 // 视频按需转码（/p?type=hls）：把本地视频切成 HLS 分片，供播放器的「自定义清晰度」使用。
 // 只对声明了 IVideoTranscodeSwitch 且实现 IFileSystemLocalPath 的驱动（本地盘）生效，
 // 每挂载的开关在存储配置里（transcode）。
+// - TranscodeOptionsProvider：设置项 → 内存快照（20s 后台刷新）：缓存目录/上限/TTL/并发/宽限期；
+// - VideoTranscodeService：分片编码 + 缓存 LRU/TTL 治理 + 任务生命周期（无消费者宽限回收）。
+builder.Services.AddSingleton<TranscodeOptionsProvider>();
 builder.Services.AddSingleton<VideoTranscodeService>();
 // 缓存维护：按容量 LRU 淘汰 + 删除 30 天未访问的磁盘缓存（每天一轮）。
 builder.Services.AddHostedService<ThumbnailCacheMaintenanceHostedService>();

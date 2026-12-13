@@ -72,6 +72,8 @@ public sealed class OpenListDbContext : DbContext
     public DbSet<MediaItemPerson> MediaItemPersons => Set<MediaItemPerson>();
     /// <summary>用户媒体状态表。</summary>
     public DbSet<UserMediaState> UserMediaStates => Set<UserMediaState>();
+    /// <summary>用户文件级观看状态表（按文件续播）。</summary>
+    public DbSet<UserMediaFileState> UserMediaFileStates => Set<UserMediaFileState>();
     /// <summary>观看会话表（一次连续观看一行，供历史与时长曲线统计）。</summary>
     public DbSet<MediaWatchSession> MediaWatchSessions => Set<MediaWatchSession>();
     /// <summary>用户播放列表表。</summary>

@@ -109,6 +109,8 @@ public enum SettingGroup : int
     Access = 13,
     /// <summary>缩略图（<c>/p?type=thumb</c>）。</summary>
     Thumbnail = 14,
+    /// <summary>按需转码（<c>/p?type=hls</c>）。</summary>
+    Transcode = 15,
 }
 
 /// <summary>

@@ -70,6 +70,8 @@ public static class MediaModule
         // 创作者身份治理：别名与合并（旧 id 沿合并链解析到目标）。
         services.AddScoped<IMediaPersonService, MediaPersonService>();
         services.AddScoped<IUserMediaStateService, UserMediaStateService>();
+        // 文件级状态：按文件续播（多集/分段/多版本），与条目级状态各记各的。
+        services.AddScoped<IUserMediaFileStateService, UserMediaFileStateService>();
         services.AddScoped<IWatchSessionService, WatchSessionService>();
         services.AddScoped<IMediaPlaylistService, MediaPlaylistService>();
         // 两个元数据 provider：单例解析（GetRequiredService<IMetadataProvider>）回到 TMDB；

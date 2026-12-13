@@ -23,22 +23,47 @@ public sealed record VideoTranscodeStatus(bool Enabled, string? Reason, IReadOnl
 /// <param name="FfmpegExecutable">ffmpeg 可执行文件。</param>
 /// <param name="Quality">目标档位。</param>
 /// <param name="Duration">源片长（秒）。</param>
-/// <param name="CacheKey">分片缓存目录名（路径 + 大小 + mtime + 档位）。</param>
+/// <param name="Probe">探测到的源信息（宽高 / 旋转 / 像素宽高比 / 帧率），输出尺寸与分片周期由它推出来。</param>
+/// <param name="CacheKey">分片缓存目录名（路径 + 大小 + mtime + 档位 + 分片周期 + 生成器版本）。</param>
+/// <param name="SegmentSeconds">
+/// 单片时长（秒）：按源帧率吸附到整帧。清单的 <c>#EXTINF</c> 与编码的切点都用它。
+/// </param>
 public sealed record VideoTranscodePlan(
     string SourcePath,
     string FfmpegExecutable,
     VideoQuality Quality,
     double Duration,
-    string CacheKey);
+    VideoProbe Probe,
+    string CacheKey,
+    double SegmentSeconds = HlsLayout.DefaultSegmentSeconds)
+{
+    /// <summary>该档位实际要编出来的画面尺寸（方形像素，偶数）。</summary>
+    public VideoGeometry.FrameSize FrameSize => VideoGeometry.Fit(
+        Probe.Width, Probe.Height, Quality.Height, Probe.Rotation, Probe.SampleAspect);
+
+    /// <summary>分片总数。</summary>
+    public int SegmentCount => HlsLayout.SegmentCount(Duration, SegmentSeconds);
+}
 
 /// <summary>一个已编码的 HLS 分片。</summary>
 public sealed record VideoSegmentResult(bool Ok, string? Reason, byte[]? Data);
 
 /// <summary>ffprobe / ffmpeg 探测出来的媒体信息。</summary>
-public sealed record VideoProbe(double Duration, int Width, int Height)
+/// <param name="Duration">片长（秒）。</param>
+/// <param name="Width">编码宽。</param>
+/// <param name="Height">编码高。</param>
+/// <param name="Rotation">显示旋转角度（0/90/180/270，来自显示矩阵或 <c>rotate</c> 标记）。</param>
+/// <param name="SampleAspect">像素宽高比（1 = 方形像素）。</param>
+/// <param name="Fps">平均帧率（0 表示探测不到）：分片周期按它吸附到整帧。</param>
+public sealed record VideoProbe(
+    double Duration, int Width, int Height, int Rotation = 0, double SampleAspect = 1d, double Fps = 0d)
 {
+    /// <summary>方形像素下的显示尺寸（已考虑旋转与像素宽高比）。</summary>
+    public VideoGeometry.FrameSize DisplaySize
+        => VideoGeometry.DisplaySize(Width, Height, Rotation, SampleAspect);
+
     /// <summary>短边像素：竖屏视频的「1080P」按宽度算。</summary>
-    public int ShortEdge => Math.Min(Width, Height);
+    public int ShortEdge => Math.Min(DisplaySize.Width, DisplaySize.Height);
 }
 
 /// <summary>
@@ -49,26 +74,39 @@ public sealed record VideoProbe(double Duration, int Width, int Height)
 /// <list type="bullet">
 /// <item>只支持**本地盘**（<see cref="IVideoTranscodeSwitch"/> + <see cref="IFileSystemLocalPath"/>）：
 /// ffmpeg 需要可随机读的输入，云盘给的是远端直链或顺序流，按需分片在这种输入上不可靠。</item>
-/// <item>无会话状态：播放列表按探测到的时长一次列全，每个分片请求独立 fork 一次 ffmpeg
-/// （<c>-ss</c> 定位 + <c>-t</c> 限长），因此拖动进度条不需要重开会话。</item>
-/// <item>分片落临时目录缓存，同一片段重复播放不再编码；6 小时未访问的目录在下次请求时清理。</item>
-/// <item>全局并发闸门：同时编码的分片数受 CPU 核数约束，排队超时回 <c>busy</c>。</item>
+/// <item><b>连续编码会话</b>（<see cref="TranscodeSession"/>）：一次 ffmpeg 进程连续编出一个窗口
+/// （默认 60 秒 / 10 片）的分片，顺序播放时播放器要的下一片基本都已在缓存里，
+/// 不必每片都付一次「开容器 + 定位 + 预滚解码器」的启动开销。</item>
+/// <item><b>拖动命中窗口</b>：窗口按固定网格切（<c>index / 窗口长度 * 窗口长度</c>），
+/// 落回已编过的位置直接读缓存；跳到窗口外则停掉旧会话、在目标窗口新开一个 ——
+/// 旧会话写一半的分片随 staging 目录一起丢弃，不会混进缓存。</item>
+/// <item>分片落缓存目录，同一片段重复播放不再编码；按「容量上限 LRU + 未访问 TTL」淘汰，
+/// 正在编码的目录（含会话 staging）不参与淘汰。</item>
+/// <item>同一窗口的并发请求合并到同一个会话：某个请求取消不影响其它消费者；
+/// 最后一个消费者离开后按宽限期回收进程，服务停止时立刻取消全部会话并清理临时文件。</item>
 /// </list>
 /// </summary>
 public sealed class VideoTranscodeService : IDisposable
 {
-    /// <summary>缓存目录名（位于系统临时目录下）。</summary>
-    private const string CacheFolderName = "openlist-transcode";
-
     /// <summary>参数语义变更时 +1，让老缓存自然失效。</summary>
-    private const int GeneratorVersion = 1;
+    /// <remarks>
+    /// v2：缩放改为「短边精确命中档位」（旧的 <c>scale=h:h</c> 盒子约束会编出 720×406 这种半尺寸画面），
+    /// 同时分片开始带绝对时间偏移（<c>-output_ts_offset</c>）。<br/>
+    /// v3：从「每片一个 ffmpeg」改为「一个窗口一个 ffmpeg 连续出片」（segment muxer + 强制关键帧），
+    /// 分片边界与时间戳口径都变了，必须换目录。
+    /// </remarks>
+    private const int GeneratorVersion = 3;
+
+    /// <summary>会话 staging 的目录名（放在缓存根下，清理时整目录跳过）。</summary>
+    private const string StagingFolder = ".staging";
+
+    /// <summary>音轨选择固定在第一条（<c>-map 0:a:0?</c>）；换音轨策略时必须改这里 + 生成器版本。</summary>
+    private const string AudioTrackTag = "a0";
 
     private static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan ProbeSuccessTtl = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan ProbeFailureTtl = TimeSpan.FromMinutes(1);
-    private static readonly TimeSpan SegmentTimeout = TimeSpan.FromSeconds(120);
     private static readonly TimeSpan GateWait = TimeSpan.FromSeconds(60);
-    private static readonly TimeSpan CacheTtl = TimeSpan.FromHours(6);
     private static readonly TimeSpan SweepInterval = TimeSpan.FromMinutes(10);
 
     private static readonly Regex DurationRegex = new(
@@ -77,21 +115,32 @@ public sealed class VideoTranscodeService : IDisposable
     private static readonly Regex VideoSizeRegex = new(
         @",\s*(\d{2,5})x(\d{2,5})\b", RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
+    private static readonly Regex RotationRegex = new(
+        @"rotation of (-?\d+(?:\.\d+)?) degrees", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    private static readonly Regex SampleAspectRegex = new(
+        @"\bSAR (\d+):(\d+)", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    private static readonly Regex FpsRegex = new(
+        @"([\d.]+) fps", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
     private readonly MountService _mount;
-    private readonly ThumbnailOptionsProvider _options;
+    private readonly TranscodeOptionsProvider _options;
     private readonly FfmpegTool _ffmpeg;
     private readonly FfmpegProcessRunner _runner;
     private readonly ILogger<VideoTranscodeService> _log;
 
     private readonly ConcurrentDictionary<string, ProbeEntry> _probes = new(StringComparer.Ordinal);
-    private readonly ConcurrentDictionary<string, Lazy<Task<VideoSegmentResult>>> _inflight = new(StringComparer.Ordinal);
-    private readonly SemaphoreSlim _gate = new(Math.Max(1, Environment.ProcessorCount / 2));
+    private readonly ConcurrentDictionary<string, TranscodeSession> _sessions = new(StringComparer.Ordinal);
+    private readonly SemaphoreSlim _gate;
+    private readonly CancellationTokenSource _stop = new();
     private long _lastSweepTicks;
+    private int _disposed;
 
     /// <summary>创建服务。</summary>
     public VideoTranscodeService(
         MountService mount,
-        ThumbnailOptionsProvider options,
+        TranscodeOptionsProvider options,
         FfmpegTool ffmpeg,
         FfmpegProcessRunner runner,
         ILogger<VideoTranscodeService> log)
@@ -101,11 +150,26 @@ public sealed class VideoTranscodeService : IDisposable
         _ffmpeg = ffmpeg;
         _runner = runner;
         _log = log;
-        CacheRoot = Path.Combine(Path.GetTempPath(), CacheFolderName);
+        _gate = new SemaphoreSlim(Math.Max(1, options.Current.EffectiveConcurrency));
     }
 
-    /// <summary>分片缓存根目录。</summary>
-    public string CacheRoot { get; }
+    /// <summary>分片缓存根目录（来自设置快照，缺省为数据目录下的 <c>transcode</c>）。</summary>
+    public string CacheRoot => _options.Current.CacheFolder;
+
+    /// <summary>编码会话的 staging 根目录（写一半的产物放这里，会话结束即删）。</summary>
+    internal string StagingRoot => Path.Combine(_options.Current.CacheFolder, StagingFolder);
+
+    /// <summary>当前配置快照。</summary>
+    internal TranscodeOptions Options => _options.Current;
+
+    /// <summary>ffmpeg 子进程执行器。</summary>
+    internal FfmpegProcessRunner Runner => _runner;
+
+    /// <summary>日志器。</summary>
+    internal ILogger<VideoTranscodeService> Log => _log;
+
+    /// <summary>服务停止令牌：会话以它为根令牌，服务 Dispose 时所有会话一起取消。</summary>
+    internal CancellationToken StopToken => _stop.Token;
 
     /// <summary>
     /// 查询某个文件的可用清晰度。任何一环不满足都返回 <c>Enabled = false</c> 并附原因，
@@ -135,53 +199,143 @@ public sealed class VideoTranscodeService : IDisposable
         if (quality is null) return (null, "unknown-quality");
         if (quality.Height > probe.ShortEdge) return (null, "quality-not-applicable");
 
-        var key = BuildCacheKey(fullPath, entry.Length, entry.LastWriteTime.ToUniversalTime().Ticks, quality);
+        // 分片周期按帧率吸附到整帧，清单与切点共用同一个值（见 HlsLayout.SegmentSecondsFor）。
+        var segmentSeconds = HlsLayout.SegmentSecondsFor(probe.Fps);
+        var key = BuildCacheKey(
+            fullPath, entry.Length, entry.LastWriteTime.ToUniversalTime().Ticks, quality, segmentSeconds);
         return (new VideoTranscodePlan(
             physical,
             ffmpeg.Executable,
             quality,
             probe.Duration,
-            key), null);
+            probe,
+            key,
+            segmentSeconds), null);
     }
 
     /// <summary>
-    /// 取第 <paramref name="index"/> 个分片：命中磁盘缓存直接返回，否则编码一次并落盘。
+    /// 取第 <paramref name="index"/> 个分片：命中磁盘缓存直接返回，否则挂到该片所属窗口的编码会话上等它写完。
     /// </summary>
+    /// <remarks>
+    /// 三次尝试是有意为之：窗口会话可能被别人取代、进程可能提前退出、刚搬好的文件可能被清理掉。
+    /// 前两次按正常窗口重来，第三次退化成「只编这一片」—— 单片起编虽然慢，但几乎不会再失败。
+    /// </remarks>
     public async Task<VideoSegmentResult> GetSegmentAsync(
         VideoTranscodePlan plan, int index, CancellationToken ct)
     {
-        var count = HlsLayout.SegmentCount(plan.Duration);
+        var count = plan.SegmentCount;
         if (index < 0 || index >= count) return new VideoSegmentResult(false, "segment-out-of-range", null);
 
-        SweepIfDue();
+        var options = _options.Current;
+        SweepIfDue(options);
 
-        var directory = Path.Combine(CacheRoot, plan.CacheKey);
+        var directory = Path.Combine(options.CacheFolder, plan.CacheKey);
         var file = Path.Combine(directory, $"seg-{index}.ts");
-        if (File.Exists(file))
+        var window = TranscodeWindow.Segments(options.LookaheadSeconds);
+
+        VideoSegmentResult? last = null;
+        for (var attempt = 0; attempt < 3; attempt++)
         {
+            var cached = await TryReadAsync(file, ct).ConfigureAwait(false);
+            if (cached is not null)
+            {
+                Touch(directory);
+                return new VideoSegmentResult(true, null, cached);
+            }
+
+            var session = await AttachAsync(
+                plan, index, attempt >= 2 ? 1 : window, count, directory, ct).ConfigureAwait(false);
+
+            session.Enter();
             try
             {
-                return new VideoSegmentResult(true, null, await File.ReadAllBytesAsync(file, ct).ConfigureAwait(false));
+                last = await session.WaitAsync(index, ct).ConfigureAwait(false);
             }
-            catch (IOException)
+            finally
             {
-                // 缓存被并发清理掉了：走下面的编码路径重新生成。
+                session.Leave();
             }
+
+            if (last.Ok) return last;
+
+            // 请求本身被取消（播放器拖动时 hls.js 会中止上一个分片）：不要再开新会话。
+            if (ct.IsCancellationRequested) return last;
+            // 并发槽排不到 / 会话超时：重试只会更糟，把原因交给端点映射状态码（503）。
+            if (last.Reason is "busy" or "timeout") return last;
+            // 会话已结束却没产出这一片：从表里摘掉，下一轮按新会话重来。
+            if (session.IsFinished) Forget(session);
         }
 
-        var lazy = _inflight.GetOrAdd(
-            file,
-            _ => new Lazy<Task<VideoSegmentResult>>(
-                () => EncodeAsync(plan, index, directory, file),
-                LazyThreadSafetyMode.ExecutionAndPublication));
+        return last ?? new VideoSegmentResult(false, "unavailable", null);
+    }
+
+    /// <summary>
+    /// 找到覆盖 <paramref name="index"/> 的会话，没有就开一个；旧会话的窗口对不上时先把它停干净。
+    /// </summary>
+    /// <remarks>
+    /// 窗口按固定网格切，所以「同一个窗口」的键是稳定的：顺序播放会一直命中同一个会话，
+    /// 两个播放器停在不同位置时各自落在不同窗口，不会把对方顶掉。
+    /// </remarks>
+    private async Task<TranscodeSession> AttachAsync(
+        VideoTranscodePlan plan, int index, int window, int count, string directory, CancellationToken ct)
+    {
+        var first = TranscodeWindow.First(index, window);
+
+        while (true)
+        {
+            var session = _sessions.GetOrAdd(
+                plan.CacheKey + "#" + first.ToString(CultureInfo.InvariantCulture),
+                _ => new TranscodeSession(this, plan, first, window, count, directory));
+
+            if (session.Covers(index)) return session;
+
+            // 只在「片长变了 / 设置里窗口长度变了」时才会落到这里：停掉旧会话再重开一个。
+            if (!_sessions.TryRemove(new KeyValuePair<string, TranscodeSession>(session.Key, session))) continue;
+            await session.StopAsync("superseded").WaitAsync(ct).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>把会话从表里摘掉（只摘自己，别误伤同键的新会话）。</summary>
+    internal void Forget(TranscodeSession session)
+        => _sessions.TryRemove(new KeyValuePair<string, TranscodeSession>(session.Key, session));
+
+    /// <summary>取一个并发槽；等不到返回 false（端点据此回 503）。</summary>
+    internal async Task<bool> TryAcquireSlotAsync(CancellationToken ct)
+    {
         try
         {
-            return await lazy.Value.WaitAsync(ct).ConfigureAwait(false);
+            return await _gate.WaitAsync(GateWait, ct).ConfigureAwait(false);
         }
-        finally
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            if (lazy.IsValueCreated && lazy.Value.IsCompleted)
-                _inflight.TryRemove(new KeyValuePair<string, Lazy<Task<VideoSegmentResult>>>(file, lazy));
+            return false;
+        }
+    }
+
+    /// <summary>归还并发槽（服务停止时闸门可能已释放，忽略）。</summary>
+    internal void ReleaseSlot()
+    {
+        try
+        {
+            _gate.Release();
+        }
+        catch (ObjectDisposedException)
+        {
+            // 服务已 Dispose
+        }
+    }
+
+    private static async Task<byte[]?> TryReadAsync(string file, CancellationToken ct)
+    {
+        if (!File.Exists(file)) return null;
+        try
+        {
+            return await File.ReadAllBytesAsync(file, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // 缓存刚被并发清理：当作没命中，下面的会话会重新编。
+            return null;
         }
     }
 
@@ -212,7 +366,7 @@ public sealed class VideoTranscodeService : IDisposable
     }
 
     /// <summary>
-    /// 探测时长与分辨率。结果按「路径 + 大小 + mtime」缓存：同一文件被覆盖后会重新探测。
+    /// 探测时长、分辨率、旋转与像素宽高比。结果按「路径 + 大小 + mtime」缓存：同一文件被覆盖后会重新探测。
     /// </summary>
     private async Task<VideoProbe?> ProbeAsync(
         string fullPath, string physical, FileEntry entry, FfmpegInfo ffmpeg, CancellationToken ct)
@@ -239,8 +393,10 @@ public sealed class VideoTranscodeService : IDisposable
                 [
                     "-v", "error",
                     "-select_streams", "v:0",
-                    "-show_entries", "stream=width,height",
-                    "-show_entries", "format=duration",
+                    // 宽高 + 像素宽高比（显示比例）在 stream；旋转在 side_data（显示矩阵）或 tag（老式 rotate）；
+                    // 帧率用于把分片周期吸附到整帧；片长在 format 段。四处一次取全，避免为一个字段多跑一次 ffprobe。
+                    "-show_entries",
+                    "stream=width,height,sample_aspect_ratio,avg_frame_rate,r_frame_rate:stream_side_data=rotation:stream_tags=rotate:format=duration",
                     "-of", "json",
                     physical,
                 ],
@@ -274,24 +430,87 @@ public sealed class VideoTranscodeService : IDisposable
 
             var width = 0;
             var height = 0;
+            var rotation = 0;
+            var sampleAspect = 1d;
+            var fps = 0d;
             if (root.TryGetProperty("streams", out var streams) && streams.ValueKind == JsonValueKind.Array)
             {
                 foreach (var stream in streams.EnumerateArray())
                 {
                     if (stream.TryGetProperty("width", out var w) && w.TryGetInt32(out var wv) && wv > 0) width = wv;
                     if (stream.TryGetProperty("height", out var h) && h.TryGetInt32(out var hv) && hv > 0) height = hv;
+                    if (stream.TryGetProperty("sample_aspect_ratio", out var sar) && sar.ValueKind == JsonValueKind.String)
+                        sampleAspect = VideoGeometry.ParseSampleAspect(sar.GetString());
+
+                    rotation = ReadRotation(stream);
+                    fps = ReadFrameRate(stream);
+
                     if (width > 0 && height > 0) break;
                 }
             }
 
             if (duration <= 0 || width <= 0 || height <= 0) return false;
-            probe = new VideoProbe(duration, width, height);
+            probe = new VideoProbe(duration, width, height, VideoGeometry.Normalize(rotation), sampleAspect, fps);
             return true;
         }
         catch (JsonException)
         {
             return false;
         }
+    }
+
+    /// <summary>从一条 stream 里读帧率：优先平均帧率，其次标称帧率；都解不出返回 0。</summary>
+    private static double ReadFrameRate(JsonElement stream)
+    {
+        foreach (var name in new[] { "avg_frame_rate", "r_frame_rate" })
+        {
+            if (!stream.TryGetProperty(name, out var element) || element.ValueKind != JsonValueKind.String) continue;
+            var fps = ParseFrameRate(element.GetString());
+            if (fps > 0) return fps;
+        }
+
+        return 0;
+    }
+
+    /// <summary>解析 ffprobe 的帧率写法（<c>24000/1001</c> 或 <c>25</c>）；解不出返回 0。</summary>
+    internal static double ParseFrameRate(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return 0;
+        var text = value.Trim();
+        var slash = text.IndexOf('/');
+        if (slash < 0)
+            return double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var plain) && plain > 0 ? plain : 0;
+
+        if (!double.TryParse(text[..slash], NumberStyles.Float, CultureInfo.InvariantCulture, out var numerator) ||
+            !double.TryParse(text[(slash + 1)..], NumberStyles.Float, CultureInfo.InvariantCulture, out var denominator) ||
+            numerator <= 0 || denominator <= 0)
+            return 0;
+
+        return numerator / denominator;
+    }
+
+    /// <summary>从一条 stream 里读旋转：优先显示矩阵（side_data），其次老式 <c>rotate</c> 标记。</summary>
+    private static int ReadRotation(JsonElement stream)
+    {
+        if (stream.TryGetProperty("side_data_list", out var list) && list.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in list.EnumerateArray())
+            {
+                if (!item.TryGetProperty("rotation", out var rotation)) continue;
+                if (rotation.ValueKind == JsonValueKind.Number && rotation.TryGetDouble(out var value))
+                    return (int)Math.Round(value);
+                if (rotation.ValueKind == JsonValueKind.String &&
+                    double.TryParse(rotation.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var text))
+                    return (int)Math.Round(text);
+            }
+        }
+
+        if (stream.TryGetProperty("tags", out var tags) && tags.ValueKind == JsonValueKind.Object &&
+            tags.TryGetProperty("rotate", out var tag) && tag.ValueKind == JsonValueKind.String &&
+            double.TryParse(tag.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var tagValue))
+            return (int)Math.Round(tagValue);
+
+        return 0;
     }
 
     private static VideoProbe? TryParseProbeText(string stderr)
@@ -312,114 +531,144 @@ public sealed class VideoTranscodeService : IDisposable
         var height = int.Parse(sizeMatch.Groups[2].Value, CultureInfo.InvariantCulture);
         if (width <= 0 || height <= 0) return null;
 
-        return new VideoProbe(duration, width, height);
+        var rotation = 0;
+        var rotationMatch = RotationRegex.Match(stderr);
+        if (rotationMatch.Success &&
+            double.TryParse(rotationMatch.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var degrees))
+            rotation = (int)Math.Round(degrees);
+
+        var sampleAspect = 1d;
+        var sarMatch = SampleAspectRegex.Match(stderr);
+        if (sarMatch.Success)
+            sampleAspect = VideoGeometry.ParseSampleAspect($"{sarMatch.Groups[1].Value}:{sarMatch.Groups[2].Value}");
+
+        // ffmpeg -i 的输出形如「23.98 fps, 23.98 tbr, ...」，拿第一个就够了。
+        var fps = 0d;
+        var fpsMatch = FpsRegex.Match(stderr);
+        if (fpsMatch.Success &&
+            double.TryParse(fpsMatch.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsedFps))
+            fps = parsedFps;
+
+        return new VideoProbe(duration, width, height, VideoGeometry.Normalize(rotation), sampleAspect, fps);
     }
 
     // ---- 编码 ----
 
-    private async Task<VideoSegmentResult> EncodeAsync(
-        VideoTranscodePlan plan, int index, string directory, string file)
-    {
-        if (!await _gate.WaitAsync(GateWait, CancellationToken.None).ConfigureAwait(false))
-            return new VideoSegmentResult(false, "busy", null);
-
-        var temp = file + ".tmp-" + Guid.NewGuid().ToString("N");
-        var started = DateTimeOffset.UtcNow;
-        try
-        {
-            // 排队期间别的请求可能已经生成好了，先再查一次。
-            if (File.Exists(file))
-                return new VideoSegmentResult(true, null, await File.ReadAllBytesAsync(file).ConfigureAwait(false));
-
-            Directory.CreateDirectory(directory);
-            var run = await _runner.RunToFileAsync(
-                plan.FfmpegExecutable,
-                BuildArguments(plan, index),
-                temp,
-                SegmentTimeout,
-                CancellationToken.None).ConfigureAwait(false);
-
-            if (!run.Success || !File.Exists(temp) || new FileInfo(temp).Length == 0)
-            {
-                _log.LogWarning(
-                    "transcode: segment failed path={Path} quality={Quality} index={Index} exit={Exit} detail={Detail}",
-                    plan.SourcePath, plan.Quality.Id, index, run.ExitCode, Shorten(run.StandardError));
-                TryDelete(temp);
-                return new VideoSegmentResult(false, run.TimedOut ? "timeout" : "encode-failed", null);
-            }
-
-            File.Move(temp, file, overwrite: true);
-            var data = await File.ReadAllBytesAsync(file).ConfigureAwait(false);
-            _log.LogDebug("transcode: segment ok quality={Quality} index={Index} bytes={Bytes} elapsed={Elapsed}ms",
-                plan.Quality.Id, index, data.Length, (DateTimeOffset.UtcNow - started).TotalMilliseconds);
-            return new VideoSegmentResult(true, null, data);
-        }
-        catch (Exception ex)
-        {
-            TryDelete(temp);
-            _log.LogWarning(ex, "transcode: segment failed path={Path} index={Index}", plan.SourcePath, index);
-            return new VideoSegmentResult(false, "encode-failed", null);
-        }
-        finally
-        {
-            _gate.Release();
-        }
-    }
+    /// <summary>
+    /// 会话输出的时间偏移保护量（秒）。
+    /// </summary>
+    /// <remarks>
+    /// mpegts 复用器碰到负 DTS 会把整份输出整体后移（AAC 编码器的预滚让首帧音频落在 0 之前），
+    /// 实测是 +0.08 秒。若只有「从 0 开始的窗口」被后移、后面的窗口不动，
+    /// 两个窗口的内容就会重叠 0.08 秒，播放器每分钟要丢/重放一小段音频。
+    /// 给每个窗口垫一个固定的前导偏移，所有窗口被移的量就完全一致 ——
+    /// 播放器把首片对齐到清单起点时会把这段整体偏移吃掉（hls.js / 原生 HLS 都这么做）。
+    /// </remarks>
+    internal const double TimelineGuardSeconds = 0.1;
 
     /// <summary>
-    /// 拼 ffmpeg 参数。缩放用「短边见方」的盒子约束（<c>{h}:{h}</c>）——
-    /// 横屏得 480p 高、竖屏得 480p 宽，且 <c>force_original_aspect_ratio=decrease</c> 保证不裁不变形。
-    /// 注意不能把宽写成 <c>-2</c> 再叠加 <c>force_original_aspect_ratio</c>：ffmpeg 会直接报
-    /// 「Generic error in an external library」且一帧都编不出来。
-    /// 产物写 stdout（<c>pipe:1</c>），由 <see cref="FfmpegProcessRunner.RunToFileAsync"/> 落盘 ——
-    /// 让 ffmpeg 自己写文件会和我们持有的文件句柄抢同一路径（Windows 上直接 Permission denied）。
+    /// 拼一个窗口会话的 ffmpeg 参数。五件事各自解决一个已知问题：
+    /// <list type="number">
+    /// <item><b>尺寸</b>：用 <see cref="VideoGeometry.Fit"/> 算出的显式宽高 + <c>setsar=1</c>，
+    /// 让「720P」真的是 1280×720，而不是被正方形盒子压成 720×406。</item>
+    /// <item><b>时间线</b>：<c>-muxdelay 0 -muxpreload 0</c> 去掉 mpegts 默认的 1.4s 复用延迟，
+    /// 再用 <c>-output_ts_offset</c> 把整个窗口钉在 <c>firstIndex * 分片周期 + 保护量</c> 上。
+    /// 窗口内是同一个进程的连续时间戳，分片之间不会回绕；下一个窗口从自己的绝对偏移接着来。</item>
+    /// <item><b>切片</b>：<c>-f segment</c> 让一个进程连续写多个文件，<c>-segment_time</c> 定长度，
+    /// <c>-force_key_frames</c> 保证每个周期边界正好有关键帧 —— 否则 muxer 只能在「下一个原有关键帧」
+    /// 处切，片长会变成 6.4 秒这种值，和清单里的 <c>#EXTINF</c> 对不上。
+    /// <c>-segment_list</c> 写出「这一片已经关掉了」的凭据，供会话搬运分片时判断完整性。</item>
+    /// <item><b>整帧</b>：周期取的是「整帧时长」（23.976fps → 6.006 秒），且判定式各减去 1 毫秒，
+    /// 免得浮点误差让切点滑到下一帧、把一片变成两片长。</item>
+    /// <item><b>编号</b>：<c>-segment_start_number</c> 让文件名直接用绝对下标，免得每个窗口都从
+    /// <c>seg-0</c> 开始再换算；尾窗不给 <c>-t</c>，让它读到片尾，避免把最后几百毫秒截掉。</item>
+    /// </list>
     /// </summary>
-    private static IReadOnlyList<string> BuildArguments(VideoTranscodePlan plan, int index)
+    internal static IReadOnlyList<string> BuildSessionArguments(
+        VideoTranscodePlan plan, int firstIndex, int lastIndex, string stagingDirectory)
     {
         var quality = plan.Quality;
-        var start = index * (double)HlsLayout.DefaultSegmentSeconds;
-        var length = HlsLayout.SegmentDuration(plan.Duration, index);
-        var scale = $"scale={quality.Height}:{quality.Height}:force_original_aspect_ratio=decrease:force_divisible_by=2";
+        var period = plan.SegmentSeconds;
+        var start = firstIndex * period;
+        var epsilon = 0.001;
+        var size = plan.FrameSize;
 
-        return
-        [
+        var arguments = new List<string>
+        {
             "-hide_banner",
             "-nostdin",
             "-loglevel", "error",
-            "-ss", start.ToString("0.###", CultureInfo.InvariantCulture),
-            "-t", length.ToString("0.###", CultureInfo.InvariantCulture),
+            "-ss", Format(start),
+        };
+
+        // 尾窗不设上限：让它读到片尾，最后一片的时长才不会因为 -t 提前截断而和 #EXTINF 差出一帧。
+        if (lastIndex < plan.SegmentCount - 1)
+            arguments.AddRange(["-t", Format((lastIndex - firstIndex + 1) * period)]);
+
+        arguments.AddRange(
+        [
             "-i", plan.SourcePath,
             "-map", "0:v:0",
             "-map", "0:a:0?",
             "-sn", "-dn",
-            "-vf", scale,
+            "-vf", VideoGeometry.BuildScaleFilter(size),
             "-c:v", "libx264",
             "-preset", "veryfast",
             "-pix_fmt", "yuv420p",
             "-b:v", $"{quality.VideoBitrateKbps}k",
             "-maxrate", $"{quality.VideoBitrateKbps}k",
             "-bufsize", $"{quality.VideoBitrateKbps * 2}k",
+            // 每个周期一个关键帧：让 segment muxer 的切点落在与清单一致的帧上。
+            "-force_key_frames", $"expr:gte(t,n_forced*{Format(period)}-{Format(epsilon)})",
             "-c:a", "aac",
             "-b:a", $"{quality.AudioBitrateKbps}k",
             "-ac", "2",
-            "-f", "mpegts",
-            "pipe:1",
-        ];
+            "-muxdelay", "0",
+            "-muxpreload", "0",
+            "-output_ts_offset", Format(start + TimelineGuardSeconds),
+            "-f", "segment",
+            // 略小于周期：关键帧正好在周期上时，浮点比较也能可靠命中。
+            "-segment_time", Format(period - epsilon),
+            "-segment_start_number", firstIndex.ToString(CultureInfo.InvariantCulture),
+            "-segment_format", "mpegts",
+            "-segment_list", Path.Combine(stagingDirectory, "list.csv"),
+            "-segment_list_type", "csv",
+            Path.Combine(stagingDirectory, "seg-%d.ts"),
+        ]);
+
+        return arguments;
+
+        static string Format(double seconds) => seconds.ToString("0.###", CultureInfo.InvariantCulture);
     }
 
     // ---- 缓存治理 ----
 
-    /// <summary>缓存键：路径 / 大小 / mtime / 档位任一变化都会换目录，不需要主动失效。</summary>
-    private static string BuildCacheKey(string path, long size, long mtimeTicks, VideoQuality quality)
+    /// <summary>缓存键：路径 / 大小 / mtime / 档位 / 分片周期 / 音轨 / 生成器版本任一变化都会换目录，不需要主动失效。</summary>
+    private static string BuildCacheKey(
+        string path, long size, long mtimeTicks, VideoQuality quality, double segmentSeconds)
     {
         var raw = string.Create(
             CultureInfo.InvariantCulture,
-            $"v{GeneratorVersion}|{path}|{size}|{mtimeTicks}|{quality.Id}|{HlsLayout.DefaultSegmentSeconds}");
+            $"v{GeneratorVersion}|{path}|{size}|{mtimeTicks}|{quality.Id}|{quality.VideoBitrateKbps}|{AudioTrackTag}|{segmentSeconds:0.000000}");
         return Convert.ToHexStringLower(SHA1.HashData(Encoding.UTF8.GetBytes(raw)));
     }
 
-    /// <summary>定期清理长期未访问的分片目录（最多每 10 分钟扫一次，失败静默）。</summary>
-    private void SweepIfDue()
+    /// <summary>把目录的最后写入时间推到「现在」，作为 LRU 的访问记录（1 分钟内不重复写）。</summary>
+    private static void Touch(string directory)
+    {
+        try
+        {
+            if (DateTime.UtcNow - Directory.GetLastWriteTimeUtc(directory) < TimeSpan.FromMinutes(1)) return;
+            Directory.SetLastWriteTimeUtc(directory, DateTime.UtcNow);
+        }
+        catch
+        {
+            // 目录刚被清掉时忽略：下一次编码会重建。
+        }
+    }
+
+    /// <summary>按需清理（最多每 10 分钟一次）：先删过期的，再按容量 LRU 淘汰。</summary>
+    private void SweepIfDue(TranscodeOptions options)
     {
         var now = DateTime.UtcNow.Ticks;
         var last = Interlocked.Read(ref _lastSweepTicks);
@@ -428,19 +677,7 @@ public sealed class VideoTranscodeService : IDisposable
 
         try
         {
-            if (!Directory.Exists(CacheRoot)) return;
-            var threshold = DateTime.UtcNow - CacheTtl;
-            foreach (var directory in Directory.EnumerateDirectories(CacheRoot))
-            {
-                try
-                {
-                    if (Directory.GetLastWriteTimeUtc(directory) < threshold) Directory.Delete(directory, recursive: true);
-                }
-                catch
-                {
-                    // 正在被别的请求使用：下一轮再清。
-                }
-            }
+            Sweep(options);
         }
         catch (Exception ex)
         {
@@ -448,22 +685,131 @@ public sealed class VideoTranscodeService : IDisposable
         }
     }
 
-    private static void TryDelete(string path)
+    /// <summary>
+    /// 一轮缓存治理。
+    /// <para>
+    /// 三条规则按顺序执行：<b>TTL</b> 先删「超过 <see cref="TranscodeOptions.CacheTtl"/> 没被访问」的目录
+    /// （长时间没人看的片子不该占着盘），<b>容量</b> 再按 LRU 从最久未访问的开始删到上限以下，
+    /// <b>staging</b> 最后清掉不属于任何活跃会话的残留（进程崩溃留下的半成品）。
+    /// 正在编码的目录（有活跃会话）一律跳过 —— 删掉会让我们往一个已消失的目录里写文件。
+    /// </para>
+    /// </summary>
+    private void Sweep(TranscodeOptions options)
     {
-        try
+        var root = options.CacheFolder;
+        if (!Directory.Exists(root)) return;
+
+        var active = ActiveDirectories();
+        var stagingRoot = Path.Combine(root, StagingFolder);
+        var activeStaging = ActiveStagingDirectories();
+        var cutoff = DateTime.UtcNow - options.CacheTtl;
+        var entries = new List<CacheEntry>();
+        long total = 0;
+
+        foreach (var directory in Directory.EnumerateDirectories(root))
         {
-            if (File.Exists(path)) File.Delete(path);
+            // staging 根目录本身不参与 LRU：它的大小是「正在写的东西」，删了等于把编码中的会话连根拔掉。
+            if (string.Equals(directory, stagingRoot, StringComparison.OrdinalIgnoreCase)) continue;
+            if (active.Contains(directory)) continue;
+            try
+            {
+                var lastWrite = Directory.GetLastWriteTimeUtc(directory);
+                var size = DirectorySize(directory);
+                if (lastWrite < cutoff)
+                {
+                    DeleteDirectory(directory);
+                    continue;
+                }
+                entries.Add(new CacheEntry(directory, lastWrite, size));
+                total += size;
+            }
+            catch (Exception ex)
+            {
+                _log.LogDebug(ex, "transcode: cache entry scan failed dir={Dir}", directory);
+            }
         }
-        catch
+
+        SweepStaging(stagingRoot, activeStaging, cutoff);
+
+        if (total <= options.CacheMaxBytes) return;
+
+        // 最久未访问的优先淘汰（LRU）；正好等于上限时不动，避免把热缓存全清。
+        foreach (var entry in entries.OrderBy(e => e.LastWrite))
         {
-            // 临时文件删不掉不影响结果。
+            if (total <= options.CacheMaxBytes) break;
+            if (DeleteDirectory(entry.Directory))
+            {
+                total -= entry.Size;
+                _log.LogDebug("transcode: evicted {Dir} ({Mb} MB)", entry.Directory, entry.Size / (1024 * 1024));
+            }
         }
     }
 
-    private static string Shorten(string text)
-        => string.IsNullOrEmpty(text) ? string.Empty
-            : text.Length <= 400 ? text.Trim()
-            : text[^400..].Trim();
+    /// <summary>清掉没有活跃会话认领的 staging 目录（崩溃残留）。</summary>
+    private void SweepStaging(string stagingRoot, HashSet<string> active, DateTime cutoff)
+    {
+        if (!Directory.Exists(stagingRoot)) return;
+        foreach (var directory in Directory.EnumerateDirectories(stagingRoot))
+        {
+            if (active.Contains(directory)) continue;
+            try
+            {
+                if (Directory.GetLastWriteTimeUtc(directory) < cutoff) DeleteDirectory(directory);
+            }
+            catch (Exception ex)
+            {
+                _log.LogDebug(ex, "transcode: staging scan failed dir={Dir}", directory);
+            }
+        }
+    }
+
+    /// <summary>当前有会话在用的缓存目录（绝对路径集合，大小写不敏感）。</summary>
+    private HashSet<string> ActiveDirectories()
+    {
+        var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var session in _sessions.Values) set.Add(session.FinalDirectory);
+        return set;
+    }
+
+    /// <summary>当前有会话在用的 staging 目录。</summary>
+    private HashSet<string> ActiveStagingDirectories()
+    {
+        var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var session in _sessions.Values) set.Add(session.StagingDirectory);
+        return set;
+    }
+
+    private static long DirectorySize(string directory)
+    {
+        long total = 0;
+        foreach (var file in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories))
+        {
+            try
+            {
+                total += new FileInfo(file).Length;
+            }
+            catch (IOException)
+            {
+                // 正在写的临时文件可能刚被移走，忽略。
+            }
+        }
+        return total;
+    }
+
+    private bool DeleteDirectory(string directory)
+    {
+        try
+        {
+            if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            // 正在被别的请求使用：下一轮再清。
+            _log.LogDebug(ex, "transcode: delete cache dir failed dir={Dir}", directory);
+            return false;
+        }
+    }
 
     private static string Normalize(string path)
         => string.IsNullOrEmpty(path) ? "/" : path.StartsWith('/') ? path : "/" + path;
@@ -471,11 +817,19 @@ public sealed class VideoTranscodeService : IDisposable
     /// <inheritdoc />
     public void Dispose()
     {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+
+        // 先停会话：取消令牌会经由 FfmpegProcessHandle 强杀进程树，再由各流水线删掉自己的 staging。
+        _stop.Cancel();
+        foreach (var session in _sessions.Values) session.Stop("stopped");
+        _sessions.Clear();
         _gate.Dispose();
-        _inflight.Clear();
+        _stop.Dispose();
     }
 
     private sealed record ProbeEntry(long Size, long Mtime, VideoProbe? Probe, DateTimeOffset ExpireAt);
+
+    private sealed record CacheEntry(string Directory, DateTime LastWrite, long Size);
 
     private sealed record Resolved(
         VideoProbe? Probe, FileEntry? Entry, string? Physical, FfmpegInfo? Ffmpeg, string? Reason);

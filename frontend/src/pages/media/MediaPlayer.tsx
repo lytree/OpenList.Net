@@ -97,9 +97,50 @@ export default defineComponent({
     episode: (_path: string) => true,
     /** 弹幕已落盘：父组件据此重新读一遍本地弹幕。 */
     danmakuSaved: (_path: string) => true,
+    /**
+     * 用户点了「重试」：父组件可以借机重新解析一次播放地址（签名过期的情况），
+     * 参数是重试时的位置与片长。
+     */
+    retry: (_seconds: number, _duration: number) => true,
   },
   setup(props, { emit }) {
-    const failed = ref(false)
+    /**
+     * 播放问题提示（可恢复的错误不替换播放器）。
+     *
+     * 旧实现一出错就把整个播放器区域换成一行文字 —— 用户等于被赶出播放器，
+     * 想「再试一次」只能重新点一遍条目。现在播放器外壳一直都在：
+     * 可恢复的问题（某档清晰度失败、分片暂时 5xx）只显示一条会自己消失的提示，
+     * 彻底失败才给一条带「重试」的横幅。
+     */
+    const problem = ref<{ text: string; fatal: boolean } | null>(null)
+    let problemTimer: ReturnType<typeof setTimeout> | null = null
+
+    function showProblem(text: string, fatal: boolean) {
+      if (problemTimer) clearTimeout(problemTimer)
+      problemTimer = null
+      problem.value = { text, fatal }
+      if (fatal) return
+      problemTimer = setTimeout(() => {
+        problemTimer = null
+        problem.value = null
+      }, 5000)
+    }
+
+    function clearProblem() {
+      if (problemTimer) clearTimeout(problemTimer)
+      problemTimer = null
+      problem.value = null
+    }
+
+    /** 递增即触发播放器内部重新加载（同一地址也能生效）。 */
+    const reloadKey = ref(0)
+
+    function retryPlayback() {
+      clearProblem()
+      reloadKey.value += 1
+      emit("retry", currentSeconds.value, duration.value)
+    }
+
     const currentSeconds = ref(0)
     const duration = ref(0)
     /** 画面旋转角度（0/90/180/270），竖屏视频或摆正的拍摄素材用。 */
@@ -239,7 +280,7 @@ export default defineComponent({
       () => props.src,
       () => {
         // 换源（切集）重置：新文件从 0 开始（续播位置由父组件传新的 startAt）
-        failed.value = false
+        clearProblem()
         currentSeconds.value = 0
         duration.value = 0
         // 换集时旋转回到正向；字幕轨道由父组件重新准备，Video.js 会重新挂上。
@@ -264,6 +305,7 @@ export default defineComponent({
       document.body.classList.remove("ol-theater-lock")
       if (titleTimer) clearTimeout(titleTimer)
       if (barTimer) clearTimeout(barTimer)
+      if (problemTimer) clearTimeout(problemTimer)
       // 最后位置由 VideoJsStage 在 dispose 前上报，这里不再重复读 DOM。
     })
 
@@ -278,92 +320,102 @@ export default defineComponent({
         onMousemove={pokeBar}
         onMouseleave={leaveBar}
       >
-        {failed.value ? (
-          <div class="ol-mediaplayer-failed">{t("media.play_failed")}</div>
-        ) : (
-          <div class={["ol-mediaplayer-body", hasEpisodeList.value && "has-aside"]}>
-            <div class="ol-mediaplayer-stage">
-              <VideoJsStage
-                src={props.src}
-                startAt={props.startAt}
-                autoplay={props.autoplay}
-                poster={props.poster}
-                itemId={props.itemId}
-                filePath={props.filePath}
-                rotation={rotation.value}
-                tracks={props.tracks}
-                danmaku={props.danmaku}
-                theater={theater.value}
-                hasPrev={props.hasPrev}
-                hasNext={props.hasNext}
-                onTheaterChange={(open: boolean) => (theater.value = open)}
-                onPrev={() => emit("prev")}
-                onNext={() => emit("next")}
-                onDanmakuSaved={(path: string) => emit("danmakuSaved", path)}
-                onLoaded={onLoaded}
-                onProgress={onProgress}
-                onSeek={() => emit("seek")}
-                onEnded={() => emit("ended")}
-                onError={() => (failed.value = true)}
-              />
-              {/* 片头 5 秒标题卡：覆盖在画面上方，CSS 动画自己淡出。 */}
-              {showTitleCard.value ? (
-                <div class="ol-mediaplayer-titlecard">
-                  <span class="ol-mediaplayer-titlecard-text">{props.title}</span>
-                </div>
-              ) : null}
-              {/* 结束前 10 秒的「下一集」：点了立即切（不等播完）。 */}
-              {showNextOverlay.value ? (
-                <button type="button" class="ol-mediaplayer-next" onClick={() => emit("next")}>
-                  <span class="ol-mediaplayer-next-kicker">{t("media.next_episode")}</span>
-                  {props.nextLabel ? (
-                    <span class="ol-mediaplayer-next-name">{props.nextLabel}</span>
-                  ) : null}
-                </button>
-              ) : null}
-            </div>
-
-            {/* B 站式选集侧栏：常驻右侧；窄屏由 CSS 折到播放器下方，剧院/沉浸模式固定满高。 */}
-            {hasEpisodeList.value ? (
-              <aside class="ol-player-episodes">
-                <div class="ol-player-episodes-head">
-                  <span>{t("global.playlist")}</span>
-                  <span class="ol-player-episodes-count">
-                    {episodeNumber.value ? `${episodeNumber.value} / ` : ""}{props.episodes.length}
-                  </span>
-                </div>
-                <ul ref={episodeList} class="ol-player-episode-list">
-                  {props.episodes.map((episode, index) => (
-                    <li key={episode.path}>
-                      <button
-                        type="button"
-                        class={[
-                          "ol-player-episode",
-                          episode.path === props.filePath && "is-active",
-                        ]
-                          .filter(Boolean)
-                          .join(" ")}
-                        title={episode.name}
-                        aria-current={episode.path === props.filePath ? "true" : undefined}
-                        onClick={() => emit("episode", episode.path)}
-                      >
-                        <span class="ol-player-episode-index">
-                          {String(index + 1).padStart(2, "0")}
-                        </span>
-                        <span class="ol-player-episode-name">{episode.name}</span>
-                        {episode.duration ? (
-                          <span class="ol-player-episode-duration">
-                            {formatDuration(episode.duration, "")}
-                          </span>
-                        ) : null}
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              </aside>
+        <div class={["ol-mediaplayer-body", hasEpisodeList.value && "has-aside"]}>
+          <div class="ol-mediaplayer-stage">
+            <VideoJsStage
+              src={props.src}
+              startAt={props.startAt}
+              autoplay={props.autoplay}
+              poster={props.poster}
+              itemId={props.itemId}
+              filePath={props.filePath}
+              rotation={rotation.value}
+              tracks={props.tracks}
+              danmaku={props.danmaku}
+              theater={theater.value}
+              hasPrev={props.hasPrev}
+              hasNext={props.hasNext}
+              reloadKey={reloadKey.value}
+              onTheaterChange={(open: boolean) => (theater.value = open)}
+              onPrev={() => emit("prev")}
+              onNext={() => emit("next")}
+              onDanmakuSaved={(path: string) => emit("danmakuSaved", path)}
+              onLoaded={onLoaded}
+              onProgress={onProgress}
+              onSeek={() => emit("seek")}
+              onEnded={() => emit("ended")}
+              onError={() => showProblem(t("media.play_failed"), true)}
+              onQualityFallback={() => showProblem(t("media.quality_fallback"), false)}
+            />
+            {/* 片头 5 秒标题卡：覆盖在画面上方，CSS 动画自己淡出。 */}
+            {showTitleCard.value ? (
+              <div class="ol-mediaplayer-titlecard">
+                <span class="ol-mediaplayer-titlecard-text">{props.title}</span>
+              </div>
+            ) : null}
+            {/* 结束前 10 秒的「下一集」：点了立即切（不等播完）。 */}
+            {showNextOverlay.value ? (
+              <button type="button" class="ol-mediaplayer-next" onClick={() => emit("next")}>
+                <span class="ol-mediaplayer-next-kicker">{t("media.next_episode")}</span>
+                {props.nextLabel ? (
+                  <span class="ol-mediaplayer-next-name">{props.nextLabel}</span>
+                ) : null}
+              </button>
             ) : null}
           </div>
-        )}
+
+          {/* B 站式选集侧栏：常驻右侧；窄屏由 CSS 折到播放器下方，剧院/沉浸模式固定满高。 */}
+          {hasEpisodeList.value ? (
+            <aside class="ol-player-episodes">
+              <div class="ol-player-episodes-head">
+                <span>{t("global.playlist")}</span>
+                <span class="ol-player-episodes-count">
+                  {episodeNumber.value ? `${episodeNumber.value} / ` : ""}{props.episodes.length}
+                </span>
+              </div>
+              <ul ref={episodeList} class="ol-player-episode-list">
+                {props.episodes.map((episode, index) => (
+                  <li key={episode.path}>
+                    <button
+                      type="button"
+                      class={[
+                        "ol-player-episode",
+                        episode.path === props.filePath && "is-active",
+                      ]
+                        .filter(Boolean)
+                        .join(" ")}
+                      title={episode.name}
+                      aria-current={episode.path === props.filePath ? "true" : undefined}
+                      onClick={() => emit("episode", episode.path)}
+                    >
+                      <span class="ol-player-episode-index">
+                        {String(index + 1).padStart(2, "0")}
+                      </span>
+                      <span class="ol-player-episode-name">{episode.name}</span>
+                      {episode.duration ? (
+                        <span class="ol-player-episode-duration">
+                          {formatDuration(episode.duration, "")}
+                        </span>
+                      ) : null}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </aside>
+          ) : null}
+        </div>
+
+        {/* 播放问题提示：可恢复的只提示几秒，彻底失败才给「重试」—— 播放器外壳始终保留。 */}
+        {problem.value ? (
+          <div class={["ol-mediaplayer-problem", problem.value.fatal && "is-fatal"]}>
+            <span class="ol-mediaplayer-problem-text">{problem.value.text}</span>
+            {problem.value.fatal ? (
+              <UiButton size="small" onClick={retryPlayback}>
+                {t("media.retry")}
+              </UiButton>
+            ) : null}
+          </div>
+        ) : null}
 
         {/* 普通模式：标题与播放操作位于画面下方；宽屏/沉浸模式由 CSS 浮在顶部。 */}
         <div

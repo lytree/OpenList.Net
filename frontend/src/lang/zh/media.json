@@ -235,6 +235,8 @@
   "play_failed": "无法播放该文件",
   "quality": "清晰度",
   "quality_original": "原画",
+  "quality_fallback": "该清晰度无法播放，已切回原画",
+  "retry": "重试",
 
   "persons": "人物",
   "person": "人物",

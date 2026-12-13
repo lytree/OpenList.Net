@@ -279,7 +279,7 @@ public static class SignEndpoints
                     ["seg"] = index.ToString(CultureInfo.InvariantCulture),
                 };
                 return QueryHelpers.AddQueryString(basePath, copy);
-            });
+            }, plan.SegmentSeconds);
             ctx.Response.Headers.CacheControl = "private, max-age=30";
             return Results.Text(playlist, "application/vnd.apple.mpegurl");
         }
@@ -295,7 +295,9 @@ public static class SignEndpoints
         {
             ctx.Response.Headers.CacheControl = "no-store";
             ctx.Response.Headers["X-Transcode-Reason"] = result.Reason ?? "unavailable";
-            return Results.StatusCode(string.Equals(result.Reason, "busy", StringComparison.Ordinal)
+            // busy（并发槽排满）与 timeout（编码卡死被杀）都是「稍后重试可能就好」的临时状态，
+            // 用 503 让播放器按退避重试；其余（越界、编码失败）是确定的失败，回 404。
+            return Results.StatusCode(result.Reason is "busy" or "timeout"
                 ? StatusCodes.Status503ServiceUnavailable
                 : StatusCodes.Status404NotFound);
         }

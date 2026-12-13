@@ -304,7 +304,7 @@ export interface SettingItem {
  * 分组编号 → 文案键。
  * 真源 `SettingGroup`：0=Single（驱动专用临时目录，不在设置页展示）、
  * 1=Site、2=Style、3=Preview、4=Global、5=Aria2、6=Index、7=SSO、8=LDAP、
- * 9=S3、10=FTP、11=Traffic、12=Media、13=Access、14=Thumbnail。
+ * 9=S3、10=FTP、11=Traffic、12=Media、13=Access、14=Thumbnail、15=Transcode。
  */
 export const SettingGroups: { group: number; labelKey: string }[] = [
   { group: 1, labelKey: "settings.groups.site" },
@@ -325,4 +325,7 @@ export const SettingGroups: { group: number; labelKey: string }[] = [
   // 缩略图服务：/p?type=thumb（总开关、边长、质量、缓存、ffmpeg 路径）。
   // 单独一组而不是塞进「预览」：它管的是「列表用什么图」，与「点开怎么预览」是两件事。
   { group: 14, labelKey: "settings.groups.thumbnails" },
+  // 按需转码：/p?type=hls（缓存目录与上限、TTL、并发、无消费者宽限、ffmpeg 路径）。
+  // 与缩略图分开：两者的并发模型与缓存寿命完全不同（分片是 GB 级、按 LRU 淘汰）。
+  { group: 15, labelKey: "settings.groups.transcode" },
 ]

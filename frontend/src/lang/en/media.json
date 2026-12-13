@@ -235,6 +235,8 @@
   "play_failed": "Cannot play this file",
   "quality": "Quality",
   "quality_original": "Original",
+  "quality_fallback": "That quality failed to play; switched back to Original",
+  "retry": "Retry",
 
   "persons": "People",
   "person": "Person",

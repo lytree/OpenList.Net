@@ -82,6 +82,18 @@ internal static class MediaModelConfiguration
             e.HasKey(s => s.Id);
             e.HasIndex(s => new { s.UserId, s.ItemId }).IsUnique();
         });
+        b.Entity<UserMediaFileState>(e =>
+        {
+            e.ToTable(prefix + "user_media_file_states");
+            e.HasKey(s => s.Id);
+            // 一个用户对一个文件只有一行：心跳与显式写回都走 upsert，唯一索引是幂等的唯一保证。
+            e.HasIndex(s => new { s.UserId, s.FileId }).IsUnique();
+            // 条目详情页要一次取全这个条目的所有文件状态。
+            e.HasIndex(s => new { s.UserId, s.ItemId });
+            // 音轨/字幕轨偏好是「流下标」或语言标签，64 足够（"a:2"/"zh-Hans"/"sub:ass:0"）。
+            e.Property(s => s.AudioTrack).HasMaxLength(64);
+            e.Property(s => s.SubtitleTrack).HasMaxLength(64);
+        });
         b.Entity<MediaWatchSession>(e =>
         {
             e.ToTable(prefix + "media_watch_sessions");

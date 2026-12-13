@@ -4091,12 +4091,29 @@ body.ol-theater-lock {
   }
 }
 
-.ol-mediaplayer-failed {
-  padding: var(--ol-space-6);
-  text-align: center;
-  color: var(--ol-text-muted);
-  background: var(--ol-bg-tint-light);
-  border-radius: var(--ol-radius-md);
+/* 播放问题提示：不覆盖画面，只占播放器下方一条。
+   可恢复（某档清晰度失败）用警示色、5 秒后自己消失；彻底失败才带「重试」按钮。 */
+.ol-mediaplayer-problem {
+  display: flex;
+  align-items: center;
+  gap: var(--ol-space-3);
+  margin-top: var(--ol-space-2);
+  padding: var(--ol-space-2) var(--ol-space-3);
+  font-size: 13px;
+  color: var(--ol-warning-text);
+  background: var(--ol-warning-subtle);
+  border-radius: var(--ol-radius-sm);
+}
+
+.ol-mediaplayer-problem.is-fatal {
+  color: var(--ol-danger-text);
+  background: var(--ol-danger-subtle);
+}
+
+.ol-mediaplayer-problem-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 /* ---- 时间轴预览：悬停在 Video.js 进度条上出缩略帧（精灵图按 background-position 取格） ---- */

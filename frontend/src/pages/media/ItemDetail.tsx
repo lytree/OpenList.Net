@@ -21,6 +21,7 @@ import {
   mediaImageLink,
   mediaItemStreamLink,
   mediaListItemFiles,
+  mediaListItemFileStates,
   mediaListItemSubtitles,
   mediaListPlaylists,
   mediaListTaxonomyItems,
@@ -37,6 +38,7 @@ import {
   type MediaTag,
   type SubtitleCandidate,
   type UserMediaState,
+  type UserMediaFileState,
 } from "~/api/media"
 import { fsGet } from "~/api/fs"
 import { rawLink, thumbLink } from "~/utils/link"
@@ -78,6 +80,11 @@ export default defineComponent({
     const item = ref<MediaItem | null>(null)
     const files = ref<MediaFile[]>([])
     const state = ref<UserMediaState | null>(null)
+    /**
+     * 文件级观看状态（按文件 id 索引）。只包含「播过」的文件 ——
+     * 多集条目靠它记住每一集看到哪，而不是所有集共用一个条目进度。
+     */
+    const fileStates = ref<Record<number, UserMediaFileState>>({})
     const loading = ref(true)
     /** 同系列的其它条目（「下一集」浮层用；单品 / 无系列时为空）。 */
     const seriesItems = ref<MediaItem[]>([])
@@ -137,16 +144,22 @@ export default defineComponent({
       try {
         // 游客没有个人状态：`/media/items/{id}/state` 需要登录，跟着发只会拿到 401、
         // 被全局 401 处理踢回登录页 —— 所以游客只取公开的两份数据。
-        const [itemResp, filesResp, stateResp, tagsResp] = await Promise.all([
+        const [itemResp, filesResp, stateResp, tagsResp, fileStatesResp] = await Promise.all([
           mediaGetItem(itemId.value),
           mediaListItemFiles(itemId.value),
           user.isLogin ? mediaGetState(itemId.value) : Promise.resolve(null),
           mediaGetItemTags(itemId.value),
+          user.isLogin ? mediaListItemFileStates(itemId.value) : Promise.resolve(null),
         ])
         item.value = itemResp.code === 200 ? itemResp.data : null
         files.value = filesResp.code === 200 ? (filesResp.data ?? []) : []
         state.value = stateResp && stateResp.code === 200 ? stateResp.data : null
         itemTags.value = tagsResp.code === 200 ? (tagsResp.data ?? []) : []
+        const byFile: Record<number, UserMediaFileState> = {}
+        for (const entry of fileStatesResp?.code === 200 ? (fileStatesResp.data ?? []) : []) {
+          byFile[entry.file_id] = entry
+        }
+        fileStates.value = byFile
         lastSavedSeconds = state.value?.progress_seconds ?? 0
 
         // 「下一集」需要知道同系列还有哪些条目：只在有条目且挂了系列时多问一次。
@@ -162,11 +175,11 @@ export default defineComponent({
 
     onMounted(async () => {
       await load()
-      if (immersive.value && files.value[0]) await play(files.value[0])
+      if (immersive.value && files.value[0]) await play(resumeTarget())
     })
     watch(itemId, async () => {
       await load()
-      if (immersive.value && files.value[0]) await play(files.value[0])
+      if (immersive.value && files.value[0]) await play(resumeTarget())
     })
 
     // ---- 播放 -------------------------------------------------------------
@@ -194,13 +207,56 @@ export default defineComponent({
       parseExternalPlayers(settings.get("media_external_players")),
     )
 
-    async function play(file: MediaFile) {
+    /**
+     * 某个文件的续播位置（秒）。
+     *
+     * 三条规则，对应方案 §3.4 的「按文件续播」：
+     * 1. 有文件级进度就用它 —— 这是多集条目唯一的正确来源；
+     * 2. 一条文件级进度都没有时，把条目级进度给**第一个文件**（存量数据的进度只属于条目，
+     *    不知道落在哪一集，抄给所有文件会让每集都从同一秒起播）；
+     * 3. 其余情况从 0 开始（新的一集就该从片头看）。
+     */
+    function resumeAtFor(file: MediaFile): number {
+      const own = fileStates.value[file.id]
+      if (own && own.position_seconds > 0) return own.position_seconds
+      const hasFileLevel = Object.keys(fileStates.value).length > 0
+      if (!hasFileLevel && file.id === files.value[0]?.id) return state.value?.progress_seconds ?? 0
+      return 0
+    }
+
+    /**
+     * 「继续观看」要打开哪个文件：优先最近播放且**这一集没看完**的那一集，否则第一个。
+     *
+     * 为什么不是「最近播放的任意文件」：刚看完一集的人应该接下一集，
+     * 而不是被送回上一集的片尾。
+     */
+    function resumeTarget(): MediaFile {
+      const lastPlayed = (file: MediaFile) => {
+        const stamp = fileStates.value[file.id]?.last_played_at
+        return stamp ? Date.parse(stamp) : 0
+      }
+      const unfinished = files.value
+        .filter((file) => {
+          const own = fileStates.value[file.id]
+          return own && !own.watched && own.position_seconds > 0
+        })
+        .sort((a, b) => lastPlayed(b) - lastPlayed(a))
+      return unfinished[0] ?? files.value[0]!
+    }
+
+    /**
+     * 起播某个文件。
+     *
+     * `resumeAt` 是「重试」时带上来的位置：点重试意味着地址可能要重新签一次，
+     * 但它不该把用户送回片头，所以位置显式覆盖续播位置。
+     */
+    async function play(file: MediaFile, resumeAt?: number) {
       // 游客没有登录态，`fs/get` 会 401；改走媒体域自己的代理端点（公开库才可见）。
       if (!user.isLogin) {
         playing.value = file
         playerSrc.value = mediaItemStreamLink(itemId.value, file.path)
         playingSign.value = ""
-        startAt.value = 0
+        startAt.value = resumeAt ?? 0
         void loadSubtitles(file)
         void loadDanmaku(file)
         return
@@ -215,8 +271,9 @@ export default defineComponent({
       playerSrc.value = rawLink(file.path, resp.data.raw_url, resp.data.sign)
       // 缩略图占位图复用同一份签名（签名与路径绑定，无需再打一次 fs/get）
       playingSign.value = resp.data.sign ?? ""
-      // 条目级进度：只在播第一个文件时续播，切集从 0 开始（否则每集都从头几秒看起）
-      startAt.value = playing.value.id === files.value[0]?.id ? (state.value?.progress_seconds ?? 0) : 0
+      // 续播位置按文件取：多集条目每一集各记各的，单文件条目退回条目级进度；
+      // 重试由调用方显式给位置。
+      startAt.value = resumeAt ?? resumeAtFor(file)
       // 换文件就是新的一段会话：tracker 内部会先把上一段收尾。
       // 观看会话要登录（写库 + 计时长），游客纯看不记。
       if (user.isLogin) watchSession.start(itemId.value, file.id, startAt.value)
@@ -400,6 +457,17 @@ export default defineComponent({
     /** 弹幕落盘后重读本地清单，否则要等下次打开这一集才看得到。 */
     function onDanmakuSaved() {
       if (playing.value) void loadDanmaku(playing.value)
+    }
+
+    /**
+     * 播放器里的「重试」：重新签一次地址再从同一位置起播。
+     *
+     * 地址过期是最常见的不可恢复错误，而播放器自己无法重新签名 ——
+     * 这里把位置带上重新走一遍 `play()`，签名与源地址都换成新的。
+     */
+    function onRetry(seconds: number) {
+      if (!playing.value) return
+      void play(playing.value, Math.max(0, Math.floor(seconds)))
     }
 
     /** 当前文件在同一清单里的相邻集（多文件条目 = 多集）。 */
@@ -664,6 +732,7 @@ export default defineComponent({
             episodes={episodes.value}
             onEpisode={onEpisode}
             onDanmakuSaved={onDanmakuSaved}
+            onRetry={onRetry}
             onProgress={onProgress}
             onDuration={onDuration}
             onSeek={onSeek}
@@ -834,6 +903,7 @@ export default defineComponent({
               episodes={episodes.value}
               onEpisode={onEpisode}
               onDanmakuSaved={onDanmakuSaved}
+              onRetry={onRetry}
               onProgress={onProgress}
               onDuration={onDuration}
               onSeek={onSeek}

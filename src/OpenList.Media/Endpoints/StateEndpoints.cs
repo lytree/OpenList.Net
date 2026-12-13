@@ -23,6 +23,16 @@ internal static class StateEndpoints
         g.MapPost("/items/{id:long}/state", async (long id, ClaimsPrincipal principal, UpdateUserMediaStateReq req, IUserMediaStateService states) =>
             Results.Ok(await states.UpdateAsync(id, req, principal.ToUser())));
 
+        // GET /api/media/items/{id}/file-states — 文件级观看状态（按文件续播：多集/分段/多版本）
+        // 只有播过的文件会出现在结果里；没播过的按 0 处理，前端不必补默认行。
+        g.MapGet("/items/{id:long}/file-states", async (long id, ClaimsPrincipal principal, IUserMediaFileStateService files) =>
+            Results.Ok(await files.ListAsync(id, principal.ToUser())));
+
+        // POST /api/media/files/{fileId}/state — 显式写回某个文件的位置/已看/首选音字幕轨
+        // 心跳已经会更新位置（watch/report 带 file_id），这条用于「手动标记」「换轨记忆」这类没有心跳的场合。
+        g.MapPost("/files/{fileId:long}/state", async (long fileId, ClaimsPrincipal principal, UpdateFileWatchStateReq req, IUserMediaFileStateService files) =>
+            Results.Ok(await files.UpdateAsync(fileId, req, principal.ToUser())));
+
         // GET /api/media/favorites?page=&per_page=
         g.MapGet("/favorites", async (HttpContext ctx, ClaimsPrincipal principal, IUserMediaStateService states) =>
         {

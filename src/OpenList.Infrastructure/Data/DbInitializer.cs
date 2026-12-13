@@ -721,6 +721,22 @@ public static class DbInitializer
         ("thumb_concurrency", "0", SettingValueType.Number, SettingFlag.Private, 14, null),
         // ffmpeg 路径。留空时依次找环境变量 OPENLIST_FFMPEG、系统 PATH。
         ("thumb_ffmpeg_path", "", SettingValueType.String, SettingFlag.Private, 14, null),
+
+        // --- Group 15: TRANSCODE（按需转码 /p?type=hls） ---
+        // 分片缓存目录留空 = {dataDir}/transcode；必须放本地盘（每片都要写一次）。
+        ("transcode_cache_folder", "", SettingValueType.String, SettingFlag.Private, 15, null),
+        // 上限 10 GB（方案里的建议初值）；超出按 LRU 淘汰，正在编码的目录不参与。
+        ("transcode_cache_max_mb", "10240", SettingValueType.Number, SettingFlag.Private, 15, null),
+        // 有效期 6 小时：长时间没人看的片子不该一直占着盘。
+        ("transcode_cache_ttl_hours", "6", SettingValueType.Number, SettingFlag.Private, 15, null),
+        // 同时编码的分片数；0 = max(1, CPU 核数/2)。等不到许可的请求 60 秒后回 503（busy）。
+        ("transcode_concurrency", "0", SettingValueType.Number, SettingFlag.Private, 15, null),
+        // 最后一个消费者放弃后，编码任务再保留多久才被杀（秒）—— 拖动时反复离开/回来很常见。
+        ("transcode_idle_grace_seconds", "60", SettingValueType.Number, SettingFlag.Private, 15, null),
+        // 一个连续编码会话往后编多少秒（分片数 = 秒数 / 6）。太小退化成每片一个进程，太大白烧 CPU。
+        ("transcode_lookahead_seconds", "60", SettingValueType.Number, SettingFlag.Private, 15, null),
+        // 留空则复用 thumb_ffmpeg_path / OPENLIST_FFMPEG / PATH。
+        ("transcode_ffmpeg_path", "", SettingValueType.String, SettingFlag.Private, 15, null),
     };
 
     /// <summary>
