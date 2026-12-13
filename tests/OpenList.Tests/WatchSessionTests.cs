@@ -30,7 +30,10 @@ public class WatchSessionTests
 
         var resp = await svc.ReportAsync(new ReportWatchReq
         {
-            Token = "t1", ItemId = a.Id, FileId = 11, PositionSeconds = 120,
+            Token = "t1",
+            ItemId = a.Id,
+            FileId = 11,
+            PositionSeconds = 120,
         }, Admin);
 
         await Assert.That(resp.Code).IsEqualTo(200);
@@ -86,7 +89,11 @@ public class WatchSessionTests
         await Report(svc, "t1", a.Id, 0);
         var resp = await svc.ReportAsync(new ReportWatchReq
         {
-            Token = "t1", ItemId = a.Id, PositionSeconds = 600, Closing = true, Completed = true,
+            Token = "t1",
+            ItemId = a.Id,
+            PositionSeconds = 600,
+            Closing = true,
+            Completed = true,
         }, Admin);
 
         await Assert.That(resp.Data!.EndedAt).IsEqualTo(Now);
@@ -104,7 +111,10 @@ public class WatchSessionTests
         await Report(svc, "t1", a.Id, 0);
         var closed = await svc.ReportAsync(new ReportWatchReq
         {
-            Token = "t1", ItemId = a.Id, PositionSeconds = 100, Closing = true,
+            Token = "t1",
+            ItemId = a.Id,
+            PositionSeconds = 100,
+            Closing = true,
         }, Admin);
         var late = await Report(svc, "t1", a.Id, 130);
 
@@ -405,7 +415,10 @@ public class WatchSessionTests
 
         ctx.UserMediaStates.Add(new UserMediaState
         {
-            UserId = Admin.Id, ItemId = a.Id, ProgressSeconds = 0, UpdatedAt = Now,
+            UserId = Admin.Id,
+            ItemId = a.Id,
+            ProgressSeconds = 0,
+            UpdatedAt = Now,
         });
         await ctx.SaveChangesAsync();
 

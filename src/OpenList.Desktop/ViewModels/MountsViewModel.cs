@@ -150,8 +150,12 @@ public partial class MountsViewModel : ViewModelBase
 
     private static MountConfig Clone(MountConfig m) => new()
     {
-        Name = m.Name, WebDavUrl = m.WebDavUrl, Username = m.Username,
-        Password = m.Password, MountPoint = m.MountPoint, ExtraFlags = m.ExtraFlags,
+        Name = m.Name,
+        WebDavUrl = m.WebDavUrl,
+        Username = m.Username,
+        Password = m.Password,
+        MountPoint = m.MountPoint,
+        ExtraFlags = m.ExtraFlags,
         AutoMount = m.AutoMount,
     };
 

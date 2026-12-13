@@ -384,21 +384,35 @@ public class MediaCodeDomainTests
         ctx.MediaItems.AddRange(
             new MediaItem
             {
-                LibraryId = 1, Type = MediaLibraryType.Movie, Title = "A",
-                StudioId = studioId, Status = MediaItemStatus.Matched,
-                DirectoryPath = "/f/a", CreatedAt = now, UpdatedAt = now,
-            },
-            new MediaItem
-            {
-                LibraryId = 1, Type = MediaLibraryType.Movie, Title = "B",
-                StudioId = studioId, Status = MediaItemStatus.Matched,
-                DirectoryPath = "/f/b", CreatedAt = now, UpdatedAt = now,
-            },
-            new MediaItem
-            {
-                LibraryId = 1, Type = MediaLibraryType.Movie, Title = "C",
+                LibraryId = 1,
+                Type = MediaLibraryType.Movie,
+                Title = "A",
+                StudioId = studioId,
                 Status = MediaItemStatus.Matched,
-                DirectoryPath = "/f/c", CreatedAt = now, UpdatedAt = now,
+                DirectoryPath = "/f/a",
+                CreatedAt = now,
+                UpdatedAt = now,
+            },
+            new MediaItem
+            {
+                LibraryId = 1,
+                Type = MediaLibraryType.Movie,
+                Title = "B",
+                StudioId = studioId,
+                Status = MediaItemStatus.Matched,
+                DirectoryPath = "/f/b",
+                CreatedAt = now,
+                UpdatedAt = now,
+            },
+            new MediaItem
+            {
+                LibraryId = 1,
+                Type = MediaLibraryType.Movie,
+                Title = "C",
+                Status = MediaItemStatus.Matched,
+                DirectoryPath = "/f/c",
+                CreatedAt = now,
+                UpdatedAt = now,
             });
         await ctx.SaveChangesAsync();
 
@@ -433,15 +447,27 @@ public class MediaCodeDomainTests
         ctx.MediaItems.AddRange(
             new MediaItem
             {
-                LibraryId = 1, Type = MediaLibraryType.Movie, Title = "A",
-                StudioId = studioId, SeriesId = seriesId, Status = MediaItemStatus.Matched,
-                DirectoryPath = "/f/a", CreatedAt = now, UpdatedAt = now,
+                LibraryId = 1,
+                Type = MediaLibraryType.Movie,
+                Title = "A",
+                StudioId = studioId,
+                SeriesId = seriesId,
+                Status = MediaItemStatus.Matched,
+                DirectoryPath = "/f/a",
+                CreatedAt = now,
+                UpdatedAt = now,
             },
             new MediaItem
             {
-                LibraryId = 1, Type = MediaLibraryType.Movie, Title = "B",
-                StudioId = studioId, SeriesId = seriesId, Status = MediaItemStatus.Matched,
-                DirectoryPath = "/f/b", CreatedAt = now, UpdatedAt = now,
+                LibraryId = 1,
+                Type = MediaLibraryType.Movie,
+                Title = "B",
+                StudioId = studioId,
+                SeriesId = seriesId,
+                Status = MediaItemStatus.Matched,
+                DirectoryPath = "/f/b",
+                CreatedAt = now,
+                UpdatedAt = now,
             });
         await ctx.SaveChangesAsync();
 

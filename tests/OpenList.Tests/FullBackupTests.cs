@@ -38,25 +38,46 @@ public sealed class FullBackupTests
             });
             seed.Settings.Add(new SettingItem
             {
-                Key = "site_title", Value = "Backup Test", Type = SettingValueType.String,
-                Flag = SettingFlag.Public, Group = 0,
+                Key = "site_title",
+                Value = "Backup Test",
+                Type = SettingValueType.String,
+                Flag = SettingFlag.Public,
+                Group = 0,
             });
             seed.MediaLibraries.Add(new MediaLibrary
             {
-                Id = 3, Name = "Movies", Path = "/movies", Type = MediaLibraryType.Movie,
-                AutoScan = false, Private = true, CreatedBy = 7,
-                LastScanAt = FixedTime, CreatedAt = FixedTime, UpdatedAt = FixedTime,
+                Id = 3,
+                Name = "Movies",
+                Path = "/movies",
+                Type = MediaLibraryType.Movie,
+                AutoScan = false,
+                Private = true,
+                CreatedBy = 7,
+                LastScanAt = FixedTime,
+                CreatedAt = FixedTime,
+                UpdatedAt = FixedTime,
             });
             seed.MediaItems.Add(new MediaItem
             {
-                Id = 11, LibraryId = 3, Type = MediaLibraryType.Movie, Title = "Example",
-                Year = 2026, Rating = 8.25, Status = MediaItemStatus.Matched,
-                DirectoryPath = "/movies/Example", CreatedAt = FixedTime, UpdatedAt = FixedTime,
+                Id = 11,
+                LibraryId = 3,
+                Type = MediaLibraryType.Movie,
+                Title = "Example",
+                Year = 2026,
+                Rating = 8.25,
+                Status = MediaItemStatus.Matched,
+                DirectoryPath = "/movies/Example",
+                CreatedAt = FixedTime,
+                UpdatedAt = FixedTime,
             });
             seed.MediaFiles.Add(new MediaFile
             {
-                Id = 13, ItemId = 11, Path = "/movies/Example/example.mkv", Size = 123456789,
-                DurationSeconds = 5432, CreatedAt = FixedTime,
+                Id = 13,
+                ItemId = 11,
+                Path = "/movies/Example/example.mkv",
+                Size = 123456789,
+                DurationSeconds = 5432,
+                CreatedAt = FixedTime,
             });
             await seed.SaveChangesAsync();
         }
@@ -125,8 +146,11 @@ public sealed class FullBackupTests
 
                 verify.Settings.Add(new SettingItem
                 {
-                    Key = "after_restore", Value = "ok", Type = SettingValueType.String,
-                    Flag = SettingFlag.Private, Group = 0,
+                    Key = "after_restore",
+                    Value = "ok",
+                    Type = SettingValueType.String,
+                    Flag = SettingFlag.Private,
+                    Group = 0,
                 });
                 await verify.SaveChangesAsync();
             }
@@ -171,8 +195,11 @@ public sealed class FullBackupTests
         {
             db.Settings.Add(new SettingItem
             {
-                Key = "restore_marker", Value = "original", Type = SettingValueType.String,
-                Flag = SettingFlag.Private, Group = 0,
+                Key = "restore_marker",
+                Value = "original",
+                Type = SettingValueType.String,
+                Flag = SettingFlag.Private,
+                Group = 0,
             });
             await db.SaveChangesAsync();
             var service = new FullBackupService(db, fixture.Config, new BackupMaintenanceGate());
@@ -240,8 +267,11 @@ public sealed class FullBackupTests
         {
             db.Settings.Add(new SettingItem
             {
-                Key = "blocked", Value = "x", Type = SettingValueType.String,
-                Flag = SettingFlag.Private, Group = 0,
+                Key = "blocked",
+                Value = "x",
+                Type = SettingValueType.String,
+                Flag = SettingFlag.Private,
+                Group = 0,
             });
             await Assert.ThrowsAsync<BackupException>(() => db.SaveChangesAsync());
             db.ChangeTracker.Clear();
@@ -249,8 +279,11 @@ public sealed class FullBackupTests
 
         db.Settings.Add(new SettingItem
         {
-            Key = "allowed", Value = "x", Type = SettingValueType.String,
-            Flag = SettingFlag.Private, Group = 0,
+            Key = "allowed",
+            Value = "x",
+            Type = SettingValueType.String,
+            Flag = SettingFlag.Private,
+            Group = 0,
         });
         await db.SaveChangesAsync();
         await Assert.That(await db.Settings.CountAsync(s => s.Key == "allowed")).IsEqualTo(1);
@@ -270,8 +303,12 @@ public sealed class FullBackupTests
         await using var db = fixture.CreateContext();
         db.BackgroundTasks.Add(new BackgroundTask
         {
-            Id = "copy-active", Type = TaskType.Copy, Name = "copy", State = TaskState.Running,
-            CreatedAt = FixedTime, StartTime = FixedTime,
+            Id = "copy-active",
+            Type = TaskType.Copy,
+            Name = "copy",
+            State = TaskState.Running,
+            CreatedAt = FixedTime,
+            StartTime = FixedTime,
         });
         await db.SaveChangesAsync();
 
@@ -467,8 +504,12 @@ public sealed class FullBackupTests
         {
             db.Set<WebAuthnCredential>().Add(new WebAuthnCredential
             {
-                UserId = admin.Id, CredentialId = "credential-1", UserHandle = "handle",
-                PublicKey = "public-key", SignCount = signCount, CreatedAt = FixedTime,
+                UserId = admin.Id,
+                CredentialId = "credential-1",
+                UserHandle = "handle",
+                PublicKey = "public-key",
+                SignCount = signCount,
+                CreatedAt = FixedTime,
             });
             await db.SaveChangesAsync();
         }
@@ -515,8 +556,12 @@ public sealed class FullBackupTests
         {
             db.BackgroundTasks.Add(new BackgroundTask
             {
-                Id = "stale-running", Type = TaskType.Copy, Name = "stale", State = TaskState.Running,
-                CreatedAt = FixedTime, StartTime = FixedTime,
+                Id = "stale-running",
+                Type = TaskType.Copy,
+                Name = "stale",
+                State = TaskState.Running,
+                CreatedAt = FixedTime,
+                StartTime = FixedTime,
             });
             await db.SaveChangesAsync();
         }
@@ -562,8 +607,11 @@ public sealed class FullBackupTests
         await using var verify = fixture.CreateContext();
         var added = verify.Settings.Add(new SettingItem
         {
-            Key = "sqlite_sequence_probe", Value = "ok", Type = SettingValueType.String,
-            Flag = SettingFlag.Private, Group = 0,
+            Key = "sqlite_sequence_probe",
+            Value = "ok",
+            Type = SettingValueType.String,
+            Flag = SettingFlag.Private,
+            Group = 0,
         });
         await verify.SaveChangesAsync();
         await Assert.That(added.Entity.Key).IsEqualTo("sqlite_sequence_probe");
@@ -606,7 +654,7 @@ public sealed class FullBackupTests
         // 该方法只负责 SQL 字面量转义；无 PostgreSQL 实例时不宣称实机序列恢复已验证。
         var method = typeof(FullBackupService).GetMethod("QuoteSqlLiteral",
             System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
-        var actual = (string)method!.Invoke(null, ["a'b"]) !;
+        var actual = (string)method!.Invoke(null, ["a'b"])!;
         await Assert.That(actual).IsEqualTo("a''b");
     }
 

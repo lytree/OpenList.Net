@@ -61,8 +61,12 @@ public class MediaBatchStatesTests
         var (a, b, _) = await SeedItemsAsync(ctx);
         ctx.UserMediaStates.Add(new UserMediaState
         {
-            UserId = AdminUser.Id, ItemId = b.Id, Watched = true, Favorite = true,
-            ProgressSeconds = 42, UpdatedAt = DateTimeOffset.UtcNow,
+            UserId = AdminUser.Id,
+            ItemId = b.Id,
+            Watched = true,
+            Favorite = true,
+            ProgressSeconds = 42,
+            UpdatedAt = DateTimeOffset.UtcNow,
         });
         await ctx.SaveChangesAsync();
 

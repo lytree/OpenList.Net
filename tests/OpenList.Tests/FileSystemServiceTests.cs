@@ -325,8 +325,13 @@ public class FileSystemServiceTests
 
         var images = await svc.SearchAsync(new SearchReq
         {
-            Parent = "/test", Keywords = "match", ImageOnly = true,
-            Sort = "size", Order = "desc", Page = 1, PerPage = 1,
+            Parent = "/test",
+            Keywords = "match",
+            ImageOnly = true,
+            Sort = "size",
+            Order = "desc",
+            Page = 1,
+            PerPage = 1,
         }, TestUser);
 
         await Assert.That(images.Data!.Total).IsEqualTo(2);
@@ -334,8 +339,13 @@ public class FileSystemServiceTests
 
         var second = await svc.SearchAsync(new SearchReq
         {
-            Parent = "/test", Keywords = "match", ImageOnly = true,
-            Sort = "size", Order = "desc", Page = 2, PerPage = 1,
+            Parent = "/test",
+            Keywords = "match",
+            ImageOnly = true,
+            Sort = "size",
+            Order = "desc",
+            Page = 2,
+            PerPage = 1,
         }, TestUser);
         await Assert.That(second.Data!.Content.Single().Name).IsEqualTo("b-match.png");
     }

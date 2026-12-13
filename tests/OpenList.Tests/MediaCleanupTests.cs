@@ -137,7 +137,11 @@ public class MediaCleanupTests
         h.Db.MediaItemPersons.Add(new MediaItemPerson { ItemId = item.Id, PersonId = person.Id, Role = "actor" });
         h.Db.MediaWatchSessions.Add(new MediaWatchSession
         {
-            UserId = Admin.Id, ItemId = item.Id, Token = "t1", StartedAt = Now, LastAt = Now,
+            UserId = Admin.Id,
+            ItemId = item.Id,
+            Token = "t1",
+            StartedAt = Now,
+            LastAt = Now,
         });
         var playlist = new MediaPlaylist { UserId = Admin.Id, Name = "我的", CreatedAt = Now, UpdatedAt = Now };
         h.Db.MediaPlaylists.Add(playlist);

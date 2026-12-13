@@ -194,17 +194,17 @@ public sealed class SftpHostedService : IHostedService
         switch (keyPair)
         {
             case Microsoft.DevTunnels.Ssh.Algorithms.ECDsa.KeyPair ec:
-            {
-                using var algorithm = System.Security.Cryptography.ECDsa.Create(ec.ExportParameters(true));
-                pem = algorithm.ExportPkcs8PrivateKeyPem();
-                break;
-            }
+                {
+                    using var algorithm = System.Security.Cryptography.ECDsa.Create(ec.ExportParameters(true));
+                    pem = algorithm.ExportPkcs8PrivateKeyPem();
+                    break;
+                }
             case Microsoft.DevTunnels.Ssh.Algorithms.Rsa.KeyPair rsa:
-            {
-                using var algorithm = System.Security.Cryptography.RSA.Create(rsa.ExportParameters(true));
-                pem = algorithm.ExportPkcs8PrivateKeyPem();
-                break;
-            }
+                {
+                    using var algorithm = System.Security.Cryptography.RSA.Create(rsa.ExportParameters(true));
+                    pem = algorithm.ExportPkcs8PrivateKeyPem();
+                    break;
+                }
             default:
                 throw new NotSupportedException($"unsupported host key type {keyPair.GetType().Name}");
         }

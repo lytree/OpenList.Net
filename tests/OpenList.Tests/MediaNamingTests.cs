@@ -73,7 +73,8 @@ public class MediaNamingTests
     }
 
     [Test]
-    public async Task ResolveItemDirectory_Groups_Files_Under_Their_Folder()    {
+    public async Task ResolveItemDirectory_Groups_Files_Under_Their_Folder()
+    {
         var dir = MediaNaming.ResolveItemDirectory("/lib/Movie A/Movie A.mkv", "/lib");
         await Assert.That(dir).IsEqualTo("/lib/Movie A");
     }

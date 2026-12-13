@@ -158,25 +158,41 @@ public class MediaLibraryPrivacyTests
         var now = DateTimeOffset.UtcNow;
         var pub = new MediaLibrary
         {
-            Name = "Public", Path = "/pub", Type = MediaLibraryType.Movie, CreatedAt = now, UpdatedAt = now,
+            Name = "Public",
+            Path = "/pub",
+            Type = MediaLibraryType.Movie,
+            CreatedAt = now,
+            UpdatedAt = now,
         };
         var priv = new MediaLibrary
         {
-            Name = "Private", Path = "/priv", Type = MediaLibraryType.Movie, Private = true,
-            CreatedAt = now.AddSeconds(1), UpdatedAt = now.AddSeconds(1),
+            Name = "Private",
+            Path = "/priv",
+            Type = MediaLibraryType.Movie,
+            Private = true,
+            CreatedAt = now.AddSeconds(1),
+            UpdatedAt = now.AddSeconds(1),
         };
         ctx.MediaLibraries.AddRange(pub, priv);
         await ctx.SaveChangesAsync();
 
         var itemPub = new MediaItem
         {
-            LibraryId = pub.Id, Title = "Public A", DirectoryPath = "/pub/a",
-            GenresJson = "[\"Drama\"]", CreatedAt = now, UpdatedAt = now,
+            LibraryId = pub.Id,
+            Title = "Public A",
+            DirectoryPath = "/pub/a",
+            GenresJson = "[\"Drama\"]",
+            CreatedAt = now,
+            UpdatedAt = now,
         };
         var itemPriv = new MediaItem
         {
-            LibraryId = priv.Id, Title = "Private A", DirectoryPath = "/priv/a",
-            GenresJson = "[\"Secret\"]", CreatedAt = now.AddSeconds(1), UpdatedAt = now.AddSeconds(1),
+            LibraryId = priv.Id,
+            Title = "Private A",
+            DirectoryPath = "/priv/a",
+            GenresJson = "[\"Secret\"]",
+            CreatedAt = now.AddSeconds(1),
+            UpdatedAt = now.AddSeconds(1),
         };
         ctx.MediaItems.AddRange(itemPub, itemPriv);
         await ctx.SaveChangesAsync();

@@ -52,7 +52,8 @@ public sealed class BatchStatesReq
 }
 
 /// <summary>更新个人媒体状态请求。字段为 null 表示不修改。</summary>
-public sealed class UpdateUserMediaStateReq{
+public sealed class UpdateUserMediaStateReq
+{
     /// <summary>收藏。</summary>
     public bool? Favorite { get; set; }
     /// <summary>看过。</summary>

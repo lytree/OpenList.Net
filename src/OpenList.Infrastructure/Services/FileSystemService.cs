@@ -924,7 +924,10 @@ public sealed class FileSystemService : IFileSystemService
                     .GetAwaiter().GetResult();
                 var list = entries.Select(e => new ArchiveEntry
                 {
-                    Name = e.Name, Size = e.Size, IsDir = e.IsDir, Modified = e.Modified,
+                    Name = e.Name,
+                    Size = e.Size,
+                    IsDir = e.IsDir,
+                    Modified = e.Modified,
                 }).ToList();
                 return Task.FromResult(Resp<ArchiveListResp>.Ok(new ArchiveListResp { Content = list, Total = list.Count }));
             }

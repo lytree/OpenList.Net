@@ -185,12 +185,12 @@ public partial class LogsViewModel : ViewModelBase
         if (kw.Length > 0 && !r.Message.Contains(kw, StringComparison.OrdinalIgnoreCase))
             return false;
         if (LevelIndex switch
-            {
-                1 => r.Level != LogLevels.Info,
-                2 => r.Level != LogLevels.Warn,
-                3 => r.Level != LogLevels.Error,
-                _ => false,
-            })
+        {
+            1 => r.Level != LogLevels.Info,
+            2 => r.Level != LogLevels.Warn,
+            3 => r.Level != LogLevels.Error,
+            _ => false,
+        })
             return false;
         // Source 存的是语言无关的稳定标签（见 LogSources），因此筛选不受界面语言影响
         if (SourceIndex == 1 && r.Source is not (LogSources.CoreUpper)) return false;

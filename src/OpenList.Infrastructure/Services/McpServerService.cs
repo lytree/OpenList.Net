@@ -188,39 +188,39 @@ public sealed class McpServerService : IMcpServerService
             switch (name)
             {
                 case "openlist.fs.list":
-                {
-                    var req = new FsListReq
                     {
-                        Path = GetString(arguments, "path", "/") ?? "/",
-                        Password = GetString(arguments, "password", null),
-                        Refresh = GetBool(arguments, "refresh", false),
-                        Page = GetInt(arguments, "page", 1),
-                        PerPage = GetInt(arguments, "per_page", 30),
-                    };
-                    var resp = await _fs.ListAsync(req, user, ct);
-                    texts.Add(JsonSerializer.Serialize(resp.Data));
-                    if (resp.Code != 200) texts.Add(resp.Message);
-                    break;
-                }
+                        var req = new FsListReq
+                        {
+                            Path = GetString(arguments, "path", "/") ?? "/",
+                            Password = GetString(arguments, "password", null),
+                            Refresh = GetBool(arguments, "refresh", false),
+                            Page = GetInt(arguments, "page", 1),
+                            PerPage = GetInt(arguments, "per_page", 30),
+                        };
+                        var resp = await _fs.ListAsync(req, user, ct);
+                        texts.Add(JsonSerializer.Serialize(resp.Data));
+                        if (resp.Code != 200) texts.Add(resp.Message);
+                        break;
+                    }
                 case "openlist.fs.get":
-                {
-                    var req = new FsGetReq
                     {
-                        Path = GetString(arguments, "path", "/") ?? "/",
-                        Password = GetString(arguments, "password", null),
-                    };
-                    var resp = await _fs.GetAsync(req, user, ct);
-                    texts.Add(JsonSerializer.Serialize(resp.Data));
-                    if (resp.Code != 200) texts.Add(resp.Message);
-                    break;
-                }
+                        var req = new FsGetReq
+                        {
+                            Path = GetString(arguments, "path", "/") ?? "/",
+                            Password = GetString(arguments, "password", null),
+                        };
+                        var resp = await _fs.GetAsync(req, user, ct);
+                        texts.Add(JsonSerializer.Serialize(resp.Data));
+                        if (resp.Code != 200) texts.Add(resp.Message);
+                        break;
+                    }
                 case "openlist.fs.link":
-                {
-                    var resp = await _fs.LinkAsync(GetString(arguments, "path", "/") ?? "/", user, ct);
-                    texts.Add(JsonSerializer.Serialize(resp.Data));
-                    if (resp.Code != 200) texts.Add(resp.Message);
-                    break;
-                }
+                    {
+                        var resp = await _fs.LinkAsync(GetString(arguments, "path", "/") ?? "/", user, ct);
+                        texts.Add(JsonSerializer.Serialize(resp.Data));
+                        if (resp.Code != 200) texts.Add(resp.Message);
+                        break;
+                    }
                 default:
                     return new JsonObject
                     {

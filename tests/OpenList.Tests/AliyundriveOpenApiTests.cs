@@ -352,7 +352,8 @@ public class AliyundriveOpenApiTests
                 return listAttempts == 1
                     ? Json("""{"code":"AccessTokenExpired","message":"expired"}""")
                     : Json("""{"items":[{"file_id":"f1","name":"a.txt","type":"file","size":1}],"next_marker":""}""");
-            }),
+            }
+        ),
             ("renewapi", _ => Json("""{"access_token":"acc-2","refresh_token":"ref-2"}""")));
         using var driver = await InitAsync(handler, OnlineApiAddition);
 

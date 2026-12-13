@@ -88,7 +88,10 @@ public class MediaFavoriteSortTests
         var itemD = await ctx.MediaItems.AsNoTracking().FirstAsync(i => i.Title == "D");
         ctx.UserMediaStates.Add(new UserMediaState
         {
-            UserId = OtherUser.Id, ItemId = itemD.Id, Favorite = true, UpdatedAt = now,
+            UserId = OtherUser.Id,
+            ItemId = itemD.Id,
+            Favorite = true,
+            UpdatedAt = now,
         });
         await ctx.SaveChangesAsync();
 
@@ -111,7 +114,10 @@ public class MediaFavoriteSortTests
         var resp = await svc.ListItemsAsync(
             new MediaItemQuery
             {
-                LibraryId = libId, State = "played", Sort = "favorited", PerPage = 20,
+                LibraryId = libId,
+                State = "played",
+                Sort = "favorited",
+                PerPage = 20,
             }, AdminUser);
 
         // 看过的是 A（已收藏）与 B（未收藏）；收藏优先 → A，随后 B
@@ -131,8 +137,11 @@ public class MediaFavoriteSortTests
     {
         var lib = new MediaLibrary
         {
-            Name = "lib", Path = "/med", Type = MediaLibraryType.Movie,
-            CreatedAt = now, UpdatedAt = now,
+            Name = "lib",
+            Path = "/med",
+            Type = MediaLibraryType.Movie,
+            CreatedAt = now,
+            UpdatedAt = now,
         };
         ctx.MediaLibraries.Add(lib);
         await ctx.SaveChangesAsync();
@@ -156,17 +165,24 @@ public class MediaFavoriteSortTests
         ctx.UserMediaStates.AddRange(
             new UserMediaState
             {
-                UserId = AdminUser.Id, ItemId = a.Id, Favorite = true, Watched = true,
+                UserId = AdminUser.Id,
+                ItemId = a.Id,
+                Favorite = true,
+                Watched = true,
                 UpdatedAt = now.AddDays(-10),
             },
             new UserMediaState
             {
-                UserId = AdminUser.Id, ItemId = c.Id, Favorite = true,
+                UserId = AdminUser.Id,
+                ItemId = c.Id,
+                Favorite = true,
                 UpdatedAt = now.AddDays(-1),
             },
             new UserMediaState
             {
-                UserId = AdminUser.Id, ItemId = b.Id, Watched = true,
+                UserId = AdminUser.Id,
+                ItemId = b.Id,
+                Watched = true,
                 UpdatedAt = now.AddDays(-2),
             });
         await ctx.SaveChangesAsync();

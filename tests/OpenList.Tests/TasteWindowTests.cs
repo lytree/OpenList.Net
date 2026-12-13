@@ -152,13 +152,20 @@ public class TasteWindowTests
             new UserMediaState { UserId = AdminUser.Id, ItemId = a.Id, Favorite = true, UpdatedAt = now.AddDays(-40) },
             new UserMediaState
             {
-                UserId = AdminUser.Id, ItemId = b.Id, Watched = true, ProgressSeconds = 60,
-                LastPlayedAt = now.AddDays(-2), UpdatedAt = now.AddDays(-2),
+                UserId = AdminUser.Id,
+                ItemId = b.Id,
+                Watched = true,
+                ProgressSeconds = 60,
+                LastPlayedAt = now.AddDays(-2),
+                UpdatedAt = now.AddDays(-2),
             },
             new UserMediaState
             {
-                UserId = AdminUser.Id, ItemId = c.Id, Favorite = true,
-                LastPlayedAt = now.AddDays(-1), UpdatedAt = now.AddDays(-45),
+                UserId = AdminUser.Id,
+                ItemId = c.Id,
+                Favorite = true,
+                LastPlayedAt = now.AddDays(-1),
+                UpdatedAt = now.AddDays(-45),
             });
         await ctx.SaveChangesAsync();
 
@@ -197,8 +204,12 @@ public class TasteWindowTests
         await ctx.SaveChangesAsync();
         ctx.UserMediaStates.Add(new UserMediaState
         {
-            UserId = AdminUser.Id, ItemId = item.Id, Watched = true, ProgressSeconds = 60,
-            LastPlayedAt = now.AddDays(-2), UpdatedAt = now.AddDays(-2),
+            UserId = AdminUser.Id,
+            ItemId = item.Id,
+            Watched = true,
+            ProgressSeconds = 60,
+            LastPlayedAt = now.AddDays(-2),
+            UpdatedAt = now.AddDays(-2),
         });
         await ctx.SaveChangesAsync();
 
@@ -230,18 +241,28 @@ public class TasteWindowTests
             // A：状态行 40 天前，但 2 天前真的看过 → 计入窗口
             new UserMediaState
             {
-                UserId = AdminUser.Id, ItemId = a.Id, Watched = true, ProgressSeconds = 50,
-                LastPlayedAt = now.AddDays(-40), UpdatedAt = now.AddDays(-40),
+                UserId = AdminUser.Id,
+                ItemId = a.Id,
+                Watched = true,
+                ProgressSeconds = 50,
+                LastPlayedAt = now.AddDays(-40),
+                UpdatedAt = now.AddDays(-40),
             },
             // B：状态行昨天刚改（取消收藏），但最近一次会话在 45 天前 → 不计入
             new UserMediaState
             {
-                UserId = AdminUser.Id, ItemId = b.Id, Favorite = true, UpdatedAt = now.AddDays(-1),
+                UserId = AdminUser.Id,
+                ItemId = b.Id,
+                Favorite = true,
+                UpdatedAt = now.AddDays(-1),
             },
             // C：没有会话（旧数据）→ 回退到状态行时间，40 天前同样不计入
             new UserMediaState
             {
-                UserId = AdminUser.Id, ItemId = c.Id, Favorite = true, UpdatedAt = now.AddDays(-40),
+                UserId = AdminUser.Id,
+                ItemId = c.Id,
+                Favorite = true,
+                UpdatedAt = now.AddDays(-40),
             });
         ctx.MediaWatchSessions.AddRange(
             Session(a.Id, "t-a", now.AddDays(-2), now.AddDays(-2), 60),
@@ -279,8 +300,12 @@ public class TasteWindowTests
 
         ctx.UserMediaStates.Add(new UserMediaState
         {
-            UserId = AdminUser.Id, ItemId = item.Id, Watched = true, ProgressSeconds = 100,
-            LastPlayedAt = now.AddDays(-1), UpdatedAt = now.AddDays(-1),
+            UserId = AdminUser.Id,
+            ItemId = item.Id,
+            Watched = true,
+            ProgressSeconds = 100,
+            LastPlayedAt = now.AddDays(-1),
+            UpdatedAt = now.AddDays(-1),
         });
         ctx.MediaWatchSessions.AddRange(
             Session(item.Id, "t-1", now.AddDays(-1), now.AddDays(-1), 30),
@@ -312,8 +337,12 @@ public class TasteWindowTests
 
         ctx.UserMediaStates.Add(new UserMediaState
         {
-            UserId = AdminUser.Id, ItemId = item.Id, Watched = true, ProgressSeconds = 60,
-            LastPlayedAt = now.AddDays(-2), UpdatedAt = now.AddDays(-2),
+            UserId = AdminUser.Id,
+            ItemId = item.Id,
+            Watched = true,
+            ProgressSeconds = 60,
+            LastPlayedAt = now.AddDays(-2),
+            UpdatedAt = now.AddDays(-2),
         });
         await ctx.SaveChangesAsync();
 

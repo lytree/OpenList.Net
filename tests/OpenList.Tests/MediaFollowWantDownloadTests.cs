@@ -199,8 +199,12 @@ public class MediaFollowWantDownloadTests
         var want = await wants.AddAsync(new AddMediaWantReq { ExternalId = "11", Title = "A" }, Admin);
         ctx.MediaDownloads.Add(new MediaDownload
         {
-            WantId = want.Data!.Id, LibraryId = 1, Title = "A", Url = "magnet:?xt=urn:x",
-            Status = MediaDownloadStatus.Failed, CreatedAt = DateTimeOffset.UtcNow,
+            WantId = want.Data!.Id,
+            LibraryId = 1,
+            Title = "A",
+            Url = "magnet:?xt=urn:x",
+            Status = MediaDownloadStatus.Failed,
+            CreatedAt = DateTimeOffset.UtcNow,
         });
         await ctx.SaveChangesAsync();
 
@@ -248,7 +252,10 @@ public class MediaFollowWantDownloadTests
         var libraryId = await SeedLibraryAsync(ctx, "/lib");
         var want = new MediaWant
         {
-            ExternalId = "88", MediaType = "movie", Title = "Bad/Name: 2024", Year = 2024,
+            ExternalId = "88",
+            MediaType = "movie",
+            Title = "Bad/Name: 2024",
+            Year = 2024,
             CreatedAt = DateTimeOffset.UtcNow,
         };
         ctx.MediaWants.Add(want);
@@ -262,7 +269,10 @@ public class MediaFollowWantDownloadTests
 
         var resp = await svc.SubmitAsync(new SubmitMediaDownloadReq
         {
-            WantId = want.Id, LibraryId = libraryId, Url = "magnet:?xt=urn:x", Tool = "aria2",
+            WantId = want.Id,
+            LibraryId = libraryId,
+            Url = "magnet:?xt=urn:x",
+            Tool = "aria2",
         }, Admin);
 
         await Assert.That(resp.Code).IsEqualTo(200);
@@ -284,7 +294,9 @@ public class MediaFollowWantDownloadTests
 
         var missing = await svc.SubmitAsync(new SubmitMediaDownloadReq
         {
-            WantId = 999, LibraryId = libraryId, Url = "magnet:?xt=urn:x",
+            WantId = 999,
+            LibraryId = libraryId,
+            Url = "magnet:?xt=urn:x",
         }, Admin);
         await Assert.That(missing.Code).IsEqualTo(404);
 
@@ -294,13 +306,17 @@ public class MediaFollowWantDownloadTests
 
         var badUrl = await svc.SubmitAsync(new SubmitMediaDownloadReq
         {
-            WantId = wantId, LibraryId = libraryId, Url = "ftp://example.com/a.mkv",
+            WantId = wantId,
+            LibraryId = libraryId,
+            Url = "ftp://example.com/a.mkv",
         }, Admin);
         await Assert.That(badUrl.Code).IsEqualTo(400);
 
         var guest = await svc.SubmitAsync(new SubmitMediaDownloadReq
         {
-            WantId = wantId, LibraryId = libraryId, Url = "magnet:?xt=urn:x",
+            WantId = wantId,
+            LibraryId = libraryId,
+            Url = "magnet:?xt=urn:x",
         }, Guest);
         await Assert.That(guest.Code).IsEqualTo(403);
     }
@@ -312,7 +328,10 @@ public class MediaFollowWantDownloadTests
         var libraryId = await SeedLibraryAsync(ctx, "/lib");
         var want = new MediaWant
         {
-            ExternalId = "77", MediaType = "movie", Title = "会入库", Year = 2024,
+            ExternalId = "77",
+            MediaType = "movie",
+            Title = "会入库",
+            Year = 2024,
             CreatedAt = DateTimeOffset.UtcNow,
         };
         ctx.MediaWants.Add(want);
@@ -322,9 +341,16 @@ public class MediaFollowWantDownloadTests
         tasks.Set("t1", TaskState.Running, 50, 100);
         ctx.MediaDownloads.Add(new MediaDownload
         {
-            WantId = want.Id, LibraryId = libraryId, Tool = "aria2", TaskId = "t1",
-            Title = want.Title, Url = "magnet:?xt=urn:x", TargetDirectory = "/lib/会入库 (2024)",
-            Status = MediaDownloadStatus.Pending, CreatedAt = DateTimeOffset.UtcNow, UpdatedAt = DateTimeOffset.UtcNow,
+            WantId = want.Id,
+            LibraryId = libraryId,
+            Tool = "aria2",
+            TaskId = "t1",
+            Title = want.Title,
+            Url = "magnet:?xt=urn:x",
+            TargetDirectory = "/lib/会入库 (2024)",
+            Status = MediaDownloadStatus.Pending,
+            CreatedAt = DateTimeOffset.UtcNow,
+            UpdatedAt = DateTimeOffset.UtcNow,
         });
         await ctx.SaveChangesAsync();
 
@@ -397,7 +423,10 @@ public class MediaFollowWantDownloadTests
     {
         var person = new MediaPerson
         {
-            Name = name, TmdbId = tmdbId, CreatedAt = DateTimeOffset.UtcNow, UpdatedAt = DateTimeOffset.UtcNow,
+            Name = name,
+            TmdbId = tmdbId,
+            CreatedAt = DateTimeOffset.UtcNow,
+            UpdatedAt = DateTimeOffset.UtcNow,
         };
         ctx.MediaPersons.Add(person);
         await ctx.SaveChangesAsync();
@@ -408,8 +437,11 @@ public class MediaFollowWantDownloadTests
     {
         var library = new MediaLibrary
         {
-            Name = "Lib", Path = path, Type = MediaLibraryType.Movie,
-            CreatedAt = DateTimeOffset.UtcNow, UpdatedAt = DateTimeOffset.UtcNow,
+            Name = "Lib",
+            Path = path,
+            Type = MediaLibraryType.Movie,
+            CreatedAt = DateTimeOffset.UtcNow,
+            UpdatedAt = DateTimeOffset.UtcNow,
         };
         ctx.MediaLibraries.Add(library);
         await ctx.SaveChangesAsync();
@@ -421,8 +453,13 @@ public class MediaFollowWantDownloadTests
     {
         ctx.MediaItems.Add(new MediaItem
         {
-            LibraryId = libraryId, TmdbId = tmdbId, Type = type, Title = title,
-            DirectoryPath = $"/lib/{title}", CreatedAt = DateTimeOffset.UtcNow, UpdatedAt = DateTimeOffset.UtcNow,
+            LibraryId = libraryId,
+            TmdbId = tmdbId,
+            Type = type,
+            Title = title,
+            DirectoryPath = $"/lib/{title}",
+            CreatedAt = DateTimeOffset.UtcNow,
+            UpdatedAt = DateTimeOffset.UtcNow,
         });
         await ctx.SaveChangesAsync();
     }
@@ -481,8 +518,12 @@ public class MediaFollowWantDownloadTests
         public void Set(string tid, TaskState state, long progress, long total, string? error = null)
             => _tasks[tid] = new TaskInfo
             {
-                Id = tid, Type = TaskType.Aria2Down, State = state,
-                Progress = progress, Total = total, Error = error,
+                Id = tid,
+                Type = TaskType.Aria2Down,
+                State = state,
+                Progress = progress,
+                Total = total,
+                Error = error,
             };
 
         public Task<Resp<TaskInfo>> InfoAsync(TaskType type, string tid, CancellationToken ct = default)
