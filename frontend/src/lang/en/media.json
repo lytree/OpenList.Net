@@ -233,6 +233,8 @@
   "library_scan_hint": "Scan from the manage console to fill this library",
   "go_manage_scan": "Go scan in admin",
   "play_failed": "Cannot play this file",
+  "quality": "Quality",
+  "quality_original": "Original",
 
   "persons": "People",
   "person": "Person",

@@ -889,6 +889,8 @@
     "thumb_concurrency-tips": "Number of concurrent thumbnail generation goroutines. This controls how many thumbnails can be generated in parallel.",
     "thumbnail": "Thumbnail",
     "thumbnail-tips": "enable thumbnail",
+    "transcode": "Video transcoding",
+    "transcode-tips": "Allow on-demand transcoding for this mount (player custom quality). ffmpeg only runs when a non-original quality is selected.",
     "video_thumb_pos": "Video thumb pos",
     "video_thumb_pos-tips": "The position of the video thumbnail. If the value is a number (integer ot floating point), it represents the time in seconds. If the value ends with '%', it represents the percentage of the video duration."
   },

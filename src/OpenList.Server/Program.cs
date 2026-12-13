@@ -17,6 +17,7 @@ using OpenList.Infrastructure.Data;
 using OpenList.Infrastructure.Services;
 using OpenList.Infrastructure.Tasks;
 using OpenList.Infrastructure.Thumbnails;
+using OpenList.Infrastructure.Transcode;
 using OpenList.Media;
 using OpenList.Server.Endpoints;
 using OpenList.Server.Hosting;
@@ -229,6 +230,10 @@ builder.Services.AddSingleton<FfmpegProcessRunner>();
 builder.Services.AddSingleton<FfmpegTool>();
 builder.Services.AddSingleton<ThumbnailService>();
 builder.Services.AddSingleton<ThumbnailOptionsProvider>();
+// 视频按需转码（/p?type=hls）：把本地视频切成 HLS 分片，供播放器的「自定义清晰度」使用。
+// 只对声明了 IVideoTranscodeSwitch 且实现 IFileSystemLocalPath 的驱动（本地盘）生效，
+// 每挂载的开关在存储配置里（transcode）。
+builder.Services.AddSingleton<VideoTranscodeService>();
 // 缓存维护：按容量 LRU 淘汰 + 删除 30 天未访问的磁盘缓存（每天一轮）。
 builder.Services.AddHostedService<ThumbnailCacheMaintenanceHostedService>();
 // 列表过滤（hide_files / ignore_system_files）同样用 20s 快照，避免 fs/list 逐请求查库。

@@ -889,6 +889,8 @@
     "thumb_concurrency-tips": "并发生成缩略图的协程数，控制同时能生成多少张缩略图。",
     "thumbnail": "缩略图",
     "thumbnail-tips": "启用缩略图",
+    "transcode": "视频转码",
+    "transcode-tips": "允许该挂载的视频按需转码（播放器「清晰度」）。只有选择非原画档位时才会调用 ffmpeg。",
     "video_thumb_pos": "视频缩略图位置",
     "video_thumb_pos-tips": "视频缩略图的位置。数值（整数或小数）表示秒数；以 % 结尾则表示时长的百分比。"
   },

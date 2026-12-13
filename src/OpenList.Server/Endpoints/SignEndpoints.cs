@@ -1,11 +1,14 @@
+using System.Globalization;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.StaticFiles;
+using Microsoft.AspNetCore.WebUtilities;
 using OpenList.Core.Drivers;
 using OpenList.Core.Interfaces;
 using OpenList.Core.Models;
 using OpenList.Infrastructure.Services;
 using OpenList.Infrastructure.Thumbnails;
+using OpenList.Infrastructure.Transcode;
 using OpenList.Server.Middleware;
 using OpenList.Vfs;
 
@@ -56,7 +59,8 @@ public static class SignEndpoints
         // （用于驱动必须代理的场景，或需要 Range 支持的多媒体播放）。
         // 驱动能提供区间读取器时（阿里云盘等有回调并发配额的服务）优先走驱动读端，
         // 否则回退为通用 VFS 流式传输。
-        // 同一挂载点上的 ?type=thumb 是缩略图服务（对齐 Go 上游），在鉴权之后分流。
+        // 同一挂载点上的 ?type=thumb 是缩略图服务（对齐 Go 上游），在鉴权之后分流；
+        // ?type=hls 是按需转码（播放器「自定义清晰度」），同样在鉴权之后分流。
         app.MapGet("/p/{**path}", async (
             string path,
             string? sign,
@@ -66,10 +70,12 @@ public static class SignEndpoints
             string? at,
             string? fmt,
             string? q,
+            string? seg,
             ISignService signs,
             IFileSystemService fs,
             MountService mount,
             ThumbnailService thumbs,
+            VideoTranscodeService transcodes,
             ISettingService settings,
             RateLimitManager limits,
             HttpContext ctx) =>
@@ -78,6 +84,8 @@ public static class SignEndpoints
             if (!await IsAllowedAsync(signs, fullPath, sign, ctx)) return Results.Unauthorized();
             if (IsThumbRequest(type))
                 return await ThumbnailAsync(thumbs, fullPath, w, h, at, fmt, q, ctx, head: false);
+            if (IsHlsRequest(type))
+                return await HlsAsync(transcodes, fullPath, q, seg, ctx);
             return await DownloadAsync(mount, fullPath, ctx, preferProxy: true, settings, limits);
         }).AllowAnonymous();
 
@@ -225,6 +233,76 @@ public static class SignEndpoints
     /// </summary>
     private static bool IsThumbRequest(string? type)
         => string.Equals(type, "thumb", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>是否为按需转码请求（<c>?type=hls</c>）。</summary>
+    private static bool IsHlsRequest(string? type)
+        => string.Equals(type, "hls", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// 按需转码分支：
+    /// <list type="bullet">
+    /// <item>不带 <c>seg</c>：返回 m3u8 播放列表，分片 URL 沿用同一个签名；</item>
+    /// <item>带 <c>seg=N</c>：返回第 N 个 mpegts 分片（命中缓存则不再编码）。</item>
+    /// </list>
+    /// 不可用（挂载关闭 / 非本地盘 / ffmpeg 缺失 / 无法探测时长）一律 415 并带
+    /// <c>X-Transcode-Reason</c>，前端据此不展示清晰度入口。
+    /// </summary>
+    private static async Task<IResult> HlsAsync(
+        VideoTranscodeService transcodes,
+        string path,
+        string? quality,
+        string? segment,
+        HttpContext ctx)
+    {
+        var (plan, reason) = await transcodes.PlanAsync(path, quality, ctx.RequestAborted);
+        if (plan is null)
+        {
+            ctx.Response.Headers.CacheControl = "no-store";
+            ctx.Response.Headers["X-Transcode-Reason"] = reason ?? "unavailable";
+            return Results.StatusCode(StatusCodes.Status415UnsupportedMediaType);
+        }
+
+        if (string.IsNullOrEmpty(segment))
+        {
+            // 分片 URL 必须带上原请求的全部 query（尤其是 sign），再补一个 seg。
+            var query = new Dictionary<string, string?>(StringComparer.Ordinal);
+            foreach (var pair in ctx.Request.Query)
+            {
+                if (pair.Key.Equals("seg", StringComparison.OrdinalIgnoreCase)) continue;
+                query[pair.Key] = pair.Value.ToString();
+            }
+            var basePath = ctx.Request.Path.ToUriComponent();
+            var playlist = HlsLayout.BuildPlaylist(plan.Duration, index =>
+            {
+                var copy = new Dictionary<string, string?>(query, StringComparer.Ordinal)
+                {
+                    ["seg"] = index.ToString(CultureInfo.InvariantCulture),
+                };
+                return QueryHelpers.AddQueryString(basePath, copy);
+            });
+            ctx.Response.Headers.CacheControl = "private, max-age=30";
+            return Results.Text(playlist, "application/vnd.apple.mpegurl");
+        }
+
+        if (!int.TryParse(segment, NumberStyles.Integer, CultureInfo.InvariantCulture, out var index))
+        {
+            ctx.Response.Headers.CacheControl = "no-store";
+            return Results.StatusCode(StatusCodes.Status400BadRequest);
+        }
+
+        var result = await transcodes.GetSegmentAsync(plan, index, ctx.RequestAborted);
+        if (!result.Ok || result.Data is null)
+        {
+            ctx.Response.Headers.CacheControl = "no-store";
+            ctx.Response.Headers["X-Transcode-Reason"] = result.Reason ?? "unavailable";
+            return Results.StatusCode(string.Equals(result.Reason, "busy", StringComparison.Ordinal)
+                ? StatusCodes.Status503ServiceUnavailable
+                : StatusCodes.Status404NotFound);
+        }
+
+        ctx.Response.Headers.CacheControl = "public, max-age=3600";
+        return Results.Bytes(result.Data, "video/mp2t");
+    }
 
     /// <summary>
     /// 缩略图分支：命中缓存/生成成功返回图片字节，失败按可枚举原因映射状态码。

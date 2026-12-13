@@ -11,7 +11,7 @@ namespace OpenList.Drivers.Local;
 /// 对应 OpenList Go 的 <c>drivers/local</c>。通过 <see cref="SharpCompressArchiveSupport"/>
 /// 实现归档读取/解压接口（zip/rar/7z/tar/gz）。
 /// </summary>
-public sealed class LocalDriver : DriverBase, IFileSystemArchiveReader, IFileSystemArchiveDecompress, IFileSystemLocalPath, IThumbnailSwitch
+public sealed class LocalDriver : DriverBase, IFileSystemArchiveReader, IFileSystemArchiveDecompress, IFileSystemLocalPath, IThumbnailSwitch, IVideoTranscodeSwitch
 {
     /// <summary>驱动名称。</summary>
     public override string DriverName => "Local";
@@ -25,6 +25,12 @@ public sealed class LocalDriver : DriverBase, IFileSystemArchiveReader, IFileSys
     /// 驱动级配置只在管理员显式关掉时生效（旧版本该字段默认 false，会让本地盘静默不出图）。
     /// </summary>
     public bool ThumbnailEnabled => Addition.Thumbnail;
+
+    /// <summary>
+    /// 该挂载是否允许服务端按需转码（播放器的「自定义清晰度」）。
+    /// 默认 <c>true</c>：不主动转码时不产生任何 CPU 开销，只有用户显式选了低清晰度才会调用 ffmpeg。
+    /// </summary>
+    public bool VideoTranscodeEnabled => Addition.Transcode;
 
     /// <summary>
     /// 把驱动内相对路径映射为宿主机绝对路径（缩略图抽帧需要可随机读的输入）。
@@ -135,6 +141,13 @@ public sealed class LocalDriver : DriverBase, IFileSystemArchiveReader, IFileSys
             ValueType = typeof(bool),
             Default = true,
         },
+        new()
+        {
+            Name = "transcode",
+            Help = "Allow on-demand video transcoding (custom quality) for this mount",
+            ValueType = typeof(bool),
+            Default = true,
+        },
     ];
 
     /// <summary>本地驱动专用配置项（通过 <see cref="InitAsync"/> 解析填充）。</summary>
@@ -180,4 +193,11 @@ public sealed class LocalAddition
     /// </summary>
     [JsonPropertyName("thumbnail")]
     public bool Thumbnail { get; set; } = true;
+
+    /// <summary>
+    /// 是否允许服务端按需转码（播放器「自定义清晰度」）。默认 <c>true</c>：
+    /// 只有用户显式选择非原画档位时才会拉起 ffmpeg，不选就没有开销。
+    /// </summary>
+    [JsonPropertyName("transcode")]
+    public bool Transcode { get; set; } = true;
 }

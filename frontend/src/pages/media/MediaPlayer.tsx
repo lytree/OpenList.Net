@@ -35,6 +35,12 @@ export default defineComponent({
     src: { type: String, required: true },
     /** 起播位置（秒），来自条目的 `progress_seconds`。 */
     startAt: { type: Number, default: 0 },
+    /**
+     * 进播放器是否自动播放。
+     * 列表连播/切集时由父组件传 `true`：用户的点击已经提供了激活上下文，
+     * 下一集（以及手动切集）落地就开始播，而不是停在首帧等用户再点一次。
+     */
+    autoplay: { type: Boolean, default: false },
     poster: { type: String, default: "" },
     title: { type: String, default: "" },
     /** 条目 id：用于取时间轴预览精灵图（0 = 不请求）。 */
@@ -111,6 +117,27 @@ export default defineComponent({
     const theater = ref(false)
     /** 只有一集时不渲染右侧空列表，把宽度还给画面。 */
     const hasEpisodeList = computed(() => props.episodes.length > 1)
+    const episodeNumber = computed(() =>
+      props.episodes.findIndex((episode) => episode.path === props.filePath) + 1,
+    )
+    const episodeList = ref<HTMLUListElement>()
+    function revealEpisode() {
+      const list = episodeList.value
+      const current = list?.querySelector<HTMLElement>(".is-active")
+      if (!list?.clientHeight || !current) return
+      // 只滚动列表，避免连播时把详情页一起卷走。
+      const offset = current.getBoundingClientRect().top - list.getBoundingClientRect().top
+      if (offset < 0 || offset + current.offsetHeight > list.clientHeight) {
+        list.scrollTop += offset - (list.clientHeight - current.offsetHeight) / 2
+      }
+    }
+    watch(episodeNumber, revealEpisode, { flush: "post" })
+    watch(episodeList, (list, _, onCleanup) => {
+      if (!list) return
+      const observer = new ResizeObserver(revealEpisode)
+      observer.observe(list)
+      onCleanup(() => observer.disconnect())
+    }, { flush: "post" })
 
     function toggleTheater() {
       theater.value = !theater.value
@@ -245,6 +272,7 @@ export default defineComponent({
         class={[
           "ol-mediaplayer",
           theater.value && "is-theater",
+          props.immersive && "is-immersive",
           hasEpisodeList.value && "has-episodes",
         ]}
         onMousemove={pokeBar}
@@ -258,6 +286,7 @@ export default defineComponent({
               <VideoJsStage
                 src={props.src}
                 startAt={props.startAt}
+                autoplay={props.autoplay}
                 poster={props.poster}
                 itemId={props.itemId}
                 filePath={props.filePath}
@@ -299,9 +328,11 @@ export default defineComponent({
               <aside class="ol-player-episodes">
                 <div class="ol-player-episodes-head">
                   <span>{t("global.playlist")}</span>
-                  <span class="ol-player-episodes-count">{props.episodes.length}</span>
+                  <span class="ol-player-episodes-count">
+                    {episodeNumber.value ? `${episodeNumber.value} / ` : ""}{props.episodes.length}
+                  </span>
                 </div>
-                <ul class="ol-player-episode-list">
+                <ul ref={episodeList} class="ol-player-episode-list">
                   {props.episodes.map((episode, index) => (
                     <li key={episode.path}>
                       <button
@@ -313,6 +344,7 @@ export default defineComponent({
                           .filter(Boolean)
                           .join(" ")}
                         title={episode.name}
+                        aria-current={episode.path === props.filePath ? "true" : undefined}
                         onClick={() => emit("episode", episode.path)}
                       >
                         <span class="ol-player-episode-index">
@@ -340,9 +372,10 @@ export default defineComponent({
             !barVisible.value && (theater.value || props.immersive) && "is-hidden",
           ]}
         >
-          <span class="ol-mediaplayer-title" title={props.title}>{props.title}</span>
-          <span class="ol-mediaplayer-resume">{t("media.resume_hint")}</span>
-          <span class="ol-mediaplayer-bar-spacer" />
+          <div class="ol-mediaplayer-info">
+            <span class="ol-mediaplayer-title" title={props.title}>{props.title}</span>
+            <span class="ol-mediaplayer-resume">{t("media.resume_hint")}</span>
+          </div>
           {props.externalPlayers.length > 0 ? (
             <UiDropdown
               trigger="click"
@@ -366,7 +399,7 @@ export default defineComponent({
             />
           ) : null}
           <span title={t("media.rotate")}>
-            <UiButton size="small" text={true} onClick={rotate}>
+            <UiButton size="small" text={true} aria-label={t("media.rotate")} onClick={rotate}>
               <UiIcon style={{ transform: `rotate(${rotation.value}deg)` }}>
                 <RefreshRight />
               </UiIcon>
@@ -377,6 +410,7 @@ export default defineComponent({
               size="small"
               text={true}
               type={theater.value ? "primary" : "default"}
+              aria-label={theater.value ? t("global.exit_theater") : t("global.theater")}
               onClick={toggleTheater}
             >
               <UiIcon>
@@ -384,9 +418,14 @@ export default defineComponent({
               </UiIcon>
             </UiButton>
           </span>
-          <UiButton size="small" class="ol-mediaplayer-close" onClick={() => emit("close")}>
-            <UiIcon style={{ marginRight: "4px" }}><Close /></UiIcon>
-            {t("media.stop")}
+          <UiButton
+            size="small"
+            class="ol-mediaplayer-close"
+            aria-label={t("media.stop")}
+            onClick={() => emit("close")}
+          >
+            <UiIcon><Close /></UiIcon>
+            <span class="ol-mediaplayer-close-label">{t("media.stop")}</span>
           </UiButton>
         </div>
       </div>

@@ -45,6 +45,7 @@ export const CONTROL_BAR_CHILDREN = [
   "customControlSpacer",
   "OlDanmakuToggle",
   "OlDanmakuSettingsToggle",
+  "OlQualityToggle",
   "playbackRateMenuButton",
   "volumePanel",
   "subsCapsButton",
@@ -177,4 +178,44 @@ export function installPlayerSkin(vjs: typeof videojs): void {
   }
 
   register(vjs, "OlDanmakuSettingsToggle", OlDanmakuSettingsToggle)
+
+  /**
+   * 清晰度（转码档位）：只负责开面板，面板本身是 Vue 渲染的浮层。
+   * 没有可用档位时由 `syncAvailable(false)` 置灰 —— 保留按钮位置，避免控制条跳动。
+   */
+  class OlQualityToggle extends Button {
+    constructor(player: unknown, options?: unknown) {
+      super(player, options)
+      this.controlText("清晰度")
+      const label = document.createElement("span")
+      label.className = "ol-vjs-quality-label"
+      label.setAttribute("aria-hidden", "true")
+      label.textContent = "HD"
+      this.el()?.appendChild(label)
+    }
+
+    buildCSSClass() {
+      return "vjs-control vjs-button vjs-ol-quality is-disabled"
+    }
+
+    handleClick() {
+      this.player()?.trigger("olquality:toggle")
+    }
+
+    /** 由 `VideoJsStage` 同步「当前文件有没有可转档位」。 */
+    syncAvailable(available: boolean) {
+      this.el()?.classList.toggle("is-disabled", !available)
+      this.el()?.setAttribute("aria-disabled", String(!available))
+      if (available) this.el()?.removeAttribute("tabindex")
+      else this.el()?.setAttribute("tabindex", "-1")
+    }
+
+    /** 按钮上显示当前档位的短标签（原画 / 1080P）。 */
+    syncLabel(text: string) {
+      const label = this.el()?.querySelector(".ol-vjs-quality-label")
+      if (label) label.textContent = text
+    }
+  }
+
+  register(vjs, "OlQualityToggle", OlQualityToggle)
 }

@@ -233,6 +233,8 @@
   "library_scan_hint": "去管理台扫描该媒体库",
   "go_manage_scan": "去管理台扫描",
   "play_failed": "无法播放该文件",
+  "quality": "清晰度",
+  "quality_original": "原画",
 
   "persons": "人物",
   "person": "人物",

@@ -644,10 +644,10 @@ export default defineComponent({
       return (
         <div class="ol-media-immersive">
           <MediaPlayer
-            key={playing.value.id}
             src={playerSrc.value}
             itemId={itemId.value}
             startAt={startAt.value}
+            autoplay={true}
             poster={playerPoster.value}
             title={
               current

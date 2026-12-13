@@ -455,15 +455,16 @@ export default defineComponent({
 
           {playerSrc.value && active ? (
             <MediaPlayer
-              key={activeFile?.id ?? `item-${active.id}`}
               src={playerSrc.value}
               startAt={startAt.value}
+              autoplay={true}
               poster={playerPoster.value}
               title={
                 activeFile
                   ? `${active.title} · ${activeFile.path.split("/").pop()}`
                   : active.title
               }
+              filePath={activeFile?.path ?? ""}
               hasPrev={Boolean(prevPos.value)}
               hasNext={Boolean(nextPos.value)}
               onPrev={previous}

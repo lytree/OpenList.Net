@@ -201,3 +201,17 @@ public interface IThumbnailSwitch
     /// <summary>该挂载是否允许生成/下发缩略图。</summary>
     bool ThumbnailEnabled { get; }
 }
+
+/// <summary>
+/// 驱动级的视频转码开关：存储配置里显式关掉时，该挂载下的视频不再提供「自定义清晰度」。
+/// <para>
+/// 只有声明了这个接口、同时实现 <see cref="IFileSystemLocalPath"/> 的驱动（当前只有本地盘）
+/// 才参与转码 —— 云盘驱动给的是远端直链或顺序流，服务端没有可随机读的输入，
+/// 按需分片转码在这种输入上不可靠，因此一律不支持。
+/// </para>
+/// </summary>
+public interface IVideoTranscodeSwitch
+{
+    /// <summary>该挂载是否允许服务端按需转码（HLS）。</summary>
+    bool VideoTranscodeEnabled { get; }
+}

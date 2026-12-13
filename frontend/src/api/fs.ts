@@ -22,6 +22,32 @@ export const fsGet = (
   signal?: AbortSignal,
 ): Promise<FsGetResp> => http.post<FsGetResp["data"]>("/fs/get", { path, password }, { signal }) as Promise<FsGetResp>
 
+/** 一档可选的转码清晰度（`/fs/video_qualities`）。 */
+export interface VideoQualityOption {
+  /** 稳定标识，作为 `/p?...&q=` 的值。 */
+  id: string
+  /** 展示标签（`1080P`）。 */
+  label: string
+  /** 档位短边像素。 */
+  height: number
+  videoBitrateKbps?: number
+  audioBitrateKbps?: number
+}
+
+/** `/fs/video_qualities` 的响应体：原画不在此列表，前端自己补一项。 */
+export interface VideoQualitiesData {
+  enabled: boolean
+  reason?: string | null
+  qualities: VideoQualityOption[]
+}
+
+/**
+ * 查询某个本地视频可用的转码清晰度。
+ * `enabled=false`（云盘 / 挂载关闭 / 没有 ffmpeg）时播放器完全不渲染清晰度入口。
+ */
+export const fsVideoQualities = (path: string): PResp<VideoQualitiesData> =>
+  http.post<VideoQualitiesData>("/fs/video_qualities", { path })
+
 export const fsList = (
   path = "/",
   password = "",

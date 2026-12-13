@@ -200,93 +200,41 @@
     display: none;
   }
 
-  /* ---- B 站式播放器：手机压缩控件间距，选集栏限高，标题行允许换行 ---- */
-  .ol-danmaku-composer {
-    gap: 5px;
-    padding: 6px 8px;
-  }
-
-  .ol-danmaku-composer-settings {
-    display: none;
-  }
-
-  .ol-danmaku-composer input {
-    padding: 0 9px;
-    font-size: 12px;
-  }
-
-  .ol-danmaku-send {
-    min-width: 52px;
-    padding: 0 10px;
-  }
-
-  .ol-vjs-host {
-    --ol-player-icon-size: 18px;
-    --ol-player-icon-native-size: 20px;
-    --ol-player-icon-play-size: 23px;
-    --ol-player-danmaku-size: 16px;
-  }
-
-  .ol-vjs-fit .video-js .vjs-control-bar {
-    padding: 0 5px;
-  }
-
-  .ol-vjs-fit .video-js .vjs-control {
-    width: 30px;
-    margin: 0;
-  }
-
-  .ol-vjs-fit .video-js .vjs-volume-panel {
-    display: none;
-  }
-
-  .ol-vjs-fit .video-js .vjs-time-control {
-    font-size: 11px;
-  }
-
-  .ol-vjs-fit .video-js .vjs-duration-display,
-  .ol-vjs-fit .video-js .vjs-time-divider {
-    display: none;
-  }
-
-  .ol-vjs-fit .video-js .vjs-playback-rate {
-    min-width: 34px;
-  }
-
-  .ol-vjs-fit .video-js .vjs-progress-control {
-    left: 6px;
-    right: 6px;
-    bottom: 36px;
-  }
-
   .ol-mediaplayer-bar {
     flex-wrap: wrap;
-    row-gap: 2px;
+    justify-content: flex-end;
+    gap: 6px;
+  }
+
+  .ol-mediaplayer-info {
+    flex: 1 1 100%;
+  }
+
+  .ol-mediaplayer-bar .ui-button {
+    min-height: 32px;
+    padding-inline: 7px;
   }
 
   /* 手机端顺序：播放器 → 标题/操作 → 选集。
      body 在这一断点退化成布局容器，让 stage / aside 能分别参与外层排序。 */
-  .ol-mediaplayer:not(.is-theater).has-episodes > .ol-mediaplayer-body {
+  .ol-mediaplayer:not(.is-theater, .is-immersive).has-episodes > .ol-mediaplayer-body {
     display: contents;
   }
 
-  .ol-mediaplayer:not(.is-theater).has-episodes .ol-mediaplayer-stage {
+  .ol-mediaplayer:not(.is-theater, .is-immersive).has-episodes .ol-mediaplayer-stage {
     order: 1;
   }
 
-  .ol-mediaplayer:not(.is-theater).has-episodes > .ol-mediaplayer-bar {
+  .ol-mediaplayer:not(.is-theater, .is-immersive).has-episodes > .ol-mediaplayer-bar {
     order: 2;
   }
 
-  .ol-mediaplayer:not(.is-theater).has-episodes .ol-player-episodes {
+  .ol-mediaplayer:not(.is-theater, .is-immersive).has-episodes .ol-player-episodes {
     order: 3;
     max-height: 220px;
   }
 
-  .ol-mediaplayer-title {
-    flex: 1 1 100%;
-  }
-
+  .ol-mediaplayer-close-label,
   .ol-mediaplayer-resume {
     display: none;
   }
@@ -296,13 +244,9 @@
     padding: 8px;
   }
 
-  .ol-mediaplayer.is-theater .ol-player-episodes,
-  .ol-media-immersive .ol-player-episodes {
-    display: none;
-  }
-
   .ol-mediaplayer.is-theater .ol-mediaplayer-bar,
-  .ol-media-immersive .ol-mediaplayer-bar {
+  .ol-media-immersive .ol-mediaplayer > .ol-mediaplayer-bar {
+    padding: 6px;
     top: 4px;
     left: 6px;
     right: 6px;

@@ -25,6 +25,7 @@ import type { DanmakuItem } from "./danmaku/types"
 import DanmakuLayer from "./DanmakuLayer"
 import { CONTROL_BAR_CHILDREN, installPlayerSkin } from "./skin"
 import type { PlayerSubtitleTrack } from "./types"
+import { fsVideoQualities, type VideoQualityOption } from "~/api/fs"
 
 /**
  * Video.js 播放舞台。
@@ -140,28 +141,91 @@ export default defineComponent({
     let player: VjsPlayer | null = null
     let startAtConsumed = false
 
+    // ---- 清晰度（按需转码） ----------------------------------------------
+    /** 当前文件可用的转码档位；空数组表示不渲染清晰度入口（云盘 / 挂载关闭 / 无 ffmpeg）。 */
+    const qualities = ref<VideoQualityOption[]>([])
+    /** 当前播放档位：<c>original</c> 表示直接播原文件。 */
+    const qualityId = ref("original")
+    const qualityOpen = ref(false)
+    /** 请求序号：切集很快时丢弃上一集的迟到响应。 */
+    let qualityRequest = 0
+
+    async function loadQualities() {
+      const path = props.filePath
+      const ticket = ++qualityRequest
+      if (!path) {
+        qualities.value = []
+        syncControlStates()
+        return
+      }
+      const resp = await fsVideoQualities(path)
+      if (ticket !== qualityRequest) return
+      qualities.value = resp.code === 200 && resp.data?.enabled ? (resp.data?.qualities ?? []) : []
+      syncControlStates()
+    }
+
+    /** 当前档位的显示名（原画 / 1080P），用于控制条按钮。 */
+    function qualityLabel(): string {
+      if (qualityId.value === "original") return t("media.quality_original")
+      return qualities.value.find((entry) => entry.id === qualityId.value)?.label ?? "HD"
+    }
+
+    /** 把原文件地址改写成 HLS 地址（保留签名等全部 query）。 */
+    function qualitySrc(id: string): string {
+      if (id === "original") return props.src
+      const url = new URL(props.src, location.origin)
+      url.searchParams.set("type", "hls")
+      url.searchParams.set("q", id)
+      url.searchParams.delete("seg")
+      return url.origin === location.origin ? `${url.pathname}${url.search}` : url.toString()
+    }
+
+    /**
+     * 切清晰度：记住位置与播放态，换源后回到同一秒继续播。
+     * 换源走 Video.js 自己的 `src()`，不会重建播放器外壳（全屏/宽屏都保持不变）。
+     */
+    function applyQuality(id: string) {
+      const p = player
+      if (!p) return
+      qualityOpen.value = false
+      if (id === qualityId.value) return
+      qualityId.value = id
+      const seconds = p.currentTime() ?? 0
+      const wasPlaying = !p.paused()
+      const src = qualitySrc(id)
+      p.src({
+        src,
+        type: id === "original" ? guessType(props.src) : "application/x-mpegURL",
+      })
+      p.one("loadedmetadata", () => {
+        try {
+          p.currentTime(seconds)
+        } catch {
+          // 元数据刚到位时个别浏览器会拒绝 seek，忽略即可
+        }
+        if (wasPlaying) void p.play()?.catch(() => undefined)
+      })
+      syncControlStates()
+    }
+
     // ---- 弹幕 ------------------------------------------------------------
     /** 在线拉取到、还没落盘的弹幕（落盘后父组件会用同一份内容刷新 props）。 */
     const onlineDanmaku = ref<DanmakuItem[]>([])
-    /** 用户在底部输入框即时发送的弹幕：只进当前画布，不伪装成已上传到第三方。 */
-    const sentDanmaku = ref<DanmakuItem[]>([])
     const panelOpen = ref(false)
     const pullInput = ref("")
     const pullBusy = ref(false)
     const pullMessage = ref("")
     const pullError = ref("")
-    const draft = ref("")
-    const draftRef = ref<HTMLInputElement | null>(null)
 
     /**
-     * 合并本地文件、在线拉取与本次发送三路来源，并按 (时间, 模式, 文本) 去重：
+     * 合并本地文件与在线拉取两路来源，并按 (时间, 模式, 文本) 去重：
      * 「拉取并保存」之后父组件会把落盘的文件读回来放进 props，与在线那份完全重复，
      * 不去重就会同一句话叠两层。
      */
     const danmakuItems = computed<DanmakuItem[]>(() => {
       const seen = new Set<string>()
       const merged: DanmakuItem[] = []
-      for (const item of [...props.danmaku, ...onlineDanmaku.value, ...sentDanmaku.value]) {
+      for (const item of [...props.danmaku, ...onlineDanmaku.value]) {
         const key = `${item.time.toFixed(2)}|${item.mode}|${item.text}`
         if (seen.has(key)) continue
         seen.add(key)
@@ -177,36 +241,6 @@ export default defineComponent({
 
     function currentTimeSeconds(): number {
       return techVideo()?.currentTime ?? 0
-    }
-
-    /**
-     * 发送一条本地即时弹幕。
-     *
-     * 这里没有「发送到 B 站」的语义：本站不是弹幕服务端，现有接口也只支持拉取。
-     * 因此文案明确为「发送到当前画面」，刷新或切集后不保留，避免让用户误以为已公开上传。
-     */
-    function sendDraft() {
-      const text = draft.value.trim()
-      if (!text) return
-      sentDanmaku.value = [
-        ...sentDanmaku.value,
-        {
-          time: currentTimeSeconds(),
-          text: text.slice(0, 100),
-          mode: 1,
-          color: "#ffffff",
-          big: false,
-        },
-      ]
-      draft.value = ""
-      danmakuSettings.enabled = true
-      const video = techVideo()
-      if (video?.paused) void video.play().catch(() => undefined)
-    }
-
-    function focusDraft() {
-      danmakuSettings.enabled = true
-      draftRef.value?.focus()
     }
 
     async function pullOnline(save: boolean) {
@@ -456,6 +490,7 @@ export default defineComponent({
       fullscreen?: { syncActive: (on: boolean) => void }
       prev?: { syncAvailable: (available: boolean) => void }
       next?: { syncAvailable: (available: boolean) => void }
+      quality?: { syncAvailable: (available: boolean) => void; syncLabel: (text: string) => void }
     } = {}
 
     function syncControlStates() {
@@ -464,6 +499,8 @@ export default defineComponent({
       controlRefs.fullscreen?.syncActive(isShellFullscreen())
       controlRefs.prev?.syncAvailable(props.hasPrev)
       controlRefs.next?.syncAvailable(props.hasNext)
+      controlRefs.quality?.syncAvailable(qualities.value.length > 0)
+      controlRefs.quality?.syncLabel(qualityLabel())
     }
 
     function onFullscreenChange() {
@@ -571,6 +608,9 @@ export default defineComponent({
         userActions: { click: false, doubleClick: false },
         controlBar: {
           children: CONTROL_BAR_CHILDREN,
+          // 音量滑杆做成图标上方弹出的竖排浮层（B 站手感），不要横向撑开挤动其他按钮。
+          volumePanel: { inline: false },
+
           // 进度条悬停提示由本组件的精灵图预览接管（没有精灵图时退化成时间标签），
           // 关掉 Video.js 自带的时间气泡，避免两层提示叠在一起。
           progressControl: {
@@ -605,10 +645,13 @@ export default defineComponent({
         controlRefs.fullscreen = bar?.getChild("OlFullscreenToggle") as typeof controlRefs.fullscreen
         controlRefs.prev = bar?.getChild("OlPrevToggle") as typeof controlRefs.prev
         controlRefs.next = bar?.getChild("OlNextToggle") as typeof controlRefs.next
+        controlRefs.quality = bar?.getChild("OlQualityToggle") as typeof controlRefs.quality
         syncControlStates()
 
         resizeObserver = new ResizeObserver(() => applyRotation())
         resizeObserver.observe(p.el())
+        void loadQualities()
+        if (props.autoplay) void p.play()?.catch(() => undefined)
       })
 
       // 三个自定义按钮只抛意图，状态全在 Vue 这一侧
@@ -625,6 +668,9 @@ export default defineComponent({
       })
       p.on("oldanmaku:settings", () => {
         panelOpen.value = !panelOpen.value
+      })
+      p.on("olquality:toggle", () => {
+        if (qualities.value.length > 0) qualityOpen.value = !qualityOpen.value
       })
 
       p.on("loadedmetadata", () => {
@@ -677,14 +723,17 @@ export default defineComponent({
         disposeSprite()
         spriteMeta = null
         spriteRequested = false
-        // 换片源后旧的在线/即时弹幕不再属于这一集；本地那份由父组件换掉
+        // 换片源后旧的在线弹幕不再属于这一集；本地那份由父组件换掉
         onlineDanmaku.value = []
-        sentDanmaku.value = []
-        draft.value = ""
         pullMessage.value = ""
         pullError.value = ""
+        // 清晰度跟着片源走：新的一集回到原画，再按新文件重新查询可用档位
+        qualityId.value = "original"
+        qualityOpen.value = false
+        void loadQualities()
         p.src({ src, type: guessType(src) })
         p.poster(props.poster || "")
+        if (props.autoplay) p.one("loadedmetadata", () => void p.play()?.catch(() => undefined))
         syncTracks()
         ensureSprite()
         void loadSprite()
@@ -766,15 +815,17 @@ export default defineComponent({
       const target = event.target as HTMLElement | null
       // 控制条、大播放按钮、设置面板有自己的行为，不算「点画面」
       if (
-        target?.closest(
-          ".vjs-control-bar, .vjs-big-play-button, .ol-danmaku-panel, .ol-danmaku-composer, .vjs-menu",
-        )
+        target?.closest(".vjs-control-bar, .vjs-big-play-button, .ol-danmaku-panel, .ol-quality-panel, .vjs-menu")
       ) {
         return
       }
       // 面板开着时，第一次点画面只关面板 —— 顺手把播放也暂停掉是误伤
       if (panelOpen.value) {
         panelOpen.value = false
+        return
+      }
+      if (qualityOpen.value) {
+        qualityOpen.value = false
         return
       }
       if (clickTimer) clearTimeout(clickTimer)
@@ -791,7 +842,7 @@ export default defineComponent({
     function onDoubleClick(event: MouseEvent) {
       const target = event.target as HTMLElement | null
       // 控制条 / 设置面板上的双击不该触发全屏
-      if (target?.closest(".vjs-control-bar, .ol-danmaku-panel, .ol-danmaku-composer")) return
+      if (target?.closest(".vjs-control-bar, .ol-danmaku-panel, .ol-quality-panel")) return
       if (clickTimer) {
         clearTimeout(clickTimer)
         clickTimer = null
@@ -938,57 +989,35 @@ export default defineComponent({
               </div>
             </div>
           ) : null}
-        </div>
 
-        {/* B 站式弹幕发送条：位于画面外，全屏时仍属于宿主；不遮挡字幕与进度条。 */}
-        <div class="ol-danmaku-composer">
-          <button
-            type="button"
-            class={["ol-danmaku-composer-toggle", danmakuSettings.enabled && "is-on"]}
-            title={danmakuSettings.enabled ? t("global.danmaku_hide") : t("global.danmaku_show")}
-            aria-pressed={danmakuSettings.enabled}
-            onClick={() => (danmakuSettings.enabled = !danmakuSettings.enabled)}
-          >
-            弹
-          </button>
-          <button
-            type="button"
-            class="ol-danmaku-composer-settings"
-            title={t("global.danmaku_settings")}
-            onClick={() => (panelOpen.value = !panelOpen.value)}
-          >
-            <svg viewBox="2 2 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-              <path d="M4 7h9M19 7h1M4 17h3M13 17h7" stroke-linecap="round" />
-              <circle cx="16" cy="7" r="2.2" />
-              <circle cx="9.5" cy="17" r="2.2" />
-            </svg>
-          </button>
-          <input
-            ref={draftRef}
-            type="text"
-            maxlength={100}
-            enterkeyhint="send"
-            placeholder={t("global.danmaku_input_placeholder")}
-            aria-label={t("global.danmaku_input_placeholder")}
-            value={draft.value}
-            onFocus={focusDraft}
-            onInput={(event: Event) => (draft.value = (event.target as HTMLInputElement).value)}
-            onKeydown={(event: KeyboardEvent) => {
-              event.stopPropagation()
-              if (event.key === "Enter" && !event.isComposing) {
-                event.preventDefault()
-                sendDraft()
-              }
-            }}
-          />
-          <button
-            type="button"
-            class="ol-danmaku-send"
-            disabled={!draft.value.trim()}
-            onClick={sendDraft}
-          >
-            {t("global.danmaku_send")}
-          </button>
+          {qualityOpen.value && qualities.value.length > 0 ? (
+            <div class="ol-quality-panel">
+              <div class="ol-quality-panel-head">{t("media.quality")}</div>
+              <div class="ol-quality-list">
+                <button
+                  type="button"
+                  class={["ol-quality-item", qualityId.value === "original" && "is-active"]
+                    .filter(Boolean)
+                    .join(" ")}
+                  onClick={() => applyQuality("original")}
+                >
+                  {t("media.quality_original")}
+                </button>
+                {qualities.value.map((entry) => (
+                  <button
+                    key={entry.id}
+                    type="button"
+                    class={["ol-quality-item", qualityId.value === entry.id && "is-active"]
+                      .filter(Boolean)
+                      .join(" ")}
+                    onClick={() => applyQuality(entry.id)}
+                  >
+                    {entry.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : null}
         </div>
       </div>
     )

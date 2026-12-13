@@ -109,6 +109,76 @@ public sealed class FfmpegProcessRunner : IDisposable
         }
     }
 
+    /// <summary>
+    /// 运行一次 ffmpeg，把 <b>stdout 原样写入</b> <paramref name="outputFile"/>。
+    /// <para>
+    /// 转码产物是二进制（mpegts 分片），不能走 <see cref="RunAsync"/> 的文本读取 ——
+    /// 那条路径会按 UTF-8 解码并截断到 4KB。stderr 仍按文本收集，失败时用于归因。
+    /// </para>
+    /// </summary>
+    /// <param name="exe">可执行文件。</param>
+    /// <param name="arguments">参数列表（不含可执行文件本身）。</param>
+    /// <param name="outputFile">stdout 的落盘位置（已存在的文件会被覆盖）。</param>
+    /// <param name="timeout">超时；到点强杀整棵进程树。</param>
+    /// <param name="ct">取消令牌；取消同样强杀。</param>
+    public async Task<FfmpegRunResult> RunToFileAsync(
+        string exe,
+        IReadOnlyList<string> arguments,
+        string outputFile,
+        TimeSpan timeout,
+        CancellationToken ct)
+    {
+        var psi = new ProcessStartInfo(exe)
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardInput = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        foreach (var arg in arguments) psi.ArgumentList.Add(arg);
+
+        using var process = new Process { StartInfo = psi };
+        try
+        {
+            if (!process.Start()) return new FfmpegRunResult(-1, string.Empty, "failed to start process", false, false);
+        }
+        catch (Exception ex)
+        {
+            return new FfmpegRunResult(-1, string.Empty, ex.Message, false, false);
+        }
+
+        _running[process.Id] = process;
+        try
+        {
+            await using var file = new FileStream(
+                outputFile, FileMode.Create, FileAccess.Write, FileShare.None, 81920, useAsync: true);
+            var copyTask = process.StandardOutput.BaseStream.CopyToAsync(file, ct);
+            var stderrTask = process.StandardError.ReadToEndAsync(ct);
+
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeoutCts.CancelAfter(timeout);
+            try
+            {
+                await process.WaitForExitAsync(timeoutCts.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                KillTree(process);
+                var partial = await SafeAwait(stderrTask).ConfigureAwait(false);
+                return new FfmpegRunResult(-1, string.Empty, Tail(partial), !ct.IsCancellationRequested, true);
+            }
+
+            await SafeAwait(copyTask).ConfigureAwait(false);
+            var stderr = await SafeAwait(stderrTask).ConfigureAwait(false);
+            return new FfmpegRunResult(process.ExitCode, string.Empty, Tail(stderr), false, true);
+        }
+        finally
+        {
+            _running.TryRemove(process.Id, out _);
+        }
+    }
+
     /// <summary>强杀某个进程树；已退出时静默忽略。</summary>
     private static void KillTree(Process process)
     {
@@ -126,6 +196,12 @@ public sealed class FfmpegProcessRunner : IDisposable
     {
         try { return await task.ConfigureAwait(false); }
         catch { return string.Empty; }
+    }
+
+    private static async Task SafeAwait(Task task)
+    {
+        try { await task.ConfigureAwait(false); }
+        catch { /* 进程被杀时读端会同步断开，忽略即可 */ }
     }
 
     private static string Tail(string text)

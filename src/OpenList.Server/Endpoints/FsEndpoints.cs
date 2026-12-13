@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Http;
 using OpenList.Core.Interfaces;
 using OpenList.Core.Models;
 using OpenList.Core.Security;
+using OpenList.Infrastructure.Transcode;
 using OpenList.Server.Middleware;
 using OpenList.Server.Models;
 using OpenList.Vfs;
@@ -73,6 +74,21 @@ public static class FsEndpoints
             // 而密码目录的 /d/ 由 needSign 强制要求签名。
             if (await AccessGateAsync(metaSvc, u, req.Path, req.Password, ct) is { } denied) return denied;
             return Results.Ok(await svc.GetAsync(req, u));
+        }).AllowAnonymous();
+
+        // 播放器「自定义清晰度」：查询该文件可用的转码档位。
+        // 只有本地盘且存储配置里 transcode 打开、服务端能探测到时长与分辨率时
+        // 才返回 enabled=true；云盘（没有可随机读的本地输入）一律 enabled=false + reason，
+        // 前端据此完全不渲染清晰度入口。
+        g.MapMethods("/video_qualities", ["GET", "POST"], async (HttpContext ctx, IMetaService metaSvc, VideoTranscodeService transcodes, ClaimsPrincipal user, CancellationToken ct) =>
+        {
+            var req = await RequestBinder.BodyOrQueryAsync<FsGetReq>(ctx, ctx.RequestAborted);
+            var u = user.ToUser();
+            req.Path = Clean(req.Path);
+            if (await AccessGateAsync(metaSvc, u, req.Path, req.Password, ct) is { } denied) return denied;
+            var status = await transcodes.GetStatusAsync(req.Path, ct);
+            return Results.Ok(Resp<VideoQualitiesData>.Ok(
+                new VideoQualitiesData(status.Enabled, status.Reason, status.Qualities)));
         }).AllowAnonymous();
 
         g.MapMethods("/dirs", ["GET", "POST"], async (HttpContext ctx, IFileSystemService svc, IMetaService metaSvc, ClaimsPrincipal user, CancellationToken ct) =>
@@ -403,6 +419,30 @@ public static class FsEndpoints
 
 /// <summary>通用路径请求体（/mkdir、/link 等）。</summary>
 public sealed class PathReq { public string Path { get; set; } = "/"; }
+
+/// <summary>视频清晰度选项（<c>/fs/video_qualities</c> 的响应体）。</summary>
+public sealed class VideoQualitiesData
+{
+    /// <summary>创建空实例（反序列化用）。</summary>
+    public VideoQualitiesData() { }
+
+    /// <summary>创建实例。</summary>
+    public VideoQualitiesData(bool enabled, string? reason, IReadOnlyList<VideoQuality> qualities)
+    {
+        Enabled = enabled;
+        Reason = reason;
+        Qualities = qualities;
+    }
+
+    /// <summary>该文件当前能否转码。</summary>
+    public bool Enabled { get; init; }
+
+    /// <summary>不能转码时的原因（诊断用）。</summary>
+    public string? Reason { get; init; }
+
+    /// <summary>可用档位（从高到低），原画不在此列。</summary>
+    public IReadOnlyList<VideoQuality> Qualities { get; init; } = [];
+}
 
 /// <summary>
 /// 删除空目录请求体（<c>/fs/remove_empty_directory</c>）。
