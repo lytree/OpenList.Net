@@ -18,14 +18,16 @@ import { humanSize, formatTime } from "~/utils/format"
 import { downloadLink, rawLink } from "~/utils/link"
 import { pathDir, pathJoin } from "~/utils/path"
 import { fsList } from "~/api/fs"
-import { ObjType, type FsGetData, type Obj } from "~/api/types"
+import { type FsGetData, type Obj } from "~/api/types"
 import { t } from "~/i18n"
 import {
-  guessObjType,
+  buildMediaPlaylist,
+  isMediaKind,
   parseExternalPreviews,
   parseExtList,
   parseIframePreviews,
   resolvePreviews,
+  type MediaKind,
   type TypeExtMap,
 } from "./registry"
 import type { PreviewEntry, PreviewProps } from "./types"
@@ -96,8 +98,12 @@ export default defineComponent({
     }
 
     // ---- 同目录播放列表（图片 / 视频的「上一张 / 下一张」） ------------------
-    /** 当前预览器是否属于可连播的媒体类型；其余预览器不拉目录列表。 */
-    const mediaKind = computed<"image" | "video" | null>(() => {
+    /**
+     * 当前预览器是否属于可连播的媒体类型；其余预览器不拉目录列表。
+     * 图片与视频共用**同一个混合队列**（`buildMediaPlaylist`），
+     * 因此「下一张」可以从图片跨到视频，视频播完也能接下一张图片。
+     */
+    const mediaKind = computed<MediaKind | null>(() => {
       const key = current.value?.key
       if (key === "image") return "image"
       if (key === "video") return "video"
@@ -109,11 +115,12 @@ export default defineComponent({
     let siblingSeq = 0
 
     watch(
-      [() => pathDir(props.path), mediaKind],
-      async ([dir, kind]) => {
+      // 目录不变就不重拉：混合队列里图片/视频互相切换时 kind 会变，但兄弟列表是同一份
+      [() => pathDir(props.path), () => Boolean(mediaKind.value)],
+      async ([dir, media]) => {
         const seq = ++siblingSeq
         siblingObjs.value = []
-        if (!kind) return
+        if (!media) return
         const resp = await fsList(dir)
         // 换目录/换预览器后旧响应不再写回，避免列表串台
         if (seq !== siblingSeq || resp.code !== 200) return
@@ -122,36 +129,26 @@ export default defineComponent({
       { immediate: true },
     )
 
-    /** 判定条目是否属于当前媒体类型：后端类型与可配置扩展名任一命中即可。 */
-    function isMediaKind(obj: Obj, kind: "image" | "video"): boolean {
-      if (obj.is_dir) return false
-      const type = kind === "image" ? ObjType.IMAGE : ObjType.VIDEO
-      return obj.type === type || guessObjType(obj.name, typeExts.value) === type
-    }
-
-    /** 播放列表：同目录同类型文件 + 当前文件（列表还没回来时至少保证自身在内）。 */
-    const playlist = computed<Obj[]>(() => {
-      const kind = mediaKind.value
-      if (!kind) return []
-      const items = siblingObjs.value.filter((item) => isMediaKind(item, kind))
-      if (!items.some((item) => item.name === props.obj.name)) {
-        if (!isMediaKind(props.obj, kind)) return []
-        items.push(props.obj)
-      }
-      return items.sort((a, b) => a.name.localeCompare(b.name, "zh-CN", { numeric: true }))
-    })
+    /** 播放列表：同目录图片 + 视频混排（当前文件保证在内，列表没回来时也能切）。 */
+    const playlist = computed<Obj[]>(() =>
+      mediaKind.value
+        ? buildMediaPlaylist(siblingObjs.value, props.obj, typeExts.value)
+        : [],
+    )
 
     /** 播放列表导航：改 URL 的 `path`，与视频播放器原来的切集方式一致。 */
     function playlistPlay(index: number) {
       const item = playlist.value[index]
       if (!item) return
+      // 同类型沿用当前预览器（可能选过 360 / 外部播放器）；跨类型则切到对方的默认预览器
+      const targetKind: MediaKind = isMediaKind(item, "image", typeExts.value) ? "image" : "video"
+      const preview = targetKind === mediaKind.value ? (current.value?.key ?? targetKind) : targetKind
       void router.replace({
         path: route.path,
         query: {
           ...route.query,
           path: pathJoin(pathDir(props.path), item.name),
-          // 保持当前预览器；目标文件不支持它时，宿主会自动退回列表第一项
-          preview: current.value?.key ?? "video",
+          preview,
         },
       })
     }

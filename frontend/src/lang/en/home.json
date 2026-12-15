@@ -58,6 +58,7 @@
     "exit_fullview": "Exit Full view",
     "auto_fit": "Auto fit",
     "reset_zoom": "Reset zoom",
+    "keyboard_hint": "Keyboard: ←/→ switch, +/- zoom, 0 reset, r/R rotate",
     "names": {
       "download": "Direct Download",
       "html": "HTML Render",

@@ -17,7 +17,7 @@ export interface ShortcutHandlers {
   onEscape?: () => void
 }
 
-function isTypingTarget(target: EventTarget | null): boolean {
+export function isTypingTarget(target: EventTarget | null): boolean {
   const el = target as HTMLElement | null
   if (!el) return false
   return (
@@ -29,7 +29,7 @@ function isTypingTarget(target: EventTarget | null): boolean {
 }
 
 /** Dialog / 确认框打开时快捷键让位（否则 Delete 会在弹层底下继续触发）。 */
-function hasBlockingOverlay(): boolean {
+export function hasBlockingOverlay(): boolean {
   return document.querySelector(".ui-dialog__popup") !== null
 }
 

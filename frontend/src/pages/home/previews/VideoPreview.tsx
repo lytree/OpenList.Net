@@ -35,12 +35,17 @@ interface PlaylistEntry {
  * 播放内核与媒体详情页共用 `VideoJsStage`（本地打包的 Video.js）：控制条、全屏、
  * 画中画、倍速与字幕都交给它，这里只保留「同目录切集 / 自动连播 / 视图模式」这一层。
  *
- * 播放列表：宿主会注入「同目录全部视频」，这是切上一集/下一集的主来源；
+ * 播放列表：宿主会注入「同目录图片 + 视频」的混合队列，这是切上一集/下一集的主来源；
+ * 队列里的下一项若是一张图片，连播会自然接到图片预览器（反向亦然）。
  * 后端 `related`（同目录同前缀兄弟）只在目录列表拿不到时兜底。
  *
  * **剧院模式**：状态由宿主（`PreviewHost`）持有 —— 右上角工具条与播放器下方工具条
  * 都要能切换它，两处共用同一份状态才不会打架。这里只负责「处于剧院模式时的排布」
  * 与退出动作（Esc / 关闭按钮）。
+ *
+ * **键盘**：播放控制（空格 / ←→ 快进退 / ↑↓ 音量 / M / F / D / [ ]）由
+ * `VideoJsStage` 接管，预览页里播放器独占主内容区，因此整页生效；
+ * `Shift+←` / `Shift+→` 切上一集 / 下一集。
  */
 export default defineComponent({
   name: "VideoPreview",
@@ -77,7 +82,7 @@ export default defineComponent({
       },
     )
 
-    /** 播放列表 = 宿主给的「同目录视频」，拿不到时退回后端 related，按名字排序保证顺序稳定。 */
+    /** 播放列表 = 宿主给的「同目录图片 + 视频」混合队列，拿不到时退回后端 related，按名字排序保证顺序稳定。 */
     const playlist = computed<PlaylistEntry[]>(() => {
       const host = props.playlist
       if (host && host.length > 0) {
@@ -220,6 +225,7 @@ export default defineComponent({
               autoplay={autoplay}
               filePath={props.path}
               theater={theaterOpen.value}
+              shortcutsGlobal={true}
               hasPrev={playlist.value.length > 1}
               hasNext={playlist.value.length > 1}
               onPrev={playPrev}
@@ -242,13 +248,20 @@ export default defineComponent({
               size="small"
               onUpdate:modelValue={onToggleAutoNext}
             />
-            <UiButton size="small" disabled={playlist.value.length <= 1} onClick={playPrev}>
-              {t("home.preview.prev")}
-            </UiButton>
-            <UiButton size="small" disabled={playlist.value.length <= 1} onClick={playNext}>
-              {t("home.preview.next")}
-            </UiButton>
-            <span title={theaterOpen.value ? t("global.exit_theater") : t("global.theater")}>
+            <span title={`${t("home.preview.prev")} (Shift+←)`}>
+              <UiButton size="small" disabled={playlist.value.length <= 1} onClick={playPrev}>
+                {t("home.preview.prev")}
+              </UiButton>
+            </span>
+            <span title={`${t("home.preview.next")} (Shift+→)`}>
+              <UiButton size="small" disabled={playlist.value.length <= 1} onClick={playNext}>
+                {t("home.preview.next")}
+              </UiButton>
+            </span>
+            <span
+              class="ol-theater-toggle"
+              title={theaterOpen.value ? t("global.exit_theater") : t("global.theater")}
+            >
               <UiButton
                 size="small"
                 type={theaterOpen.value ? "primary" : "default"}

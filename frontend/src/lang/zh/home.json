@@ -58,6 +58,7 @@
     "exit_fullview": "退出完整视图",
     "auto_fit": "自适应",
     "reset_zoom": "重置缩放",
+    "keyboard_hint": "键盘：←/→ 切换，+/- 缩放，0 重置，r/R 旋转",
     "names": {
       "download": "直接下载",
       "html": "HTML 渲染",

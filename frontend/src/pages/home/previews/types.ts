@@ -113,9 +113,10 @@ export interface PreviewChildProps extends PreviewProps {
    */
   readOnly?: boolean
   /**
-   * 仅图片/视频预览使用：同目录同类型文件构成的播放列表（按名字自然排序）。
+   * 仅图片/视频预览使用：同目录的图片与视频**混排**队列（按名字自然排序）。
    *
    * 由 `PreviewHost` 拉取父目录列表后注入 —— 图片/视频预览器据此实现「上一张 / 下一张」，
+   * 且允许跨类型连续浏览（图片 → 视频 → 图片）；
    * 数据来源不依赖后端的 `related`（后者只覆盖同前缀的视频兄弟）。
    */
   playlist?: Obj[]

@@ -1,7 +1,8 @@
-import { computed, defineComponent, ref, watch, type PropType } from "vue"
+import { computed, defineComponent, onBeforeUnmount, onMounted, ref, watch, type PropType } from "vue"
 import { UiButton, UiIcon, UiSpace } from "~/ui"
 import { RefreshLeft, RefreshRight, ZoomIn, ZoomOut } from "~/ui/icons"
 import { t } from "~/i18n"
+import { hasBlockingOverlay, isTypingTarget } from "~/composables/useShortcuts"
 import type { Obj } from "~/api/types"
 import type { PreviewChildProps } from "./types"
 
@@ -12,8 +13,11 @@ import type { PreviewChildProps } from "./types"
  * 会丢掉宿主工具栏（切换预览器/下载）。这里在同一块舞台里做缩放/旋转/平移，
  * 双击在「适应窗口」与 1:1 之间切换。
  *
- * 「上一张 / 下一张」的列表由宿主注入（同目录图片），导航本身也由宿主改 URL 完成，
- * 因此本组件不需要知道路径拼接与预览器保持逻辑。
+ * 「上一张 / 下一张」的列表由宿主注入（同目录图片 + 视频的混合队列），导航本身也由宿主改 URL 完成，
+ * 因此本组件不需要知道路径拼接与预览器保持逻辑 —— 切到视频时会换成视频预览器，反之亦然。
+ *
+ * **键盘**：←/→ 切图，+/- 缩放，0 复位，r/R 顺时针/逆时针旋转 ——
+ * 预览是整块内容，监听挂在 window 上；输入框、弹窗与带修饰键的组合一律让位。
  */
 export default defineComponent({
   name: "ImagePreview",
@@ -80,6 +84,50 @@ export default defineComponent({
       playAt((currentIndex.value + 1) % total)
     }
 
+    /** 列表里能找到当前文件、且不止一张时，键盘切图才有效。 */
+    const canNavigate = computed(() => props.playlist.length > 1 && currentIndex.value >= 0)
+
+    function onKeydown(event: KeyboardEvent) {
+      // 已被别人消费（例如播放器的空格）或带修饰键的组合（Ctrl+0 是浏览器缩放）都不碰
+      if (event.defaultPrevented) return
+      if (event.ctrlKey || event.metaKey || event.altKey) return
+      if (isTypingTarget(event.target) || hasBlockingOverlay()) return
+
+      if (canNavigate.value && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
+        event.preventDefault()
+        if (event.key === "ArrowLeft") playPrev()
+        else playNext()
+        return
+      }
+
+      switch (event.key) {
+        case "+":
+        case "=":
+          event.preventDefault()
+          zoomBy(1.2)
+          return
+        case "-":
+        case "_":
+          event.preventDefault()
+          zoomBy(1 / 1.2)
+          return
+        case "0":
+          reset()
+          return
+        case "r":
+          rotate.value += 90
+          return
+        case "R":
+          rotate.value -= 90
+          return
+        default:
+          return
+      }
+    }
+
+    onMounted(() => window.addEventListener("keydown", onKeydown))
+    onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown))
+
     function onWheel(e: WheelEvent) {
       // 向上滚放大；按住 Ctrl 时浏览器会缩放整页，这里一并拦掉
       e.preventDefault()
@@ -145,6 +193,10 @@ export default defineComponent({
             </span>
           )}
           <span class="ol-preview-hint">{Math.round(scale.value * 100)}%</span>
+          {/* 快捷键提示：符号本身与语言无关，说明放在原生 title 里。 */}
+          <span class="ol-preview-hint" title={t("home.preview.keyboard_hint")}>
+            ← → · + − · 0 · R
+          </span>
         </div>
 
         <div

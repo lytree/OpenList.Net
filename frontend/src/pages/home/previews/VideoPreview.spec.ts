@@ -102,7 +102,7 @@ describe("VideoPreview 剧院模式", () => {
   it("工具条的剧院按钮把「开」请求交给宿主", async () => {
     const preview = mountPreview({ theater: false })
     // 剧院按钮带原生 title，包了一层 span（移植自模板里「title 不能挂组件」的写法）
-    const button = preview.find(".ol-preview-toolbar-right span[title] button")
+    const button = preview.find(".ol-preview-toolbar-right .ol-theater-toggle button")
 
     await button.trigger("click")
     expect(preview.emitted("theaterChange")).toEqual([[true]])

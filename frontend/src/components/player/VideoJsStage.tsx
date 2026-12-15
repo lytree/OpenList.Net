@@ -12,6 +12,7 @@ import "video.js/dist/video-js.css"
 import "~/styles/player.scss"
 import zhCN from "video.js/dist/lang/zh-CN.json"
 import { locale, t } from "~/i18n"
+import { hasBlockingOverlay, isTypingTarget } from "~/composables/useShortcuts"
 import {
   mediaDanmakuRawUrl,
   mediaFetchBiliDanmaku,
@@ -114,6 +115,12 @@ export default defineComponent({
     danmaku: { type: Array as PropType<DanmakuItem[]>, default: () => [] },
     /** 是否处于宽屏（剧院）模式：宽屏按钮据此高亮，状态由父组件持有。 */
     theater: { type: Boolean, default: false },
+    /**
+     * 快捷键是否整页生效。
+     * 默认只在鼠标悬停或外壳持有焦点时接管键盘（避免抢页面输入的默认行为）；
+     * 文件预览页里播放器独占主内容区，传 true 才能「打开就能用键盘」。
+     */
+    shortcutsGlobal: { type: Boolean, default: false },
     /** 选集导航：没有上/下一集时对应按钮置灰。 */
     hasPrev: { type: Boolean, default: false },
     hasNext: { type: Boolean, default: false },
@@ -649,16 +656,22 @@ export default defineComponent({
     /** 鼠标是否停在播放器上：只有这时才接管键盘，避免抢页面的输入。 */
     const hovering = ref(false)
 
+    /**
+     * 快捷键的生效范围：整页生效（`shortcutsGlobal`）、鼠标停在画面上，
+     * 或播放器外壳（点过画面后）仍持有焦点。
+     * 焦点一离开就还给页面，`shortcutsGlobal` 的场景没有这条限制。
+     */
+    function shortcutActive(): boolean {
+      if (props.shortcutsGlobal || hovering.value) return true
+      const host = hostRef.value
+      return Boolean(host && document.activeElement && host.contains(document.activeElement))
+    }
+
     function onKeydown(event: KeyboardEvent) {
       const p = player
-      if (!p || !hovering.value) return
-      const target = event.target as HTMLElement | null
-      if (
-        target &&
-        (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)
-      ) {
-        return
-      }
+      if (!p || !shortcutActive()) return
+      // 正在输入 / 弹窗打开时让位（整页生效的场景尤其需要这一条）
+      if (isTypingTarget(event.target) || hasBlockingOverlay()) return
       if (!SHORTCUT_KEYS.has(event.key)) return
 
       switch (event.key) {
@@ -669,10 +682,21 @@ export default defineComponent({
           else p.pause()
           return
         case "ArrowLeft":
+          if (event.shiftKey) {
+            // Shift+←/→：上一集 / 下一集（与文件预览、媒体详情页的切集按钮同义）
+            event.preventDefault()
+            if (props.hasPrev) emit("prev")
+            return
+          }
           event.preventDefault()
           p.currentTime(Math.max(0, (p.currentTime() ?? 0) - 5))
           return
         case "ArrowRight": {
+          if (event.shiftKey) {
+            event.preventDefault()
+            if (props.hasNext) emit("next")
+            return
+          }
           event.preventDefault()
           const limit = durationOf() || Number.MAX_SAFE_INTEGER
           p.currentTime(Math.min(limit, (p.currentTime() ?? 0) + 5))
@@ -998,10 +1022,22 @@ export default defineComponent({
       <div
         ref={hostRef}
         class="ol-vjs-host"
+        tabindex={0}
         onClick={onShellClick}
         onDblclick={onDoubleClick}
         onMouseenter={() => (hovering.value = true)}
         onMouseleave={() => (hovering.value = false)}
+        onPointerdown={(event: PointerEvent) => {
+          // 点画面（不含控制条 / 面板）就把焦点交给外壳：鼠标随后移开，
+          // 键盘快捷键仍然有效，直到用户把焦点点到别处。
+          const target = event.target as HTMLElement | null
+          if (
+            target?.closest(".vjs-control-bar, .ol-danmaku-panel, .ol-quality-panel, .vjs-menu")
+          ) {
+            return
+          }
+          hostRef.value?.focus({ preventScroll: true })
+        }}
       >
         <div class="ol-vjs-fit">
           <div ref={mountRef} class="ol-vjs-mount" />

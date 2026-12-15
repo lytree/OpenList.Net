@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest"
 import { ObjType } from "~/api/types"
 import {
+  buildMediaPlaylist,
   convertUrl,
   guessObjType,
+  isMediaKind,
   parseExternalPreviews,
   parseExtList,
   parseIframePreviews,
@@ -214,5 +216,48 @@ describe("guessObjType", () => {
     // 这三类在注册表里没有 type 声明，猜出来是 UNKNOWN，仍由 exts 命中预览器
     expect(guessObjType("a.pdf")).toBe(ObjType.UNKNOWN)
     expect(keys(resolvePreviews(file("a.pdf", guessObjType("a.pdf"))))[0]).toBe("pdf")
+  })
+})
+
+describe("buildMediaPlaylist（图片 + 视频混合队列）", () => {
+  const item = (name: string, type: ObjType, is_dir = false) => ({ name, type, size: 1024, is_dir })
+
+  it("图片与视频排进同一个队列，其它类型与目录不参与", () => {
+    const list = buildMediaPlaylist(
+      [
+        item("b.mp4", ObjType.VIDEO),
+        item("a.png", ObjType.IMAGE),
+        item("c.txt", ObjType.TEXT),
+        item("folder", ObjType.IMAGE, true),
+        item("d.mkv", ObjType.VIDEO),
+      ],
+      item("a.png", ObjType.IMAGE),
+    )
+    expect(list.map((row) => row.name)).toEqual(["a.png", "b.mp4", "d.mkv"])
+  })
+
+  it("按名字自然排序：同前缀的数字按数值排（2 在 10 之前）", () => {
+    const list = buildMediaPlaylist(
+      [item("10.png", ObjType.IMAGE), item("2.png", ObjType.IMAGE)],
+      item("2.png", ObjType.IMAGE),
+    )
+    expect(list.map((row) => row.name)).toEqual(["2.png", "10.png"])
+  })
+
+  it("当前文件不在目录列表里时补进队列（列表还没回来也能切）", () => {
+    const list = buildMediaPlaylist([item("a.png", ObjType.IMAGE)], item("b.mp4", ObjType.VIDEO))
+    expect(list.map((row) => row.name)).toEqual(["a.png", "b.mp4"])
+  })
+
+  it("扩展名能补后端分类：UNKNOWN 的视频/图片也进队列", () => {
+    expect(isMediaKind(item("x.mp4", ObjType.UNKNOWN), "video")).toBe(true)
+    expect(isMediaKind(item("y.jpg", ObjType.UNKNOWN), "image")).toBe(true)
+    // 音频没有「上一张/下一张」语义
+    expect(isMediaKind(item("z.flac", ObjType.UNKNOWN), "video")).toBe(false)
+    expect(isMediaKind(item("z.flac", ObjType.UNKNOWN), "image")).toBe(false)
+  })
+
+  it("当前文件不是媒体时队列为空（不把文本/PDF 卷进来）", () => {
+    expect(buildMediaPlaylist([item("a.png", ObjType.IMAGE)], item("a.pdf", ObjType.UNKNOWN))).toEqual([])
   })
 })

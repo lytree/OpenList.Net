@@ -26,6 +26,12 @@
   color: #fff;
 }
 
+/* 点画面后外壳会获得焦点（快捷键据此在鼠标移开后仍然生效）；
+   鼠标点击不画焦点框，键盘 Tab 进入时保留可见焦点。 */
+.ol-vjs-host:focus:not(:focus-visible) {
+  outline: none;
+}
+
 .ol-vjs-fit {
   container: playback / inline-size;
   position: relative;

@@ -323,6 +323,47 @@ export function guessObjType(name: string, typeExts: TypeExtMap = {}): ObjType {
   return ObjType.UNKNOWN
 }
 
+/** 可连播的媒体类型：图片与视频（音频没有「上一张/下一张」语义，不进队列）。 */
+export type MediaKind = "image" | "video"
+
+/** 媒体队列条目所需的最小字段：列表里的 `Obj` 与 `fs/get` 的 `FsGetData` 都满足。 */
+export interface MediaPlaylistItem {
+  name: string
+  type: ObjType
+  is_dir?: boolean
+}
+
+/** 判定条目是否属于某类可连播媒体：后端类型与可配置扩展名任一命中即可。 */
+export function isMediaKind(
+  obj: MediaPlaylistItem,
+  kind: MediaKind,
+  typeExts: TypeExtMap = {},
+): boolean {
+  if (obj.is_dir) return false
+  const type = kind === "image" ? ObjType.IMAGE : ObjType.VIDEO
+  return obj.type === type || guessObjType(obj.name, typeExts) === type
+}
+
+/**
+ * 同目录连续播放队列：图片与视频**混排**，按文件名自然排序。
+ *
+ * 两类媒体共用同一个队列，所以「下一张」可以从图片跨到视频、视频播完也能接下一张图片。
+ * 当前文件不在后端列表里（列表还没回来 / 刚切目录）时把它补进去，
+ * 「上一张 / 下一张」因此始终可用；当前文件本身不是媒体（或目录里没有媒体）时返回空数组。
+ */
+export function buildMediaPlaylist<T extends MediaPlaylistItem>(
+  objs: T[],
+  current: T,
+  typeExts: TypeExtMap = {},
+): T[] {
+  const isMedia = (obj: T) =>
+    isMediaKind(obj, "image", typeExts) || isMediaKind(obj, "video", typeExts)
+  if (!isMedia(current)) return []
+  const items = objs.filter(isMedia)
+  if (!items.some((item) => item.name === current.name)) items.push(current)
+  return items.sort((a, b) => a.name.localeCompare(b.name, "zh-CN", { numeric: true }))
+}
+
 export interface ResolveOptions {
   provider?: string
   path?: string
