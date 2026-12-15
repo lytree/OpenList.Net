@@ -29,10 +29,8 @@ import {
   ArrowLeft,
   ArrowRight,
   DocumentCopy,
-  Expand,
   Folder,
   FolderAdd,
-  Fold,
   FolderOpened,
   MoreFilled,
   Refresh,
@@ -47,7 +45,6 @@ import { useFileOps } from "~/composables/useFileOps"
 import { useShortcuts } from "~/composables/useShortcuts"
 import { useViewLayout, VIEW_MODES, type ViewMode } from "~/composables/useViewLayout"
 import FolderPickerDialog from "~/components/FolderPickerDialog"
-import FolderTree from "~/components/FolderTree"
 import FileContextMenu, { type ContextMenuItem } from "~/components/FileContextMenu"
 import FileGridView from "~/pages/home/GridView"
 import FileListRows from "~/pages/home/ListRows"
@@ -93,7 +90,7 @@ export default defineComponent({
      */
     const packageDownloadEnabled = computed(() => settings.getBool("package_download"))
     const passwordInput = ref("")
-    const { mode, treeVisible } = useViewLayout()
+    const { mode } = useViewLayout()
 
     /**
      * 手机断点内列表模式换成卡片行：表格四列在 390px 下必然横向溢出。
@@ -524,41 +521,10 @@ export default defineComponent({
       }}
       onDrop={(event: DragEvent) => void onDropFiles(event)}
     >
-      <div class="ol-home-split">
-        {treeVisible.value && files.state.value !== "file" && (
-          <aside class="ol-home-aside">
-            {/* 面板标题栏：没有它时树是一块没有任何边界的白板（空挂载时尤其明显），
-                也少了一个「收起树」的落点 —— 工具栏里那个折叠键在列表很长时会滚出视野。 */}
-            <div class="ol-aside-head">
-              <span class="ol-aside-title">{t("home.tree_title")}</span>
-              <UiTooltip content={t("home.tree_hide")} placement="right">
-                <UiButton text={true} size="small" onClick={() => (treeVisible.value = false)}>
-                  <UiIcon>
-                    <Fold />
-                  </UiIcon>
-                </UiButton>
-              </UiTooltip>
-            </div>
-            <FolderTree
-              current={files.path.value}
-              password={files.password.value}
-              onNavigate={(target: string) => void files.go(target)}
-            />
-          </aside>
-        )}
-        <div class="ol-home-main">
+      <div class="ol-home-main">
       <div class="ol-home-nav">
           <div class="ol-files-bar">
             <div class="ol-bar-left">
-              <UiTooltip content={treeVisible.value ? "隐藏目录树" : "显示目录树"} placement="bottom">
-                <UiButton
-                  text={true}
-                  size="small"
-                  onClick={() => (treeVisible.value = !treeVisible.value)}
-                >
-                  <UiIcon>{treeVisible.value ? <Fold /> : <Expand />}</UiIcon>
-                </UiButton>
-              </UiTooltip>
               <UiBreadcrumb separator="/">
                 {segments.value.map((seg, index) => (
                   <UiBreadcrumbItem key={seg.path}>
@@ -1084,8 +1050,7 @@ export default defineComponent({
             path={files.path.value}
           />
         )}
-        </div>
-        </div>
+      </div>
 
         <FolderPickerDialog
           visible={pickerMode.value !== null}

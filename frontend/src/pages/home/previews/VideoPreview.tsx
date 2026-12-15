@@ -200,7 +200,13 @@ export default defineComponent({
     })
 
     return () => (
-      <div class={["ol-video-preview", theaterOpen.value && "is-theater"]}>
+      <div
+        class={[
+          "ol-video-preview",
+          theaterOpen.value && "is-theater",
+          playlist.value.length > 1 && "has-playlist",
+        ]}
+      >
         {/* 剧院模式的标题行：铺满视口后需要知道「现在在放什么」，以及一个明确的出口。 */}
         {theaterOpen.value ? (
           <div class="ol-theater-head">

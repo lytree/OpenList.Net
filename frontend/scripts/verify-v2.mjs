@@ -1,7 +1,7 @@
 import { chromium } from "playwright"
 
 /**
- * M1 浏览体验（目录树 / 视图切换 / 分页 / 过滤 / README）的真机验收。
+ * M1 浏览体验（视图切换 / 分页 / 过滤 / README）的真机验收。
  *
  * 用法：`BASE=http://127.0.0.1:5001 TARGET=/e2e node scripts/verify-v2.mjs`
  * 前提：后端托管 `frontend/`（产物在仓库 frontend/ 根），TARGET 目录是 `verify-ops.mjs` 造的那份固定装置
@@ -33,7 +33,7 @@ page.on("console", (msg) => {
 page.on("pageerror", (e) => errors.push(String(e)))
 
 // 登录：文件首页默认要登录（`home_guest_access=false`，见文档 §49），游客会被弹到登录页，
-// 于是「目录树 / 表格 / README」全是 0 命中 —— 症状看起来像渲染坏了。
+// 于是「表格 / README」全是 0 命中 —— 症状看起来像渲染坏了。
 const token = await page.request
   .post(`${BASE}/api/auth/login`, {
     data: { username: process.env.ADMIN_USER || "admin", password: process.env.ADMIN_PASS || "e2e12345" },
@@ -53,9 +53,15 @@ const modeBtn = (label) =>
 await page.goto(`${BASE}/files?path=${encodeURIComponent(TARGET)}`, { waitUntil: "networkidle" })
 await page.waitForTimeout(1500)
 
-// --- 目录树 ---
-const treeNodes = await page.locator(".ol-tree .el-tree-node").count()
-check("目录树渲染", treeNodes > 0, `nodes=${treeNodes}`)
+// --- 左侧目录树已移除：面包屑仍是当前位置的唯一导航锚点 ---
+const dirName = TARGET.split("/").filter(Boolean).pop() ?? ""
+const treeCount = await page.locator(".ol-home-aside, .ol-tree").count()
+const crumbText = await page.locator(".ol-bar-left .ui-breadcrumb").textContent().catch(() => "")
+check("不渲染左侧目录树且面包屑可见", treeCount === 0 && (crumbText || "").includes(dirName), `trees=${treeCount} crumb="${crumbText}"`)
+const treeToggleCount = await page.locator(".ol-bar-left .ui-button").count()
+check("目录树折叠入口已移除", treeToggleCount === 0, `buttons=${treeToggleCount}`)
+const splitCount = await page.locator(".ol-home-split").count()
+check("文件主区不再使用左右分栏容器", splitCount === 0, `splits=${splitCount}`)
 
 // --- 列表 + 分页 ---
 const rows = await page.locator(".vxe-body--row").count()
@@ -81,7 +87,6 @@ if (pagerCount > 0) {
 // --- README ---
 const readmeTitle = await page.locator(".ol-readme-title").textContent().catch(() => "")
 const readmeH1 = await page.locator(".ol-readme-body h1").textContent().catch(() => "")
-const dirName = TARGET.split("/").filter(Boolean).pop() ?? ""
 check("README 卡片渲染（目录内 README.md 优先）", /README\.md/i.test(readmeTitle) && (readmeH1 || "").length > 0, `title="${readmeTitle}" h1="${readmeH1}"`)
 
 // --- 网格 ---
@@ -126,33 +131,25 @@ if (await searchInput.count()) {
   await page.waitForTimeout(400)
 }
 
-// --- 目录树折叠 / 展开 ---
-const asideBefore = await page.locator(".ol-home-aside").count()
-await page.locator(".ol-bar-left button").first().click()
-await page.waitForTimeout(400)
-const asideAfter = await page.locator(".ol-home-aside").count()
-check("目录树可折叠", asideBefore === 1 && asideAfter === 0, `${asideBefore} -> ${asideAfter}`)
-await page.locator(".ol-bar-left button").first().click()
-await page.waitForTimeout(400)
-
-// --- 树导航：点根目录再点回来 ---
-// 树的根节点由 ElTree 内部承担（不渲染占位节点），第一层就是挂载点。
-const treeLabels = await page.locator(".ol-tree .el-tree-node__label").allTextContents()
-const mountKey = TARGET.split("/").filter(Boolean)[0]
-check("树渲染根下挂载点", treeLabels.includes(mountKey), JSON.stringify(treeLabels))
-
-// 深链：直接落到某个深层目录时，父链要自动展开并高亮当前节点。
-const currentLabel = await page
-  .locator(".ol-tree .el-tree-node.is-current > .el-tree-node__content .el-tree-node__label")
-  .first()
-  .textContent()
-  .catch(() => "")
-check("深链自动展开并高亮当前目录", (currentLabel || "").includes(dirName), `current="${currentLabel}"`)
-
+// --- 面包屑导航：先进入子目录，再回到挂载点，最后验证浏览器后退 ---
+const mountName = TARGET.split("/").filter(Boolean)[0]
+const childPath = `${TARGET.replace(/\/+$/, "")}/子目录A`
+await page.goto(`${BASE}/files?path=${encodeURIComponent(childPath)}`, { waitUntil: "networkidle" })
+await page.waitForTimeout(800)
+const crumb = page.locator(".ol-bar-left .ui-breadcrumb-item, .ol-bar-left .el-breadcrumb__item")
 const beforeNav = page.url()
-await page.locator(".ol-tree .el-tree-node__label").filter({ hasText: "子目录A" }).first().click()
+await crumb.filter({ hasText: mountName }).first().click()
 await page.waitForTimeout(1000)
-check("点击树节点导航", page.url() !== beforeNav, `${beforeNav} -> ${page.url()}`)
+check(
+  "点击面包屑导航回挂载点",
+  new URL(page.url()).searchParams.get("path") === TARGET,
+  `${beforeNav} -> ${page.url()}`,
+)
+await page.goBack()
+await page.waitForTimeout(800)
+check("浏览器后退恢复深链目录", new URL(page.url()).searchParams.get("path") === childPath, page.url())
+await page.goto(`${BASE}/files?path=${encodeURIComponent(TARGET)}`, { waitUntil: "networkidle" })
+await page.waitForTimeout(800)
 await page.screenshot({ path: `${SHOT}/v2-root.png` })
 
 check("控制台无错误", errors.length === 0, errors.slice(0, 3).join(" | "))

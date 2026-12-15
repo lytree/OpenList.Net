@@ -5,7 +5,6 @@ import { useStorage } from "@vueuse/core"
  *
  * 与旧前端 `store/local_settings.ts` 的对应关系：
  * - `global_default_layout` → `ol-view-mode`（list / grid / image）
- * - `show_sidebar` → `ol-tree-visible`
  *
  * 这些是「纯浏览器偏好」，进 `local_settings` 那种服务端设置没有收益：
  * 服务器不该知道用户在某台机器上喜欢网格还是列表。
@@ -21,6 +20,5 @@ export const VIEW_MODES: { value: ViewMode; label: string }[] = [
 
 export function useViewLayout() {
   const mode = useStorage<ViewMode>("ol-view-mode", "list")
-  const treeVisible = useStorage<boolean>("ol-tree-visible", true)
-  return { mode, treeVisible }
+  return { mode }
 }

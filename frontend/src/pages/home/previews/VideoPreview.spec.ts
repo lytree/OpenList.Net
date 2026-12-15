@@ -73,6 +73,8 @@ describe("VideoPreview 播放列表", () => {
     expect(rows[0]!.text()).toContain("01.mp4")
     expect(rows[1]!.classes()).toContain("is-active")
     expect(rows[0]!.classes()).not.toContain("is-active")
+    // 右栏网格只在确实存在播放列表时启用，单文件不会留下空的侧栏轨道
+    expect(preview.find(".ol-video-preview").classes()).toContain("has-playlist")
   })
 
   it("点列表行按列表下标回调宿主，不自己拼路径", async () => {
@@ -86,6 +88,7 @@ describe("VideoPreview 播放列表", () => {
   it("只有一张时不渲染列表", () => {
     const preview = mountPreview({ playlist: [video("only.mp4")], obj: fsGet("only.mp4") })
     expect(preview.find(".ol-playlist-panel").exists()).toBe(false)
+    expect(preview.find(".ol-video-preview").classes()).not.toContain("has-playlist")
   })
 })
 
