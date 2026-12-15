@@ -3,7 +3,7 @@
 本项目遵循语义化版本，发布包由 `v*` tag 触发构建（见 `.github/workflows/release.yml`）。
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，日期为 tag 创建日期。
 
-## [未发布]
+## [0.6.2] - 2026-12-15
 
 按 `docs/video-playback-jellyfin-plan.md` 的 M1（P0 播放整改）与 §3.2 中期（连续编码会话）落地。
 
@@ -23,6 +23,8 @@
 
 - **按文件续播**：新增 `x_user_media_file_states`（用户 + 文件唯一，位置、片长、这一集是否看完、首选音字幕轨、最后活动时间）+ SQLite / PostgreSQL 两套 EF 迁移。播放心跳在同一事务里把位置折进当前文件（起播那一发的 0 位置不会抹掉已有续播点，收尾信号才无条件采纳），新增 `GET /api/media/items/{id}/file-states` 与 `POST /api/media/files/{id}/state`。详情页「继续观看」优先打开最近播放且未看完的那一集，多集条目不再共用条目级进度；存量数据（只有条目级进度）仍归第一个文件。
 - **转码资源治理**：新增设置组「视频转码」——缓存目录（默认 `{dataDir}/transcode`）、上限（默认 10 GB，超出按 LRU 淘汰）、有效期（默认 6 小时）、并发数（默认 CPU 核数一半）、无消费者宽限（默认 60 秒）、独立 ffmpeg 路径（留空复用缩略图那份）。同一分片的并发请求合并成一个任务：请求取消只是少一个消费者，最后一个消费者离开后按宽限期取消并清理；服务停止时取消全部任务并强杀进程树。正在编码的目录不参与淘汰。
+- **资源库图片 / 视频连续浏览**：同目录的图片与视频排进同一个「上一张 / 下一张」队列（按文件名自然排序，目录、音频与其它类型不参与），图片可以直接切到视频、视频播完也能接下一张图片；视频的「自动下一个」、侧栏选集与上一集 / 下一集按钮都走这同一个队列。图片本身不会自动轮播。
+- **图片 / 视频预览键盘快捷键**：图片 `←`/`→` 切上一张 / 下一张、`+`/`-` 缩放、`0` 复位、`r`/`R` 顺 / 逆时针旋转；视频 `空格` 播放 / 暂停、`←`/`→` 快退 / 快进 5 秒、`↑`/`↓` 音量、`M` 静音、`F` 全屏、`D` 弹幕、`[`/`]` 倍速、`Shift+←`/`Shift+→` 上一集 / 下一集。资源库预览页里视频快捷键整页生效（不再要求鼠标停在画面上），点画面会把焦点交给播放器；输入框与弹窗打开时一律让位。
 
 ## [0.6.1] - 2026-12-13
 
@@ -215,7 +217,8 @@
 
 - 前端整体观感对齐 shadcn/ui，移除 Element Plus，表格引擎保留 vxe。
 
-[未发布]: https://github.com/lytree/OpenList.Net/compare/v0.6.1...main
+[未发布]: https://github.com/lytree/OpenList.Net/compare/v0.6.2...main
+[0.6.2]: https://github.com/lytree/OpenList.Net/releases/tag/v0.6.2
 [0.6.1]: https://github.com/lytree/OpenList.Net/releases/tag/v0.6.1
 [0.6.0]: https://github.com/lytree/OpenList.Net/releases/tag/v0.6.0
 [0.6.0-beta.19]: https://github.com/lytree/OpenList.Net/releases/tag/v0.6.0-beta.19
