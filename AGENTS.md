@@ -1,5 +1,9 @@
 # OpenList.Net — Agent Instructions
 
+## Release 规则
+
+- **每次发布版本都要补充修改说明**：打 `v*` tag（或做 `chore(release): x.y.z` 提交）前，先在 `CHANGELOG.md` 顶部为对应版本补一条中文条目（`## [x.y.z] - YYYY-MM-DD`，按「新增 / 变更 / 修复 / 移除」分组，写清用户可见的改动与影响范围），并在 GitHub Release 说明中带上这份修改说明。没有更新 `CHANGELOG.md` 的版本不算发布完成。
+
 ## Build & Test
 
 - **Build**: `dotnet build` — from Git Bash on Windows, `dotnet restore` (and therefore a bare `dotnet build`) dies with `Value cannot be null. (Parameter 'path1')`. That is **not** a broken NuGet config: `XPlatMachineWideSetting` reads `%ProgramFiles(x86)%` and the Git-Bash env does not carry it. Prefix the command with `env "ProgramFiles(x86)=C:\\Program Files (x86)"` (a plain `export` cannot set a name containing parentheses); `--no-restore` also works when `obj/project.assets.json` is current. See `docs/unified-media-product-plan.md` §51.3. Two more traps when a package has to be **fetched** (not just resolved from the cache): (a) `LOCALAPPDATA` is also missing from the Git-Bash env, and NuGet throws the same `Value cannot be null (path1)` from its HTTP-cache path — add `LOCALAPPDATA="C://Users//<user>//AppData//Local"` to the same `env` prefix; (b) `https://api.nuget.org/v3/index.json` answers `302` to `https://nuget.azure.cn` and `dotnet` does not follow it, so restore reports `NU1301 无法加载源`; put that mirror in a throwaway config and pass `--configfile` (do not commit a mirror-only `NuGet.config` — CI reaches nuget.org directly).
