@@ -22,6 +22,15 @@ import type { PreviewChildProps } from "./types"
 
 const AUTO_NEXT_KEY = "preview_video_auto_next"
 
+/**
+ * 播放列表切集的目标路径（一次性）。
+ *
+ * 切集时文件列表会先进入 loading，`PreviewHost` 连同本组件一起卸载重建，
+ * 组件内的 ref 存不住「这一集是切过来的」—— 用模块级标记把起播意图带过这次重挂，
+ * 新实例只在路径匹配时消费它（不匹配就丢弃，避免影响别的文件）。
+ */
+let pendingPlayPath: string | null = null
+
 /** 播放列表条目：优先用宿主注入的完整列表，退回后端 `related` 的序列信息。 */
 interface PlaylistEntry {
   name: string
@@ -69,6 +78,13 @@ export default defineComponent({
 
     // 视频自动播放由设置项 video_autoplay 控制（默认关）。
     const autoplay = settings.getBool("video_autoplay")
+    /**
+     * 切集后的起播：与 video_autoplay 解耦 —— 自动下一个 / 上一集下一集 / 点播放列表
+     * 都是用户在播放器里的延续操作，新一集落地就该接着播，而不是停在首帧等再点一次。
+     */
+    const playRequested = pendingPlayPath === props.path
+    pendingPlayPath = null
+    const switchAutoplay = ref(playRequested)
 
     const autoNext = ref(localStorage.getItem(AUTO_NEXT_KEY) !== "false")
     const failed = ref(false)
@@ -107,12 +123,14 @@ export default defineComponent({
     function playAt(index: number) {
       const item = playlist.value[index]
       if (!item) return
+      const target = pathJoin(pathDir(props.path), item.name)
+      switchAutoplay.value = true
+      pendingPlayPath = target
       // 宿主注入的列表由宿主完成导航（路径拼接 + 保持预览器）
       if (props.playlistPlay) {
         props.playlistPlay(index)
         return
       }
-      const target = pathJoin(pathDir(props.path), item.name)
       void router.replace({
         path: route.path,
         query: { ...route.query, path: target, preview: "video" },
@@ -228,7 +246,7 @@ export default defineComponent({
           ) : (
             <VideoJsStage
               src={props.src}
-              autoplay={autoplay}
+              autoplay={autoplay || switchAutoplay.value}
               filePath={props.path}
               theater={theaterOpen.value}
               shortcutsGlobal={true}

@@ -52,11 +52,13 @@ public sealed class FfmpegProcessRunner : IDisposable
     /// <param name="arguments">参数列表（不含可执行文件本身）。</param>
     /// <param name="timeout">超时；到点强杀整棵进程树。</param>
     /// <param name="ct">取消令牌；取消同样强杀。</param>
+    /// <param name="maxOutputChars">stdout 最多保留多少字符（默认 4KB；ffprobe JSON 需要调大）。</param>
     public async Task<FfmpegRunResult> RunAsync(
         string exe,
         IReadOnlyList<string> arguments,
         TimeSpan timeout,
-        CancellationToken ct)
+        CancellationToken ct,
+        int maxOutputChars = MaxStderrChars)
     {
         var psi = new ProcessStartInfo(exe)
         {
@@ -101,7 +103,82 @@ public sealed class FfmpegProcessRunner : IDisposable
 
             var stdout = await SafeAwait(stdoutTask).ConfigureAwait(false);
             var stderr = await SafeAwait(stderrTask).ConfigureAwait(false);
-            return new FfmpegRunResult(process.ExitCode, Tail(stdout), Tail(stderr), false, true);
+            return new FfmpegRunResult(process.ExitCode, Tail(stdout, maxOutputChars), Tail(stderr), false, true);
+        }
+        finally
+        {
+            _running.TryRemove(process.Id, out _);
+        }
+    }
+
+    /// <summary>
+    /// 运行一次 ffmpeg，把 <b>stdout 原样流式写入</b> <paramref name="output"/>（用于无损转封装 / 仅音频转码的边编边播）。
+    /// <para>
+    /// 与 <see cref="RunToFileAsync"/> 的区别是输出直接进 HTTP 响应流；客户端断开（<paramref name="ct"/> 取消）或超时会
+    /// 立即强杀进程树。stderr 仍按文本收集尾部，便于失败归因。
+    /// </para>
+    /// </summary>
+    /// <param name="exe">可执行文件。</param>
+    /// <param name="arguments">参数列表（不含可执行文件本身）。</param>
+    /// <param name="output">stdout 的消费目标（通常是 HTTP 响应体）。</param>
+    /// <param name="timeout">超时；到点强杀整棵进程树。</param>
+    /// <param name="ct">取消令牌；取消同样强杀。</param>
+    public async Task<FfmpegRunResult> StreamAsync(
+        string exe,
+        IReadOnlyList<string> arguments,
+        Stream output,
+        TimeSpan timeout,
+        CancellationToken ct)
+    {
+        var psi = new ProcessStartInfo(exe)
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardInput = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        foreach (var arg in arguments) psi.ArgumentList.Add(arg);
+
+        using var process = new Process { StartInfo = psi };
+        try
+        {
+            if (!process.Start()) return new FfmpegRunResult(-1, string.Empty, "failed to start process", false, false);
+        }
+        catch (Exception ex)
+        {
+            return new FfmpegRunResult(-1, string.Empty, ex.Message, false, false);
+        }
+
+        _running[process.Id] = process;
+        try
+        {
+            var stderrTask = process.StandardError.ReadToEndAsync(CancellationToken.None);
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeoutCts.CancelAfter(timeout);
+            try
+            {
+                await process.StandardOutput.BaseStream
+                    .CopyToAsync(output, 81920, timeoutCts.Token)
+                    .ConfigureAwait(false);
+                await process.WaitForExitAsync(timeoutCts.Token).ConfigureAwait(false);
+            }
+            catch (Exception) when (ct.IsCancellationRequested || timeoutCts.IsCancellationRequested)
+            {
+                KillTree(process);
+                return new FfmpegRunResult(-1, string.Empty, Tail(await SafeAwait(stderrTask).ConfigureAwait(false)),
+                    !ct.IsCancellationRequested, true);
+            }
+            catch (IOException)
+            {
+                // 客户端提前断开 / 管道被关：杀掉进程即可，不当作转码失败。
+                KillTree(process);
+                return new FfmpegRunResult(-1, string.Empty, string.Empty, false, true);
+            }
+
+            var stderr = await SafeAwait(stderrTask).ConfigureAwait(false);
+            var code = process.HasExited ? process.ExitCode : -1;
+            return new FfmpegRunResult(code, string.Empty, Tail(stderr), false, true);
         }
         finally
         {
@@ -259,10 +336,12 @@ public sealed class FfmpegProcessRunner : IDisposable
         catch { /* 进程被杀时读端会同步断开，忽略即可 */ }
     }
 
-    internal static string Tail(string text)
+    internal static string Tail(string text) => Tail(text, MaxStderrChars);
+
+    internal static string Tail(string text, int maxChars)
         => string.IsNullOrEmpty(text) ? string.Empty
-            : text.Length <= MaxStderrChars ? text
-            : text[^MaxStderrChars..];
+            : text.Length <= maxChars ? text
+            : text[^maxChars..];
 
     /// <inheritdoc />
     public void Dispose()

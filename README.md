@@ -217,8 +217,8 @@ bash frontend/scripts/run-regression.sh                        # Playwright 端�
 
 - **云驱动**：仅移植 `AliyundriveOpen`（完整读写）与 `Pan115` / `PikPak`（只读云下载来源），Go 版其余云盘驱动尚未移植。
 - **BitTorrent**：没有内置下载引擎；`/api/fs/torrent/*` 仅部分实现（解析 / 秒传），其余返回 501。
-- **媒体扩展规划**：Jellyfin 客户端兼容（P1–P3）、通用数据源引擎、高价值媒体路线图尚未全部实施。
-- **搜索索引**：仅 `database` 后端；`bleve` 未实现，配置为 `bleve` 时回落实时文件系统搜索。
+- **媒体扩展规划**：Jellyfin 客户端兼容为部分实施——M1 / P0 播放整改、连续编码会话与 M2 统一播放服务（媒体探测、Direct Play / Remux / 仅音频转码决策与流式输出，Web 播放器已接入 `playback_plan`）已落地，NFO / 封面 / 字幕仅做到文件级互通，Jellyfin 服务端 API（P1–P3）尚未实施；通用数据源引擎仍是设计提案；高价值媒体路线图处于规划阶段（备份还原等个别能力已先行落地）。
+- **搜索索引**：仅实现 `database` 持久化索引（`x_search_index`，文件写操作自动增量更新）；`bleve` 未实现，`none` / `bleve` 以及按修改时间排序均回落实时文件系统搜索。
 - **驱动扩展接口**：`IFileSystemDirectUploader`、`IFileSystemWithDetails` 已定义但暂无驱动实现。
 - **单用户模型**：分享、站内信、多用户 CRUD 与角色权限体系已移除。
 

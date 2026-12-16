@@ -1,6 +1,6 @@
 # 视频播放优化与 Jellyfin 客户端兼容方案
 
-审查日期 2026-12-12 · 状态：**部分实施**——M1（P0 播放整改）与 §3.2 连续编码会话已于 2026-12-15 落地（见 §9）；P1–P3 待实施 · 范围包括审查时工作区尚未提交的播放器与转码代码
+审查日期 2026-12-12 · 状态：**部分实施**——M1（P0 播放整改）、§3.2 连续编码会话与 M2（媒体探测、统一播放决策、无损转封装、仅音频转码）已于 2026-12-15/16 落地（见 §9），Web 播放器已接入 `/api/fs/playback_plan`；P1 播放器功能、Jellyfin 协议适配（§5）、远程存储（§6）待实施 · 范围包括审查时工作区尚未提交的播放器与转码代码
 
 ## 1. 结论与边界
 
@@ -295,7 +295,8 @@ flowchart TD
 ### 9.2 明确未做（仍待实施）
 
 - `EXT-X-DISCONTINUITY` 断言：连续编码会话让窗口内时间戳天然连续，窗口之间用「整帧周期 + 固定前导偏移」对齐，清单里没有任何需要声明不连续的位置，因此不引入该标记；若后续出现必须拼接不同参数产物的场景再补。
-- 播放决策（Direct Play / Remux / 仅音频转码）、硬件加速、自动档、Master Playlist（§4.2–4.3，M2–M3）。
+- 硬件加速、自动档、Master Playlist（§4.3，M3）。
+- Remux / 仅音频转码流式地址的拖动重起流（后端 `ss` 参数已就绪，前端当前只按首播接入）。
 - 音轨切换与语言记忆、字幕偏移、章节、播放统计页（§4.4，M4）。
 - Jellyfin 协议适配全部（§5，M5–M6）；远程存储输入与分块缓存（§6，M7）。
 - 换源失败的「地址过期 → 重新取得播放地址」目前只到「重新签一次并回到原位」；服务端播放方案协商（§4.2）引入后再由服务端统一下发地址。
@@ -330,3 +331,30 @@ flowchart TD
 - 分片周期跟源平均帧率走：VFR 素材按平均帧率吸附，个别分片可能差一帧（< 40 毫秒），不再累计。
 - 尾片时长取「读到片尾的实际帧数」，清单最后一条 `#EXTINF` 与实测可能差 10–40 毫秒（只在整片总时长上体现）。
 - 清单仍是按片长一次列全的 VOD 结构，`EXT-X-TARGETDURATION` 取吸附周期的最近整数（6.006 → 6）。
+
+### 9.5 M2 实施记录：媒体探测、统一播放决策、无损转封装与仅音频转码
+
+**探测（`MediaProbe.cs`）。** 一次 `ffprobe -print_format json -show_format -show_streams -show_chapters` 采集完整技术元数据：归一化容器、片长、总码率；视频流（编码 / Profile / Level / 编码尺寸、旋转 / 像素宽高比 / 帧率 / 位深 / 像素格式 / HDR10/HLG/Dolby Vision 标记）；音频流（编码 / 声道 / 采样率 / 语言 / 标题 / 默认标记）；字幕流与章节。封面附图（`attached_pic`）会被过滤掉；MKV 与 WebM 共用 `matroska,webm` 时用文件扩展名区分。结果按「路径 + 大小 + mtime」缓存（成功 10 分钟、失败 1 分钟）。
+
+**决策（`PlaybackPolicy.cs`）。** 纯函数 `Decide(MediaInfo, PlaybackCapabilities, PlaybackResources)` 按固定顺序给出模式与原因：
+1. **Direct Play**：容器、视频编码、音频编码、HDR、分辨率、声道与最大码率都满足客户端能力。
+2. **Remux**：只有容器不兼容（视频 / 音频编码都能直拷），在客户端支持的容器里按 `mp4 → mkv → webm` 选一个能装下当前编码的目标容器。
+3. **AudioTranscode**：视频可直拷但音频不兼容（编码不支持或声道超限），视频 `copy`、音频转 AAC，封装进客户端支持的 `mp4/mkv/webm`。
+4. **VideoTranscode**：其余情况回落到已有按需 HLS，并按码率上限建议档位（`VideoQuality`）。
+
+每一步失败都会把原因码（`container-unsupported`、`video-codec-unsupported`、`audio-codec-unsupported`、`video-hdr-unsupported`、`bitrate-too-high` 等）带进结果；无可用资源时（挂载转码开关关闭）`Available=false` 并说明原因。
+
+**流式输出（`PlaybackService.cs` + `FfmpegProcessRunner.StreamAsync`）。** Remux 与仅音频转码用 ffmpeg stdout 直接写 HTTP 响应体：只映射选中的音视频流（带 `-sn -dn`，不带字幕 / 数据流），mp4 用 `movflags=frag_keyframe+empty_moov+default_base_moof` 边编边播，支持 `ss` 参数从指定秒数起流；客户端断开或超时会强杀进程树。
+
+**端点。**
+- `POST/GET /api/fs/playback_plan`：接收路径与可选客户端能力（`containers` / `video_codecs` / `audio_codecs` / `max_bitrate` / `max_width` / `max_height` / `max_channels` / `supports_hdr` / `audio_stream` / `subtitle_stream` / `sign`）；省略能力时按常见浏览器能力决策。返回模式、可用性、输出容器、资源地址（`/p?...&type=remux|audio|hls`）、会话 ID、选中的音字幕流、原因列表与完整流 / 章节信息。
+- `/p/{path}?type=remux|audio&fmt=mp4|mkv&a=<音频流下标>&ss=<秒>&sign=...`：签名规则与普通下载完全一致；HEAD 只回头信息不启动 ffmpeg。
+
+**前端接入（`VideoJsStage.tsx` + `playbackPlan.ts`）。** 起播与切集前先请求 `POST /api/fs/playback_plan`，能力字段由浏览器 `video.canPlayType` 探测（容器 / 视频编码 / 音频编码 / HDR），并带上从原地址解析出的 `sign`：
+- **Direct Play**：保持父组件给的原地址（兼容驱动直链与 Range）；
+- **Remux / 仅音频转码**：改用计划返回的 `/p/...?type=remux|audio&fmt=...&a=...` 流式地址，并按 `fmt` 设置 MIME（mp4 / webm / mkv）；
+- **视频转码**：计划给出建议档位时直接把初始档位切到该档位（走 HLS），没有档位时才直接用计划地址；
+- **计划不可用**（远端盘 `not-local`、无 ffmpeg、挂载转码关闭、请求失败）时退回原地址和原有清晰度逻辑，行为与接入前一致。
+切集时重置计划与档位并重新决策；清晰度列表仍并行加载，不阻塞起播。纯逻辑（能力探测、MIME 推断、原画地址映射、初始档位）放在 `playbackPlan.ts`，新增 `playbackPlan.spec.ts` 7 项单测。
+
+**验证。** 新增 `tests/OpenList.Tests/PlaybackPolicyTests.cs` 18 项：ffprobe JSON 解析（多流 / 封面过滤 / 旋转 + SAR / HDR / 章节 / MKV-WebM 区分）、决策矩阵（直放 / Remux / 仅音频转码 / 视频转码 / HDR / 码率上限 / 选轨 / 纯音频 / 容器不可用 / 资源关闭）与 ffmpeg 参数断言，全部通过。前端 `pnpm typecheck` 通过，`pnpm test` 440 项全部通过（含 `playbackPlan.spec.ts`）。**未执行**：真实 ffmpeg 实流（本机未安装 ffmpeg）、浏览器 / 电视端实播与远程存储场景；Remux / 仅音频转码流的拖动暂未接 `ss` 重起流。

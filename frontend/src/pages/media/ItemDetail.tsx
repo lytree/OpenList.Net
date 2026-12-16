@@ -889,6 +889,7 @@ export default defineComponent({
             <MediaPlayer
               key={playing.value.id}
               src={playerSrc.value}
+              autoplay={true}
               itemId={itemId.value}
               startAt={startAt.value}
               poster={playerPoster.value}

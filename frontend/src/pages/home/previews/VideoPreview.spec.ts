@@ -26,7 +26,11 @@ vi.mock("~/stores/settings", () => ({
 }))
 
 vi.mock("~/components/player/VideoJsStage", () => ({
-  default: { name: "VideoJsStage", render: () => null },
+  default: {
+    name: "VideoJsStage",
+    props: ["src", "autoplay", "filePath", "theater", "shortcutsGlobal", "hasPrev", "hasNext"],
+    render: () => null,
+  },
 }))
 
 function video(name: string, size = 1024): Obj {
@@ -89,6 +93,36 @@ describe("VideoPreview 播放列表", () => {
     const preview = mountPreview({ playlist: [video("only.mp4")], obj: fsGet("only.mp4") })
     expect(preview.find(".ol-playlist-panel").exists()).toBe(false)
     expect(preview.find(".ol-video-preview").classes()).not.toContain("has-playlist")
+  })
+})
+
+describe("VideoPreview 切集起播", () => {
+  const stageOf = (preview: VueWrapper) => preview.findComponent({ name: "VideoJsStage" })
+
+  it("设置关闭时初始挂载不自动播放", () => {
+    const preview = mountPreview()
+    expect(stageOf(preview).props("autoplay")).toBe(false)
+  })
+
+  it("切集后即使 video_autoplay 关闭，新挂载的预览也起播（跨重挂保留意图）", async () => {
+    // 宿主切文件时会先卸载旧预览（文件列表进入 loading），起播意图要跟着新实例走
+    const first = mountPreview()
+    await first.findAll(".ol-playlist-row")[0]!.trigger("click")
+    first.unmount()
+    wrapper = null
+
+    const next = mountPreview({
+      obj: fsGet("01.mp4"),
+      src: "/p/01.mp4",
+      path: "/d/media/01.mp4",
+    })
+    expect(stageOf(next).props("autoplay")).toBe(true)
+
+    // 一次性消费：之后打开别的文件不会莫名自动播放
+    next.unmount()
+    wrapper = null
+    const unrelated = mountPreview({ obj: fsGet("other.mp4"), src: "/p/other.mp4", path: "/d/media/other.mp4" })
+    expect(stageOf(unrelated).props("autoplay")).toBe(false)
   })
 })
 

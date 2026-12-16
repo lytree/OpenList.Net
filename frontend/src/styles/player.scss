@@ -987,6 +987,25 @@
   display: none;
 }
 
+/* 自动播放被浏览器拦截时的提示条：浮在画面上方，不拦鼠标。 */
+.ol-vjs-notice {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  z-index: 7;
+  max-width: calc(100% - 24px);
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: var(--ol-player-panel);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.36);
+  color: #fff;
+  font-size: 13px;
+  line-height: 1.4;
+  text-align: center;
+  pointer-events: none;
+  transform: translateX(-50%);
+}
+
 .ol-quality-panel {
   position: absolute;
   right: 12px;

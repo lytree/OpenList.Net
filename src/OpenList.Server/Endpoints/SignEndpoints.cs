@@ -71,11 +71,14 @@ public static class SignEndpoints
             string? fmt,
             string? q,
             string? seg,
+            string? a,
+            string? ss,
             ISignService signs,
             IFileSystemService fs,
             MountService mount,
             ThumbnailService thumbs,
             VideoTranscodeService transcodes,
+            PlaybackService playback,
             ISettingService settings,
             RateLimitManager limits,
             HttpContext ctx) =>
@@ -86,6 +89,10 @@ public static class SignEndpoints
                 return await ThumbnailAsync(thumbs, fullPath, w, h, at, fmt, q, ctx, head: false);
             if (IsHlsRequest(type))
                 return await HlsAsync(transcodes, fullPath, q, seg, ctx);
+            if (IsRemuxRequest(type))
+                return await PlaybackStreamAsync(playback, fullPath, PlaybackMode.Remux, a, fmt, ss, ctx, head: false);
+            if (IsAudioTranscodeRequest(type))
+                return await PlaybackStreamAsync(playback, fullPath, PlaybackMode.AudioTranscode, a, fmt, ss, ctx, head: false);
             return await DownloadAsync(mount, fullPath, ctx, preferProxy: true, settings, limits);
         }).AllowAnonymous();
 
@@ -111,9 +118,13 @@ public static class SignEndpoints
             string? type,
             string? w,
             string? h,
+            string? a,
+            string? fmt,
+            string? ss,
             ISignService signs,
             MountService mount,
             ThumbnailService thumbs,
+            PlaybackService playback,
             ISettingService settings,
             RateLimitManager limits,
             HttpContext ctx) =>
@@ -122,6 +133,10 @@ public static class SignEndpoints
             if (!await IsAllowedAsync(signs, fullPath, sign, ctx)) return Results.Unauthorized();
             if (IsThumbRequest(type))
                 return await ThumbnailAsync(thumbs, fullPath, w, h, null, null, null, ctx, head: true);
+            if (IsRemuxRequest(type))
+                return await PlaybackStreamAsync(playback, fullPath, PlaybackMode.Remux, a, fmt, ss, ctx, head: true);
+            if (IsAudioTranscodeRequest(type))
+                return await PlaybackStreamAsync(playback, fullPath, PlaybackMode.AudioTranscode, a, fmt, ss, ctx, head: true);
             return await DownloadAsync(mount, fullPath, ctx, preferProxy: true, settings, limits);
         }).AllowAnonymous();
 
@@ -237,6 +252,77 @@ public static class SignEndpoints
     /// <summary>是否为按需转码请求（<c>?type=hls</c>）。</summary>
     private static bool IsHlsRequest(string? type)
         => string.Equals(type, "hls", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>是否为无损转封装请求（<c>?type=remux</c>）。</summary>
+    private static bool IsRemuxRequest(string? type)
+        => string.Equals(type, "remux", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>是否为仅音频转码请求（<c>?type=audio</c>）。</summary>
+    private static bool IsAudioTranscodeRequest(string? type)
+        => string.Equals(type, "audio", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Remux / 仅音频转码的流式输出（M2 / §4.2）：ffmpeg stdout 直接写响应体。
+    /// 输出是无损转封装或音频转 AAC 的分片 MP4 / Matroska，不支持 Range；拖动通过
+    /// <c>ss</c> 参数从指定位置重新起流。HEAD 只回头信息、不启动 ffmpeg。
+    /// </summary>
+    private static async Task<IResult> PlaybackStreamAsync(
+        PlaybackService playback,
+        string path,
+        PlaybackMode mode,
+        string? audioRaw,
+        string? containerRaw,
+        string? startRaw,
+        HttpContext ctx,
+        bool head)
+    {
+        ctx.Response.Headers.CacheControl = "no-store";
+        var container = string.IsNullOrWhiteSpace(containerRaw)
+            ? "mp4"
+            : MediaNaming.NormalizeContainerAlias(containerRaw);
+        var contentType = container switch
+        {
+            "mkv" => "video/x-matroska",
+            "webm" => "video/webm",
+            _ => "video/mp4",
+        };
+
+        if (head)
+        {
+            ctx.Response.ContentType = contentType;
+            ctx.Response.Headers.AcceptRanges = "none";
+            return Results.Empty;
+        }
+
+        int? audio = int.TryParse(audioRaw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var audioIndex)
+            ? audioIndex
+            : null;
+        var start = double.TryParse(startRaw, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsedStart) &&
+                    parsedStart > 0
+            ? parsedStart
+            : 0d;
+
+        ctx.Response.ContentType = contentType;
+        ctx.Response.Headers.AcceptRanges = "none";
+        try
+        {
+            var outcome = await playback.StreamAsync(
+                path, mode, container, audio, start, ctx.Response.Body, ctx.RequestAborted);
+            if (!outcome.Started)
+            {
+                ctx.Response.ContentType = "application/json; charset=utf-8";
+                ctx.Response.Headers["X-Playback-Reason"] = outcome.Reason ?? "unavailable";
+                ctx.Response.StatusCode = outcome.Reason == "not-found"
+                    ? StatusCodes.Status404NotFound
+                    : StatusCodes.Status415UnsupportedMediaType;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // 客户端提前断开（拖动 / 关闭页面）：不写任何响应，进程已在 StreamAsync 里被杀掉。
+        }
+        return Results.Empty;
+    }
 
     /// <summary>
     /// 按需转码分支：

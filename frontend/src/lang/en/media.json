@@ -236,6 +236,8 @@
   "quality": "Quality",
   "quality_original": "Original",
   "quality_fallback": "That quality failed to play; switched back to Original",
+  "autoplay_muted": "Autoplay was restricted; playing muted. Click the volume button to restore sound",
+  "autoplay_blocked": "The browser blocked autoplay. Click play to start",
   "retry": "Retry",
 
   "persons": "People",

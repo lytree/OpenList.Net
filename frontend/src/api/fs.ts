@@ -48,6 +48,96 @@ export interface VideoQualitiesData {
 export const fsVideoQualities = (path: string): PResp<VideoQualitiesData> =>
   http.post<VideoQualitiesData>("/fs/video_qualities", { path })
 
+/** 客户端播放能力（`/fs/playback_plan` 请求体里的可选字段，全空时服务端按常见浏览器能力决策）。 */
+export interface PlaybackCapabilitiesRequest {
+  /** 能直接播的容器（`mp4` / `webm` / `mkv` ...）。 */
+  containers?: string[]
+  /** 能直接解码的视频编码（`h264` / `hevc` / `vp9` / `av1` ...）。 */
+  video_codecs?: string[]
+  /** 能直接解码的音频编码（`aac` / `mp3` / `opus` ...）。 */
+  audio_codecs?: string[]
+  /** 最大码率（bit/s），0 表示不限制。 */
+  max_bitrate?: number
+  max_width?: number
+  max_height?: number
+  max_channels?: number
+  /** 是否支持 HDR 直出。 */
+  supports_hdr?: boolean
+  /** 选中的音轨（ffprobe 绝对流下标）。 */
+  audio_stream?: number
+  /** 选中的字幕轨（ffprobe 绝对流下标）。 */
+  subtitle_stream?: number
+}
+
+/** 播放计划返回的单条流信息（视频 / 音频 / 字幕共用）。 */
+export interface PlaybackStreamInfo {
+  index: number
+  codec: string
+  profile?: string | null
+  level?: number | null
+  width?: number | null
+  height?: number | null
+  fps?: number | null
+  bitDepth?: number | null
+  hdr?: boolean | null
+  dolbyVision?: boolean | null
+  channels?: number | null
+  sampleRate?: number | null
+  language?: string | null
+  title?: string | null
+  default?: boolean | null
+  forced?: boolean | null
+  external?: boolean | null
+  bitrate?: number | null
+}
+
+/** 章节信息（秒）。 */
+export interface PlaybackChapterInfo {
+  start: number
+  end: number
+  title: string
+}
+
+/** 服务端统一播放决策的结果（`/fs/playback_plan` 响应体）。 */
+export interface PlaybackPlanData {
+  /** 是否成功探测并给出决策；false 时看 `reason`（not-found / not-local / ffmpeg-unavailable / probe-unavailable）。 */
+  ok: boolean
+  reason?: string | null
+  /** direct / remux / audio_transcode / video_transcode。 */
+  mode?: string | null
+  /** 服务端是否能兑现该模式（挂载转码开关关闭时可能为 false）。 */
+  available?: boolean
+  /** 输出容器（Direct Play 为源容器；视频转码为 hls）。 */
+  container?: string | null
+  /** 可播地址（相对本站，已带 type / fmt / a / q 与可选 sign）。 */
+  url?: string | null
+  sessionId?: string | null
+  videoStream?: number | null
+  audioStream?: number | null
+  subtitleStream?: number | null
+  qualityId?: string | null
+  duration?: number
+  bitrate?: number
+  reasons?: string[]
+  video?: PlaybackStreamInfo[]
+  audio?: PlaybackStreamInfo[]
+  subtitle?: PlaybackStreamInfo[]
+  chapters?: PlaybackChapterInfo[]
+}
+
+/** 请求统一播放决策：探测源媒体并结合客户端能力给出 Direct Play / Remux / 仅音频转码 / 视频转码。 */
+export const fsPlaybackPlan = (
+  path: string,
+  capabilities: PlaybackCapabilitiesRequest = {},
+  options: { sign?: string | null; password?: string } = {},
+): PResp<PlaybackPlanData> =>
+  http.post<PlaybackPlanData>("/fs/playback_plan", {
+    path,
+    ...(options.password ? { password: options.password } : {}),
+    ...(options.sign ? { sign: options.sign } : {}),
+    ...capabilities,
+  })
+
 export const fsList = (
   path = "/",
   password = "",

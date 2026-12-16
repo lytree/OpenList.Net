@@ -27,7 +27,14 @@ import type { DanmakuItem } from "./danmaku/types"
 import DanmakuLayer from "./DanmakuLayer"
 import { CONTROL_BAR_CHILDREN, installPlayerSkin } from "./skin"
 import type { PlayerSubtitleTrack } from "./types"
-import { fsVideoQualities, type VideoQualityOption } from "~/api/fs"
+import {
+  detectPlaybackCapabilities,
+  extractSignFromSource,
+  resolveInitialQuality,
+  resolveOriginalSource,
+  sourceMimeType,
+} from "./playbackPlan"
+import { fsPlaybackPlan, fsVideoQualities, type PlaybackPlanData, type VideoQualityOption } from "~/api/fs"
 
 /**
  * Video.js 播放舞台。
@@ -54,16 +61,6 @@ installPlayerSkin(videojs)
 export const PLAYBACK_RATES = [0.5, 0.75, 1, 1.25, 1.5, 2]
 
 type VjsPlayer = ReturnType<typeof videojs>
-
-/** 按地址后缀猜 MIME：签名代理地址可能没有扩展名，此时按 MP4 处理。 */
-function guessType(src: string): string {
-  const path = src.split("?")[0]!.toLowerCase()
-  if (path.endsWith(".m3u8")) return "application/x-mpegURL"
-  if (path.endsWith(".mpd")) return "application/dash+xml"
-  if (path.endsWith(".webm")) return "video/webm"
-  if (path.endsWith(".ogv") || path.endsWith(".ogg")) return "video/ogg"
-  return "video/mp4"
-}
 
 /** 秒 → mm:ss / h:mm:ss（时间轴悬浮提示用）。 */
 function formatClock(seconds: number): string {
@@ -157,14 +154,107 @@ export default defineComponent({
     let player: VjsPlayer | null = null
     let startAtConsumed = false
 
-    // ---- 清晰度（按需转码）与换源恢复 --------------------------------------
+    // ---- 统一播放决策（/fs/playback_plan）与清晰度（按需转码） --------------
     /** 当前文件可用的转码档位；空数组表示不渲染清晰度入口（云盘 / 挂载关闭 / 无 ffmpeg）。 */
     const qualities = ref<VideoQualityOption[]>([])
-    /** 当前播放档位：<c>original</c> 表示直接播原文件。 */
+    /** 当前播放档位：<c>original</c> 表示直接播原文件（或计划给出的 Remux / 仅音频转码流）。 */
     const qualityId = ref("original")
     const qualityOpen = ref(false)
     /** 请求序号：切集很快时丢弃上一集的迟到响应。 */
     let qualityRequest = 0
+    /**
+     * 当前文件的统一播放计划；null 表示未探测成功（远端盘 / 无 ffmpeg / 请求失败），
+     * 此时退回父组件给的原地址，与接入计划之前的行为一致。
+     */
+    let plan: PlaybackPlanData | null = null
+    let planRequest = 0
+    /** 文件级请求序号：`beginPlayback` 等异步结果回来时用于丢弃旧文件的响应。 */
+    let fileRequest = 0
+    /** 播放器 ready 之前只记录状态，不发起换源（ready 后再统一起播）。 */
+    let playerReady = false
+
+    async function loadPlan() {
+      const path = props.filePath
+      const ticket = ++planRequest
+      plan = null
+      if (!path) return
+      try {
+        const resp = await fsPlaybackPlan(path, detectPlaybackCapabilities(), {
+          sign: extractSignFromSource(props.src),
+        })
+        if (ticket !== planRequest) return
+        plan = resp.code === 200 && resp.data?.ok ? resp.data : null
+      } catch {
+        if (ticket === planRequest) plan = null
+      }
+    }
+
+    async function loadQualities() {
+      const path = props.filePath
+      const ticket = ++qualityRequest
+      if (!path) {
+        qualities.value = []
+        syncControlStates()
+        return
+      }
+      const resp = await fsVideoQualities(path)
+      if (ticket !== qualityRequest) return
+      qualities.value = resp.code === 200 && resp.data?.enabled ? (resp.data?.qualities ?? []) : []
+      syncControlStates()
+    }
+
+    /**
+     * 新文件起播：并行取统一播放计划与可用清晰度，再按计划决定初始档位与地址。
+     * 计划失败或未接入（远端盘 / 无 ffmpeg）时 `resolveInitialQuality` 返回原画、
+     * `resolveOriginalSource` 返回原地址，行为与之前完全一致。
+     */
+    async function beginPlayback() {
+      const ticket = ++fileRequest
+      // 档位列表只影响清晰度菜单，不阻塞起播；计划结果决定用哪个地址起播。
+      const qualityJob = loadQualities()
+      await loadPlan()
+      if (ticket !== fileRequest) return
+      const initial = resolveInitialQuality(plan)
+      qualityId.value = initial
+      qualityOpen.value = false
+      syncControlStates()
+      switchSource(initial, { time: 0, play: props.autoplay })
+      void qualityJob
+    }
+
+    /** 当前档位的显示名（原画 / 1080P），用于控制条按钮。 */
+    function qualityLabel(): string {
+      if (qualityId.value === "original") return t("media.quality_original")
+      return qualities.value.find((entry) => entry.id === qualityId.value)?.label ?? "HD"
+    }
+
+    /** 「原画」档的地址：Direct Play 是原地址，Remux / 仅音频转码用计划给出的流式地址。 */
+    function originalSource(): string {
+      return resolveOriginalSource(props.src, plan)
+    }
+
+    /** 把原文件地址改写成 HLS 地址（保留签名等全部 query）。 */
+    function qualitySrc(id: string): string {
+      if (id === "original") return originalSource()
+      const url = new URL(props.src, location.origin)
+      url.searchParams.set("type", "hls")
+      url.searchParams.set("q", id)
+      url.searchParams.delete("seg")
+      return url.origin === location.origin ? `${url.pathname}${url.search}` : url.toString()
+    }
+
+    /** 第 `attempt` 次尝试的地址：重试时加 nonce，避免浏览器 / 中间层复用上一次的失败结果。 */
+    function sourceFor(id: string, attempt: number): string {
+      const base = id === "original" ? originalSource() : qualitySrc(id)
+      if (attempt <= 0) return base
+      const url = new URL(base, location.origin)
+      url.searchParams.set("_r", String(attempt))
+      return url.origin === location.origin ? `${url.pathname}${url.search}` : url.toString()
+    }
+
+    function typeFor(id: string): string {
+      return id === "original" ? sourceMimeType(originalSource()) : "application/x-mpegURL"
+    }
 
     /**
      * 换源重试预算（毫秒）：第一档给网络抖动 / 分片临时 5xx，第二档给「刚才那一下太急」。
@@ -196,52 +286,73 @@ export default defineComponent({
       seq: 0,
       qualityId: "original",
       restore: 0,
-      wasPlaying: false,
+      // 与首次加载的起播意图保持一致（autoplay 场景出错重试后仍应续播）
+      wasPlaying: props.autoplay,
       rate: 1,
       attempt: 0,
     }
 
-    async function loadQualities() {
-      const path = props.filePath
-      const ticket = ++qualityRequest
-      if (!path) {
-        qualities.value = []
-        syncControlStates()
+    /** 自动播放被浏览器策略拦下时的提示文案（静音起播成功 / 必须手动点击）。 */
+    const autoplayNotice = ref("")
+    let autoplayNoticeTimer: ReturnType<typeof setTimeout> | null = null
+
+    function showAutoplayNotice(text: string) {
+      autoplayNotice.value = text
+      if (autoplayNoticeTimer) clearTimeout(autoplayNoticeTimer)
+      autoplayNoticeTimer = setTimeout(() => {
+        autoplayNotice.value = ""
+        autoplayNoticeTimer = null
+      }, 5000)
+    }
+
+    function clearAutoplayNotice() {
+      if (autoplayNoticeTimer) {
+        clearTimeout(autoplayNoticeTimer)
+        autoplayNoticeTimer = null
+      }
+      autoplayNotice.value = ""
+    }
+
+    /**
+     * 起播并处理浏览器的自动播放拦截（`NotAllowedError`）：
+     * 无用户手势时拒绝有声自动播放 → 回落为静音起播 → 静音仍被拒才提示用户点击播放。
+     * 其它错误不在这里处理，交给 Video.js 的 error 链路走重试 / 报错。
+     */
+    function requestPlay(p: VjsPlayer) {
+      let attempt: Promise<void> | undefined
+      try {
+        attempt = p.play()
+      } catch (error) {
+        handlePlayRejection(p, error)
         return
       }
-      const resp = await fsVideoQualities(path)
-      if (ticket !== qualityRequest) return
-      qualities.value = resp.code === 200 && resp.data?.enabled ? (resp.data?.qualities ?? []) : []
-      syncControlStates()
+      if (attempt && typeof attempt.then === "function") {
+        void attempt.then(
+          () => clearAutoplayNotice(),
+          (error: unknown) => handlePlayRejection(p, error),
+        )
+      }
     }
 
-    /** 当前档位的显示名（原画 / 1080P），用于控制条按钮。 */
-    function qualityLabel(): string {
-      if (qualityId.value === "original") return t("media.quality_original")
-      return qualities.value.find((entry) => entry.id === qualityId.value)?.label ?? "HD"
-    }
-
-    /** 把原文件地址改写成 HLS 地址（保留签名等全部 query）。 */
-    function qualitySrc(id: string): string {
-      if (id === "original") return props.src
-      const url = new URL(props.src, location.origin)
-      url.searchParams.set("type", "hls")
-      url.searchParams.set("q", id)
-      url.searchParams.delete("seg")
-      return url.origin === location.origin ? `${url.pathname}${url.search}` : url.toString()
-    }
-
-    /** 第 `attempt` 次尝试的地址：重试时加 nonce，避免浏览器 / 中间层复用上一次的失败结果。 */
-    function sourceFor(id: string, attempt: number): string {
-      const base = id === "original" ? props.src : qualitySrc(id)
-      if (attempt <= 0) return base
-      const url = new URL(base, location.origin)
-      url.searchParams.set("_r", String(attempt))
-      return url.origin === location.origin ? `${url.pathname}${url.search}` : url.toString()
-    }
-
-    function typeFor(id: string): string {
-      return id === "original" ? guessType(props.src) : "application/x-mpegURL"
+    function handlePlayRejection(p: VjsPlayer, error: unknown) {
+      if ((error as { name?: string } | null)?.name !== "NotAllowedError") return
+      if (!p.muted()) {
+        p.muted(true)
+        let retry: Promise<void> | undefined
+        try {
+          retry = p.play()
+        } catch {
+          retry = undefined
+        }
+        if (retry && typeof retry.then === "function") {
+          void retry.then(
+            () => showAutoplayNotice(t("media.autoplay_muted")),
+            () => showAutoplayNotice(t("media.autoplay_blocked")),
+          )
+          return
+        }
+      }
+      showAutoplayNotice(t("media.autoplay_blocked"))
     }
 
     /**
@@ -287,7 +398,7 @@ export default defineComponent({
           }
         }
         p.playbackRate(context.rate)
-        if (context.wasPlaying) void p.play()?.catch(() => undefined)
+        if (context.wasPlaying) requestPlay(p)
       })
     }
 
@@ -781,7 +892,8 @@ export default defineComponent({
             },
           },
         },
-        sources: [{ src: props.src, type: guessType(props.src) }],
+        // 初始地址不在这里给：先取 /fs/playback_plan 决定直放 / 转封装 / 转码，再统一 src()，
+        // 避免不兼容的源先触发一轮错误重试再被计划地址覆盖。
       })
       const p = player
 
@@ -811,8 +923,8 @@ export default defineComponent({
 
         resizeObserver = new ResizeObserver(() => applyRotation())
         resizeObserver.observe(p.el())
-        void loadQualities()
-        if (props.autoplay) void p.play()?.catch(() => undefined)
+        playerReady = true
+        void beginPlayback()
       })
 
       // 三个自定义按钮只抛意图，状态全在 Vue 这一侧
@@ -889,12 +1001,12 @@ export default defineComponent({
         onlineDanmaku.value = []
         pullMessage.value = ""
         pullError.value = ""
-        // 清晰度跟着片源走：新的一集回到原画，再按新文件重新查询可用档位
+        // 播放计划与清晰度都跟着片源走：新的一集先回到原画，再由 beginPlayback 重新决策
+        plan = null
         qualityId.value = "original"
         qualityOpen.value = false
-        void loadQualities()
         // 切集从 0 开始（续播位置由父组件通过 startAt 给），播放态跟 autoplay 走
-        switchSource("original", { time: 0, play: props.autoplay })
+        if (playerReady) void beginPlayback()
         p.poster(props.poster || "")
         syncTracks()
         ensureSprite()
@@ -954,6 +1066,7 @@ export default defineComponent({
 
     onBeforeUnmount(() => {
       disposeSprite()
+      clearAutoplayNotice()
       if (clickTimer) {
         clearTimeout(clickTimer)
         clickTimer = null
@@ -1167,6 +1280,12 @@ export default defineComponent({
                   {t("global.danmaku_reset")}
                 </button>
               </div>
+            </div>
+          ) : null}
+
+          {autoplayNotice.value ? (
+            <div class="ol-vjs-notice" role="status">
+              {autoplayNotice.value}
             </div>
           ) : null}
 

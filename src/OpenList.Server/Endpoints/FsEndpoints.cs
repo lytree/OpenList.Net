@@ -91,6 +91,36 @@ public static class FsEndpoints
                 new VideoQualitiesData(status.Enabled, status.Reason, status.Qualities)));
         }).AllowAnonymous();
 
+        // 统一播放决策（M2 / §4.2）：探测源媒体 + 客户端能力 → Direct Play / Remux / 仅音频转码 / 视频转码。
+        // 返回播放模式、输出容器、选中的音字幕流、可播地址（/p?...）与会话 ID；
+        // 未传能力字段时按常见浏览器能力（mp4/webm + h264/vp9/av1 + aac/mp3/opus）决策。
+        g.MapMethods("/playback_plan", ["GET", "POST"], async (
+            HttpContext ctx, IMetaService metaSvc, PlaybackService playback, ClaimsPrincipal user, CancellationToken ct) =>
+        {
+            var req = await RequestBinder.BodyOrQueryAsync<PlaybackPlanReq>(ctx, ctx.RequestAborted);
+            var u = user.ToUser();
+            req.Path = Clean(req.Path);
+            if (await AccessGateAsync(metaSvc, u, req.Path, req.Password, ct) is { } denied) return denied;
+
+            var defaults = PlaybackCapabilities.BrowserDefault;
+            var capabilities = new PlaybackCapabilities
+            {
+                Containers = req.Containers is { Count: > 0 } ? req.Containers : defaults.Containers,
+                VideoCodecs = req.VideoCodecs is { Count: > 0 } ? req.VideoCodecs : defaults.VideoCodecs,
+                AudioCodecs = req.AudioCodecs is { Count: > 0 } ? req.AudioCodecs : defaults.AudioCodecs,
+                MaxBitrate = req.MaxBitrate ?? 0,
+                MaxWidth = req.MaxWidth ?? 0,
+                MaxHeight = req.MaxHeight ?? 0,
+                MaxChannels = req.MaxChannels ?? 0,
+                SupportsHdr = req.SupportsHdr ?? false,
+                SelectedAudioStream = req.AudioStream,
+                SelectedSubtitleStream = req.SubtitleStream,
+            };
+
+            var result = await playback.PlanAsync(req.Path, capabilities, ct);
+            return Results.Ok(Resp<PlaybackPlanData>.Ok(BuildPlaybackPlanData(req.Path, req.Sign, result)));
+        }).AllowAnonymous();
+
         g.MapMethods("/dirs", ["GET", "POST"], async (HttpContext ctx, IFileSystemService svc, IMetaService metaSvc, ClaimsPrincipal user, CancellationToken ct) =>
         {
             var req = await RequestBinder.BodyOrQueryAsync<DirsReq>(ctx, ctx.RequestAborted);
@@ -407,6 +437,110 @@ public static class FsEndpoints
     /// 任一不通过即返回 403。前端在响应体 <c>code=403</c> 时弹出密码输入框，
     /// 因此这里沿用项目惯例（HTTP 200 + 业务码 403），与其它 meta 门禁一致。
     /// </summary>
+    /// <summary>
+    /// 把统一播放决策结果包装成 <c>/fs/playback_plan</c> 响应体：拼出可播地址
+    /// （Direct Play → 原路径；Remux / 仅音频转码 → <c>/p?type=remux|audio</c>；
+    /// 视频转码 → <c>/p?type=hls&amp;q=档位</c>）。
+    /// </summary>
+    private static PlaybackPlanData BuildPlaybackPlanData(string path, string? sign, PlaybackPlanResult result)
+    {
+        if (!result.Ok || result.Media is not { } media || result.Decision is not { } decision)
+            return new PlaybackPlanData { Ok = false, Reason = result.Reason ?? "unavailable" };
+
+        var mode = decision.Mode switch
+        {
+            PlaybackMode.DirectPlay => "direct",
+            PlaybackMode.Remux => "remux",
+            PlaybackMode.AudioTranscode => "audio_transcode",
+            _ => "video_transcode",
+        };
+
+        string? url = null;
+        if (decision.Available)
+        {
+            var basePath = "/p" + string.Join("/", path.Split('/').Select(Uri.EscapeDataString));
+            var query = new List<string>();
+            switch (decision.Mode)
+            {
+                case PlaybackMode.Remux:
+                    query.Add("type=remux");
+                    query.Add("fmt=" + Uri.EscapeDataString(decision.Container));
+                    if (decision.Audio is { } remuxAudio) query.Add("a=" + remuxAudio.Index);
+                    break;
+                case PlaybackMode.AudioTranscode:
+                    query.Add("type=audio");
+                    query.Add("fmt=" + Uri.EscapeDataString(decision.Container));
+                    if (decision.Audio is { } transcodeAudio) query.Add("a=" + transcodeAudio.Index);
+                    break;
+                case PlaybackMode.VideoTranscode:
+                    query.Add("type=hls");
+                    if (!string.IsNullOrEmpty(decision.QualityId)) query.Add("q=" + Uri.EscapeDataString(decision.QualityId));
+                    break;
+            }
+            if (!string.IsNullOrEmpty(sign)) query.Add("sign=" + Uri.EscapeDataString(sign));
+            url = query.Count > 0 ? basePath + "?" + string.Join("&", query) : basePath;
+        }
+
+        return new PlaybackPlanData
+        {
+            Ok = true,
+            Mode = mode,
+            Available = decision.Available,
+            Container = decision.Container,
+            Url = url,
+            SessionId = Guid.NewGuid().ToString("N"),
+            VideoStream = decision.Video?.Index,
+            AudioStream = decision.Audio?.Index,
+            SubtitleStream = decision.Subtitle?.Index,
+            QualityId = decision.QualityId,
+            Duration = media.DurationSeconds,
+            Bitrate = media.Bitrate,
+            Reasons = decision.Reasons,
+            Video = media.Video.Select(v => new PlaybackStreamData
+            {
+                Index = v.Index,
+                Codec = v.Codec,
+                Profile = v.Profile,
+                Level = v.Level,
+                Width = v.DisplaySize.Width,
+                Height = v.DisplaySize.Height,
+                Fps = v.Fps,
+                BitDepth = v.BitDepth,
+                Hdr = v.IsHdr,
+                DolbyVision = v.IsDolbyVision,
+                Bitrate = v.Bitrate,
+            }).ToList(),
+            Audio = media.Audio.Select(a => new PlaybackStreamData
+            {
+                Index = a.Index,
+                Codec = a.Codec,
+                Profile = a.Profile,
+                Channels = a.Channels,
+                SampleRate = a.SampleRate,
+                Language = a.Language,
+                Title = a.Title,
+                Default = a.IsDefault,
+                Bitrate = a.Bitrate,
+            }).ToList(),
+            Subtitle = media.Subtitle.Select(s => new PlaybackStreamData
+            {
+                Index = s.Index,
+                Codec = s.Codec,
+                Language = s.Language,
+                Title = s.Title,
+                Default = s.IsDefault,
+                Forced = s.IsForced,
+                External = s.IsExternal,
+            }).ToList(),
+            Chapters = media.Chapters.Select(c => new PlaybackChapterData
+            {
+                Start = c.StartSeconds,
+                End = c.EndSeconds,
+                Title = c.Title,
+            }).ToList(),
+        };
+    }
+
     private static async Task<IResult?> AccessGateAsync(
         IMetaService meta, User user, string path, string? password, CancellationToken ct)
         => MetaAccess.CanAccess(user, await NearestMetaAsync(meta, path, ct), path, password)
@@ -442,6 +576,110 @@ public sealed class VideoQualitiesData
 
     /// <summary>可用档位（从高到低），原画不在此列。</summary>
     public IReadOnlyList<VideoQuality> Qualities { get; init; } = [];
+}
+
+/// <summary>
+/// 统一播放决策请求体（<c>/fs/playback_plan</c>）。能力字段都可省略：
+/// 省略时按常见浏览器能力（mp4/webm + h264/vp9/av1 + aac/mp3/opus）决策。
+/// </summary>
+public sealed class PlaybackPlanReq
+{
+    public string Path { get; set; } = "/";
+    public string? Password { get; set; }
+    /// <summary>需要签名的路径由调用方把 <c>sign</c> 传进来，响应里的地址会原样带上。</summary>
+    public string? Sign { get; set; }
+
+    public List<string>? Containers { get; set; }
+
+    [JsonPropertyName("video_codecs")]
+    public List<string>? VideoCodecs { get; set; }
+
+    [JsonPropertyName("audio_codecs")]
+    public List<string>? AudioCodecs { get; set; }
+
+    [JsonPropertyName("max_bitrate")]
+    public double? MaxBitrate { get; set; }
+
+    [JsonPropertyName("max_width")]
+    public int? MaxWidth { get; set; }
+
+    [JsonPropertyName("max_height")]
+    public int? MaxHeight { get; set; }
+
+    [JsonPropertyName("max_channels")]
+    public int? MaxChannels { get; set; }
+
+    [JsonPropertyName("supports_hdr")]
+    public bool? SupportsHdr { get; set; }
+
+    /// <summary>选中的音轨（ffprobe 绝对流下标）；不传用默认轨。</summary>
+    [JsonPropertyName("audio_stream")]
+    public int? AudioStream { get; set; }
+
+    /// <summary>选中的字幕轨（绝对流下标）；只透传选择，不影响决策模式。</summary>
+    [JsonPropertyName("subtitle_stream")]
+    public int? SubtitleStream { get; set; }
+}
+
+/// <summary>统一播放决策响应体（<c>/fs/playback_plan</c>）。</summary>
+public sealed class PlaybackPlanData
+{
+    /// <summary>是否成功探测并给出决策（false 时看 <see cref="Reason"/>）。</summary>
+    public bool Ok { get; init; }
+    /// <summary>失败原因：not-found / not-local / ffmpeg-unavailable / probe-unavailable。</summary>
+    public string? Reason { get; init; }
+    /// <summary>direct / remux / audio_transcode / video_transcode。</summary>
+    public string? Mode { get; init; }
+    /// <summary>服务端是否能兑现该模式（视频转码关闭时可能为 false）。</summary>
+    public bool Available { get; init; }
+    /// <summary>输出容器（DirectPlay 为源容器；视频转码为 hls）。</summary>
+    public string? Container { get; init; }
+    /// <summary>可播地址（相对本站，已带 type / fmt / a / q 与可选 sign）。</summary>
+    public string? Url { get; init; }
+    /// <summary>本次播放会话标识。</summary>
+    public string? SessionId { get; init; }
+    public int? VideoStream { get; init; }
+    public int? AudioStream { get; init; }
+    public int? SubtitleStream { get; init; }
+    public string? QualityId { get; init; }
+    public double Duration { get; init; }
+    public double Bitrate { get; init; }
+    public IReadOnlyList<string> Reasons { get; init; } = [];
+    public IReadOnlyList<PlaybackStreamData> Video { get; init; } = [];
+    public IReadOnlyList<PlaybackStreamData> Audio { get; init; } = [];
+    public IReadOnlyList<PlaybackStreamData> Subtitle { get; init; } = [];
+    public IReadOnlyList<PlaybackChapterData> Chapters { get; init; } = [];
+}
+
+/// <summary>探测到的单条流信息（视频 / 音频 / 字幕共用，未用到的字段为 null）。</summary>
+public sealed class PlaybackStreamData
+{
+    public int Index { get; init; }
+    public string Codec { get; init; } = string.Empty;
+    public string? Profile { get; init; }
+    public int? Level { get; init; }
+    public int? Width { get; init; }
+    public int? Height { get; init; }
+    public double? Fps { get; init; }
+    public int? BitDepth { get; init; }
+    public bool? Hdr { get; init; }
+    public bool? DolbyVision { get; init; }
+    public int? Channels { get; init; }
+    public int? SampleRate { get; init; }
+    public string? Language { get; init; }
+    public string? Title { get; init; }
+    public bool? Default { get; init; }
+    public bool? Forced { get; init; }
+    public bool? External { get; init; }
+    public double? Bitrate { get; init; }
+}
+
+/// <summary>章节信息。</summary>
+public sealed class PlaybackChapterData
+{
+    public double Start { get; init; }
+    public double End { get; init; }
+    public string? Title { get; init; }
 }
 
 /// <summary>

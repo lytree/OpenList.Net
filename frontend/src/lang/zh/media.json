@@ -236,6 +236,8 @@
   "quality": "清晰度",
   "quality_original": "原画",
   "quality_fallback": "该清晰度无法播放，已切回原画",
+  "autoplay_muted": "浏览器限制自动播放，已静音开始播放，点击音量按钮可恢复声音",
+  "autoplay_blocked": "浏览器阻止了自动播放，请点击播放按钮开始",
   "retry": "重试",
 
   "persons": "人物",
