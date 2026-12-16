@@ -3,6 +3,17 @@
 本项目遵循语义化版本，发布包由 `v*` tag 触发构建（见 `.github/workflows/release.yml`）。
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，日期为 tag 创建日期。
 
+## [0.6.4] - 2026-12-16
+
+### 新增
+
+- **playback**：接入统一播放决策并修复首次播放不起播
+  - 新增播放决策 /api/fs/playback_plan 与媒体探测：按浏览器能力选择直放 / Remux / 仅音频转码 / HLS，前端按计划决定初始档位与播放地址
+  - 修复媒体详情页点「播放」不起播：内嵌 MediaPlayer 补 autoplay
+  - 修复预览页自动下一个切集不起播：切集起播与 video_autoplay 设置解耦，并用一次性路径标记跨宿主卸载重挂保留起播意图
+  - 修复自动播放 NotAllowedError 被静默吞掉：回落静音起播并提示用户
+  - 初始换源上下文 wasPlaying 与 autoplay 对齐；补充单测并同步 README / 播放方案文档
+
 ## [0.6.3] - 2026-12-16
 
 ### 变更
