@@ -858,7 +858,6 @@ export default defineComponent({
           {playing.value && playerSrc.value && (
             <MediaPlayer
               immersive={layout.value === "cinema"}
-              autoplay={true}
               src={playerSrc.value}
               autoplay={true}
               itemId={itemId.value}
