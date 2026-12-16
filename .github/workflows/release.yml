@@ -76,6 +76,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ env.RELEASE_REF }}
+      # 规则：每个版本必须在 CHANGELOG.md 顶部有对应中文修改说明（见 AGENTS.md）。
+      # 缺失时在打包前直接失败，避免发出没有说明的版本。
+      - name: Check CHANGELOG entry for this release
+        run: node scripts/release-notes.mjs extract "${{ needs.resolve-version.outputs.semver }}" > /dev/null
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
@@ -141,6 +145,15 @@ jobs:
             -exec cp {} release-assets/ \;
           ls -la release-assets
 
+      - name: Assemble release body with CHANGELOG notes
+        run: |
+          node scripts/release-notes.mjs body \
+            --version "${{ needs.resolve-version.outputs.semver }}" \
+            --sha "${{ needs.resolve-version.outputs.shortSha }}" \
+            --owner "${{ github.repository_owner }}" \
+            --template .github/release-body.md \
+            --output release-body.md
+
       - name: Create / update GitHub Release
         uses: softprops/action-gh-release@v2
         with:
@@ -155,27 +168,9 @@ jobs:
           prerelease: ${{ contains(env.RELEASE_TAG, '-') }}
           make_latest: ${{ contains(env.RELEASE_TAG, '-') && 'false' || 'true' }}
           files: release-assets/*
-          body: |
-            ## Version
-            `${{ needs.resolve-version.outputs.semver }}` (sha `${{ needs.resolve-version.outputs.shortSha }}`)
-
-            ## Frontend
-            Built from this repository (`frontend/`, Vue 3 + TSX + Element Plus) as part of
-            this release — the bundle and the API it ships with always come from the same commit.
-
-            ## Downloads
-            Headless server, self-contained builds for Linux (glibc / musl),
-            Windows and macOS (amd64 + arm64) — no .NET runtime required. Each bundle also
-            ships `cli/openlist`, an ops CLI for password recovery and storage admin; it
-            talks to the database directly and works when the server is not running
-            (`openlist admin random` resets a locked-out admin password).
-            Desktop control app (Server + GUI) bundles for Linux (glibc), Windows and macOS
-            (amd64 + arm64). A `.sha256` checksum accompanies each asset.
-
-            ## Docker
-            ```
-            docker pull ghcr.io/${{ github.repository_owner }}/openlist-net:${{ needs.resolve-version.outputs.semver }}
-            ```
+          # 模板中已注入「修改说明」（取自 CHANGELOG.md 对应版本条目）；
+          # action 会把自动生成的提交列表附在其后。
+          body_path: release-body.md
 
   # Multi-arch container image (amd64 + arm64). Unlike ci.yml's `:edge`, this
   # workflow owns `:latest` — it always means "newest formal release".

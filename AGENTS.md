@@ -3,6 +3,8 @@
 ## Release 规则
 
 - **每次发布版本都要补充修改说明**：打 `v*` tag（或做 `chore(release): x.y.z` 提交）前，先在 `CHANGELOG.md` 顶部为对应版本补一条中文条目（`## [x.y.z] - YYYY-MM-DD`，按「新增 / 变更 / 修复 / 移除」分组，写清用户可见的改动与影响范围），并在 GitHub Release 说明中带上这份修改说明。没有更新 `CHANGELOG.md` 的版本不算发布完成。
+- **用脚本自动生成**：`node scripts/release-notes.mjs <version> --push` 会按 Conventional Commits 汇总上一个 `v*` tag 到 HEAD 的提交，生成修改说明写入 `CHANGELOG.md` 顶部、提交 `chore(release): <version>`、创建附注 tag `v<version>` 并推送分支与 tag（触发 `release.yml`）。只要预览或只写文件可分别省略 `--push` / 用 `--write`；已有条目需覆盖时加 `--force`；`--from <tag>` 指定基准，`--date YYYY-MM-DD` 指定条目日期。提交信息请沿用 `feat:` / `fix:` / `refactor:` 等 Conventional Commits 前缀，`docs:` / `chore:` / `ci:` / `test:` / `style:` 不会进修改说明。
+- **发布流水线校验**：`release.yml` 的 `build-test` 会用 `node scripts/release-notes.mjs extract <semver>` 校验 tag 指向的 `CHANGELOG.md` 确有条目（缺失即失败）；`release` 作业用同一脚本 + `.github/release-body.md` 模板组装 Release 正文（含「修改说明」）。
 
 ## Build & Test
 
