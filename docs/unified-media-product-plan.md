@@ -1,5 +1,10 @@
 # 统一新产品改造方案 v3（Vue 3 + TSX + Element Plus）
 
+> 状态：**长期主计划 + 实施日志（现行，持续追加）**。标题中的「Element Plus」为 2026-10-25 初版选型，
+> 已于 2026-11-28 整体移除（现为自研 `src/ui/` 组件库 + `vxe-table` + `echarts`，见 §62）。
+> 文中出现的 `frontend-vue/` 均指今天的 `frontend/`。**内部 `§` 编号被源码注释、`AGENTS.md` 与 `CHANGELOG.md`
+> 直接引用，请勿重排或拆分章节。** 文档索引见 `docs/README.md`。
+
 > **v3 修订（2026-10-25）**：前端定为 **Vue 3 + TSX（vue-jsx）+ Element Plus**，包管理 pnpm，**渲染以 VDOM 为优先**。React 方案（v2）作废。
 > 已锁定约束：**硬切冻结**（SolidJS 冻结，仅修致命 bug）、**全量对齐**（新前端覆盖现有全部功能后才切换）。
 > **后端方案不受影响**：`/api/media` 媒体域建设（第 7 节）可并行推进。

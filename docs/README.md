@@ -1,0 +1,54 @@
+# 文档索引
+
+本目录存放 OpenList.Net 的架构说明、功能方案、实施记录与历史审计存档。入口类文档请看仓库根目录的 [README.md](../README.md)，开发与构建约定见 [AGENTS.md](../AGENTS.md)，版本变更见 [CHANGELOG.md](../CHANGELOG.md)。
+
+> **维护约定**
+>
+> 1. 本文档目录**不移动、不改名**已有文件：`AGENTS.md`、`CHANGELOG.md` 与源码注释大量引用旧路径与 `§` 编号（如 `unified-media-product-plan.md` §44）。新增文档前先 `grep "docs/"` 检查引用。
+> 2. 超出时效的文档不删除，在文首标注状态并归入「存档」，保留问题背景与决策记录。
+> 3. 新的实现记录优先追加到对应专题文档的「实施记录」章节；主计划只保留跨域决策与长线日志。
+> 4. 文档状态变化时同步更新本索引。
+
+## 状态图例
+
+| 状态 | 含义 |
+|---|---|
+| **现行** | 描述当前实现或架构，可据此开发 |
+| **已实施** | 方案已落地，文档保留为专题说明与实现记录 |
+| **部分实施** | 方案中部分里程碑已落地，其余待排期 |
+| **规划** | 未实施或未全部实施的计划 / 路线图，不代表承诺 |
+| **存档** | 历史快照或已失效的选型记录，仅作追溯 |
+
+## 目录
+
+### 架构
+
+| 文档 | 状态 | 最后更新 | 内容 |
+|---|---|---|---|
+| [media-backend-architecture.md](media-backend-architecture.md) | 现行 | 2026-12-07 | 媒体域后端分层：`OpenList.Media.Domain` / `OpenList.Media` / `Infrastructure` / `Server` 的依赖方向、职责边界、请求链路、数据表与迁移、扫描子域拆分 |
+
+### 专题与实现记录
+
+| 文档 | 状态 | 最后更新 | 内容 |
+|---|---|---|---|
+| [code-source-chain.md](code-source-chain.md) | 已实施 | 2026-12-03 | 番号来源链：支持站点、按番号形态选源与置信度、设置项与出站代理、缓存、新增来源步骤 |
+| [media-person-review-subtitle-api.md](media-person-review-subtitle-api.md) | 已实施 | 2026-12-02 | 人物合并与别名、字段所有权与人工复核、字幕列表与原文读取接口说明 |
+| [thumbnail-service-plan.md](thumbnail-service-plan.md) | 已实施 | 2026-11-16 | 缩略图服务：外部 ffmpeg / PDFium 生成、缓存键、并发与降级、列表槽位与 E2E 记录 |
+| [video-playback-jellyfin-plan.md](video-playback-jellyfin-plan.md) | 部分实施 | 2026-12-15 | 视频播放优化与 Jellyfin 客户端兼容：M1 / P0 播放整改与连续编码会话已落地（§9），P1–P3 待实施 |
+
+### 主计划与方案
+
+| 文档 | 状态 | 最后更新 | 内容 |
+|---|---|---|---|
+| [unified-media-product-plan.md](unified-media-product-plan.md) | 现行（主计划 + 日志） | 2026-12-09 | 最大的长期主计划：Vue 3 前端改造、媒体域后端、里程碑 M0–M5、各批次交付记录与排障注记。**内部 `§` 编号是外部引用锚点，请勿重排**；标题中的 Element Plus 已于 2026-11-28 移除，现状见 §62 |
+| [peach-openlist-merge-plan.md](peach-openlist-merge-plan.md) | 规划（持续复核） | 2026-12-03 | OpenList × Peach 功能合并方案：差距矩阵、合并顺序、许可证边界与各轮源码复核记录 |
+| [high-value-media-roadmap-2026-12.md](high-value-media-roadmap-2026-12.md) | 规划 | 2026-12-07 | 高价值媒体能力实施路线图：备份恢复、Emby / Jellyfin / OpenSubsonic 兼容、整理与任务治理（实施规划，不代表已完成） |
+| [source-engine-design.md](source-engine-design.md) | 规划（设计提案） | 2026-11-16 | 通用数据源引擎设计：可插拔数据源、信封解码管线、解密、缓存与安全边界；尚未实施 |
+
+### 存档
+
+| 文档 | 状态 | 最后更新 | 内容 |
+|---|---|---|---|
+| [frontend-reference-analysis.md](frontend-reference-analysis.md) | 存档 | 2026-11-16 | 上游 `OpenList-Frontend` 与 Peach 前端的参考分析及 Vue 3 移植对照；其中 Element Plus 等选型已被后续实现取代 |
+| [frontend-stack-decision.md](frontend-stack-decision.md) | 存档 | 2026-10-26 | 前端技术栈决策备忘录（SolidJS vs React）；最终决策为 Vue 3 + TSX，本文保留决策过程 |
+| [settings-gap-audit.md](settings-gap-audit.md) | 存档 | 2026-11-05 | 设置项与功能缺口审计清单及首批接线进度；后续批次已陆续闭环，保留作问题背景与源码注释引用 |

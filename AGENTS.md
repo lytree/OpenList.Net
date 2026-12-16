@@ -244,7 +244,7 @@ Implemented extensions: `IFileSystemLinkProvider` (WebDAV, S3, AliyundriveOpen),
 
 ## API 对齐进展（2026-08-16，对照 Go main / 前端 v4.2.5）
 
-对照 `docs/alignment-plan.md` 落地的 P0+P1+P2 项（不含 Cloud 驱动）：
+对照 Go main / 前端 v4.2.5（2026-08-16）落地的 P0+P1+P2 项（不含 Cloud 驱动）：
 
 - **Multipart 分片上传**（新增，前端破坏性缺口）：`/api/fs/multipart/{init,chunk,status,complete,abort}`。`IMultipartUploadService`/`MultipartUploadService`（会话内存 + 临时文件缓冲，窗口 8 分片流控 429、断点续传、failed_retriable）；`MultipartEndpoints`。POST 读 body，chunk 走 PUT。**设置门控**：`multipart_enabled`（默认 true）关闭时 `/init` 返回 403；`multipart_chunk_size`（MB，默认 10）作为客户端分片大小上界（`ResolveChunkSize`，1 MB 下限）；chunk 端点无论结果都**有界排空请求体**（镜像 Go MultipartChunk 的 io.LimitReader+io.Copy(io.Discard)），避免拒绝的分片污染客户端连接池。**会话 GC**（镜像 Go `internal/multipart` StartGC）：滑动 TTL 30 分钟不活动回收会话并清理临时目录，`Program.cs` 启动时清扫上次运行遗留的孤儿临时目录并启动周期回收。
 - **归档驱动**：`OpenList.Drivers/Archive/SharpCompressArchiveSupport` + `LocalDriver` 实现 `IFileSystemArchiveReader/Decompress`（zip/rar/7z/tar/gz，ZipSlip 防护）→ `/fs/archive/*`、`/ad /ap /ae`、`/sad` 全部可用。

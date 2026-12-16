@@ -1,5 +1,9 @@
 # 参考仓库分析整理 + Vue 3 落地路线
 
+> 状态：**存档（2026-11-16 快照）**。文中「Vue 3 + TSX + Element Plus」「SolidJS 冻结」等描述属于该时间点的状态；
+> Element Plus 已于 2026-11-28 整体移除，现行前端为自研 `src/ui/` 组件库 + `vxe-table` + `echarts`（见
+> `docs/unified-media-product-plan.md` §62）。本文仅保留参考仓库分析与移植对照记录。
+
 > 分析对象：`OpenListTeam/OpenList-Frontend`（下称 **OLF**）与 `peach-mitao/peach` 的 `frontend/`（下称 **Peach**）。
 > 目标：把两者对「当前项目 `frontend/`（Vue 3 + TSX + Element Plus）」真正有用的东西分离出来 ——
 > 哪些能抄实现、哪些只能抄结构、哪些压根不该碰。

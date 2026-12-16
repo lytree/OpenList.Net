@@ -1,5 +1,8 @@
 # 功能设置缺失项与待实现完整项 — 审计清单
 
+> 状态：**历史审计快照（2026-10-31 起）**。后续批次已陆续接线闭环，本文不再逐项更新；
+> 保留作问题背景记录，并被源码注释引用（如 `docs/settings-gap-audit.md`）。
+
 > 生成日期：2026-10-31。审计方法：对 `src/OpenList.Infrastructure/Data/DbInitializer.cs` 的 134 个种子设置逐键交叉核对后端（`src/**/*.cs`，含 `const string XxxKey` 常量与 `GetAsync("key")` 字面量两种读取模式）与前端（`frontend/src/**`，排除 lang）的字符串引用，并人工复核了 `GetPublicAsync`、`AppConfiguration` 等间接消费路径，避免仅凭 grep=0 误判。
 
 ## 执行进度（第一批，2026-10-31）

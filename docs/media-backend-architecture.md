@@ -2,6 +2,9 @@
 
 > 适用于 2026-10-25 之后的 `main`。此前媒体功能寄居在 `OpenList.Core` / `OpenList.Infrastructure` / `OpenList.Server` 三处，
 > 本次重构把它收拢成两个独立项目，表结构不变、HTTP 契约不变。
+>
+> 状态：**现行（分层约束）**。§6 的「55 条路由 / 7 个子域端点文件」是重构时点的快照，此后媒体端点继续按子域拆分
+> （现有 17 个端点文件），具体路由以 `src/OpenList.Media/Endpoints/` 为准。文档索引见 `docs/README.md`。
 
 ## 1. 依赖方向
 

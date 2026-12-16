@@ -1,350 +1,230 @@
 # OpenList.Net
 
-A .NET port of [OpenList](https://github.com/OpenListTeam/OpenList) (originally Go), with an in-house virtual filesystem (`OpenList.Vfs`) for filesystem abstraction. The media frontend also draws its product model from [Peach](https://github.com/peach-mitao/peach).
+基于 **.NET 10** 的 [OpenList](https://github.com/OpenListTeam/OpenList) 移植与个人媒体中心：保留 OpenList 的文件、存储驱动与协议底座，使用自研虚拟文件系统 `OpenList.Vfs`，并在其上构建「文件管理 + 媒体库 + 播放」一体的单用户产品。媒体门面的产品模型参考 [Peach](https://github.com/peach-mitao/peach)。
 
-> Status: **P0/P1/P2 API 对齐已完成**（对照 Go main / 前端 v4.2.5，2026-08-16）。剩余未实现项见下方「Not Yet Implemented」与 Implementation Plan 中的 `[ ]`（Cloud 驱动 / BitTorrent / 秒传 / Mapster 映射等）。
+当前版本 **v0.6.2**（2026-12-15），完整变更记录见 [CHANGELOG.md](CHANGELOG.md)。
 
-## Build & Run
+> **产品定位**：单用户个人资源管理。系统只保留一个内置管理员，不提供多用户注册、分享链接与站内信。身份只有三种：匿名访客（只读浏览，受访客开关与目录隐藏/密码约束）、内置管理员（全部读写与管理权限）、系统内部身份（索引 / 扫描 / 刮削使用）。
+
+---
+
+## 功能概览
+
+### 文件与存储
+
+- **虚拟文件系统**：自研 `OpenList.Vfs`（`UPath`、`MountFileSystem` 最长前缀路由、`SubFileSystem`、`PhysicalFileSystem`、`MemoryFileSystem`），不依赖第三方 VFS。
+- **存储驱动**（9 个）：Local、S3、WebDAV、FTP、SFTP、SMB，以及云盘 `AliyundriveOpen`（完整读写）、`Pan115`、`PikPak`（只读云下载来源）。
+- **文件操作**：列表 / 搜索 / 新建 / 重命名（含批量、正则）/ 复制 / 移动 / 删除、流式上传、Multipart 分片上传（断点续传、会话 GC）、签名直链 `/d` `/p`（支持 Range 与 HEAD）。
+- **归档**：列出与解压 zip / rar / 7z / tar / gz（SharpCompress，ZipSlip 防护），签名归档路由 `/ad` `/ap` `/ae`。
+- **搜索索引**：`database` 后端持久化到 `x_search_index`，文件写操作自动增量更新（按父目录串行化）；未建索引时回落实时文件系统搜索。
+- **文件预览**：图片（缩放 / 旋转 / 快捷键）、音频、视频（含 360° / 混合连续浏览）、PDF（pdf.js）、Office（docx / xlsx / pptx）、Markdown / HTML / 文本、压缩包、种子、Flash（Ruffle）、asciinema、IPA / plist 等。
+- **缩略图服务**：图片、音频封面、视频首帧、PDF 首页；由外部 ffmpeg 与进程内 PDFium 生成，默认关闭（`thumb_enable=false`）。
+- **离线下载**：Aria2、qBittorrent、Transmission、SimpleHttp、迅雷、115 Cloud、PikPak，任务统一接入任务中心。
+- **协议服务端**：WebDAV `/dav`、S3 网关 `/s3`（Multipart、ListObjectsV2、Range、CopyObject、DeleteObjects）、FTP、SFTP（默认关闭）、MCP `/mcp`（Streamable HTTP，admin-only）。
+
+### 媒体中心
+
+- **媒体库**：按路径创建库、扫描（递归、白 / 黑名单过滤、自动扫描）、扫描历史与任务中心。
+- **元数据刮削**：TMDB、番号来源链（r18.dev / JavBus / JavDB / AVSOX / 自定义 JSON API，按番号形态选源并交叉印证）、OpenSubtitles 字幕搜索；NFO 双向读写；字段所有权与低置信度人工复核、人物别名与合并。
+- **内容组织**：人物、片商、系列、标签（含标签合并）、播放列表；条目按库 / 题材 / 年份 / 评分筛选，全局搜索与资源库递归搜索。
+- **个人状态**：收藏、想看、继续观看、观看历史、标记、未看、口味画像、统计、关注更新、待下载。
+- **播放**：Video.js 播放器；本地盘按需 HLS 转码（原画 / 360P / 480P / 720P / 1080P / 2K / 4K，连续编码会话与缓存治理）、按文件续播、字幕轨道切换、弹幕（本地 `.danmaku.xml` / `.json` 与按 BV/av 号拉取）、宽屏 / 剧院 / 沉浸模式、快捷键。
+- **数据运维**：媒体条目管理与单条 / 单文件刮削、数据清理（孤儿、重复、回收站）、整库逻辑备份与还原（可选口令加密）。
+
+### 客户端
+
+| 客户端 | 说明 |
+|---|---|
+| **Web SPA**（`frontend/`） | Vue 3 + TSX（`vue-jsx`），三套界面：`/media/**` 媒体门面（公开，默认落地页，游客准入由 `media_guest_access` 控制）、`/files/**` 文件门面（默认需登录，`home_guest_access` 可放开只读）、`/@manage/**` 管理台 |
+| **桌面端**（`src/OpenList.Desktop`） | Avalonia 12：托管核心子进程、托盘图标、rclone WebDAV 挂载管理、实时日志、更新检查；不提供文件管理 UI |
+| **运维 CLI**（`src/OpenList.Cli`） | `openlist` 命令直连数据库，Web 层不可用时也能改密 / 禁用存储 / 排障 |
+
+### 认证与安全
+
+- JWT 认证、TOTP 双因素、WebAuthn（Fido2）、SSO、LDAP；首次安装走 `/@init` 向导或由 `AdminPassword` 配置自动建号。
+- 登出、禁用、删除账号即时吊销已签发 token；出站代理可独立配置用于刮削 / 封面 / 字幕等外网请求。
+- 全局并发闸门、下载 / 上传速率限制（字节级令牌桶）、Serilog 请求日志（CIDR / 路径 / 方法过滤与滚动）、统一异常响应、启动配置校验。
+
+---
+
+## 技术栈
+
+| 层 | 技术 |
+|---|---|
+| 后端 | .NET 10（`net10.0`）、ASP.NET Core Minimal API、EF Core 10、SQLite（默认）或 PostgreSQL |
+| 测试 | TUnit（`tests/OpenList.Tests`） |
+| 前端 | Vue 3.5 + TSX（`vue-jsx`）、TypeScript 5.9、Vite 8、Pinia、`@tanstack/vue-query`、Video.js 8、vxe-table、ECharts、自研 UI 组件（`frontend/src/ui`） |
+| 桌面端 | Avalonia 12、CommunityToolkit.Mvvm |
+| 构建与发布 | Cake.Sdk（`build/build.cs`）、pnpm 12、Node.js >= 22、GitHub Actions（`v*` tag 触发发布） |
+
+---
+
+## 项目结构
+
+| 路径 | 说明 |
+|---|---|
+| `src/OpenList.Core` | 模型、`DriverBase`、驱动扩展接口、服务接口、自研 VFS（`OpenList.Vfs`）、配置对象 |
+| `src/OpenList.Drivers` | 存储驱动实现：`Local/`、`S3/`、`WebDAV/`、`FtpSftpSmb/`、`Cloud/`、`Archive/` |
+| `src/OpenList.Infrastructure` | EF Core `DbContext` 与模型映射、服务实现、JWT 认证、`MountService`、离线下载工具、限流与缩略图 |
+| `src/OpenList.Media.Domain` | 媒体域实体 / 枚举 / DTO / 服务接口（不依赖 EF 与宿主） |
+| `src/OpenList.Media` | 媒体域实现：服务、TMDB / 番号 / OpenSubtitles 提供者、`/api/media` 端点、后台任务 |
+| `src/OpenList.Server` | ASP.NET 入口（`Program.cs`）、`Endpoints/`、`Middleware/`、宿主服务 |
+| `src/OpenList.Cli` | 运维 CLI（`openlist`） |
+| `src/OpenList.Desktop` | Avalonia 12 桌面端（`src/OpenList.Desktop.AwAUI` 为未纳入解决方案的实验原型） |
+| `src/OpenList.Migrations.Sqlite` / `.Postgres` | 两个数据库提供者各自的 EF Core 迁移 |
+| `tests/OpenList.Tests` | 单元 / 集成 / 驱动 / 媒体 / 端点测试 |
+| `frontend/` | Vue 3 SPA；`pnpm build` 直接把产物写到 `frontend/` 根（`index.html` + `assets/`） |
+| `build/` | Cake 构建脚本（CI / 打包 / 发布） |
+| `docs/` | 设计、方案、路线图与审计存档，索引见 [docs/README.md](docs/README.md) |
+
+---
+
+## 快速开始
+
+### 环境要求
+
+- [.NET SDK 10.0.100+](https://dotnet.microsoft.com/)（版本由 `global.json` 锁定）
+- 构建前端时需要 Node.js >= 22 与 pnpm 12
+- 可选：`ffmpeg`（缩略图与按需 HLS 转码需要；服务通过外部进程调用，未安装时相关功能自动降级为禁用）
+
+### 构建与运行
 
 ```bash
 dotnet build OpenList.slnx
-dotnet run --project src/OpenList.Server    # http://0.0.0.0:5244
-dotnet test                                 # TUnit
-dotnet format
+
+# 首次或前端有改动时构建 SPA（产物落在 frontend/ 根目录）
+pnpm -C frontend install
+pnpm -C frontend build
+
+# 启动服务，默认监听 http://0.0.0.0:5244
+dotnet run --project src/OpenList.Server
 ```
 
-媒体刮削/字幕的**出站代理**是进程级参数（不在数据库里）：
+首次访问时若库中还没有管理员，会进入 `/@init` 安装向导创建账号；也可以在 `appsettings.json` 或环境变量中设置 `AdminPassword` 自动建号（开发环境下默认密码为 `admin`）。
+
+> **Windows Git Bash 提示**：`dotnet restore` / `dotnet build` 需要补 `ProgramFiles(x86)` 等环境变量，具体命令与 NuGet 镜像说明见 [AGENTS.md](AGENTS.md) 的「Build & Test」一节。
+
+### 开发模式
+
+分别启动后端与 Vite 开发服务器，前端把 `/api`、`/d`、`/p`、`/ad`、`/ap`、`/ae` 代理到 `DEV_PROXY_TARGET`（默认 `http://localhost:5244`）：
 
 ```bash
-dotnet run --project src/OpenList.Server -- --proxy http://127.0.0.1:7890 --proxy-bypass "localhost,*.lan"
-# 也可用 OpenList__Proxy 环境变量或 appsettings.json 的 "Proxy"；none 表示直连
+dotnet run --project src/OpenList.Server
+pnpm -C frontend dev
 ```
 
-桌面端「设置 → OpenList 服务 → 出站代理」填同一个地址，会作为 `--proxy` 传给核心子进程，
-保存后需重启核心生效。细节见 `docs/code-source-chain.md` §5.1。
+### Docker
 
-## Project Layout
+```bash
+docker compose up -d            # 默认 SQLite
+docker compose --profile postgres up -d
+```
 
-| Project | Purpose |
+或直接 `docker build -t openlist-net .`。镜像内置构建好的前端与 ffmpeg，数据卷为 `/app/data`，默认端口 `5244`。
+
+### 桌面端与 CLI
+
+```bash
+dotnet run --project src/OpenList.Desktop
+```
+
+`openlist`（不带子命令时转发启动 Web Server）：
+
+```text
+openlist admin info | set <password> | random
+openlist storage list | info <id|mount-path> | enable <mount-path> | disable <mount-path> | delete <id> [--force]
+openlist cancel2fa <username>
+openlist doctor                       # 配置 / 数据库 / 迁移 / 管理员 / 存储 / 服务端 / 日志 / 端口体检
+openlist diagnostics [--output <zip>] # 诊断包：report.json + 脱敏配置 + 最近日志
+openlist version
+```
+
+### 发布打包
+
+```bash
+dotnet run build/build.cs -- --target=CI
+dotnet run build/build.cs -- --target=Publish --semver=1.2.3
+dotnet run build/build.cs -- --target=Package --app=desktop --rid=win-x64
+```
+
+支持的 `--target` / `--app` / `--rid` 参数与产物布局见 [AGENTS.md](AGENTS.md) 与 `build/build.cs`。
+
+---
+
+## 配置
+
+主配置位于 `src/OpenList.Server/appsettings.json`，可用 `OpenList__` 前缀的环境变量覆盖任意键（例如 `OpenList__Database__Type=postgres`）。
+
+| 配置项 | 默认值 | 说明 |
+|---|---|---|
+| `Database.Type` | `sqlite` | `sqlite` 或 `postgres`（支持 `postgresql` 别名） |
+| `Database.DBFile` | `data/data.db` | SQLite 数据文件路径 |
+| `Scheme.Address` / `Scheme.HttpPort` | `0.0.0.0` / `5244` | 监听地址与端口 |
+| `AdminUsername` / `AdminPassword` | `admin` / 空 | 首次启动自动建管理员；留空则走向导 |
+| `JwtSecret` | 空 | 为空时启动自动生成并持久化 |
+| `DistDir` | `../../frontend` | SPA 静态文件目录 |
+| `Proxy` / `ProxyBypass` | 空 | 媒体刮削 / 字幕等出站代理，也可用启动参数 `--proxy` / `--proxy-bypass` |
+| `FTP.Enable` / `SFTP.Enable` / `S3.Enable` | `false` | 内嵌协议服务端开关 |
+| `SearchIndex` | `database` | 搜索索引后端 |
+| `Log.*` / `Serilog` | 见文件 | 日志级别、滚动文件、请求日志过滤 |
+
+站点名称、刮削源、转码与缩略图参数、限速、访客开关等运行期设置保存在数据库设置表，由管理台「设置」页维护。ffmpeg 路径优先级为设置项（`thumb_ffmpeg_path` / `transcode_ffmpeg_path`）→ `OPENLIST_FFMPEG` → `PATH`。
+
+---
+
+## 数据库与升级
+
+- 表前缀默认 `x_`，数据库结构由 EF Core 迁移维护；SQLite 与 PostgreSQL 各有独立迁移工程，启动时执行 `MigrateAsync()`（并兼容 `EnsureCreated` 早期库的接管）。
+- 修改模型后必须为两个提供者各生成一份迁移，不要手写建表 DDL；详细命令见 [AGENTS.md](AGENTS.md)。
+- 整库逻辑备份 / 还原位于管理台「备份还原」（`/@manage/backup-restore`）。
+- 忘记管理员密码的三条恢复路径：`POST /api/admin/user/reset_admin_password`、桌面端设置页、`openlist admin random`。
+
+---
+
+## 测试
+
+```bash
+dotnet test                                                    # TUnit 测试套件
+pnpm -C frontend typecheck                                     # 前端类型检查
+pnpm -C frontend test                                          # Vitest 单测
+bash frontend/scripts/run-regression.sh                        # Playwright 端到端验收（真实后端）
+```
+
+端到端验收依赖前端构建产物、本地 Python 虚拟环境与 ffmpeg 等准备步骤，详见 [AGENTS.md](AGENTS.md)。
+
+---
+
+## 文档
+
+完整文档索引与状态标注见 **[docs/README.md](docs/README.md)**。
+
+| 文档 | 内容 |
 |---|---|
-| `src/OpenList.Core` | Models, `DriverBase`, driver extension interfaces, service interfaces, in-house VFS (`OpenList.Vfs`). Depends only on ASP.NET abstractions |
-| `src/OpenList.Drivers` | Storage driver implementations (`Local/`, `S3/`, `WebDAV/`, `FtpSftpSmb/`, `Cloud/`, `Stubs/`) |
-| `src/OpenList.Infrastructure` | EF Core `DbContext`, service impls, JWT auth, `MountService`. References Core |
-| `src/OpenList.Server` | ASP.NET entrypoint (`Program.cs`), `Endpoints/` (Minimal APIs), `Middleware/`, `Models/` (DTOs + `Resp<T>`) |
-| `tests/OpenList.Tests` | TUnit tests for Core + Infrastructure services |
-| `frontend/` | SolidJS SPA (separate project, pnpm, proxies `/api` to `localhost:5244`) |
-
-## API Patterns
-
-- **Minimal APIs only** — all endpoints in `src/OpenList.Server/Endpoints/` as static extension methods (`MapAuthApi`, `MapFsApi`, etc.), registered in `Program.cs`
-- **camelCase JSON** (`JsonNamingPolicy.CamelCase`)
-- All responses wrapped in `Resp<T>`:
-  ```json
-  { "code": 200, "message": "success", "data": ... }
-  ```
-- **Mapster** for object mapping (`MappingConfig.Configure()` called at startup)
-- Health check: `GET /ping` → `"pong"`
-
-## Endpoint Routes
-
-| File | Route Group | Auth |
-|---|---|---|
-| `AuthEndpoints.cs` | `/api/auth` | Mixed |
-| `FsEndpoints.cs` | `/api/fs` | Mixed |
-| `AdminEndpoints.cs` | `/api/admin` | Admin (`RequireRole("2")`) |
-| `TaskEndpoints.cs` | `/api/task` | Auth'd |
-| `MeEndpoints.cs` | `/api/me` | Auth'd |
-| `PublicEndpoints.cs` | `/api/public` | Public |
-| `SignEndpoints.cs` | `/d/`, `/p/`, `/ad/`, `/ap/`, `/ae/` | Public (sign-verified) |
-| `S3Endpoints.cs` | `/s3` | Mixed |
-| `WebDavEndpoints.cs` | `/dav` | Mixed |
-
-## Driver System
-
-- **Auto-discovery**: `MountService` scans assemblies starting with `"OpenList"` for `DriverBase` subclasses. Adding a driver = create a class in `OpenList.Drivers` — no manual registration.
-- **In-house VFS**: All drivers extend the `OpenList.Vfs.FileSystem`, mounted via `MountFileSystem`. Extension interfaces: `IFileSystemLinkProvider`, `IFileSystemUploader`, `IFileSystemWithDetails`, `IFileSystemArchiveReader`, `IFileSystemArchiveDecompress`, `IFileSystemDirectUploader`.
-
-## Key Quirks
-
-- **Auth**: JWT Bearer with configurable secret; auto-generated as 32 hex chars (2×Guid) if empty in config. Frontend sends token without `"Bearer "` prefix (custom `OnMessageReceived` handler).
-- **Database**: defaults to `sqlite` (`data/data.db`); also supports `postgres`/`postgresql`. Table prefix: `x_`. Init: `MigrateAsync()` → falls back to `EnsureCreatedAsync()`. Add design-time migrations via `OpenListDbContextFactory` (uses SQLite).
-- **CORS**: `AllowAnyOrigin/Method/Header` + custom `CorsMiddleware` for OPTIONS preflight.
-- **Rate limiters**: general (100 req/min per IP), download rate limiter, upload rate limiter.
-- **FTP/SFTP servers**: hosted services, disabled by default (`FTP.Enable`/`SFTP.Enable` in config).
-- **Kestrel body limit**: 10 GB (for WebDAV uploads).
-- **Swagger + Scalar**: at `/swagger` and `/scalar` (Development only).
-- **SPA fallback**: serves `index.html` from `DistDir` (`../../frontend` by default).
-- **Environment variables**: use `OpenList__` prefix (e.g. `OpenList__Database__Type=postgres`).
-
-## Not Yet Implemented (from Go reference)
-
-- `/api/fs/torrent/*` — 无 BitTorrent 下载引擎：`parse` / `upload_parse` / `rapid_upload` 已实现；`generate` 与遗留 `list/info/add/cancel` 返回 501
-- `/api/fs/multipart/*` 底层秒传（rapid upload 哈希校验）—— 端点与分片上传已实现，`X-File-Md5` 哈希秒传未接入
-- `IFileSystemDirectUploader` / `IFileSystemWithDetails` — driver interfaces defined, no implementation
-- Cloud 驱动（Phase 9，Go 侧 89 个）—— 已移植 3 个：`AliyundriveOpen`（完整读写）、`Pan115` / `PikPak`（只读云下载来源，`NoUpload`）；其余未实现
-- `/debug/pprof/*` — 无 .NET 对应（仅 gc/hide_privacy/path）
-
-> SSO（`/auth/sso*`）、WebAuthn（`/authn/webauthn_*`）、LDAP（`/auth/login/ldap`）、`/ad /ap /ae`、`/sad`、归档驱动（SharpCompress）均已实现。
+| [docs/unified-media-product-plan.md](docs/unified-media-product-plan.md) | 长期主计划与实施日志（含各阶段交付记录与排障注记，§ 编号被源码注释引用） |
+| [docs/media-backend-architecture.md](docs/media-backend-architecture.md) | 媒体域后端分层与职责边界 |
+| [docs/code-source-chain.md](docs/code-source-chain.md) | 番号来源链（选源策略、置信度、缓存与出站代理） |
+| [docs/thumbnail-service-plan.md](docs/thumbnail-service-plan.md) | 缩略图服务方案与实现记录 |
+| [docs/video-playback-jellyfin-plan.md](docs/video-playback-jellyfin-plan.md) | 视频播放优化与 Jellyfin 兼容方案（M1 已落地，其余待实施） |
+| [docs/peach-openlist-merge-plan.md](docs/peach-openlist-merge-plan.md) | OpenList × Peach 功能合并方案与进度复核 |
+| [docs/high-value-media-roadmap-2026-12.md](docs/high-value-media-roadmap-2026-12.md) | 高价值媒体能力实施路线图（规划） |
+| [docs/source-engine-design.md](docs/source-engine-design.md) | 通用数据源引擎设计（提案，未实施） |
+| [AGENTS.md](AGENTS.md) | 开发、构建、测试与代码约定（面向贡献者与 AI 代理） |
+| [CHANGELOG.md](CHANGELOG.md) | 版本更新日志 |
 
 ---
 
-# Implementation Plan
+## 已知边界
 
-Phased rollout. Each phase builds on the previous. Items are checked off `[x]` as they ship; this README is updated after every feature.
-
-## Phase 1 — Skeleton ✅
-
-- [x] Solution structure (`OpenList.slnx` + 5 projects)
-- [x] `OpenList.Core`: `Resp<T>`, models (`User`, `Storage`, `Meta`, `SettingItem`, `SshKey`), `DriverBase`, service interfaces
-- [x] `OpenList.Infrastructure`: `OpenListDbContext`, `MountService` skeleton, `OpenListDbContextFactory`
-- [x] `OpenList.Drivers`: `LocalDriver` skeleton
-- [x] `OpenList.Server`: `Program.cs` (DI, JSON, CORS, Kestrel, SPA fallback), `HealthEndpoints` (`GET /ping`)
-- [x] `OpenList.Tests`: smoke tests for `Resp<T>`
-- [x] `dotnet build` green
-
-## Phase 2 — Auth & User Management ✅
-
-Core auth pipeline so the frontend can log in. No storage ops yet.
-
-- [x] `IUserService` impl + `UserService` (EF Core queries)
-- [x] `IAuthService` impl + `JwtService` (token issue/verify, 2FA TOTP via Otp.NET)
-- [x] JWT middleware: `OnMessageReceived` strips no-prefix token, validates, sets `HttpContext.User`
-- [x] `AuthEndpoints.cs` — `/api/auth/*`:
-  - [x] `POST /api/auth/login` — username/password → token (+ 2FA flow)
-  - [x] `POST /api/auth/login/2fa` — TOTP verification
-  - [x] `POST /api/auth/logout`
-  - [x] `GET  /api/auth/me` — current user
-  - [x] `POST /api/auth/2fa/generate` — generate TOTP secret + QR (QRCoder)
-  - [x] `POST /api/auth/2fa/verify`
-  - [x] `POST /api/auth/hash_password` — admin only
-- [x] `MeEndpoints.cs` — `/api/me/*`:
-  - [x] `POST /api/me/update` — update profile (username, password)
-  - [x] `POST /api/me/2fa`
-  - [x] `GET  /api/me/sessions` (placeholder — Phase 16)
-  - [x] `DELETE /api/me/sessions/:id` (placeholder — Phase 16)
-- [x] Admin user auto-seed on first run (`AdminUsername`/`AdminPassword` config)
-- [x] Tests: `UserServiceTests` (7), `JwtServiceTests` (6) — 15/15 passing
-
-## Phase 3 — Storage Management & Driver Loading ✅
-
-Admin CRUD for storages + driver instantiation.
-
-- [x] `IStorageService` impl + `StorageService`
-- [x] `MountService.LoadAllAsync` — instantiate drivers, call `InitAsync`, register in `MountFileSystem`
-- [x] `AdminEndpoints.cs` — `/api/admin/*`（已登录即可，单用户产品没有角色）：
-  - [x] `GET  /api/admin/storage/list`
-  - [x] `GET  /api/admin/storage/get?id=`
-  - [x] `POST /api/admin/storage/create`
-  - [x] `POST /api/admin/storage/update`
-  - [x] `POST /api/admin/storage/delete`
-  - [x] `POST /api/admin/storage/disable` / `enable`
-  - [x] `GET  /api/admin/driver/list` — available drivers + config schema
-  - [x] `GET  /api/admin/driver/names`
-  - [x] `GET  /api/admin/driver/info?driver=`
-  - [x] `POST /api/admin/storage/load_all` — reload all storages
-  - [x] ~~`GET /api/admin/user/list|create|delete`~~ — 随多用户语义移除（2026-11-16）；保留 `user/get`、`user/update`、`reset_admin_password`、`cancel_2fa`
-  - [x] `GET  /api/admin/setting/list` (placeholder — Phase 14)
-- [x] `LocalDriver` full impl (PhysicalFileSystem + SubFileSystem, config schema)
-- [x] Tests: `StorageServiceTests` (9), `LocalDriverTests` (4) — 13/13 passing
-
-## Phase 4 — Filesystem Operations ✅
-
-The core `/api/fs/*` surface — list, mkdir, rename, copy, move, delete, upload, download.
-
-- [x] `IFileSystemService` impl + `FileSystemService` (routes to mounted `DriverBase`)
-- [x] `FsEndpoints.cs` — `/api/fs/*`:
-  - [x] `POST /api/fs/list` — `{ path, password?, page?, per_page?, refresh? }`
-  - [x] `POST /api/fs/get` — `{ path, password? }` (file/folder detail)
-  - [x] `POST /api/fs/mkdir`
-  - [x] `POST /api/fs/rename`
-  - [x] `POST /api/fs/copy`
-  - [x] `POST /api/fs/move`
-  - [x] `POST /api/fs/remove`
-  - [x] `PUT  /api/fs/put` — upload (stream + multipart, `IFileSystemUploader`)
-  - [x] `POST /api/fs/link` — generate direct link (`IFileSystemLinkProvider`, 501 if unsupported)
-  - [x] `POST /api/fs/dirs` — recursive directory list (for move/copy dialog)
-  - [x] `POST /api/fs/rename_batch` — batch rename
-  - [x] `POST /api/fs/remove_empty_directory`
-  - [x] `POST /api/fs/search` — recursive keyword search with pagination
-  - [x] `GET  /api/fs/archive/meta` — supported archive extensions
-  - [x] `POST /api/fs/archive/list` — list archive entries (501 if unsupported)
-  - [x] `POST /api/fs/archive/decompress` — extract archive (501 if unsupported)
-- [x] `SignEndpoints.cs` — signed URL handlers:
-  - [x] `GET /d/*path` — signed download (GET + HEAD)
-  - [x] `GET /p/*path` — signed preview/proxy (GET + HEAD)
-  - [x] `GET /ad/*path` — signed archive list (501 until driver supports `IFileSystemArchiveReader`)
-  - [x] `GET /ap/*path` — signed archive proxy (GET + HEAD)
-  - [x] `GET /ae/*path` — signed archive extract (501 until driver supports `IFileSystemArchiveDecompress`)
-- [x] Tests: `FileSystemServiceTests` — 17/17 passing (list, get, mkdir, rename, move, copy, remove, put, dirs, search, archive meta, link)
-
-## Phase 5 — Sharing（已移除）
-
-> 2026-11-16 起项目定位为个人资源管理：分享系统、站内信、guest 账号、角色/权限位/BasePath 一并移除。
-> `/api/share/*`、`/sd/*`、`/sad/*`、`/api/me/message/*`、`/api/admin/message/*` 不再注册，
-> 相关服务/实体删除，表由迁移 `RemoveSharingAndMessage` / `RemoveMultiUserColumns` 清理。
-> 用户方面只有管理台的「用户管理」页：列表 + 编辑（`/admin/user/list`、`/admin/user/update`），
-> 新增 / 禁用 / 删除账号仍未开放。
-
-- [x] `PublicEndpoints.cs` — `/api/public/*`:
-  - [x] `GET/POST /api/public/settings`
-  - [x] `GET/POST /api/public/archive_extensions`
-  - [x] `GET/POST /api/public/offline_download_tools`
-
-## Phase 6 — Tasks & Offline Download
-
-- [x] `ITaskService` impl + `TaskService` (in-memory task store with progress tracking)
-- [x] `TaskEndpoints.cs` — `/api/task/*`:
-  - [x] `GET  /api/task/undone`
-  - [x] `GET  /api/task/done`
-  - [x] `GET  /api/task/info?tid=`
-  - [x] `POST /api/task/cancel?tid=`
-  - [x] `POST /api/task/delete?tid=`
-  - [x] `POST /api/task/clear_done`
-  - [x] `POST /api/task/retry?tid=`
-- [x] Offline download tools (`IOfflineDownloadTool`):
-  - [x] `POST /api/fs/add_offline_download` — wired through `IFileSystemService.AddOfflineDownloadAsync` (returns 501 until tools registered)
-  - [x] `GET  /api/fs/torrent/list` — 501
-  - [x] `GET  /api/fs/torrent/info` — 501
-  - [x] `POST /api/fs/torrent/add` — 501
-  - [x] `POST /api/fs/torrent/cancel` — 501
-- [x] Tests: `TaskServiceTests` — 12 tests covering create/cancel/retry/delete/clear/done/undone
-
-## Phase 7 — Admin: Account, Settings, Meta ✅
-
-- [x] `AdminEndpoints.cs` (continued):
-  - [x] ~~`GET /api/admin/user/list`~~ / ~~`POST /api/admin/user/create`~~ / ~~`POST /api/admin/user/delete`~~ — 随多用户语义移除（2026-11-16）
-  - [x] `GET  /api/admin/user/get?id=`
-  - [x] `POST /api/admin/user/update`
-  - [x] `POST /api/admin/user/cancel_2fa`
-  - [x] `POST /api/admin/user/set_password`
-  - [x] `POST /api/admin/user/reset_admin_password`
-  - [x] `GET  /api/admin/setting/list`
-  - [x] `POST /api/admin/setting/save`
-  - [x] `GET  /api/admin/setting/get?keys=`
-  - [x] `POST /api/admin/setting/set`
-  - [x] `POST /api/admin/meta/list`
-  - [x] `POST /api/admin/meta/get`
-  - [x] `POST /api/admin/meta/save`
-  - [x] `POST /api/admin/meta/delete`
-- [x] ~~`IMessageService` impl + `MessageService`~~ — 随站内信系统一并移除（2026-11-16，单用户定位）
-- [x] `IScanService` impl + `ScanService`:
-  - [x] `POST /api/admin/scan/:path`
-  - [x] `POST /api/fs/scan`
-- [x] Tests: `UserServiceTests`, `SettingServiceTests`, `MetaServiceTests`
-
-## Phase 8 — Drivers: S3, WebDAV, FTP/SFTP/SMB
-
-- [x] `S3Driver` (Minio client) — read/write/list/upload
-  - [x] `S3FileSystem` — `FileSystem` over S3 with prefix-based path mapping, directory markers, streaming uploads
-  - [x] `IFileSystemUploader` + `IFileSystemLinkProvider` implemented
-  - [x] Config: `endpoint`, `region`, `access_key_id`, `secret_access_key`, `bucket`, `root_folder_path`, `use_ssl`, `session_token`
-- [x] `WebDAVDriver` (WebDav.Client) — read/write/list/upload
-  - [x] `WebDavFileSystem` — PROPFIND/MKCOL/DELETE/PUT/MOVE backed VFS
-  - [x] `IFileSystemUploader` + `IFileSystemLinkProvider` (direct URL) implemented
-  - [x] Config: `endpoint`, `root_folder_path`, `username`, `password`, `use_basic_auth`
-- [x] `FtpDriver` (FluentFTP)
-  - [x] `FtpFileSystem` — async FTP client with streaming open read/write
-  - [x] `IFileSystemUploader` implemented
-  - [x] Config: `host`, `port`, `username`, `password`, `root_folder_path`, `use_tls`
-- [x] `SftpDriver` (SSH.NET)
-  - [x] `SftpFileSystem` — SFTP client with password or private-key auth
-  - [x] `IFileSystemUploader` implemented
-  - [x] Config: `host`, `port`, `username`, `password`, `private_key`, `private_key_passphrase`, `root_folder_path`
-- [x] `SmbDriver` (SMBLibrary) — basic stub
-  - [x] Config schema declared; uses `MemoryFileSystem` placeholder pending full SMB2Client integration
-  - [x] Config: `host`, `port`, `username`, `password`, `share`, `domain`, `root_folder_path`
-- [x] Driver extension interfaces: `IFileSystemUploader`, `IFileSystemLinkProvider`, `IFileSystemWithDetails`
-- [x] `NetworkFileSystemBase` — shared base for network-backed filesystems (symlinks/attributes/watchers unsupported, default copy/move/enumerate)
-- [x] Tests: `DriverTests` — 21 tests covering metadata, config schema, validation, and link generation (no live servers required) — 96/96 passing
-
-## Phase 9 — Cloud Drivers
-
-- [ ] `AliyundriveDriver`, `BaiduNetdiskDriver`, `115Driver`, `QuarkDriver`, `PikpakDriver`, `ThunderDriver`, `OneDriveDriver`, `GoogleDriveDriver`, `DropboxDriver`, `TeraboxDriver`, `WeiyunDriver`, `MegaDriver`, `LanzouDriver`
-- [ ] Token refresh plumbing (per-driver `TokenManager`)
-- [ ] Tests: mock HTTP responses per driver
-
-## Phase 10 — S3 Gateway
-
-- [x] `S3Endpoints.cs` — `/s3` — S3-compatible API (list buckets, get/put/delete objects, head object)
-- [x] Auth: passthrough to OpenList JWT (Authorization header accepted)
-- [x] Tests: `S3EndpointsTests` — integration tests via `TestWebAppFactory`
-
-## Phase 11 — WebDAV Server
-
-- [x] `WebDavEndpoints.cs` — `/dav` — full WebDAV (OPTIONS, PROPFIND, PROPPATCH, GET, HEAD, PUT, MKCOL, DELETE, MOVE, COPY, LOCK/UNLOCK)
-- [x] Basic auth → OpenList user (via `UserService` password verification)
-- [x] Tests: `WebDavEndpointsTests` — integration tests via `TestWebAppFactory`
-
-## Phase 12 — FTP/SFTP Hosted Servers
-
-- [x] FTP hosted service (FubarDev.FtpServer) — `FtpHostedService` + `OpenListFtpMembershipProvider` + `MountUnixFileSystem` bridge, disabled by default
-- [x] SFTP hosted service stub (SSH.NET has no server impl) — `SftpHostedService` logs warning, disabled by default
-- [x] Auth bridge to OpenList users (`IMembershipProvider` → `UserService`)
-- [x] Virtual filesystem in-house (`MountUnixFileSystem` adapts `MountFileSystem` to `IUnixFileSystem`)
-
-## Phase 13 — Search Index ✅
-
-- [x] `ISearchService` + impl — `database` 后端已持久化到 `x_search_index` 表；`bleve` 后端未实现（`search_index=bleve` 回退为文件系统搜索）
-- [x] `POST /api/fs/search` — 关键字路径搜索（数据库 LIKE / 实时文件系统）
-- [x] `POST /admin/index/{build,update,stop,clear}` + `GET /admin/index/progress`
-- [x] 启动时恢复索引状态（镜像 Go `bootstrap.InitIndex`）— `SearchService.InitIndexAsync` 载入持久化进度、把崩溃遗留的 `running` 状态复位为 `idle`，使增量更新在重启后保持启用。不做全量自动重建（与 Go 一致）
-- [x] 文件操作时增量索引 — `auto_update_index` 设置 + `IObjsUpdateHooks`（发布/订阅）解耦 `FileSystemService` 写操作与 `SearchService` 增量更新（增/删/改路径局部重建）
-- [x] 搜索结果访问控制（镜像 Go `search.go` SearchFiltered）— `SearchAsync(req, user)` 按最近 `Meta`（隐藏正则 / 目录密码）过滤结果，匿名访客受限、已登录放行（BasePath 与读用户白名单已随多用户语义移除）
-- [x] 增量更新按父目录串行化（镜像 Go `internal/search/update_lock.go`）— 静态 `Dictionary<parent, UpdateLock>`（信号量+引用计数）排队同一父目录的差集更新，不同父目录可并行，避免并发写表冲突
-
-## Phase 14 — Archive Support ✅
-
-- [x] `IFileSystemArchiveReader` impl — `SharpCompressArchiveSupport` on `LocalDriver`（zip/rar/7z/tar/gz）
-- [x] `IFileSystemArchiveDecompress` impl — 解压到路径（ZipSlip 防护）
-- [x] `/ad/`, `/ap/`, `/ae/` signed archive endpoints
-- [x] Tests: `SignEndpointsTests` / `FsEndpointsTests` 覆盖归档路由
-
-## Phase 15 — 2FA, WebAuthn, SSO ✅
-
-- [x] TOTP 2FA (Otp.NET) — `/api/auth/login/2fa`、`/api/auth/2fa/*`（Phase 2 已实现）
-- [x] WebAuthn (`/api/authn/*`) via Fido2:
-  - [x] `GET  /api/authn/webauthn_begin_login`
-  - [x] `POST /api/authn/webauthn_finish_login`
-  - [x] `GET  /api/authn/webauthn_begin_registration`
-  - [x] `POST /api/authn/webauthn_finish_registration`
-  - [x] `GET  /api/authn/getcredentials` + `POST /api/authn/delete_authn`（凭据管理）
-- [x] SSO (`/api/auth/sso*`) — `ISsoService`（`/sso_callback`、`/get_sso_id`、`/sso_get_token`；禁用时 403）
-- [x] LDAP (`/api/auth/login/ldap`) — `JwtService.LoginLdapAsync`（未配置 LDAP 时 501）
-
-## Phase 16 — Rate Limiting, Middleware, Polish ✅
-
-- [x] `RateLimitMiddleware` — 字节级令牌桶限流（镜像 Go `rate.Limiter` + `stream`）：全局并发闸门 `MaxAllowedMiddleware`（`MaxConnections`）、下载/上传速率限制（`RateLimitMiddleware` + `RateLimitManager` 从设置表刷新 client/server × download/upload 四组限速）；值 `<=0` 表示不限速
-- [x] `CorsMiddleware` — 用内置 `UseCors`（AllowAnyOrigin/Method/Header + 暴露 Content-Range 等头）替代自定义中间件
-- [x] `LoggingMiddleware` — Serilog：console sink + 文件滚动（`MaxSize/MaxBackups/MaxAge` 对齐 Go lumberjack）；`RequestLogMiddleware` 支持 CIDR/路径/方法过滤（`Log.Filter`，镜像 Go `skiperDecider`）
-- [x] `ErrorHandlingMiddleware` — 全局异常 → `Resp<T>` JSON（500 internal server error；`BadHttpRequestException` → 400），镜像 Go `gin.Recovery`
-- [ ] Mapster `MappingConfig.Configure()` — 包已引用，但 **从未调用**（对象映射为手写 DTO 转换）
-- [x] Swagger 已接入（`/swagger`，Development only）
-- [x] Scalar（`/scalar`）— 已接入（指向 `/swagger/v1/swagger.json`，Development only）
-- [x] Config validation on startup — `AppConfiguration.Validate()`：数据库类型 / HTTP·HTTPS 端口 / MaxConnections / search_index 后端 / 日志参数非法即中止启动
-
-## Phase 17 — Frontend Contract Alignment ✅
-
-- [x] `/api/*` 响应与前端 TS 类型对齐（对照 `Openlist-Frontend` v4.2.5，git submodule `feae2d0`）
-- [x] SPA fallback 服务 `frontend/`（产物落在 frontend 根，`MapFallback` + 静态文件）
-- [x] Dev proxy（`frontend/` `pnpm dev` → `localhost:5244`）
-- [x] End-to-end smoke：登录 → list → 上传 → 分享（2026-08-16 运行时冒烟验证）
+- **云驱动**：仅移植 `AliyundriveOpen`（完整读写）与 `Pan115` / `PikPak`（只读云下载来源），Go 版其余云盘驱动尚未移植。
+- **BitTorrent**：没有内置下载引擎；`/api/fs/torrent/*` 仅部分实现（解析 / 秒传），其余返回 501。
+- **媒体扩展规划**：Jellyfin 客户端兼容（P1–P3）、通用数据源引擎、高价值媒体路线图尚未全部实施。
+- **搜索索引**：仅 `database` 后端；`bleve` 未实现，配置为 `bleve` 时回落实时文件系统搜索。
+- **驱动扩展接口**：`IFileSystemDirectUploader`、`IFileSystemWithDetails` 已定义但暂无驱动实现。
+- **单用户模型**：分享、站内信、多用户 CRUD 与角色权限体系已移除。
 
 ---
 
-## Progress Log
+## 参考与致谢
 
-| Date | Phase | Summary |
-|---|---|---|
-| 2026-06-22 | Phase 1 | Skeleton: 5 projects, `Resp<T>`, models, `DriverBase`, `OpenListDbContext`, `MountService`, `LocalDriver` skeleton, `Program.cs`, `/ping`, smoke tests. `dotnet build` green. |
-| 2026-06-22 | Phase 2 | Auth: `UserService` (PBKDF2-SHA256), `JwtService` (HS256 + TOTP 2FA), `AuthEndpoints` (`/api/auth/*`), `MeEndpoints` (`/api/me/*`), `DbInitializer` (admin seed), JWT middleware (no-prefix token). 15/15 tests passing. |
-| 2026-06-22 | Phase 3 | Storage: `StorageService` (CRUD + enable/disable), `MountService` (MountFileSystem, auto-discovery, load/unload), `LocalDriver` (PhysicalFileSystem + SubFileSystem), `AdminEndpoints` (`/api/admin/storage|driver|user/*`). 28/28 tests passing. |
-| 2026-06-23 | Phase 4 | Filesystem: `FileSystemService` (list/get/mkdir/rename/move/copy/remove/put/dirs/search/archive/link via Zio MountFileSystem), `FsEndpoints` (`/api/fs/*`), `ClaimsPrincipal.ToUser()` extension. 50/50 tests passing. |
-| 2026-06-23 | Phase 7 | Admin: `SettingService` (CRUD + public filter + archive exts), `MetaService` (path metadata CRUD), `MessageService` (admin↔user messaging), `ScanService` (background directory scan with progress). Extended `AdminEndpoints` (user/set_password, setting, meta, message, scan), `MeEndpoints` (message unread/list/read), `FsEndpoints` (/scan). Added `Message` model + DbSet. 76/76 tests passing. |
-| 2026-06-23 | Phase 10-12 | S3 Gateway (`S3Endpoints` — list buckets, get/put/head/delete objects, JWT passthrough auth), WebDAV Server (`WebDavEndpoints` — OPTIONS/PROPFIND/PROPPATCH/GET/HEAD/PUT/MKCOL/DELETE/MOVE/COPY/LOCK/UNLOCK, Basic auth via `UserService`), FTP hosted service (`FtpHostedService` + `OpenListFtpMembershipProvider` + `MountUnixFileSystem` bridge via FubarDev.FtpServer), SFTP stub (`SftpHostedService` — SSH.NET has no server). Fixed `FileSystemService.PutStreamAsync` sync IO → async. `TestWebAppFactory` integration test infra with per-factory temp SQLite DB + Local storage mount. 116/116 tests passing. |
-| 2026-06-24 | Phase 6 | Tasks & Offline Download: `TaskService` (in-memory task store with progress tracking, cancel/retry/delete/clear), `TaskEndpoints` (`/api/task/undone|done|info|cancel|delete|clear_done|retry`), `FsEndpoints` additions (`/api/fs/add_offline_download` + 4 `/api/fs/torrent/*` 501 stubs). 128/128 tests passing (12 new `TaskServiceTests`). |
-| 2026-07-16 | API 对齐基线 | P0/P1 对齐修复: `/auth/logout` GET+POST、guest 访问 `/fs/{list,get,dirs,search}`、`torrent/generate` stub、`/ad /ap /ae` 签名归档路由、`/sad` 共享归档下载、WebDAV LOCK/UNLOCK (`IWebDavLockStore`)。新增 `docs/api-diff.md` 差异分析。 |
-| 2026-08-16 | API 对齐 P0+P1+P2 | 对照 Go main/前端 v4.2.5: Multipart 分片上传 5 端点、消息 send 体形兼容、归档驱动 (SharpCompress, LocalDriver)、MCP 端点 (`/mcp`, Streamable HTTP)、Go Any 方法兼容 (GET+POST)、`/fs/regex_rename`、`/fs/link` admin-only、`/api/admin/task/*` 别名、`/debug/*`、`set_guangyapan`。前端修复为 `Openlist-Frontend` v4.2.5 git submodule。详见 `docs/alignment-plan.md`。 |
-| 2026-08-28 | Implementation Plan 状态同步 | 按源码核对勾选状态：Phase 4 (SignEndpoints)、5 (Sharing)、14 (Archive)、15 (2FA/WebAuthn/SSO)、17 (前端对齐) 全部完成；Phase 13 标记 database 后端完成（bleve/自动重建/增量未实现）；Phase 16 明确限流/Serilog/错误处理/Mapster/Scalar/配置校验仍未实现。 |
-| 2026-08-28 | Phase 13 + Phase 16 | Phase 13：增量索引钩子（`auto_update_index` 设置 + `IObjsUpdateHooks` 发布/订阅 + `FileSystemService` 写操作触发局部重建/删除清理）+ 启动时 `InitIndexAsync` 恢复进度（镜像 Go `bootstrap.InitIndex`）。Phase 16：字节级令牌桶限流（`RateLimiter`/`RateLimitManager`/`RateLimitMiddleware`/`MaxAllowedMiddleware`）、Serilog 请求日志（`RequestLogMiddleware` CIDR/路径/方法过滤 + 文件滚动）、`ErrorHandlingMiddleware`（`Resp<T>` 错误封装）、`AppConfiguration.Validate()` 启动校验、Scalar API 文档。Mapster 仍未接入。新增 `MiddlewareTests`（限流/日志过滤/异常处理/并发闸门/配置校验）。206/207 测试通过（1 skip 为已知 WebDAV 挂起）。 |
-| 2026-08-28 | 搜索访问控制 + multipart gating/GC | 按 Go 参考同步：① 搜索访问控制过滤（`SearchAsync(req,user)` 按 BasePath + Meta 隐藏/读用户/密码过滤，镜像 `search.go` SearchFiltered）；② 增量更新按父目录串行化（镜像 `update_lock.go`，静态 per-parent 锁）；③ multipart 设置门控（`multipart_enabled` 403 / `multipart_chunk_size` 上限 + 1 MB 下限）与 chunk 请求体有界排空；④ multipart 会话 GC（滑动 TTL 30min + 启动孤儿临时目录清扫，`Program.cs` `StartGc`）；⑤ `move_task_threads_num` 默认设置。新增 `MultipartUploadServiceTests`，扩展 `SearchServiceTests`/`SettingServiceTests`。222/223 测试通过（1 skip 为已知 WebDAV 挂起）。 |
-| 2026-10-05 | 移除 Zio 依赖，自研 VFS | 完全移除第三方 `Zio` 0.24.0，在 `OpenList.Core/Vfs` 下自建虚拟文件系统（命名空间 `OpenList.Vfs`）：`UPath`（不可变路径值类型，构造时归一化重复斜杠/`.`/`..`）、`IFileSystem` + `FileSystem` 抽象基类（公共方法做校验、`*Impl` 虚方法做 I/O）、`MountFileSystem`（最长前缀挂载路由）、`SubFileSystem`、`PhysicalFileSystem`（含 Windows 盘符映射）、`MemoryFileSystem`、`FileSystemEntry`/`FileEntry`/`DirectoryEntry`。枚举 `SearchOption` 更名 `SearchDepth` 以避开与 `System.IO` 的冲突。同步将 `ZioDriverBase`→`DriverBase`、`ZioMountService`→`MountService`（含文件重命名）、`ZioUnixFileSystem`→`MountUnixFileSystem`。337/338 测试通过（1 skip 为已知 WebDAV 挂起）。 |
+- [OpenList](https://github.com/OpenListTeam/OpenList) — 文件 / 驱动 / 协议层的行为基准
+- [Peach](https://github.com/peach-mitao/peach) — 媒体库门面与个人媒体中心的产品模型参考
