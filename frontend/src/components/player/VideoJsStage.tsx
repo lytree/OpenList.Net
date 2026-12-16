@@ -1,3 +1,4 @@
+import { usePlaybackTools } from "./usePlaybackTools"
 import {
   computed,
   defineComponent,
@@ -27,14 +28,7 @@ import type { DanmakuItem } from "./danmaku/types"
 import DanmakuLayer from "./DanmakuLayer"
 import { CONTROL_BAR_CHILDREN, installPlayerSkin } from "./skin"
 import type { PlayerSubtitleTrack } from "./types"
-import {
-  detectPlaybackCapabilities,
-  extractSignFromSource,
-  resolveInitialQuality,
-  resolveOriginalSource,
-  sourceMimeType,
-} from "./playbackPlan"
-import { fsPlaybackPlan, fsVideoQualities, type PlaybackPlanData, type VideoQualityOption } from "~/api/fs"
+import { resolveVideo, type VideoQualityOption, type VideoQualitiesData } from "~/api/fs"
 
 /**
  * Video.js 播放舞台。
@@ -61,6 +55,16 @@ installPlayerSkin(videojs)
 export const PLAYBACK_RATES = [0.5, 0.75, 1, 1.25, 1.5, 2]
 
 type VjsPlayer = ReturnType<typeof videojs>
+
+/** 按地址后缀猜 MIME：签名代理地址可能没有扩展名，此时按 MP4 处理。 */
+function guessType(src: string): string {
+  const path = src.split("?")[0]!.toLowerCase()
+  if (path.endsWith(".m3u8")) return "application/x-mpegURL"
+  if (path.endsWith(".mpd")) return "application/dash+xml"
+  if (path.endsWith(".webm")) return "video/webm"
+  if (path.endsWith(".ogv") || path.endsWith(".ogg")) return "video/ogg"
+  return "video/mp4"
+}
 
 /** 秒 → mm:ss / h:mm:ss（时间轴悬浮提示用）。 */
 function formatClock(seconds: number): string {
@@ -102,6 +106,7 @@ export default defineComponent({
     /** 画面旋转角度（0/90/180/270）。 */
     rotation: { type: Number, default: 0 },
     /** 条目 id：取时间轴精灵图；>0 才有「拉取并保存弹幕」的能力。 */
+    fileId: { type: Number, default: 0 },
     itemId: { type: Number, default: 0 },
     /** 正在播的文件 VFS 路径：弹幕落盘时按它取名。 */
     filePath: { type: String, default: "" },
@@ -134,6 +139,8 @@ export default defineComponent({
     progress: (_seconds: number, _duration: number) => true,
     /** 用户拖动 / 跳转。 */
     seek: () => true,
+    paused: (_seconds: number) => true,
+    progressResume: () => true,
     ended: () => true,
     /** 所有恢复手段都失败：参数是最接近的原因文本（可能为空）。 */
     error: (_reason: string) => true,
@@ -154,107 +161,18 @@ export default defineComponent({
     let player: VjsPlayer | null = null
     let startAtConsumed = false
 
-    // ---- 统一播放决策（/fs/playback_plan）与清晰度（按需转码） --------------
+    // ---- 清晰度（按需转码）与换源恢复 --------------------------------------
     /** 当前文件可用的转码档位；空数组表示不渲染清晰度入口（云盘 / 挂载关闭 / 无 ffmpeg）。 */
+    const probe = ref<VideoQualitiesData["probe"]>()
+    const audioIndex = ref(0)
+    const burnIndex = ref(-1)
+    const suggested = ref("original")
     const qualities = ref<VideoQualityOption[]>([])
-    /** 当前播放档位：<c>original</c> 表示直接播原文件（或计划给出的 Remux / 仅音频转码流）。 */
+    /** 当前播放档位：<c>original</c> 表示直接播原文件。 */
     const qualityId = ref("original")
     const qualityOpen = ref(false)
     /** 请求序号：切集很快时丢弃上一集的迟到响应。 */
     let qualityRequest = 0
-    /**
-     * 当前文件的统一播放计划；null 表示未探测成功（远端盘 / 无 ffmpeg / 请求失败），
-     * 此时退回父组件给的原地址，与接入计划之前的行为一致。
-     */
-    let plan: PlaybackPlanData | null = null
-    let planRequest = 0
-    /** 文件级请求序号：`beginPlayback` 等异步结果回来时用于丢弃旧文件的响应。 */
-    let fileRequest = 0
-    /** 播放器 ready 之前只记录状态，不发起换源（ready 后再统一起播）。 */
-    let playerReady = false
-
-    async function loadPlan() {
-      const path = props.filePath
-      const ticket = ++planRequest
-      plan = null
-      if (!path) return
-      try {
-        const resp = await fsPlaybackPlan(path, detectPlaybackCapabilities(), {
-          sign: extractSignFromSource(props.src),
-        })
-        if (ticket !== planRequest) return
-        plan = resp.code === 200 && resp.data?.ok ? resp.data : null
-      } catch {
-        if (ticket === planRequest) plan = null
-      }
-    }
-
-    async function loadQualities() {
-      const path = props.filePath
-      const ticket = ++qualityRequest
-      if (!path) {
-        qualities.value = []
-        syncControlStates()
-        return
-      }
-      const resp = await fsVideoQualities(path)
-      if (ticket !== qualityRequest) return
-      qualities.value = resp.code === 200 && resp.data?.enabled ? (resp.data?.qualities ?? []) : []
-      syncControlStates()
-    }
-
-    /**
-     * 新文件起播：并行取统一播放计划与可用清晰度，再按计划决定初始档位与地址。
-     * 计划失败或未接入（远端盘 / 无 ffmpeg）时 `resolveInitialQuality` 返回原画、
-     * `resolveOriginalSource` 返回原地址，行为与之前完全一致。
-     */
-    async function beginPlayback() {
-      const ticket = ++fileRequest
-      // 档位列表只影响清晰度菜单，不阻塞起播；计划结果决定用哪个地址起播。
-      const qualityJob = loadQualities()
-      await loadPlan()
-      if (ticket !== fileRequest) return
-      const initial = resolveInitialQuality(plan)
-      qualityId.value = initial
-      qualityOpen.value = false
-      syncControlStates()
-      switchSource(initial, { time: 0, play: props.autoplay })
-      void qualityJob
-    }
-
-    /** 当前档位的显示名（原画 / 1080P），用于控制条按钮。 */
-    function qualityLabel(): string {
-      if (qualityId.value === "original") return t("media.quality_original")
-      return qualities.value.find((entry) => entry.id === qualityId.value)?.label ?? "HD"
-    }
-
-    /** 「原画」档的地址：Direct Play 是原地址，Remux / 仅音频转码用计划给出的流式地址。 */
-    function originalSource(): string {
-      return resolveOriginalSource(props.src, plan)
-    }
-
-    /** 把原文件地址改写成 HLS 地址（保留签名等全部 query）。 */
-    function qualitySrc(id: string): string {
-      if (id === "original") return originalSource()
-      const url = new URL(props.src, location.origin)
-      url.searchParams.set("type", "hls")
-      url.searchParams.set("q", id)
-      url.searchParams.delete("seg")
-      return url.origin === location.origin ? `${url.pathname}${url.search}` : url.toString()
-    }
-
-    /** 第 `attempt` 次尝试的地址：重试时加 nonce，避免浏览器 / 中间层复用上一次的失败结果。 */
-    function sourceFor(id: string, attempt: number): string {
-      const base = id === "original" ? originalSource() : qualitySrc(id)
-      if (attempt <= 0) return base
-      const url = new URL(base, location.origin)
-      url.searchParams.set("_r", String(attempt))
-      return url.origin === location.origin ? `${url.pathname}${url.search}` : url.toString()
-    }
-
-    function typeFor(id: string): string {
-      return id === "original" ? sourceMimeType(originalSource()) : "application/x-mpegURL"
-    }
 
     /**
      * 换源重试预算（毫秒）：第一档给网络抖动 / 分片临时 5xx，第二档给「刚才那一下太急」。
@@ -286,73 +204,79 @@ export default defineComponent({
       seq: 0,
       qualityId: "original",
       restore: 0,
-      // 与首次加载的起播意图保持一致（autoplay 场景出错重试后仍应续播）
-      wasPlaying: props.autoplay,
+      wasPlaying: false,
       rate: 1,
       attempt: 0,
     }
 
-    /** 自动播放被浏览器策略拦下时的提示文案（静音起播成功 / 必须手动点击）。 */
-    const autoplayNotice = ref("")
-    let autoplayNoticeTimer: ReturnType<typeof setTimeout> | null = null
-
-    function showAutoplayNotice(text: string) {
-      autoplayNotice.value = text
-      if (autoplayNoticeTimer) clearTimeout(autoplayNoticeTimer)
-      autoplayNoticeTimer = setTimeout(() => {
-        autoplayNotice.value = ""
-        autoplayNoticeTimer = null
-      }, 5000)
-    }
-
-    function clearAutoplayNotice() {
-      if (autoplayNoticeTimer) {
-        clearTimeout(autoplayNoticeTimer)
-        autoplayNoticeTimer = null
-      }
-      autoplayNotice.value = ""
-    }
-
-    /**
-     * 起播并处理浏览器的自动播放拦截（`NotAllowedError`）：
-     * 无用户手势时拒绝有声自动播放 → 回落为静音起播 → 静音仍被拒才提示用户点击播放。
-     * 其它错误不在这里处理，交给 Video.js 的 error 链路走重试 / 报错。
-     */
     function requestPlay(p: VjsPlayer) {
-      let attempt: Promise<void> | undefined
-      try {
-        attempt = p.play()
-      } catch (error) {
-        handlePlayRejection(p, error)
+      void p.play()?.catch((error: unknown) => {
+        if ((error as { name?: string })?.name === "NotAllowedError" && !p.muted()) {
+          p.muted(true)
+          void p.play()?.catch(() => undefined)
+        }
+      })
+    }
+
+    async function loadQualities() {
+      const path = props.filePath
+      const ticket = ++qualityRequest
+      probe.value = undefined
+      audioIndex.value = 0
+      burnIndex.value = -1
+      if (!path || props.src.includes("/api/media/items/")) {
+        qualities.value = []
+        syncControlStates()
         return
       }
-      if (attempt && typeof attempt.then === "function") {
-        void attempt.then(
-          () => clearAutoplayNotice(),
-          (error: unknown) => handlePlayRejection(p, error),
-        )
-      }
+      const resp = await resolveVideo(path, props.itemId, props.fileId)
+      if (ticket !== qualityRequest) return
+      probe.value = resp.code === 200 ? resp.data?.probe : undefined
+      suggested.value = resp.data?.mode ?? "original"
+      syncTracks()
+      const preferred = localStorage.getItem("media.audioLanguage")
+      audioIndex.value = probe.value?.audio.find(a => preferred && a.language === preferred)?.index ?? 0
+      qualities.value = resp.code === 200 && resp.data?.enabled ? (resp.data?.qualities ?? []) : []
+      syncControlStates()
     }
 
-    function handlePlayRejection(p: VjsPlayer, error: unknown) {
-      if ((error as { name?: string } | null)?.name !== "NotAllowedError") return
-      if (!p.muted()) {
-        p.muted(true)
-        let retry: Promise<void> | undefined
-        try {
-          retry = p.play()
-        } catch {
-          retry = undefined
-        }
-        if (retry && typeof retry.then === "function") {
-          void retry.then(
-            () => showAutoplayNotice(t("media.autoplay_muted")),
-            () => showAutoplayNotice(t("media.autoplay_blocked")),
-          )
-          return
-        }
+    /** 当前档位的显示名（原画 / 1080P），用于控制条按钮。 */
+    function qualityLabel(): string {
+      if (qualityId.value === "audio" || qualityId.value === "remux") return "MP4"
+      if (qualityId.value === "auto") return t("media.auto_quality")
+      if (qualityId.value === "original") return t("media.quality_original")
+      return qualities.value.find((entry) => entry.id === qualityId.value)?.label ?? "HD"
+    }
+
+    /** 把原文件地址改写成 HLS 地址（保留签名等全部 query）。 */
+    function qualitySrc(id: string): string {
+      if (id === "original") return props.src
+      const url = new URL(props.src, location.origin)
+      if (id === "audio" || id === "remux") {
+        url.searchParams.set("type", id)
+        url.searchParams.set("track", String(audioIndex.value))
+        return url.toString()
       }
-      showAutoplayNotice(t("media.autoplay_blocked"))
+      url.searchParams.set("type", "hls")
+      url.searchParams.set("q", id)
+      url.searchParams.set("audio", String(audioIndex.value))
+      if (burnIndex.value >= 0) url.searchParams.set("burn", String(burnIndex.value))
+      url.searchParams.delete("seg")
+      return url.origin === location.origin ? `${url.pathname}${url.search}` : url.toString()
+    }
+
+    /** 第 `attempt` 次尝试的地址：重试时加 nonce，避免浏览器 / 中间层复用上一次的失败结果。 */
+    function sourceFor(id: string, attempt: number): string {
+      const base = id === "original" ? props.src : qualitySrc(id)
+      if (attempt <= 0) return base
+      const url = new URL(base, location.origin)
+      url.searchParams.set("_r", String(attempt))
+      return url.origin === location.origin ? `${url.pathname}${url.search}` : url.toString()
+    }
+
+    function typeFor(id: string): string {
+      if (id === "audio" || id === "remux") return "video/mp4"
+      return id === "original" ? guessType(props.src) : "application/x-mpegURL"
     }
 
     /**
@@ -436,6 +360,12 @@ export default defineComponent({
         return
       }
 
+      if (context.qualityId === "original" && suggested.value !== "original" && qualities.value.length) {
+        const mode = suggested.value
+        suggested.value = "original"
+        applyQuality(mode)
+        return
+      }
       emit("error", p.error()?.message ?? "")
     }
 
@@ -477,10 +407,15 @@ export default defineComponent({
      * 「拉取并保存」之后父组件会把落盘的文件读回来放进 props，与在线那份完全重复，
      * 不去重就会同一句话叠两层。
      */
+    const tools = usePlaybackTools(techVideo, () => props.fileId ? "file." + props.fileId : props.filePath,
+      () => remoteTracks.map(el => (el as unknown as { track?: TextTrack }).track).filter((track): track is TextTrack => !!track), () => emit("ended"))
+
     const danmakuItems = computed<DanmakuItem[]>(() => {
       const seen = new Set<string>()
       const merged: DanmakuItem[] = []
+      const blocked = tools.blocked.value.split(/[,，]/).map(word => word.trim()).filter(Boolean)
       for (const item of [...props.danmaku, ...onlineDanmaku.value]) {
+        if (blocked.some(word => item.text.includes(word))) continue
         const key = `${item.time.toFixed(2)}|${item.mode}|${item.text}`
         if (seen.has(key)) continue
         seen.add(key)
@@ -561,7 +496,14 @@ export default defineComponent({
         }
       }
       remoteTracks = []
-      for (const track of props.tracks) {
+      const embedded = (probe.value?.subtitles || []).filter(sub => ["ass", "ssa", "subrip", "webvtt", "mov_text"].includes(sub.codec))
+        .map(sub => {
+          const url = new URL(props.src, location.origin)
+          url.searchParams.set("type", "vtt")
+          url.searchParams.set("track", String(sub.index))
+          return { src: url.toString(), lang: sub.language, label: sub.title || sub.language || "#" + (sub.index + 1) }
+        })
+      for (const track of [...props.tracks, ...embedded]) {
         remoteTracks.push(
           p.addRemoteTextTrack(
             {
@@ -626,7 +568,7 @@ export default defineComponent({
         el.classList.remove("is-time-only")
         el.style.setProperty("--ol-sprite-w", `${meta.frame_width}px`)
         el.style.setProperty("--ol-sprite-h", `${meta.frame_height}px`)
-        el.style.backgroundImage = `url(${mediaSpriteUrl(props.itemId)})`
+        el.style.backgroundImage = `url(${mediaSpriteUrl(props.itemId, props.fileId)})`
         el.style.backgroundSize = `${meta.frame_width * meta.columns}px ${meta.frame_height * meta.rows}px`
         el.style.backgroundPosition = `-${col * meta.frame_width}px -${row * meta.frame_height}px`
       } else {
@@ -675,7 +617,9 @@ export default defineComponent({
     async function loadSprite() {
       if (spriteRequested || !props.itemId) return
       spriteRequested = true
-      const resp = await mediaSpriteMeta(props.itemId)
+      const { itemId, fileId } = props
+      const resp = await mediaSpriteMeta(itemId, fileId)
+      if (itemId !== props.itemId || fileId !== props.fileId) return
       if (resp.code === 200 && resp.data) spriteMeta = resp.data
     }
 
@@ -690,9 +634,9 @@ export default defineComponent({
       video.style.removeProperty("left")
       video.style.removeProperty("top")
       video.style.removeProperty("transform")
-      video.style.removeProperty("object-fit")
+      video.style.objectFit = tools.fit.value
+      video.style.scale = tools.mirror.value ? "-1 1" : "1"
       if (!props.rotation) return
-      video.style.objectFit = "contain"
       if (props.rotation % 180 !== 0) {
         // 竖转时画面宽高互换，再居中旋转，避免被播放器容器裁掉。
         const width = root.clientWidth
@@ -710,6 +654,7 @@ export default defineComponent({
       }
     }
 
+    watch([tools.fit, tools.mirror], applyRotation)
     let resizeObserver: ResizeObserver | null = null
 
     // ---- 全屏 / 宽屏 ------------------------------------------------------
@@ -892,8 +837,7 @@ export default defineComponent({
             },
           },
         },
-        // 初始地址不在这里给：先取 /fs/playback_plan 决定直放 / 转封装 / 转码，再统一 src()，
-        // 避免不兼容的源先触发一轮错误重试再被计划地址覆盖。
+        sources: [{ src: props.src, type: guessType(props.src) }],
       })
       const p = player
 
@@ -923,8 +867,8 @@ export default defineComponent({
 
         resizeObserver = new ResizeObserver(() => applyRotation())
         resizeObserver.observe(p.el())
-        playerReady = true
-        void beginPlayback()
+        void loadQualities()
+        if (props.autoplay) requestPlay(p)
       })
 
       // 三个自定义按钮只抛意图，状态全在 Vue 这一侧
@@ -965,8 +909,19 @@ export default defineComponent({
         applyRotation()
       })
 
+      const volume = localStorage.getItem("media.volume")
+      if (volume != null && Number(volume) >= 0 && Number(volume) <= 1) p.volume(Number(volume))
+      p.on("volumechange", () => localStorage.setItem("media.volume", String(p.volume() ?? 1)))
+      p.on("ratechange", () => {
+        if (player === p && !p.error()) localStorage.setItem("ol.playback.rate", String(p.playbackRate()))
+      })
+      p.on("loadedmetadata", () => {
+        const rate = Number(localStorage.getItem("ol.playback.rate"))
+        if (rate > 0 && props.rates.includes(rate)) p.playbackRate(rate)
+      })
       p.on("timeupdate", () => {
         if (player !== p) return
+        tools.tick()
         const seconds = p.currentTime() ?? 0
         if (!seconds) return
         emit("progress", seconds, durationOf())
@@ -975,6 +930,10 @@ export default defineComponent({
       p.on("seeking", () => {
         if (player === p) emit("seek")
       })
+      p.on("pause", () => {
+        if (player === p && !p.ended() && (p.currentTime() || 0) > 0) emit("paused", p.currentTime() || 0)
+      })
+      p.on("playing", () => emit("progressResume"))
       p.on("ended", () => {
         if (player === p) emit("ended")
       })
@@ -994,6 +953,8 @@ export default defineComponent({
         const p = player
         if (!p) return
         startAtConsumed = false
+        const video = techVideo()
+        if (video) video.loop = false
         disposeSprite()
         spriteMeta = null
         spriteRequested = false
@@ -1001,12 +962,12 @@ export default defineComponent({
         onlineDanmaku.value = []
         pullMessage.value = ""
         pullError.value = ""
-        // 播放计划与清晰度都跟着片源走：新的一集先回到原画，再由 beginPlayback 重新决策
-        plan = null
+        // 清晰度跟着片源走：新的一集回到原画，再按新文件重新查询可用档位
         qualityId.value = "original"
         qualityOpen.value = false
+        void loadQualities()
         // 切集从 0 开始（续播位置由父组件通过 startAt 给），播放态跟 autoplay 走
-        if (playerReady) void beginPlayback()
+        switchSource("original", { time: 0, play: props.autoplay })
         p.poster(props.poster || "")
         syncTracks()
         ensureSprite()
@@ -1035,7 +996,7 @@ export default defineComponent({
     )
 
     watch(
-      () => props.itemId,
+      () => [props.itemId, props.fileId],
       () => {
         disposeSprite()
         spriteMeta = null
@@ -1066,7 +1027,6 @@ export default defineComponent({
 
     onBeforeUnmount(() => {
       disposeSprite()
-      clearAutoplayNotice()
       if (clickTimer) {
         clearTimeout(clickTimer)
         clickTimer = null
@@ -1093,6 +1053,8 @@ export default defineComponent({
     let clickTimer: ReturnType<typeof setTimeout> | null = null
 
     function onShellClick(event: MouseEvent) {
+      if (tools.suppress()) return
+      if (tools.open.value) { tools.open.value = false; return }
       const target = event.target as HTMLElement | null
       // 控制条、大播放按钮、设置面板有自己的行为，不算「点画面」
       if (
@@ -1121,6 +1083,7 @@ export default defineComponent({
 
     /** 双击全屏：Video.js 的同名行为已关掉（它全屏的是 player.el()）。 */
     function onDoubleClick(event: MouseEvent) {
+      if (tools.suppress()) return
       const target = event.target as HTMLElement | null
       // 控制条 / 设置面板上的双击不该触发全屏
       if (target?.closest(".vjs-control-bar, .ol-danmaku-panel, .ol-quality-panel")) return
@@ -1135,6 +1098,10 @@ export default defineComponent({
       <div
         ref={hostRef}
         class="ol-vjs-host"
+        style={{ "--subtitle-size": tools.font.value + "px", touchAction: tools.gestures.value ? "pan-y" : "auto" }}
+        onPointermove={tools.move}
+        onPointerup={e => { tools.up(e); if (tools.suppress() && clickTimer) clearTimeout(clickTimer) }}
+        onPointercancel={tools.up}
         tabindex={0}
         onClick={onShellClick}
         onDblclick={onDoubleClick}
@@ -1149,11 +1116,14 @@ export default defineComponent({
           ) {
             return
           }
+          if (target?.closest(".ol-play-tools")) return
+          tools.down(event)
           hostRef.value?.focus({ preventScroll: true })
         }}
       >
         <div class="ol-vjs-fit">
           <div ref={mountRef} class="ol-vjs-mount" />
+          {tools.render()}
           {danmakuItems.value.length > 0 ? (
             <DanmakuLayer items={danmakuItems.value} getTime={currentTimeSeconds} />
           ) : null}
@@ -1283,12 +1253,6 @@ export default defineComponent({
             </div>
           ) : null}
 
-          {autoplayNotice.value ? (
-            <div class="ol-vjs-notice" role="status">
-              {autoplayNotice.value}
-            </div>
-          ) : null}
-
           {qualityOpen.value && qualities.value.length > 0 ? (
             <div class="ol-quality-panel">
               <div class="ol-quality-panel-head">{t("media.quality")}</div>
@@ -1302,6 +1266,34 @@ export default defineComponent({
                 >
                   {t("media.quality_original")}
                 </button>
+                <button type="button" class={["ol-quality-item", qualityId.value === "auto" && "is-active"]}
+                  onClick={() => applyQuality("auto")}>{t("media.auto_quality")}</button>
+                {probe.value?.codec === "h264" && <button type="button" class="ol-quality-item"
+                  onClick={() => applyQuality(suggested.value === "audio" ? "audio" : "remux")}>
+                  MP4 · {suggested.value === "audio" ? "AAC" : "Remux"}</button>}
+                {probe.value && <small>{probe.value.codec} · {probe.value.width}×{probe.value.height} · {probe.value.fps.toFixed(2)} fps</small>}
+                {probe.value && probe.value.audio.length > 1 && <select aria-label={t("media.audio_track")} value={audioIndex.value}
+                  onChange={e => {
+                    audioIndex.value = Number((e.target as HTMLSelectElement).value)
+                    const lang = probe.value?.audio[audioIndex.value]?.language
+                    localStorage.setItem("media.audioLanguage", lang ?? "")
+                    if (qualityId.value === "original") applyQuality("auto")
+                    else switchSource(qualityId.value, { consumeStart: true })
+                  }}>
+                  {probe.value.audio.map(a => <option value={a.index}>{a.index + 1} · {a.language} {a.title} {a.codec}</option>)}
+                </select>}
+                {probe.value?.subtitles.some(s => s.codec.endsWith("_subtitle")) && <select value={burnIndex.value}
+                  onChange={e => {
+                    burnIndex.value = Number((e.target as HTMLSelectElement).value)
+                    if (qualityId.value !== "auto") applyQuality("auto")
+                    else switchSource("auto", { consumeStart: true })
+                  }}>
+                  <option value="-1">{t("media.subtitles")} —</option>
+                  {probe.value.subtitles.filter(s => ["hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle"].includes(s.codec))
+                    .map(s => <option value={s.index}>{s.language} · {s.codec}</option>)}
+                </select>}
+                {probe.value?.chapters.map(ch => <button type="button" class="ol-quality-item"
+                  onClick={() => { player?.currentTime(ch.start); qualityOpen.value = false }}>{Math.floor(ch.start)}s · {ch.title}</button>)}
                 {qualities.value.map((entry) => (
                   <button
                     key={entry.id}

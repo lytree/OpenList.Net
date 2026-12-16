@@ -221,7 +221,7 @@ public sealed class MediaScanService : IMediaScanService
             }
 
             // 只有完整遍历结束才做收尾（sidecar + 清理已消失文件/空条目）。
-            var changes = await session.FinalizeAsync(sidecars, _time.GetUtcNow(), ct);
+            var changes = await session.FinalizeAsync(sidecars, _time.GetUtcNow(), ct, scope.ServiceProvider.GetService<OpenList.Infrastructure.Transcode.VideoTranscodeService>());
 
             log.Added = changes.Added;
             log.Updated = changes.Updated;

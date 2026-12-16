@@ -417,6 +417,147 @@ namespace OpenList.Migrations.Postgres.Migrations
                     b.ToTable("x_authn_credentials", (string)null);
                 });
 
+            modelBuilder.Entity("OpenList.Media.Domain.LibraryExtractionRun", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<long>("Cursor")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("Error")
+                        .HasColumnType("text");
+
+                    b.Property<int>("Errors")
+                        .HasColumnType("integer");
+
+                    b.Property<long>("LastId")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("LibraryId")
+                        .HasColumnType("bigint");
+
+                    b.Property<int>("Processed")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("Revision")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("State")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("LibraryId");
+
+                    b.HasIndex("State", "Id");
+
+                    b.ToTable("x_media_extraction_runs", (string)null);
+                });
+
+            modelBuilder.Entity("OpenList.Media.Domain.LibraryFieldChange", b =>
+                {
+                    b.Property<long>("RunId")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("ItemId")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("Key")
+                        .HasColumnType("text");
+
+                    b.Property<string>("After")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Before")
+                        .HasColumnType("text");
+
+                    b.HasKey("RunId", "ItemId", "Key");
+
+                    b.ToTable("x_media_field_changes", (string)null);
+                });
+
+            modelBuilder.Entity("OpenList.Media.Domain.LibraryFieldValue", b =>
+                {
+                    b.Property<long>("ItemId")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("Key")
+                        .HasColumnType("text");
+
+                    b.Property<bool>("Filterable")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("Guest")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Label")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<bool>("Locked")
+                        .IsConcurrencyToken()
+                        .HasColumnType("boolean");
+
+                    b.Property<double?>("Numeric")
+                        .HasColumnType("double precision");
+
+                    b.Property<int>("Revision")
+                        .IsConcurrencyToken()
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("Searchable")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Value")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<bool>("Visible")
+                        .HasColumnType("boolean");
+
+                    b.HasKey("ItemId", "Key");
+
+                    b.HasIndex("Key", "Numeric");
+
+                    b.ToTable("x_media_field_values", (string)null);
+                });
+
+            modelBuilder.Entity("OpenList.Media.Domain.LibraryProfile", b =>
+                {
+                    b.Property<long>("LibraryId")
+                        .HasColumnType("bigint");
+
+                    b.Property<bool>("Offline")
+                        .HasColumnType("boolean");
+
+                    b.Property<int>("Revision")
+                        .IsConcurrencyToken()
+                        .HasColumnType("integer");
+
+                    b.Property<string>("RulesJson")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("LibraryId");
+
+                    b.ToTable("x_media_library_profiles", (string)null);
+                });
+
             modelBuilder.Entity("OpenList.Media.Domain.MediaDownload", b =>
                 {
                     b.Property<long>("Id")
@@ -1382,6 +1523,42 @@ namespace OpenList.Migrations.Postgres.Migrations
                         .IsUnique();
 
                     b.ToTable("x_user_media_states", (string)null);
+                });
+
+            modelBuilder.Entity("OpenList.Media.Domain.LibraryExtractionRun", b =>
+                {
+                    b.HasOne("OpenList.Media.Domain.MediaLibrary", null)
+                        .WithMany()
+                        .HasForeignKey("LibraryId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("OpenList.Media.Domain.LibraryFieldChange", b =>
+                {
+                    b.HasOne("OpenList.Media.Domain.LibraryExtractionRun", null)
+                        .WithMany()
+                        .HasForeignKey("RunId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("OpenList.Media.Domain.LibraryFieldValue", b =>
+                {
+                    b.HasOne("OpenList.Media.Domain.MediaItem", null)
+                        .WithMany()
+                        .HasForeignKey("ItemId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("OpenList.Media.Domain.LibraryProfile", b =>
+                {
+                    b.HasOne("OpenList.Media.Domain.MediaLibrary", null)
+                        .WithOne()
+                        .HasForeignKey("OpenList.Media.Domain.LibraryProfile", "LibraryId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 #pragma warning restore 612, 618
         }

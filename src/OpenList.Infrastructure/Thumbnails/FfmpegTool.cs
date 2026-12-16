@@ -311,7 +311,32 @@ public sealed class FfmpegProcessRunner : IDisposable
     /// <summary>进程退出后从登记表里摘掉。</summary>
     internal void Untrack(int pid) => _running.TryRemove(pid, out _);
 
-    /// <summary>强杀某个进程树；已退出时静默忽略。</summary>
+    internal async Task<bool> PipeAsync(string exe, IEnumerable<string> args, Stream destination, CancellationToken ct)
+    {
+        var start = new ProcessStartInfo(exe) { CreateNoWindow = true, UseShellExecute = false,
+            RedirectStandardError = true, RedirectStandardOutput = true };
+        foreach (var arg in args) start.ArgumentList.Add(arg);
+        using var process = Process.Start(start);
+        if (process is null) return false;
+        _running[process.Id] = process;
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromHours(6));
+        using var registration = timeout.Token.Register(() => KillTree(process));
+        try
+        {
+            var drain = process.StandardError.BaseStream.CopyToAsync(Stream.Null, timeout.Token);
+            await process.StandardOutput.BaseStream.CopyToAsync(destination, timeout.Token);
+            await process.WaitForExitAsync(timeout.Token);
+            await drain;
+            return process.ExitCode == 0;
+        }
+        finally
+        {
+            if (!process.HasExited) KillTree(process);
+            _running.TryRemove(process.Id, out _);
+        }
+    }
+
     internal static void KillTree(Process process)
     {
         try

@@ -2459,3 +2459,26 @@ html.dark .olm-side {
   font-size: var(--ol-fs-meta);
   line-height: 1.5;
 }
+
+.ol-profile-editor {
+  margin: auto; width: min(900px, 94vw); max-height: 88dvh;
+  padding: 24px; border-radius: 16px; color: CanvasText; background: Canvas;
+  border: 1px solid #8885; overflow: auto; overflow-wrap: anywhere;
+  &::backdrop { background: #10131e99; }
+  header, fieldset, footer { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin: 14px 0; }
+  header { justify-content: space-between; }
+  fieldset { min-width: 0; padding: 14px; border: 1px solid #8885; border-radius: 10px; }
+  input:not([type=checkbox]), select { padding: 8px; border: 1px solid #8886; border-radius: 6px; max-width: 100%; }
+}
+.ol-custom-fields { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 12px 0; }
+.ol-custom-fields input:not([type=checkbox]) { padding: 6px; border: 1px solid #8886; border-radius: 6px; }
+
+.ol-card-actions {
+  position: absolute; bottom: 8px; right: 8px; z-index: 3; color: white;
+  background: #10141dbb; padding: 5px 10px; border-radius: 16px;
+}
+.ol-action-list[open] { display: grid; width: min(360px, 92vw); gap: 10px; }
+
+.ol-sized-grid .ol-media-grid { grid-template-columns: repeat(auto-fill, minmax(min(var(--card-width), 100%), 1fr)); }
+.ol-media-grid .ol-media-card { content-visibility: auto; contain-intrinsic-size: auto 300px; }
+.ol-media-tools { flex-wrap: wrap; }

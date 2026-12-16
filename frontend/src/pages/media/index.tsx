@@ -1,3 +1,4 @@
+import { http } from "~/api/client"
 import { computed, defineComponent, onMounted, ref, watch } from "vue"
 import { useRoute, useRouter } from "vue-router"
 import { UiButton, UiEmpty, UiIcon, UiInput, UiSelect, UiSelectOption, UiTag } from "~/ui"
@@ -103,6 +104,14 @@ export default defineComponent({
     const libraries = ref<MediaLibrary[]>([])
     const libraryId = ref(0) // 0 = 全部库
     /** 关键词可来自 URL（全局搜索页的「查看全部」带着 `?keyword=` 跳进来）。 */
+    const field = ref(queryText(route.query.field))
+    const fieldValue = ref(queryText(route.query.field_value))
+    function clearField() {
+      field.value = fieldValue.value = ""
+      page.value = 1
+      syncQuery()
+      void loadItems()
+    }
     const keyword = ref(queryText(route.query.keyword))
     /** 初始排序/状态可来自 URL（媒体首页「查看全部」预置筛选），非法值一律退回默认。 */
     const urlState = queryText(route.query.state)
@@ -116,7 +125,15 @@ export default defineComponent({
           ? "favorited"
           : "created",
     )
-    const page = ref(1)
+    const page = ref(Math.max(1, Math.trunc(Number(queryText(route.query.page))) || 1))
+    const cardWidth = ref(Number(localStorage.getItem("media.card.width")) || 0)
+    const custom = ref<{ key: string; label: string }[]>([])
+    watch(libraryId, async id => {
+      custom.value = []
+      if (!id) return
+      const result = await http.get<typeof custom.value>("/media/libraries/" + id + "/filters")
+      if (id === libraryId.value && result.code === 200) custom.value = result.data ?? []
+    })
     const items = ref<MediaItem[]>([])
     const total = ref(0)
     const loading = ref(false)
@@ -144,9 +161,12 @@ export default defineComponent({
         path: route.path,
         query: {
           ...route.query,
+          page: page.value > 1 ? String(page.value) : undefined,
           library: libraryId.value ? String(libraryId.value) : undefined,
           state: state.value || undefined,
           sort: sort.value === "created" ? undefined : sort.value,
+          field: field.value || undefined,
+          field_value: fieldValue.value || undefined,
           keyword: keyword.value.trim() || undefined,
           genres: genres.value.length > 0 ? genres.value.join(",") : undefined,
           years: years.value.length > 0 ? years.value.join(",") : undefined,
@@ -175,6 +195,8 @@ export default defineComponent({
           library_id: libraryId.value || undefined,
           page: page.value,
           per_page: PAGE_SIZE,
+          field: field.value || undefined,
+          field_value: fieldValue.value || undefined,
           keyword: keyword.value.trim() || undefined,
           sort: sort.value,
           desc: SORTS.find((item) => item.value === sort.value)?.desc,
@@ -234,6 +256,7 @@ export default defineComponent({
       page.value = 1
       // 换库时清掉库相关的筛选：上一个库才有的题材留在 URL 里会得到空结果。
       if (nextLibrary !== previousLibrary) {
+        field.value = fieldValue.value = ""
         genres.value = []
         years.value = []
       }
@@ -274,7 +297,7 @@ export default defineComponent({
       syncQuery()
       void loadItems()
     })
-    watch(page, () => void loadItems())
+    watch(page, () => { syncQuery(); void loadItems() })
 
     const pages = computed(() => Math.max(1, Math.ceil(total.value / PAGE_SIZE)))
 
@@ -295,6 +318,7 @@ export default defineComponent({
     )
 
     function clearFilters() {
+      field.value = fieldValue.value = ""
       keyword.value = ""
       state.value = ""
       genres.value = []
@@ -358,7 +382,7 @@ export default defineComponent({
     }
 
     return () => (
-      <div class="ol-media">
+      <div class={["ol-media", cardWidth.value && "ol-sized-grid"]} style={{ "--card-width": cardWidth.value + "px" }}>
         <div class="ol-media-library-head">
           <div>
             <div class="ol-media-title-row">
@@ -408,6 +432,25 @@ export default defineComponent({
             ))}
           </div>
           <div class="ol-media-tools">
+            <input aria-label={t("media.card_size")} title={t("media.card_size")} type="range" min="120" max="320" step="10" value={cardWidth.value || 200}
+              onInput={e => {
+                cardWidth.value = Number((e.target as HTMLInputElement).value)
+                localStorage.setItem("media.card.width", String(cardWidth.value))
+              }} />
+            {custom.value.length > 0 && <form class="ol-custom-fields" onSubmit={e => {
+              e.preventDefault()
+              page.value = 1
+              syncQuery()
+              void loadItems()
+            }}>
+              <select value={field.value} onChange={e => { field.value = (e.target as HTMLSelectElement).value; fieldValue.value = "" }}>
+                <option value="">{t("media.field_filter")}</option>
+                {custom.value.map(f => <option value={f.key}>{f.label}</option>)}
+              </select>
+              {field.value && <input value={fieldValue.value} placeholder={t("media.field_filter")} onInput={e => fieldValue.value = (e.target as HTMLInputElement).value} />}
+              {field.value && <button type="submit">{t("media.searchable")}</button>}
+            </form>}
+            {field.value && fieldValue.value && <UiButton size="small" onClick={clearField}>{field.value} · {fieldValue.value} ×</UiButton>}
             <UiInput
               modelValue={keyword.value}
               size="small"

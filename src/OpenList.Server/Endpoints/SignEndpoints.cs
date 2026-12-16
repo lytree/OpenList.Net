@@ -87,6 +87,14 @@ public static class SignEndpoints
             if (!await IsAllowedAsync(signs, fullPath, sign, ctx)) return Results.Unauthorized();
             if (IsThumbRequest(type))
                 return await ThumbnailAsync(thumbs, fullPath, w, h, at, fmt, q, ctx, head: false);
+            if (type is "remux" or "audio" or "vtt")
+            {
+                if (!int.TryParse(ctx.Request.Query["track"], out var track)) return Results.BadRequest();
+                ctx.Response.ContentType = type == "vtt" ? "text/vtt; charset=utf-8" : "video/mp4";
+                ctx.Response.Headers.CacheControl = "private, no-store";
+                var ok = await transcodes.PipeAsync(fullPath, type, track, ctx.Response.Body, ctx.RequestAborted);
+                return ok || ctx.Response.HasStarted ? Results.Empty : Results.StatusCode(415);
+            }
             if (IsHlsRequest(type))
                 return await HlsAsync(transcodes, fullPath, q, seg, ctx);
             if (IsRemuxRequest(type))
@@ -340,7 +348,31 @@ public static class SignEndpoints
         string? segment,
         HttpContext ctx)
     {
-        var (plan, reason) = await transcodes.PlanAsync(path, quality, ctx.RequestAborted);
+        var audio = 0;
+        if (ctx.Request.Query.TryGetValue("audio", out var selected) &&
+            !int.TryParse(selected, NumberStyles.None, CultureInfo.InvariantCulture, out audio)) return Results.BadRequest();
+
+        if (quality == "auto" && string.IsNullOrEmpty(segment))
+        {
+            var status = await transcodes.GetStatusAsync(path, ctx.RequestAborted);
+            if (!status.Enabled || audio > 0 && audio >= (status.Probe?.Audio.Count ?? 0))
+                return Results.StatusCode(StatusCodes.Status415UnsupportedMediaType);
+            var master = new System.Text.StringBuilder("#EXTM3U\n#EXT-X-VERSION:3\n");
+            var args = ctx.Request.Query.ToDictionary(x => x.Key, x => (string?)x.Value.ToString(), StringComparer.OrdinalIgnoreCase);
+            args.Remove("seg");
+            foreach (var variant in status.Qualities)
+            {
+                args["q"] = variant.Id;
+                master.Append("#EXT-X-STREAM-INF:BANDWIDTH=").Append((variant.VideoBitrateKbps + variant.AudioBitrateKbps) * 1200).Append('\n');
+                master.Append(QueryHelpers.AddQueryString(ctx.Request.Path.ToUriComponent(), args)).Append('\n');
+            }
+            ctx.Response.Headers.CacheControl = "private, max-age=30";
+            return Results.Text(master.ToString(), "application/vnd.apple.mpegurl");
+        }
+        var burn = -1;
+        if (ctx.Request.Query.TryGetValue("burn", out var sub) &&
+            !int.TryParse(sub, NumberStyles.None, CultureInfo.InvariantCulture, out burn)) return Results.BadRequest();
+        var (plan, reason) = await transcodes.PlanAsync(path, quality, ctx.RequestAborted, audio, burn);
         if (plan is null)
         {
             ctx.Response.Headers.CacheControl = "no-store";

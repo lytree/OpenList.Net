@@ -207,7 +207,7 @@ check(
 await page.goto(`${BASE}/media/playlists/${playlistId}`, { waitUntil: "networkidle" })
 await page.waitForSelector(".ol-media-queue-row", { timeout: 10000 })
 
-const playAll = page.locator(".ol-media-title-row .el-button", { hasText: "Play all" })
+const playAll = page.locator(".ol-media-title-row button", { hasText: "Play all" })
 check("工具栏有「播放全部」", (await playAll.count()) === 1)
 // 播之前一条都没看过：角标是"真状态"，不是无条件渲染的装饰
 check("播前没有「已看」角标", (await page.locator(".ol-media-queue-badge").count()) === 0)
@@ -264,9 +264,12 @@ const fireEnded = () =>
   page.evaluate(() => {
     const element = document.querySelector(".ol-mediaplayer video")
     if (!element) throw new Error("no video element")
+    element.pause()
     element.dispatchEvent(new Event("ended"))
   })
 await fireEnded()
+await page.locator(".ol-next-countdown").waitFor({ timeout: 2500 })
+check("连播倒计时出现", await page.locator(".ol-next-countdown").isVisible())
 await page.waitForFunction(
   () => document.querySelector(".ol-media-queue-pos")?.textContent?.trim() === "2 / 2",
   null,
@@ -277,7 +280,7 @@ check("播完自动进下一条", (await posText()) === "2 / 2", await posText()
 await fireEnded()
 await page.waitForSelector(".ol-mediaplayer", { state: "detached", timeout: 10000 })
 check("最后一条播完关闭播放器", (await page.locator(".ol-mediaplayer").count()) === 0)
-const finishMsg = await page.locator(".el-message").last().innerText().catch(() => "")
+const finishMsg = await page.getByText("Reached the end of the playlist", { exact: true }).last().innerText({ timeout: 3500 }).catch(() => "")
 check("给出「播完了」提示", finishMsg.includes("Reached the end of the playlist"), finishMsg)
 check("播完后没有残留高亮", (await page.locator(".ol-media-queue-row.is-playing").count()) === 0)
 
@@ -348,13 +351,13 @@ await page.waitForSelector(".ol-media-queue-row", { timeout: 10000 })
 check("html lang = zh", (await page.evaluate(() => document.documentElement.lang)) === "zh")
 check(
   "按钮变成「播放全部」",
-  (await page.locator(".ol-media-title-row .el-button", { hasText: "播放全部" }).count()) === 1,
+  (await page.locator(".ol-media-title-row button", { hasText: "播放全部" }).count()) === 1,
 )
 check("没有裸 key 上屏", !(await page.locator(".ol-media-title-row").innerText()).includes("media."))
-await page.locator(".ol-media-title-row .el-button", { hasText: "播放全部" }).click()
+await page.locator(".ol-media-title-row button", { hasText: "播放全部" }).click()
 await page.waitForSelector(".ol-mediaplayer", { timeout: 10000 })
 check("中文态也能连播", (await posText()) === "1 / 2", await posText())
-const stopText = await page.locator(".ol-mediaplayer-bar .ui-button").last().innerText()
+const stopText = await page.locator(".ol-mediaplayer-close-label").last().innerText()
 check("播放器按钮已中文化", stopText.includes("关闭播放器"), stopText)
 
 // ---------- 7. 收尾 ----------

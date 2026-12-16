@@ -36,6 +36,8 @@ export interface VideoQualityOption {
 
 /** `/fs/video_qualities` 的响应体：原画不在此列表，前端自己补一项。 */
 export interface VideoQualitiesData {
+  mode?: string
+  probe?: { subtitles: { index: number; language: string; title: string; codec: string }[]; audio: { index: number; language: string; title: string; codec: string }[]; chapters: { start: number; title: string }[]; codec: string; width: number; height: number; fps: number }
   enabled: boolean
   reason?: string | null
   qualities: VideoQualityOption[]
@@ -323,3 +325,8 @@ export const fsPutFile = (
       Overwrite: String(overwrite),
     },
   })
+
+export function resolveVideo(path: string, itemId: number, fileId: number) {
+  return itemId && fileId ? http.post<VideoQualitiesData>("/media/playback/resolve", { itemId, fileId }) :
+    http.post<VideoQualitiesData>("/fs/playback/resolve", { path })
+}

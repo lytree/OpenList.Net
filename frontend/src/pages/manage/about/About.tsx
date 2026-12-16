@@ -1,4 +1,5 @@
-import { computed, defineComponent, onMounted, ref } from "vue"
+import { http } from "~/api/client"
+import { computed, defineComponent, onMounted, onUnmounted, ref } from "vue"
 import { UiAlert, UiButton, UiCard, UiEmpty, UiIcon, UiTag } from "~/ui"
 import { Refresh } from "~/ui/icons"
 import "~/styles/about-extra.scss"
@@ -86,10 +87,26 @@ export default defineComponent({
       info.value = resp.data
     }
 
-    onMounted(() => void load())
+    const status = ref<{ freeSlots: number; sessions: { firstIndex: number; lastIndex: number }[]; encoders: string[] }>()
+    async function refreshStatus() {
+      const r = await http.get<NonNullable<typeof status.value>>("/admin/playback/status")
+      if (r.code === 200) status.value = r.data
+    }
+    let timer = 0
+    onMounted(() => {
+      void load()
+      void refreshStatus()
+      timer = window.setInterval(() => void refreshStatus(), 5000)
+    })
+    onUnmounted(() => window.clearInterval(timer))
 
     return () => (
       <div class="ol-manage-page">
+        {status.value && <UiCard shadow="never">
+          <strong>HLS · {status.value.encoders.join(", ")}</strong>
+          <p>{t("media.sessions")} {status.value.sessions.length} · {t("media.slots")} {status.value.freeSlots}</p>
+          {status.value.sessions.map(s => <span>#{s.firstIndex} – {s.lastIndex} </span>)}
+        </UiCard>}
         <UiCard shadow="never" v-loading={loading.value}>
           <div class="ol-manage-toolbar">
             <h2 class="ol-manage-h2">{t("about.title")}</h2>

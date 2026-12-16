@@ -94,7 +94,19 @@ public sealed class UserMediaStateService : IUserMediaStateService
         }
 
         if (req.Favorite is not null) state.Favorite = req.Favorite.Value;
-        if (req.Watched is not null) state.Watched = req.Watched.Value;
+        if (req.Watched is { } watched)
+        {
+            state.Watched = watched;
+            var fileIds = await _db.MediaFiles.Where(f => f.ItemId == itemId).Select(f => f.Id).ToListAsync(ct);
+            var existing = await _db.UserMediaFileStates.Where(f => f.UserId == user.Id && f.ItemId == itemId)
+                .ToDictionaryAsync(f => f.FileId, ct);
+            foreach (var id in fileIds)
+            {
+                var file = UserMediaFileStateService.Fold(_db, existing.GetValueOrDefault(id), user.Id,
+                    itemId, id, 0, null, watched, _time.GetUtcNow());
+                file.Watched = watched;
+            }
+        }
         if (req.WatchLater is not null) state.WatchLater = req.WatchLater.Value;
         if (req.Flagged is not null) state.Flagged = req.Flagged.Value;
         if (req.FlagNote is not null) state.FlagNote = req.FlagNote.Length == 0 ? null : req.FlagNote.Trim();

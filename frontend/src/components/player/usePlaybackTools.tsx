@@ -1,0 +1,170 @@
+import { onBeforeUnmount, ref, watch } from "vue"
+import { t } from "~/i18n"
+
+export function usePlaybackTools(video: () => HTMLVideoElement | null, identity: () => string,
+  tracks: () => TextTrack[], finish: () => void) {
+  const open = ref(false)
+  const gestures = ref(localStorage.getItem("player.gestures") !== "off")
+  const blocked = ref(localStorage.getItem("player.blocked") || "")
+  const mirror = ref(false)
+  const fit = ref("contain")
+  const second = ref(-1)
+  const offset = ref(0)
+  const font = ref(Number(localStorage.getItem("player.font")) || 20)
+  const stats = ref("")
+  const jump = ref(0)
+  const loop = ref(false)
+  const a = ref(-1)
+  const b = ref(-1)
+  const marks = ref<number[]>([])
+  const intro = ref(0)
+  const outro = ref(0)
+  let skipped = false
+  const original = new WeakMap<TextTrackCue, [number, number]>()
+  const key = () => "player.marks." + identity()
+  watch(identity, () => {
+    a.value = b.value = second.value = -1
+    offset.value = jump.value = 0
+    skipped = loop.value = false
+    marks.value = []
+    intro.value = outro.value = 0
+    try {
+      const data = JSON.parse(localStorage.getItem(key()) || "{}")
+      if (Array.isArray(data.marks)) marks.value = data.marks.filter(Number.isFinite)
+      intro.value = Math.max(0, Number(data.intro) || 0)
+      outro.value = Math.max(0, Number(data.outro) || 0)
+    } catch { /* Ignore a malformed local preference. */ }
+  }, { immediate: true })
+  function save() {
+    localStorage.setItem(key(), JSON.stringify({ marks: marks.value, intro: intro.value, outro: outro.value }))
+  }
+  function seek(seconds: number) {
+    const v = video()
+    if (v && Number.isFinite(v.duration)) v.currentTime = Math.min(v.duration, Math.max(0, seconds))
+  }
+  function syncCues() {
+    for (const track of tracks()) {
+      if (!track.cues || track.mode === "disabled") continue
+      for (const cue of Array.from(track.cues)) {
+        const times = original.get(cue) ?? [cue.startTime, cue.endTime] as [number, number]
+        original.set(cue, times)
+        cue.startTime = Math.max(0, times[0] + offset.value)
+        cue.endTime = Math.max(0.01, times[1] + offset.value)
+      }
+    }
+  }
+  watch(offset, syncCues)
+  watch(second, (index, previous) => {
+    const all = tracks()
+    const old = all[previous]
+    if (old) old.mode = "disabled"
+    const current = all[index]
+    if (current) current.mode = "showing"
+  })
+  function tick() {
+    const v = video()
+    if (!v || !Number.isFinite(v.duration)) return
+    if (!skipped && v.currentTime < 1 && intro.value > 0 && intro.value < v.duration) seek(intro.value)
+    skipped = true
+    if (a.value >= 0 && b.value > a.value && v.currentTime >= b.value) seek(a.value)
+    if (outro.value > 0 && outro.value < v.duration && v.currentTime >= v.duration - outro.value && !v.paused) {
+      v.pause()
+      finish()
+    }
+    if (open.value) {
+      const frames = v.getVideoPlaybackQuality?.()
+      const buffer = v.buffered.length ? Math.max(0, v.buffered.end(v.buffered.length - 1) - v.currentTime) : 0
+      stats.value = v.videoWidth + "×" + v.videoHeight + " · Buffer " + buffer.toFixed(1) + "s · Dropped " + (frames?.droppedVideoFrames ?? "—")
+    }
+  }
+
+  let touch: { x: number; y: number; start: number; speed: number; held: boolean; moved: boolean } | undefined
+  let timer = 0
+  let lastTap = 0
+  let ignoreUntil = 0
+  function down(e: PointerEvent) {
+    const v = video()
+    if (!gestures.value || e.pointerType !== "touch" || !e.isPrimary || !v) return
+    touch = { x: e.clientX, y: e.clientY, start: v.currentTime, speed: v.playbackRate, held: false, moved: false }
+    window.clearTimeout(timer)
+    timer = window.setTimeout(() => {
+      if (touch && !v.paused) { touch.held = true; v.playbackRate = 2 }
+    }, 450)
+  }
+  function move(e: PointerEvent) {
+    if (!touch || !e.isPrimary || touch.held) return
+    const dx = e.clientX - touch.x
+    const dy = e.clientY - touch.y
+    if (Math.abs(dx) + Math.abs(dy) < 12) return
+    window.clearTimeout(timer)
+    if (Math.abs(dy) > Math.abs(dx)) { touch = undefined; return }
+    touch.moved = true
+  }
+  function up(e: PointerEvent) {
+    if (!touch || !e.isPrimary) return
+    const v = video()
+    window.clearTimeout(timer)
+    if (touch.held && v) v.playbackRate = touch.speed
+    if (touch.held || touch.moved) {
+      ignoreUntil = Date.now() + 450
+      if (touch.moved && e.type !== "pointercancel") seek(touch.start + (e.clientX - touch.x) / 4)
+    } else if (v && e.type !== "pointercancel") {
+      if (Date.now() - lastTap < 280) {
+        const r = v.getBoundingClientRect()
+        seek(v.currentTime + (e.clientX < r.left + r.width / 2 ? -10 : 10))
+        ignoreUntil = Date.now() + 450
+        lastTap = 0
+      } else lastTap = Date.now()
+    }
+    touch = undefined
+  }
+  onBeforeUnmount(() => window.clearTimeout(timer))
+  const render = () => <div class="ol-play-tools" onClick={e => e.stopPropagation()} onDblclick={e => e.stopPropagation()}>
+    <button type="button" aria-label={t("media.tools_title")} aria-expanded={open.value}
+      onClick={() => { open.value = !open.value; tick() }}>⚙</button>
+    {open.value && <div class="ol-tool-sheet">
+      <strong>{t("media.tools_title")}</strong>
+      <small>{stats.value}</small>
+      <div>
+        {(["contain", "fill", "cover"] as const).map((mode, i) => <button aria-pressed={fit.value === mode} onClick={() => fit.value = mode}>
+          {t(["media.tools_fit", "media.tools_fill", "media.tools_crop"][i]!)}</button>)}
+        <button aria-pressed={mirror.value} onClick={() => mirror.value = !mirror.value}>{t("media.tools_mirror")}</button>
+      </div>
+      <label>{t("media.tools_gesture")} <input type="checkbox" checked={gestures.value} onChange={() => {
+        gestures.value = !gestures.value
+        localStorage.setItem("player.gestures", gestures.value ? "on" : "off")
+      }} /></label>
+      <label>{t("media.tools_loop")} <input type="checkbox" checked={loop.value} onChange={() => {
+        const v = video()
+        if (v) v.loop = loop.value = !loop.value
+      }} /></label>
+      <label>{t("media.tools_seek")} <input type="number" min="0" value={jump.value} onChange={e => seek(Number((e.target as HTMLInputElement).value))} /></label>
+      <div>
+        <button onClick={() => { a.value = video()?.currentTime ?? 0; b.value = -1 }}>A {a.value >= 0 ? a.value.toFixed(1) : ""}</button>
+        <button disabled={a.value < 0} onClick={() => b.value = video()?.currentTime ?? 0}>B {b.value >= 0 ? b.value.toFixed(1) : ""}</button>
+        <button onClick={() => a.value = b.value = -1}>×</button>
+        <button onClick={() => {
+          const n = Math.floor(video()?.currentTime ?? 0)
+          if (!marks.value.includes(n)) { marks.value.push(n); save() }
+        }}>+ {t("media.tools_mark")}</button>
+      </div>
+      <div>{marks.value.map((n, i) => <span><button onClick={() => seek(n)}>{n}s</button>
+        <button onClick={() => { marks.value.splice(i, 1); save() }}>×</button></span>)}</div>
+      <label>{t("media.tools_intro")} <input type="number" min="0" value={intro.value} onChange={e => { intro.value = Number((e.target as HTMLInputElement).value); save() }} /></label>
+      <label>{t("media.tools_outro")} <input type="number" min="0" value={outro.value} onChange={e => { outro.value = Number((e.target as HTMLInputElement).value); save() }} /></label>
+      <label>{t("media.tools_offset")} <input type="number" step="0.1" value={offset.value} onChange={e => offset.value = Number((e.target as HTMLInputElement).value)} /></label>
+      <label>{t("media.tools_font")} <input type="range" min="12" max="48" value={font.value} onInput={e => {
+        font.value = Number((e.target as HTMLInputElement).value)
+        localStorage.setItem("player.font", String(font.value))
+      }} /></label>
+      {tracks().length > 1 && <label>{t("media.tools_second")} <select value={second.value} onChange={e => second.value = Number((e.target as HTMLSelectElement).value)}>
+        <option value="-1">—</option>{tracks().map((track, i) => <option value={i}>{track.label}</option>)}
+      </select></label>}
+      <input placeholder={t("media.tools_words")} value={blocked.value} onInput={e => {
+        blocked.value = (e.target as HTMLInputElement).value
+        localStorage.setItem("player.blocked", blocked.value)
+      }} />
+    </div>}
+  </div>
+  return { tick, down, move, up, blocked, render, open, gestures, mirror, fit, font, syncCues, suppress: () => Date.now() < ignoreUntil }
+}

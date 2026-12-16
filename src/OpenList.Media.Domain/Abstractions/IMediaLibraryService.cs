@@ -97,6 +97,8 @@ public sealed class UpdateMediaLibraryReq
 /// <summary>媒体条目分页查询。</summary>
 public sealed class MediaItemQuery
 {
+    public string? Field { get; set; }
+    public string? FieldValue { get; set; }
     /// <summary>媒体库 id。</summary>
     [JsonPropertyName("library_id")]
     public long LibraryId { get; set; }

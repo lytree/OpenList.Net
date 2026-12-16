@@ -1,3 +1,4 @@
+import PlaybackQueue, { clearQueue } from "~/components/PlaybackQueue"
 import { defineComponent, onMounted, onUnmounted, ref, watch } from "vue"
 import { RouterLink, RouterView, useRoute, useRouter } from "vue-router"
 import { UiButton, UiDropdown, UiDropdownItem, UiDropdownMenu, UiIcon, UiTooltip } from "~/ui"
@@ -44,6 +45,7 @@ export default defineComponent({
 
     /** 退出后立即离开需要个人数据的页面，不能等下一个 401 才由全局守卫处理。 */
     async function onLogout() {
+      clearQueue()
       navOpen.value = false
       await router.push({
         name: "login",
@@ -196,6 +198,7 @@ export default defineComponent({
                   </UiButton>
                 </UiTooltip>
 
+                <PlaybackQueue />
                 {user.isLogin && <TaskCenterPopover />}
                 <AccountMenu onLogout={() => void onLogout()} onNavigate={() => (navOpen.value = false)} />
               </div>

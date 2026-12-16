@@ -84,6 +84,7 @@ public class MediaFileStatesTests
 
         var states = await ctx.UserMediaFileStates.AsNoTracking().ToDictionaryAsync(s => s.FileId);
         await Assert.That(states[first.Id].Watched).IsTrue();
+        await Assert.That(states[first.Id].PositionSeconds).IsEqualTo(0L);
         await Assert.That(states[second.Id].Watched).IsFalse();
     }
 
@@ -102,7 +103,7 @@ public class MediaFileStatesTests
         var state = await ctx.UserMediaFileStates.AsNoTracking()
             .FirstAsync(s => s.UserId == User.Id && s.FileId == first.Id);
         await Assert.That(state.Watched).IsTrue();
-        await Assert.That(state.PositionSeconds).IsEqualTo(600L);
+        await Assert.That(state.PositionSeconds).IsEqualTo(0L);
     }
 
     [Test]

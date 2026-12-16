@@ -26,6 +26,12 @@ using OpenList.Server.Services;
 using Scalar.AspNetCore;
 using Serilog;
 
+if (args is ["--media-script-worker"])
+{
+    await OpenList.Media.Services.MediaSourceRunner.WorkerAsync();
+    return;
+}
+
 // =====================================================================
 // OpenList.Server 程序入口（ASP.NET Core Minimal Hosting）
 // ---------------------------------------------------------------------
@@ -236,6 +242,12 @@ try
     // - TranscodeOptionsProvider：设置项 → 内存快照（20s 后台刷新）：缓存目录/上限/TTL/并发/宽限期；
     // - VideoTranscodeService：分片编码 + 缓存 LRU/TTL 治理 + 任务生命周期（无消费者宽限回收）。
     builder.Services.AddSingleton<TranscodeOptionsProvider>();
+    if (Environment.GetEnvironmentVariable("OPENLIST_REMOTE_TRANSCODE") == "1")
+    {
+        builder.Services.AddSingleton<RemoteVideoInput>();
+        builder.Services.AddSingleton<IRemoteVideoInput>(sp => sp.GetRequiredService<RemoteVideoInput>());
+        builder.Services.AddHostedService(sp => sp.GetRequiredService<RemoteVideoInput>());
+    }
     builder.Services.AddSingleton<VideoTranscodeService>();
     // 统一播放服务（M2 / §4.2）：媒体探测 + 播放决策 + 无损转封装 / 仅音频转码流式输出。
     builder.Services.AddSingleton<PlaybackService>();

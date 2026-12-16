@@ -337,6 +337,8 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
         bool overwrite,
         CancellationToken ct)
     {
+        if (await db.Set<LibraryProfile>().AnyAsync(p => p.LibraryId == item.LibraryId && p.Offline, ct))
+            return new ScrapeOutcome(ScrapeOutcomeKind.NotConfigured, "Offline library");
         var provider = await PickProviderAsync(providers, item, providerName, file, ct);
         if (provider is null)
             return new ScrapeOutcome(ScrapeOutcomeKind.UnknownProvider, $"unknown metadata provider '{providerName}'");
@@ -477,6 +479,8 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
         if (!_libraries.CanSeeItem(user, item)) return Resp<MediaItem>.Fail("permission denied", 403);
         if (string.IsNullOrWhiteSpace(providerId)) return Resp<MediaItem>.Fail("provider id is required", RespCodes.BadRequest);
 
+        if (await _db.Set<LibraryProfile>().AnyAsync(p => p.LibraryId == item.LibraryId && p.Offline, ct))
+            return Resp<MediaItem>.Fail("Offline library", RespCodes.BadRequest);
         var meta = await _provider.GetAsync(providerId, item.Type, await ResolveLanguageAsync(null, ct), ct);
         if (meta is null) return Resp<MediaItem>.Fail("metadata detail unavailable", 502);
 
@@ -493,6 +497,8 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
         if (!user.IsAdmin()) return Resp.Fail("permission denied", 403);
         var library = await _db.MediaLibraries.AsNoTracking().FirstOrDefaultAsync(l => l.Id == libraryId, ct);
         if (library is null) return Resp.Fail("library not found", RespCodes.NotFound);
+        if (await _db.Set<LibraryProfile>().AnyAsync(p => p.LibraryId == libraryId && p.Offline, ct))
+            return Resp.Fail("Offline library", RespCodes.BadRequest);
         // 番号库不需要 TMDB key：只要任意一个 provider 能用就允许开跑，
         // 具体哪条走哪家由循环里的 per-item 选择决定。
         var tmdbReady = await _provider.IsConfiguredAsync(ct);

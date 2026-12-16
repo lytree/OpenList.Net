@@ -144,6 +144,8 @@ export interface Page<T> {
 
 /** 条目查询参数（全部可选；后端缺省 page=1 per_page=30）。 */
 export interface MediaItemQuery {
+  field?: string
+  field_value?: string
   library_id?: number
   page?: number
   per_page?: number

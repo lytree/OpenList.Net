@@ -1,3 +1,4 @@
+import { actions } from "./PlaybackQueue"
 import { defineComponent, onUnmounted, ref, type PropType } from "vue"
 import { Star, StarFilled, VideoCamera, VideoPlay } from "~/ui/icons"
 import { UiCheckbox, UiEmpty, UiIcon, UiTag } from "~/ui"
@@ -141,6 +142,9 @@ export default defineComponent({
                   .filter(Boolean)
                   .join(" ")}
                 onClick={() => (props.selectable ? emit("select", item) : emit("open", item))}
+                onContextmenu={(e: MouseEvent) => {
+                  if (!props.selectable) { e.preventDefault(); stopPreview(); actions.value = item }
+                }}
                 onMouseenter={() => startPreview(item)}
                 onMouseleave={stopPreview}
               >
@@ -207,6 +211,8 @@ export default defineComponent({
                       {props.removeLabel}
                     </span>
                   ) : null}
+                  {!props.selectable && <button type="button" class="ol-card-actions" aria-label={t("media.q_options")}
+                    onClick={e => { e.stopPropagation(); stopPreview(); actions.value = item }}>•••</button>}
                   {item.rating ? <span class="ol-media-rating">★ {item.rating.toFixed(1)}</span> : null}
                   {progress > 0 ? (
                     <span class="ol-media-progress">

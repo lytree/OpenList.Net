@@ -80,6 +80,13 @@ public static class FsEndpoints
         // 只有本地盘且存储配置里 transcode 打开、服务端能探测到时长与分辨率时
         // 才返回 enabled=true；云盘（没有可随机读的本地输入）一律 enabled=false + reason，
         // 前端据此完全不渲染清晰度入口。
+        g.MapPost("/playback/resolve", async (FsGetReq req, IMetaService metaSvc, VideoTranscodeService video, ClaimsPrincipal principal, CancellationToken ct) =>
+        {
+            var path = Clean(req.Path);
+            if (await AccessGateAsync(metaSvc, principal.ToUser(), path, req.Password, ct) is { } denied) return denied;
+            return Results.Ok(Resp<VideoTranscodeStatus>.Ok(await video.GetStatusAsync(path, ct)));
+        }).AllowAnonymous();
+
         g.MapMethods("/video_qualities", ["GET", "POST"], async (HttpContext ctx, IMetaService metaSvc, VideoTranscodeService transcodes, ClaimsPrincipal user, CancellationToken ct) =>
         {
             var req = await RequestBinder.BodyOrQueryAsync<FsGetReq>(ctx, ctx.RequestAborted);
@@ -88,7 +95,7 @@ public static class FsEndpoints
             if (await AccessGateAsync(metaSvc, u, req.Path, req.Password, ct) is { } denied) return denied;
             var status = await transcodes.GetStatusAsync(req.Path, ct);
             return Results.Ok(Resp<VideoQualitiesData>.Ok(
-                new VideoQualitiesData(status.Enabled, status.Reason, status.Qualities)));
+                new VideoQualitiesData(status.Enabled, status.Reason, status.Qualities) { Probe = status.Probe }));
         }).AllowAnonymous();
 
         // 统一播放决策（M2 / §4.2）：探测源媒体 + 客户端能力 → Direct Play / Remux / 仅音频转码 / 视频转码。
@@ -557,6 +564,7 @@ public sealed class PathReq { public string Path { get; set; } = "/"; }
 /// <summary>视频清晰度选项（<c>/fs/video_qualities</c> 的响应体）。</summary>
 public sealed class VideoQualitiesData
 {
+    public VideoProbe? Probe { get; init; }
     /// <summary>创建空实例（反序列化用）。</summary>
     public VideoQualitiesData() { }
 

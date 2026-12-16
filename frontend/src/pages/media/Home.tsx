@@ -248,13 +248,20 @@ export default defineComponent({
       void router.push({ name: "media-library", query })
     }
 
+    const sections = ["continue_watching", "tab_later", "home_recent", "home_favorites"]
+    const hidden = ref(localStorage.getItem("media.home.hidden")?.split(",").filter(Boolean) ?? [])
+    function toggleSection(key: string) {
+      hidden.value = hidden.value.includes(key) ? hidden.value.filter(k => k !== key) : [...hidden.value, key]
+      localStorage.setItem("media.home.hidden", hidden.value.join(","))
+    }
+
     function renderSection(
       title: string,
       items: MediaItem[],
       layout: "grid" | "strip",
       onMore?: () => void,
     ) {
-      if (items.length === 0) return null
+      if (items.length === 0 || hidden.value.some(key => title === t("media." + key))) return null
       return (
         <section class="ol-media-section">
           <div class="ol-media-section-head">
@@ -447,6 +454,12 @@ export default defineComponent({
                 ) : null}
               </section>
             ) : null}
+            <details>
+              <summary>{t("media.home_sections")}</summary>
+              <div class="ol-custom-fields">{sections.map(key => <label>
+                <input type="checkbox" checked={!hidden.value.includes(key)} onChange={() => toggleSection(key)} /> {t("media." + key)}
+              </label>)}</div>
+            </details>
             {/* 「继续观看」用横滑条：它是「接着上次看」的临时状态，不该占满整屏 */}
             {renderSection(
               t("media.continue_watching"),

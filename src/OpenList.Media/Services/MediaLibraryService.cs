@@ -184,6 +184,13 @@ public sealed class MediaLibraryService : IMediaLibraryService
             };
         }
 
+        var fields = _db.Set<LibraryFieldValue>().Where(v => user.Id != 0 || v.Guest);
+        if (!string.IsNullOrEmpty(query.Field) && !string.IsNullOrWhiteSpace(query.FieldValue))
+        {
+            var value = query.FieldValue.Trim().ToLowerInvariant();
+            q = q.Where(i => fields.Any(v => v.ItemId == i.Id && v.Filterable &&
+                v.Key == query.Field && v.Value.ToLower() == value));
+        }
         if (!string.IsNullOrWhiteSpace(query.Keyword))
         {
             var kw = query.Keyword.Trim().ToLowerInvariant();
@@ -191,6 +198,7 @@ public sealed class MediaLibraryService : IMediaLibraryService
             // 都是用户记得住的检索入口。统一 ToLower 后比较，避免 SQLite 的 instr 区分
             // 大小写导致输入小写英文时漏掉大写标题。
             q = q.Where(i =>
+                fields.Any(v => v.ItemId == i.Id && v.Searchable && v.Value.ToLower().Contains(kw)) ||
                 i.Title.ToLower().Contains(kw) ||
                 (i.OriginalTitle != null && i.OriginalTitle.ToLower().Contains(kw)) ||
                 (i.Code != null && i.Code.ToLower().Contains(kw)) ||
@@ -209,7 +217,39 @@ public sealed class MediaLibraryService : IMediaLibraryService
             q = q.Where(i => _db.MediaItemPersons.Any(r => r.ItemId == i.Id && r.PersonId == personId));
         }
 
-        // 条目级 BasePath 过滤（全局库可能被多个用户共享，仅返回其目录范围内的条目）。
+        if (query.Years is { Count: > 0 } yearFilter)
+            q = q.Where(i => i.Year.HasValue && yearFilter.Contains(i.Year.Value));
+        if (string.IsNullOrWhiteSpace(query.Genre) && query.Genres is not { Count: > 0 } &&
+            query.Sort is "title" or "rating" or "year" or "created" or "updated")
+        {
+            var size = Math.Clamp(query.PerPage, 1, 200);
+            var skip = (int)Math.Clamp(((long)query.Page - 1) * size, 0, int.MaxValue);
+            var descending = query.Desc ?? query.Sort != "title";
+            var total = await q.CountAsync(ct);
+            List<MediaItem> content;
+            if (query.Sort is "created" or "updated" && _db.Database.IsSqlite())
+            {
+                // SQLite 不支持 DateTimeOffset 排序，先只加载键和时间。
+                var keys = await q.Select(i => new { i.Id, Stamp = query.Sort == "created" ? i.CreatedAt : i.UpdatedAt }).ToListAsync(ct);
+                var ids = (descending ? keys.OrderByDescending(i => i.Stamp) : keys.OrderBy(i => i.Stamp))
+                    .ThenBy(i => i.Id).Skip(skip).Take(size).Select(i => i.Id).ToArray();
+                var rows = await q.Where(i => ids.Contains(i.Id)).ToDictionaryAsync(i => i.Id, ct);
+                content = ids.Where(rows.ContainsKey).Select(id => rows[id]).ToList();
+            }
+            else
+            {
+                var sorted = query.Sort switch
+                {
+                    "rating" => (descending ? q.OrderByDescending(i => i.Rating ?? 0) : q.OrderBy(i => i.Rating ?? 0)).ThenBy(i => i.Title),
+                    "year" => (descending ? q.OrderByDescending(i => i.Year ?? 0) : q.OrderBy(i => i.Year ?? 0)).ThenBy(i => i.Title),
+                    "created" => descending ? q.OrderByDescending(i => i.CreatedAt) : q.OrderBy(i => i.CreatedAt),
+                    "updated" => descending ? q.OrderByDescending(i => i.UpdatedAt) : q.OrderBy(i => i.UpdatedAt),
+                    _ => descending ? q.OrderByDescending(i => i.Title) : q.OrderBy(i => i.Title)
+                };
+                content = await sorted.ThenBy(i => i.Id).Skip(skip).Take(size).ToListAsync(ct);
+            }
+            return Resp<PageResp<MediaItem>>.Ok(new() { Content = content, Total = total });
+        }
         var items = await q.ToListAsync(ct);
         var visible = items.Where(i => IsPathVisible(user, i.DirectoryPath));
         if (!string.IsNullOrWhiteSpace(query.Genre))
@@ -220,8 +260,7 @@ public sealed class MediaLibraryService : IMediaLibraryService
         // 多选题材 / 年份（筛选条的多选 chips）：OR 语义 —— 命中任一选中项即可。
         if (query.Genres is { Count: > 0 } genres)
             visible = visible.Where(i => genres.Any(i.HasGenre));
-        if (query.Years is { Count: > 0 } years)
-            visible = visible.Where(i => i.Year is int y && years.Contains(y));
+
 
         // 「按收藏时间」排序需要用户状态行的时间戳：只有该排序键才多查一次状态表。
         // 未收藏 / 没有状态行的条目不在字典里，由 ApplySort 统一排到已收藏之后。

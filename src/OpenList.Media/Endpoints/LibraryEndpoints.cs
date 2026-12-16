@@ -56,6 +56,7 @@ internal static class LibraryEndpoints
             return Results.Ok(await scans.ListLogsAsync(id, limit, principal.ToUser()));
         });
 
+        g.MapLibraryProfiles();
         return g;
     }
 }

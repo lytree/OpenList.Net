@@ -374,6 +374,7 @@ internal sealed class TranscodeSession
                     MoveReady(flushAll: code == 0);
                     if (code != 0)
                     {
+                        if (!ct.IsCancellationRequested) _owner.FallbackToSoftware(_plan);
                         _owner.Log.LogWarning(
                             "transcode: session exit={Exit} key={Key} first={First} detail={Detail}",
                             code, _plan.CacheKey, FirstIndex, Shorten(process.StandardError));

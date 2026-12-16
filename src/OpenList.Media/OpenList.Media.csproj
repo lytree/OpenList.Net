@@ -25,6 +25,8 @@
     <Using Include="Microsoft.AspNetCore.Routing" />
   </ItemGroup>
   <ItemGroup>
+    <PackageReference Include="Jint" />
+    <PackageReference Include="AngleSharp" />
     <PackageReference Include="Microsoft.EntityFrameworkCore" />
   </ItemGroup>
   <ItemGroup>

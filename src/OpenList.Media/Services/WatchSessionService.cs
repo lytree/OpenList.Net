@@ -149,7 +149,7 @@ public sealed class WatchSessionService : IWatchSessionService
 
             UserMediaFileStateService.Fold(
                 _db, fileState, user.Id, req.ItemId, fileId,
-                position,
+                req.Closing && req.Completed ? 0 : position,
                 duration,
                 // 只有「结束 + 播完」才算这一集看完；进行中的心跳不改这个标记。
                 req.Closing && req.Completed ? true : null,

@@ -12,11 +12,23 @@ using OpenList.Vfs;
 
 namespace OpenList.Infrastructure.Transcode;
 
+public interface IRemoteVideoInput
+{
+    string? Register(long size, ProxyRangeReader reader);
+}
+
 /// <summary>「自定义清晰度」的可用性描述。</summary>
 /// <param name="Enabled">该文件当前能否转码（挂载开关 + 本地路径 + ffmpeg + 可探测时长）。</param>
 /// <param name="Reason">不可用原因（诊断用，可空）。</param>
 /// <param name="Qualities">可用档位（从高到低），原画不在此列。</param>
-public sealed record VideoTranscodeStatus(bool Enabled, string? Reason, IReadOnlyList<VideoQuality> Qualities);
+public sealed record VideoTranscodeStatus(bool Enabled, string? Reason, IReadOnlyList<VideoQuality> Qualities)
+{
+    public VideoProbe? Probe { get; init; }
+    public string Mode { get; init; } = "original";
+}
+
+public sealed record AudioStreamInfo(int Index, string Codec, string Language, string Title);
+public sealed record ChapterInfo(double Start, string Title);
 
 /// <summary>一次转码请求解析出来的执行参数（播放列表与分片共用）。</summary>
 /// <param name="SourcePath">宿主机上的真实文件路径（ffmpeg 的输入）。</param>
@@ -37,6 +49,10 @@ public sealed record VideoTranscodePlan(
     string CacheKey,
     double SegmentSeconds = HlsLayout.DefaultSegmentSeconds)
 {
+    public int AudioIndex { get; init; }
+    public int SubtitleIndex { get; init; } = -1;
+    public string Encoder { get; init; } = "libx264";
+
     /// <summary>该档位实际要编出来的画面尺寸（方形像素，偶数）。</summary>
     public VideoGeometry.FrameSize FrameSize => VideoGeometry.Fit(
         Probe.Width, Probe.Height, Quality.Height, Probe.Rotation, Probe.SampleAspect);
@@ -58,6 +74,11 @@ public sealed record VideoSegmentResult(bool Ok, string? Reason, byte[]? Data);
 public sealed record VideoProbe(
     double Duration, int Width, int Height, int Rotation = 0, double SampleAspect = 1d, double Fps = 0d)
 {
+    public List<AudioStreamInfo> Subtitles { get; init; } = [];
+    public List<AudioStreamInfo> Audio { get; init; } = [];
+    public List<ChapterInfo> Chapters { get; init; } = [];
+    public string Codec { get; init; } = "";
+
     /// <summary>方形像素下的显示尺寸（已考虑旋转与像素宽高比）。</summary>
     public VideoGeometry.FrameSize DisplaySize
         => VideoGeometry.DisplaySize(Width, Height, Rotation, SampleAspect);
@@ -100,8 +121,7 @@ public sealed class VideoTranscodeService : IDisposable
     /// <summary>会话 staging 的目录名（放在缓存根下，清理时整目录跳过）。</summary>
     private const string StagingFolder = ".staging";
 
-    /// <summary>音轨选择固定在第一条（<c>-map 0:a:0?</c>）；换音轨策略时必须改这里 + 生成器版本。</summary>
-    private const string AudioTrackTag = "a0";
+
 
     private static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan ProbeSuccessTtl = TimeSpan.FromMinutes(10);
@@ -125,6 +145,7 @@ public sealed class VideoTranscodeService : IDisposable
         @"([\d.]+) fps", RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     private readonly MountService _mount;
+    private readonly IRemoteVideoInput? _remote;
     private readonly TranscodeOptionsProvider _options;
     private readonly FfmpegTool _ffmpeg;
     private readonly FfmpegProcessRunner _runner;
@@ -133,6 +154,35 @@ public sealed class VideoTranscodeService : IDisposable
     private readonly ConcurrentDictionary<string, ProbeEntry> _probes = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, TranscodeSession> _sessions = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim _gate;
+    private readonly ConcurrentDictionary<string, string> _encoders = new();
+    public object Snapshot() => new {
+        FreeSlots = _gate.CurrentCount,
+        Sessions = _sessions.Values.Select(s => new { s.FirstIndex, s.LastIndex, s.Window, s.IsFinished }).ToArray(),
+        Encoders = _encoders.Values.Distinct().ToArray()
+    };
+
+    internal void FallbackToSoftware(VideoTranscodePlan plan)
+    {
+        if (plan.Encoder != "libx264") _encoders[plan.FfmpegExecutable] = "libx264";
+    }
+
+    private async Task<string> ChooseEncoderAsync(string exe, CancellationToken ct)
+    {
+        if (_encoders.TryGetValue(exe, out var selected)) return selected;
+        var choice = Environment.GetEnvironmentVariable("OPENLIST_VIDEO_ENCODER");
+        if (choice is "auto" or "h264_nvenc" or "h264_qsv" or "h264_amf")
+        {
+            foreach (var codec in new[] { "h264_nvenc", "h264_qsv", "h264_amf" })
+            {
+                if (choice != "auto" && choice != codec) continue;
+                var test = await _runner.RunAsync(exe, ["-v", "error", "-nostdin", "-f", "lavfi", "-i",
+                    "color=size=640x360:rate=24", "-frames:v", "2", "-c:v", codec, "-f", "null", "-"],
+                    TimeSpan.FromSeconds(5), ct);
+                if (test.Success) return _encoders[exe] = codec;
+            }
+        }
+        return _encoders[exe] = "libx264";
+    }
     private readonly CancellationTokenSource _stop = new();
     private long _lastSweepTicks;
     private int _disposed;
@@ -143,8 +193,9 @@ public sealed class VideoTranscodeService : IDisposable
         TranscodeOptionsProvider options,
         FfmpegTool ffmpeg,
         FfmpegProcessRunner runner,
-        ILogger<VideoTranscodeService> log)
+        ILogger<VideoTranscodeService> log, IRemoteVideoInput? remote = null)
     {
+        _remote = remote;
         _mount = mount;
         _options = options;
         _ffmpeg = ffmpeg;
@@ -180,37 +231,51 @@ public sealed class VideoTranscodeService : IDisposable
         var resolved = await ResolveAsync(fullPath, ct).ConfigureAwait(false);
         if (resolved.Probe is null) return new VideoTranscodeStatus(false, resolved.Reason ?? "unavailable", []);
         var qualities = VideoQualities.ForSource(resolved.Probe.ShortEdge);
-        if (qualities.Count == 0) return new VideoTranscodeStatus(false, "source-too-small", []);
-        return new VideoTranscodeStatus(true, null, qualities);
+        if (qualities.Count == 0) return new VideoTranscodeStatus(false, "source-too-small", []) { Probe = resolved.Probe };
+        var ext = Path.GetExtension(fullPath).ToLowerInvariant();
+        var probe = resolved.Probe;
+        var mode = probe.Codec switch
+        {
+            "h264" when probe.Audio.FirstOrDefault()?.Codec is not (null or "aac" or "mp3") => "audio",
+            "h264" when ext is not (".mp4" or ".m4v" or ".mov") => "remux",
+            "hevc" or "mpeg2video" or "mpeg4" or "vc1" => "auto",
+            _ => "original"
+        };
+        return new VideoTranscodeStatus(true, null, qualities) { Probe = probe, Mode = mode };
     }
 
     /// <summary>
     /// 解析一次转码请求；返回 <c>null</c> 时 <paramref name="reason"/> 说明不可用原因。
     /// </summary>
     public async Task<(VideoTranscodePlan? Plan, string? Reason)> PlanAsync(
-        string fullPath, string? qualityId, CancellationToken ct)
+        string fullPath, string? qualityId, CancellationToken ct, int audioIndex = 0, int subtitleIndex = -1)
     {
         var resolved = await ResolveAsync(fullPath, ct).ConfigureAwait(false);
         if (resolved.Probe is not { } probe || resolved.Entry is not { } entry ||
             resolved.Physical is not { } physical || resolved.Ffmpeg is not { } ffmpeg)
             return (null, resolved.Reason ?? "unavailable");
 
+        if (audioIndex < 0 || audioIndex > 0 && audioIndex >= probe.Audio.Count) return (null, "invalid-audio");
+        if (subtitleIndex < -1 || subtitleIndex >= probe.Subtitles.Count ||
+            subtitleIndex >= 0 && probe.Subtitles[subtitleIndex].Codec is not ("hdmv_pgs_subtitle" or "dvd_subtitle" or "dvb_subtitle"))
+            return (null, "invalid-subtitle");
         var quality = VideoQualities.Find(qualityId);
         if (quality is null) return (null, "unknown-quality");
         if (quality.Height > probe.ShortEdge) return (null, "quality-not-applicable");
 
         // 分片周期按帧率吸附到整帧，清单与切点共用同一个值（见 HlsLayout.SegmentSecondsFor）。
         var segmentSeconds = HlsLayout.SegmentSecondsFor(probe.Fps);
+        var encoder = await ChooseEncoderAsync(ffmpeg.Executable, ct);
         var key = BuildCacheKey(
-            fullPath, entry.Length, entry.LastWriteTime.ToUniversalTime().Ticks, quality, segmentSeconds);
+            fullPath, entry.Length, entry.LastWriteTime.ToUniversalTime().Ticks, quality, segmentSeconds, audioIndex);
         return (new VideoTranscodePlan(
             physical,
             ffmpeg.Executable,
             quality,
             probe.Duration,
             probe,
-            key,
-            segmentSeconds), null);
+            key + (encoder == "libx264" ? "" : "-" + encoder) + (subtitleIndex < 0 ? "" : "-s" + subtitleIndex),
+            segmentSeconds) { AudioIndex = audioIndex, SubtitleIndex = subtitleIndex, Encoder = encoder }, null);
     }
 
     /// <summary>
@@ -339,23 +404,52 @@ public sealed class VideoTranscodeService : IDisposable
         }
     }
 
+    public async Task<bool> PipeAsync(string path, string mode, int index, Stream destination, CancellationToken ct)
+    {
+        var resolved = await ResolveAsync(path, ct);
+        if (resolved.Probe is not { } probe || resolved.Ffmpeg is not { } tool || resolved.Physical is not { } input ||
+            index < 0 || mode is not ("remux" or "audio" or "vtt")) return false;
+        var args = new List<string> { "-nostdin", "-v", "error", "-i", input };
+        if (mode == "vtt")
+        {
+            if (index >= probe.Subtitles.Count || probe.Subtitles[index].Codec is not ("ass" or "ssa" or "subrip" or "webvtt" or "mov_text")) return false;
+            args.AddRange(["-map", $"0:s:{index}", "-f", "webvtt", "pipe:1"]);
+        }
+        else
+        {
+            if (probe.Codec != "h264" || index > 0 && index >= probe.Audio.Count) return false;
+            args.AddRange(["-map", "0:v:0", "-map", $"0:a:{index}?", "-c:v", "copy", "-c:a",
+                mode == "audio" ? "aac" : "copy", "-movflags", "frag_keyframe+empty_moov+default_base_moof", "-f", "mp4", "pipe:1"]);
+        }
+        if (!await TryAcquireSlotAsync(ct)) return false;
+        try { return await _runner.PipeAsync(tool.Executable, args, destination, ct); }
+        finally { ReleaseSlot(); }
+    }
+
     // ---- 解析与探测 ----
 
     private async Task<Resolved> ResolveAsync(string fullPath, CancellationToken ct)
     {
         var driver = _mount.FindDriverForPath(fullPath);
         if (driver is null) return new Resolved(null, null, null, null, "not-found");
-        if (driver is not IVideoTranscodeSwitch sw)
-            return new Resolved(null, null, null, null, "unsupported-driver");
-        if (!sw.VideoTranscodeEnabled) return new Resolved(null, null, null, null, "mount-disabled");
-        if (driver is not IFileSystemLocalPath local)
-            return new Resolved(null, null, null, null, "not-local");
-
+        if (driver is IVideoTranscodeSwitch { VideoTranscodeEnabled: false })
+            return new Resolved(null, null, null, null, "mount-disabled");
         var upath = new UPath(Normalize(fullPath));
         if (!_mount.Root.FileExists(upath)) return new Resolved(null, null, null, null, "not-found");
         var entry = _mount.Root.GetFileEntry(upath);
-        if (!local.TryGetLocalPath(_mount.ToDriverRelativePath(fullPath), out var physical))
-            return new Resolved(null, null, null, null, "not-local");
+        var relative = _mount.ToDriverRelativePath(fullPath);
+        string? physical;
+        if (driver is IVideoTranscodeSwitch && driver is IFileSystemLocalPath local)
+        {
+            if (!local.TryGetLocalPath(relative, out physical)) return new Resolved(null, null, null, null, "not-local");
+        }
+        else if (_remote is not null && driver is IFileSystemLinkProvider provider)
+        {
+            var link = await provider.GetFileLinkAsync(relative, true, ct);
+            physical = link?.RangeReader is { } reader ? _remote.Register(entry.Length, reader) : null;
+            if (physical is null) return new Resolved(null, null, null, null, "range-unavailable");
+        }
+        else return new Resolved(null, null, null, null, "unsupported-driver");
 
         var ffmpeg = await _ffmpeg.ResolveAsync(_options.Current.FfmpegPath, ct).ConfigureAwait(false);
         if (ffmpeg is null) return new Resolved(null, null, null, null, "ffmpeg-unavailable");
@@ -392,11 +486,10 @@ public sealed class VideoTranscodeService : IDisposable
                 ffmpeg.ProbeExecutable,
                 [
                     "-v", "error",
-                    "-select_streams", "v:0",
                     // 宽高 + 像素宽高比（显示比例）在 stream；旋转在 side_data（显示矩阵）或 tag（老式 rotate）；
                     // 帧率用于把分片周期吸附到整帧；片长在 format 段。四处一次取全，避免为一个字段多跑一次 ffprobe。
                     "-show_entries",
-                    "stream=width,height,sample_aspect_ratio,avg_frame_rate,r_frame_rate:stream_side_data=rotation:stream_tags=rotate:format=duration",
+                    "stream=codec_type,codec_name,width,height,sample_aspect_ratio,avg_frame_rate,r_frame_rate:stream_side_data=rotation:stream_tags=rotate,language,title:chapter=start_time:chapter_tags=title:format=duration",
                     "-of", "json",
                     physical,
                 ],
@@ -428,6 +521,19 @@ public sealed class VideoTranscodeService : IDisposable
                 double.TryParse(durationElement.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var parsedDuration))
                 duration = parsedDuration;
 
+            var audio = new List<AudioStreamInfo>();
+            var subtitles = new List<AudioStreamInfo>();
+            var chapters = new List<ChapterInfo>();
+            var codec = "";
+            static string Text(JsonElement e, string key) =>
+                e.ValueKind == JsonValueKind.Object && e.TryGetProperty(key, out var node) && node.ValueKind == JsonValueKind.String ? node.GetString() ?? "" : "";
+            if (root.TryGetProperty("chapters", out var list) && list.ValueKind == JsonValueKind.Array)
+                foreach (var chapter in list.EnumerateArray())
+                {
+                    chapter.TryGetProperty("tags", out var tags);
+                    if (double.TryParse(Text(chapter, "start_time"), NumberStyles.Float, CultureInfo.InvariantCulture, out var start) && start >= 0 && start < duration)
+                        chapters.Add(new(start, Text(tags, "title")));
+                }
             var width = 0;
             var height = 0;
             var rotation = 0;
@@ -437,6 +543,16 @@ public sealed class VideoTranscodeService : IDisposable
             {
                 foreach (var stream in streams.EnumerateArray())
                 {
+                    var type = Text(stream, "codec_type");
+                    if (type is "audio" or "subtitle")
+                    {
+                        stream.TryGetProperty("tags", out var tags);
+                        var target = type == "audio" ? audio : subtitles;
+                        target.Add(new(target.Count, Text(stream, "codec_name"), Text(tags, "language"), Text(tags, "title")));
+                        continue;
+                    }
+                    if (type is not ("" or "video") || width > 0 && height > 0) continue;
+                    codec = Text(stream, "codec_name");
                     if (stream.TryGetProperty("width", out var w) && w.TryGetInt32(out var wv) && wv > 0) width = wv;
                     if (stream.TryGetProperty("height", out var h) && h.TryGetInt32(out var hv) && hv > 0) height = hv;
                     if (stream.TryGetProperty("sample_aspect_ratio", out var sar) && sar.ValueKind == JsonValueKind.String)
@@ -445,12 +561,13 @@ public sealed class VideoTranscodeService : IDisposable
                     rotation = ReadRotation(stream);
                     fps = ReadFrameRate(stream);
 
-                    if (width > 0 && height > 0) break;
+
                 }
             }
 
             if (duration <= 0 || width <= 0 || height <= 0) return false;
-            probe = new VideoProbe(duration, width, height, VideoGeometry.Normalize(rotation), sampleAspect, fps);
+            probe = new VideoProbe(duration, width, height, VideoGeometry.Normalize(rotation), sampleAspect, fps)
+            { Audio = audio, Subtitles = subtitles, Chapters = chapters, Codec = codec };
             return true;
         }
         catch (JsonException)
@@ -609,11 +726,10 @@ public sealed class VideoTranscodeService : IDisposable
         [
             "-i", plan.SourcePath,
             "-map", "0:v:0",
-            "-map", "0:a:0?",
+            "-map", $"0:a:{plan.AudioIndex}?",
             "-sn", "-dn",
             "-vf", VideoGeometry.BuildScaleFilter(size),
-            "-c:v", "libx264",
-            "-preset", "veryfast",
+            "-c:v", plan.Encoder,
             "-pix_fmt", "yuv420p",
             "-b:v", $"{quality.VideoBitrateKbps}k",
             "-maxrate", $"{quality.VideoBitrateKbps}k",
@@ -636,6 +752,14 @@ public sealed class VideoTranscodeService : IDisposable
             Path.Combine(stagingDirectory, "seg-%d.ts"),
         ]);
 
+        if (plan.SubtitleIndex >= 0)
+        {
+            var filter = arguments.IndexOf("-vf");
+            arguments[filter] = "-filter_complex";
+            arguments[filter + 1] = $"[0:v:0][0:s:{plan.SubtitleIndex}]overlay,{VideoGeometry.BuildScaleFilter(size)}[out]";
+            arguments[arguments.IndexOf("-map") + 1] = "[out]";
+        }
+        if (plan.Encoder == "libx264") arguments.InsertRange(arguments.IndexOf("-pix_fmt"), ["-preset", "veryfast"]);
         return arguments;
 
         static string Format(double seconds) => seconds.ToString("0.###", CultureInfo.InvariantCulture);
@@ -645,11 +769,11 @@ public sealed class VideoTranscodeService : IDisposable
 
     /// <summary>缓存键：路径 / 大小 / mtime / 档位 / 分片周期 / 音轨 / 生成器版本任一变化都会换目录，不需要主动失效。</summary>
     private static string BuildCacheKey(
-        string path, long size, long mtimeTicks, VideoQuality quality, double segmentSeconds)
+        string path, long size, long mtimeTicks, VideoQuality quality, double segmentSeconds, int audioIndex)
     {
         var raw = string.Create(
             CultureInfo.InvariantCulture,
-            $"v{GeneratorVersion}|{path}|{size}|{mtimeTicks}|{quality.Id}|{quality.VideoBitrateKbps}|{AudioTrackTag}|{segmentSeconds:0.000000}");
+            $"v{GeneratorVersion}|{path}|{size}|{mtimeTicks}|{quality.Id}|{quality.VideoBitrateKbps}|a{audioIndex}|{segmentSeconds:0.000000}");
         return Convert.ToHexStringLower(SHA1.HashData(Encoding.UTF8.GetBytes(raw)));
     }
 

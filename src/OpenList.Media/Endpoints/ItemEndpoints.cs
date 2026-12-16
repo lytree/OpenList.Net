@@ -1,3 +1,4 @@
+using OpenList.Infrastructure.Transcode;
 using System.Security.Claims;
 using Microsoft.AspNetCore.StaticFiles;
 using Microsoft.Net.Http.Headers;
@@ -27,6 +28,15 @@ internal static class ItemEndpoints
     /// <summary>挂载 <c>/items</c> 与整库刮削接口。</summary>
     internal static RouteGroupBuilder MapItemEndpoints(this RouteGroupBuilder g)
     {
+        g.MapPost("/playback/resolve", async (PlaybackSelection request, ClaimsPrincipal principal, IMediaLibraryService libraries,
+            VideoTranscodeService video, CancellationToken ct) =>
+        {
+            var files = await libraries.ListItemFilesAsync(request.ItemId, principal.ToUser(), ct);
+            var file = files.Data?.FirstOrDefault(f => f.Id == request.FileId);
+            if (file is null) return Results.NotFound();
+            return Results.Ok(Resp<VideoTranscodeStatus>.Ok(await video.GetStatusAsync(file.Path, ct)));
+        });
+
         // GET /api/media/items?library_id=&page=&per_page=&status=&keyword=
         //                   &genre=&year_from=&year_to=&rating_min=&person_id=
         //                   &studio_id=&series_id=&sort=&desc=
@@ -40,6 +50,8 @@ internal static class ItemEndpoints
                 LibraryId = MediaQuery.Int(q, "library_id", 0),
                 Page = MediaQuery.Int(q, "page", 1),
                 PerPage = MediaQuery.Int(q, "per_page", 30),
+                Field = MediaQuery.Text(q, "field"),
+                FieldValue = MediaQuery.Text(q, "field_value"),
                 Keyword = MediaQuery.Text(q, "keyword"),
                 Status = MediaQuery.IntOrNull(q, "status") is { } st ? (MediaItemStatus)st : null,
                 Genre = MediaQuery.Text(q, "genre"),
@@ -193,7 +205,10 @@ internal static class ItemEndpoints
             var files = await libraries.ListItemFilesAsync(id, user, ctx.RequestAborted);
             if (files.Code != 200 || files.Data is not { Count: > 0 }) return Results.NotFound();
 
-            var file = files.Data[0];
+            var requested = ctx.Request.Query["file_id"];
+            var file = requested.Count == 0 ? files.Data[0] :
+                long.TryParse(requested, out var fileId) ? files.Data.FirstOrDefault(f => f.Id == fileId) : null;
+            if (file is null) return Results.NotFound();
             var result = await sprites.GetAsync(file.Path, file.DurationSeconds, ctx.RequestAborted);
 
             if (result.Status == SpriteStatus.Ok && result.Data is not null && result.Meta is not null)
@@ -202,8 +217,8 @@ internal static class ItemEndpoints
                 {
                     var token = ctx.Request.Query["access_token"].ToString();
                     var url = token.Length > 0
-                        ? $"/api/media/items/{id}/sprite?access_token={Uri.EscapeDataString(token)}"
-                        : $"/api/media/items/{id}/sprite";
+                        ? $"/api/media/items/{id}/sprite?file_id={file.Id}&access_token={Uri.EscapeDataString(token)}"
+                        : $"/api/media/items/{id}/sprite?file_id={file.Id}";
                     return Results.Ok(Resp<SpriteMetaResponse>.Ok(new SpriteMetaResponse
                     {
                         Columns = result.Meta.Columns,
@@ -220,6 +235,8 @@ internal static class ItemEndpoints
             }
 
             if (result.Reason is not null) ctx.Response.Headers["X-Sprite-Reason"] = result.Reason;
+            if (ctx.Request.Query.ContainsKey("meta") && result.Status == SpriteStatus.Unsupported)
+                return Results.Ok(Resp.Fail(result.Reason ?? "sprite unavailable", 415));
             return result.Status == SpriteStatus.Unsupported
                 ? Results.StatusCode(StatusCodes.Status415UnsupportedMediaType)
                 : Results.NotFound();
@@ -324,3 +341,5 @@ internal sealed class MediaScrapeSelectionRequest
     /// <summary>刮削源（<c>tmdb</c> / <c>code</c>）；省略时按条目自动挑。</summary>
     public string? Provider { get; set; }
 }
+
+internal sealed record PlaybackSelection(long ItemId, long FileId);

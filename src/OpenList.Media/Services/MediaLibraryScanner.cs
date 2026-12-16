@@ -433,7 +433,8 @@ public sealed class MediaScanSession
     /// <param name="now">时间戳。</param>
     /// <param name="ct">取消令牌。</param>
     public async Task<ScanChanges> FinalizeAsync(
-        IReadOnlyList<MediaSidecarCandidate>? sidecars, DateTimeOffset now, CancellationToken ct = default)
+        IReadOnlyList<MediaSidecarCandidate>? sidecars, DateTimeOffset now, CancellationToken ct = default,
+        OpenList.Infrastructure.Transcode.VideoTranscodeService? video = null)
     {
         // NFO 双向化：对新增条目、以及仍处于待刮削且无元数据来源的存量条目，
         // 用目录里的 NFO/图片建立初始元数据。local 条目状态直接 Matched，
@@ -481,6 +482,18 @@ public sealed class MediaScanSession
             removed += orphans.Count;
         }
         await _db.SaveChangesAsync(ct);
+        var profile = await _db.Set<LibraryProfile>().AsNoTracking().FirstOrDefaultAsync(p => p.LibraryId == _libraryId, ct);
+        if (profile is not null && LibraryExtraction.Fields(profile) is { Length: > 0 } fields)
+        {
+            var firstFiles = _filesByPath.Values.OrderBy(f => f.Path, StringComparer.Ordinal).GroupBy(f => f.ItemId)
+                .ToDictionary(group => group.Key, group => group.First());
+            foreach (var item in _itemsByDir.Values)
+            {
+                if (!firstFiles.TryGetValue(item.Id, out var file)) continue;
+                await LibraryExtraction.ExtractAsync(_db, _fs, item, file, fields, profile.Revision, true, profile.Offline, ct, video);
+                await _db.SaveChangesAsync(ct);
+            }
+        }
         return new ScanChanges(_added, _updated, removed);
     }
 }

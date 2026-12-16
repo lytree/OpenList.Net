@@ -1,3 +1,5 @@
+import { queue, repeatQueue, queueCurrent } from "~/components/PlaybackQueue"
+import ItemFields from "./ItemFields"
 import { computed, defineComponent, onMounted, onUnmounted, ref, watch } from "vue"
 import { useRoute, useRouter } from "vue-router"
 import { UiButton, UiDialog, UiDialogBackdrop, UiDialogBody, UiDialogClose, UiDialogFooter, UiDialogHeader, UiDialogPopup, UiDialogPortal, UiDialogTitle, UiEmpty, UiIcon, UiInput, UiSelect, UiSelectOption, UiTag, toast } from "~/ui"
@@ -22,15 +24,11 @@ import {
   mediaItemStreamLink,
   mediaListItemFiles,
   mediaListItemFileStates,
-  mediaListItemSubtitles,
   mediaListPlaylists,
   mediaListTaxonomyItems,
   mediaReportWatch,
   mediaSearchSubtitles,
   mediaSetItemTags,
-  mediaDanmakuRawUrl,
-  mediaListItemDanmaku,
-  mediaSubtitleRawUrl,
   mediaUpdateState,
   type MediaFile,
   type MediaItem,
@@ -41,18 +39,16 @@ import {
   type UserMediaFileState,
 } from "~/api/media"
 import { fsGet } from "~/api/fs"
-import { rawLink, thumbLink } from "~/utils/link"
+import { downloadLink, rawLink, thumbLink } from "~/utils/link"
 import { formatDuration, formatTime, humanSize } from "~/utils/format"
 import { sourceDirectoryLocation } from "~/utils/mediaLinks"
 import { createWatchTracker } from "~/utils/watchSession"
 import { parseExternalPlayers } from "~/utils/externalPlayers"
-import { subtitleToVtt } from "~/utils/subtitles"
 import { useUserStore } from "~/stores/user"
 import { useSettingsStore } from "~/stores/settings"
 import { t } from "~/i18n"
-import MediaPlayer, { type PlayerSubtitleTrack } from "./MediaPlayer"
-import { parseDanmaku } from "~/components/player/danmaku/parse"
-import type { DanmakuItem } from "~/components/player/danmaku/types"
+import { useMediaTracks } from "~/components/player/useMediaTracks"
+import MediaPlayer from "./MediaPlayer"
 
 /**
  * 条目详情页（/media/item/:id）。
@@ -95,6 +91,8 @@ export default defineComponent({
     const tagSaving = ref(false)
 
     /** 沉浸路由 `/media/play/:id`：加载完成后自动起播第一个文件，只渲染播放器。 */
+    const layout = ref(localStorage.getItem("media.layout") || "player")
+    watch(layout, value => localStorage.setItem("media.layout", value))
     const immersive = computed(() => route.meta.immersive === true)
 
     /** 正在播放的文件；null 表示播放器关着。 */
@@ -104,21 +102,14 @@ export default defineComponent({
     const playingSign = ref("")
     /** 续播位置（条目级进度，不区分文件 —— 见遗留说明）。 */
     const startAt = ref(0)
-    /** 当前文件可用的字幕轨道（VTT Blob URL；换文件时整体重建）。 */
-    const subtitleTracks = ref<PlayerSubtitleTrack[]>([])
-    /** 已创建的 Blob URL：换文件/离开页面时必须逐个回收，否则一直占着内存。 */
-    let subtitleBlobUrls: string[] = []
-    /** 字幕加载令牌：快速切集时丢弃过期的结果。 */
-    let subtitleToken = 0
-    /** 当前文件的本地弹幕（目录里的 `.danmaku.xml`）；没找到就是空数组。 */
-    const danmakuItems = ref<DanmakuItem[]>([])
-    let danmakuToken = 0
     let lastSavedSeconds = 0
     let lastSavedAt = 0
 
     /** 宽屏侧栏的选集列表：条目下的全部文件。 */
     const episodes = computed(() =>
       files.value.map((file) => ({
+        watched: fileStates.value[file.id]?.watched,
+        position: fileStates.value[file.id]?.position_seconds,
         path: file.path,
         name: file.path.split("/").pop() ?? file.path,
         size: file.size,
@@ -130,6 +121,24 @@ export default defineComponent({
     const watchSession = createWatchTracker(mediaReportWatch)
 
     const itemId = computed(() => Number(route.params.id))
+    const { loadSubtitles, loadDanmaku, subtitleTracks, danmakuItems, clearTracks } = useMediaTracks(itemId)
+    let generation = 0
+    let latest = 0
+    const completed = new Set<number>()
+    function finish(completion = false) {
+      const file = playing.value
+      if (!file || !watchSession.active) return
+      watchSession.end(latest, completion)
+      if (!completion && latest > 0) void mediaUpdateState(file.item_id, { progress_seconds: Math.floor(latest) })
+      if (completion) completed.add(file.id)
+      const now = new Date().toISOString()
+      fileStates.value[file.id] = {
+        ...(fileStates.value[file.id] ?? { id: 0, user_id: 0, item_id: itemId.value, file_id: file.id }),
+        watched: completed.has(file.id),
+        position_seconds: completion ? 0 : Math.floor(latest),
+        last_played_at: now, updated_at: now,
+      }
+    }
     const genres = computed<string[]>(() => {
       try {
         const raw = item.value?.genres
@@ -160,6 +169,8 @@ export default defineComponent({
           byFile[entry.file_id] = entry
         }
         fileStates.value = byFile
+        completed.clear()
+        for (const entry of Object.values(byFile)) if (entry.watched) completed.add(entry.file_id)
         lastSavedSeconds = state.value?.progress_seconds ?? 0
 
         // 「下一集」需要知道同系列还有哪些条目：只在有条目且挂了系列时多问一次。
@@ -175,11 +186,22 @@ export default defineComponent({
 
     onMounted(async () => {
       await load()
-      if (immersive.value && files.value[0]) await play(resumeTarget())
+      if ((immersive.value || route.query.start) && files.value[0]) {
+        const selected = files.value.find(f => f.id === Number(route.query.file))
+        if (selected) await play(selected)
+        else if (route.query.start === "begin") await play(files.value[0], 0)
+        else await play(resumeTarget())
+      }
     })
     watch(itemId, async () => {
+      closePlayer()
       await load()
-      if (immersive.value && files.value[0]) await play(resumeTarget())
+      if ((immersive.value || route.query.start) && files.value[0]) {
+        const selected = files.value.find(f => f.id === Number(route.query.file))
+        if (selected) await play(selected)
+        else if (route.query.start === "begin") await play(files.value[0], 0)
+        else await play(resumeTarget())
+      }
     })
 
     // ---- 播放 -------------------------------------------------------------
@@ -262,11 +284,14 @@ export default defineComponent({
         return
       }
       // 直链要靠 fs/get 拿 raw_url（签名代理 /p/...）；没有 raw_url 就退回 /d。
+      const ticket = ++generation
       const resp = await fsGet(file.path)
+      if (ticket !== generation) return
       if (resp.code !== 200 || !resp.data) {
         toast.error(resp.message || t("media.play_failed"))
         return
       }
+      finish()
       playing.value = file
       playerSrc.value = rawLink(file.path, resp.data.raw_url, resp.data.sign)
       // 缩略图占位图复用同一份签名（签名与路径绑定，无需再打一次 fs/get）
@@ -276,109 +301,28 @@ export default defineComponent({
       startAt.value = resumeAt ?? resumeAtFor(file)
       // 换文件就是新的一段会话：tracker 内部会先把上一段收尾。
       // 观看会话要登录（写库 + 计时长），游客纯看不记。
+      latest = lastSavedSeconds = startAt.value
+      lastSavedAt = 0
       if (user.isLogin) watchSession.start(itemId.value, file.id, startAt.value)
       void loadSubtitles(file)
       void loadDanmaku(file)
     }
 
-    /** 回收字幕 Blob URL（换文件 / 关播放器 / 离开页面都要做）。 */
-    function resetSubtitles() {
-      subtitleToken++
-      for (const url of subtitleBlobUrls) URL.revokeObjectURL(url)
-      subtitleBlobUrls = []
-      subtitleTracks.value = []
-    }
-
-    /**
-     * 准备当前文件的字幕轨道。
-     *
-     * 服务端只给出条目目录里的字幕文件清单，文本由本组件按需取回并转成 VTT ——
-     * `<track>` 只认 VTT，而媒体目录里多半是 SRT / ASS。转换失败或格式不支持的字幕直接跳过。
-     */
-    async function loadSubtitles(file: MediaFile) {
-      resetSubtitles()
-      const token = subtitleToken
-      const resp = await mediaListItemSubtitles(itemId.value)
-      if (token !== subtitleToken) return
-      if (resp.code !== 200) return
-      const related = (resp.data ?? []).filter(
-        (sub) => !sub.video_path || sub.video_path === file.path,
-      )
-
-      const tracks: PlayerSubtitleTrack[] = []
-      for (const sub of related) {
-        if (token !== subtitleToken) break
-        try {
-          const raw = await fetch(mediaSubtitleRawUrl(itemId.value, sub.path))
-          if (!raw.ok) continue
-          const vtt = subtitleToVtt(await raw.text(), sub.format)
-          if (!vtt) continue
-          const url = URL.createObjectURL(new Blob([vtt], { type: "text/vtt" }))
-          subtitleBlobUrls.push(url)
-          tracks.push({ src: url, label: sub.name, lang: guessSubtitleLang(sub.name) })
-        } catch {
-          // 单个字幕读失败不影响其它轨道
-        }
-      }
-      if (token !== subtitleToken) return
-      subtitleTracks.value = tracks
-    }
-
-    /**
-     * 准备当前文件的弹幕。
-     *
-     * 与字幕不同，弹幕不是 `<track>` 而是引擎自己的数据：服务端只给出目录里的候选
-     * 文件（同名优先），文本读回来由前端解析，XML / JSON 都行。没有弹幕文件就让数组
-     * 保持空 —— 播放器那边不渲染画布，用户仍可手动在线拉取。
-     */
-    async function loadDanmaku(file: MediaFile) {
-      const token = ++danmakuToken
-      danmakuItems.value = []
-      const resp = await mediaListItemDanmaku(itemId.value)
-      if (token !== danmakuToken || resp.code !== 200) return
-      const related = (resp.data ?? []).filter(
-        (item) => !item.video_path || item.video_path === file.path,
-      )
-      const first = related[0]
-      if (!first) return
-      try {
-        const raw = await fetch(mediaDanmakuRawUrl(itemId.value, first.path))
-        if (!raw.ok) return
-        const items = parseDanmaku(await raw.text())
-        if (token === danmakuToken) danmakuItems.value = items
-      } catch {
-        // 弹幕读失败不影响播放
-      }
-    }
-
-    /** 从文件名猜语言标签（`movie.zh-CN.srt` → `zh-CN`）；猜不到给 `und`。 */
-    function guessSubtitleLang(name: string): string {
-      const lower = name.toLowerCase()
-      if (/\.(zh|chs|chi|sc)([.\-]|$)/.test(lower)) return "zh"
-      if (/\.(cht|tc)([.\-]|$)/.test(lower)) return "zh-Hant"
-      if (/\.(en|eng)([.\-]|$)/.test(lower)) return "en"
-      if (/\.(ja|jp|jpn)([.\-]|$)/.test(lower)) return "ja"
-      if (/\.(ko|kor)([.\-]|$)/.test(lower)) return "ko"
-      return "und"
-    }
-
     function closePlayer() {
-      watchSession.end(lastSavedSeconds)
-      resetSubtitles()
-      danmakuToken++
-      danmakuItems.value = []
+      generation++
+      finish()
+      clearTracks()
       playing.value = null
       playerSrc.value = ""
       playingSign.value = ""
     }
 
-
-
     function onProgress(seconds: number, duration = 0) {
-      if (!playing.value) return
+      if (!playing.value || !watchSession.active) return
       // 游客没有进度可写（也没有个人状态可读），连节流判断都省了
       if (!user.isLogin) return
       const now = Date.now()
+      latest = seconds
       const moved = Math.abs(seconds - lastSavedSeconds) >= SAVE_INTERVAL_SECONDS
       if (!moved || now - lastSavedAt < SAVE_INTERVAL_SECONDS * 1000) return
       void saveProgress(seconds, duration)
@@ -390,10 +334,9 @@ export default defineComponent({
       // 会话心跳与进度写回同频：一个记"看到哪"，一个记"看了多久"。
       // 片长搭这趟车送出去——比例类度量（最远/离开位置）要靠它当分母。
       watchSession.beat(seconds, duration)
-      const resp = await mediaUpdateState(itemId.value, {
-        progress_seconds: Math.floor(seconds),
-      })
-      if (resp.code === 200 && resp.data) state.value = resp.data
+      const ticket = generation
+      const resp = await mediaUpdateState(itemId.value, { progress_seconds: Math.floor(seconds) })
+      if (ticket === generation && resp.code === 200 && resp.data) state.value = resp.data
     }
 
     /**
@@ -413,33 +356,29 @@ export default defineComponent({
       watchSession.seek()
     }
 
-    function onEnded() {
-      // 看完：标记 watched；进度清零，避免「看完了还从 47 分钟续播」
-      const endedAt = lastSavedSeconds
-      lastSavedSeconds = 0
-      if (user.isLogin) {
-        watchSession.end(endedAt, true)
-        void mediaUpdateState(itemId.value, { watched: true, progress_seconds: 0 }).then((resp) => {
-          if (resp.code === 200 && resp.data) state.value = resp.data
+    function onCompleted() {
+      finish(true)
+      latest = lastSavedSeconds = 0
+      if (user.isLogin && files.value.every(file => completed.has(file.id))) {
+        const id = itemId.value
+        void mediaUpdateState(id, { watched: true, progress_seconds: 0 }).then(resp => {
+          if (id === itemId.value && resp.code === 200 && resp.data) state.value = resp.data
         })
       }
+    }
+
+    function onEnded() {
       // 自动连播下一集（按后端返回的文件顺序）
       const index = files.value.findIndex((file) => file.id === playing.value?.id)
       const next = files.value[index + 1]
       if (next) void play(next)
+      else if (hasNext.value) onNext()
       else closePlayer()
     }
 
     onUnmounted(() => {
-      // 字幕 Blob URL 与页面同寿命：离开时必须回收（游客也要做，不能跟着下面的登录判断提前返回）。
-      resetSubtitles()
-      danmakuToken++
-      // 离开页面兜底：播放器组件自己的 onUnmounted 也会 emit，双保险但不重复写
-      if (!user.isLogin) return
-      watchSession.end(lastSavedSeconds)
-      if (playing.value && lastSavedSeconds > 0) {
-        void mediaUpdateState(itemId.value, { progress_seconds: Math.floor(lastSavedSeconds) })
-      }
+      generation++
+      finish()
     })
 
     // ---- 「下一集」 ---------------------------------------------------------
@@ -497,10 +436,16 @@ export default defineComponent({
       return index >= 0 ? (ordered[index + 1] ?? null) : null
     })
 
-    const hasNext = computed(() => Boolean(nextFile.value || nextSeriesItem.value))
+    const queued = computed(() => {
+      if (route.query.start !== "queue") return null
+      const i = queue.value.findIndex(x => x.id === itemId.value)
+      return i < 0 ? null : queue.value[i + 1] ?? (repeatQueue.value ? queue.value[0] : null)
+    })
+    const hasNext = computed(() => Boolean(nextFile.value || queued.value || (route.query.start !== "queue" && nextSeriesItem.value)))
     const hasPrev = computed(() => Boolean(prevFile.value))
     const nextLabel = computed(() => {
       if (nextFile.value) return nextFile.value.path.split("/").pop() ?? ""
+      if (queued.value) return queued.value.title
       return nextSeriesItem.value?.title ?? ""
     })
 
@@ -508,6 +453,12 @@ export default defineComponent({
     function onNext() {
       if (nextFile.value) {
         void play(nextFile.value)
+        return
+      }
+      if (queued.value) {
+        queueCurrent.value = queued.value.id
+        if (queued.value.id === itemId.value && files.value[0]) void play(files.value[0], 0)
+        else void router.push({ name: "media-item", params: { id: queued.value.id }, query: { start: "queue" } })
         return
       }
       if (nextSeriesItem.value) {
@@ -523,6 +474,12 @@ export default defineComponent({
 
     async function patchState(patch: Parameters<typeof mediaUpdateState>[1]) {
       const resp = await mediaUpdateState(itemId.value, patch)
+      if (resp.code === 200 && patch.watched !== undefined) {
+        completed.clear()
+        if (patch.watched) for (const f of files.value) completed.add(f.id)
+        const result = await mediaListItemFileStates(itemId.value)
+        if (result.code === 200) fileStates.value = Object.fromEntries(result.data.map(f => [f.file_id, f]))
+      }
       if (resp.code === 200 && resp.data) state.value = resp.data
       else toast.error(resp.message || "failed")
     }
@@ -727,16 +684,17 @@ export default defineComponent({
             hasNext={hasNext.value}
             nextLabel={nextLabel.value}
             tracks={subtitleTracks.value}
-            filePath={playing.value.path}
+            fileId={playing.value.id} filePath={playing.value.path}
             danmaku={danmakuItems.value}
             episodes={episodes.value}
             onEpisode={onEpisode}
             onDanmakuSaved={onDanmakuSaved}
             onRetry={onRetry}
             onProgress={onProgress}
+            onPaused={(seconds: number) => { if (watchSession.active) void saveProgress(seconds) }}
             onDuration={onDuration}
             onSeek={onSeek}
-            onEnded={onEnded}
+            onCompleted={onCompleted} onEnded={onEnded}
             onPrev={onPrev}
             onNext={onNext}
             immersive={true}
@@ -763,7 +721,18 @@ export default defineComponent({
       }
 
       return (
-        <div class="ol-media-detail">
+        <div class={["ol-media-detail", playing.value && layout.value === "cinema" && "ol-media-immersive", playing.value && "is-playing", "layout-" + layout.value]}>
+          <div class="ol-play-layout">
+            <select aria-label={t("media.layout")} value={layout.value}
+              onChange={e => (layout.value = (e.target as HTMLSelectElement).value)}>
+              <option value="player">{t("media.layout_player")}</option>
+              <option value="detail">{t("media.layout_detail")}</option>
+              <option value="cinema">{t("media.immersive_play")}</option>
+            </select>
+            {files.value.length > 0 && !playing.value && (
+              <UiButton size="small" type="primary" onClick={() => void play(resumeTarget())}>{t("media.play")}</UiButton>
+            )}
+          </div>
           <div class="ol-media-detail-head">
             {current.backdrop_path || current.poster_path ? (
               <img
@@ -801,6 +770,7 @@ export default defineComponent({
                 <p class="ol-media-detail-overview">
                   {current.overview || t("media.no_overview")}
                 </p>
+                <ItemFields key={current.id} id={current.id} library={current.library_id} />
                 {/* 标签：所有人可读，登录后可增删（后端整体替换，缺失按名创建） */}
                 <div class="ol-media-detail-tagbar">
                   <span class="ol-media-detail-taglabel">{t("media.tags")}:</span>
@@ -887,7 +857,8 @@ export default defineComponent({
 
           {playing.value && playerSrc.value && (
             <MediaPlayer
-              key={playing.value.id}
+              immersive={layout.value === "cinema"}
+              autoplay={true}
               src={playerSrc.value}
               autoplay={true}
               itemId={itemId.value}
@@ -899,19 +870,20 @@ export default defineComponent({
               hasNext={hasNext.value}
               nextLabel={nextLabel.value}
               tracks={subtitleTracks.value}
-              filePath={playing.value.path}
+              fileId={playing.value.id} filePath={playing.value.path}
               danmaku={danmakuItems.value}
               episodes={episodes.value}
               onEpisode={onEpisode}
               onDanmakuSaved={onDanmakuSaved}
               onRetry={onRetry}
               onProgress={onProgress}
+            onPaused={(seconds: number) => { if (watchSession.active) void saveProgress(seconds) }}
               onDuration={onDuration}
               onSeek={onSeek}
-              onEnded={onEnded}
+              onCompleted={onCompleted} onEnded={onEnded}
               onPrev={onPrev}
               onNext={onNext}
-              onClose={closePlayer}
+              onClose={() => layout.value === "cinema" ? (layout.value = "player") : closePlayer()}
             />
           )}
 
@@ -937,12 +909,17 @@ export default defineComponent({
                     {file.resolution || "-"} · {formatDuration(file.duration_seconds)} ·{" "}
                     {humanSize(file.size)}
                   </span>
+                  {user.isLogin && <UiButton size="small" onClick={async () => {
+                    const res = await fsGet(file.path)
+                    if (res.code === 200) window.location.assign(downloadLink(file.path, res.data.sign))
+                    else toast.error(res.message)
+                  }}>{t("media.file_download")}</UiButton>}
                   <UiButton size="small" type="primary" plain={true} onClick={() => void play(file)}>
                     {t("media.play")}
                   </UiButton>
                   <UiButton
                     size="small"
-                    onClick={() => void router.push({ name: "media-play", params: { id: itemId.value } })}
+                    onClick={() => void router.push({ name: "media-play", params: { id: itemId.value }, query: { file: file.id } })}
                   >
                     {t("media.immersive_play")}
                   </UiButton>

@@ -1,3 +1,4 @@
+import LibraryProfileEditor from "./LibraryProfileEditor"
 import { useRouter } from "vue-router"
 import { defineComponent, computed, onMounted, onUnmounted, reactive, ref } from "vue"
 import { UiAlert, UiButton, UiCard, UiDialog, UiDialogBackdrop, UiDialogBody, UiDialogClose, UiDialogFooter, UiDialogHeader, UiDialogPopup, UiDialogPortal, UiDialogTitle, UiForm, UiFormField, UiIcon, UiInput, UiProgress, UiSelect, UiSelectOption, UiSwitch, UiTag, confirm, toast } from "~/ui"
@@ -81,6 +82,7 @@ export default defineComponent({
     const user = useUserStore()
     const router = useRouter()
 
+    const configuring = ref<MediaLibrary>()
     const rows = ref<MediaLibrary[]>([])
     const tasks = ref<MediaScanTask[]>([])
     const scrapes = ref<MediaScrapeStatus[]>([])
@@ -314,6 +316,7 @@ export default defineComponent({
 
     return () => (
       <div class="ol-manage-page">
+        {configuring.value && <LibraryProfileEditor id={configuring.value.id} name={configuring.value.name} onClose={() => configuring.value = undefined} />}
         <UiCard shadow="never">
           <div class="ol-manage-toolbar">
             <h2 class="ol-manage-h2">{t("media.manage.title")}</h2>
@@ -524,6 +527,7 @@ export default defineComponent({
                   const running = taskOf(r)?.state === "running"
                   return (
                     <div class="ol-manage-row-ops">
+                      <UiButton size="small" onClick={() => configuring.value = r}>{t("media.profile")}</UiButton>
                       {running ? (
                         <span title={t("media.manage.stop_scan")}>
                           <UiButton size="small" text={true} type="warning" onClick={() => onStop(r)}>

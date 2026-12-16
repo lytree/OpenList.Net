@@ -1,3 +1,4 @@
+import { useMediaTracks } from "~/components/player/useMediaTracks"
 import { computed, defineComponent, nextTick, onMounted, onUnmounted, ref, watch } from "vue"
 import { useRoute, useRouter } from "vue-router"
 import { UiButton, UiEmpty, UiIcon, UiTag, confirm, toast } from "~/ui"
@@ -8,6 +9,7 @@ import {
   mediaGetState,
   mediaImageLink,
   mediaListItemFiles,
+  mediaListItemFileStates,
   mediaRemovePlaylistItem,
   mediaReorderPlaylist,
   mediaReportWatch,
@@ -71,6 +73,9 @@ export default defineComponent({
 
     /** 正在播的条目 id；用 id 而不是下标 —— 重排/移出会让下标漂移。 */
     const playingItemId = ref(0)
+    const { loadSubtitles, loadDanmaku, subtitleTracks, danmakuItems, clearTracks } = useMediaTracks(playingItemId)
+    const watchedFiles = new Set<number>()
+    let generation = 0
     /** 当前条目的文件清单（进队列时才拉，列表页不需要它）。 */
     const playingFiles = ref<MediaFile[]>([])
     /** 当前条目内的文件下标。 */
@@ -175,18 +180,18 @@ export default defineComponent({
      * 从第 `itemIndex` 个条目的第 `fileIndex` 个文件开始播。
      *
      * 每次都重新拉文件清单与个人状态：文件清单可能因为重扫而变，续播位置也只能现取。
-     * 跨条目续播是**刻意的**（同详情页规则）：只有当条目有多个文件时，第一个文件才续播，
-     * 其余分片从 0 开始，否则每次切到下一片都会跳回上次的位置。
      */
     async function playAt(itemIndex: number, fileIndex = 0) {
       const target = items.value[itemIndex]
       if (!target || opening.value) return
+      const ticket = ++generation
       opening.value = true
       switching.value = true
       try {
-        const [filesResp, stateResp] = await Promise.all([
+        const [filesResp, stateResp, progress] = await Promise.all([
           mediaListItemFiles(target.id),
           mediaGetState(target.id),
+          mediaListItemFileStates(target.id),
         ])
         const files = filesResp.code === 200 ? (filesResp.data ?? []) : []
         if (files.length === 0) {
@@ -198,22 +203,31 @@ export default defineComponent({
         if (!file) return
         // 直链要现签（签名代理 /p/...）；拿不到 raw_url 时 rawLink 会退回 /d。
         const link = await fsGet(file.path)
+        if (generation !== ticket) return
         if (link.code !== 200 || !link.data) {
           toast.error(link.message || t("media.play_failed"))
           return
         }
 
         const state = stateResp.code === 200 ? stateResp.data : null
+        watchSession.end(lastSeenSeconds)
+        const entries = progress.code === 200 ? progress.data ?? [] : []
+        const own = entries.find(row => row.file_id === file.id)
+        for (const row of entries) if (row.watched) watchedFiles.add(row.file_id)
         playingItemId.value = target.id
+        void loadSubtitles(file)
+        void loadDanmaku(file)
         playingFiles.value = files
         filePos.value = safeFile
         playerSrc.value = rawLink(file.path, link.data.raw_url, link.data.sign)
         // 缩略图占位图复用同一份签名（签名与路径绑定，无需再打一次 fs/get）
         playerSign.value = link.data.sign ?? ""
-        lastSavedSeconds = state?.progress_seconds ?? 0
+        lastSavedSeconds = own ? (own.watched ? 0 : own.position_seconds) :
+          safeFile === 0 && !entries.length ? state?.progress_seconds ?? 0 : 0
+        lastSeenDuration = 0
         lastSeenSeconds = lastSavedSeconds
         lastSavedAt = 0
-        startAt.value = safeFile === 0 ? lastSavedSeconds : 0
+        startAt.value = lastSavedSeconds
         // 换集 = 新的一段会话（tracker 先把上一段收尾）
         watchSession.start(target.id, file.id, startAt.value)
       } finally {
@@ -226,6 +240,8 @@ export default defineComponent({
     }
 
     function closePlayer() {
+      generation++
+      clearTracks()
       watchSession.end(lastSeenSeconds)
       void flushProgress()
       playingItemId.value = 0
@@ -279,23 +295,23 @@ export default defineComponent({
       watchSession.seek()
     }
 
-    async function onEnded() {
+    function onCompleted() {
       const current = playingItemId.value
-      const lastFile = filePos.value >= playingFiles.value.length - 1
-      // 会话边界：播完（条目结尾）与"分片播完接着下一片"都结束当前这一段。
-      // 放在这里而不是交给 playAt 里的 start()，是因为 start() 只知道**新**文件的起点（0），
-      // 那样这段会话的结束位置会被记成 0。
-      watchSession.end(lastSeenSeconds, lastFile)
-      // 只有整个条目播完才标「看过」；分片之间不算（否则第一片看完就变成已看）
-      if (current && lastFile) {
-        lastSavedSeconds = 0
-        lastSeenSeconds = 0
+      const file = playingFiles.value[filePos.value]
+      if (!file) return
+      watchedFiles.add(file.id)
+      watchSession.end(lastSeenSeconds, true)
+      lastSavedSeconds = lastSeenSeconds = 0
+      if (current && playingFiles.value.every(entry => watchedFiles.has(entry.id))) {
         // 看完：标记 watched 且进度清零，避免「看完了还从 47 分钟续播」
         void mediaUpdateState(current, { watched: true, progress_seconds: 0 }).then((resp) => {
           // 角标当场生效：否则要等下次进页面才变成「已看」，连播的成就感就断了
           if (resp.code === 200 && resp.data) states.value = { ...states.value, [current]: resp.data }
         })
       }
+    }
+
+    async function onEnded() {
       const step = nextPos.value
       if (step) {
         await playAt(step.item, step.file)
@@ -464,14 +480,29 @@ export default defineComponent({
                   ? `${active.title} · ${activeFile.path.split("/").pop()}`
                   : active.title
               }
+              itemId={playingItemId.value}
+              fileId={activeFile?.id ?? 0}
+              tracks={subtitleTracks.value}
+              danmaku={danmakuItems.value}
+              onDanmakuSaved={() => activeFile && void loadDanmaku(activeFile)}
+              episodes={playingFiles.value.map(file => ({
+                path: file.path, name: file.path.split("/").pop() || file.path, size: file.size,
+                watched: watchedFiles.has(file.id), duration: file.duration_seconds ?? 0,
+              }))}
+              onEpisode={(path: string) => {
+                const index = playingFiles.value.findIndex(file => file.path === path)
+                if (index >= 0 && index !== filePos.value) void playAt(playingIndex.value, index)
+              }}
               filePath={activeFile?.path ?? ""}
               hasPrev={Boolean(prevPos.value)}
               hasNext={Boolean(nextPos.value)}
               onPrev={previous}
               onNext={next}
               onProgress={onProgress}
+              onPaused={(seconds: number) => { if (watchSession.active && !switching.value) void saveProgress(seconds) }}
               onDuration={onDuration}
               onSeek={onSeek}
+              onCompleted={onCompleted}
               onEnded={() => void onEnded()}
               onClose={closePlayer}
             />

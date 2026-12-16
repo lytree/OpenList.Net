@@ -3,6 +3,13 @@
 本项目遵循语义化版本，发布包由 `v*` tag 触发构建（见 `.github/workflows/release.yml`）。
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，日期为 tag 创建日期。
 
+## [0.6.5] - 2026-12-17
+
+### 新增
+
+- 媒体播放队列、三种播放布局、书签、片头片尾和音轨字幕工具。支持自适应 HLS、远程转码与实验性 Jellyfin 接入。
+- 媒体库支持离线字段提取、受限 JavaScript、可信 .NET 插件、搜索筛选和批量提取回滚。
+
 ## [0.6.4] - 2026-12-16
 
 ### 新增

@@ -1,3 +1,4 @@
+using OpenList.Infrastructure.Transcode;
 using System.Security.Claims;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -28,6 +29,8 @@ public static class AdminEndpoints
     public static IEndpointRouteBuilder MapAdminApi(this IEndpointRouteBuilder app)
     {
         var g = app.MapGroup("/api/admin").WithTags("Admin").RequireAuthorization("admin");
+
+        g.MapGet("/playback/status", (VideoTranscodeService svc) => Resp<object>.Ok(svc.Snapshot()));
 
         // --- 存储管理 ---
         // GET /admin/storage/list -> Resp<PageResp<StorageWithDriver>> = { content, total }

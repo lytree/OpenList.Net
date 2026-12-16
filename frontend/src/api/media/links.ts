@@ -58,16 +58,16 @@ export interface MediaSpriteMeta {
  * `background-position` 取格子。生成失败（ffmpeg 缺失 / 时长未知）返回非 200，
  * 调用方据此不渲染时间轴。
  */
-export const mediaSpriteMeta = (id: number): Promise<Resp<MediaSpriteMeta>> =>
+export const mediaSpriteMeta = (id: number, fileId?: number): Promise<Resp<MediaSpriteMeta>> =>
   http.get<MediaSpriteMeta>(`/media/items/${id}/sprite`, {
-    params: { meta: 1 },
+    params: { meta: 1, file_id: fileId || undefined },
   }) as Promise<Resp<MediaSpriteMeta>>
 
 /**
  * 精灵图直链（`<img>` / CSS 背景发不了 Authorization 头，令牌走查询参数）。
  */
-export function mediaSpriteUrl(id: number): string {
+export function mediaSpriteUrl(id: number, fileId?: number): string {
   const token = getToken()
   const auth = token ? `?access_token=${encodeURIComponent(token)}` : ""
-  return `${location.origin}/api/media/items/${id}/sprite${auth}`
+  return `${location.origin}/api/media/items/${id}/sprite${auth}${fileId ? `${auth ? "&" : "?"}file_id=${fileId}` : ""}`
 }
