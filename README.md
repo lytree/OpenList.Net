@@ -71,7 +71,7 @@
 | `src/OpenList.Media` | 媒体域实现：服务、TMDB / 番号 / OpenSubtitles 提供者、`/api/media` 端点、后台任务 |
 | `src/OpenList.Server` | ASP.NET 入口（`Program.cs`）、`Endpoints/`、`Middleware/`、宿主服务 |
 | `src/OpenList.Cli` | 运维 CLI（`openlist`） |
-| `src/OpenList.Desktop` | Avalonia 12 桌面端（`src/OpenList.Desktop.AwAUI` 为未纳入解决方案的实验原型） |
+| `src/OpenList.Desktop` | Avalonia 12 桌面端 |
 | `src/OpenList.Migrations.Sqlite` / `.Postgres` | 两个数据库提供者各自的 EF Core 迁移 |
 | `tests/OpenList.Tests` | 单元 / 集成 / 驱动 / 媒体 / 端点测试 |
 | `frontend/` | Vue 3 SPA；`pnpm build` 直接把产物写到 `frontend/` 根（`index.html` + `assets/`） |
