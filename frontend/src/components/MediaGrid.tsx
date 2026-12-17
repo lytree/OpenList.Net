@@ -233,7 +233,7 @@ export default defineComponent({
                     </span>
                   ) : null}                </div>
                 <div class="ol-media-card-title" title={item.title}>
-                  {item.title}
+                  {item.card_title || item.title}
                 </div>
                 <div class="ol-media-card-sub">
                   <span class="ol-media-card-meta-line">

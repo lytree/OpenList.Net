@@ -1,3 +1,4 @@
+using OpenList.Media.Hosting;
 using System.Collections.Concurrent;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -55,19 +56,33 @@ public sealed class MediaScanService : IMediaScanService
         var lib = await db.MediaLibraries.AsNoTracking().FirstOrDefaultAsync(l => l.Id == libraryId, ct);
         if (lib is null) return Resp.Fail("library not found", RespCodes.NotFound);
 
+        IDisposable? lease;
+        CancellationTokenSource cts;
         lock (_gate)
         {
             if (_running.ContainsKey(libraryId)) return Resp.Fail("scan already running", RespCodes.Conflict);
-            var lease = _maintenance?.TryEnterBackgroundOperation();
+            lease = _maintenance?.TryEnterBackgroundOperation();
             if (_maintenance is not null && lease is null)
                 return Resp.Fail("database restore is in progress", RespCodes.Conflict);
-            var cts = new CancellationTokenSource();
+            cts = new CancellationTokenSource();
             _running[libraryId] = cts;
             _progress[libraryId] = new MediaScanProgress { State = "running", StartedAt = _time.GetUtcNow() };
+        }
+        try
+        {
+            var job = await MediaOperationRecovery.BeginAsync(db, libraryId, "scan", ct);
             // 名单在启动时编译一次：旧库里即使残留非法正则也会退化为「不过滤」，
             // 真正的校验发生在库的创建/更新入口。
             var filter = MediaLibraryFilter.Create(lib.IncludeRegexes, lib.ExcludeRegexes, lib.Path);
-            _ = Task.Run(() => RunAsync(libraryId, lib.Path, lib.Type, filter, cts.Token, lease), CancellationToken.None);
+            _ = Task.Run(() => RunAsync(libraryId, lib.Path, lib.Type, filter, cts.Token, lease, job), CancellationToken.None);
+        }
+        catch
+        {
+            _running.TryRemove(libraryId, out _);
+            _progress[libraryId].State = "failed";
+            cts.Dispose();
+            lease?.Dispose();
+            throw;
         }
         return Resp.Ok();
     }
@@ -189,7 +204,7 @@ public sealed class MediaScanService : IMediaScanService
         MediaLibraryType libraryType,
         MediaLibraryFilter filter,
         CancellationToken ct,
-        IDisposable? maintenanceLease)
+        IDisposable? maintenanceLease, long job)
     {
         var progress = _progress[libraryId];
         var pending = new List<MediaFileCandidate>();
@@ -266,6 +281,7 @@ public sealed class MediaScanService : IMediaScanService
         }
         finally
         {
+            await MediaOperationRecovery.FinishAsync(_scopeFactory, job, progress.State, log.Error);
             if (_running.TryRemove(libraryId, out var cts)) cts.Dispose();
             maintenanceLease?.Dispose();
         }

@@ -104,10 +104,20 @@ export default defineComponent({
     const libraries = ref<MediaLibrary[]>([])
     const libraryId = ref(0) // 0 = 全部库
     /** 关键词可来自 URL（全局搜索页的「查看全部」带着 `?keyword=` 跳进来）。 */
-    const field = ref(queryText(route.query.field))
-    const fieldValue = ref(queryText(route.query.field_value))
-    function clearField() {
-      field.value = fieldValue.value = ""
+    const field = ref("")
+    const fieldValue = ref("")
+    const filters = ref<Record<string, string>>({})
+    try {
+      const saved = JSON.parse(queryText(route.query.filters) || "{}")
+      filters.value = Object.fromEntries(Object.entries(saved).filter((pair): pair is [string, string] =>
+        /^[a-z][a-z0-9_]{0,47}$/.test(pair[0]) && typeof pair[1] === "string" && !!pair[1].trim()).slice(0, 16))
+    } catch { /* Ignore malformed shared URLs. */ }
+    const legacyKey = queryText(route.query.field)
+    const legacyValue = queryText(route.query.field_value)
+    if (/^[a-z][a-z0-9_]{0,47}$/.test(legacyKey) && legacyValue && Object.keys(filters.value).length < 16)
+      filters.value[legacyKey] = legacyValue
+    function clearField(key: string) {
+      delete filters.value[key]
       page.value = 1
       syncQuery()
       void loadItems()
@@ -127,7 +137,8 @@ export default defineComponent({
     )
     const page = ref(Math.max(1, Math.trunc(Number(queryText(route.query.page))) || 1))
     const cardWidth = ref(Number(localStorage.getItem("media.card.width")) || 0)
-    const custom = ref<{ key: string; label: string }[]>([])
+    const fieldSort = ref(queryText(route.query.fieldSort))
+    const custom = ref<{ key: string; label: string; type: string; sortable: boolean; filterable: boolean }[]>([])
     watch(libraryId, async id => {
       custom.value = []
       if (!id) return
@@ -165,8 +176,9 @@ export default defineComponent({
           library: libraryId.value ? String(libraryId.value) : undefined,
           state: state.value || undefined,
           sort: sort.value === "created" ? undefined : sort.value,
-          field: field.value || undefined,
-          field_value: fieldValue.value || undefined,
+          fieldSort: fieldSort.value || undefined,
+          field: undefined, field_value: undefined,
+          filters: Object.keys(filters.value).length ? JSON.stringify(filters.value) : undefined,
           keyword: keyword.value.trim() || undefined,
           genres: genres.value.length > 0 ? genres.value.join(",") : undefined,
           years: years.value.length > 0 ? years.value.join(",") : undefined,
@@ -188,15 +200,18 @@ export default defineComponent({
       void loadItems()
     }
 
+    let requestId = 0
     async function loadItems() {
+      const current = ++requestId
       loading.value = true
       try {
         const resp = await mediaListItems({
           library_id: libraryId.value || undefined,
           page: page.value,
           per_page: PAGE_SIZE,
-          field: field.value || undefined,
-          field_value: fieldValue.value || undefined,
+          fieldSort: fieldSort.value.replace(/^-/, "") || undefined,
+          fieldDescending: fieldSort.value.startsWith("-"),
+          filters: Object.keys(filters.value).length ? { ...filters.value } : undefined,
           keyword: keyword.value.trim() || undefined,
           sort: sort.value,
           desc: SORTS.find((item) => item.value === sort.value)?.desc,
@@ -205,6 +220,7 @@ export default defineComponent({
           rating_min: ratingMin.value || undefined,
           state: state.value || undefined,
         })
+        if (current !== requestId) return
         if (resp.code === 200) {
           items.value = resp.data?.content ?? []
           total.value = resp.data?.total ?? 0
@@ -212,9 +228,9 @@ export default defineComponent({
           items.value = []
           total.value = 0
         }
-        await loadFavoriteStates()
+        await loadFavoriteStates(current)
       } finally {
-        loading.value = false
+        if (current === requestId) loading.value = false
       }
     }
 
@@ -222,10 +238,10 @@ export default defineComponent({
      * 收藏态不复用「首页聚合」里的 recently_favorited（那是媒体首页的数据，且只有十几条）。
      * 这里按**当前页**的条目问一次批量状态端点：一次请求，页面里每颗星都是真的。
      */
-    async function loadFavoriteStates() {
+    async function loadFavoriteStates(current: number) {
       if (!user.isLogin || items.value.length === 0) return
       const resp = await mediaBatchStates(items.value.map((item) => item.id))
-      if (resp.code !== 200) return
+      if (current !== requestId || resp.code !== 200) return
       const set = new Set<number>()
       const progress: Record<number, number> = {}
       for (const state of resp.data ?? []) {
@@ -256,6 +272,8 @@ export default defineComponent({
       page.value = 1
       // 换库时清掉库相关的筛选：上一个库才有的题材留在 URL 里会得到空结果。
       if (nextLibrary !== previousLibrary) {
+        filters.value = {}
+        fieldSort.value = ""
         field.value = fieldValue.value = ""
         genres.value = []
         years.value = []
@@ -318,6 +336,8 @@ export default defineComponent({
     )
 
     function clearFilters() {
+      filters.value = {}
+        fieldSort.value = ""
       field.value = fieldValue.value = ""
       keyword.value = ""
       state.value = ""
@@ -439,18 +459,32 @@ export default defineComponent({
               }} />
             {custom.value.length > 0 && <form class="ol-custom-fields" onSubmit={e => {
               e.preventDefault()
+              if (!field.value || !fieldValue.value.trim()) return
+              filters.value[field.value] = fieldValue.value.trim()
+              field.value = fieldValue.value = ""
               page.value = 1
               syncQuery()
               void loadItems()
             }}>
               <select value={field.value} onChange={e => { field.value = (e.target as HTMLSelectElement).value; fieldValue.value = "" }}>
                 <option value="">{t("media.field_filter")}</option>
-                {custom.value.map(f => <option value={f.key}>{f.label}</option>)}
+                {custom.value.filter(f => f.filterable).map(f => <option value={f.key}>{f.label}</option>)}
               </select>
-              {field.value && <input value={fieldValue.value} placeholder={t("media.field_filter")} onInput={e => fieldValue.value = (e.target as HTMLInputElement).value} />}
-              {field.value && <button type="submit">{t("media.searchable")}</button>}
+              {field.value && <input value={fieldValue.value} placeholder={["date", "number"].includes(custom.value.find(f => f.key === field.value)?.type || "") ? t("media.range_hint") : t("media.field_filter")} onInput={e => fieldValue.value = (e.target as HTMLInputElement).value} />}
+              {field.value && <button type="submit" disabled={Object.keys(filters.value).length >= 16 && !Object.hasOwn(filters.value, field.value)}>{t("media.searchable")}</button>}
             </form>}
-            {field.value && fieldValue.value && <UiButton size="small" onClick={clearField}>{field.value} · {fieldValue.value} ×</UiButton>}
+            {custom.value.some(f => f.sortable) && <select aria-label={t("media.sortable")} value={fieldSort.value} onChange={e => {
+              fieldSort.value = (e.target as HTMLSelectElement).value
+              page.value = 1
+              syncQuery()
+              void loadItems()
+            }}>
+              <option value="">{t("media.sortable")}</option>
+              {custom.value.filter(f => f.sortable).flatMap(f => [<option value={f.key}>{f.label} ↑</option>, <option value={"-" + f.key}>{f.label} ↓</option>])}
+            </select>}
+            {Object.entries(filters.value).map(([key, value]) => <UiButton key={key} size="small" onClick={() => clearField(key)}>
+              {custom.value.find(f => f.key === key)?.label || key} · {value} ×
+            </UiButton>)}
             <UiInput
               modelValue={keyword.value}
               size="small"
@@ -464,7 +498,7 @@ export default defineComponent({
               modelValue={sort.value}
               size="xs"
               style={{ width: "130px" }}
-              onUpdate:modelValue={(value: string) => (sort.value = value as MediaSort)}
+              onUpdate:modelValue={(value: string) => { fieldSort.value = ""; sort.value = value as MediaSort }}
             >
               {SORTS.map((item) => (
                 <UiSelectOption key={item.value} label={t(item.labelKey)} value={item.value} />

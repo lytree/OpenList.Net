@@ -97,6 +97,9 @@ public sealed class UpdateMediaLibraryReq
 /// <summary>媒体条目分页查询。</summary>
 public sealed class MediaItemQuery
 {
+    public string? FieldSort { get; set; }
+    public bool FieldDescending { get; set; }
+    public Dictionary<string, string>? Filters { get; set; }
     public string? Field { get; set; }
     public string? FieldValue { get; set; }
     /// <summary>媒体库 id。</summary>

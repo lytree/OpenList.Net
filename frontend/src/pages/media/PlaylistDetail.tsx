@@ -22,6 +22,7 @@ import {
 import { fsGet } from "~/api/fs"
 import { moveIdBy, nextQueuePos, prevQueuePos } from "~/utils/mediaCatalog"
 import { rawLink, thumbLink } from "~/utils/link"
+import { resumeIndex, resumeSeconds } from "~/utils/mediaResume"
 import { createWatchTracker } from "~/utils/watchSession"
 import { useSettingsStore } from "~/stores/settings"
 import { t } from "~/i18n"
@@ -75,6 +76,7 @@ export default defineComponent({
     const playingItemId = ref(0)
     const { loadSubtitles, loadDanmaku, subtitleTracks, danmakuItems, clearTracks } = useMediaTracks(playingItemId)
     const watchedFiles = new Set<number>()
+    const positions = ref<Record<number, number>>({})
     let generation = 0
     /** 当前条目的文件清单（进队列时才拉，列表页不需要它）。 */
     const playingFiles = ref<MediaFile[]>([])
@@ -139,10 +141,13 @@ export default defineComponent({
       return thumbLink(file.path, playerSign.value, edge)
     })
 
+    let loadId = 0
     async function load() {
+      const current = ++loadId
       loading.value = true
       try {
         const resp = await mediaGetPlaylist(playlistId.value)
+        if (current !== loadId) return
         if (resp.code === 200) {
           playlist.value = resp.data
           void loadStates()
@@ -152,19 +157,20 @@ export default defineComponent({
           if (resp.code !== 404) toast.error(resp.message)
         }
       } finally {
-        loading.value = false
+        if (current === loadId) loading.value = false
       }
     }
 
     /** 拉队列里所有条目的个人状态。失败只是没角标，不影响列表本身。 */
     async function loadStates() {
+      const current = loadId
       const ids = items.value.map((entry) => entry.id)
       if (ids.length === 0) {
         states.value = {}
         return
       }
       const resp = await mediaBatchStates(ids)
-      if (resp.code !== 200) return
+      if (current !== loadId || resp.code !== 200) return
       const map: Record<number, UserMediaState> = {}
       for (const state of resp.data ?? []) map[state.item_id] = state
       states.value = map
@@ -181,7 +187,7 @@ export default defineComponent({
      *
      * 每次都重新拉文件清单与个人状态：文件清单可能因为重扫而变，续播位置也只能现取。
      */
-    async function playAt(itemIndex: number, fileIndex = 0) {
+    async function playAt(itemIndex: number, fileIndex?: number) {
       const target = items.value[itemIndex]
       if (!target || opening.value) return
       const ticket = ++generation
@@ -193,12 +199,15 @@ export default defineComponent({
           mediaGetState(target.id),
           mediaListItemFileStates(target.id),
         ])
+        if (generation !== ticket) return
         const files = filesResp.code === 200 ? (filesResp.data ?? []) : []
         if (files.length === 0) {
           toast.warning(t("media.no_files"))
           return
         }
-        const safeFile = Math.min(Math.max(fileIndex, 0), files.length - 1)
+        const entries = progress.code === 200 ? progress.data ?? [] : []
+        const byFile = Object.fromEntries(entries.map(row => [row.file_id, row]))
+        const safeFile = fileIndex === undefined ? resumeIndex(files, byFile) : Math.min(Math.max(fileIndex, 0), files.length - 1)
         const file = files[safeFile]
         if (!file) return
         // 直链要现签（签名代理 /p/...）；拿不到 raw_url 时 rawLink 会退回 /d。
@@ -211,8 +220,8 @@ export default defineComponent({
 
         const state = stateResp.code === 200 ? stateResp.data : null
         watchSession.end(lastSeenSeconds)
-        const entries = progress.code === 200 ? progress.data ?? [] : []
-        const own = entries.find(row => row.file_id === file.id)
+        positions.value = Object.fromEntries(entries.map(row => [row.file_id, row.position_seconds]))
+        if (target.id !== playingItemId.value) watchedFiles.clear()
         for (const row of entries) if (row.watched) watchedFiles.add(row.file_id)
         playingItemId.value = target.id
         void loadSubtitles(file)
@@ -222,8 +231,7 @@ export default defineComponent({
         playerSrc.value = rawLink(file.path, link.data.raw_url, link.data.sign)
         // 缩略图占位图复用同一份签名（签名与路径绑定，无需再打一次 fs/get）
         playerSign.value = link.data.sign ?? ""
-        lastSavedSeconds = own ? (own.watched ? 0 : own.position_seconds) :
-          safeFile === 0 && !entries.length ? state?.progress_seconds ?? 0 : 0
+        lastSavedSeconds = resumeSeconds(file.id, safeFile === 0, byFile, state?.progress_seconds ?? 0)
         lastSeenDuration = 0
         lastSeenSeconds = lastSavedSeconds
         lastSavedAt = 0
@@ -265,6 +273,7 @@ export default defineComponent({
     async function saveProgress(seconds: number) {
       const id = playingItemId.value
       if (!id) return
+      lastSeenSeconds = seconds
       lastSavedSeconds = seconds
       lastSavedAt = Date.now()
       // 心跳与进度同频：一个记"看到哪"，一个记"看了多久"。
@@ -275,7 +284,7 @@ export default defineComponent({
     }
 
     function onProgress(seconds: number, duration = 0) {
-      if (!playingItemId.value || switching.value) return
+      if (!playingItemId.value || switching.value || !watchSession.active) return
       if (duration > 0) lastSeenDuration = duration
       lastSeenSeconds = seconds
       const now = Date.now()
@@ -300,6 +309,7 @@ export default defineComponent({
       const file = playingFiles.value[filePos.value]
       if (!file) return
       watchedFiles.add(file.id)
+      positions.value[file.id] = 0
       watchSession.end(lastSeenSeconds, true)
       lastSavedSeconds = lastSeenSeconds = 0
       if (current && playingFiles.value.every(entry => watchedFiles.has(entry.id))) {
@@ -331,6 +341,8 @@ export default defineComponent({
     }
 
     onUnmounted(() => {
+      generation++
+      loadId++
       watchSession.end(lastSeenSeconds)
       void flushProgress()
     })
@@ -423,7 +435,7 @@ export default defineComponent({
                 size="small"
                 type="primary"
                 disabled={items.value.length === 0 || opening.value}
-                onClick={() => void playAt(0, 0)}
+                onClick={() => void playAt(0)}
               >
                 <UiIcon style={{ marginRight: "4px" }}>
                   <VideoPlay />
@@ -487,7 +499,7 @@ export default defineComponent({
               onDanmakuSaved={() => activeFile && void loadDanmaku(activeFile)}
               episodes={playingFiles.value.map(file => ({
                 path: file.path, name: file.path.split("/").pop() || file.path, size: file.size,
-                watched: watchedFiles.has(file.id), duration: file.duration_seconds ?? 0,
+                watched: watchedFiles.has(file.id), position: positions.value[file.id], duration: file.duration_seconds ?? 0,
               }))}
               onEpisode={(path: string) => {
                 const index = playingFiles.value.findIndex(file => file.path === path)
@@ -574,7 +586,7 @@ export default defineComponent({
                       type="primary"
                       plain={true}
                       loading={opening.value && item.id !== playingItemId.value}
-                      onClick={() => void playAt(index, 0)}
+                      onClick={() => void playAt(index)}
                     >
                       <UiIcon style={{ marginRight: "4px" }}>
                         <VideoPlay />

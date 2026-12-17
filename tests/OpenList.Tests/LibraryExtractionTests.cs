@@ -6,6 +6,33 @@ namespace OpenList.Tests;
 public class LibraryExtractionTests
 {
     [Test]
+    public async Task LegacyRulesAndBoundedHistory()
+    {
+        var profile = new LibraryProfile { Revision = 1, Offline = true,
+            RulesJson = """[{"key":"tag","label":"Tag","source":"folder","type":"text"}]""" };
+        var field = LibraryExtraction.Fields(profile).Single();
+        await Assert.That(LibraryExtraction.Validate([field])).IsNull();
+        for (var n = 2; n <= 12; n++)
+        {
+            profile.RulesJson = LibraryExtraction.SaveRevision(profile, [field with { Label = n.ToString() }], true);
+            profile.Revision++;
+        }
+        await Assert.That(LibraryExtraction.Fields(profile).Single().Label).IsEqualTo("12");
+        await Assert.That(LibraryExtraction.History(profile).Last().Version).IsEqualTo(3);
+    }
+
+    [Test]
+    public async Task ChoiceRulesAndFallbacks()
+    {
+        var field = new LibraryField("tag", "Tag", "multi", "filename", Options: "A,B", Fallbacks: "folder,parent");
+        await Assert.That(LibraryExtraction.Validate([field])).IsNull();
+        await Assert.That(LibraryExtraction.Validate([field with { Fallbacks = "filename" }])).IsNotNull();
+        await Assert.That(LibraryExtraction.Normalize("A,B,A", field)).IsEqualTo("A, B");
+        await Assert.That(() => LibraryExtraction.Normalize("C", field)).Throws<FormatException>();
+        await Assert.That(() => LibraryExtraction.Normalize("file:///local", "image")).Throws<FormatException>();
+    }
+
+    [Test]
     public async Task CapturesAndTypes()
     {
         var field = new LibraryField("episode", "Episode", "number", "filename", @"S\d+E(?<episode>\d+)");

@@ -25,6 +25,10 @@ public enum MediaItemStatus : int
 /// </summary>
 public sealed class MediaItem
 {
+    [System.ComponentModel.DataAnnotations.Schema.NotMapped]
+    [JsonPropertyName("card_title")]
+    public string? CardTitle { get; set; }
+
     /// <summary>媒体条目主键。</summary>
     public long Id { get; set; }
     /// <summary>所属媒体库 id。</summary>

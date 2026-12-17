@@ -37,6 +37,7 @@ export interface MediaLibrary {
 }
 
 export interface MediaItem {
+  card_title?: string
   id: number
   library_id: number
   type: MediaLibraryType
@@ -145,6 +146,9 @@ export interface Page<T> {
 /** 条目查询参数（全部可选；后端缺省 page=1 per_page=30）。 */
 export interface MediaItemQuery {
   field?: string
+  fieldSort?: string
+  fieldDescending?: boolean
+  filters?: Record<string, string>
   field_value?: string
   library_id?: number
   page?: number

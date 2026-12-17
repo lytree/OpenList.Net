@@ -70,6 +70,14 @@ internal static class ItemEndpoints
             return Results.Ok(await libraries.ListItemsAsync(query, principal.ToUser()));
         }).AllowAnonymous();
 
+        g.MapPost("/items/query", async (MediaItemQuery query, ClaimsPrincipal principal, IMediaLibraryService libraries, CancellationToken ct) =>
+        {
+            if (query.Filters is { } filters && (filters.Count > 16 || filters.Any(pair =>
+                pair.Key.Length is 0 or > 48 || string.IsNullOrWhiteSpace(pair.Value) || pair.Value.Length > 4096)))
+                return Results.Ok(Resp.Fail("Invalid field filters", 400));
+            return Results.Ok(await libraries.ListItemsAsync(query, principal.ToUser(), ct));
+        }).AllowAnonymous();
+
         // GET /api/media/items/{id}
         g.MapGet("/items/{id:long}", async (long id, ClaimsPrincipal principal, IMediaLibraryService libraries) =>
             Results.Ok(await libraries.GetItemAsync(id, principal.ToUser()))).AllowAnonymous();

@@ -1,3 +1,4 @@
+using OpenList.Media.Hosting;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -522,6 +523,9 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
             return Resp.Fail("scrape already running", RespCodes.Conflict);
 
         var run = _scrape.Get(libraryId);
+        long job;
+        try { job = await MediaOperationRecovery.BeginAsync(_db, libraryId, "scrape", ct); }
+        catch { _scrape.End(libraryId); throw; }
 
         // 后台批量刮削：每条之间留出间隔，避免触发 provider 频率限制。
         // provider 按条目挑：有条目番号且番号来源可用 → code（单条刮削同款规则），
@@ -608,6 +612,8 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
             finally
             {
                 // 无论如何都要摘掉守卫，否则这一库会永远停在「正在刮削」。
+                await MediaOperationRecovery.FinishAsync(_scopeFactory, job,
+                    run?.Cancelled == true ? "cancelled" : run?.Failed > 0 ? "failed" : "completed", run?.Error);
                 _scrape.End(libraryId);
             }
         }, CancellationToken.None);

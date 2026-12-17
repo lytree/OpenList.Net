@@ -189,6 +189,28 @@ public class MediaFavoriteSortTests
         return lib.Id;
     }
 
+    [Test]
+    public async Task MultipleFiltersRespectVisibilityAndPreviewDoesNotWrite()
+    {
+        using var db = BuildContext();
+        var id = await SeedAsync(db, DateTimeOffset.UtcNow);
+        var a = await db.MediaItems.SingleAsync(i => i.Title == "A");
+        var file = new MediaFile { ItemId = a.Id, Path = "/med/42/title.mp4" };
+        var rule = new LibraryField("episode", "Episode", "number", "filename", Fallbacks: "folder");
+        var result = await LibraryExtraction.ExtractAsync(db, null!, a, file, [rule], 1, false, true, default);
+        await Assert.That(result.Single().After).IsEqualTo("42");
+        await Assert.That(result.Single().Source).IsEqualTo("folder");
+        await Assert.That(db.ChangeTracker.Entries<LibraryFieldValue>().Count()).IsEqualTo(0);
+        await LibraryExtraction.ExtractAsync(db, null!, a, file, [rule], 1, true, true, default);
+        foreach (var item in await db.MediaItems.ToListAsync())
+            db.Add(new LibraryFieldValue { ItemId = item.Id, Key = "tag", Value = "Drama", Guest = true, Filterable = true });
+        await db.SaveChangesAsync();
+        var svc = new MediaLibraryService(db);
+        var query = new MediaItemQuery { LibraryId = id, Sort = "title", Filters = new() { ["episode"] = "42", ["tag"] = "drama" } };
+        await Assert.That(Titles((await svc.ListItemsAsync(query, AdminUser)).Data!)).IsEqualTo("A");
+        await Assert.That((await svc.ListItemsAsync(query, new User())).Data!.Total).IsEqualTo(0);
+    }
+
     private static string Titles(PageResp<MediaItem> page) => string.Join(",", page.Content.Select(i => i.Title));
 
     private static string Titles(IEnumerable<MediaItem> items) => string.Join(",", items.Select(i => i.Title));

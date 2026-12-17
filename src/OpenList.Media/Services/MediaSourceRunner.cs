@@ -17,6 +17,8 @@ public static class MediaSourceRunner
     private static readonly SemaphoreSlim Network = new(1);
     private static readonly Lazy<List<IMediaSourcePlugin>> Plugins = new(LoadPlugins);
 
+    internal static string[] PluginIds => Plugins.Value.Select(p => p.Id).ToArray();
+
     private static string[] Allowed(string key) => (Environment.GetEnvironmentVariable(key) ?? "")
         .Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
 
@@ -114,22 +116,51 @@ public static class MediaSourceRunner
         }
     }) { Timeout = TimeSpan.FromSeconds(8), MaxResponseContentBufferSize = 1024 * 1024 };
 
-    private static async Task<string?> HtmlAsync(LibraryField field, MediaSourceInput input, CancellationToken ct)
+    // Access is serialized by Network. Keep only a small number of successful responses.
+    private static readonly Dictionary<Uri, (DateTimeOffset Until, string Text)> Pages = new();
+
+    private static async Task<string> PageAsync(Uri uri, CancellationToken ct)
     {
-        var url = field.Url.Replace("{title}", Uri.EscapeDataString(input.Title)).Replace("{filename}", Uri.EscapeDataString(input.FileName));
-        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme != "https" || uri.Port != 443 ||
-            uri.UserInfo.Length > 0 || !Allowed("OPENLIST_MEDIA_HOSTS").Contains(uri.IdnHost, StringComparer.OrdinalIgnoreCase))
+        if (uri.Scheme != "https" || uri.Port != 443 || uri.UserInfo.Length > 0 ||
+            !Allowed("OPENLIST_MEDIA_HOSTS").Contains(uri.IdnHost, StringComparer.OrdinalIgnoreCase))
             throw new InvalidOperationException("Host not allowed");
         await Network.WaitAsync(ct);
         try
         {
-            await Task.Delay(500, ct);
-            using var response = await Web.GetAsync(uri, ct);
-            response.EnsureSuccessStatusCode();
-            using var doc = new HtmlParser().ParseDocument(await response.Content.ReadAsStringAsync(ct));
-            return doc.QuerySelector(field.Selector)?.TextContent.Trim();
+            if (Pages.TryGetValue(uri, out var page) && page.Until > DateTimeOffset.UtcNow) return page.Text;
+            for (var attempt = 0; ; attempt++)
+            {
+                await Task.Delay(attempt == 0 ? 500 : 1500, ct);
+                try
+                {
+                    using var response = await Web.GetAsync(uri, ct);
+                    response.EnsureSuccessStatusCode();
+                    var html = await response.Content.ReadAsStringAsync(ct);
+                    if (Pages.Count >= 16) Pages.Remove(Pages.MinBy(pair => pair.Value.Until).Key);
+                    Pages[uri] = (DateTimeOffset.UtcNow.AddMinutes(5), html);
+                    return html;
+                }
+                catch (HttpRequestException ex) when (attempt == 0 && !ct.IsCancellationRequested &&
+                    (ex.StatusCode is null or HttpStatusCode.RequestTimeout || (int)ex.StatusCode.Value >= 500)) { }
+            }
         }
         finally { Network.Release(); }
+    }
+
+    private static async Task<string?> HtmlAsync(LibraryField field, MediaSourceInput input, CancellationToken ct)
+    {
+        var url = field.Url.Replace("{title}", Uri.EscapeDataString(input.Title)).Replace("{filename}", Uri.EscapeDataString(input.FileName));
+        var uri = new Uri(url, UriKind.Absolute);
+        var parser = new HtmlParser();
+        if (!string.IsNullOrWhiteSpace(field.SearchSelector))
+        {
+            using var search = parser.ParseDocument(await PageAsync(uri, ct));
+            var href = search.QuerySelector(field.SearchSelector)?.GetAttribute("href");
+            if (string.IsNullOrWhiteSpace(href)) return null;
+            uri = new Uri(uri, href);
+        }
+        using var doc = parser.ParseDocument(await PageAsync(uri, ct));
+        return doc.QuerySelector(field.Selector)?.TextContent.Trim();
     }
 
     internal static async Task<string?> RunAsync(LibraryField field, MediaSourceInput input, bool offline, CancellationToken ct)
@@ -138,6 +169,8 @@ public static class MediaSourceRunner
         if (offline) throw new InvalidOperationException("Offline library");
         if (field.Source == "html") return await HtmlAsync(field, input, ct);
         var plugin = Plugins.Value.FirstOrDefault(p => p.Id == field.Selector) ?? throw new InvalidOperationException("Unknown plugin");
-        return await plugin.ExtractAsync(input, ct).WaitAsync(TimeSpan.FromSeconds(8), ct);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(TimeSpan.FromSeconds(8));
+        return await Task.Run(() => plugin.ExtractAsync(input, deadline.Token), deadline.Token).WaitAsync(deadline.Token);
     }
 }

@@ -27,6 +27,29 @@ internal static class MediaModelConfiguration
             e.HasKey(l => l.Id);
             e.HasIndex(l => l.Path).IsUnique();
         });
+        b.Entity<MediaOperation>(e =>
+        {
+            e.ToTable(prefix + "media_operations");
+            e.HasKey(p => p.Id);
+            e.HasIndex(p => new { p.LibraryId, p.State, p.Kind });
+            e.Property(p => p.State).IsConcurrencyToken();
+            e.HasOne<MediaLibrary>().WithMany().HasForeignKey(p => p.LibraryId).OnDelete(DeleteBehavior.Cascade);
+        });
+        b.Entity<PlaybackMarks>(e =>
+        {
+            e.ToTable(prefix + "media_playback_marks");
+            e.HasKey(p => new { p.UserId, p.FileId });
+            e.Property(p => p.Version).IsConcurrencyToken();
+            e.HasOne<MediaFile>().WithMany().HasForeignKey(p => p.FileId).OnDelete(DeleteBehavior.Cascade);
+        });
+        b.Entity<ExtractionIssue>(e =>
+        {
+            e.ToTable(prefix + "media_extraction_issues");
+            e.HasKey(p => p.Id);
+            e.HasIndex(p => new { p.RunId, p.Reviewed });
+            e.Property(p => p.Reviewed).IsConcurrencyToken();
+            e.HasOne<LibraryExtractionRun>().WithMany().HasForeignKey(p => p.RunId).OnDelete(DeleteBehavior.Cascade);
+        });
         b.Entity<LibraryProfile>(e =>
         {
             e.ToTable(prefix + "media_library_profiles");
@@ -53,6 +76,7 @@ internal static class MediaModelConfiguration
             e.ToTable(prefix + "media_field_values");
             e.HasKey(p => new { p.ItemId, p.Key });
             e.HasIndex(p => new { p.Key, p.Numeric });
+            e.HasOne<MediaPerson>().WithMany().HasForeignKey(p => p.PersonId).OnDelete(DeleteBehavior.SetNull);
             e.Property(p => p.Value).IsConcurrencyToken();
             e.Property(p => p.Locked).IsConcurrencyToken();
             e.Property(p => p.Revision).IsConcurrencyToken();

@@ -5,6 +5,12 @@ import type { MediaFile, MediaItem, MediaItemQuery, Page } from "./types"
 // ---- 条目 ----------------------------------------------------------------
 
 export const mediaListItems = (query: MediaItemQuery): Promise<Resp<Page<MediaItem>>> =>
+  query.filters || query.fieldSort ? http.post<Page<MediaItem>>("/media/items/query", {
+    ...query,
+    fieldValue: query.field_value,
+    genres: query.genres?.split(",").filter(Boolean),
+    years: query.years?.split(",").map(Number).filter(Number.isInteger),
+  }) :
   http.get<Page<MediaItem>>("/media/items", { params: query }) as Promise<Resp<Page<MediaItem>>>
 
 export const mediaGetItem = (id: number): Promise<Resp<MediaItem>> =>

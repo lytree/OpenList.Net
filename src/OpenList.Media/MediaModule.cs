@@ -119,6 +119,7 @@ public static class MediaModule
         services.AddSingleton<MediaScrapeCoordinator>();
 
         // 定时增量扫描：间隔取自设置项 media_auto_scan_interval_hours，0 表示关闭（默认）。
+        services.AddHostedService<MediaOperationRecovery>();
         services.AddHostedService<LibraryExtractionWorker>();
         services.AddHostedService<MediaAutoScanHostedService>();
         // 关注更新检查：间隔取自 media_follow_check_interval_hours，0 表示关闭（默认）。

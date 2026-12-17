@@ -185,6 +185,47 @@ public sealed class MediaLibraryService : IMediaLibraryService
         }
 
         var fields = _db.Set<LibraryFieldValue>().Where(v => user.Id != 0 || v.Guest);
+        var profile = query.LibraryId > 0 ? await _db.Set<LibraryProfile>().AsNoTracking()
+            .FirstOrDefaultAsync(p => p.LibraryId == query.LibraryId, ct) : null;
+        var rules = profile is null ? [] : LibraryExtraction.Fields(profile).Where(f => user.Id != 0 || f.Guest).ToArray();
+        foreach (var (key, raw) in query.Filters ?? [])
+        {
+            var expected = raw.Trim().ToLowerInvariant();
+            var rule = rules.FirstOrDefault(r => r.Key == key && r.Filterable);
+            if (rule?.Type is "number" or "date" && expected.Contains(".."))
+            {
+                var range = expected.Split("..", 2);
+                foreach (var lower in new[] { true, false })
+                {
+                    var input = range[lower ? 0 : 1].Trim();
+                    if (input == "") continue;
+                    string bound;
+                    try { bound = LibraryExtraction.Normalize(input, rule.Type); }
+                    catch (FormatException) { return Resp<PageResp<MediaItem>>.Fail("Invalid range", 400); }
+                    if (rule.Type == "number")
+                    {
+                        var number = double.Parse(bound, System.Globalization.CultureInfo.InvariantCulture);
+                        q = q.Where(i => fields.Any(v => v.ItemId == i.Id && v.Filterable && v.Key == key &&
+                            (lower ? v.Numeric >= number : v.Numeric <= number)));
+                    }
+                    else q = q.Where(i => fields.Any(v => v.ItemId == i.Id && v.Filterable && v.Key == key && v.Value != "" &&
+                        (lower ? string.Compare(v.Value, bound) >= 0 : string.Compare(v.Value, bound) <= 0)));
+                }
+                continue;
+            }
+            if (rule?.Type is "multi" or "list")
+            {
+                foreach (var choice in expected.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                {
+                    var token = ", " + choice + ", ";
+                    q = q.Where(i => fields.Any(v => v.ItemId == i.Id && v.Filterable && v.Key == key &&
+                        (", " + v.Value.ToLower() + ", ").Contains(token)));
+                }
+                continue;
+            }
+            q = q.Where(i => fields.Any(v => v.ItemId == i.Id && v.Filterable &&
+                v.Key == key && v.Value.ToLower() == expected));
+        }
         if (!string.IsNullOrEmpty(query.Field) && !string.IsNullOrWhiteSpace(query.FieldValue))
         {
             var value = query.FieldValue.Trim().ToLowerInvariant();
@@ -219,6 +260,58 @@ public sealed class MediaLibraryService : IMediaLibraryService
 
         if (query.Years is { Count: > 0 } yearFilter)
             q = q.Where(i => i.Year.HasValue && yearFilter.Contains(i.Year.Value));
+        async Task Decorate(List<MediaItem> page)
+        {
+            if (profile is null || page.Count == 0) return;
+            var template = LibraryExtraction.Preferences(profile).Card;
+            var keys = rules.Where(r => r.Visible && r.Placement is "card" or "both").Select(r => r.Key).ToArray();
+            if (template == "{title}" && keys.Length == 0) return;
+            var ids = page.Select(i => i.Id).ToArray();
+            var values = await fields.Where(v => ids.Contains(v.ItemId) && keys.Contains(v.Key) && v.Visible)
+                .ToDictionaryAsync(v => (v.ItemId, v.Key), v => v.Value, ct);
+            foreach (var item in page)
+            {
+                string Value(string key) => key switch
+                {
+                    "title" => item.Title, "year" => item.Year?.ToString() ?? "",
+                    _ => values.GetValueOrDefault((item.Id, key)) ?? ""
+                };
+                item.CardTitle = System.Text.RegularExpressions.Regex.Replace(template, @"\{([a-z0-9_]+)\}", m => Value(m.Groups[1].Value));
+                if (template == "{title}") item.CardTitle = string.Join(" · ", keys.Select(Value).Prepend(item.Title).Where(v => v.Length > 0));
+            }
+        }
+        if (query.FieldSort is { Length: > 0 } sortKey && rules.Any(r => r.Key == sortKey && r.Sortable))
+        {
+            var values = fields.Where(v => v.Key == sortKey);
+            var joined = from item in q
+                         join v in values on item.Id equals v.ItemId into matches
+                         from value in matches.DefaultIfEmpty()
+                         select new { item, value };
+            var orderedFields = joined.OrderBy(x => x.value == null);
+            var sortedFields = query.FieldDescending
+                ? orderedFields.ThenByDescending(x => x.value.Numeric).ThenByDescending(x => x.value.Value)
+                : orderedFields.ThenBy(x => x.value.Numeric).ThenBy(x => x.value.Value);
+            var matched = sortedFields.ThenBy(x => x.item.Id).Select(x => x.item);
+            var size = Math.Clamp(query.PerPage, 1, 200);
+            var skip = (int)Math.Clamp(((long)query.Page - 1) * size, 0, int.MaxValue);
+            List<MediaItem> pageRows;
+            int count;
+            if (query.Genres is { Count: > 0 } || !string.IsNullOrWhiteSpace(query.Genre))
+            {
+                var rows = (await matched.ToListAsync(ct)).Where(i =>
+                    (string.IsNullOrWhiteSpace(query.Genre) || i.HasGenre(query.Genre)) &&
+                    (query.Genres is not { Count: > 0 } || query.Genres.Any(i.HasGenre))).ToList();
+                count = rows.Count;
+                pageRows = rows.Skip(skip).Take(size).ToList();
+            }
+            else
+            {
+                count = await q.CountAsync(ct);
+                pageRows = await matched.Skip(skip).Take(size).ToListAsync(ct);
+            }
+            await Decorate(pageRows);
+            return Resp<PageResp<MediaItem>>.Ok(new() { Content = pageRows, Total = count });
+        }
         if (string.IsNullOrWhiteSpace(query.Genre) && query.Genres is not { Count: > 0 } &&
             query.Sort is "title" or "rating" or "year" or "created" or "updated")
         {
@@ -248,6 +341,7 @@ public sealed class MediaLibraryService : IMediaLibraryService
                 };
                 content = await sorted.ThenBy(i => i.Id).Skip(skip).Take(size).ToListAsync(ct);
             }
+            await Decorate(content);
             return Resp<PageResp<MediaItem>>.Ok(new() { Content = content, Total = total });
         }
         var items = await q.ToListAsync(ct);
@@ -274,6 +368,7 @@ public sealed class MediaLibraryService : IMediaLibraryService
         var perPage = Math.Clamp(query.PerPage, 1, 200);
         var all = ordered.ToList();
         var slice = all.Skip((page - 1) * perPage).Take(perPage).ToList();
+        await Decorate(slice);
         return Resp<PageResp<MediaItem>>.Ok(new PageResp<MediaItem> { Content = slice, Total = all.Count });
     }
 

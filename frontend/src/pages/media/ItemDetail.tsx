@@ -42,6 +42,7 @@ import { fsGet } from "~/api/fs"
 import { downloadLink, rawLink, thumbLink } from "~/utils/link"
 import { formatDuration, formatTime, humanSize } from "~/utils/format"
 import { sourceDirectoryLocation } from "~/utils/mediaLinks"
+import { resumeIndex, resumeSeconds } from "~/utils/mediaResume"
 import { createWatchTracker } from "~/utils/watchSession"
 import { parseExternalPlayers } from "~/utils/externalPlayers"
 import { useUserStore } from "~/stores/user"
@@ -149,6 +150,7 @@ export default defineComponent({
     })
 
     async function load() {
+      const ticket = ++generation
       loading.value = true
       try {
         // 游客没有个人状态：`/media/items/{id}/state` 需要登录，跟着发只会拿到 401、
@@ -160,6 +162,7 @@ export default defineComponent({
           mediaGetItemTags(itemId.value),
           user.isLogin ? mediaListItemFileStates(itemId.value) : Promise.resolve(null),
         ])
+        if (ticket !== generation) return
         item.value = itemResp.code === 200 ? itemResp.data : null
         files.value = filesResp.code === 200 ? (filesResp.data ?? []) : []
         state.value = stateResp && stateResp.code === 200 ? stateResp.data : null
@@ -177,31 +180,24 @@ export default defineComponent({
         seriesItems.value = []
         if (item.value?.series_id) {
           const siblings = await mediaListTaxonomyItems("series", item.value.series_id, 1, 200)
+          if (ticket !== generation) return
           if (siblings.code === 200) seriesItems.value = siblings.data?.content ?? []
         }
       } finally {
-        loading.value = false
+        if (ticket === generation) loading.value = false
+      }
+      if ((immersive.value || route.query.start) && files.value[0]) {
+        const selected = files.value.find(f => f.id === Number(route.query.file))
+        if (selected) await play(selected, route.query.start === "begin" ? 0 : undefined)
+        else if (route.query.start === "begin") await play(files.value[0], 0)
+        else await play(resumeTarget())
       }
     }
 
-    onMounted(async () => {
-      await load()
-      if ((immersive.value || route.query.start) && files.value[0]) {
-        const selected = files.value.find(f => f.id === Number(route.query.file))
-        if (selected) await play(selected)
-        else if (route.query.start === "begin") await play(files.value[0], 0)
-        else await play(resumeTarget())
-      }
-    })
-    watch(itemId, async () => {
+    onMounted(load)
+    watch(itemId, () => {
       closePlayer()
-      await load()
-      if ((immersive.value || route.query.start) && files.value[0]) {
-        const selected = files.value.find(f => f.id === Number(route.query.file))
-        if (selected) await play(selected)
-        else if (route.query.start === "begin") await play(files.value[0], 0)
-        else await play(resumeTarget())
-      }
+      void load()
     })
 
     // ---- 播放 -------------------------------------------------------------
@@ -239,31 +235,11 @@ export default defineComponent({
      * 3. 其余情况从 0 开始（新的一集就该从片头看）。
      */
     function resumeAtFor(file: MediaFile): number {
-      const own = fileStates.value[file.id]
-      if (own && own.position_seconds > 0) return own.position_seconds
-      const hasFileLevel = Object.keys(fileStates.value).length > 0
-      if (!hasFileLevel && file.id === files.value[0]?.id) return state.value?.progress_seconds ?? 0
-      return 0
+      return resumeSeconds(file.id, file.id === files.value[0]?.id, fileStates.value, state.value?.progress_seconds ?? 0)
     }
 
-    /**
-     * 「继续观看」要打开哪个文件：优先最近播放且**这一集没看完**的那一集，否则第一个。
-     *
-     * 为什么不是「最近播放的任意文件」：刚看完一集的人应该接下一集，
-     * 而不是被送回上一集的片尾。
-     */
     function resumeTarget(): MediaFile {
-      const lastPlayed = (file: MediaFile) => {
-        const stamp = fileStates.value[file.id]?.last_played_at
-        return stamp ? Date.parse(stamp) : 0
-      }
-      const unfinished = files.value
-        .filter((file) => {
-          const own = fileStates.value[file.id]
-          return own && !own.watched && own.position_seconds > 0
-        })
-        .sort((a, b) => lastPlayed(b) - lastPlayed(a))
-      return unfinished[0] ?? files.value[0]!
+      return files.value[resumeIndex(files.value, fileStates.value)]!
     }
 
     /**
@@ -329,6 +305,7 @@ export default defineComponent({
     }
 
     async function saveProgress(seconds: number, duration = 0) {
+      latest = seconds
       lastSavedSeconds = seconds
       lastSavedAt = Date.now()
       // 会话心跳与进度写回同频：一个记"看到哪"，一个记"看了多久"。

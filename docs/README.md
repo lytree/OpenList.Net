@@ -29,14 +29,14 @@
 
 ### 专题与实现记录
 
-新增功能和可选环境变量见 [媒体播放与自定义资料](media-workbench.md)。
+[媒体播放与自定义资料](media-workbench.md)（2026-12-17）记录文件级续播、组合筛选、来源优先级、批量预览、规则历史及降级注意事项。
 
 | 文档 | 状态 | 最后更新 | 内容 |
 |---|---|---|---|
 | [code-source-chain.md](code-source-chain.md) | 已实施 | 2026-12-03 | 番号来源链：支持站点、按番号形态选源与置信度、设置项与出站代理、缓存、新增来源步骤 |
 | [media-person-review-subtitle-api.md](media-person-review-subtitle-api.md) | 已实施 | 2026-12-02 | 人物合并与别名、字段所有权与人工复核、字幕列表与原文读取接口说明 |
 | [thumbnail-service-plan.md](thumbnail-service-plan.md) | 已实施 | 2026-11-16 | 缩略图服务：外部 ffmpeg / PDFium 生成、缓存键、并发与降级、列表槽位与 E2E 记录 |
-| [video-playback-jellyfin-plan.md](video-playback-jellyfin-plan.md) | 部分实施 | 2026-12-16 | 视频播放优化与 Jellyfin 客户端兼容：M1 / P0 播放整改、连续编码会话与 M2（媒体探测 / 统一播放决策 / Remux / 仅音频转码 + Web 播放器接入 `playback_plan`）已落地（§9），P1 播放器功能与 Jellyfin 协议适配待实施 |
+| [video-playback-jellyfin-plan.md](video-playback-jellyfin-plan.md) | 部分实施 | 2026-12-16 | 视频播放优化与 Jellyfin 客户端兼容：M1 / P0 播放整改、连续编码会话与 M2（媒体探测 / 统一播放决策 / Remux / 仅音频转码 + Web 播放器接入 `playback_plan`）已落地（§9），部分播放器工具和实验性 `/jellyfin` 路由已接入，完整客户端兼容性待验证 |
 
 ### 主计划与方案
 

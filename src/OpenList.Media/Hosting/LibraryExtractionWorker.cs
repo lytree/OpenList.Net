@@ -57,9 +57,12 @@ internal sealed class LibraryExtractionWorker(IServiceScopeFactory scopes, ILogg
         {
             var fs = services.GetRequiredService<IFileSystemService>();
             var result = await LibraryExtraction.ExtractAsync(db, fs, next, file, LibraryExtraction.Fields(profile),
-                profile.Revision, true, profile.Offline, ct, services.GetService<OpenList.Infrastructure.Transcode.VideoTranscodeService>());
-            foreach (var error in result.Where(v => v.Error is not null and not "no-match"))
+                profile.Revision, true, profile.Offline, ct, services.GetService<OpenList.Infrastructure.Transcode.VideoTranscodeService>(), run.Incremental);
+            foreach (var error in result.Where(v => v.Error is not null))
             {
+                db.Add(new ExtractionIssue { RunId = run.Id, ItemId = next.Id, Key = error.Key,
+                    Source = error.Source ?? "", Original = error.Before, Candidate = error.After, Message = error.Error! });
+                if (error.Error is "no-match" or "review") continue;
                 run.Errors++;
                 run.Error = $"{next.Id} / {error.Key} / {error.Error}";
             }
