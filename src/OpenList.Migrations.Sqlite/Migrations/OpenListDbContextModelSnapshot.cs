@@ -400,6 +400,47 @@ namespace OpenList.Migrations.Sqlite.Migrations
                     b.ToTable("x_authn_credentials", (string)null);
                 });
 
+            modelBuilder.Entity("OpenList.Media.Domain.ExtractionIssue", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Candidate")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("ItemId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Key")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Message")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Original")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("Reviewed")
+                        .IsConcurrencyToken()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("RunId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("RunId", "Reviewed");
+
+                    b.ToTable("x_media_extraction_issues", (string)null);
+                });
+
             modelBuilder.Entity("OpenList.Media.Domain.LibraryExtractionRun", b =>
                 {
                     b.Property<long>("Id")
@@ -413,6 +454,9 @@ namespace OpenList.Migrations.Sqlite.Migrations
                         .HasColumnType("TEXT");
 
                     b.Property<int>("Errors")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("Incremental")
                         .HasColumnType("INTEGER");
 
                     b.Property<long>("LastId")
@@ -478,6 +522,9 @@ namespace OpenList.Migrations.Sqlite.Migrations
                     b.Property<bool>("Filterable")
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("Fingerprint")
+                        .HasColumnType("TEXT");
+
                     b.Property<bool>("Guest")
                         .HasColumnType("INTEGER");
 
@@ -491,6 +538,9 @@ namespace OpenList.Migrations.Sqlite.Migrations
 
                     b.Property<double?>("Numeric")
                         .HasColumnType("REAL");
+
+                    b.Property<long?>("PersonId")
+                        .HasColumnType("INTEGER");
 
                     b.Property<int>("Revision")
                         .IsConcurrencyToken()
@@ -513,6 +563,8 @@ namespace OpenList.Migrations.Sqlite.Migrations
 
                     b.HasKey("ItemId", "Key");
 
+                    b.HasIndex("PersonId");
+
                     b.HasIndex("Key", "Numeric");
 
                     b.ToTable("x_media_field_values", (string)null);
@@ -525,6 +577,9 @@ namespace OpenList.Migrations.Sqlite.Migrations
 
                     b.Property<bool>("Offline")
                         .HasColumnType("INTEGER");
+
+                    b.Property<string>("PreferencesJson")
+                        .HasColumnType("TEXT");
 
                     b.Property<int>("Revision")
                         .IsConcurrencyToken()
@@ -976,6 +1031,55 @@ namespace OpenList.Migrations.Sqlite.Migrations
                     b.ToTable("x_media_libraries", (string)null);
                 });
 
+            modelBuilder.Entity("OpenList.Media.Domain.MediaOperation", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Error")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long?>("FileId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("LibraryId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Owner")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("Size")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Source")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("Stamp")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("State")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Target")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("Updated")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("LibraryId", "State", "Kind");
+
+                    b.ToTable("x_media_operations", (string)null);
+                });
+
             modelBuilder.Entity("OpenList.Media.Domain.MediaPerson", b =>
                 {
                     b.Property<long>("Id")
@@ -1332,6 +1436,35 @@ namespace OpenList.Migrations.Sqlite.Migrations
                     b.ToTable("x_media_watch_sessions", (string)null);
                 });
 
+            modelBuilder.Entity("OpenList.Media.Domain.PlaybackMarks", b =>
+                {
+                    b.Property<long>("UserId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("FileId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<double>("Intro")
+                        .HasColumnType("REAL");
+
+                    b.Property<string>("Marks")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<double>("Outro")
+                        .HasColumnType("REAL");
+
+                    b.Property<int>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("UserId", "FileId");
+
+                    b.HasIndex("FileId");
+
+                    b.ToTable("x_media_playback_marks", (string)null);
+                });
+
             modelBuilder.Entity("OpenList.Media.Domain.UserMediaFileState", b =>
                 {
                     b.Property<long>("Id")
@@ -1468,6 +1601,15 @@ namespace OpenList.Migrations.Sqlite.Migrations
                     b.ToTable("x_user_media_states", (string)null);
                 });
 
+            modelBuilder.Entity("OpenList.Media.Domain.ExtractionIssue", b =>
+                {
+                    b.HasOne("OpenList.Media.Domain.LibraryExtractionRun", null)
+                        .WithMany()
+                        .HasForeignKey("RunId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("OpenList.Media.Domain.LibraryExtractionRun", b =>
                 {
                     b.HasOne("OpenList.Media.Domain.MediaLibrary", null)
@@ -1493,6 +1635,11 @@ namespace OpenList.Migrations.Sqlite.Migrations
                         .HasForeignKey("ItemId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+
+                    b.HasOne("OpenList.Media.Domain.MediaPerson", null)
+                        .WithMany()
+                        .HasForeignKey("PersonId")
+                        .OnDelete(DeleteBehavior.SetNull);
                 });
 
             modelBuilder.Entity("OpenList.Media.Domain.LibraryProfile", b =>
@@ -1500,6 +1647,24 @@ namespace OpenList.Migrations.Sqlite.Migrations
                     b.HasOne("OpenList.Media.Domain.MediaLibrary", null)
                         .WithOne()
                         .HasForeignKey("OpenList.Media.Domain.LibraryProfile", "LibraryId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("OpenList.Media.Domain.MediaOperation", b =>
+                {
+                    b.HasOne("OpenList.Media.Domain.MediaLibrary", null)
+                        .WithMany()
+                        .HasForeignKey("LibraryId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("OpenList.Media.Domain.PlaybackMarks", b =>
+                {
+                    b.HasOne("OpenList.Media.Domain.MediaFile", null)
+                        .WithMany()
+                        .HasForeignKey("FileId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });

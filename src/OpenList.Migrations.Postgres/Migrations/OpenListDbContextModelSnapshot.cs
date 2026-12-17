@@ -417,6 +417,49 @@ namespace OpenList.Migrations.Postgres.Migrations
                     b.ToTable("x_authn_credentials", (string)null);
                 });
 
+            modelBuilder.Entity("OpenList.Media.Domain.ExtractionIssue", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<string>("Candidate")
+                        .HasColumnType("text");
+
+                    b.Property<long>("ItemId")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("Key")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Message")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Original")
+                        .HasColumnType("text");
+
+                    b.Property<bool>("Reviewed")
+                        .IsConcurrencyToken()
+                        .HasColumnType("boolean");
+
+                    b.Property<long>("RunId")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("RunId", "Reviewed");
+
+                    b.ToTable("x_media_extraction_issues", (string)null);
+                });
+
             modelBuilder.Entity("OpenList.Media.Domain.LibraryExtractionRun", b =>
                 {
                     b.Property<long>("Id")
@@ -433,6 +476,9 @@ namespace OpenList.Migrations.Postgres.Migrations
 
                     b.Property<int>("Errors")
                         .HasColumnType("integer");
+
+                    b.Property<bool>("Incremental")
+                        .HasColumnType("boolean");
 
                     b.Property<long>("LastId")
                         .HasColumnType("bigint");
@@ -497,6 +543,9 @@ namespace OpenList.Migrations.Postgres.Migrations
                     b.Property<bool>("Filterable")
                         .HasColumnType("boolean");
 
+                    b.Property<string>("Fingerprint")
+                        .HasColumnType("text");
+
                     b.Property<bool>("Guest")
                         .HasColumnType("boolean");
 
@@ -510,6 +559,9 @@ namespace OpenList.Migrations.Postgres.Migrations
 
                     b.Property<double?>("Numeric")
                         .HasColumnType("double precision");
+
+                    b.Property<long?>("PersonId")
+                        .HasColumnType("bigint");
 
                     b.Property<int>("Revision")
                         .IsConcurrencyToken()
@@ -532,6 +584,8 @@ namespace OpenList.Migrations.Postgres.Migrations
 
                     b.HasKey("ItemId", "Key");
 
+                    b.HasIndex("PersonId");
+
                     b.HasIndex("Key", "Numeric");
 
                     b.ToTable("x_media_field_values", (string)null);
@@ -544,6 +598,9 @@ namespace OpenList.Migrations.Postgres.Migrations
 
                     b.Property<bool>("Offline")
                         .HasColumnType("boolean");
+
+                    b.Property<string>("PreferencesJson")
+                        .HasColumnType("text");
 
                     b.Property<int>("Revision")
                         .IsConcurrencyToken()
@@ -1011,6 +1068,57 @@ namespace OpenList.Migrations.Postgres.Migrations
                     b.ToTable("x_media_libraries", (string)null);
                 });
 
+            modelBuilder.Entity("OpenList.Media.Domain.MediaOperation", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<string>("Error")
+                        .HasColumnType("text");
+
+                    b.Property<long?>("FileId")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<long>("LibraryId")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("Owner")
+                        .HasColumnType("text");
+
+                    b.Property<long>("Size")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("Source")
+                        .HasColumnType("text");
+
+                    b.Property<long>("Stamp")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("State")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Target")
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset>("Updated")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("LibraryId", "State", "Kind");
+
+                    b.ToTable("x_media_operations", (string)null);
+                });
+
             modelBuilder.Entity("OpenList.Media.Domain.MediaPerson", b =>
                 {
                     b.Property<long>("Id")
@@ -1385,6 +1493,35 @@ namespace OpenList.Migrations.Postgres.Migrations
                     b.ToTable("x_media_watch_sessions", (string)null);
                 });
 
+            modelBuilder.Entity("OpenList.Media.Domain.PlaybackMarks", b =>
+                {
+                    b.Property<long>("UserId")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("FileId")
+                        .HasColumnType("bigint");
+
+                    b.Property<double>("Intro")
+                        .HasColumnType("double precision");
+
+                    b.Property<string>("Marks")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<double>("Outro")
+                        .HasColumnType("double precision");
+
+                    b.Property<int>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("integer");
+
+                    b.HasKey("UserId", "FileId");
+
+                    b.HasIndex("FileId");
+
+                    b.ToTable("x_media_playback_marks", (string)null);
+                });
+
             modelBuilder.Entity("OpenList.Media.Domain.UserMediaFileState", b =>
                 {
                     b.Property<long>("Id")
@@ -1525,6 +1662,15 @@ namespace OpenList.Migrations.Postgres.Migrations
                     b.ToTable("x_user_media_states", (string)null);
                 });
 
+            modelBuilder.Entity("OpenList.Media.Domain.ExtractionIssue", b =>
+                {
+                    b.HasOne("OpenList.Media.Domain.LibraryExtractionRun", null)
+                        .WithMany()
+                        .HasForeignKey("RunId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("OpenList.Media.Domain.LibraryExtractionRun", b =>
                 {
                     b.HasOne("OpenList.Media.Domain.MediaLibrary", null)
@@ -1550,6 +1696,11 @@ namespace OpenList.Migrations.Postgres.Migrations
                         .HasForeignKey("ItemId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+
+                    b.HasOne("OpenList.Media.Domain.MediaPerson", null)
+                        .WithMany()
+                        .HasForeignKey("PersonId")
+                        .OnDelete(DeleteBehavior.SetNull);
                 });
 
             modelBuilder.Entity("OpenList.Media.Domain.LibraryProfile", b =>
@@ -1557,6 +1708,24 @@ namespace OpenList.Migrations.Postgres.Migrations
                     b.HasOne("OpenList.Media.Domain.MediaLibrary", null)
                         .WithOne()
                         .HasForeignKey("OpenList.Media.Domain.LibraryProfile", "LibraryId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("OpenList.Media.Domain.MediaOperation", b =>
+                {
+                    b.HasOne("OpenList.Media.Domain.MediaLibrary", null)
+                        .WithMany()
+                        .HasForeignKey("LibraryId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("OpenList.Media.Domain.PlaybackMarks", b =>
+                {
+                    b.HasOne("OpenList.Media.Domain.MediaFile", null)
+                        .WithMany()
+                        .HasForeignKey("FileId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });
