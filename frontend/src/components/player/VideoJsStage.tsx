@@ -13,22 +13,17 @@ import "video.js/dist/video-js.css"
 import "~/styles/player.scss"
 import zhCN from "video.js/dist/lang/zh-CN.json"
 import { locale, t } from "~/i18n"
-import { hasBlockingOverlay, isTypingTarget } from "~/composables/useShortcuts"
-import {
-  mediaDanmakuRawUrl,
-  mediaFetchBiliDanmaku,
-  mediaSaveBiliDanmaku,
-  mediaSpriteMeta,
-  mediaSpriteUrl,
-  type MediaSpriteMeta,
-} from "~/api/media"
-import { parseDanmaku } from "./danmaku/parse"
-import { danmakuSettings, resetDanmakuSettings } from "./danmaku/settings"
+import { danmakuSettings } from "./danmaku/settings"
 import type { DanmakuItem } from "./danmaku/types"
 import DanmakuLayer from "./DanmakuLayer"
+import DanmakuPanel from "./DanmakuPanel"
+import QualityPanel from "./QualityPanel"
 import { CONTROL_BAR_CHILDREN, installPlayerSkin } from "./skin"
 import type { PlayerSubtitleTrack } from "./types"
 import { resolveVideo, type VideoQualityOption, type VideoQualitiesData } from "~/api/fs"
+import { guessType, sourceForAttempt, sourceType, SWITCH_RETRY_DELAYS } from "./playbackSource"
+import { useSpritePreview } from "./useSpritePreview"
+import { createPlayerShortcuts } from "./usePlayerShortcuts"
 
 /**
  * Video.js 播放舞台。
@@ -55,45 +50,6 @@ installPlayerSkin(videojs)
 export const PLAYBACK_RATES = [0.5, 0.75, 1, 1.25, 1.5, 2]
 
 type VjsPlayer = ReturnType<typeof videojs>
-
-/** 按地址后缀猜 MIME：签名代理地址可能没有扩展名，此时按 MP4 处理。 */
-function guessType(src: string): string {
-  const path = src.split("?")[0]!.toLowerCase()
-  if (path.endsWith(".m3u8")) return "application/x-mpegURL"
-  if (path.endsWith(".mpd")) return "application/dash+xml"
-  if (path.endsWith(".webm")) return "video/webm"
-  if (path.endsWith(".ogv") || path.endsWith(".ogg")) return "video/ogg"
-  return "video/mp4"
-}
-
-/** 秒 → mm:ss / h:mm:ss（时间轴悬浮提示用）。 */
-function formatClock(seconds: number): string {
-  const total = Math.max(0, Math.floor(seconds))
-  const h = Math.floor(total / 3600)
-  const m = Math.floor((total % 3600) / 60)
-  const s = total % 60
-  const mm = String(m).padStart(2, "0")
-  const ss = String(s).padStart(2, "0")
-  return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`
-}
-
-/** 播放器内快捷键白名单（只有这些键会被拦下来）。 */
-const SHORTCUT_KEYS = new Set([
-  " ",
-  "Spacebar",
-  "ArrowLeft",
-  "ArrowRight",
-  "ArrowUp",
-  "ArrowDown",
-  "f",
-  "F",
-  "m",
-  "M",
-  "d",
-  "D",
-  "[",
-  "]",
-])
 
 export default defineComponent({
   name: "VideoJsStage",
@@ -175,12 +131,6 @@ export default defineComponent({
     let qualityRequest = 0
 
     /**
-     * 换源重试预算（毫秒）：第一档给网络抖动 / 分片临时 5xx，第二档给「刚才那一下太急」。
-     * 两次都失败才认为这一档不可用 —— 而不是让用户看到一个已经死掉的播放器。
-     */
-    const SWITCH_RETRY_DELAYS = [600, 1800]
-
-    /**
      * 一次换源的上下文。
      *
      * 每次换源 `switchSeq` 递增，之后所有异步回调（loadedmetadata / error / 定时重试）
@@ -248,37 +198,6 @@ export default defineComponent({
       return qualities.value.find((entry) => entry.id === qualityId.value)?.label ?? "HD"
     }
 
-    /** 把原文件地址改写成 HLS 地址（保留签名等全部 query）。 */
-    function qualitySrc(id: string): string {
-      if (id === "original") return props.src
-      const url = new URL(props.src, location.origin)
-      if (id === "audio" || id === "remux") {
-        url.searchParams.set("type", id)
-        url.searchParams.set("track", String(audioIndex.value))
-        return url.toString()
-      }
-      url.searchParams.set("type", "hls")
-      url.searchParams.set("q", id)
-      url.searchParams.set("audio", String(audioIndex.value))
-      if (burnIndex.value >= 0) url.searchParams.set("burn", String(burnIndex.value))
-      url.searchParams.delete("seg")
-      return url.origin === location.origin ? `${url.pathname}${url.search}` : url.toString()
-    }
-
-    /** 第 `attempt` 次尝试的地址：重试时加 nonce，避免浏览器 / 中间层复用上一次的失败结果。 */
-    function sourceFor(id: string, attempt: number): string {
-      const base = id === "original" ? props.src : qualitySrc(id)
-      if (attempt <= 0) return base
-      const url = new URL(base, location.origin)
-      url.searchParams.set("_r", String(attempt))
-      return url.origin === location.origin ? `${url.pathname}${url.search}` : url.toString()
-    }
-
-    function typeFor(id: string): string {
-      if (id === "audio" || id === "remux") return "video/mp4"
-      return id === "original" ? guessType(props.src) : "application/x-mpegURL"
-    }
-
     /**
      * 换源：记住位置 / 播放态 / 倍速 → 换地址 → 元数据到位后恢复。
      *
@@ -311,7 +230,10 @@ export default defineComponent({
       const p = player
       if (!p) return
       const seq = context.seq
-      p.src({ src: sourceFor(context.qualityId, context.attempt), type: typeFor(context.qualityId) })
+      p.src({
+        src: sourceForAttempt(props.src, context.qualityId, context.attempt, audioIndex.value, burnIndex.value),
+        type: sourceType(props.src, context.qualityId),
+      })
       p.one("loadedmetadata", () => {
         if (seq !== switchSeq) return
         if (context.restore > 0) {
@@ -397,10 +319,6 @@ export default defineComponent({
     /** 在线拉取到、还没落盘的弹幕（落盘后父组件会用同一份内容刷新 props）。 */
     const onlineDanmaku = ref<DanmakuItem[]>([])
     const panelOpen = ref(false)
-    const pullInput = ref("")
-    const pullBusy = ref(false)
-    const pullMessage = ref("")
-    const pullError = ref("")
 
     /**
      * 合并本地文件与在线拉取两路来源，并按 (时间, 模式, 文本) 去重：
@@ -408,7 +326,8 @@ export default defineComponent({
      * 不去重就会同一句话叠两层。
      */
     const tools = usePlaybackTools(techVideo, () => props.fileId ? "file." + props.fileId : props.filePath,
-      () => remoteTracks.map(el => (el as unknown as { track?: TextTrack }).track).filter((track): track is TextTrack => !!track), () => emit("ended"))
+      () => remoteTracks.map(el => (el as unknown as { track?: TextTrack }).track).filter((track): track is TextTrack => !!track), () => emit("ended"),
+      () => props.fileId)
 
     const danmakuItems = computed<DanmakuItem[]>(() => {
       const seen = new Set<string>()
@@ -431,54 +350,6 @@ export default defineComponent({
 
     function currentTimeSeconds(): number {
       return techVideo()?.currentTime ?? 0
-    }
-
-    async function pullOnline(save: boolean) {
-      const input = pullInput.value.trim()
-      if (!input || pullBusy.value) return
-      if (save && props.itemId <= 0) {
-        pullError.value = t("global.danmaku_need_media")
-        return
-      }
-
-      pullBusy.value = true
-      pullError.value = ""
-      pullMessage.value = ""
-      try {
-        if (save) {
-          const saved = await mediaSaveBiliDanmaku(props.itemId, input, 1, props.filePath)
-          if (saved.code !== 200 || !saved.data) {
-            throw new Error(saved.message || t("global.danmaku_pull_failed"))
-          }
-          // 服务端已落盘，沿同一条读取路径取回文本 —— 「刚存的」与「下次自动读的」完全一致
-          const raw = await fetch(mediaDanmakuRawUrl(props.itemId, saved.data))
-          if (!raw.ok) throw new Error(t("global.danmaku_pull_failed"))
-          onlineDanmaku.value = parseDanmaku(await raw.text())
-          pullMessage.value = t("global.danmaku_saved")
-          emit("danmakuSaved", saved.data)
-        } else {
-          const resp = await mediaFetchBiliDanmaku(input, 1)
-          if (resp.code !== 200 || typeof resp.data !== "string") {
-            throw new Error(resp.message || t("global.danmaku_pull_failed"))
-          }
-          onlineDanmaku.value = parseDanmaku(resp.data)
-        }
-
-        if (onlineDanmaku.value.length === 0) {
-          pullError.value = t("global.danmaku_empty")
-          return
-        }
-        // 拉到东西就打开弹幕，省得用户还要再点一次「弹」
-        danmakuSettings.enabled = true
-        if (!save) {
-          pullMessage.value = t("global.danmaku_pulled", { count: onlineDanmaku.value.length })
-          panelOpen.value = false
-        }
-      } catch (error) {
-        pullError.value = error instanceof Error ? error.message : t("global.danmaku_pull_failed")
-      } finally {
-        pullBusy.value = false
-      }
     }
 
     // ---- 字幕轨道 --------------------------------------------------------
@@ -520,108 +391,12 @@ export default defineComponent({
     }
 
     // ---- 时间轴精灵图预览 ----
-    let spriteMeta: MediaSpriteMeta | null = null
-    let spriteRequested = false
-    let spriteEl: HTMLDivElement | null = null
-    let spriteControl: HTMLElement | null = null
-    let spriteMove: ((event: MouseEvent) => void) | null = null
-    let spriteLeave: (() => void) | null = null
-
     function durationOf(): number {
       const value = player?.duration() ?? 0
       return Number.isFinite(value) && value > 0 ? value : 0
     }
 
-    function disposeSprite() {
-      if (spriteControl && spriteMove) spriteControl.removeEventListener("mousemove", spriteMove)
-      if (spriteControl && spriteLeave) spriteControl.removeEventListener("mouseleave", spriteLeave)
-      spriteEl?.remove()
-      spriteEl = null
-      spriteControl = null
-      spriteMove = null
-      spriteLeave = null
-    }
-
-    function paintSprite(event: MouseEvent) {
-      const control = spriteControl
-      const el = spriteEl
-      if (!control || !el) return
-      const bar = control.querySelector(".vjs-progress-holder") as HTMLElement | null
-      if (!bar) return
-      const barRect = bar.getBoundingClientRect()
-      if (barRect.width <= 0) return
-      const total = durationOf()
-      if (total <= 0) {
-        el.hidden = true
-        return
-      }
-      const ratio = Math.min(1, Math.max(0, (event.clientX - barRect.left) / barRect.width))
-      const meta = spriteMeta
-      const label = el.querySelector(".ol-vjs-sprite-time")
-      if (label) label.textContent = formatClock(ratio * total)
-
-      if (meta) {
-        const cells = meta.columns * meta.rows
-        const index = Math.min(cells - 1, Math.max(0, Math.floor(ratio * cells)))
-        const col = index % meta.columns
-        const row = Math.floor(index / meta.columns)
-        el.classList.remove("is-time-only")
-        el.style.setProperty("--ol-sprite-w", `${meta.frame_width}px`)
-        el.style.setProperty("--ol-sprite-h", `${meta.frame_height}px`)
-        el.style.backgroundImage = `url(${mediaSpriteUrl(props.itemId, props.fileId)})`
-        el.style.backgroundSize = `${meta.frame_width * meta.columns}px ${meta.frame_height * meta.rows}px`
-        el.style.backgroundPosition = `-${col * meta.frame_width}px -${row * meta.frame_height}px`
-      } else {
-        // 没有精灵图（例如后端没装 ffmpeg）时退化成「只显示时间」的小标签，
-        // 至少不让悬停进度条毫无反馈。
-        el.classList.add("is-time-only")
-        el.style.removeProperty("--ol-sprite-w")
-        el.style.removeProperty("--ol-sprite-h")
-        el.style.removeProperty("background-image")
-        el.style.removeProperty("background-size")
-        el.style.removeProperty("background-position")
-      }
-
-      const controlRect = control.getBoundingClientRect()
-      const center = barRect.left - controlRect.left + ratio * barRect.width
-      // 先显形再量宽度：只显示时间时尺寸由内容决定，隐藏状态下 offsetWidth 是 0。
-      el.hidden = false
-      const half = (meta ? meta.frame_width : el.offsetWidth) / 2
-      el.style.left = `${Math.min(controlRect.width - half, Math.max(half, center))}px`
-    }
-
-    function ensureSprite() {
-      const p = player
-      if (!p || spriteEl) return
-      const control = p.el()?.querySelector(".vjs-progress-control") as HTMLElement | null
-      if (!control) return
-      const el = document.createElement("div")
-      el.className = "ol-vjs-sprite is-time-only"
-      el.hidden = true
-      const label = document.createElement("span")
-      label.className = "ol-vjs-sprite-time"
-      label.textContent = "0:00"
-      el.appendChild(label)
-      control.appendChild(el)
-
-      spriteEl = el
-      spriteControl = control
-      spriteMove = (event) => paintSprite(event)
-      spriteLeave = () => {
-        if (spriteEl) spriteEl.hidden = true
-      }
-      control.addEventListener("mousemove", spriteMove)
-      control.addEventListener("mouseleave", spriteLeave)
-    }
-
-    async function loadSprite() {
-      if (spriteRequested || !props.itemId) return
-      spriteRequested = true
-      const { itemId, fileId } = props
-      const resp = await mediaSpriteMeta(itemId, fileId)
-      if (itemId !== props.itemId || fileId !== props.fileId) return
-      if (resp.code === 200 && resp.data) spriteMeta = resp.data
-    }
+    const sprite = useSpritePreview(() => player, () => props.itemId, () => props.fileId)
 
     // ---- 画面旋转 ----
     function applyRotation() {
@@ -723,82 +498,56 @@ export default defineComponent({
       return Boolean(host && document.activeElement && host.contains(document.activeElement))
     }
 
-    function onKeydown(event: KeyboardEvent) {
-      const p = player
-      if (!p || !shortcutActive()) return
-      // 正在输入 / 弹窗打开时让位（整页生效的场景尤其需要这一条）
-      if (isTypingTarget(event.target) || hasBlockingOverlay()) return
-      if (!SHORTCUT_KEYS.has(event.key)) return
-
-      switch (event.key) {
-        case " ":
-        case "Spacebar":
-          event.preventDefault()
-          if (p.paused()) void p.play()
-          else p.pause()
-          return
-        case "ArrowLeft":
-          if (event.shiftKey) {
-            // Shift+←/→：上一集 / 下一集（与文件预览、媒体详情页的切集按钮同义）
-            event.preventDefault()
-            if (props.hasPrev) emit("prev")
-            return
-          }
-          event.preventDefault()
-          p.currentTime(Math.max(0, (p.currentTime() ?? 0) - 5))
-          return
-        case "ArrowRight": {
-          if (event.shiftKey) {
-            event.preventDefault()
-            if (props.hasNext) emit("next")
-            return
-          }
-          event.preventDefault()
-          const limit = durationOf() || Number.MAX_SAFE_INTEGER
-          p.currentTime(Math.min(limit, (p.currentTime() ?? 0) + 5))
-          return
-        }
-        case "ArrowUp":
-          event.preventDefault()
-          p.volume(Math.min(1, (p.volume() ?? 1) + 0.1))
-          return
-        case "ArrowDown":
-          event.preventDefault()
-          p.volume(Math.max(0, (p.volume() ?? 1) - 0.1))
-          return
-        case "m":
-        case "M":
-          event.preventDefault()
-          p.muted(!p.muted())
-          return
-        case "f":
-        case "F":
-          event.preventDefault()
-          toggleFullscreen()
-          return
-        case "d":
-        case "D":
-          event.preventDefault()
-          danmakuSettings.enabled = !danmakuSettings.enabled
-          return
-        case "[":
-        case "]": {
-          // 倍速档位循环（与菜单同一份列表）
-          event.preventDefault()
-          const rates = props.rates.length > 0 ? props.rates : PLAYBACK_RATES
-          const current = p.playbackRate() ?? 1
-          const index = rates.indexOf(current)
-          const next =
-            event.key === "]"
-              ? Math.min(rates.length - 1, index + 1)
-              : Math.max(0, (index < 0 ? 2 : index) - 1)
-          p.playbackRate(rates[next] ?? 1)
-          return
-        }
-        default:
-          return
-      }
-    }
+    // 按键 → 意图的映射在 usePlayerShortcuts；这里只把播放器动作包成回调。
+    const onKeydown = createPlayerShortcuts({
+      active: () => Boolean(player) && shortcutActive(),
+      togglePlay: () => {
+        const p = player
+        if (!p) return
+        if (p.paused()) void p.play()
+        else p.pause()
+      },
+      seekBy: (delta) => {
+        const p = player
+        if (!p) return
+        const current = p.currentTime() ?? 0
+        const target =
+          delta > 0
+            ? Math.min(durationOf() || Number.MAX_SAFE_INTEGER, current + delta)
+            : Math.max(0, current + delta)
+        p.currentTime(target)
+      },
+      volumeBy: (delta) => {
+        const p = player
+        if (p) p.volume(Math.min(1, Math.max(0, (p.volume() ?? 1) + delta)))
+      },
+      toggleMute: () => {
+        const p = player
+        if (p) p.muted(!p.muted())
+      },
+      toggleFullscreen,
+      toggleDanmaku: () => {
+        danmakuSettings.enabled = !danmakuSettings.enabled
+      },
+      rateStep: (direction) => {
+        // 倍速档位循环（与菜单同一份列表）
+        const p = player
+        if (!p) return
+        const rates = props.rates.length > 0 ? props.rates : PLAYBACK_RATES
+        const index = rates.indexOf(p.playbackRate() ?? 1)
+        const next =
+          direction > 0
+            ? Math.min(rates.length - 1, index + 1)
+            : Math.max(0, (index < 0 ? 2 : index) - 1)
+        p.playbackRate(rates[next] ?? 1)
+      },
+      prev: () => {
+        if (props.hasPrev) emit("prev")
+      },
+      next: () => {
+        if (props.hasNext) emit("next")
+      },
+    })
 
     // ---- 播放器生命周期 ----
     onMounted(() => {
@@ -853,7 +602,7 @@ export default defineComponent({
         if (player !== p) return
         markTech()
         syncTracks()
-        ensureSprite()
+        sprite.ensure()
         applyRotation()
 
         const bar = p.getChild("controlBar") as unknown as { getChild: (name: string) => unknown } | null
@@ -902,10 +651,15 @@ export default defineComponent({
             } catch {
               // 元数据刚到位时个别浏览器会拒绝 seek，忽略即可
             }
+            startAtConsumed = true
+          } else if (props.startAt > 5) {
+            // 明确不续播（太接近结尾 / 片长未知）：标记已消费，免得晚到的 startAt 再触发一次。
+            startAtConsumed = true
           }
-          startAtConsumed = true
+          // startAt 还是 0 时不消费：资源库预览按路径定位可能晚于元数据到位，
+          // 由下面的 startAt watcher 补一次续播。
         }
-        void loadSprite()
+        void sprite.load()
         applyRotation()
       })
 
@@ -955,13 +709,9 @@ export default defineComponent({
         startAtConsumed = false
         const video = techVideo()
         if (video) video.loop = false
-        disposeSprite()
-        spriteMeta = null
-        spriteRequested = false
+        sprite.reset()
         // 换片源后旧的在线弹幕不再属于这一集；本地那份由父组件换掉
         onlineDanmaku.value = []
-        pullMessage.value = ""
-        pullError.value = ""
         // 清晰度跟着片源走：新的一集回到原画，再按新文件重新查询可用档位
         qualityId.value = "original"
         qualityOpen.value = false
@@ -970,8 +720,8 @@ export default defineComponent({
         switchSource("original", { time: 0, play: props.autoplay })
         p.poster(props.poster || "")
         syncTracks()
-        ensureSprite()
-        void loadSprite()
+        sprite.ensure()
+        void sprite.load()
         applyRotation()
       },
     )
@@ -998,11 +748,28 @@ export default defineComponent({
     watch(
       () => [props.itemId, props.fileId],
       () => {
-        disposeSprite()
-        spriteMeta = null
-        spriteRequested = false
-        ensureSprite()
-        void loadSprite()
+        sprite.reset()
+        sprite.ensure()
+        void sprite.load()
+      },
+    )
+
+    // 定位结果可能晚于元数据到位（资源库预览按路径异步定位）：startAt 后到时补一次续播。
+    watch(
+      () => props.startAt,
+      (value) => {
+        const p = player
+        if (!p || startAtConsumed || value <= 5) return
+        const length = durationOf()
+        if (length <= 0 || value >= length - 10) return
+        // 用户已经自己开始看了就别抢回续播点
+        if ((p.currentTime() ?? 0) > 5) return
+        try {
+          p.currentTime(value)
+        } catch {
+          // 元数据刚到位时个别浏览器会拒绝 seek，忽略即可
+        }
+        startAtConsumed = true
       },
     )
 
@@ -1026,7 +793,7 @@ export default defineComponent({
     })
 
     onBeforeUnmount(() => {
-      disposeSprite()
+      sprite.dispose()
       if (clickTimer) {
         clearTimeout(clickTimer)
         clickTimer = null
@@ -1128,187 +895,42 @@ export default defineComponent({
             <DanmakuLayer items={danmakuItems.value} getTime={currentTimeSeconds} />
           ) : null}
 
-          {panelOpen.value ? (
-            <div class="ol-danmaku-panel">
-              <div class="ol-danmaku-panel-head">
-                <span>{t("global.danmaku_settings")}</span>
-                <button type="button" class="ol-danmaku-close" onClick={() => (panelOpen.value = false)}>
-                  ×
-                </button>
-              </div>
+          <DanmakuPanel
+            open={panelOpen.value}
+            itemId={props.itemId}
+            filePath={props.filePath}
+            itemCount={danmakuItems.value.length}
+            onClose={() => (panelOpen.value = false)}
+            onOnline={(items: DanmakuItem[]) => (onlineDanmaku.value = items)}
+            onSaved={(path: string) => emit("danmakuSaved", path)}
+          />
 
-              <label class="ol-danmaku-row">
-                <span>{t("global.danmaku_opacity")}</span>
-                <input
-                  type="range"
-                  min="0.1"
-                  max="1"
-                  step="0.05"
-                  value={danmakuSettings.opacity}
-                  onInput={(event: Event) =>
-                    (danmakuSettings.opacity = Number((event.target as HTMLInputElement).value))
-                  }
-                />
-              </label>
-              <label class="ol-danmaku-row">
-                <span>{t("global.danmaku_scale")}</span>
-                <input
-                  type="range"
-                  min="0.6"
-                  max="1.6"
-                  step="0.05"
-                  value={danmakuSettings.scale}
-                  onInput={(event: Event) =>
-                    (danmakuSettings.scale = Number((event.target as HTMLInputElement).value))
-                  }
-                />
-              </label>
-              <label class="ol-danmaku-row">
-                <span>{t("global.danmaku_speed")}</span>
-                <input
-                  type="range"
-                  min="0.5"
-                  max="2"
-                  step="0.1"
-                  value={danmakuSettings.speed}
-                  onInput={(event: Event) =>
-                    (danmakuSettings.speed = Number((event.target as HTMLInputElement).value))
-                  }
-                />
-              </label>
-              <label class="ol-danmaku-row">
-                <span>{t("global.danmaku_area")}</span>
-                <input
-                  type="range"
-                  min="0.25"
-                  max="1"
-                  step="0.25"
-                  value={danmakuSettings.area}
-                  onInput={(event: Event) =>
-                    (danmakuSettings.area = Number((event.target as HTMLInputElement).value))
-                  }
-                />
-              </label>
-              <label class="ol-danmaku-row">
-                <span>{t("global.danmaku_blocked")}</span>
-                <input
-                  type="text"
-                  placeholder={t("global.danmaku_blocked_hint")}
-                  value={danmakuSettings.blocked.join(" ")}
-                  onChange={(event: Event) =>
-                    (danmakuSettings.blocked = (event.target as HTMLInputElement).value
-                      .split(/\s+/)
-                      .filter(Boolean))
-                  }
-                />
-              </label>
-
-              <div class="ol-danmaku-online">
-                <div class="ol-danmaku-online-title">{t("global.danmaku_online")}</div>
-                <input
-                  type="text"
-                  placeholder={t("global.danmaku_online_hint")}
-                  value={pullInput.value}
-                  onInput={(event: Event) => (pullInput.value = (event.target as HTMLInputElement).value)}
-                />
-                <div class="ol-danmaku-actions">
-                  <button type="button" disabled={pullBusy.value} onClick={() => void pullOnline(false)}>
-                    {t("global.danmaku_pull_once")}
-                  </button>
-                  <button
-                    type="button"
-                    class="is-primary"
-                    disabled={pullBusy.value || props.itemId <= 0}
-                    onClick={() => void pullOnline(true)}
-                  >
-                    {t("global.danmaku_pull_save")}
-                  </button>
-                  <button
-                    type="button"
-                    class="is-ghost"
-                    onClick={() => {
-                      onlineDanmaku.value = []
-                      pullMessage.value = ""
-                      pullError.value = ""
-                    }}
-                  >
-                    {t("global.danmaku_clear")}
-                  </button>
-                </div>
-                {pullError.value ? <div class="ol-danmaku-feedback is-error">{pullError.value}</div> : null}
-                {pullMessage.value ? <div class="ol-danmaku-feedback">{pullMessage.value}</div> : null}
-                <div class="ol-danmaku-tip">
-                  {props.itemId > 0 ? t("global.danmaku_save_hint") : t("global.danmaku_need_media")}
-                </div>
-              </div>
-
-              <div class="ol-danmaku-panel-foot">
-                <span class="ol-danmaku-count">
-                  {t("global.danmaku_count", { count: danmakuItems.value.length })}
-                </span>
-                <button type="button" class="is-ghost" onClick={resetDanmakuSettings}>
-                  {t("global.danmaku_reset")}
-                </button>
-              </div>
-            </div>
-          ) : null}
-
-          {qualityOpen.value && qualities.value.length > 0 ? (
-            <div class="ol-quality-panel">
-              <div class="ol-quality-panel-head">{t("media.quality")}</div>
-              <div class="ol-quality-list">
-                <button
-                  type="button"
-                  class={["ol-quality-item", qualityId.value === "original" && "is-active"]
-                    .filter(Boolean)
-                    .join(" ")}
-                  onClick={() => applyQuality("original")}
-                >
-                  {t("media.quality_original")}
-                </button>
-                <button type="button" class={["ol-quality-item", qualityId.value === "auto" && "is-active"]}
-                  onClick={() => applyQuality("auto")}>{t("media.auto_quality")}</button>
-                {probe.value?.codec === "h264" && <button type="button" class="ol-quality-item"
-                  onClick={() => applyQuality(suggested.value === "audio" ? "audio" : "remux")}>
-                  MP4 · {suggested.value === "audio" ? "AAC" : "Remux"}</button>}
-                {probe.value && <small>{probe.value.codec} · {probe.value.width}×{probe.value.height} · {probe.value.fps.toFixed(2)} fps</small>}
-                {probe.value && probe.value.audio.length > 1 && <select aria-label={t("media.audio_track")} value={audioIndex.value}
-                  onChange={e => {
-                    audioIndex.value = Number((e.target as HTMLSelectElement).value)
-                    const lang = probe.value?.audio[audioIndex.value]?.language
-                    localStorage.setItem("media.audioLanguage", lang ?? "")
-                    if (qualityId.value === "original") applyQuality("auto")
-                    else switchSource(qualityId.value, { consumeStart: true })
-                  }}>
-                  {probe.value.audio.map(a => <option value={a.index}>{a.index + 1} · {a.language} {a.title} {a.codec}</option>)}
-                </select>}
-                {probe.value?.subtitles.some(s => s.codec.endsWith("_subtitle")) && <select value={burnIndex.value}
-                  onChange={e => {
-                    burnIndex.value = Number((e.target as HTMLSelectElement).value)
-                    if (qualityId.value !== "auto") applyQuality("auto")
-                    else switchSource("auto", { consumeStart: true })
-                  }}>
-                  <option value="-1">{t("media.subtitles")} —</option>
-                  {probe.value.subtitles.filter(s => ["hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle"].includes(s.codec))
-                    .map(s => <option value={s.index}>{s.language} · {s.codec}</option>)}
-                </select>}
-                {probe.value?.chapters.map(ch => <button type="button" class="ol-quality-item"
-                  onClick={() => { player?.currentTime(ch.start); qualityOpen.value = false }}>{Math.floor(ch.start)}s · {ch.title}</button>)}
-                {qualities.value.map((entry) => (
-                  <button
-                    key={entry.id}
-                    type="button"
-                    class={["ol-quality-item", qualityId.value === entry.id && "is-active"]
-                      .filter(Boolean)
-                      .join(" ")}
-                    onClick={() => applyQuality(entry.id)}
-                  >
-                    {entry.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-          ) : null}
+          <QualityPanel
+            open={qualityOpen.value}
+            probe={probe.value}
+            qualities={qualities.value}
+            qualityId={qualityId.value}
+            suggested={suggested.value}
+            audioIndex={audioIndex.value}
+            burnIndex={burnIndex.value}
+            onSelect={applyQuality}
+            onAudio={(index: number) => {
+              audioIndex.value = index
+              const lang = probe.value?.audio[audioIndex.value]?.language
+              localStorage.setItem("media.audioLanguage", lang ?? "")
+              if (qualityId.value === "original") applyQuality("auto")
+              else switchSource(qualityId.value, { consumeStart: true })
+            }}
+            onBurn={(index: number) => {
+              burnIndex.value = index
+              if (qualityId.value !== "auto") applyQuality("auto")
+              else switchSource("auto", { consumeStart: true })
+            }}
+            onSeek={(seconds: number) => {
+              player?.currentTime(seconds)
+              qualityOpen.value = false
+            }}
+          />
         </div>
       </div>
     )

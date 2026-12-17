@@ -1,11 +1,14 @@
 using OpenList.Infrastructure.Transcode;
 using System.Security.Claims;
+using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.StaticFiles;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Net.Http.Headers;
 using OpenList.Core.Interfaces;
 using OpenList.Core.Models;
 using OpenList.Core.Security;
 using OpenList.Vfs;
+using OpenList.Infrastructure.Data;
 using OpenList.Infrastructure.Services;
 using OpenList.Media.Domain;
 using OpenList.Media.Domain.Abstractions;
@@ -36,6 +39,48 @@ internal static class ItemEndpoints
             if (file is null) return Results.NotFound();
             return Results.Ok(Resp<VideoTranscodeStatus>.Ok(await video.GetStatusAsync(file.Path, ct)));
         });
+
+        // POST /api/media/playback/locate — 资源库文件预览按 VFS 路径定位媒体条目/文件与个人续播状态
+        //
+        // 文件预览页只拿到 VFS 路径，但续播、观看进度、书签、时间轴精灵图与转码探测都挂在媒体文件 id 上。
+        // 未入库或对当前用户不可见的文件返回零值（预览仍可正常播放，只是不带媒体域能力）；
+        // 游客匿名可调，但个人状态为空 —— 与「游客只读公开元数据」的口径一致。
+        g.MapPost("/playback/locate", async (PlaybackLocateReq request, HttpContext ctx, ClaimsPrincipal principal,
+            OpenListDbContext db, IMediaLibraryService libraries, IUserMediaStateService states,
+            IUserMediaFileStateService fileStates, CancellationToken ct) =>
+        {
+            static PlaybackLocation Empty() => new() { FileStates = [] };
+            if (string.IsNullOrWhiteSpace(request.Path)) return Results.Ok(Resp<PlaybackLocation>.Ok(Empty()));
+            var path = MediaLibraryService.NormalizePath(request.Path);
+            var file = await db.MediaFiles.AsNoTracking().FirstOrDefaultAsync(f => f.Path == path, ct);
+            if (file is null) return Results.Ok(Resp<PlaybackLocation>.Ok(Empty()));
+            var item = await db.MediaItems.AsNoTracking().FirstOrDefaultAsync(i => i.Id == file.ItemId, ct);
+            var user = principal.ToUser();
+            if (item is null || !await libraries.CanSeeItemAsync(user, item, ct))
+                return Results.Ok(Resp<PlaybackLocation>.Ok(Empty()));
+            var firstFileId = await db.MediaFiles.AsNoTracking().Where(f => f.ItemId == item.Id)
+                .OrderBy(f => f.Path).Select(f => f.Id).FirstOrDefaultAsync(ct);
+            long progress = 0;
+            List<UserMediaFileState> rows = [];
+            if (ctx.User.Identity?.IsAuthenticated == true)
+            {
+                var state = await states.GetAsync(item.Id, user, ct);
+                if (state.Code == 200 && state.Data is not null) progress = state.Data.ProgressSeconds;
+                var result = await fileStates.ListAsync(item.Id, user, ct);
+                if (result.Code == 200 && result.Data is not null) rows = result.Data;
+            }
+            return Results.Ok(Resp<PlaybackLocation>.Ok(new PlaybackLocation
+            {
+                ItemId = item.Id,
+                FileId = file.Id,
+                Title = item.Title,
+                FilePath = file.Path,
+                DurationSeconds = file.DurationSeconds ?? 0,
+                FirstFile = file.Id == firstFileId,
+                ProgressSeconds = progress,
+                FileStates = rows,
+            }));
+        }).AllowAnonymous();
 
         // GET /api/media/items?library_id=&page=&per_page=&status=&keyword=
         //                   &genre=&year_from=&year_to=&rating_min=&person_id=
@@ -351,3 +396,26 @@ internal sealed class MediaScrapeSelectionRequest
 }
 
 internal sealed record PlaybackSelection(long ItemId, long FileId);
+
+/// <summary>按 VFS 路径定位媒体文件（资源库视频预览接入续播/进度/元数据用）。</summary>
+internal sealed record PlaybackLocateReq(string Path);
+
+/// <summary>
+/// 资源库预览定位结果。
+/// <para>
+/// 文件未入库或不可见时 <see cref="ItemId"/> / <see cref="FileId"/> 为 0；
+/// 个人状态只在已登录时填充（<see cref="ProgressSeconds"/> 为条目级进度，
+/// <see cref="FileStates"/> 为文件级状态清单，前端据此复用统一的按文件续播规则）。
+/// </para>
+/// </summary>
+internal sealed class PlaybackLocation
+{
+    [JsonPropertyName("item_id")] public long ItemId { get; set; }
+    [JsonPropertyName("file_id")] public long FileId { get; set; }
+    public string Title { get; set; } = string.Empty;
+    [JsonPropertyName("file_path")] public string FilePath { get; set; } = string.Empty;
+    [JsonPropertyName("duration_seconds")] public int DurationSeconds { get; set; }
+    [JsonPropertyName("first_file")] public bool FirstFile { get; set; }
+    [JsonPropertyName("progress_seconds")] public long ProgressSeconds { get; set; }
+    [JsonPropertyName("file_states")] public List<UserMediaFileState> FileStates { get; set; } = [];
+}

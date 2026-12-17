@@ -1,4 +1,4 @@
-import { defineComponent, onMounted, onUnmounted, ref } from "vue"
+import { computed, defineComponent, onMounted, onUnmounted, ref } from "vue"
 import { http } from "~/api/client"
 import { t } from "~/i18n"
 import { toast, UiButton } from "~/ui"
@@ -12,6 +12,7 @@ function field(key = "", label = "", source = "filename", pattern = "") {
 }
 type Profile = { revision: number; offline: boolean; fields: ReturnType<typeof field>[] }
 type Sample = { path: string; fields: { key: string; before?: string; after?: string; source?: string; error?: string }[] }
+type Issue = { id: number; runId: number; itemId: number; key: string; source: string; original?: string | null; candidate?: string | null; message: string; reviewed: boolean }
 
 export default defineComponent({
   props: { id: { type: Number, required: true }, name: String },
@@ -39,10 +40,32 @@ export default defineComponent({
     const dialog = ref<HTMLDialogElement>()
     type Run = { id: number; state: string; processed: number; errors: number; error?: string }
     const runs = ref<Run[]>([])
+    const issues = ref<{ runId: number; rows: Issue[] }>()
+    const issueBusy = ref(0)
+    /** 人工复核只允许在批次结束（completed / cancelled）后进行。 */
+    const issueRunFinished = computed(() =>
+      ["completed", "cancelled"].includes(runs.value.find(run => run.id === issues.value?.runId)?.state ?? ""),
+    )
     let timer = 0
     async function refresh() {
       const res = await http.get<Run[]>(base + "/extract/runs")
       if (res.code === 200) runs.value = res.data
+    }
+    async function loadIssues(runId: number, offset = 0) {
+      const res = await http.get<Issue[]>("/media/extract/runs/" + runId + "/issues?offset=" + offset)
+      if (res.code === 200) issues.value = { runId, rows: res.data ?? [] }
+      else toast.error(res.message)
+    }
+    async function reviewIssue(issue: Issue, decision: "accept" | "keep") {
+      issueBusy.value = issue.id
+      try {
+        const res = await http.post("/media/extract/issues/" + issue.id + "/" + decision, {})
+        if (res.code !== 200) return toast.error(res.message)
+        await loadIssues(issue.runId)
+        await refresh()
+      } finally {
+        issueBusy.value = 0
+      }
     }
     async function control(action: string, id?: number) {
       if (action === "rollback" && !window.confirm(t("media.run_confirm"))) return
@@ -189,10 +212,22 @@ export default defineComponent({
           {runs.value.map(run => <footer key={run.id}>
             <span>#{run.id} · {run.state} · {run.processed} {run.error && " · " + run.error}</span>
             <UiButton size="small" onClick={() => void changes(run.id, 0)}>{t("media.review_changes")}</UiButton>
+            <UiButton size="small" onClick={() => void loadIssues(run.id)}>{t("media.review_issues")}</UiButton>
             {(run.state === "running" ? ["pause", "cancel"] : run.state === "paused" ? ["resume", "cancel"] :
               ["completed", "cancelled"].includes(run.state) ? ["rollback"] : []).map(action =>
               <UiButton size="small" onClick={() => void control(action, run.id)}>{t("media.run_" + action)}</UiButton>)}
           </footer>)}
+          {issues.value && <section>
+            <strong>#{issues.value.runId} · {t("media.review_issues")}</strong>
+            {!issues.value.rows.length && <p>{t("media.no_issues")}</p>}
+            {issues.value.rows.map(issue => <div class="ol-profile-issue">
+              <p>#{issue.itemId} · {issue.key} · {issue.original || "—"} → {issue.candidate || "—"} · {issue.source} · {issue.message}{issue.reviewed ? " · ✓" : ""}</p>
+              {!issue.reviewed && issue.message === "review" && issueRunFinished.value && <footer>
+                <UiButton size="small" disabled={issueBusy.value === issue.id} onClick={() => void reviewIssue(issue, "accept")}>{t("media.issue_accept")}</UiButton>
+                <UiButton size="small" disabled={issueBusy.value === issue.id} onClick={() => void reviewIssue(issue, "keep")}>{t("media.issue_keep")}</UiButton>
+              </footer>}
+            </div>)}
+          </section>}
           {review.value && <section>
             <strong>#{review.value.id} · {t("media.review_changes")}</strong>
             {review.value.data.rows.map(row => <p>#{row.itemId} · {row.key} · {row.before || "—"} → {row.after || "—"}</p>)}

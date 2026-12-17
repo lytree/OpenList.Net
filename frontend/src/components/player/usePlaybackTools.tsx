@@ -1,8 +1,10 @@
 import { onBeforeUnmount, ref, watch } from "vue"
+import { getToken } from "~/api/client"
+import { mediaGetFileBookmarks, mediaSaveFileBookmarks } from "~/api/media"
 import { t } from "~/i18n"
 
 export function usePlaybackTools(video: () => HTMLVideoElement | null, identity: () => string,
-  tracks: () => TextTrack[], finish: () => void) {
+  tracks: () => TextTrack[], finish: () => void, fileId: () => number = () => 0) {
   const open = ref(false)
   const gestures = ref(localStorage.getItem("player.gestures") !== "off")
   const blocked = ref(localStorage.getItem("player.blocked") || "")
@@ -20,9 +22,72 @@ export function usePlaybackTools(video: () => HTMLVideoElement | null, identity:
   const intro = ref(0)
   const outro = ref(0)
   let skipped = false
+  let markVersion = 0
+  let marksToken = 0
+  let saveBusy = false
+  let saveQueued = false
+  let dirty = false
   const original = new WeakMap<TextTrackCue, [number, number]>()
   const key = () => "player.marks." + identity()
+  function saveLocal() {
+    localStorage.setItem(key(), JSON.stringify({ marks: marks.value, intro: intro.value, outro: outro.value }))
+  }
+  /** 登录用户且有媒体文件 id 时，书签/片头片尾存服务端；游客或读取失败仍用本地。 */
+  async function loadRemote() {
+    const id = fileId()
+    if (id <= 0 || !getToken()) return
+    const token = marksToken
+    const resp = await mediaGetFileBookmarks(id)
+    if (token !== marksToken || id !== fileId() || dirty) return
+    if (resp.code !== 200 || !resp.data) return
+    markVersion = Number(resp.data.version) || 0
+    const remote = resp.data
+    const hasRemote = markVersion > 0 || (remote.marks?.length ?? 0) > 0 || remote.intro > 0 || remote.outro > 0
+    if (!hasRemote) return
+    marks.value = Array.isArray(remote.marks) ? remote.marks.filter(Number.isFinite) : []
+    intro.value = Math.max(0, Number(remote.intro) || 0)
+    outro.value = Math.max(0, Number(remote.outro) || 0)
+    saveLocal()
+  }
+  async function flushSave(id: number) {
+    saveBusy = true
+    try {
+      let conflicts = 0
+      while (id === fileId()) {
+        saveQueued = false
+        const resp = await mediaSaveFileBookmarks(id, {
+          marks: marks.value.slice(),
+          intro: intro.value,
+          outro: outro.value,
+          version: markVersion,
+        })
+        if (resp.code === 200) {
+          markVersion = Number(resp.data) || markVersion
+        } else if (resp.code === 409 && conflicts < 1) {
+          conflicts++
+          const fresh = await mediaGetFileBookmarks(id)
+          if (fresh.code === 200 && fresh.data) markVersion = Number(fresh.data.version) || markVersion
+          else break
+          continue
+        } else break
+        if (!saveQueued) break
+      }
+    } finally {
+      saveBusy = false
+    }
+  }
+  function save() {
+    dirty = true
+    saveLocal()
+    const id = fileId()
+    if (id <= 0 || !getToken()) return
+    if (saveBusy) { saveQueued = true; return }
+    void flushSave(id)
+  }
   watch(identity, () => {
+    marksToken++
+    markVersion = 0
+    dirty = false
     a.value = b.value = second.value = -1
     offset.value = jump.value = 0
     skipped = loop.value = false
@@ -34,10 +99,8 @@ export function usePlaybackTools(video: () => HTMLVideoElement | null, identity:
       intro.value = Math.max(0, Number(data.intro) || 0)
       outro.value = Math.max(0, Number(data.outro) || 0)
     } catch { /* Ignore a malformed local preference. */ }
+    void loadRemote()
   }, { immediate: true })
-  function save() {
-    localStorage.setItem(key(), JSON.stringify({ marks: marks.value, intro: intro.value, outro: outro.value }))
-  }
   function seek(seconds: number) {
     const v = video()
     if (v && Number.isFinite(v.duration)) v.currentTime = Math.min(v.duration, Math.max(0, seconds))

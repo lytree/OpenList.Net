@@ -63,3 +63,64 @@ export const mediaDeleteItem = (itemId: number, deleteFiles: boolean): Promise<R
 /** 清空某个库的回收站目录（库未配置回收站时后端回 400）。 */
 export const mediaEmptyTrash = (libraryId: number): Promise<Resp<unknown>> =>
   http.post("/media/cleanup/trash/empty", { library_id: libraryId }) as Promise<Resp<unknown>>
+
+// ======================================================================
+// 整理任务 / 回收站操作记录 / 移动恢复
+// ======================================================================
+
+/** 一条整理或后台任务记录（扫描 / 刮削 / 重命名 / 回收站恢复）。 */
+export interface MediaOperation {
+  id: number
+  libraryId: number
+  owner?: string | null
+  kind: string
+  state: string
+  fileId?: number | null
+  source?: string | null
+  target?: string | null
+  size: number
+  stamp: number
+  error?: string | null
+  updated: string
+}
+
+/** 回收站目录与文件清单（`GET /media/libraries/{id}/trash`）。 */
+export interface TrashListing {
+  directory?: string | null
+  paths: string[]
+}
+
+/** 整理预览入参：`fileId + name` 为重命名，`trashPath` 为从回收站恢复。 */
+export interface OrganizePreviewReq {
+  fileId?: number
+  name?: string
+  trashPath?: string
+}
+
+export const mediaListOperations = (libraryId: number): Promise<Resp<MediaOperation[]>> =>
+  http.get<MediaOperation[]>(`/media/libraries/${libraryId}/operations`) as Promise<
+    Resp<MediaOperation[]>
+  >
+
+/** 创建整理预览（state=preview）；还需调用 `mediaControlOperation(id, "apply")` 才真正移动。 */
+export const mediaPreviewOrganize = (
+  libraryId: number,
+  req: OrganizePreviewReq,
+): Promise<Resp<MediaOperation>> =>
+  http.post<MediaOperation>(`/media/libraries/${libraryId}/organize/preview`, req) as Promise<
+    Resp<MediaOperation>
+  >
+
+/** 控制整理任务：apply / cancel / undo / pause / resume / retry。 */
+export const mediaControlOperation = (id: number, action: string): Promise<Resp<unknown>> =>
+  http.post(`/media/operations/${id}/${action}`, {}) as Promise<Resp<unknown>>
+
+export const mediaGetTrash = (libraryId: number): Promise<Resp<TrashListing>> =>
+  http.get<TrashListing>(`/media/libraries/${libraryId}/trash`) as Promise<Resp<TrashListing>>
+
+/** 设置某个库的回收站目录（必须位于库目录之外）。 */
+export const mediaSetTrashDirectory = (
+  libraryId: number,
+  directory: string,
+): Promise<Resp<unknown>> =>
+  http.post(`/media/libraries/${libraryId}/trash`, { directory }) as Promise<Resp<unknown>>

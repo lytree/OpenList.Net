@@ -5,6 +5,7 @@ import {
   UiButton,
   UiCard,
   UiIcon,
+  UiInput,
   UiSelect,
   UiSelectOption,
   UiTag,
@@ -14,14 +15,20 @@ import {
 import { ArrowLeft, Delete, Refresh } from "~/ui/icons"
 import { VexTable, VexColumn } from "~/components/table"
 import {
+  mediaControlOperation,
   mediaDeleteDuplicates,
   mediaDeleteOrphans,
   mediaEmptyTrash,
+  mediaGetTrash,
   mediaListDuplicates,
   mediaListLibraries,
+  mediaListOperations,
   mediaListOrphans,
+  mediaPreviewOrganize,
+  mediaSetTrashDirectory,
   type DuplicateGroup,
   type MediaLibrary,
+  type MediaOperation,
   type OrphanItem,
 } from "~/api/media"
 import { humanSize } from "~/utils/format"
@@ -59,9 +66,34 @@ export default defineComponent({
     /** 只有选定单个库、且该库配了回收站，才允许清空回收站。 */
     const canEmptyTrash = computed(() => Boolean(currentLibrary.value?.trash_directory))
 
+    const trash = ref<{ directory?: string | null; paths: string[] }>({ paths: [] })
+    const trashInput = ref("")
+    const trashBusy = ref(false)
+    const restoreBusy = ref("")
+    const operations = ref<MediaOperation[]>([])
+    const opBusy = ref<number | null>(null)
+
     async function loadLibraries() {
       const resp = await mediaListLibraries()
       if (resp.code === 200) libraries.value = resp.data ?? []
+    }
+
+    /** 回收站清单与整理任务记录都按「单个库」查询；未选库时清空展示。 */
+    async function loadSelected() {
+      const lib = currentLibrary.value
+      if (!lib) {
+        trash.value = { paths: [] }
+        trashInput.value = ""
+        operations.value = []
+        return
+      }
+      trashInput.value = lib.trash_directory ?? ""
+      const [trashResp, opsResp] = await Promise.all([mediaGetTrash(lib.id), mediaListOperations(lib.id)])
+      trash.value =
+        trashResp.code === 200 && trashResp.data
+          ? { directory: trashResp.data.directory, paths: trashResp.data.paths ?? [] }
+          : { paths: [] }
+      operations.value = opsResp.code === 200 ? (opsResp.data ?? []) : []
     }
 
     async function load() {
@@ -87,8 +119,12 @@ export default defineComponent({
 
     onMounted(async () => {
       await Promise.all([loadLibraries(), load()])
+      await loadSelected()
     })
-    watch(libraryId, () => void load())
+    watch(libraryId, () => {
+      void load()
+      void loadSelected()
+    })
 
     /** 统一的「确认 → 执行 → 重新拉清单」流程。 */
     async function run(action: () => Promise<{ code: number; message: string }>, successText: string) {
@@ -100,7 +136,7 @@ export default defineComponent({
           return
         }
         toast.success(successText)
-        await load()
+        await Promise.all([load(), loadSelected()])
       } finally {
         busy.value = false
       }
@@ -182,6 +218,75 @@ export default defineComponent({
       )
         return
       await run(() => mediaEmptyTrash(lib.id), t("media.cleanup.trash_emptied"))
+    }
+
+    async function saveTrashDirectory() {
+      const lib = currentLibrary.value
+      if (!lib || trashBusy.value) return
+      trashBusy.value = true
+      try {
+        const resp = await mediaSetTrashDirectory(lib.id, trashInput.value.trim())
+        if (resp.code !== 200) {
+          toast.error(resp.message)
+          return
+        }
+        toast.success(t("media.cleanup.trash_saved"))
+        await loadLibraries()
+        await loadSelected()
+      } finally {
+        trashBusy.value = false
+      }
+    }
+
+    /** 从回收站恢复：先创建预览任务，再执行移动（可在整理记录里撤销）。 */
+    async function restoreFromTrash(path: string) {
+      const lib = currentLibrary.value
+      if (!lib || restoreBusy.value) return
+      if (
+        !(await confirm({
+          title: t("media.cleanup.restore"),
+          description: t("media.cleanup.confirm_restore", { path }),
+        }))
+      )
+        return
+      restoreBusy.value = path
+      try {
+        const preview = await mediaPreviewOrganize(lib.id, { trashPath: path })
+        if (preview.code !== 200 || !preview.data) return toast.error(preview.message)
+        const applied = await mediaControlOperation(preview.data.id, "apply")
+        if (applied.code !== 200) return toast.error(applied.message)
+        toast.success(t("media.cleanup.restored"))
+        await Promise.all([load(), loadSelected()])
+      } finally {
+        restoreBusy.value = ""
+      }
+    }
+
+    /** 按任务类型与状态给出可执行动作（与后端 Control 的状态机一致）。 */
+    function operationActions(op: MediaOperation): string[] {
+      if (op.kind === "rename" || op.kind === "restore") {
+        if (op.state === "preview") return ["apply", "cancel"]
+        if (op.state === "failed") return ["apply"]
+        if (op.state === "completed") return ["undo"]
+        return []
+      }
+      if (op.state === "running") return ["pause", "cancel"]
+      if (op.state === "paused") return ["resume", "cancel"]
+      if (op.state === "cancelled" || op.state === "failed") return ["retry"]
+      return []
+    }
+
+    async function operate(op: MediaOperation, action: string) {
+      if (opBusy.value !== null) return
+      opBusy.value = op.id
+      try {
+        const resp = await mediaControlOperation(op.id, action)
+        if (resp.code !== 200) return toast.error(resp.message)
+        toast.success(t("media.cleanup.operation_done"))
+        await Promise.all([load(), loadSelected()])
+      } finally {
+        opBusy.value = null
+      }
     }
 
     return () => (
@@ -370,17 +475,115 @@ export default defineComponent({
 
           {/* ---------- 回收站 ---------- */}
           <h3 class="ol-manage-h3">{t("media.cleanup.trash")}</h3>
-          {canEmptyTrash.value ? (
-            <div class="ol-cleanup-trash">
-              <span class="ol-field-help">
-                {t("media.cleanup.trash_at", { path: currentLibrary.value?.trash_directory ?? "" })}
-              </span>
-              <UiButton size="small" type="danger" plain={true} loading={busy.value} onClick={() => void emptyTrash()}>
-                {t("media.cleanup.empty_trash")}
-              </UiButton>
-            </div>
+          {!currentLibrary.value ? (
+            <p class="ol-field-help">{t("media.cleanup.select_library_hint")}</p>
           ) : (
-            <p class="ol-field-help">{t("media.cleanup.trash_unavailable")}</p>
+            <>
+              <div class="ol-cleanup-trash">
+                <UiInput
+                  modelValue={trashInput.value}
+                  size="sm"
+                  style={{ minWidth: "260px" }}
+                  placeholder={t("media.cleanup.trash_directory_placeholder")}
+                  onUpdate:modelValue={(value: string) => (trashInput.value = value)}
+                />
+                <div class="ol-cleanup-trash-actions">
+                  <UiButton size="small" loading={trashBusy.value} onClick={() => void saveTrashDirectory()}>
+                    {t("media.cleanup.save_trash_dir")}
+                  </UiButton>
+                  {canEmptyTrash.value && (
+                    <UiButton size="small" type="danger" plain={true} loading={busy.value} onClick={() => void emptyTrash()}>
+                      {t("media.cleanup.empty_trash")}
+                    </UiButton>
+                  )}
+                </div>
+              </div>
+              {canEmptyTrash.value ? (
+                trash.value.paths.length === 0 ? (
+                  <p class="ol-field-help">{t("media.cleanup.trash_empty")}</p>
+                ) : (
+                  <div class="ol-cleanup-trash-list">
+                    {trash.value.paths.map((path) => (
+                      <div class="ol-cleanup-trash-row" key={path}>
+                        <span class="ol-mono">{path}</span>
+                        <UiButton
+                          size="small"
+                          loading={restoreBusy.value === path}
+                          onClick={() => void restoreFromTrash(path)}
+                        >
+                          {t("media.cleanup.restore")}
+                        </UiButton>
+                      </div>
+                    ))}
+                  </div>
+                )
+              ) : (
+                <p class="ol-field-help">{t("media.cleanup.trash_unavailable")}</p>
+              )}
+            </>
+          )}
+
+          {/* ---------- 整理与后台任务记录 ---------- */}
+          <h3 class="ol-manage-h3">
+            {t("media.cleanup.operations")}
+            <UiTag size="small" type="info" class="ol-cleanup-count">
+              {operations.value.length}
+            </UiTag>
+          </h3>
+          {!currentLibrary.value ? (
+            <p class="ol-field-help">{t("media.cleanup.select_library_hint")}</p>
+          ) : operations.value.length === 0 ? (
+            <p class="ol-field-help">{t("media.cleanup.no_operations")}</p>
+          ) : (
+            <VexTable data={operations.value} size="small" style={{ width: "100%" }}>
+              <VexColumn label="#" width={64}>
+                {{ default: ({ row }) => `#${(row as MediaOperation).id}` }}
+              </VexColumn>
+              <VexColumn label={t("media.cleanup.col_operation")} width={130}>
+                {{ default: ({ row }) => (row as MediaOperation).kind }}
+              </VexColumn>
+              <VexColumn label={t("media.cleanup.col_state")} width={110}>
+                {{
+                  default: ({ row }) => {
+                    const op = row as MediaOperation
+                    return <span title={op.error || undefined}>{op.state}</span>
+                  },
+                }}
+              </VexColumn>
+              <VexColumn label={t("media.cleanup.col_paths")} minWidth={260} showOverflowTooltip={true}>
+                {{
+                  default: ({ row }) => {
+                    const op = row as MediaOperation
+                    return (
+                      <span class="ol-mono">
+                        {op.source && op.target ? `${op.source} → ${op.target}` : op.source || op.target || "—"}
+                      </span>
+                    )
+                  },
+                }}
+              </VexColumn>
+              <VexColumn label={t("media.cleanup.col_actions")} width={190} align="right">
+                {{
+                  default: ({ row }) => {
+                    const op = row as MediaOperation
+                    return (
+                      <div class="ol-manage-row-ops">
+                        {operationActions(op).map((action) => (
+                          <UiButton
+                            key={action}
+                            size="small"
+                            loading={opBusy.value === op.id}
+                            onClick={() => void operate(op, action)}
+                          >
+                            {t("media.cleanup.op_" + action)}
+                          </UiButton>
+                        ))}
+                      </div>
+                    )
+                  },
+                }}
+              </VexColumn>
+            </VexTable>
           )}
         </UiCard>
       </div>

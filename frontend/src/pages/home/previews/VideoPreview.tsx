@@ -15,8 +15,17 @@ import { pathDir, pathJoin } from "~/utils/path"
 import { humanSize } from "~/utils/format"
 import { useSettingsStore } from "~/stores/settings"
 import { t } from "~/i18n"
+import { getToken } from "~/api/client"
+import { fsGet } from "~/api/fs"
+import { mediaLocatePlayback, type MediaFile, type MediaPlaybackLocation } from "~/api/media"
+import { rawLink } from "~/utils/link"
 import VideoJsStage from "~/components/player/VideoJsStage"
 import TheaterIcon from "~/components/player/TheaterIcon"
+import { useMediaTracks } from "~/components/player/useMediaTracks"
+import {
+  resumeFromLocation,
+  usePlaybackController,
+} from "~/components/player/usePlaybackController"
 import type { Obj } from "~/api/types"
 import type { PreviewChildProps } from "./types"
 
@@ -87,16 +96,105 @@ export default defineComponent({
     const switchAutoplay = ref(playRequested)
 
     const autoNext = ref(localStorage.getItem(AUTO_NEXT_KEY) !== "false")
-    const failed = ref(false)
     const listRef = ref<HTMLElement | null>(null)
 
-    // 宿主切换播放列表条目时组件不重建（只有 path/src 变化），失败态要跟着新片源复位。
+    // ---- 统一播放控制器：定位媒体元数据 + 续播 / 进度 / 重试 ------------------
+    /** 当前实际播放地址：重试时用 fs/get 重新签一次再更新它。 */
+    const currentSrc = ref(props.src)
+    /** 路径对应的媒体条目/文件元数据；未入库或不可见时为 null。 */
+    const location = ref<MediaPlaybackLocation | null>(null)
+    /** 起播位置（秒）：定位到带续播点的媒体文件后填入，由视频舞台消费一次。 */
+    const startAt = ref(0)
+    /** 舞台已上报的播放位置：定位迟到时据此决定是否还跳续播点。 */
+    const observedSeconds = ref(0)
+    const problem = ref("")
+    const retrying = ref(false)
+    let locateToken = 0
+
+    const mediaItemId = computed(() => location.value?.item_id ?? 0)
+    const { loadSubtitles, loadDanmaku, subtitleTracks, danmakuItems, clearTracks } =
+      useMediaTracks(mediaItemId)
+    const playback = usePlaybackController({ loggedIn: () => Boolean(getToken()) })
+
+    /**
+     * 按 VFS 路径定位媒体文件（元数据、续播点、字幕与弹幕）。
+     *
+     * 预览页只有路径；定位成功后才把 itemId/fileId 交给舞台（时间轴精灵图、转码探测、
+     * 弹幕/书签持久化都依赖它们），并开启观看会话。定位失败/未入库时照常播放，只是不记进度。
+     */
+    async function loadLocation() {
+      const path = props.path
+      const token = ++locateToken
+      const resp = await mediaLocatePlayback(path)
+      if (token !== locateToken || path !== props.path) return
+      const data = resp.code === 200 ? (resp.data ?? null) : null
+      if (!data || !data.item_id || !data.file_id) {
+        location.value = null
+        return
+      }
+      location.value = data
+      const file = { path } as MediaFile
+      void loadSubtitles(file)
+      void loadDanmaku(file)
+      // 用户若已经先看了一段，别再把人拉回续播点；会话从当前位置起算。
+      const watched = observedSeconds.value
+      const resume = watched > 5 ? 0 : resumeFromLocation(data, data.file_states)
+      startAt.value = resume
+      playback.start({
+        itemId: data.item_id,
+        fileId: data.file_id,
+        startAt: watched > 5 ? watched : resume,
+        title: data.title,
+        path,
+      })
+    }
+
+    // 宿主切集（path 变化）时组件可能复用：收尾上一集、清掉元数据与字幕，再定位新文件。
+    watch(
+      () => props.path,
+      () => {
+        locateToken++
+        playback.finish()
+        location.value = null
+        startAt.value = 0
+        observedSeconds.value = 0
+        problem.value = ""
+        currentSrc.value = props.src
+        clearTracks()
+        void loadLocation()
+      },
+      { immediate: true },
+    )
+
+    // 同一文件换了签名地址（宿主重载等）：跟随更新播放源并清掉错误提示。
     watch(
       () => props.src,
-      () => {
-        failed.value = false
+      (src) => {
+        currentSrc.value = src
+        problem.value = ""
       },
     )
+
+    /** 播放失败后的重试：重新签一次地址；签名没变时靠 reloadKey 让舞台原位重载。 */
+    async function retryPlayback() {
+      if (retrying.value) return
+      retrying.value = true
+      try {
+        const resp = await fsGet(props.path)
+        if (resp.code !== 200 || !resp.data) {
+          problem.value = resp.message || t("media.play_failed")
+          return
+        }
+        problem.value = ""
+        const next = rawLink(props.path, resp.data.raw_url, resp.data.sign)
+        // 舞台切源会从 0 开始读 startAt：把重试前看到的秒数交回去，别让「重试」变成「从头看」。
+        if (observedSeconds.value > 5) startAt.value = observedSeconds.value
+        if (next === currentSrc.value) playback.retry()
+        else currentSrc.value = next
+      } finally {
+        retrying.value = false
+      }
+    }
 
     /** 播放列表 = 宿主给的「同目录图片 + 视频」混合队列，拿不到时退回后端 related，按名字排序保证顺序稳定。 */
     const playlist = computed<PlaylistEntry[]>(() => {
@@ -149,8 +247,23 @@ export default defineComponent({
       playAt((currentIndex.value + 1) % total)
     }
 
+    function onLoaded(length: number) {
+      playback.setDuration(length)
+    }
+
+    function onProgress(seconds: number, length: number) {
+      observedSeconds.value = seconds
+      playback.progress(seconds, length)
+    }
+
     function onEnded() {
+      playback.complete()
       if (autoNext.value) playNext()
+    }
+
+    /** 弹幕在线拉取并落盘后，按同一读取路径重新加载本地弹幕。 */
+    function onDanmakuSaved() {
+      if (location.value) void loadDanmaku({ path: props.path } as MediaFile)
     }
 
     function onToggleAutoNext(value: string | number | boolean) {
@@ -241,24 +354,40 @@ export default defineComponent({
         ) : null}
 
         <div class="ol-media-stage">
-          {failed.value ? (
-            <div class="ol-preview-empty">{t("home.preview.play_failed")}</div>
-          ) : (
-            <VideoJsStage
-              src={props.src}
-              autoplay={autoplay || switchAutoplay.value}
-              filePath={props.path}
-              theater={theaterOpen.value}
-              shortcutsGlobal={true}
-              hasPrev={playlist.value.length > 1}
-              hasNext={playlist.value.length > 1}
-              onPrev={playPrev}
-              onNext={playNext}
-              onTheaterChange={(open: boolean) => setTheater(open)}
-              onEnded={onEnded}
-              onError={() => (failed.value = true)}
-            />
-          )}
+          <VideoJsStage
+            src={currentSrc.value}
+            autoplay={autoplay || switchAutoplay.value}
+            startAt={startAt.value}
+            fileId={location.value?.file_id ?? 0}
+            itemId={mediaItemId.value}
+            filePath={props.path}
+            tracks={subtitleTracks.value}
+            danmaku={danmakuItems.value}
+            reloadKey={playback.reloadKey.value}
+            theater={theaterOpen.value}
+            shortcutsGlobal={true}
+            hasPrev={playlist.value.length > 1}
+            hasNext={playlist.value.length > 1}
+            onPrev={playPrev}
+            onNext={playNext}
+            onTheaterChange={(open: boolean) => setTheater(open)}
+            onLoaded={onLoaded}
+            onProgress={onProgress}
+            onPaused={(seconds: number) => playback.pause(seconds)}
+            onSeek={() => playback.seek()}
+            onDanmakuSaved={onDanmakuSaved}
+            onEnded={onEnded}
+            onError={(reason: string) => (problem.value = reason || t("media.play_failed"))}
+          />
+          {/* 播放问题横幅：外壳与播放器都保留，重试会重新签地址并原位重载。 */}
+          {problem.value ? (
+            <div class="ol-mediaplayer-problem is-fatal ol-preview-problem">
+              <span class="ol-mediaplayer-problem-text">{problem.value}</span>
+              <UiButton size="small" loading={retrying.value} onClick={() => void retryPlayback()}>
+                {t("media.retry")}
+              </UiButton>
+            </div>
+          ) : null}
         </div>
 
         <div class="ol-preview-toolbar ol-preview-toolbar-wrap">

@@ -1695,6 +1695,17 @@ html.dark .ol-manage-side {
 .ol-video-preview > .ol-media-stage {
   grid-area: stage;
   min-width: 0;
+  position: relative;
+}
+
+/* 预览页播放失败横幅：浮在画面下方，不把播放器外壳换成一行文字 */
+.ol-video-preview .ol-preview-problem {
+  position: absolute;
+  left: var(--ol-space-4);
+  right: var(--ol-space-4);
+  bottom: 72px;
+  z-index: 5;
+  margin: 0;
 }
 
 .ol-video-preview > .ol-preview-toolbar {
@@ -4313,6 +4324,33 @@ body.ol-theater-lock {
   justify-content: space-between;
   gap: var(--ol-space-3);
   flex-wrap: wrap;
+}
+
+.ol-cleanup-trash-actions {
+  display: flex;
+  gap: var(--ol-space-2);
+}
+
+.ol-cleanup-trash-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ol-space-2);
+  margin-top: var(--ol-space-3);
+}
+
+.ol-cleanup-trash-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ol-space-3);
+  padding: var(--ol-space-2) var(--ol-space-3);
+  border: 1px solid var(--ol-border-faint);
+  border-radius: var(--ol-radius-md);
+}
+
+.ol-cleanup-trash-row .ol-mono {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 /* ==========================================================================

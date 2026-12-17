@@ -24,10 +24,12 @@ import { VexTable, VexColumn } from "~/components/table"
 import { ArrowLeft, Film, MagicStick, Refresh } from "~/ui/icons"
 import {
   MediaItemStatus,
+  mediaControlOperation,
   mediaImageLink,
   mediaListItems,
   mediaListLibraries,
   mediaListItemFiles,
+  mediaPreviewOrganize,
   mediaScrapeItem,
   mediaSetFileScrape,
   type MediaFile,
@@ -215,6 +217,38 @@ export default defineComponent({
         if (index >= 0) files.value[index] = resp.data
       } finally {
         fileBusy.value = null
+      }
+    }
+
+    // ---- 文件重命名（整理预览 → 执行，可在数据清理页撤销） ----------------
+    const renameVisible = ref(false)
+    const renameFile = ref<MediaFile | null>(null)
+    const renameName = ref("")
+    const renameBusy = ref(false)
+
+    function openRename(file: MediaFile) {
+      renameFile.value = file
+      renameName.value = (file.path.split("/").pop() ?? "").replace(/\.[^.]+$/, "")
+      renameVisible.value = true
+    }
+
+    async function submitRename() {
+      const item = filesItem.value
+      const file = renameFile.value
+      const name = renameName.value.trim()
+      if (!item || !file || !name || /[\\/]/.test(name) || renameBusy.value) return
+      renameBusy.value = true
+      try {
+        const preview = await mediaPreviewOrganize(item.library_id, { fileId: file.id, name })
+        if (preview.code !== 200 || !preview.data) return toast.error(preview.message)
+        const applied = await mediaControlOperation(preview.data.id, "apply")
+        if (applied.code !== 200) return toast.error(applied.message)
+        toast.success(t("media.items.renamed"))
+        renameVisible.value = false
+        await loadFiles(item.id)
+        await load()
+      } finally {
+        renameBusy.value = false
       }
     }
 
@@ -485,19 +519,24 @@ export default defineComponent({
                         ),
                       }}
                     </VexColumn>
-                    <VexColumn label={t("global.operations")} width={150}>
+                    <VexColumn label={t("global.operations")} width={180}>
                       {{
                         default: ({ row }: { row: MediaFile }) => (
-                          <span title={t("media.scrape_file_run_hint")}>
-                            <UiButton
-                              size="small"
-                              text={true}
-                              type="primary"
-                              onClick={() => filesItem.value && openScrape(filesItem.value, row)}
-                            >
-                              {t("media.scrape_file_run")}
+                          <div class="ol-manage-row-ops">
+                            <span title={t("media.scrape_file_run_hint")}>
+                              <UiButton
+                                size="small"
+                                text={true}
+                                type="primary"
+                                onClick={() => filesItem.value && openScrape(filesItem.value, row)}
+                              >
+                                {t("media.scrape_file_run")}
+                              </UiButton>
+                            </span>
+                            <UiButton size="small" text={true} onClick={() => openRename(row)}>
+                              {t("media.items.rename")}
                             </UiButton>
-                          </span>
+                          </div>
                         ),
                       }}
                     </VexColumn>
@@ -514,6 +553,43 @@ export default defineComponent({
                 <UiDialogClose asChild>
                   <UiButton>{t("global.close")}</UiButton>
                 </UiDialogClose>
+              </UiDialogFooter>
+            </UiDialogPopup>
+          </UiDialogPortal>
+        </UiDialog>
+
+        {/* 重命名对话框：只改文件名（保留扩展名），会生成可撤销的整理记录 */}
+        <UiDialog open={renameVisible.value} onOpenChange={(open: boolean) => (renameVisible.value = open)}>
+          <UiDialogPortal>
+            <UiDialogBackdrop />
+            <UiDialogPopup style={{ "--ui-dialog-width": "420px" }}>
+              <UiDialogHeader>
+                <UiDialogTitle>{t("media.items.rename")}</UiDialogTitle>
+              </UiDialogHeader>
+              <UiDialogBody>
+                <div class="ol-dialog-stack">
+                  <div class="ol-dialog-hint">{t("media.items.rename_hint")}</div>
+                  <UiInput
+                    modelValue={renameName.value}
+                    placeholder={t("media.items.rename_name")}
+                    onUpdate:modelValue={(value: string) => (renameName.value = value)}
+                    onKeydown={(event: KeyboardEvent) => {
+                      if (event.key === "Enter" && !event.isComposing) void submitRename()
+                    }}
+                  />
+                </div>
+              </UiDialogBody>
+              <UiDialogFooter>
+                <UiDialogClose asChild>
+                  <UiButton>{t("global.close")}</UiButton>
+                </UiDialogClose>
+                <UiButton
+                  loading={renameBusy.value}
+                  disabled={!renameName.value.trim()}
+                  onClick={() => void submitRename()}
+                >
+                  {t("media.items.rename")}
+                </UiButton>
               </UiDialogFooter>
             </UiDialogPopup>
           </UiDialogPortal>

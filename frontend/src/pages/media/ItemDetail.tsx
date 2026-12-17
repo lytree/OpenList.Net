@@ -26,7 +26,6 @@ import {
   mediaListItemFileStates,
   mediaListPlaylists,
   mediaListTaxonomyItems,
-  mediaReportWatch,
   mediaSearchSubtitles,
   mediaSetItemTags,
   mediaUpdateState,
@@ -43,12 +42,12 @@ import { downloadLink, rawLink, thumbLink } from "~/utils/link"
 import { formatDuration, formatTime, humanSize } from "~/utils/format"
 import { sourceDirectoryLocation } from "~/utils/mediaLinks"
 import { resumeIndex, resumeSeconds } from "~/utils/mediaResume"
-import { createWatchTracker } from "~/utils/watchSession"
 import { parseExternalPlayers } from "~/utils/externalPlayers"
 import { useUserStore } from "~/stores/user"
 import { useSettingsStore } from "~/stores/settings"
 import { t } from "~/i18n"
 import { useMediaTracks } from "~/components/player/useMediaTracks"
+import { usePlaybackController } from "~/components/player/usePlaybackController"
 import MediaPlayer from "./MediaPlayer"
 
 /**
@@ -62,9 +61,6 @@ import MediaPlayer from "./MediaPlayer"
  * 播放进度的**节流写回**在这里做（播放器只报「现在第几秒」）：
  * 10 秒一次 + 关播放器/离开页面时兜底一次。看完标记交给 ended 事件。
  */
-
-/** 进度写回间隔（秒）。太密会把 /media/items/{id}/state 打成心跳接口。 */
-const SAVE_INTERVAL_SECONDS = 10
 
 export default defineComponent({
   name: "MediaItemDetail",
@@ -103,8 +99,6 @@ export default defineComponent({
     const playingSign = ref("")
     /** 续播位置（条目级进度，不区分文件 —— 见遗留说明）。 */
     const startAt = ref(0)
-    let lastSavedSeconds = 0
-    let lastSavedAt = 0
 
     /** 宽屏侧栏的选集列表：条目下的全部文件。 */
     const episodes = computed(() =>
@@ -118,28 +112,37 @@ export default defineComponent({
       })),
     )
 
-    /** 观看会话：起播/换文件各开一段，播完或关播放器收尾（口径见 utils/watchSession）。 */
-    const watchSession = createWatchTracker(mediaReportWatch)
-
     const itemId = computed(() => Number(route.params.id))
     const { loadSubtitles, loadDanmaku, subtitleTracks, danmakuItems, clearTracks } = useMediaTracks(itemId)
     let generation = 0
-    let latest = 0
     const completed = new Set<number>()
-    function finish(completion = false) {
-      const file = playing.value
-      if (!file || !watchSession.active) return
-      watchSession.end(latest, completion)
-      if (!completion && latest > 0) void mediaUpdateState(file.item_id, { progress_seconds: Math.floor(latest) })
-      if (completion) completed.add(file.id)
-      const now = new Date().toISOString()
-      fileStates.value[file.id] = {
-        ...(fileStates.value[file.id] ?? { id: 0, user_id: 0, item_id: itemId.value, file_id: file.id }),
-        watched: completed.has(file.id),
-        position_seconds: completion ? 0 : Math.floor(latest),
-        last_played_at: now, updated_at: now,
-      }
-    }
+
+    /**
+     * 统一播放控制器（与资源库视频预览共用）：观看会话、节流进度写回与片长/拖动计数。
+     * 详情页只保留「哪个文件在播、播完切到哪一集」的业务编排和本地状态的乐观更新。
+     */
+    const playback = usePlaybackController({
+      loggedIn: () => user.isLogin,
+      onState: (id, next) => {
+        if (id === itemId.value && next) state.value = next
+      },
+      onFinished: ({ meta, completed: done, position }) => {
+        if (done) completed.add(meta.fileId)
+        const now = new Date().toISOString()
+        fileStates.value[meta.fileId] = {
+          ...(fileStates.value[meta.fileId] ?? {
+            id: 0,
+            user_id: 0,
+            item_id: meta.itemId,
+            file_id: meta.fileId,
+          }),
+          watched: completed.has(meta.fileId),
+          position_seconds: done ? 0 : position,
+          last_played_at: now,
+          updated_at: now,
+        }
+      },
+    })
     const genres = computed<string[]>(() => {
       try {
         const raw = item.value?.genres
@@ -174,7 +177,6 @@ export default defineComponent({
         fileStates.value = byFile
         completed.clear()
         for (const entry of Object.values(byFile)) if (entry.watched) completed.add(entry.file_id)
-        lastSavedSeconds = state.value?.progress_seconds ?? 0
 
         // 「下一集」需要知道同系列还有哪些条目：只在有条目且挂了系列时多问一次。
         seriesItems.value = []
@@ -255,6 +257,13 @@ export default defineComponent({
         playerSrc.value = mediaItemStreamLink(itemId.value, file.path)
         playingSign.value = ""
         startAt.value = resumeAt ?? 0
+        playback.start({
+          itemId: itemId.value,
+          fileId: file.id,
+          startAt: startAt.value,
+          title: item.value?.title,
+          path: file.path,
+        })
         void loadSubtitles(file)
         void loadDanmaku(file)
         return
@@ -267,26 +276,27 @@ export default defineComponent({
         toast.error(resp.message || t("media.play_failed"))
         return
       }
-      finish()
       playing.value = file
       playerSrc.value = rawLink(file.path, resp.data.raw_url, resp.data.sign)
       // 缩略图占位图复用同一份签名（签名与路径绑定，无需再打一次 fs/get）
       playingSign.value = resp.data.sign ?? ""
       // 续播位置按文件取：多集条目每一集各记各的，单文件条目退回条目级进度；
-      // 重试由调用方显式给位置。
+      // 重试由调用方显式给位置。换文件就是新的一段会话，控制器内部会先把上一段收尾。
       startAt.value = resumeAt ?? resumeAtFor(file)
-      // 换文件就是新的一段会话：tracker 内部会先把上一段收尾。
-      // 观看会话要登录（写库 + 计时长），游客纯看不记。
-      latest = lastSavedSeconds = startAt.value
-      lastSavedAt = 0
-      if (user.isLogin) watchSession.start(itemId.value, file.id, startAt.value)
+      playback.start({
+        itemId: itemId.value,
+        fileId: file.id,
+        startAt: startAt.value,
+        title: item.value?.title,
+        path: file.path,
+      })
       void loadSubtitles(file)
       void loadDanmaku(file)
     }
 
     function closePlayer() {
       generation++
-      finish()
+      playback.finish()
       clearTracks()
       playing.value = null
       playerSrc.value = ""
@@ -294,48 +304,26 @@ export default defineComponent({
     }
 
     function onProgress(seconds: number, duration = 0) {
-      if (!playing.value || !watchSession.active) return
-      // 游客没有进度可写（也没有个人状态可读），连节流判断都省了
-      if (!user.isLogin) return
-      const now = Date.now()
-      latest = seconds
-      const moved = Math.abs(seconds - lastSavedSeconds) >= SAVE_INTERVAL_SECONDS
-      if (!moved || now - lastSavedAt < SAVE_INTERVAL_SECONDS * 1000) return
-      void saveProgress(seconds, duration)
+      if (!playing.value) return
+      playback.progress(seconds, duration)
     }
 
-    async function saveProgress(seconds: number, duration = 0) {
-      latest = seconds
-      lastSavedSeconds = seconds
-      lastSavedAt = Date.now()
-      // 会话心跳与进度写回同频：一个记"看到哪"，一个记"看了多久"。
-      // 片长搭这趟车送出去——比例类度量（最远/离开位置）要靠它当分母。
-      watchSession.beat(seconds, duration)
-      const ticket = generation
-      const resp = await mediaUpdateState(itemId.value, { progress_seconds: Math.floor(seconds) })
-      if (ticket === generation && resp.code === 200 && resp.data) state.value = resp.data
+    function onPaused(seconds: number) {
+      playback.pause(seconds)
     }
 
-    /**
-     * 片长一到手就交给会话跟踪器，不等下一个心跳。
-     *
-     * 续播位置大于 0 时，起播那一发上报发生在元数据加载**之前**，服务端那时还没有分母，
-     * 这一段的最远比例只能是 0；补这一发才能让"看到百分之多少"从第一秒就准。
-     */
+    /** 片长一到手就交给会话跟踪器，不等下一个心跳（比例类度量的分母）。 */
     function onDuration(duration: number) {
-      if (!user.isLogin) return
-      watchSession.setDuration(duration)
+      playback.setDuration(duration)
     }
 
     /** 用户拖进度条：只计数，搭下一次心跳的车送出去。 */
     function onSeek() {
-      if (!user.isLogin) return
-      watchSession.seek()
+      playback.seek()
     }
 
     function onCompleted() {
-      finish(true)
-      latest = lastSavedSeconds = 0
+      playback.complete()
       if (user.isLogin && files.value.every(file => completed.has(file.id))) {
         const id = itemId.value
         void mediaUpdateState(id, { watched: true, progress_seconds: 0 }).then(resp => {
@@ -355,7 +343,7 @@ export default defineComponent({
 
     onUnmounted(() => {
       generation++
-      finish()
+      playback.finish()
     })
 
     // ---- 「下一集」 ---------------------------------------------------------
@@ -668,7 +656,7 @@ export default defineComponent({
             onDanmakuSaved={onDanmakuSaved}
             onRetry={onRetry}
             onProgress={onProgress}
-            onPaused={(seconds: number) => { if (watchSession.active) void saveProgress(seconds) }}
+            onPaused={onPaused}
             onDuration={onDuration}
             onSeek={onSeek}
             onCompleted={onCompleted} onEnded={onEnded}
@@ -853,7 +841,7 @@ export default defineComponent({
               onDanmakuSaved={onDanmakuSaved}
               onRetry={onRetry}
               onProgress={onProgress}
-            onPaused={(seconds: number) => { if (watchSession.active) void saveProgress(seconds) }}
+              onPaused={onPaused}
               onDuration={onDuration}
               onSeek={onSeek}
               onCompleted={onCompleted} onEnded={onEnded}

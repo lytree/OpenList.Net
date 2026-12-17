@@ -2479,6 +2479,11 @@ html.dark .olm-side {
 }
 .ol-action-list[open] { display: grid; width: min(360px, 92vw); gap: 10px; }
 
+.ol-profile-issue {
+  border-top: 1px solid var(--ol-border-faint);
+  padding-top: var(--ol-space-2);
+}
+
 .ol-sized-grid .ol-media-grid { grid-template-columns: repeat(auto-fill, minmax(min(var(--card-width), 100%), 1fr)); }
 .ol-media-grid .ol-media-card { content-visibility: auto; contain-intrinsic-size: auto 300px; }
 .ol-media-tools { flex-wrap: wrap; }
