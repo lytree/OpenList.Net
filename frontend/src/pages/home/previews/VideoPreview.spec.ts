@@ -54,6 +54,7 @@ const playlist = [video("01.mp4"), video("02.mp4"), video("03.mp4")]
 let wrapper: VueWrapper | null = null
 
 function mountPreview(props: Record<string, unknown> = {}) {
+  vi.stubGlobal("innerWidth", 1280)
   wrapper = mount(VideoPreview, {
     props: { obj: fsGet("02.mp4"), src: "/p/02.mp4", path: "/d/media/02.mp4", playlist, ...props },
   })
@@ -61,6 +62,7 @@ function mountPreview(props: Record<string, unknown> = {}) {
 }
 
 afterEach(() => {
+  vi.unstubAllGlobals()
   wrapper?.unmount()
   wrapper = null
   document.body.classList.remove("ol-theater-lock")
@@ -70,7 +72,7 @@ describe("VideoPreview 播放列表", () => {
   it("渲染成竖列表：序号、文件名齐全，当前集高亮", () => {
     setLocale("zh")
     const preview = mountPreview()
-    const rows = preview.findAll(".ol-playlist-row")
+    const rows = preview.findAll(".ol-player-episode")
 
     expect(rows).toHaveLength(3)
     expect(rows[0]!.text()).toContain("01")
@@ -78,21 +80,21 @@ describe("VideoPreview 播放列表", () => {
     expect(rows[1]!.classes()).toContain("is-active")
     expect(rows[0]!.classes()).not.toContain("is-active")
     // 右栏网格只在确实存在播放列表时启用，单文件不会留下空的侧栏轨道
-    expect(preview.find(".ol-video-preview").classes()).toContain("has-playlist")
+    expect(preview.find(".ol-mediaplayer").classes()).toContain("has-episodes")
   })
 
   it("点列表行按列表下标回调宿主，不自己拼路径", async () => {
     const calls: number[] = []
     const preview = mountPreview({ playlistPlay: (index: number) => calls.push(index) })
 
-    await preview.findAll(".ol-playlist-row")[2]!.trigger("click")
+    await preview.findAll(".ol-player-episode")[2]!.trigger("click")
     expect(calls).toEqual([2])
   })
 
   it("只有一张时不渲染列表", () => {
     const preview = mountPreview({ playlist: [video("only.mp4")], obj: fsGet("only.mp4") })
-    expect(preview.find(".ol-playlist-panel").exists()).toBe(false)
-    expect(preview.find(".ol-video-preview").classes()).not.toContain("has-playlist")
+    expect(preview.find(".ol-player-episodes").exists()).toBe(false)
+    expect(preview.find(".ol-mediaplayer").classes()).not.toContain("has-episodes")
   })
 })
 
@@ -107,7 +109,7 @@ describe("VideoPreview 切集起播", () => {
   it("切集后即使 video_autoplay 关闭，新挂载的预览也起播（跨重挂保留意图）", async () => {
     // 宿主切文件时会先卸载旧预览（文件列表进入 loading），起播意图要跟着新实例走
     const first = mountPreview()
-    await first.findAll(".ol-playlist-row")[0]!.trigger("click")
+    await first.findAll(".ol-player-episode")[0]!.trigger("click")
     first.unmount()
     wrapper = null
 
@@ -130,8 +132,8 @@ describe("VideoPreview 剧院模式", () => {
   it("开启时铺满视口并给出标题与退出按钮", () => {
     const preview = mountPreview({ theater: true })
 
-    expect(preview.find(".ol-video-preview").classes()).toContain("is-theater")
-    expect(preview.find(".ol-theater-head").text()).toContain("02.mp4")
+    expect(preview.find(".ol-mediaplayer").classes()).toContain("is-theater")
+    expect(preview.find(".ol-mediaplayer-title").text()).toContain("02.mp4")
     // 铺满视口后背景不能跟着滚动
     expect(document.body.classList.contains("ol-theater-lock")).toBe(true)
   })
@@ -139,7 +141,7 @@ describe("VideoPreview 剧院模式", () => {
   it("工具条的剧院按钮把「开」请求交给宿主", async () => {
     const preview = mountPreview({ theater: false })
     // 剧院按钮带原生 title，包了一层 span（移植自模板里「title 不能挂组件」的写法）
-    const button = preview.find(".ol-preview-toolbar-right .ol-theater-toggle button")
+    const button = preview.find(".ol-theater-toggle button")
 
     await button.trigger("click")
     expect(preview.emitted("theaterChange")).toEqual([[true]])
@@ -147,7 +149,7 @@ describe("VideoPreview 剧院模式", () => {
 
   it("关闭按钮与 Esc 都发出「关」的请求", async () => {
     const first = mountPreview({ theater: true })
-    await first.find(".ol-theater-exit").trigger("click")
+    await first.find(".ol-theater-toggle button").trigger("click")
     expect(first.emitted("theaterChange")).toEqual([[false]])
     first.unmount()
     wrapper = null

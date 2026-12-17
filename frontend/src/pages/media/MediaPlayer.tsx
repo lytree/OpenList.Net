@@ -11,27 +11,16 @@ import VideoJsStage from "~/components/player/VideoJsStage"
 import type { DanmakuItem } from "~/components/player/danmaku/types"
 import type { PlayerEpisode, PlayerSubtitleTrack } from "~/components/player/types"
 import { formatDuration } from "~/utils/format"
+import { episodeGaps, episodeNumbers as numbers } from "~/utils/mediaCatalog"
 
-/**
- * 媒体详情页的内嵌播放器。
- *
- * 播放内核是 **Video.js**（本地固定版本，见 `components/player/VideoJsStage`）：
- * 控制条、全屏、画中画、倍速与字幕选择都由它提供，这里只保留媒体域自己的那一层——
- * 续播位置、进度上报、片头标题卡、「下一集」浮层与外部播放器入口。
- *
- * **为什么不复用首页的 `VideoPreview`**：它把「同目录兄弟视频做剧集列表」绑在
- * 路由 query 上（`?path=&preview=video`），媒体详情页没有这套路由语义；
- * 而媒体页自己就掌握条目的全部文件清单，切集 = 点下一行，不需要路由跳转。
- *
- * 进度上报由父组件（ItemDetail）负责：播放器只负责「现在第几秒」，
- * 节流、写回哪个条目、要不要标记看完，都是媒体域的事。
- */
-
+/** 三个视频入口共用布局与连播控制，父页面负责资源定位和导航。 */
 export type { PlayerSubtitleTrack }
 
 export default defineComponent({
   name: "MediaPlayer",
   props: {
+    preview: Boolean,
+    theaterOpen: Boolean,
     src: { type: String, required: true },
     /** 起播位置（秒），来自条目的 `progress_seconds`。 */
     startAt: { type: Number, default: 0 },
@@ -77,6 +66,7 @@ export default defineComponent({
     },
   },
   emits: {
+    theaterChange: (_open: boolean) => true,
     /**
      * 节流后的进度回调（父组件决定写回频率）。
      *
@@ -158,26 +148,24 @@ export default defineComponent({
      * 铺满视口、画面顶到可用高度（右侧不再有别的内容），退出用同一颗按钮或 Esc。
      * 与首页视频预览的剧院模式是同一套语义：不改页面路由，纯前端视图切换。
      */
-    const theater = ref(false)
+    const theater = ref(props.theaterOpen)
+    watch(() => props.theaterOpen, open => theater.value = open)
     /** 只有一集时不渲染右侧空列表，把宽度还给画面。 */
     const hasEpisodeList = computed(() => props.episodes.length > 1)
-    const folded = ref(window.innerWidth <= 640)
+    const folded = ref(window.innerWidth <= 1100 || localStorage.getItem("media.panel.folded") === "true")
+    function foldPanel(value: boolean) {
+      folded.value = value
+      if (window.innerWidth > 1100) localStorage.setItem("media.panel.folded", String(value))
+    }
     const panelWidth = ref(Number(localStorage.getItem("media.panel.width")) || 310)
     const search = ref("")
     const reverse = ref(false)
     const season = ref("")
     const details = ref(false)
-    function numbers(name: string) {
-      const match = name.match(/S(\d{1,3})[ ._-]*E(\d{1,4})/i) || name.match(/第(\d+)季.*?第(\d+)集/)
-      return match ? { season: String(Number(match[1])), episode: Number(match[2]) } : null
-    }
     const seasons = computed(() => [...new Set(props.episodes.map(e => numbers(e.name)?.season || "").filter(Boolean))])
     const gaps = computed(() => {
       if (seasons.value.length !== 1 && !season.value) return []
-      const ids = new Set(props.episodes.map(e => numbers(e.name)).filter(e => e?.season === (season.value || seasons.value[0])).map(e => e!.episode))
-      const missing: number[] = []
-      for (let i = 1, max = Math.min(9999, Math.max(0, ...ids)); i < max && missing.length < 20; i++) if (!ids.has(i)) missing.push(i)
-      return missing
+      return episodeGaps(props.episodes.map(e => e.name), season.value || seasons.value[0]!)
     })
     watch(() => props.itemId, () => { season.value = search.value = "" })
     const visibleEpisodes = computed(() => {
@@ -186,7 +174,7 @@ export default defineComponent({
         .filter(({ episode }) => episode.name.toLowerCase().includes(search.value.trim().toLowerCase()))
       return reverse.value ? list.reverse() : list
     })
-    const autoNext = ref(localStorage.getItem("media.autoNext") !== "false")
+    const autoNext = ref((localStorage.getItem("media.autoNext") ?? localStorage.getItem("preview_video_auto_next")) !== "false")
     const countdown = ref(0)
     let timer: number | undefined
     function cancelNext() {
@@ -206,7 +194,7 @@ export default defineComponent({
         }
       }, 1000)
     }
-    watch(() => props.src, cancelNext)
+    watch([() => props.src, () => props.filePath, () => props.nextLabel, () => props.hasNext], cancelNext)
     onUnmounted(cancelNext)
     const episodeNumber = computed(() =>
       props.episodes.findIndex((episode) => episode.path === props.filePath) + 1,
@@ -224,7 +212,7 @@ export default defineComponent({
     }
     watch(episodeNumber, revealEpisode, { flush: "post" })
     watch(episodeList, (list, _, onCleanup) => {
-      if (!list) return
+      if (!list || typeof ResizeObserver === "undefined") return
       const observer = new ResizeObserver(revealEpisode)
       observer.observe(list)
       onCleanup(() => observer.disconnect())
@@ -239,9 +227,10 @@ export default defineComponent({
       (open) => {
         // 铺满视口后锁住页面滚动，否则滚轮会滚到被盖住的详情页
         document.body.classList.toggle("ol-theater-lock", open)
+        if (open !== props.theaterOpen) emit("theaterChange", open)
         if (open) pokeBar()
       },
-      // 不用 immediate：初始态是「关」，而且这时工具条的时间器还没建好
+      { flush: "sync" },
     )
 
     function onKeydown(event: KeyboardEvent) {
@@ -346,6 +335,7 @@ export default defineComponent({
     )
 
     onMounted(() => {
+      if (theater.value) document.body.classList.add("ol-theater-lock")
       pokeBar()
       window.addEventListener("keydown", onKeydown)
     })
@@ -363,12 +353,14 @@ export default defineComponent({
       <div
         class={[
           "ol-mediaplayer",
+          props.preview && "is-file-preview",
           theater.value && "is-theater",
           props.immersive && "is-immersive",
           !folded.value && hasEpisodeList.value && "has-episodes",
         ]}
         style={{ "--episode-width": panelWidth.value + "px" }}
         onMousemove={pokeBar}
+        onTouchstart={pokeBar}
         onMouseleave={leaveBar}
       >
         <div class={["ol-mediaplayer-body", !folded.value && hasEpisodeList.value && "has-aside"]}>
@@ -385,12 +377,13 @@ export default defineComponent({
               tracks={props.tracks}
               danmaku={props.danmaku}
               theater={theater.value}
+              shortcutsGlobal={props.preview}
               hasPrev={props.hasPrev}
               hasNext={props.hasNext}
               reloadKey={reloadKey.value}
               onTheaterChange={(open: boolean) => (theater.value = open)}
-              onPrev={() => emit("prev")}
-              onNext={() => emit("next")}
+              onPrev={() => { cancelNext(); emit("prev") }}
+              onNext={() => { cancelNext(); emit("next") }}
               onDanmakuSaved={(path: string) => emit("danmakuSaved", path)}
               onLoaded={onLoaded}
               onProgress={onProgress}
@@ -402,7 +395,9 @@ export default defineComponent({
               onQualityFallback={() => showProblem(t("media.quality_fallback"), false)}
             />
             {countdown.value > 0 && <div class="ol-next-countdown">
-              <button type="button" onClick={() => { cancelNext(); emit("ended") }}>{t("media.next_episode")} · {countdown.value}s</button>
+              <button type="button" onClick={() => { cancelNext(); emit("ended") }}>
+                {props.nextLabel || t("media.next_episode")} · {countdown.value}s
+              </button>
               <button type="button" onClick={cancelNext}>{t("global.cancel")}</button>
             </div>}
             {/* 片头 5 秒标题卡：覆盖在画面上方，CSS 动画自己淡出。 */}
@@ -412,8 +407,8 @@ export default defineComponent({
               </div>
             ) : null}
             {/* 结束前 10 秒的「下一集」：点了立即切（不等播完）。 */}
-            {showNextOverlay.value ? (
-              <button type="button" class="ol-mediaplayer-next" onClick={() => emit("next")}>
+            {showNextOverlay.value && !countdown.value ? (
+              <button type="button" class="ol-mediaplayer-next" onClick={() => { cancelNext(); emit("next") }}>
                 <span class="ol-mediaplayer-next-kicker">{t("media.next_episode")}</span>
                 {props.nextLabel ? (
                   <span class="ol-mediaplayer-next-name">{props.nextLabel}</span>
@@ -440,7 +435,7 @@ export default defineComponent({
                 <input type="search" placeholder={t("media.episode_search")} value={search.value}
                   onInput={e => (search.value = (e.target as HTMLInputElement).value)} />
                 <button type="button" onClick={() => (reverse.value = !reverse.value)}>{reverse.value ? "↓" : "↑"}</button>
-                <button type="button" aria-label={t("media.stop")} onClick={() => (folded.value = true)}>×</button>
+                <button type="button" aria-label={t("global.close")} onClick={() => foldPanel(true)}>×</button>
                 <input type="range" min="280" max="380" aria-label={t("media.panel_width")} value={panelWidth.value}
                   onInput={e => {
                     panelWidth.value = Number((e.target as HTMLInputElement).value)
@@ -460,7 +455,7 @@ export default defineComponent({
                         .join(" ")}
                       title={episode.name}
                       aria-current={episode.path === props.filePath ? "true" : undefined}
-                      onClick={() => { if (window.innerWidth <= 640) folded.value = true; emit("episode", episode.path) }}
+                      onClick={() => { cancelNext(); if (window.innerWidth <= 1100) foldPanel(true); emit("episode", episode.path) }}
                     >
                       <span class="ol-player-episode-index">
                         {String(index + 1).padStart(2, "0")}
@@ -500,12 +495,12 @@ export default defineComponent({
         >
           <div class="ol-mediaplayer-info">
             <span class="ol-mediaplayer-title" title={props.title}>{props.title}</span>
-            <span class="ol-mediaplayer-resume">{t("media.resume_hint")}</span>
+            {props.startAt > 5 && <span class="ol-mediaplayer-resume">{t("media.resume_hint")} · {formatDuration(props.startAt)}</span>}
           </div>
           <button type="button" class="ol-player-action" aria-label={t("media.file_panel")} onClick={() => details.value = !details.value}>ⓘ</button>
           {details.value && <div class="ol-file-details">{props.filePath} · {formatDuration(duration.value, "")}</div>}
           {hasEpisodeList.value && <button class="ol-player-action" type="button" aria-expanded={!folded.value}
-            onClick={() => (folded.value = !folded.value)}>{t("global.playlist")}</button>}
+            onClick={() => foldPanel(!folded.value)}>{t("global.playlist")}</button>}
           {props.hasNext && <label class="ol-player-action"><input type="checkbox" checked={autoNext.value}
             onChange={() => {
               autoNext.value = !autoNext.value
@@ -541,7 +536,7 @@ export default defineComponent({
               </UiIcon>
             </UiButton>
           </span>
-          <span title={theater.value ? t("global.exit_theater") : t("global.theater")}>
+          <span class="ol-theater-toggle" title={theater.value ? t("global.exit_theater") : t("global.theater")}>
             <UiButton
               size="small"
               text={true}
@@ -554,7 +549,7 @@ export default defineComponent({
               </UiIcon>
             </UiButton>
           </span>
-          <UiButton
+          {!props.preview && <UiButton
             size="small"
             class="ol-mediaplayer-close"
             aria-label={t("media.stop")}
@@ -562,7 +557,7 @@ export default defineComponent({
           >
             <UiIcon><Close /></UiIcon>
             <span class="ol-mediaplayer-close-label">{t("media.stop")}</span>
-          </UiButton>
+          </UiButton>}
         </div>
       </div>
     )

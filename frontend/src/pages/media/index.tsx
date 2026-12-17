@@ -13,6 +13,7 @@ import {
   type MediaItem,
   type MediaItemQuery,
   type MediaLibrary,
+  type UserMediaState,
 } from "~/api/media"
 import MediaGrid from "~/components/MediaGrid"
 import { useScrollMemory } from "~/composables/useScrollMemory"
@@ -48,13 +49,21 @@ type MediaSort = NonNullable<MediaItemQuery["sort"]>
  *
  * 媒体首页的「继续观看 / 最近收藏」段用「查看全部 →」带 `?state=in-progress|favorite`
  * 跳到这里，所以本页必须认这两个值 —— 否则点进来看到的是未筛选的全量列表。
- * 其余状态（fresh/played/flagged/later）没有入口，先不暴露。
  */
 const STATES: { value: string; labelKey: string }[] = [
   { value: "", labelKey: "media.filter_all" },
   { value: "favorite", labelKey: "media.favorite" },
   { value: "in-progress", labelKey: "media.continue_watching" },
+  { value: "later", labelKey: "media.tab_later" },
+  { value: "fresh", labelKey: "media.tab_unseen" },
+  { value: "played", labelKey: "media.mark_watched_done" },
+  { value: "flagged", labelKey: "media.tab_flagged" },
 ]
+
+const cardFields = [
+  ["year", "media.filter_year"], ["code", "media.card_code"], ["rating", "media.rating"],
+  ["progress", "media.state_progress"], ["status", "media.card_status"],
+] as const
 
 /** 评分下限选项；URL 中的非法值退回 0。 */
 const RATINGS = [0, 6, 7, 8, 9] as const
@@ -135,8 +144,18 @@ export default defineComponent({
           ? "favorited"
           : "created",
     )
+    const urlDesc = queryText(route.query.desc)
+    const defaultDesc = computed(() => SORTS.find(row => row.value === sort.value)?.desc ?? true)
+    const descending = ref(urlDesc === "true" || (urlDesc !== "false" && defaultDesc.value))
     const page = ref(Math.max(1, Math.trunc(Number(queryText(route.query.page))) || 1))
+    const firstPage = ref(page.value)
     const cardWidth = ref(Number(localStorage.getItem("media.card.width")) || 0)
+    const hiddenFields = ref(localStorage.getItem("media.card.hidden")?.split(",").filter(Boolean) ?? [])
+    function toggleField(key: string) {
+      hiddenFields.value = hiddenFields.value.includes(key)
+        ? hiddenFields.value.filter(field => field !== key) : [...hiddenFields.value, key]
+      localStorage.setItem("media.card.hidden", hiddenFields.value.join(","))
+    }
     const fieldSort = ref(queryText(route.query.fieldSort))
     const custom = ref<{ key: string; label: string; type: string; sortable: boolean; filterable: boolean }[]>([])
     watch(libraryId, async id => {
@@ -175,7 +194,8 @@ export default defineComponent({
           page: page.value > 1 ? String(page.value) : undefined,
           library: libraryId.value ? String(libraryId.value) : undefined,
           state: state.value || undefined,
-          sort: sort.value === "created" ? undefined : sort.value,
+          sort: sort.value === "created" && state.value !== "favorite" ? undefined : sort.value,
+          desc: descending.value === defaultDesc.value ? undefined : String(descending.value),
           fieldSort: fieldSort.value || undefined,
           field: undefined, field_value: undefined,
           filters: Object.keys(filters.value).length ? JSON.stringify(filters.value) : undefined,
@@ -216,7 +236,7 @@ export default defineComponent({
         filters: Object.keys(filters.value).length ? { ...filters.value } : undefined,
         keyword: keyword.value.trim() || undefined,
         sort: sort.value,
-        desc: SORTS.find((item) => item.value === sort.value)?.desc,
+        desc: descending.value,
         genres: genres.value.length > 0 ? genres.value.join(",") : undefined,
         years: years.value.length > 0 ? years.value.join(",") : undefined,
         rating_min: ratingMin.value || undefined,
@@ -228,11 +248,15 @@ export default defineComponent({
     async function loadItems() {
       const current = ++requestId
       loading.value = true
+      firstPage.value = page.value
+      favorites.value = new Set()
+      progressMap.value = {}
       // 每次重置加载前记下筛选桶，返回本页时按同一桶恢复滚动位置
       scrollBucket.value = JSON.stringify({
         library: libraryId.value,
         state: state.value,
         sort: sort.value,
+        desc: descending.value,
         fieldSort: fieldSort.value,
         field: field.value.trim(),
         keyword: keyword.value.trim(),
@@ -251,32 +275,35 @@ export default defineComponent({
           items.value = []
           total.value = 0
         }
-        await loadFavoriteStates(current)
+        await loadFavoriteStates(current, items.value)
       } finally {
         if (current === requestId) loading.value = false
       }
     }
 
-    const hasMore = computed(() => items.value.length < total.value)
+    const hasMore = computed(() => page.value * PAGE_SIZE < total.value)
 
     /** 懒加载下一页：把新页追加到当前网格末尾，不打断已渲染的卡片。 */
-    async function loadMore() {
-      if (loading.value || loadingMore.value || !hasMore.value) return
+    async function loadMore(previous = false) {
+      if (loading.value || loadingMore.value || (previous ? firstPage.value <= 1 : !hasMore.value)) return
       const current = requestId
       loadingMore.value = true
       try {
-        const resp = await mediaListItems(buildQuery(page.value + 1))
+        const resp = await mediaListItems(buildQuery(previous ? firstPage.value - 1 : page.value + 1))
         if (current !== requestId) return
         if (resp.code !== 200 || !resp.data) return
         const seen = new Set(items.value.map((item) => item.id))
-        items.value = [
-          ...items.value,
-          ...(resp.data.content ?? []).filter((item) => !seen.has(item.id)),
-        ]
+        const added = (resp.data.content ?? []).filter(item => !seen.has(item.id))
+        if (previous) {
+          firstPage.value--
+          items.value = [...added, ...items.value]
+        } else {
+          page.value++
+          items.value.push(...added)
+          syncQuery()
+        }
         total.value = resp.data.total ?? total.value
-        page.value += 1
-        syncQuery()
-        await loadFavoriteStates(current)
+        await loadFavoriteStates(current, added)
       } finally {
         loadingMore.value = false
       }
@@ -306,18 +333,25 @@ export default defineComponent({
      * 收藏态不复用「首页聚合」里的 recently_favorited（那是媒体首页的数据，且只有十几条）。
      * 这里按**当前页**的条目问一次批量状态端点：一次请求，页面里每颗星都是真的。
      */
-    async function loadFavoriteStates(current: number) {
-      if (!user.isLogin || items.value.length === 0) return
-      const resp = await mediaBatchStates(items.value.map((item) => item.id))
+    async function loadFavoriteStates(current: number, rows: MediaItem[]) {
+      if (!user.isLogin || !rows.length) return
+      const resp = await mediaBatchStates(rows.map(item => item.id))
       if (current !== requestId || resp.code !== 200) return
-      const set = new Set<number>()
-      const progress: Record<number, number> = {}
-      for (const state of resp.data ?? []) {
-        if (state.favorite) set.add(state.item_id)
-        if (state.progress_seconds > 0) progress[state.item_id] = state.progress_seconds
+      for (const row of resp.data ?? []) {
+        if (row.favorite) favorites.value.add(row.item_id)
+        if (row.progress_seconds > 0) progressMap.value[row.item_id] = row.progress_seconds
       }
-      favorites.value = set
-      progressMap.value = progress
+    }
+
+    function stateChanged(row: UserMediaState) {
+      progressMap.value[row.item_id] = row.progress_seconds
+      if ((state.value === "in-progress" && (!row.progress_seconds || row.watched)) ||
+          (state.value === "later" && !row.watch_later) || (state.value === "flagged" && !row.flagged) ||
+          (state.value === "fresh" && row.watched) || (state.value === "played" && !row.watched)) {
+        page.value = 1
+        syncQuery()
+        void loadItems()
+      }
     }
 
     /** facets 跟着库切换刷新：换了库，题材/年份的可选项本来就不同。 */
@@ -337,6 +371,7 @@ export default defineComponent({
         return
       }
       skipInitialLibraryWatch = false
+      if (nextSort !== previousSort) descending.value = defaultDesc.value
       page.value = 1
       // 换库时清掉库相关的筛选：上一个库才有的题材留在 URL 里会得到空结果。
       if (nextLibrary !== previousLibrary) {
@@ -464,6 +499,10 @@ export default defineComponent({
         if (next) rollback.delete(item.id)
         else rollback.add(item.id)
         favorites.value = rollback
+      } else if (state.value === "favorite" && !next) {
+        page.value = 1
+        syncQuery()
+        void loadItems()
       }
     }
 
@@ -518,6 +557,14 @@ export default defineComponent({
             ))}
           </div>
           <div class="ol-media-tools">
+            <details>
+              <summary>{t("media.card_fields")}</summary>
+              <div class="ol-custom-fields">
+                {cardFields.map(([key, label]) => <label key={key}>
+                  <input type="checkbox" checked={!hiddenFields.value.includes(key)} onChange={() => toggleField(key)} /> {t(label)}
+                </label>)}
+              </div>
+            </details>
             <input aria-label={t("media.card_size")} title={t("media.card_size")} type="range" min="120" max="320" step="10" value={cardWidth.value || 200}
               onInput={e => {
                 cardWidth.value = Number((e.target as HTMLInputElement).value)
@@ -564,12 +611,28 @@ export default defineComponent({
               modelValue={sort.value}
               size="xs"
               style={{ width: "130px" }}
-              onUpdate:modelValue={(value: string) => { fieldSort.value = ""; sort.value = value as MediaSort }}
+              onUpdate:modelValue={(value: string) => {
+                if (fieldSort.value && value === sort.value) {
+                  fieldSort.value = ""
+                  page.value = 1
+                  syncQuery()
+                  void loadItems()
+                  return
+                }
+                fieldSort.value = ""
+                sort.value = value as MediaSort
+              }}
             >
               {SORTS.map((item) => (
                 <UiSelectOption key={item.value} label={t(item.labelKey)} value={item.value} />
               ))}
             </UiSelect>
+            {!fieldSort.value && <UiButton size="small" onClick={() => {
+              descending.value = !descending.value
+              page.value = 1
+              syncQuery()
+              void loadItems()
+            }}>{descending.value ? "↓ " + t("media.sort_desc") : "↑ " + t("media.sort_asc")}</UiButton>}
           </div>
         </div>
 
@@ -759,8 +822,12 @@ export default defineComponent({
               </div>
             ) : (
               <>
+                {firstPage.value > 1 && <UiButton size="small" loading={loadingMore.value}
+                  onClick={() => void loadMore(true)}>{t("media.load_previous")}</UiButton>}
                 <MediaGrid
                   items={items.value}
+                  hiddenFields={hiddenFields.value}
+                  onChanged={stateChanged}
                   favoriteIds={canPersonalize.value ? [...favorites.value] : []}
                   progressSeconds={progressMap.value}
                   showFavorite={canPersonalize.value}

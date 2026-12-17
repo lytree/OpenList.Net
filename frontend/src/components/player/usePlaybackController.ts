@@ -37,7 +37,7 @@ export interface PlaybackControllerOptions {
 }
 
 /**
- * 统一播放控制器 —— 媒体详情页与资源库视频预览共用的一套「播放会话」逻辑。
+ * 媒体详情、播放列表和资源库视频预览共用的播放会话。
  *
  * 职责边界：
  * 1. 观看会话：起播 / 换文件开新会话，播完 / 关闭 / 卸载收尾（口径见 utils/watchSession）；

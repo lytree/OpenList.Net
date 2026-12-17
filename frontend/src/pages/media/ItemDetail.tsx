@@ -90,6 +90,7 @@ export default defineComponent({
 
     /** 沉浸路由 `/media/play/:id`：加载完成后自动起播第一个文件，只渲染播放器。 */
     const layout = ref(localStorage.getItem("media.layout") || "player")
+    const theaterOpen = ref(false)
     watch(layout, value => localStorage.setItem("media.layout", value))
     const immersive = computed(() => route.meta.immersive === true)
 
@@ -199,7 +200,7 @@ export default defineComponent({
 
     onMounted(load)
     watch(itemId, () => {
-      closePlayer()
+      closePlayer(true)
       void load()
     })
 
@@ -295,7 +296,8 @@ export default defineComponent({
       void loadDanmaku(file)
     }
 
-    function closePlayer() {
+    function closePlayer(keepTheater = false) {
+      if (!keepTheater) theaterOpen.value = false
       generation++
       playback.finish()
       clearTracks()
@@ -392,14 +394,20 @@ export default defineComponent({
      * 同系列的下一条目：按「年份升序 → 标题升序」排，取当前条目的后一条。
      * 单文件条目没有「下一个文件」时，才用它接「下一集」（番号系列的主线场景）。
      */
-    const nextSeriesItem = computed<MediaItem | null>(() => {
+    function seriesNeighbor(delta: number): MediaItem | null {
       const current = item.value
       if (!current?.series_id || seriesItems.value.length < 2) return null
       const ordered = [...seriesItems.value].sort(
         (a, b) => (a.year ?? 0) - (b.year ?? 0) || a.title.localeCompare(b.title),
       )
       const index = ordered.findIndex((row) => row.id === current.id)
-      return index >= 0 ? (ordered[index + 1] ?? null) : null
+      return index >= 0 ? (ordered[index + delta] ?? null) : null
+    }
+    const nextSeriesItem = computed(() => seriesNeighbor(1))
+    const previousItem = computed(() => {
+      if (route.query.start !== "queue") return seriesNeighbor(-1)
+      const i = queue.value.findIndex(row => row.id === itemId.value)
+      return i < 0 ? null : queue.value[i - 1] ?? (repeatQueue.value ? queue.value.at(-1) : null)
     })
 
     const queued = computed(() => {
@@ -408,32 +416,36 @@ export default defineComponent({
       return i < 0 ? null : queue.value[i + 1] ?? (repeatQueue.value ? queue.value[0] : null)
     })
     const hasNext = computed(() => Boolean(nextFile.value || queued.value || (route.query.start !== "queue" && nextSeriesItem.value)))
-    const hasPrev = computed(() => Boolean(prevFile.value))
+    const hasPrev = computed(() => Boolean(prevFile.value || previousItem.value))
     const nextLabel = computed(() => {
       if (nextFile.value) return nextFile.value.path.split("/").pop() ?? ""
       if (queued.value) return queued.value.title
-      return nextSeriesItem.value?.title ?? ""
+      return route.query.start === "queue" ? "" : nextSeriesItem.value?.title ?? ""
     })
 
     /** 「下一集」浮层/按钮：能切文件就切文件，否则整页跳到系列里的下一条目。 */
+    function switchItem(id: number) {
+      const start = route.query.start === "queue" ? "queue" : "resume"
+      if (start === "queue") queueCurrent.value = id
+      if (id === itemId.value && files.value[0]) {
+        void play(files.value[0], 0)
+        return
+      }
+      void router.push({ name: immersive.value ? "media-play" : "media-item", params: { id }, query: { start } })
+    }
+
     function onNext() {
       if (nextFile.value) {
         void play(nextFile.value)
         return
       }
-      if (queued.value) {
-        queueCurrent.value = queued.value.id
-        if (queued.value.id === itemId.value && files.value[0]) void play(files.value[0], 0)
-        else void router.push({ name: "media-item", params: { id: queued.value.id }, query: { start: "queue" } })
-        return
-      }
-      if (nextSeriesItem.value) {
-        void router.push({ name: "media-play", params: { id: nextSeriesItem.value.id } })
-      }
+      const target = route.query.start === "queue" ? queued.value : nextSeriesItem.value
+      if (target) switchItem(target.id)
     }
 
     function onPrev() {
       if (prevFile.value) void play(prevFile.value)
+      else if (previousItem.value) switchItem(previousItem.value.id)
     }
 
     // ---- 状态开关 ----------------------------------------------------------
@@ -652,6 +664,8 @@ export default defineComponent({
       return (
         <div class="ol-media-immersive">
           <MediaPlayer
+            theaterOpen={theaterOpen.value}
+            onTheaterChange={open => theaterOpen.value = open}
             src={playerSrc.value}
             itemId={itemId.value}
             startAt={startAt.value}
@@ -847,6 +861,8 @@ export default defineComponent({
 
           {playing.value && playerSrc.value && (
             <MediaPlayer
+              theaterOpen={theaterOpen.value}
+              onTheaterChange={open => theaterOpen.value = open}
               immersive={layout.value === "cinema"}
               src={playerSrc.value}
               autoplay={true}

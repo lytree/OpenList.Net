@@ -12,7 +12,6 @@ import {
   mediaListItemFileStates,
   mediaRemovePlaylistItem,
   mediaReorderPlaylist,
-  mediaReportWatch,
   mediaUpdateState,
   type MediaFile,
   type MediaItem,
@@ -23,8 +22,10 @@ import { fsGet } from "~/api/fs"
 import { moveIdBy, nextQueuePos, prevQueuePos } from "~/utils/mediaCatalog"
 import { rawLink, thumbLink } from "~/utils/link"
 import { resumeIndex, resumeSeconds } from "~/utils/mediaResume"
-import { createWatchTracker } from "~/utils/watchSession"
+import { usePlaybackController } from "~/components/player/usePlaybackController"
+import { useUserStore } from "~/stores/user"
 import { useSettingsStore } from "~/stores/settings"
+import { parseExternalPlayers } from "~/utils/externalPlayers"
 import { t } from "~/i18n"
 import MediaPlayer from "./MediaPlayer"
 
@@ -43,15 +44,13 @@ import MediaPlayer from "./MediaPlayer"
  * 口径（10 秒节流 + 关播放器/离开页面兜底），条目标看过仍然交给 `ended`。
  */
 
-/** 进度写回间隔（秒）。与 ItemDetail 保持一致。 */
-const SAVE_INTERVAL_SECONDS = 10
-
 export default defineComponent({
   name: "MediaPlaylistDetail",
   setup() {
     const route = useRoute()
     const router = useRouter()
     const settings = useSettingsStore()
+    const externalPlayers = computed(() => parseExternalPlayers(settings.get("media_external_players")))
 
     const playlist = ref<MediaPlaylistDetail | null>(null)
     const loading = ref(true)
@@ -95,18 +94,17 @@ export default defineComponent({
      * 所以换源期间关掉进度落库，等 Vue 把新播放器挂好（`nextTick`）再开。
      */
     const switching = ref(false)
-    /** 播放器报上来的最新位置（节流写回用，关播放器时要落盘）。 */
-    let lastSeenSeconds = 0
-    let lastSavedSeconds = 0
-    let lastSavedAt = 0
-    /** 当前这一片的片长（秒），0 表示还没拿到。比例类度量靠它当分母。 */
-    let lastSeenDuration = 0
-
-    /**
-     * 观看会话：一次播放一段。换文件/下一条 = tracker 里换 token；
-     * 整个条目播完、关播放器、离开页面各自收尾（口径见 utils/watchSession）。
-     */
-    const watchSession = createWatchTracker(mediaReportWatch)
+    const user = useUserStore()
+    const playback = usePlaybackController({
+      loggedIn: () => user.isLogin,
+      onState(id, state) {
+        if (state) states.value = { ...states.value, [id]: state }
+      },
+      onFinished({ meta, completed, position }) {
+        if (completed) watchedFiles.add(meta.fileId)
+        if (meta.itemId === playingItemId.value) positions.value[meta.fileId] = completed ? 0 : position
+      },
+    })
 
     const playingIndex = computed(() => items.value.findIndex((it) => it.id === playingItemId.value))
     const playingItem = computed<MediaItem | null>(() =>
@@ -121,6 +119,13 @@ export default defineComponent({
     const prevPos = computed(() =>
       playingItem.value ? prevQueuePos(pos.value, items.value.length) : null,
     )
+    const nextLabel = computed(() => {
+      const step = nextPos.value
+      if (!step) return ""
+      return step.item === playingIndex.value
+        ? playingFiles.value[step.file]?.path.split("/").pop() ?? ""
+        : items.value[step.item]?.title ?? ""
+    })
 
     /**
      * 播放器占位图。
@@ -219,7 +224,6 @@ export default defineComponent({
         }
 
         const state = stateResp.code === 200 ? stateResp.data : null
-        watchSession.end(lastSeenSeconds)
         positions.value = Object.fromEntries(entries.map(row => [row.file_id, row.position_seconds]))
         if (target.id !== playingItemId.value) watchedFiles.clear()
         for (const row of entries) if (row.watched) watchedFiles.add(row.file_id)
@@ -231,13 +235,8 @@ export default defineComponent({
         playerSrc.value = rawLink(file.path, link.data.raw_url, link.data.sign)
         // 缩略图占位图复用同一份签名（签名与路径绑定，无需再打一次 fs/get）
         playerSign.value = link.data.sign ?? ""
-        lastSavedSeconds = resumeSeconds(file.id, safeFile === 0, byFile, state?.progress_seconds ?? 0)
-        lastSeenDuration = 0
-        lastSeenSeconds = lastSavedSeconds
-        lastSavedAt = 0
-        startAt.value = lastSavedSeconds
-        // 换集 = 新的一段会话（tracker 先把上一段收尾）
-        watchSession.start(target.id, file.id, startAt.value)
+        startAt.value = resumeSeconds(file.id, safeFile === 0, byFile, state?.progress_seconds ?? 0)
+        playback.start({ itemId: target.id, fileId: file.id, startAt: startAt.value, path: file.path })
       } finally {
         opening.value = false
         // 新播放器挂载完再放行进度；提前放行会把旧播放器卸载时的那次 emit 记到新条目上
@@ -250,68 +249,19 @@ export default defineComponent({
     function closePlayer() {
       generation++
       clearTracks()
-      watchSession.end(lastSeenSeconds)
-      void flushProgress()
+      playback.finish()
       playingItemId.value = 0
       playingFiles.value = []
       filePos.value = 0
       playerSrc.value = ""
       playerSign.value = ""
       startAt.value = 0
-      lastSeenSeconds = 0
-      lastSavedSeconds = 0
-    }
-
-    /** 离开播放器/离开页面时把最后位置补写一次（播放器自己也会 emit，节流保证不重复）。 */
-    async function flushProgress() {
-      const id = playingItemId.value
-      if (!id || switching.value || lastSeenSeconds <= 0) return
-      if (Math.abs(lastSeenSeconds - lastSavedSeconds) < 2) return
-      await saveProgress(lastSeenSeconds)
-    }
-
-    async function saveProgress(seconds: number) {
-      const id = playingItemId.value
-      if (!id) return
-      lastSeenSeconds = seconds
-      lastSavedSeconds = seconds
-      lastSavedAt = Date.now()
-      // 心跳与进度同频：一个记"看到哪"，一个记"看了多久"。
-      // 片长搭这趟车送出去——服务端算最远/离开比例要用它当分母。
-      watchSession.beat(seconds, lastSeenDuration)
-      // 进度是后台写：失败不弹错（下一次节流还会再写一次），但也不静默吞掉状态
-      await mediaUpdateState(id, { progress_seconds: Math.floor(seconds) })
-    }
-
-    function onProgress(seconds: number, duration = 0) {
-      if (!playingItemId.value || switching.value || !watchSession.active) return
-      if (duration > 0) lastSeenDuration = duration
-      lastSeenSeconds = seconds
-      const now = Date.now()
-      const moved = Math.abs(seconds - lastSavedSeconds) >= SAVE_INTERVAL_SECONDS
-      if (!moved || now - lastSavedAt < SAVE_INTERVAL_SECONDS * 1000) return
-      void saveProgress(seconds)
-    }
-
-    /** 片长一到手就交给跟踪器：续播起播那一发上报还没有分母，补这一发比例才准。 */
-    function onDuration(duration: number) {
-      lastSeenDuration = duration > 0 ? duration : 0
-      if (watchSession.active) watchSession.setDuration(duration)
-    }
-
-    /** 用户拖进度条：只计数，搭下一次心跳的车送出去。 */
-    function onSeek() {
-      watchSession.seek()
     }
 
     function onCompleted() {
       const current = playingItemId.value
-      const file = playingFiles.value[filePos.value]
-      if (!file) return
-      watchedFiles.add(file.id)
-      positions.value[file.id] = 0
-      watchSession.end(lastSeenSeconds, true)
-      lastSavedSeconds = lastSeenSeconds = 0
+      if (!playingFiles.value[filePos.value]) return
+      playback.complete()
       if (current && playingFiles.value.every(entry => watchedFiles.has(entry.id))) {
         // 看完：标记 watched 且进度清零，避免「看完了还从 47 分钟续播」
         void mediaUpdateState(current, { watched: true, progress_seconds: 0 }).then((resp) => {
@@ -343,8 +293,6 @@ export default defineComponent({
     onUnmounted(() => {
       generation++
       loadId++
-      watchSession.end(lastSeenSeconds)
-      void flushProgress()
     })
 
     /**
@@ -484,6 +432,8 @@ export default defineComponent({
           {playerSrc.value && active ? (
             <MediaPlayer
               src={playerSrc.value}
+              nextLabel={nextLabel.value}
+              externalPlayers={externalPlayers.value}
               startAt={startAt.value}
               autoplay={true}
               poster={playerPoster.value}
@@ -510,10 +460,10 @@ export default defineComponent({
               hasNext={Boolean(nextPos.value)}
               onPrev={previous}
               onNext={next}
-              onProgress={onProgress}
-              onPaused={(seconds: number) => { if (watchSession.active && !switching.value) void saveProgress(seconds) }}
-              onDuration={onDuration}
-              onSeek={onSeek}
+              onProgress={(seconds, duration) => { if (!switching.value) playback.progress(seconds, duration) }}
+              onPaused={(seconds) => { if (!switching.value) playback.pause(seconds) }}
+              onDuration={playback.setDuration}
+              onSeek={playback.seek}
               onCompleted={onCompleted}
               onEnded={() => void onEnded()}
               onClose={closePlayer}

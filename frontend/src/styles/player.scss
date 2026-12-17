@@ -53,8 +53,17 @@
   max-width: none;
 }
 
-.ol-video-preview .ol-vjs-fit {
-  max-width: calc((100vh - 280px) * 16 / 9);
+.ol-preview-stage.is-video:has(.is-file-preview) { min-height: 0; }
+.ol-mediaplayer.is-file-preview:not(.is-theater) { padding: 10px; }
+.ol-preview-stage:fullscreen .is-file-preview {
+  height: 100%;
+  color: white;
+  .ol-mediaplayer-body, .ol-mediaplayer-stage, .ol-vjs-host, .ol-vjs-fit {
+    display: flex;
+    flex: 1 1 auto;
+    min-height: 0;
+  }
+  .ol-vjs-host .video-js { height: 100%; aspect-ratio: auto; }
 }
 
 /* ---- 控制条 ------------------------------------------------------------- */
@@ -1116,13 +1125,17 @@
 .ol-next-countdown {
   position: absolute; inset: auto 16px 88px auto; z-index: 12;
   background: #15171dec; color: white; padding: 10px; border-radius: 12px;
+  display: flex; align-items: center; gap: 12px; max-width: calc(100% - 32px); box-sizing: border-box;
+  button { color: inherit; cursor: pointer; white-space: nowrap; }
+  button:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  button:last-child { flex-shrink: 0; }
 }
 .ol-player-action { white-space: nowrap; font-size: 12px; cursor: pointer; }
 @media (max-width: 1100px) {
   .ol-episode-tools input[type="range"] { display: none; }
   .ol-mediaplayer.is-theater .ol-player-episodes,
   .ol-media-immersive .ol-player-episodes,
-  .ol-mediaplayer .ol-player-episodes:has(.ol-episode-tools) {
+  .ol-mediaplayer.has-episodes .ol-player-episodes:has(.ol-episode-tools) {
     position: fixed; inset: auto 0 0; z-index: 100; box-sizing: border-box; max-width: 100%;
     display: flex; max-height: 56dvh; color: white; background: #15171dfc;
     border-radius: 18px 18px 0 0;

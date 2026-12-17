@@ -2471,13 +2471,23 @@ html.dark .olm-side {
   input:not([type=checkbox]), select { padding: 8px; border: 1px solid #8886; border-radius: 6px; max-width: 100%; }
 }
 .ol-custom-fields { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 12px 0; }
+.ol-home-section-setting { display: inline-flex; gap: 6px; align-items: center; }
 .ol-custom-fields input:not([type=checkbox]) { padding: 6px; border: 1px solid #8886; border-radius: 6px; }
 
 .ol-card-actions {
   position: absolute; bottom: 8px; right: 8px; z-index: 3; color: white;
   background: #10141dbb; padding: 5px 10px; border-radius: 16px;
 }
-.ol-action-list[open] { display: grid; width: min(360px, 92vw); gap: 10px; }
+.ol-media-poster .ol-media-progress { left: 6px; right: 52px; width: fit-content; max-width: calc(100% - 58px); }
+.ol-action-list[open] {
+  display: grid; width: min(440px, 92vw); gap: 10px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  header, select, small { grid-column: 1 / -1; min-width: 0; }
+  header { margin: 0 0 6px; flex-wrap: nowrap; }
+  small { line-height: 1.6; }
+  > button { min-width: 0; white-space: normal; height: auto; min-height: 38px; }
+  @media (max-width: 440px) { grid-template-columns: minmax(0, 1fr); padding: 16px; }
+}
 
 .ol-profile-issue {
   border-top: 1px solid var(--ol-border-faint);

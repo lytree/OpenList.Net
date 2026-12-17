@@ -138,7 +138,7 @@ export const fsPlaybackPlan = (
     ...(options.password ? { password: options.password } : {}),
     ...(options.sign ? { sign: options.sign } : {}),
     ...capabilities,
-  })
+  }, { timeout: 6000 })
 
 export const fsList = (
   path = "/",

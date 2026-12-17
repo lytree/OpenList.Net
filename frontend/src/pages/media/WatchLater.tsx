@@ -106,6 +106,7 @@ export default defineComponent({
         ) : (
           <>
             <MediaGrid
+              onChanged={() => void load()}
               items={items.value}
               favoriteIds={[...favoriteIds.value]}
               removeLabel={t("media.remove")}

@@ -1,4 +1,4 @@
-import { actions } from "./PlaybackQueue"
+import MediaActions from "./MediaActions"
 import { defineComponent, onUnmounted, ref, type PropType } from "vue"
 import { Star, StarFilled, VideoCamera, VideoPlay } from "~/ui/icons"
 import { UiCheckbox, UiEmpty, UiIcon, UiTag } from "~/ui"
@@ -8,6 +8,7 @@ import {
   mediaItemStreamLink,
   mediaListItemFiles,
   type MediaItem,
+  type UserMediaState,
 } from "~/api/media"
 import { t } from "~/i18n"
 
@@ -25,6 +26,7 @@ export default defineComponent({
   name: "MediaGrid",
   props: {
     items: { type: Array as PropType<MediaItem[]>, default: () => [] },
+    hiddenFields: { type: Array as PropType<string[]>, default: () => [] },
     /** 已收藏的条目 id（父组件持有，切换后回传刷新）。 */
     favoriteIds: { type: Array as PropType<number[]>, default: () => [] },
     /**
@@ -61,10 +63,12 @@ export default defineComponent({
   emits: {
     open: (_item: MediaItem) => true,
     favorite: (_item: MediaItem) => true,
+    changed: (_state: UserMediaState) => true,
     remove: (_item: MediaItem) => true,
     select: (_item: MediaItem) => true,
   },
   setup(props, { emit }) {
+    const actions = ref<MediaItem>()
     /** 海报加载失败的条目：换成占位块而不是裂图（无 sidecar 的条目很常见）。 */
     const broken = ref<Set<number>>(new Set())
 
@@ -126,12 +130,20 @@ export default defineComponent({
       const favoriteSet = new Set(props.favoriteIds)
       const selectedSet = new Set(props.selectedIds)
       const strip = props.layout === "strip"
+      const show = (key: string) => !props.hiddenFields.includes(key)
+      const current = actions.value
       return (
         <div class={strip ? "ol-media-strip" : "ol-media-grid"}>
+          {current && <MediaActions key={"actions-" + current.id} item={current}
+            favorite={favoriteSet.has(current.id)} showFavorite={props.showFavorite}
+            onFavorite={() => emit("favorite", current)} onChanged={state => emit("changed", state)}
+            onClose={() => actions.value = undefined} />}
           {props.items.map((item) => {
             const fav = favoriteSet.has(item.id)
             const selected = selectedSet.has(item.id)
-            const progress = props.progressSeconds[item.id] ?? 0
+            const progress = show("progress") ? props.progressSeconds[item.id] ?? 0 : 0
+            const year = show("year") && item.year
+            const code = show("code") && item.code
             return (
               <div
                 key={item.id}
@@ -213,7 +225,7 @@ export default defineComponent({
                   ) : null}
                   {!props.selectable && <button type="button" class="ol-card-actions" aria-label={t("media.q_options")}
                     onClick={e => { e.stopPropagation(); stopPreview(); actions.value = item }}>•••</button>}
-                  {item.rating ? <span class="ol-media-rating">★ {item.rating.toFixed(1)}</span> : null}
+                  {show("rating") && item.rating && !props.removeLabel && !props.selectable ? <span class="ol-media-rating">★ {item.rating.toFixed(1)}</span> : null}
                   {progress > 0 ? (
                     <span class="ol-media-progress">
                       {t("media.minutes_value", { minutes: Math.max(1, Math.round(progress / 60)) })}
@@ -237,11 +249,11 @@ export default defineComponent({
                 </div>
                 <div class="ol-media-card-sub">
                   <span class="ol-media-card-meta-line">
-                    {item.year ? <span>{item.year}</span> : null}
-                    {item.year && item.code ? <span class="ol-media-dot">·</span> : null}
-                    {item.code ? <span class="ol-media-code">{item.code}</span> : null}
+                    {year ? <span>{year}</span> : null}
+                    {year && code ? <span class="ol-media-dot">·</span> : null}
+                    {code ? <span class="ol-media-code">{code}</span> : null}
                   </span>
-                  {statusTag(item) ? (
+                  {show("status") && statusTag(item) ? (
                     <UiTag size="sm" type="warning">
                       {statusTag(item)}
                     </UiTag>

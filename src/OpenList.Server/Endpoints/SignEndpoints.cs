@@ -87,7 +87,8 @@ public static class SignEndpoints
             if (!await IsAllowedAsync(signs, fullPath, sign, ctx)) return Results.Unauthorized();
             if (IsThumbRequest(type))
                 return await ThumbnailAsync(thumbs, fullPath, w, h, at, fmt, q, ctx, head: false);
-            if (type is "remux" or "audio" or "vtt")
+            // 旧播放器按 track 选轨，播放决策使用 a / fmt（无音轨时可省略 a）。
+            if (type == "vtt" || ((type is "remux" or "audio") && ctx.Request.Query.ContainsKey("track")))
             {
                 if (!int.TryParse(ctx.Request.Query["track"], out var track)) return Results.BadRequest();
                 ctx.Response.ContentType = type == "vtt" ? "text/vtt; charset=utf-8" : "video/mp4";

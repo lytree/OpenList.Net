@@ -224,8 +224,16 @@ export default defineComponent({
       const media = { ...base, playlist: playlist.value, playlistPlay }
       // 剧院模式只有视频预览实现；图片预览没有这套排布，别把控制它的 prop 递过去
       if (mediaKind.value !== "video") return media
+      // 视频连播跳过海报和截图，导航仍使用宿主混合列表的原始下标。
+      const videos = playlist.value.map((item, index) => ({ item, index }))
+        .filter(({ item }) => item.name === props.obj.name || isMediaKind(item, "video", typeExts.value))
       return {
         ...media,
+        playlist: videos.map(row => row.item),
+        playlistPlay: (index: number) => {
+          const row = videos[index]
+          if (row) playlistPlay(row.index)
+        },
         theater: theater.value,
         onTheaterChange: (open: boolean) => (theater.value = open),
       }

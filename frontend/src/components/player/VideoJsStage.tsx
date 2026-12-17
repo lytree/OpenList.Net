@@ -20,8 +20,9 @@ import DanmakuPanel from "./DanmakuPanel"
 import QualityPanel from "./QualityPanel"
 import { CONTROL_BAR_CHILDREN, installPlayerSkin } from "./skin"
 import type { PlayerSubtitleTrack } from "./types"
-import { resolveVideo, type VideoQualityOption, type VideoQualitiesData } from "~/api/fs"
-import { guessType, sourceForAttempt, sourceType, SWITCH_RETRY_DELAYS } from "./playbackSource"
+import { fsPlaybackPlan, resolveVideo, type VideoQualityOption, type VideoQualitiesData } from "~/api/fs"
+import { detectPlaybackCapabilities, extractSignFromSource, resolveInitialQuality, resolveOriginalSource, sourceMimeType } from "./playbackPlan"
+import { sourceForAttempt, SWITCH_RETRY_DELAYS } from "./playbackSource"
 import { useSpritePreview } from "./useSpritePreview"
 import { createPlayerShortcuts } from "./usePlayerShortcuts"
 import { subtitleCssVars } from "./subtitleStyle"
@@ -173,34 +174,69 @@ export default defineComponent({
       })
     }
 
-    async function loadQualities() {
-      const path = props.filePath
-      const ticket = ++qualityRequest
-      probe.value = undefined
-      audioIndex.value = 0
-      burnIndex.value = -1
-      qualityMode.value = "original"
-      qualityReason.value = null
-      if (!path || props.src.includes("/api/media/items/")) {
-        qualities.value = []
-        syncControlStates()
-        return
-      }
-      const resp = await resolveVideo(path, props.itemId, props.fileId)
-      if (ticket !== qualityRequest) return
-      probe.value = resp.code === 200 ? resp.data?.probe : undefined
-      qualityMode.value = resp.code === 200 ? (resp.data?.mode ?? "original") : "original"
-      qualityReason.value = resp.code === 200 ? (resp.data?.reason ?? null) : null
-      suggested.value = resp.data?.mode ?? "original"
-      syncTracks()
+    let plannedStream: { id: string; url: string; container: string } | null = null
+    let hlsSource = ""
+    let waitingForSource = true
+
+    async function loadQualities(ticket: number) {
+      const resp = await resolveVideo(props.filePath, props.itemId, props.fileId).catch(() => null)
+      if (ticket !== qualityRequest || resp?.code !== 200 || !resp.data) return
+      probe.value = resp.data.probe
+      qualityMode.value = resp.data.mode ?? "original"
+      qualityReason.value = resp.data.reason ?? null
+      suggested.value = resp.data.mode ?? "original"
       const preferred = localStorage.getItem("media.audioLanguage")
       audioIndex.value = probe.value?.audio.find(a => preferred && a.language === preferred)?.index ?? 0
-      qualities.value = resp.code === 200 && resp.data?.enabled ? (resp.data?.qualities ?? []) : []
+      qualities.value = resp.data.enabled ? (resp.data.qualities ?? []) : []
       syncControlStates()
+      syncTracks()
+    }
+
+    async function openSource() {
+      const p = player
+      if (!p) return
+      const ticket = ++qualityRequest
+      ++switchSeq
+      waitingForSource = true
+      p.pause()
+      plannedStream = null
+      hlsSource = props.src
+      probe.value = undefined
+      qualities.value = []
+      audioIndex.value = 0
+      burnIndex.value = -1
+      qualityMode.value = suggested.value = qualityId.value = "original"
+      qualityReason.value = null
+      syncControlStates()
+      // 游客媒体流沿用媒体库授权，不能改走文件门面的 /p 地址。
+      if (props.filePath && !props.src.includes("/api/media/items/")) {
+        void loadQualities(ticket)
+        const resp = await fsPlaybackPlan(props.filePath, detectPlaybackCapabilities(), {
+          sign: extractSignFromSource(props.src),
+        }).catch(() => null)
+        if (ticket !== qualityRequest) return
+        const plan = resp?.code === 200 ? resp.data : null
+        if (plan?.ok && plan.available && plan.url) {
+          if (plan.mode === "remux" || plan.mode === "audio_transcode") {
+            qualityId.value = plan.mode === "remux" ? "remux" : "audio"
+            plannedStream = {
+              id: qualityId.value,
+              url: resolveOriginalSource(props.src, plan),
+              container: plan.container?.toUpperCase() || "MP4",
+            }
+          } else if (plan.mode === "video_transcode") {
+            hlsSource = plan.url
+            qualityId.value = plan.qualityId ? resolveInitialQuality(plan) : "auto"
+          }
+        }
+      }
+      syncControlStates()
+      switchSource(qualityId.value, { time: 0, play: props.autoplay })
     }
 
     /** 当前档位的显示名（原画 / 1080P），用于控制条按钮。 */
     function qualityLabel(): string {
+      if (plannedStream?.id === qualityId.value) return plannedStream.container
       if (qualityId.value === "audio" || qualityId.value === "remux") return "MP4"
       if (qualityId.value === "auto") return t("media.auto_quality")
       if (qualityId.value === "original") return t("media.quality_original")
@@ -239,10 +275,14 @@ export default defineComponent({
       const p = player
       if (!p) return
       const seq = context.seq
-      p.src({
-        src: sourceForAttempt(props.src, context.qualityId, context.attempt, audioIndex.value, burnIndex.value),
-        type: sourceType(props.src, context.qualityId),
-      })
+      const id = context.qualityId
+      const stream = id === "remux" || id === "audio"
+      // 决策地址保留服务端选定的容器和音轨，手动切回原画仍使用原始地址。
+      const src = plannedStream?.id === id
+        ? sourceForAttempt(plannedStream.url, "original", context.attempt, 0, -1)
+        : sourceForAttempt(stream || id === "original" ? props.src : hlsSource, id,
+            context.attempt, audioIndex.value, burnIndex.value)
+      p.src({ src, type: sourceMimeType(src) })
       p.one("loadedmetadata", () => {
         if (seq !== switchSeq) return
         if (context.restore > 0) {
@@ -252,7 +292,7 @@ export default defineComponent({
             // 元数据刚到位时个别浏览器会拒绝 seek，忽略即可
           }
         }
-        p.playbackRate(context.rate)
+        if (context.restore > 0) p.playbackRate(context.rate)
         if (context.wasPlaying) requestPlay(p)
       })
     }
@@ -279,6 +319,7 @@ export default defineComponent({
 
       if (context.qualityId !== "original") {
         const failed = context.qualityId
+        if (suggested.value === failed) suggested.value = "original"
         qualityId.value = "original"
         qualityOpen.value = false
         syncControlStates()
@@ -286,7 +327,6 @@ export default defineComponent({
         switchSource("original", {
           time: context.restore,
           play: context.wasPlaying,
-          consumeStart: true,
         })
         return
       }
@@ -657,7 +697,6 @@ export default defineComponent({
             },
           },
         },
-        sources: [{ src: props.src, type: guessType(props.src) }],
       })
       const p = player
 
@@ -687,8 +726,7 @@ export default defineComponent({
 
         resizeObserver = new ResizeObserver(() => applyRotation())
         resizeObserver.observe(p.el())
-        void loadQualities()
-        if (props.autoplay) requestPlay(p)
+        void openSource()
       })
 
       // 三个自定义按钮只抛意图，状态全在 Vue 这一侧
@@ -707,11 +745,12 @@ export default defineComponent({
         panelOpen.value = !panelOpen.value
       })
       p.on("olquality:toggle", () => {
-        if (qualities.value.length > 0) qualityOpen.value = !qualityOpen.value
+        if (active.seq === switchSeq && qualities.value.length > 0) qualityOpen.value = !qualityOpen.value
       })
 
       p.on("loadedmetadata", () => {
-        if (player !== p) return
+        if (player !== p || active.seq !== switchSeq) return
+        waitingForSource = false
         const length = durationOf()
         if (length > 0) emit("loaded", length)
         if (!startAtConsumed) {
@@ -745,7 +784,7 @@ export default defineComponent({
         if (rate > 0 && props.rates.includes(rate)) p.playbackRate(rate)
       })
       p.on("timeupdate", () => {
-        if (player !== p) return
+        if (player !== p || waitingForSource) return
         tools.tick()
         const seconds = p.currentTime() ?? 0
         if (!seconds) return
@@ -753,18 +792,18 @@ export default defineComponent({
       })
 
       p.on("seeking", () => {
-        if (player === p) emit("seek")
+        if (player === p && !waitingForSource) emit("seek")
       })
       p.on("pause", () => {
-        if (player === p && !p.ended() && (p.currentTime() || 0) > 0) emit("paused", p.currentTime() || 0)
+        if (player === p && !waitingForSource && !p.ended() && (p.currentTime() || 0) > 0) emit("paused", p.currentTime() || 0)
       })
       p.on("playing", () => emit("progressResume"))
       p.on("ended", () => {
-        if (player === p) emit("ended")
+        if (player === p && !waitingForSource) emit("ended")
       })
       p.on("error", () => {
         // 初次加载产生的 error 也走同一条恢复链路：重试 → 降级 → 报错。
-        if (player === p) onSourceError(switchSeq)
+        if (player === p && active.seq === switchSeq) onSourceError(switchSeq)
       })
       p.on("fullscreenchange", onFullscreenChange)
 
@@ -773,7 +812,7 @@ export default defineComponent({
     })
 
     watch(
-      () => props.src,
+      [() => props.src, () => props.filePath],
       () => {
         const p = player
         if (!p) return
@@ -783,12 +822,8 @@ export default defineComponent({
         sprite.reset()
         // 换片源后旧的在线弹幕不再属于这一集；本地那份由父组件换掉
         onlineDanmaku.value = []
-        // 清晰度跟着片源走：新的一集回到原画，再按新文件重新查询可用档位
-        qualityId.value = "original"
         qualityOpen.value = false
-        void loadQualities()
-        // 切集从 0 开始（续播位置由父组件通过 startAt 给），播放态跟 autoplay 走
-        switchSource("original", { time: 0, play: props.autoplay })
+        void openSource()
         p.poster(props.poster || "")
         syncTracks()
         sprite.ensure()
@@ -830,7 +865,7 @@ export default defineComponent({
       () => props.startAt,
       (value) => {
         const p = player
-        if (!p || startAtConsumed || value <= 5) return
+        if (!p || waitingForSource || startAtConsumed || value <= 5) return
         const length = durationOf()
         if (length <= 0 || value >= length - 10) return
         // 用户已经自己开始看了就别抢回续播点
@@ -864,6 +899,8 @@ export default defineComponent({
     })
 
     onBeforeUnmount(() => {
+      ++qualityRequest
+      ++switchSeq
       sprite.dispose()
       if (clickTimer) {
         clearTimeout(clickTimer)
@@ -993,7 +1030,7 @@ export default defineComponent({
               audioIndex.value = index
               const lang = probe.value?.audio[audioIndex.value]?.language
               localStorage.setItem("media.audioLanguage", lang ?? "")
-              if (qualityId.value === "original") applyQuality("auto")
+              if (qualityId.value === "original" || plannedStream?.id === qualityId.value) applyQuality("auto")
               else switchSource(qualityId.value, { consumeStart: true })
             }}
             onBurn={(index: number) => {

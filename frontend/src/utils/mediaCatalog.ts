@@ -6,6 +6,26 @@
  * 手工点击验证，抽出来才能被单测钉住（见 mediaCatalog.spec.ts）。
  */
 
+export function episodeNumbers(name: string) {
+  const match = name.match(/S(\d{1,3})[ ._-]*E(\d{1,4})/i) || name.match(/第(\d+)季.*?第(\d+)集/)
+  return match ? { season: String(Number(match[1])), episode: Number(match[2]) } : null
+}
+
+/** 仅提示同季已知最大集号之前的空缺，不推断总集数。 */
+export function episodeGaps(names: string[], season: string) {
+  const ids = new Set<number>()
+  let last = 0
+  for (const name of names) {
+    const parts = episodeNumbers(name)
+    if (!parts || parts.season !== season) continue
+    ids.add(parts.episode)
+    last = Math.max(last, parts.episode)
+  }
+  const missing: number[] = []
+  for (let i = 1; i < last && missing.length < 20; i++) if (!ids.has(i)) missing.push(i)
+  return missing
+}
+
 /** 把 `from` 位置的元素移动到 `to`，越界索引自动收敛到端点；返回新数组。 */
 export function moveInArray<T>(list: readonly T[], from: number, to: number): T[] {
   const next = [...list]

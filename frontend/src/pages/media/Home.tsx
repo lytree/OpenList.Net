@@ -22,6 +22,7 @@ import {
   type MediaItem,
 } from "~/api/media"
 import MediaGrid from "~/components/MediaGrid"
+import { moveInArray } from "~/utils/mediaCatalog"
 import { useUserStore } from "~/stores/user"
 import { useSettingsStore } from "~/stores/settings"
 import { t } from "~/i18n"
@@ -71,7 +72,7 @@ export default defineComponent({
       if (!user.isLogin || ids.length === 0) return
       const resp = await mediaBatchStates(ids)
       if (resp.code !== 200) return
-      const set = new Set(favoriteIds.value)
+      const set = new Set<number>()
       const progress: Record<number, number> = {}
       for (const state of resp.data ?? []) {
         if (state.favorite) set.add(state.item_id)
@@ -147,6 +148,9 @@ export default defineComponent({
         if (next) rollback.delete(item.id)
         else rollback.add(item.id)
         favoriteIds.value = rollback
+      } else {
+        const others = recentlyFavorited.value.filter(row => row.id !== item.id)
+        recentlyFavorited.value = next ? [item, ...others].slice(0, LIMIT) : others
       }
     }
 
@@ -248,7 +252,14 @@ export default defineComponent({
       void router.push({ name: "media-library", query })
     }
 
-    const sections = ["continue_watching", "tab_later", "home_recent", "home_favorites"]
+    const defaults = ["continue_watching", "tab_later", "home_recent", "home_favorites"]
+    const savedOrder = localStorage.getItem("media.home.order")?.split(",") ?? []
+    const sections = ref([...new Set([...savedOrder.filter(key => defaults.includes(key)), ...defaults])])
+    function moveSection(index: number, step: number) {
+      const order = moveInArray(sections.value, index, index + step)
+      sections.value = order
+      localStorage.setItem("media.home.order", order.join(","))
+    }
     const hidden = ref(localStorage.getItem("media.home.hidden")?.split(",").filter(Boolean) ?? [])
     function toggleSection(key: string) {
       hidden.value = hidden.value.includes(key) ? hidden.value.filter(k => k !== key) : [...hidden.value, key]
@@ -256,14 +267,15 @@ export default defineComponent({
     }
 
     function renderSection(
-      title: string,
+      key: string,
       items: MediaItem[],
       layout: "grid" | "strip",
       onMore?: () => void,
     ) {
-      if (items.length === 0 || hidden.value.some(key => title === t("media." + key))) return null
+      if (items.length === 0 || hidden.value.includes(key)) return null
+      const title = t("media." + key)
       return (
-        <section class="ol-media-section">
+        <section key={key} class="ol-media-section">
           <div class="ol-media-section-head">
             <div class="ol-media-section-title">
               {title}
@@ -283,6 +295,7 @@ export default defineComponent({
             showFavorite={canFavorite}
             onOpen={openItem}
             onFavorite={(item: MediaItem) => void toggleFavorite(item)}
+            onChanged={() => void load()}
           />
         </section>
       )
@@ -456,27 +469,24 @@ export default defineComponent({
             ) : null}
             <details>
               <summary>{t("media.home_sections")}</summary>
-              <div class="ol-custom-fields">{sections.map(key => <label>
-                <input type="checkbox" checked={!hidden.value.includes(key)} onChange={() => toggleSection(key)} /> {t("media." + key)}
-              </label>)}</div>
+              <div class="ol-custom-fields">{sections.value.map((key, index) => (
+                <div key={key} class="ol-home-section-setting">
+                  <label><input type="checkbox" checked={!hidden.value.includes(key)} onChange={() => toggleSection(key)} /> {t("media." + key)}</label>
+                  <UiButton size="small" disabled={!index} aria-label={t("media.section_up") + " · " + t("media." + key)}
+                    onClick={() => moveSection(index, -1)}>↑</UiButton>
+                  <UiButton size="small" disabled={index === sections.value.length - 1} aria-label={t("media.section_down") + " · " + t("media." + key)}
+                    onClick={() => moveSection(index, 1)}>↓</UiButton>
+                </div>
+              ))}</div>
             </details>
-            {/* 「继续观看」用横滑条：它是「接着上次看」的临时状态，不该占满整屏 */}
-            {renderSection(
-              t("media.continue_watching"),
-              continueWatching.value,
-              "strip",
-              () => void router.push({ name: "media-history" }),
-            )}
-            {user.isLogin &&
-              renderSection(t("media.tab_later"), watchLater.value, "strip", () =>
-                void router.push({ name: "media-watch-later" }),
-              )}
-            {renderSection(t("media.home_recent"), recentlyAdded.value, "grid", () =>
-              openLibrary({ sort: "created" }),
-            )}
-            {renderSection(t("media.home_favorites"), recentlyFavorited.value, "grid", () =>
-              openLibrary({ state: "favorite" }),
-            )}
+            {sections.value.map(key => {
+              if (key === "continue_watching") return renderSection(key, continueWatching.value, "strip",
+                () => void router.push({ name: "media-history" }))
+              if (key === "tab_later") return user.isLogin && renderSection(key, watchLater.value, "strip",
+                () => void router.push({ name: "media-watch-later" }))
+              if (key === "home_recent") return renderSection(key, recentlyAdded.value, "grid", () => openLibrary({ sort: "created" }))
+              return renderSection(key, recentlyFavorited.value, "grid", () => openLibrary({ state: "favorite" }))
+            })}
           </>
         )}
       </div>
