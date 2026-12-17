@@ -49,6 +49,32 @@ internal static class TagEndpoints
         g.MapPost("/items/{id:long}/tags", async (long id, ClaimsPrincipal principal, SetItemTagsReq req, IMediaTagService tags) =>
             Results.Ok(await tags.SetItemTagsAsync(id, req.Tags ?? [], principal.ToUser())));
 
+        // POST /api/media/items/tags/batch — 批量加/减标签 {item_ids, add?, remove?}
+        // 读当前标签后按「移除已有 + 追加新增」调用 SetItemTagsAsync，单条失败即中止并原样返回原因。
+        g.MapPost("/items/tags/batch", async (ClaimsPrincipal principal, BatchItemTagsReq req, IMediaTagService tags, CancellationToken ct) =>
+        {
+            var ids = (req.ItemIds ?? []).Distinct().ToList();
+            if (ids.Count == 0) return Results.Ok(Resp<object>.Fail("item_ids is required", RespCodes.BadRequest));
+            if (ids.Count > 500) return Results.Ok(Resp<object>.Fail("at most 500 items per batch", RespCodes.BadRequest));
+            var add = (req.Add ?? []).Select(s => s.Trim()).Where(s => s.Length > 0).ToList();
+            var remove = new HashSet<string>((req.Remove ?? []).Select(s => s.Trim()).Where(s => s.Length > 0), StringComparer.OrdinalIgnoreCase);
+            if (add.Count == 0 && remove.Count == 0)
+                return Results.Ok(Resp<object>.Fail("add or remove is required", RespCodes.BadRequest));
+            var user = principal.ToUser();
+            var updated = 0;
+            foreach (var id in ids)
+            {
+                var current = await tags.ListItemTagsAsync(id, user, ct);
+                if (current.Code != 200) return Results.Ok(Resp<object>.Fail(current.Message, current.Code));
+                var names = current.Data!.Select(t => t.Name).Where(n => !remove.Contains(n)).ToList();
+                names.AddRange(add);
+                var saved = await tags.SetItemTagsAsync(id, names, user, ct);
+                if (saved.Code != 200) return Results.Ok(Resp<object>.Fail(saved.Message, saved.Code));
+                updated++;
+            }
+            return Results.Ok(Resp<object>.Ok(new { updated }));
+        });
+
         return g;
     }
 }

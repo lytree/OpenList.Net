@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using OpenList.Core.Models;
 
 namespace OpenList.Media.Domain.Abstractions;
@@ -20,6 +21,16 @@ public interface IMediaReviewService
     /// <summary>人工修正条目的关键字段（未提供的字段保持原值）。</summary>
     Task<Resp<MediaItem>> CorrectAsync(
         long itemId, MediaCorrectReq req, User user, CancellationToken ct = default);
+}
+
+/// <summary>批量人工修正请求：对选中条目应用同一组字段修正。</summary>
+public sealed class BatchCorrectReq
+{
+    /// <summary>目标条目 id 集合。</summary>
+    [JsonPropertyName("item_ids")]
+    public List<long> ItemIds { get; set; } = [];
+    /// <summary>要应用的字段修正（至少一个字段非空）。</summary>
+    public MediaCorrectReq? Patch { get; set; }
 }
 
 /// <summary>人工修正请求；字段为 null 表示不改。</summary>

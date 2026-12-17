@@ -187,7 +187,8 @@ public sealed class MediaLibraryService : IMediaLibraryService
         var fields = _db.Set<LibraryFieldValue>().Where(v => user.Id != 0 || v.Guest);
         var profile = query.LibraryId > 0 ? await _db.Set<LibraryProfile>().AsNoTracking()
             .FirstOrDefaultAsync(p => p.LibraryId == query.LibraryId, ct) : null;
-        var rules = profile is null ? [] : LibraryExtraction.Fields(profile).Where(f => user.Id != 0 || f.Guest).ToArray();
+        var rules = profile is null ? [] : LibraryExtraction.Fields(profile)
+            .Where(f => f.Enabled && (user.Id != 0 || f.Guest)).ToArray();
         foreach (var (key, raw) in query.Filters ?? [])
         {
             var expected = raw.Trim().ToLowerInvariant();

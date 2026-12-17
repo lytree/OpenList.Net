@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using OpenList.Core.Models;
 using OpenList.Core.Security;
 using OpenList.Media.Domain.Abstractions;
 
@@ -25,6 +26,27 @@ internal static class ReviewEndpoints
         g.MapPost("/items/{id:long}/correct", async (
             long id, ClaimsPrincipal principal, MediaCorrectReq req, IMediaReviewService review) =>
             Results.Ok(await review.CorrectAsync(id, req, principal.ToUser())));
+
+        // POST /api/media/items/correct/batch — 批量修正关键字段（同一组改动应用到选中条目）
+        g.MapPost("/items/correct/batch", async (
+            ClaimsPrincipal principal, BatchCorrectReq req, IMediaReviewService review) =>
+        {
+            var ids = (req.ItemIds ?? []).Distinct().ToList();
+            if (ids.Count == 0) return Results.Ok(Resp<object>.Fail("item_ids is required", RespCodes.BadRequest));
+            if (ids.Count > 200) return Results.Ok(Resp<object>.Fail("at most 200 items per batch", RespCodes.BadRequest));
+            var patch = req.Patch ?? new MediaCorrectReq();
+            if (patch.Title is null && patch.Year is null && patch.Rating is null && patch.Overview is null)
+                return Results.Ok(Resp<object>.Fail("no fields to update", RespCodes.BadRequest));
+            var user = principal.ToUser();
+            var updated = 0;
+            foreach (var id in ids)
+            {
+                var result = await review.CorrectAsync(id, patch, user);
+                if (result.Code != 200) return Results.Ok(Resp<object>.Fail(result.Message, result.Code));
+                updated++;
+            }
+            return Results.Ok(Resp<object>.Ok(new { updated }));
+        });
 
         return g;
     }

@@ -2,9 +2,24 @@ import { onBeforeUnmount, ref, watch } from "vue"
 import { getToken } from "~/api/client"
 import { mediaGetFileBookmarks, mediaSaveFileBookmarks } from "~/api/media"
 import { t } from "~/i18n"
+import {
+  SUBTITLE_BACKGROUNDS,
+  SUBTITLE_FONTS,
+  parseSubtitleBackground,
+  parseSubtitleFont,
+  type SubtitleBackground,
+  type SubtitleFont,
+} from "./subtitleStyle"
+
+const MAX_AUDIO_DELAY = 3
+
+function clampDelay(value: number): number {
+  return Number.isFinite(value) ? Math.min(MAX_AUDIO_DELAY, Math.max(0, value)) : 0
+}
 
 export function usePlaybackTools(video: () => HTMLVideoElement | null, identity: () => string,
-  tracks: () => TextTrack[], finish: () => void, fileId: () => number = () => 0) {
+  tracks: () => TextTrack[], finish: () => void, fileId: () => number = () => 0,
+  diagnostics?: () => string[]) {
   const open = ref(false)
   const gestures = ref(localStorage.getItem("player.gestures") !== "off")
   const blocked = ref(localStorage.getItem("player.blocked") || "")
@@ -13,6 +28,9 @@ export function usePlaybackTools(video: () => HTMLVideoElement | null, identity:
   const second = ref(-1)
   const offset = ref(0)
   const font = ref(Number(localStorage.getItem("player.font")) || 20)
+  const subtitleFont = ref<SubtitleFont>(parseSubtitleFont(localStorage.getItem("player.subtitle_font")))
+  const subtitleBg = ref<SubtitleBackground>(parseSubtitleBackground(localStorage.getItem("player.subtitle_bg")))
+  const audioDelay = ref(clampDelay(Number(localStorage.getItem("player.audio_delay")) || 0))
   const stats = ref("")
   const jump = ref(0)
   const loop = ref(false)
@@ -124,6 +142,46 @@ export function usePlaybackTools(video: () => HTMLVideoElement | null, identity:
     const current = all[index]
     if (current) current.mode = "showing"
   })
+  /**
+   * 音画同步：把声音经 Web Audio 延迟节点再送到输出（0–3 秒）。
+   *
+   * 只有用户真的调过延迟才建立音频图：`createMediaElementSource` 会把该 video 永久改道，
+   * 且跨域直链在没有 CORS 时会被静音，所以非同源地址直接放弃（保持原声）。
+   */
+  let audioGraph: { ctx: AudioContext; delay: DelayNode } | null = null
+  let resumeAudio: (() => void) | null = null
+  function applyAudioDelay(seconds: number) {
+    const v = video()
+    if (!v) return
+    if (seconds <= 0 && !audioGraph) return
+    try {
+      if (!audioGraph) {
+        const current = v.currentSrc || v.src || ""
+        if (current) {
+          try {
+            if (new URL(current, location.href).origin !== location.origin) return
+          } catch { /* 相对地址解析失败时按同源处理 */ }
+        }
+        const ctor = window.AudioContext
+          || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+        if (!ctor) return
+        const ctx = new ctor()
+        const source = ctx.createMediaElementSource(v)
+        const delay = ctx.createDelay(MAX_AUDIO_DELAY + 0.5)
+        source.connect(delay)
+        delay.connect(ctx.destination)
+        audioGraph = { ctx, delay }
+        resumeAudio = () => { if (audioGraph?.ctx.state === "suspended") void audioGraph.ctx.resume() }
+        v.addEventListener("play", resumeAudio)
+      }
+      audioGraph.delay.delayTime.value = clampDelay(seconds)
+      if (audioGraph.ctx.state === "suspended") void audioGraph.ctx.resume()
+    } catch {
+      audioGraph = null
+    }
+  }
+  if (audioDelay.value > 0) applyAudioDelay(audioDelay.value)
+
   function tick() {
     const v = video()
     if (!v || !Number.isFinite(v.duration)) return
@@ -137,7 +195,11 @@ export function usePlaybackTools(video: () => HTMLVideoElement | null, identity:
     if (open.value) {
       const frames = v.getVideoPlaybackQuality?.()
       const buffer = v.buffered.length ? Math.max(0, v.buffered.end(v.buffered.length - 1) - v.currentTime) : 0
-      stats.value = v.videoWidth + "×" + v.videoHeight + " · Buffer " + buffer.toFixed(1) + "s · Dropped " + (frames?.droppedVideoFrames ?? "—")
+      const lines = [
+        v.videoWidth + "×" + v.videoHeight + " · Buffer " + buffer.toFixed(1) + "s · Dropped " + (frames?.droppedVideoFrames ?? "—"),
+      ]
+      if (diagnostics) lines.push(...diagnostics().filter(Boolean))
+      stats.value = lines.join("\n")
     }
   }
 
@@ -181,13 +243,20 @@ export function usePlaybackTools(video: () => HTMLVideoElement | null, identity:
     }
     touch = undefined
   }
-  onBeforeUnmount(() => window.clearTimeout(timer))
+  onBeforeUnmount(() => {
+    window.clearTimeout(timer)
+    if (resumeAudio) video()?.removeEventListener("play", resumeAudio)
+    if (audioGraph) {
+      void audioGraph.ctx.close().catch(() => undefined)
+      audioGraph = null
+    }
+  })
   const render = () => <div class="ol-play-tools" onClick={e => e.stopPropagation()} onDblclick={e => e.stopPropagation()}>
     <button type="button" aria-label={t("media.tools_title")} aria-expanded={open.value}
       onClick={() => { open.value = !open.value; tick() }}>⚙</button>
     {open.value && <div class="ol-tool-sheet">
       <strong>{t("media.tools_title")}</strong>
-      <small>{stats.value}</small>
+      <small style={{ whiteSpace: "pre-line" }}>{stats.value}</small>
       <div>
         {(["contain", "fill", "cover"] as const).map((mode, i) => <button aria-pressed={fit.value === mode} onClick={() => fit.value = mode}>
           {t(["media.tools_fit", "media.tools_fill", "media.tools_crop"][i]!)}</button>)}
@@ -220,6 +289,24 @@ export function usePlaybackTools(video: () => HTMLVideoElement | null, identity:
         font.value = Number((e.target as HTMLInputElement).value)
         localStorage.setItem("player.font", String(font.value))
       }} /></label>
+      <label>{t("media.tools_subtitle_font")} <select value={subtitleFont.value} onChange={e => {
+        subtitleFont.value = (e.target as HTMLSelectElement).value as SubtitleFont
+        localStorage.setItem("player.subtitle_font", subtitleFont.value)
+      }}>
+        {SUBTITLE_FONTS.map(id => <option value={id}>{t("media.subtitle_font_" + id)}</option>)}
+      </select></label>
+      <label>{t("media.tools_subtitle_bg")} <select value={subtitleBg.value} onChange={e => {
+        subtitleBg.value = (e.target as HTMLSelectElement).value as SubtitleBackground
+        localStorage.setItem("player.subtitle_bg", subtitleBg.value)
+      }}>
+        {SUBTITLE_BACKGROUNDS.map(id => <option value={id}>{t("media.subtitle_bg_" + id)}</option>)}
+      </select></label>
+      <label title={t("media.tools_audio_delay_hint")}>{t("media.tools_audio_delay")}
+        <input type="range" min="0" max={MAX_AUDIO_DELAY} step="0.1" value={audioDelay.value} onInput={e => {
+          audioDelay.value = clampDelay(Number((e.target as HTMLInputElement).value))
+          localStorage.setItem("player.audio_delay", String(audioDelay.value))
+          applyAudioDelay(audioDelay.value)
+        }} /> <small>{audioDelay.value.toFixed(1)}s</small></label>
       {tracks().length > 1 && <label>{t("media.tools_second")} <select value={second.value} onChange={e => second.value = Number((e.target as HTMLSelectElement).value)}>
         <option value="-1">—</option>{tracks().map((track, i) => <option value={i}>{track.label}</option>)}
       </select></label>}
@@ -229,5 +316,8 @@ export function usePlaybackTools(video: () => HTMLVideoElement | null, identity:
       }} />
     </div>}
   </div>
-  return { tick, down, move, up, blocked, render, open, gestures, mirror, fit, font, syncCues, suppress: () => Date.now() < ignoreUntil }
+  return {
+    tick, down, move, up, blocked, render, open, gestures, mirror, fit, font,
+    subtitleFont, subtitleBg, audioDelay, syncCues, suppress: () => Date.now() < ignoreUntil,
+  }
 }

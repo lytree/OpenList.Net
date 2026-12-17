@@ -37,6 +37,8 @@ export interface DanmakuSettings {
   speed: number
   /** 显示区域（占画面高度的比例）0.25–1，用来给字幕/影片主体让位。 */
   area: number
+  /** 密度 0.2–1：按内容确定性抽样，1 = 全部显示，越小同屏越清爽。 */
+  density: number
   /** 屏蔽词：命中即不显示（大小写不敏感）。 */
   blocked: string[]
 }

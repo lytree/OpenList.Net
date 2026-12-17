@@ -24,6 +24,7 @@ import { resolveVideo, type VideoQualityOption, type VideoQualitiesData } from "
 import { guessType, sourceForAttempt, sourceType, SWITCH_RETRY_DELAYS } from "./playbackSource"
 import { useSpritePreview } from "./useSpritePreview"
 import { createPlayerShortcuts } from "./usePlayerShortcuts"
+import { subtitleCssVars } from "./subtitleStyle"
 
 /**
  * Video.js 播放舞台。
@@ -126,6 +127,10 @@ export default defineComponent({
     const qualities = ref<VideoQualityOption[]>([])
     /** 当前播放档位：<c>original</c> 表示直接播原文件。 */
     const qualityId = ref("original")
+    /** 后端根据编码/容器给出的推荐播放方式（original / audio / remux / auto）。 */
+    const qualityMode = ref("original")
+    /** 转码不可用原因（not-local / ffmpeg-unavailable / probe-unavailable ...）。 */
+    const qualityReason = ref<string | null>(null)
     const qualityOpen = ref(false)
     /** 请求序号：切集很快时丢弃上一集的迟到响应。 */
     let qualityRequest = 0
@@ -174,6 +179,8 @@ export default defineComponent({
       probe.value = undefined
       audioIndex.value = 0
       burnIndex.value = -1
+      qualityMode.value = "original"
+      qualityReason.value = null
       if (!path || props.src.includes("/api/media/items/")) {
         qualities.value = []
         syncControlStates()
@@ -182,6 +189,8 @@ export default defineComponent({
       const resp = await resolveVideo(path, props.itemId, props.fileId)
       if (ticket !== qualityRequest) return
       probe.value = resp.code === 200 ? resp.data?.probe : undefined
+      qualityMode.value = resp.code === 200 ? (resp.data?.mode ?? "original") : "original"
+      qualityReason.value = resp.code === 200 ? (resp.data?.reason ?? null) : null
       suggested.value = resp.data?.mode ?? "original"
       syncTracks()
       const preferred = localStorage.getItem("media.audioLanguage")
@@ -325,9 +334,71 @@ export default defineComponent({
      * 「拉取并保存」之后父组件会把落盘的文件读回来放进 props，与在线那份完全重复，
      * 不去重就会同一句话叠两层。
      */
+    /** 码率格式化：bit/s → kbps / Mbps。 */
+    function formatBitrate(bps?: number | null): string {
+      if (!bps || bps <= 0) return "—"
+      return bps >= 1_000_000 ? (bps / 1_000_000).toFixed(2) + " Mbps" : Math.round(bps / 1000) + " kbps"
+    }
+
+    /** 推荐方式 → 原因文案 key。 */
+    function modeReasonKey(mode: string): string {
+      switch (mode) {
+        case "auto": return "media.reason_video"
+        case "audio": return "media.reason_audio"
+        case "remux": return "media.reason_remux"
+        default: return "media.reason_direct"
+      }
+    }
+
+    function unavailableReasonText(reason: string): string {
+      switch (reason) {
+        case "not-local": return t("media.unavailable_not_local")
+        case "ffmpeg-unavailable": return t("media.unavailable_no_ffmpeg")
+        case "probe-unavailable": return t("media.unavailable_probe")
+        case "source-too-small": return t("media.unavailable_small")
+        case "not-found": return t("media.unavailable_missing")
+        default: return reason
+      }
+    }
+
+    /** 诊断面板的媒体域附加信息：码率、播放方式与转码原因。 */
+    function diagnostics(): string[] {
+      const info = probe.value
+      const current = qualities.value.find((entry) => entry.id === qualityId.value)
+      const streamBitrate = current?.videoBitrateKbps ? ` → ${current.videoBitrateKbps} kbps` : ""
+      const lines = [t("media.diag_bitrate") + ": " + formatBitrate(info?.bitrate) + streamBitrate]
+
+      const id = qualityId.value
+      let modeText: string
+      let reasonText: string
+      if (id === "original") {
+        modeText = t("media.mode_original")
+        reasonText = qualityReason.value
+          ? t("media.diag_unavailable") + ": " + unavailableReasonText(qualityReason.value)
+          : t(modeReasonKey(qualityMode.value))
+      } else if (id === "audio") {
+        modeText = t("media.mode_audio")
+        reasonText = t("media.reason_audio")
+      } else if (id === "remux") {
+        modeText = t("media.mode_remux")
+        reasonText = t("media.reason_remux")
+      } else if (id === "auto") {
+        modeText = t("media.mode_hls")
+        reasonText = qualityMode.value !== "original"
+          ? t(modeReasonKey(qualityMode.value))
+          : t("media.reason_manual_auto")
+      } else {
+        modeText = t("media.mode_hls_manual", { quality: current?.label ?? id })
+        reasonText = t("media.reason_manual_quality")
+      }
+      lines.push(t("media.diag_mode") + ": " + modeText)
+      lines.push(t("media.diag_reason") + ": " + reasonText)
+      return lines
+    }
+
     const tools = usePlaybackTools(techVideo, () => props.fileId ? "file." + props.fileId : props.filePath,
       () => remoteTracks.map(el => (el as unknown as { track?: TextTrack }).track).filter((track): track is TextTrack => !!track), () => emit("ended"),
-      () => props.fileId)
+      () => props.fileId, diagnostics)
 
     const danmakuItems = computed<DanmakuItem[]>(() => {
       const seen = new Set<string>()
@@ -865,7 +936,11 @@ export default defineComponent({
       <div
         ref={hostRef}
         class="ol-vjs-host"
-        style={{ "--subtitle-size": tools.font.value + "px", touchAction: tools.gestures.value ? "pan-y" : "auto" }}
+        style={{
+          "--subtitle-size": tools.font.value + "px",
+          touchAction: tools.gestures.value ? "pan-y" : "auto",
+          ...subtitleCssVars(tools.subtitleFont.value, tools.subtitleBg.value),
+        }}
         onPointermove={tools.move}
         onPointerup={e => { tools.up(e); if (tools.suppress() && clickTimer) clearTimeout(clickTimer) }}
         onPointercancel={tools.up}

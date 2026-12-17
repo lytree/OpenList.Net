@@ -147,6 +147,16 @@ export const mediaCorrectItem = (
 ): Promise<Resp<MediaItem>> =>
   http.post<MediaItem>(`/media/items/${itemId}/correct`, req) as Promise<Resp<MediaItem>>
 
+/** 批量人工修正：把同一组字段修正应用到选中条目。 */
+export const mediaBatchCorrectItems = (
+  itemIds: number[],
+  patch: MediaCorrectReq,
+): Promise<Resp<{ updated: number }>> =>
+  http.post<{ updated: number }>("/media/items/correct/batch", {
+    item_ids: itemIds,
+    patch,
+  }) as Promise<Resp<{ updated: number }>>
+
 // ---- 播放书签 / 片头片尾 --------------------------------------------------
 
 /** 单个文件的书签与片头片尾跳过秒数（`GET /media/files/{id}/bookmarks`）。 */

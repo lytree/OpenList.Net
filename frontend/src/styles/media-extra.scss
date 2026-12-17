@@ -2484,6 +2484,25 @@ html.dark .olm-side {
   padding-top: var(--ol-space-2);
 }
 
+.ol-organize-preview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ol-space-2);
+}
+
+.ol-organize-preview-row {
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr);
+  gap: var(--ol-space-2);
+  align-items: start;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.ol-organize-preview-row .ol-mono {
+  overflow-wrap: anywhere;
+}
+
 .ol-sized-grid .ol-media-grid { grid-template-columns: repeat(auto-fill, minmax(min(var(--card-width), 100%), 1fr)); }
 .ol-media-grid .ol-media-card { content-visibility: auto; contain-intrinsic-size: auto 300px; }
 .ol-media-tools { flex-wrap: wrap; }

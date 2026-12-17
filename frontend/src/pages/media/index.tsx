@@ -1,5 +1,5 @@
 import { http } from "~/api/client"
-import { computed, defineComponent, onMounted, ref, watch } from "vue"
+import { computed, defineComponent, onBeforeUnmount, onMounted, ref, watch } from "vue"
 import { useRoute, useRouter } from "vue-router"
 import { UiButton, UiEmpty, UiIcon, UiInput, UiSelect, UiSelectOption, UiTag } from "~/ui"
 import { Lock, Search, VideoCamera } from "~/ui/icons"
@@ -15,7 +15,7 @@ import {
   type MediaLibrary,
 } from "~/api/media"
 import MediaGrid from "~/components/MediaGrid"
-import FilePager from "~/pages/home/Pager"
+import { useScrollMemory } from "~/composables/useScrollMemory"
 import { useUserStore } from "~/stores/user"
 import { t } from "~/i18n"
 
@@ -200,26 +200,49 @@ export default defineComponent({
       void loadItems()
     }
 
+    /** 滚动位置记忆桶：筛选条件快照（不含页码/滚动偏移）。 */
+    const scrollBucket = ref("")
+    const loadingMore = ref(false)
+    const sentinelEl = ref<HTMLElement | null>(null)
+    let sentinelObserver: IntersectionObserver | null = null
+
+    function buildQuery(pageNumber: number): MediaItemQuery {
+      return {
+        library_id: libraryId.value || undefined,
+        page: pageNumber,
+        per_page: PAGE_SIZE,
+        fieldSort: fieldSort.value.replace(/^-/, "") || undefined,
+        fieldDescending: fieldSort.value.startsWith("-"),
+        filters: Object.keys(filters.value).length ? { ...filters.value } : undefined,
+        keyword: keyword.value.trim() || undefined,
+        sort: sort.value,
+        desc: SORTS.find((item) => item.value === sort.value)?.desc,
+        genres: genres.value.length > 0 ? genres.value.join(",") : undefined,
+        years: years.value.length > 0 ? years.value.join(",") : undefined,
+        rating_min: ratingMin.value || undefined,
+        state: state.value || undefined,
+      }
+    }
+
     let requestId = 0
     async function loadItems() {
       const current = ++requestId
       loading.value = true
+      // 每次重置加载前记下筛选桶，返回本页时按同一桶恢复滚动位置
+      scrollBucket.value = JSON.stringify({
+        library: libraryId.value,
+        state: state.value,
+        sort: sort.value,
+        fieldSort: fieldSort.value,
+        field: field.value.trim(),
+        keyword: keyword.value.trim(),
+        genres: genres.value,
+        years: years.value,
+        rating: ratingMin.value,
+        filters: filters.value,
+      })
       try {
-        const resp = await mediaListItems({
-          library_id: libraryId.value || undefined,
-          page: page.value,
-          per_page: PAGE_SIZE,
-          fieldSort: fieldSort.value.replace(/^-/, "") || undefined,
-          fieldDescending: fieldSort.value.startsWith("-"),
-          filters: Object.keys(filters.value).length ? { ...filters.value } : undefined,
-          keyword: keyword.value.trim() || undefined,
-          sort: sort.value,
-          desc: SORTS.find((item) => item.value === sort.value)?.desc,
-          genres: genres.value.length > 0 ? genres.value.join(",") : undefined,
-          years: years.value.length > 0 ? years.value.join(",") : undefined,
-          rating_min: ratingMin.value || undefined,
-          state: state.value || undefined,
-        })
+        const resp = await mediaListItems(buildQuery(page.value))
         if (current !== requestId) return
         if (resp.code === 200) {
           items.value = resp.data?.content ?? []
@@ -233,6 +256,51 @@ export default defineComponent({
         if (current === requestId) loading.value = false
       }
     }
+
+    const hasMore = computed(() => items.value.length < total.value)
+
+    /** 懒加载下一页：把新页追加到当前网格末尾，不打断已渲染的卡片。 */
+    async function loadMore() {
+      if (loading.value || loadingMore.value || !hasMore.value) return
+      const current = requestId
+      loadingMore.value = true
+      try {
+        const resp = await mediaListItems(buildQuery(page.value + 1))
+        if (current !== requestId) return
+        if (resp.code !== 200 || !resp.data) return
+        const seen = new Set(items.value.map((item) => item.id))
+        items.value = [
+          ...items.value,
+          ...(resp.data.content ?? []).filter((item) => !seen.has(item.id)),
+        ]
+        total.value = resp.data.total ?? total.value
+        page.value += 1
+        syncQuery()
+        await loadFavoriteStates(current)
+      } finally {
+        loadingMore.value = false
+      }
+    }
+
+    // 底部哨兵进入视口附近就自动加载下一页；环境不支持 IntersectionObserver 时保底靠「加载更多」按钮。
+    watch(sentinelEl, (element) => {
+      sentinelObserver?.disconnect()
+      sentinelObserver = null
+      if (!element || typeof IntersectionObserver === "undefined") return
+      sentinelObserver = new IntersectionObserver(
+        (entries) => {
+          if (entries.some((entry) => entry.isIntersecting)) void loadMore()
+        },
+        { rootMargin: "300px" },
+      )
+      sentinelObserver.observe(element)
+    })
+    onBeforeUnmount(() => sentinelObserver?.disconnect())
+
+    useScrollMemory(
+      () => scrollBucket.value,
+      () => !loading.value && !loadingMore.value && items.value.length > 0,
+    )
 
     /**
      * 收藏态不复用「首页聚合」里的 recently_favorited（那是媒体首页的数据，且只有十几条）。
@@ -315,9 +383,7 @@ export default defineComponent({
       syncQuery()
       void loadItems()
     })
-    watch(page, () => { syncQuery(); void loadItems() })
-
-    const pages = computed(() => Math.max(1, Math.ceil(total.value / PAGE_SIZE)))
+    // 页码不再单独驱动加载：初次用 URL 的 page 加载该页，之后翻页统一走 loadMore 追加。
 
     /** 题材/年份聚合为空时不渲染那两行（与现状一致）。 */
     const showFacets = computed(
@@ -702,13 +768,26 @@ export default defineComponent({
                   onFavorite={(item: MediaItem) => void toggleFavorite(item)}
                 />
 
-                <FilePager
-                  page={page.value}
-                  pageSize={PAGE_SIZE}
-                  total={total.value}
-                  pages={pages.value}
-                  onUpdate:page={(p: number) => (page.value = p)}
-                />
+                {hasMore.value ? (
+                  <div
+                    ref={sentinelEl}
+                    class="ol-media-load-more"
+                    style={{
+                      display: "flex",
+                      flexDirection: "column",
+                      alignItems: "center",
+                      gap: "6px",
+                      padding: "16px 0",
+                    }}
+                  >
+                    <UiButton size="small" loading={loadingMore.value} onClick={() => void loadMore()}>
+                      {t("media.load_more")}
+                    </UiButton>
+                    <span class="ol-field-help">
+                      {t("media.loaded_count", { loaded: items.value.length, total: total.value })}
+                    </span>
+                  </div>
+                ) : null}
               </>
             )}
           </>

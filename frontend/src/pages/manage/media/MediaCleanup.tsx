@@ -33,6 +33,7 @@ import {
 } from "~/api/media"
 import { humanSize } from "~/utils/format"
 import { t } from "~/i18n"
+import OrganizePreviewDialog from "./OrganizePreviewDialog"
 
 /**
  * 媒体库数据清理。
@@ -238,28 +239,42 @@ export default defineComponent({
       }
     }
 
-    /** 从回收站恢复：先创建预览任务，再执行移动（可在整理记录里撤销）。 */
+    /** 整理预览确认框：恢复同样先出预览（源 → 目标），确认后执行并可撤销。 */
+    const pendingOrganize = ref<MediaOperation | null>(null)
+    const organizeBusy = ref(false)
+
     async function restoreFromTrash(path: string) {
       const lib = currentLibrary.value
       if (!lib || restoreBusy.value) return
-      if (
-        !(await confirm({
-          title: t("media.cleanup.restore"),
-          description: t("media.cleanup.confirm_restore", { path }),
-        }))
-      )
-        return
       restoreBusy.value = path
       try {
         const preview = await mediaPreviewOrganize(lib.id, { trashPath: path })
         if (preview.code !== 200 || !preview.data) return toast.error(preview.message)
-        const applied = await mediaControlOperation(preview.data.id, "apply")
-        if (applied.code !== 200) return toast.error(applied.message)
-        toast.success(t("media.cleanup.restored"))
-        await Promise.all([load(), loadSelected()])
+        pendingOrganize.value = preview.data
       } finally {
         restoreBusy.value = ""
       }
+    }
+
+    async function confirmOrganize() {
+      const op = pendingOrganize.value
+      if (!op || organizeBusy.value) return
+      organizeBusy.value = true
+      try {
+        const applied = await mediaControlOperation(op.id, "apply")
+        if (applied.code !== 200) return toast.error(applied.message)
+        toast.success(t("media.cleanup.restored"))
+        pendingOrganize.value = null
+        await Promise.all([load(), loadSelected()])
+      } finally {
+        organizeBusy.value = false
+      }
+    }
+
+    function cancelOrganize() {
+      const op = pendingOrganize.value
+      pendingOrganize.value = null
+      if (op && op.state === "preview") void mediaControlOperation(op.id, "cancel")
     }
 
     /** 按任务类型与状态给出可执行动作（与后端 Control 的状态机一致）。 */
@@ -586,6 +601,14 @@ export default defineComponent({
             </VexTable>
           )}
         </UiCard>
+
+        <OrganizePreviewDialog
+          open={Boolean(pendingOrganize.value)}
+          operation={pendingOrganize.value}
+          busy={organizeBusy.value}
+          onConfirm={() => void confirmOrganize()}
+          onCancel={cancelOrganize}
+        />
       </div>
     )
   },

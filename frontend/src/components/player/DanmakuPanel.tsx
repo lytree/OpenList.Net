@@ -6,7 +6,13 @@ import {
   mediaSaveBiliDanmaku,
 } from "~/api/media"
 import { parseDanmaku } from "./danmaku/parse"
-import { danmakuSettings, resetDanmakuSettings } from "./danmaku/settings"
+import {
+  DANMAKU_PRESETS,
+  activeDanmakuPreset,
+  applyDanmakuPreset,
+  danmakuSettings,
+  resetDanmakuSettings,
+} from "./danmaku/settings"
 import type { DanmakuItem } from "./danmaku/types"
 
 /**
@@ -104,6 +110,19 @@ export default defineComponent({
             </button>
           </div>
 
+          <div class="ol-danmaku-presets">
+            {DANMAKU_PRESETS.map((preset) => (
+              <button
+                key={preset.id}
+                type="button"
+                aria-pressed={activeDanmakuPreset() === preset.id}
+                onClick={() => applyDanmakuPreset(preset.id)}
+              >
+                {t(preset.labelKey)}
+              </button>
+            ))}
+          </div>
+
           <label class="ol-danmaku-row">
             <span>{t("global.danmaku_opacity")}</span>
             <input
@@ -153,6 +172,19 @@ export default defineComponent({
               value={danmakuSettings.area}
               onInput={(event: Event) =>
                 (danmakuSettings.area = Number((event.target as HTMLInputElement).value))
+              }
+            />
+          </label>
+          <label class="ol-danmaku-row">
+            <span>{t("global.danmaku_density")}</span>
+            <input
+              type="range"
+              min="0.2"
+              max="1"
+              step="0.1"
+              value={danmakuSettings.density}
+              onInput={(event: Event) =>
+                (danmakuSettings.density = Number((event.target as HTMLInputElement).value))
               }
             />
           </label>

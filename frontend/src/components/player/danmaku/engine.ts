@@ -55,7 +55,18 @@ const DEFAULT_SETTINGS: DanmakuSettings = {
   scale: 1,
   speed: 1,
   area: 1,
+  density: 1,
   blocked: [],
+}
+
+/**
+ * 密度抽样：用内容哈希做确定性抽样。
+ * 这样缩放 / 改尺寸触发重排时，留下的仍是同一批弹幕，不会「换一批人出现」。
+ */
+function keepByDensity(item: DanmakuItem, density: number): boolean {
+  let hash = Math.floor(item.time * 1000) ^ (item.mode * 7919)
+  for (let i = 0; i < item.text.length; i++) hash = (hash * 31 + item.text.charCodeAt(i)) | 0
+  return ((hash >>> 0) % 1000) / 1000 < density
 }
 
 export class DanmakuEngine {
@@ -97,6 +108,7 @@ export class DanmakuEngine {
       prev.scale !== settings.scale ||
       prev.speed !== settings.speed ||
       prev.area !== settings.area ||
+      prev.density !== settings.density ||
       prev.enabled !== settings.enabled ||
       prev.blocked.join("\u0000") !== settings.blocked.join("\u0000")
     if (changed) this.dirty = true
@@ -223,6 +235,7 @@ export class DanmakuEngine {
     const bottomBusy = new Array<number>(laneCount).fill(Number.NEGATIVE_INFINITY)
 
     for (const item of this.items) {
+      if (this.settings.density < 1 && !keepByDensity(item, this.settings.density)) continue
       if (blocked.length > 0) {
         const text = item.text.toLowerCase()
         if (blocked.some((word) => text.includes(word))) continue

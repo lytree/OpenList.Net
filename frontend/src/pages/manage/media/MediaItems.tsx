@@ -24,6 +24,8 @@ import { VexTable, VexColumn } from "~/components/table"
 import { ArrowLeft, Film, MagicStick, Refresh } from "~/ui/icons"
 import {
   MediaItemStatus,
+  mediaBatchCorrectItems,
+  mediaBatchItemTags,
   mediaControlOperation,
   mediaImageLink,
   mediaListItems,
@@ -32,14 +34,18 @@ import {
   mediaPreviewOrganize,
   mediaScrapeItem,
   mediaSetFileScrape,
+  type MediaCorrectReq,
   type MediaFile,
   type MediaItem,
   type MediaLibrary,
+  type MediaOperation,
 } from "~/api/media"
 import ScrapeDialog from "~/components/ScrapeDialog"
 import type { ScrapeTarget } from "~/components/ScrapeDialog"
+import { useScrollMemory } from "~/composables/useScrollMemory"
 import { t } from "~/i18n"
 import { formatDuration, humanSize } from "~/utils/format"
+import OrganizePreviewDialog from "./OrganizePreviewDialog"
 
 const PAGE_SIZE = 20
 
@@ -80,6 +86,35 @@ export default defineComponent({
     const items = ref<MediaItem[]>([])
     const total = ref(0)
     const loading = ref(false)
+    /** 当前列表实际生效的筛选条件快照：滚动位置按它分桶记忆。 */
+    const appliedFilters = ref(JSON.stringify([0, "", ""]))
+
+    // ---- 批量选择 --------------------------------------------------------
+    const selectedIds = ref<Set<number>>(new Set())
+    const selectedCount = computed(() => selectedIds.value.size)
+    const allSelected = computed(
+      () => items.value.length > 0 && items.value.every((item) => selectedIds.value.has(item.id)),
+    )
+    function toggleSelect(id: number) {
+      const next = new Set(selectedIds.value)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      selectedIds.value = next
+    }
+    function toggleSelectAll() {
+      const next = new Set(selectedIds.value)
+      if (allSelected.value) items.value.forEach((item) => next.delete(item.id))
+      else items.value.forEach((item) => next.add(item.id))
+      selectedIds.value = next
+    }
+    function clearSelection() {
+      selectedIds.value = new Set()
+    }
+
+    useScrollMemory(
+      () => appliedFilters.value,
+      () => !loading.value && items.value.length > 0,
+    )
 
     const libraryName = computed(() => {
       const map = new Map<number, string>()
@@ -113,6 +148,8 @@ export default defineComponent({
         }
         items.value = resp.data?.content ?? []
         total.value = resp.data?.total ?? 0
+        // 换页 / 换筛选后不再保留旧勾选，避免对看不见的条目执行批量操作
+        clearSelection()
       } finally {
         loading.value = false
       }
@@ -120,7 +157,88 @@ export default defineComponent({
 
     function reload() {
       page.value = 1
+      appliedFilters.value = JSON.stringify([libraryId.value, status.value, keyword.value.trim()])
       void load()
+    }
+
+    // ---- 批量标签 --------------------------------------------------------
+    const batchTagOpen = ref(false)
+    const batchAddTags = ref("")
+    const batchRemoveTags = ref("")
+    const batchTagBusy = ref(false)
+    const splitTags = (text: string) =>
+      text.split(/[,，\n]/).map((value) => value.trim()).filter(Boolean)
+
+    function openBatchTags() {
+      batchAddTags.value = ""
+      batchRemoveTags.value = ""
+      batchTagOpen.value = true
+    }
+
+    async function submitBatchTags() {
+      const ids = [...selectedIds.value]
+      const add = splitTags(batchAddTags.value)
+      const remove = splitTags(batchRemoveTags.value)
+      if (!ids.length || (!add.length && !remove.length) || batchTagBusy.value) return
+      batchTagBusy.value = true
+      try {
+        const resp = await mediaBatchItemTags(ids, add, remove)
+        if (resp.code !== 200) return toast.error(resp.message)
+        toast.success(t("media.items.batch_done", { count: resp.data?.updated ?? ids.length }))
+        batchTagOpen.value = false
+        clearSelection()
+        await load()
+      } finally {
+        batchTagBusy.value = false
+      }
+    }
+
+    // ---- 批量修改（关键字段） --------------------------------------------
+    const batchEditOpen = ref(false)
+    const batchEditBusy = ref(false)
+    const batchTitle = ref("")
+    const batchYear = ref("")
+    const batchRating = ref("")
+    const batchOverview = ref("")
+
+    function openBatchCorrect() {
+      batchTitle.value = ""
+      batchYear.value = ""
+      batchRating.value = ""
+      batchOverview.value = ""
+      batchEditOpen.value = true
+    }
+
+    async function submitBatchCorrect() {
+      const ids = [...selectedIds.value]
+      if (!ids.length || batchEditBusy.value) return
+      const patch: MediaCorrectReq = {}
+      if (batchTitle.value.trim()) patch.title = batchTitle.value.trim()
+      if (batchYear.value.trim()) {
+        const year = Number(batchYear.value)
+        if (!Number.isInteger(year) || year < 1800 || year > 2200)
+          return toast.error(t("media.items.batch_year_invalid"))
+        patch.year = year
+      }
+      if (batchRating.value.trim()) {
+        const rating = Number(batchRating.value)
+        if (!Number.isFinite(rating) || rating < 0 || rating > 10)
+          return toast.error(t("media.items.batch_rating_invalid"))
+        patch.rating = rating
+      }
+      if (batchOverview.value.trim()) patch.overview = batchOverview.value.trim()
+      if (!Object.keys(patch).length) return toast.error(t("media.items.batch_empty"))
+      batchEditBusy.value = true
+      try {
+        const resp = await mediaBatchCorrectItems(ids, patch)
+        if (resp.code !== 200) return toast.error(resp.message)
+        toast.success(t("media.items.batch_done", { count: resp.data?.updated ?? ids.length }))
+        batchEditOpen.value = false
+        clearSelection()
+        await load()
+      } finally {
+        batchEditBusy.value = false
+      }
     }
 
     onMounted(() => {
@@ -232,6 +350,10 @@ export default defineComponent({
       renameVisible.value = true
     }
 
+    /** 整理预览确认框：重命名先出预览（源 → 目标），确认后才真正移动。 */
+    const pendingOrganize = ref<MediaOperation | null>(null)
+    const organizeBusy = ref(false)
+
     async function submitRename() {
       const item = filesItem.value
       const file = renameFile.value
@@ -241,15 +363,33 @@ export default defineComponent({
       try {
         const preview = await mediaPreviewOrganize(item.library_id, { fileId: file.id, name })
         if (preview.code !== 200 || !preview.data) return toast.error(preview.message)
-        const applied = await mediaControlOperation(preview.data.id, "apply")
-        if (applied.code !== 200) return toast.error(applied.message)
-        toast.success(t("media.items.renamed"))
+        pendingOrganize.value = preview.data
         renameVisible.value = false
-        await loadFiles(item.id)
-        await load()
       } finally {
         renameBusy.value = false
       }
+    }
+
+    async function confirmOrganize() {
+      const op = pendingOrganize.value
+      if (!op || organizeBusy.value) return
+      organizeBusy.value = true
+      try {
+        const applied = await mediaControlOperation(op.id, "apply")
+        if (applied.code !== 200) return toast.error(applied.message)
+        toast.success(t("media.items.renamed"))
+        pendingOrganize.value = null
+        if (filesItem.value) await loadFiles(filesItem.value.id)
+        await load()
+      } finally {
+        organizeBusy.value = false
+      }
+    }
+
+    function cancelOrganize() {
+      const op = pendingOrganize.value
+      pendingOrganize.value = null
+      if (op && op.state === "preview") void mediaControlOperation(op.id, "cancel")
     }
 
     // ---- 展示 ------------------------------------------------------------
@@ -360,9 +500,48 @@ export default defineComponent({
             <span class="ol-field-help">
               {t("media.items.total", { count: total.value })}
             </span>
+            {items.value.length > 0 && (
+              <label class="ol-field-help" style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}>
+                <input type="checkbox" checked={allSelected.value} onChange={toggleSelectAll} />
+                {t("media.items.select_all")}
+              </label>
+            )}
           </div>
 
+          {/* 批量操作条：勾选条目后出现 */}
+          {selectedCount.value > 0 && (
+            <div
+              class="ol-media-items-batch"
+              style={{ display: "flex", alignItems: "center", gap: "8px", margin: "8px 0" }}
+            >
+              <span class="ol-field-help">
+                {t("media.items.selected_count", { count: selectedCount.value })}
+              </span>
+              <UiButton size="small" onClick={openBatchTags}>
+                {t("media.items.batch_tags")}
+              </UiButton>
+              <UiButton size="small" onClick={openBatchCorrect}>
+                {t("media.items.batch_edit")}
+              </UiButton>
+              <UiButton size="small" text={true} onClick={clearSelection}>
+                {t("media.items.clear_selection")}
+              </UiButton>
+            </div>
+          )}
+
           <VexTable data={items.value} size="small" style={{ width: "100%" }} v-loading={loading.value}>
+            <VexColumn label="" width={40}>
+              {{
+                default: ({ row }: { row: MediaItem }) => (
+                  <input
+                    type="checkbox"
+                    checked={selectedIds.value.has(row.id)}
+                    onChange={() => toggleSelect(row.id)}
+                    aria-label={row.title}
+                  />
+                ),
+              }}
+            </VexColumn>
             <VexColumn label={t("media.items.col_poster")} width={72}>
               {{
                 default: ({ row }: { row: MediaItem }) => (
@@ -594,6 +773,99 @@ export default defineComponent({
             </UiDialogPopup>
           </UiDialogPortal>
         </UiDialog>
+
+        {/* 批量标签：加/减标签同时应用到所有选中条目，其余标签保持不动 */}
+        <UiDialog open={batchTagOpen.value} onOpenChange={(open: boolean) => (batchTagOpen.value = open)}>
+          <UiDialogPortal>
+            <UiDialogBackdrop />
+            <UiDialogPopup style={{ "--ui-dialog-width": "460px" }}>
+              <UiDialogHeader>
+                <UiDialogTitle>{t("media.items.batch_tags")}</UiDialogTitle>
+              </UiDialogHeader>
+              <UiDialogBody>
+                <div class="ol-dialog-stack">
+                  <div class="ol-dialog-hint">
+                    {t("media.items.batch_tags_hint", { count: selectedCount.value })}
+                  </div>
+                  <UiInput
+                    modelValue={batchAddTags.value}
+                    placeholder={t("media.items.batch_add_tags")}
+                    onUpdate:modelValue={(value: string) => (batchAddTags.value = value)}
+                  />
+                  <UiInput
+                    modelValue={batchRemoveTags.value}
+                    placeholder={t("media.items.batch_remove_tags")}
+                    onUpdate:modelValue={(value: string) => (batchRemoveTags.value = value)}
+                  />
+                </div>
+              </UiDialogBody>
+              <UiDialogFooter>
+                <UiDialogClose asChild>
+                  <UiButton>{t("global.close")}</UiButton>
+                </UiDialogClose>
+                <UiButton loading={batchTagBusy.value} onClick={() => void submitBatchTags()}>
+                  {t("media.items.batch_apply")}
+                </UiButton>
+              </UiDialogFooter>
+            </UiDialogPopup>
+          </UiDialogPortal>
+        </UiDialog>
+
+        {/* 批量修改：留空的字段不改，其余应用到所有选中条目（字段所有权记为 manual） */}
+        <UiDialog open={batchEditOpen.value} onOpenChange={(open: boolean) => (batchEditOpen.value = open)}>
+          <UiDialogPortal>
+            <UiDialogBackdrop />
+            <UiDialogPopup style={{ "--ui-dialog-width": "460px" }}>
+              <UiDialogHeader>
+                <UiDialogTitle>{t("media.items.batch_edit")}</UiDialogTitle>
+              </UiDialogHeader>
+              <UiDialogBody>
+                <div class="ol-dialog-stack">
+                  <div class="ol-dialog-hint">
+                    {t("media.items.batch_edit_hint", { count: selectedCount.value })}
+                  </div>
+                  <UiInput
+                    modelValue={batchTitle.value}
+                    placeholder={t("media.items.batch_title")}
+                    onUpdate:modelValue={(value: string) => (batchTitle.value = value)}
+                  />
+                  <UiInput
+                    modelValue={batchYear.value}
+                    placeholder={t("media.items.batch_year")}
+                    onUpdate:modelValue={(value: string) => (batchYear.value = value)}
+                  />
+                  <UiInput
+                    modelValue={batchRating.value}
+                    placeholder={t("media.items.batch_rating")}
+                    onUpdate:modelValue={(value: string) => (batchRating.value = value)}
+                  />
+                  <UiInput
+                    modelValue={batchOverview.value}
+                    placeholder={t("media.items.batch_overview")}
+                    onUpdate:modelValue={(value: string) => (batchOverview.value = value)}
+                  />
+                </div>
+              </UiDialogBody>
+              <UiDialogFooter>
+                <UiDialogClose asChild>
+                  <UiButton>{t("global.close")}</UiButton>
+                </UiDialogClose>
+                <UiButton loading={batchEditBusy.value} onClick={() => void submitBatchCorrect()}>
+                  {t("media.items.batch_apply")}
+                </UiButton>
+              </UiDialogFooter>
+            </UiDialogPopup>
+          </UiDialogPortal>
+        </UiDialog>
+
+        {/* 整理预览确认：展示源/目标路径，确认后执行移动（可去数据清理页撤销） */}
+        <OrganizePreviewDialog
+          open={Boolean(pendingOrganize.value)}
+          operation={pendingOrganize.value}
+          busy={organizeBusy.value}
+          onConfirm={() => void confirmOrganize()}
+          onCancel={cancelOrganize}
+        />
 
         <ScrapeDialog
           visible={scrapeDialog.value}

@@ -55,3 +55,15 @@ export const mediaGetItemTags = (id: number): Promise<Resp<MediaTag[]>> =>
 /** 整体替换条目的标签；不存在的标签按名称自动创建。 */
 export const mediaSetItemTags = (id: number, tags: string[]): Promise<Resp<MediaTag[]>> =>
   http.post<MediaTag[]>(`/media/items/${id}/tags`, { tags }) as Promise<Resp<MediaTag[]>>
+
+/** 批量加/减标签：其余已有标签保持不变。 */
+export const mediaBatchItemTags = (
+  itemIds: number[],
+  add: string[],
+  remove: string[],
+): Promise<Resp<{ updated: number }>> =>
+  http.post<{ updated: number }>("/media/items/tags/batch", {
+    item_ids: itemIds,
+    add,
+    remove,
+  }) as Promise<Resp<{ updated: number }>>

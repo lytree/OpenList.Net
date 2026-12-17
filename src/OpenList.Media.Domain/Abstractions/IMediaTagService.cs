@@ -69,6 +69,18 @@ public sealed class SetItemTagsReq
     public List<string> Tags { get; set; } = [];
 }
 
+/// <summary>批量标签请求：给一批条目同时加/减若干标签，其余已有标签保持不变。</summary>
+public sealed class BatchItemTagsReq
+{
+    /// <summary>目标条目 id 集合。</summary>
+    [JsonPropertyName("item_ids")]
+    public List<long> ItemIds { get; set; } = [];
+    /// <summary>要追加的标签名（不存在时自动创建）。</summary>
+    public List<string> Add { get; set; } = [];
+    /// <summary>要移除的标签名（忽略大小写）。</summary>
+    public List<string> Remove { get; set; } = [];
+}
+
 /// <summary>合并标签请求。</summary>
 public sealed class MergeMediaTagsReq
 {

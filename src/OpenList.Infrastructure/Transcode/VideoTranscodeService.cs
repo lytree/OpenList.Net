@@ -78,6 +78,8 @@ public sealed record VideoProbe(
     public List<AudioStreamInfo> Audio { get; init; } = [];
     public List<ChapterInfo> Chapters { get; init; } = [];
     public string Codec { get; init; } = "";
+    /// <summary>整体容器码率（bit/s，来自 ffprobe format.bit_rate；探测不到时为 0）。</summary>
+    public long Bitrate { get; init; }
 
     /// <summary>方形像素下的显示尺寸（已考虑旋转与像素宽高比）。</summary>
     public VideoGeometry.FrameSize DisplaySize
@@ -515,11 +517,17 @@ public sealed class VideoTranscodeService : IDisposable
             var root = doc.RootElement;
 
             double duration = 0;
+            long bitrate = 0;
             if (root.TryGetProperty("format", out var format) &&
                 format.TryGetProperty("duration", out var durationElement) &&
                 durationElement.ValueKind == JsonValueKind.String &&
                 double.TryParse(durationElement.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var parsedDuration))
                 duration = parsedDuration;
+            if (root.TryGetProperty("format", out var bitrateFormat) &&
+                bitrateFormat.TryGetProperty("bit_rate", out var bitrateElement) &&
+                bitrateElement.ValueKind == JsonValueKind.String &&
+                long.TryParse(bitrateElement.GetString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedBitrate))
+                bitrate = parsedBitrate;
 
             var audio = new List<AudioStreamInfo>();
             var subtitles = new List<AudioStreamInfo>();
@@ -567,7 +575,7 @@ public sealed class VideoTranscodeService : IDisposable
 
             if (duration <= 0 || width <= 0 || height <= 0) return false;
             probe = new VideoProbe(duration, width, height, VideoGeometry.Normalize(rotation), sampleAspect, fps)
-            { Audio = audio, Subtitles = subtitles, Chapters = chapters, Codec = codec };
+            { Audio = audio, Subtitles = subtitles, Chapters = chapters, Codec = codec, Bitrate = bitrate };
             return true;
         }
         catch (JsonException)

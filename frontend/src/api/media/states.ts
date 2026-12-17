@@ -17,6 +17,10 @@ export const mediaGetState = (id: number): Promise<Resp<UserMediaState | null>> 
 export const mediaUpdateState = (id: number, patch: MediaStatePatch): Promise<Resp<UserMediaState>> =>
   http.post<UserMediaState>(`/media/items/${id}/state`, patch) as Promise<Resp<UserMediaState>>
 
+/** 清除观看进度：条目进度归零、已看复位，同时清空各文件的续播点（收藏/稍后/标记保留）。 */
+export const mediaClearProgress = (id: number): Promise<Resp<UserMediaState>> =>
+  http.post<UserMediaState>(`/media/items/${id}/progress/clear`, {}) as Promise<Resp<UserMediaState>>
+
 /** 取某个条目下「播过」的全部文件状态（没播过的文件不会出现）。 */
 export const mediaListItemFileStates = (id: number): Promise<Resp<UserMediaFileState[]>> =>
   http.get<UserMediaFileState[]>(`/media/items/${id}/file-states`) as Promise<Resp<UserMediaFileState[]>>

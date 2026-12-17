@@ -23,6 +23,11 @@ internal static class StateEndpoints
         g.MapPost("/items/{id:long}/state", async (long id, ClaimsPrincipal principal, UpdateUserMediaStateReq req, IUserMediaStateService states) =>
             Results.Ok(await states.UpdateAsync(id, req, principal.ToUser())));
 
+        // POST /api/media/items/{id}/progress/clear — 清除观看进度（条目进度归零、已看复位、各文件续播点清空）
+        // 复用状态更新：Watched=false 会连带把条目下所有文件状态折叠为未看并清掉位置，收藏/稍后/标记不受影响。
+        g.MapPost("/items/{id:long}/progress/clear", async (long id, ClaimsPrincipal principal, IUserMediaStateService states) =>
+            Results.Ok(await states.UpdateAsync(id, new UpdateUserMediaStateReq { ProgressSeconds = 0, Watched = false }, principal.ToUser())));
+
         // GET /api/media/items/{id}/file-states — 文件级观看状态（按文件续播：多集/分段/多版本）
         // 只有播过的文件会出现在结果里；没播过的按 0 处理，前端不必补默认行。
         g.MapGet("/items/{id:long}/file-states", async (long id, ClaimsPrincipal principal, IUserMediaFileStateService files) =>

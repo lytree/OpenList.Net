@@ -43,7 +43,7 @@ internal static class LibraryProfileEndpoints
             if ((await libraries.GetAsync(id, user, ct)).Code != 200) return Results.NotFound();
             var profile = await db.Set<LibraryProfile>().AsNoTracking().FirstOrDefaultAsync(p => p.LibraryId == id, ct);
             var fields = profile is null ? Array.Empty<LibraryField>() : LibraryExtraction.Fields(profile);
-            return Results.Ok(Resp<object>.Ok(fields.Where(f => (f.Filterable || f.Sortable) && (user.Id != 0 || f.Guest))
+            return Results.Ok(Resp<object>.Ok(fields.Where(f => f.Enabled && (f.Filterable || f.Sortable) && (user.Id != 0 || f.Guest))
                 .Select(f => new { f.Key, f.Label, f.Type, f.Filterable, f.Sortable })));
         }).AllowAnonymous();
 
@@ -107,7 +107,7 @@ internal static class LibraryProfileEndpoints
             var values = await db.Set<LibraryFieldValue>().AsNoTracking().Where(v => v.ItemId == id)
                 .ToDictionaryAsync(v => v.Key, ct);
             var result = LibraryExtraction.Fields(profile)
-                .Where(f => user.Id != 0 || f.Guest && f.Visible)
+                .Where(f => f.Enabled && (user.Id != 0 || f.Guest && f.Visible))
                 .Select(f => new { f.Key, f.Label, f.Type, f.Placement, PersonId = values.GetValueOrDefault(f.Key)?.PersonId, Options = user.Id != 0 ? f.Options : null, f.Visible, f.Filterable,
                     Value = values.GetValueOrDefault(f.Key)?.Value,
                     Locked = values.GetValueOrDefault(f.Key)?.Locked ?? false });
@@ -199,7 +199,8 @@ internal static class LibraryProfileEndpoints
         profile.RulesJson = LibraryExtraction.SaveRevision(profile, input.Fields, input.Offline);
         profile.Revision++;
         profile.Offline = input.Offline;
-        var fields = input.Fields.ToDictionary(f => f.Key);
+        // 停用的字段按「已移除」处理：已有值保留但不再搜索/筛选/展示；重新启用并保存后恢复。
+        var fields = input.Fields.Where(f => f.Enabled).ToDictionary(f => f.Key);
         var values = await db.Set<LibraryFieldValue>()
             .Where(v => db.MediaItems.Any(i => i.LibraryId == id && v.ItemId == i.Id)).ToListAsync(ct);
         foreach (var row in values)

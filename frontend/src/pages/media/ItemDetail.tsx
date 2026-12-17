@@ -29,6 +29,7 @@ import {
   mediaSearchSubtitles,
   mediaSetItemTags,
   mediaUpdateState,
+  mediaClearProgress,
   type MediaFile,
   type MediaItem,
   type MediaPlaylistSummary,
@@ -449,6 +450,23 @@ export default defineComponent({
       else toast.error(resp.message || "failed")
     }
 
+    const clearBusy = ref(false)
+    /** 清除观看进度：条目进度与所有文件的续播点、已看一并复位（收藏等标记保留）。 */
+    async function clearProgress() {
+      if (!user.isLogin || clearBusy.value) return
+      clearBusy.value = true
+      try {
+        const resp = await mediaClearProgress(itemId.value)
+        if (resp.code !== 200) return toast.error(resp.message || t("global.failed"))
+        if (resp.data) state.value = resp.data
+        completed.clear()
+        fileStates.value = {}
+        toast.success(t("media.progress_cleared"))
+      } finally {
+        clearBusy.value = false
+      }
+    }
+
     const toggleFavorite = () => void patchState({ favorite: !state.value?.favorite })
     const toggleWatched = () =>
       void patchState({
@@ -808,6 +826,13 @@ export default defineComponent({
                       <UiButton size="small" text={true} onClick={openSubtitleDialog}>
                         {t("media.subtitles")}
                       </UiButton>
+                      {(state.value?.progress_seconds ||
+                        state.value?.watched ||
+                        Object.keys(fileStates.value).length > 0) && (
+                        <UiButton size="small" text={true} loading={clearBusy.value} onClick={() => void clearProgress()}>
+                          {t("media.clear_progress")}
+                        </UiButton>
+                      )}
                     </div>
                   </div>
                 )}
@@ -851,6 +876,8 @@ export default defineComponent({
             />
           )}
 
+          {/* 多文件条目播放中已有选集面板：隐藏底部文件列表，避免重复列表和白占位；单文件条目仍保留操作区 */}
+          {!(playing.value && files.value.length > 1) && (
           <div class="ol-media-detail-files">
             <div class="ol-media-section-title">{t("media.files")}</div>
             {files.value.length === 0 ? (
@@ -891,6 +918,7 @@ export default defineComponent({
               ))
             )}
           </div>
+          )}
 
           <div class="ol-media-detail-foot">
             <span>{t("media.last_scan")}: {formatTime(current.updatedAt)}</span>
