@@ -107,9 +107,18 @@ export default defineComponent({
     })
 
     const playingIndex = computed(() => items.value.findIndex((it) => it.id === playingItemId.value))
+    const queueItems = computed(() => items.value.map(item => ({
+      id: item.id, name: item.title, watched: stateOf(item.id)?.watched,
+    })))
     const playingItem = computed<MediaItem | null>(() =>
       playingIndex.value >= 0 ? items.value[playingIndex.value] : null,
     )
+    // 单文件与多文件之间切换时保持同一文本节点，避免分片序号变成独立 Fragment。
+    const nowPlaying = computed(() => {
+      const count = playingFiles.value.length
+      const suffix = count > 1 ? ` · ${filePos.value + 1}/${count}` : ""
+      return `${t("media.playing")}: ${playingItem.value?.title ?? ""}${suffix}`
+    })
     const pos = computed(() => ({ item: playingIndex.value, file: filePos.value }))
     const nextPos = computed(() =>
       playingItem.value
@@ -407,20 +416,17 @@ export default defineComponent({
                 })}
               </span>
               <span class="ol-media-queue-now" title={active.title}>
-                {t("media.playing")}: {active.title}
-                {playingFiles.value.length > 1 && activeFile
-                  ? ` · ${filePos.value + 1}/${playingFiles.value.length}`
-                  : ""}
+                {nowPlaying.value}
               </span>
               <span title={t("media.prev_item")}>
-                <UiButton size="small" disabled={!prevPos.value} onClick={previous}>
+                <UiButton size="small" aria-label={t("media.prev_item")} disabled={!prevPos.value} onClick={previous}>
                   <UiIcon>
                     <ArrowLeft />
                   </UiIcon>
                 </UiButton>
               </span>
               <span title={t("media.next_item")}>
-                <UiButton size="small" disabled={!nextPos.value} onClick={next}>
+                <UiButton size="small" aria-label={t("media.next_item")} disabled={!nextPos.value} onClick={next}>
                   <UiIcon>
                     <ArrowRight />
                   </UiIcon>
@@ -443,6 +449,11 @@ export default defineComponent({
                   : active.title
               }
               itemId={playingItemId.value}
+              queueItems={queueItems.value}
+              onQueueItem={id => {
+                const index = items.value.findIndex(item => item.id === id)
+                if (index >= 0 && id !== playingItemId.value) void playAt(index)
+              }}
               fileId={activeFile?.id ?? 0}
               tracks={subtitleTracks.value}
               danmaku={danmakuItems.value}
@@ -508,6 +519,7 @@ export default defineComponent({
                     {/* EP 的 ElButton 没有 title 属性，提示挂在 span 上（同管理台写法） */}
                     <span title={t("media.move_up")}>
                       <UiButton
+                        aria-label={t("media.move_up")}
                         size="small"
                         text={true}
                         disabled={index === 0 || busy.value}
@@ -520,6 +532,7 @@ export default defineComponent({
                     </span>
                     <span title={t("media.move_down")}>
                       <UiButton
+                        aria-label={t("media.move_down")}
                         size="small"
                         text={true}
                         disabled={index === items.value.length - 1 || busy.value}
@@ -545,6 +558,7 @@ export default defineComponent({
                     </UiButton>
                     <span title={t("media.remove")}>
                       <UiButton
+                        aria-label={t("media.remove")}
                         size="small"
                         text={true}
                         type="danger"

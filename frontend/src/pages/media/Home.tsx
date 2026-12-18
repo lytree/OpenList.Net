@@ -440,20 +440,20 @@ export default defineComponent({
                   <div class="ol-media-hero-actions">
                     <UiButton
                       type="primary"
-                      onClick={() => heroItem.value && openItem(heroItem.value)}
+                      onClick={() => {
+                        if (heroItem.value) void router.push({ name: "media-play", params: { id: heroItem.value.id } })
+                      }}
                     >
                       {heroProgressSeconds.value > 0
                         ? t("media.continue_watching")
-                        : t("media.home_hero_open")}
+                        : t("media.play")}
                     </UiButton>
-                    {heroProgressSeconds.value > 0 ? (
-                      <UiButton
-                        class="ol-media-hero-secondary"
-                        onClick={() => heroItem.value && openItem(heroItem.value)}
-                      >
-                        {t("media.home_hero_open")}
-                      </UiButton>
-                    ) : null}
+                    <UiButton
+                      class="ol-media-hero-secondary"
+                      onClick={() => heroItem.value && openItem(heroItem.value)}
+                    >
+                      {t("media.home_hero_open")}
+                    </UiButton>
                   </div>
                 </div>
                 {heroItem.value.poster_path ? (
@@ -467,7 +467,7 @@ export default defineComponent({
                 ) : null}
               </section>
             ) : null}
-            <details>
+            <details class="ol-home-sections">
               <summary>{t("media.home_sections")}</summary>
               <div class="ol-custom-fields">{sections.value.map((key, index) => (
                 <div key={key} class="ol-home-section-setting">

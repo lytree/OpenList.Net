@@ -1,5 +1,7 @@
 {
   "season_all": "All seasons",
+  "overview_expand": "Show full overview",
+  "overview_collapse": "Show less",
   "missing_episodes": "Possible missing episodes",
   "season_name": "Season",
   "file_panel": "File details",

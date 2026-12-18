@@ -53,8 +53,92 @@
   max-width: none;
 }
 
-.ol-preview-stage.is-video:has(.is-file-preview) { min-height: 0; }
-.ol-mediaplayer.is-file-preview:not(.is-theater) { padding: 10px; }
+.ol-files .ui-card__body:has(.ol-preview-stage.is-video .is-file-preview) {
+  --ol-file-card-padding: 0;
+  .ol-preview-bar { padding: var(--ol-space-3) var(--ol-space-3) 0; }
+  .ol-preview-stage.is-video { border: 0; min-height: 0; }
+}
+.ol-mediaplayer:not(.is-theater, .is-immersive, :fullscreen *) {
+  padding: var(--ol-space-3);
+  gap: var(--ol-space-3);
+  background: var(--ol-bg-surface);
+  &:not(.is-file-preview) {
+    border: 1px solid var(--ol-border);
+    border-radius: var(--ol-radius-md);
+  }
+
+  .ol-mediaplayer-bar {
+    flex-wrap: wrap;
+    padding: 8px;
+    border-radius: 10px;
+    background: var(--ol-bg-tint-light);
+  }
+
+  .ol-mediaplayer-info { flex: 1 1 160px; }
+  .ol-player-action {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 32px;
+    box-sizing: border-box;
+    background: var(--ol-bg-surface);
+    border-color: var(--ol-border);
+    accent-color: var(--ol-brand);
+  }
+  .ol-player-action[aria-expanded="true"] {
+    background: var(--ol-accent-soft);
+    color: var(--ol-brand-text);
+    border-color: currentColor;
+  }
+
+  &.has-episodes {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) clamp(250px, var(--episode-width), 36%);
+    grid-template-rows: auto auto;
+    > .ol-mediaplayer-body { display: contents; }
+    .ol-mediaplayer-stage { grid-area: 1 / 1; min-width: 0; }
+    .ol-player-episodes { grid-area: 1 / 2 / -1; min-width: 0; }
+    .ol-mediaplayer-bar { grid-area: 2 / 1; }
+    .ol-mediaplayer-problem { grid-column: 1 / -1; }
+  }
+
+  .ol-player-episodes-head {
+    padding: 10px 12px;
+    background: var(--ol-bg-tint-light);
+  }
+  .ol-episode-tools {
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--ol-border-faint);
+    select, input[type="search"], button {
+      min-height: 32px;
+      border: 1px solid var(--ol-border);
+      border-radius: 8px;
+      background: var(--ol-bg-surface);
+      color: var(--ol-text);
+      font-size: 13px;
+    }
+    select { max-width: 100%; }
+    button { cursor: pointer; }
+    button:hover { background: var(--ol-bg-hover); }
+    input[type="range"] { margin: 0; padding: 0; accent-color: var(--ol-brand); }
+    small { overflow-wrap: anywhere; }
+  }
+
+  @media (max-width: 1100px) {
+    &.has-episodes {
+      grid-template-columns: minmax(0, 1fr);
+      .ol-player-episodes {
+        grid-area: 3 / 1;
+        max-height: min(48dvh, 380px);
+        border-radius: 10px;
+        background: var(--ol-bg-surface);
+        color: var(--ol-text);
+      }
+    }
+    .ol-mediaplayer-info { flex-basis: 100%; }
+    .ol-player-action, .ol-episode-tools button { min-height: 44px; }
+  }
+}
 .ol-preview-stage:fullscreen .is-file-preview {
   height: 100%;
   color: white;
@@ -697,6 +781,7 @@
 }
 
 .ol-player-episodes {
+  box-sizing: border-box;
   display: flex;
   flex: 0 0 var(--episode-width);
   /* 长列表不参与画面高度计算，超出部分在列表内滚动。 */
@@ -711,19 +796,30 @@
   color: var(--ol-text);
 }
 
+.ol-player-episodes .ol-episode-tools {
+  flex: none;
+  max-height: 48%;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  select { max-width: 100%; }
+  small { overflow-wrap: anywhere; }
+}
+
 .ol-player-episodes-head {
   display: flex;
   align-items: center;
   gap: 8px;
   flex: none;
   padding: 13px 16px;
-  justify-content: space-between;
+  justify-content: flex-start;
   border-bottom: 1px solid var(--ol-border-faint);
   font-size: 13px;
   font-weight: 650;
 }
 
 .ol-player-episodes-count {
+  margin-left: auto;
+  white-space: nowrap;
   padding: 2px 9px;
   border-radius: var(--ol-radius-pill);
   background: var(--ol-accent-soft);
@@ -731,6 +827,43 @@
   font-size: 12px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
+}
+
+.ol-player-list-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.ol-player-list-tabs button, .ol-list-close {
+  border: 0;
+  border-radius: 6px;
+  color: inherit;
+  font: inherit;
+  padding: 6px;
+  background: transparent;
+  cursor: pointer;
+  &:hover { background: color-mix(in srgb, currentColor 10%, transparent); }
+}
+
+.ol-player-list-tabs button[aria-pressed="true"] {
+  color: var(--ol-brand-text);
+  background: var(--ol-accent-soft);
+}
+
+.ol-list-close {
+  font-size: 20px;
+  font-weight: 400;
+  line-height: 1;
+  padding: 4px 8px;
+}
+
+.ol-list-empty {
+  text-align: center;
+  padding: 16px 8px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  opacity: 0.8;
 }
 
 .ol-player-episode-list {
@@ -744,9 +877,11 @@
 }
 
 .ol-player-episode {
-  display: flex;
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr);
+  grid-template-rows: auto;
   align-items: center;
-  gap: 9px;
+  gap: 3px 8px;
   width: 100%;
   min-height: 44px;
   padding: 7px 8px;
@@ -774,7 +909,8 @@
 }
 
 .ol-player-episode-index {
-  flex: 0 0 22px;
+  grid-row: 1 / span 2;
+  text-align: center;
   color: var(--ol-text-muted);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
@@ -785,7 +921,7 @@
 }
 
 .ol-player-episode-name {
-  flex: 1;
+  grid-column: 2;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -793,7 +929,7 @@
 }
 
 .ol-player-episode-duration {
-  flex: none;
+  grid-column: 2;
   color: var(--ol-text-muted);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
@@ -860,10 +996,6 @@
     max-height: 240px;
   }
 
-  .ol-mediaplayer.is-theater .ol-player-episodes,
-  .ol-media-immersive .ol-player-episodes {
-    display: none;
-  }
 }
 
 /* 分栏和文件预览的可用宽度都可能远小于视口。 */
@@ -1100,12 +1232,7 @@
   align-items: center;
   gap: 8px;
 }
-.olm-queue-icon { display: none; }
-@media (max-width: 600px) {
-  .olm-queue-icon { display: inline; font-size: 18px; }
-  .olm-queue-label { display: none; }
-}
-.ol-play-layout { order: -2; justify-content: flex-end; }
+.ol-play-layout { color: white; min-width: 0; }
 .ol-play-layout select, .ol-player-action, .ol-episode-tools input, .ol-episode-tools button, .ol-next-countdown button {
   color: inherit;
   background: transparent;
@@ -1134,14 +1261,20 @@
 @media (max-width: 1100px) {
   .ol-episode-tools input[type="range"] { display: none; }
   .ol-mediaplayer.is-theater .ol-player-episodes,
-  .ol-media-immersive .ol-player-episodes,
-  .ol-mediaplayer.has-episodes .ol-player-episodes:has(.ol-episode-tools) {
+  .ol-media-immersive .ol-player-episodes {
     position: fixed; inset: auto 0 0; z-index: 100; box-sizing: border-box; max-width: 100%;
     display: flex; max-height: 56dvh; color: white; background: #15171dfc;
     border-radius: 18px 18px 0 0;
   }
+  .ol-preview-stage:fullscreen .ol-player-episodes {
+    position: fixed;
+    inset: auto 0 0;
+    z-index: 100;
+    max-height: 56dvh;
+  }
   .ol-mediaplayer-bar { flex-wrap: wrap; }
   .ol-player-action, .ol-episode-tools button { min-height: 44px; }
+  .ol-list-close, .ol-player-list-tabs button { min-height: 40px; }
 }
 
 .ol-play-tools {

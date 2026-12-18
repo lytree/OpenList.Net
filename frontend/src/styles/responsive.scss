@@ -74,12 +74,6 @@
     display: none;
   }
 
-  /* 内容列在手机上铺满，仅留少量安全边距 */
-  .ol-view-body,
-  .ol-view-body.is-wide {
-    width: 100%;
-  }
-
   .ol-view-inner {
     padding: var(--ol-space-4) var(--ol-gutter) 0;
   }
@@ -111,20 +105,20 @@
     justify-content: flex-start;
   }
 
-  .ol-files-search-group {
-    flex: 1 1 100%;
-    flex-wrap: wrap;
-  }
-
-  .ol-files-search {
-    width: 100% !important;
+  .ol-files-bar .ol-files-search-group {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) min(40%, 126px);
     flex: 1 1 100%;
   }
 
-  .ol-files-search-scope {
+  .ol-files-bar .ol-files-search,
+  .ol-files-bar .ol-files-search-scope {
     width: 100%;
-    flex: 1 1 100%;
+    min-width: 0;
   }
+
+  .ol-files-bar .ol-bar-sep { display: none; }
+  .ol-files-bar button.ol-crumb { min-height: 40px; }
 
   /* 计数在窄屏是纯噪声：一行只有 4 个格子，它会被挤到单独一行占掉整行高度 */
   .ol-count-tag {
@@ -213,25 +207,6 @@
   .ol-mediaplayer-bar .ui-button {
     min-height: 32px;
     padding-inline: 7px;
-  }
-
-  /* 手机端顺序：播放器 → 标题/操作 → 选集。
-     body 在这一断点退化成布局容器，让 stage / aside 能分别参与外层排序。 */
-  .ol-mediaplayer:not(.is-theater, .is-immersive).has-episodes > .ol-mediaplayer-body {
-    display: contents;
-  }
-
-  .ol-mediaplayer:not(.is-theater, .is-immersive).has-episodes .ol-mediaplayer-stage {
-    order: 1;
-  }
-
-  .ol-mediaplayer:not(.is-theater, .is-immersive).has-episodes > .ol-mediaplayer-bar {
-    order: 2;
-  }
-
-  .ol-mediaplayer:not(.is-theater, .is-immersive).has-episodes .ol-player-episodes {
-    order: 3;
-    max-height: 220px;
   }
 
   .ol-mediaplayer-close-label,

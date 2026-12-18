@@ -123,7 +123,7 @@ export default defineComponent({
           <>
             <div class="ol-media-person-grid">
               {persons.value.map((person) => (
-                <div
+                <button type="button"
                   key={person.id}
                   class="ol-media-person-card"
                   onClick={() => openPerson(person)}
@@ -148,7 +148,7 @@ export default defineComponent({
                       </UiTag>
                     ))}
                   </div>
-                </div>
+                </button>
               ))}
             </div>
 

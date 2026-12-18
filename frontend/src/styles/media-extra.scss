@@ -57,14 +57,38 @@
 /* ---- 首页 hero：左文右海报的分栏卡片 ----
    没有剧照时用雾紫黑，而不是高饱和彩色：hero 是内容入口，
    不该比用户真正要看的封面更抢眼。 */
+.ol-home-sections {
+  margin-bottom: var(--ol-space-4);
+  font-size: var(--ol-fs-sm);
+  color: var(--ol-text-secondary);
+
+  summary {
+    width: fit-content;
+    margin-left: auto;
+    padding: 6px 0;
+    cursor: pointer;
+  }
+  summary:hover { color: var(--ol-brand-text); }
+  &[open] .ol-custom-fields {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+    gap: var(--ol-space-3);
+    padding: var(--ol-space-3);
+    background: var(--ol-bg-surface);
+    border: 1px solid var(--ol-border-subtle);
+    border-radius: var(--ol-radius-md);
+  }
+  label { flex: 1; accent-color: var(--ol-brand); }
+}
+
 .ol-media-hero {
   position: relative;
   display: flex;
   align-items: center;
   gap: var(--ol-space-8);
-  min-height: 360px;
-  margin-bottom: var(--ol-space-6);
-  padding: var(--ol-space-8);
+  min-height: clamp(280px, 36vh, 420px);
+  margin-bottom: var(--ol-space-2);
+  padding: clamp(24px, 3vw, 48px);
   overflow: hidden;
   box-sizing: border-box;
   border-radius: var(--ol-radius-lg);
@@ -111,6 +135,11 @@
 }
 
 .ol-media-hero-title {
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
   margin-bottom: 10px;
   color: #fff;
   font-size: var(--ol-fs-display);
@@ -204,7 +233,8 @@
   position: relative;
   z-index: 1;
   flex: none;
-  width: 200px;
+  width: clamp(140px, 20vh, 220px);
+  margin-left: auto;
   aspect-ratio: 2 / 3;
   overflow: hidden;
   border-radius: var(--ol-radius-md);
@@ -341,6 +371,19 @@
   color: var(--ol-text-on-brand);
 }
 
+button.ol-media-chip-tag {
+  padding: 6px 12px;
+  font: inherit;
+  font-size: 13px;
+  border: 1px solid transparent;
+  border-radius: var(--ol-radius-pill);
+  &:not(.is-on) {
+    color: var(--ol-text-secondary);
+    background: var(--ol-bg-tint-light);
+  }
+  &:hover { border-color: var(--ol-brand); }
+}
+
 .ol-media-facet-count {
   opacity: 0.65;
   margin-left: 2px;
@@ -349,12 +392,23 @@
 /* ---- 人物 ---- */
 .ol-media-person-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(150px, 45%), 1fr));
   gap: var(--ol-space-4) var(--ol-space-3);
   margin-bottom: var(--ol-space-4);
 }
 
 .ol-media-person-card {
+  min-width: 0;
+  font: inherit;
+  .ol-media-avatar {
+    width: 100%;
+    height: auto;
+    aspect-ratio: 1;
+    border-radius: var(--ol-radius-md);
+    overflow: hidden;
+    font-size: 36px;
+  }
+  .ol-person-avatar-img { border-radius: inherit; }
   cursor: pointer;
   display: flex;
   flex-direction: column;
@@ -451,22 +505,24 @@
 
 /* ---- 片商 / 系列（标签云） ---- */
 .ol-media-tag-cloud {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(210px, 100%), 1fr));
   gap: var(--ol-space-2);
   margin-bottom: var(--ol-space-4);
 }
 
 .ol-media-taxonomy-chip {
   display: flex;
+  justify-content: space-between;
+  min-width: 0;
+  font: inherit;
   align-items: center;
   gap: 8px;
-  padding: 6px var(--ol-space-3);
+  padding: 14px var(--ol-space-3);
   border: 1px solid var(--ol-border);
-  border-radius: 999px;
+  border-radius: var(--ol-radius-md);
   background: var(--ol-bg-surface);
   cursor: pointer;
-  max-width: 260px;
 }
 
 .ol-media-taxonomy-chip:hover {
@@ -632,7 +688,7 @@
 /* ---- 播放列表 ---- */
 .ol-media-playlist-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr));
   gap: var(--ol-space-3);
 }
 
@@ -656,18 +712,19 @@
 
 .ol-media-playlist-cover {
   display: grid;
-  gap: 1px;
-  height: 116px;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  width: 100%;
+  aspect-ratio: 2 / 1;
+  padding: 0;
+  border: 0;
+  gap: 2px;
+  color: var(--ol-brand-text);
   background: var(--ol-bg-tint-light);
   cursor: pointer;
-}
-
-.ol-media-playlist-cover.cols-1 {
-  grid-template-columns: 1fr;
-}
-
-.ol-media-playlist-cover.cols-2 {
-  grid-template-columns: 1fr 1fr;
+  .ui-icon { place-self: center; }
+  &:focus-visible { outline: 2px solid var(--ol-brand); outline-offset: -2px; }
 }
 
 .ol-media-playlist-cover img {
@@ -850,11 +907,26 @@
 /* 正在播放的那一条：和条目详情页的文件行同一套高亮口径 */
 .ol-media-queue-row.is-playing {
   border-color: var(--ol-brand);
-  background: var(--ol-brand-light-9);
+  background: var(--ol-accent-soft);
+  box-shadow: inset 3px 0 var(--ol-brand);
+}
+
+@media (max-width: 600px) {
+  .ol-media-queue-row {
+    display: grid;
+    grid-template-columns: 24px 40px minmax(0, 1fr);
+    gap: 6px 10px;
+  }
+  .ol-media-queue-ops {
+    grid-column: 1 / -1;
+    justify-content: flex-end;
+    .ui-button { min-height: 40px; }
+  }
 }
 
 /* ---- 连播导航条（位置 + 上一集/下一集） ---- */
 .ol-media-queue-nav {
+  margin-bottom: var(--ol-space-3);
   display: flex;
   align-items: center;
   gap: var(--ol-space-2);
@@ -863,6 +935,8 @@
   border-radius: var(--ol-radius-md);
   background: var(--ol-bg-surface);
 }
+
+.ol-mediaplayer + .ol-media-queue { margin-top: var(--ol-space-4); }
 
 .ol-media-queue-pos {
   flex: none;
@@ -922,7 +996,11 @@
 }
 
 .ol-media-playlist-cover-cell {
-  background: var(--ol-bg-tint);
+  display: grid;
+  place-items: center;
+  background: var(--ol-accent-soft);
+  font-size: 28px;
+  font-weight: 600;
 }
 
 /* 管理台「元数据」列的运行态。
@@ -1604,6 +1682,11 @@ html.dark .olm-side {
 }
 
 .ol-media-detail-top {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
   position: relative;
   z-index: 1;
   padding: 20px 22px 0;
@@ -1631,6 +1714,7 @@ html.dark .olm-side {
 
 .ol-media-detail-title,
 .ol-media-detail-head .ol-media-detail-title {
+  overflow-wrap: anywhere;
   color: #f6f5f8;
   font-size: clamp(26px, 2.5vw, 38px);
   font-weight: 650;
@@ -1647,11 +1731,38 @@ html.dark .olm-side {
 }
 
 .ol-media-detail-overview {
+  overflow-wrap: anywhere;
   max-width: 780px;
   margin-top: 3px;
   color: rgba(246, 245, 248, 0.76);
   font-size: 13.5px;
   line-height: 1.85;
+}
+
+.ol-detail-play {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  .ui-button { min-width: 108px; min-height: 40px; flex: none; }
+  > span { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; font-size: 13px; }
+}
+
+.ol-media-detail-overview.is-clamped {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+}
+
+.ol-overview-toggle {
+  align-self: flex-start;
+  color: white;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 4px;
 }
 
 .ol-media-detail-taglabel {
@@ -1714,11 +1825,11 @@ html.dark .olm-side {
     font-size: 24px;
   }
 
-  .ol-media-detail-overview {
-    display: -webkit-box;
-    overflow: hidden;
-    -webkit-line-clamp: 4;
-    -webkit-box-orient: vertical;
+  .ol-media-detail-files .ol-media-file {
+    flex-wrap: wrap;
+    .ol-media-file-name { flex: 1 1 calc(100% - 36px); }
+    .ol-media-file-meta { flex-basis: 100%; }
+    .ui-button { min-height: 36px; }
   }
 }
 
@@ -1731,6 +1842,8 @@ html.dark .olm-side {
     flex-direction: column;
     padding: 16px;
   }
+
+  .ol-media-detail-meta { width: 100%; }
 
   .ol-media-detail-poster {
     width: 124px;
@@ -1776,7 +1889,61 @@ html.dark .olm-side {
 
 .ol-media-library-head {
   align-items: center;
+  flex-wrap: wrap;
   margin-bottom: 20px;
+}
+
+.ol-media-library-toolbar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  .ol-media-libs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: thin;
+    .ui-button { flex: none; }
+  }
+  .ol-media-tools {
+    justify-content: flex-start;
+    > select { max-width: 100%; }
+  }
+  .ol-catalog-search { order: -1; flex: 1 1 200px; min-width: 0; }
+  .ol-media-filter-more, .ol-card-settings summary {
+    align-self: center;
+    padding: 6px 10px;
+    border-radius: var(--ol-radius-sm);
+    font-size: 13px;
+    color: var(--ol-text-secondary);
+    background: var(--ol-bg-tint-light);
+    cursor: pointer;
+  }
+  .ol-media-filter-more[aria-expanded="true"], .ol-card-settings[open] summary {
+    color: var(--ol-brand-text);
+    background: var(--ol-accent-soft);
+  }
+  .ol-media-facet-badge { margin-left: 6px; font-weight: 600; }
+  .ol-card-settings {
+    font-size: 13px;
+    accent-color: var(--ol-brand);
+    &[open] { flex-basis: 100%; }
+    summary { width: fit-content; }
+    label { display: inline-flex; align-items: center; gap: 6px; }
+  }
+}
+
+.ol-filter-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  border-top: 1px solid var(--ol-border-subtle);
+  padding-top: 12px;
+}
+
+@media (max-width: 767px) {
+  .ol-media-library-toolbar .ol-catalog-search { flex-basis: 100%; }
+  .ol-media-facets .ol-custom-fields > * { min-width: 0; max-width: 100%; }
+  button.ol-media-chip-tag { min-height: 36px; }
+  .ol-media-library-head > div { min-width: 0; overflow-wrap: anywhere; }
 }
 
 .ol-media-library-head .ol-media-page-title {

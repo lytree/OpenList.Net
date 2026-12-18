@@ -360,6 +360,8 @@
   white-space: nowrap;
 }
 
+.olm-queue-icon { display: none; }
+
 .olm-actions {
   margin-left: auto;
   display: flex;
@@ -979,6 +981,11 @@
 }
 
 @media (max-width: 600px) {
+  .olm-queue-icon { display: inline; font-size: 18px; }
+  .olm-queue-label, .olm-actions .ol-user-name { display: none; }
+  .olm-actions { gap: 2px; }
+  .olm-header-inner { gap: 4px; }
+
   /* 工具条上位置很紧：语言切换收起来（它是低频动作），主题按钮只占 32px，留着。
      带 `.olm-header` 才盖得住 `.ui-button`。 */
   .olm-header .olm-lang {

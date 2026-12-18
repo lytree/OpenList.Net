@@ -373,7 +373,12 @@ export default defineComponent({
       { immediate: true },
     )
 
-    const segments = computed(() => pathSegments(files.path.value, t("global.nav_home")))
+    const segments = computed(() => pathSegments(files.path.value, t("media.tab_resources")))
+    const breadcrumb = ref<HTMLElement>()
+    // 深链和前进后退只滚动路径栏，避免带动整个文件列表。
+    watch([breadcrumb, segments], ([bar]) => {
+      if (bar) bar.scrollLeft = bar.scrollWidth
+    }, { flush: "post" })
     /** 目录本身为空（不是被过滤词筛成空）。 */
     const isEmpty = computed(
       () => !files.filtering.value && files.state.value === "folder" && files.objs.value.length === 0,
@@ -524,18 +529,17 @@ export default defineComponent({
       <div class="ol-home-main">
       <div class="ol-home-nav">
           <div class="ol-files-bar">
-            <div class="ol-bar-left">
+            <div class="ol-bar-left" ref={breadcrumb}>
               <UiBreadcrumb separator="/">
                 {segments.value.map((seg, index) => (
                   <UiBreadcrumbItem key={seg.path}>
-                    <span
-                      class={index === segments.value.length - 1 ? "ol-crumb ol-crumb-current" : "ol-crumb"}
-                      onClick={() => {
-                        if (index !== segments.value.length - 1) void files.go(seg.path)
-                      }}
-                    >
-                      {seg.name}
-                    </span>
+                    {index === segments.value.length - 1 ? (
+                      <span class="ol-crumb ol-crumb-current" aria-current="page">{seg.name}</span>
+                    ) : (
+                      <button type="button" class="ol-crumb" onClick={() => void files.go(seg.path)}>
+                        {seg.name}
+                      </button>
+                    )}
                   </UiBreadcrumbItem>
                 ))}
               </UiBreadcrumb>
@@ -805,7 +809,7 @@ export default defineComponent({
             padding:
               files.state.value === "folder" && !isEmpty.value && !noMatch.value && !files.searchError.value
                 ? "0"
-                : "20px",
+                : "var(--ol-file-card-padding, 20px)",
           }}
         >
           {files.state.value === "loading" && (

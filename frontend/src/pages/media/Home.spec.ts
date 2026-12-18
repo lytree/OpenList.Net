@@ -90,6 +90,20 @@ describe("媒体首页 查看全部入口", () => {
     }
   })
 
+  it("首页主按钮直接播放，次按钮进入同一条目的详情", async () => {
+    state.home = {
+      continue_watching: [],
+      recently_added: [item(2, "Movie B")],
+      recently_favorited: [],
+    }
+    const wrapper = await mountHome()
+    const actions = wrapper.findAll(".ol-media-hero-actions button")
+    await actions[0]!.trigger("click")
+    await actions[1]!.trigger("click")
+    expect(push).toHaveBeenNthCalledWith(1, { name: "media-play", params: { id: 2 } })
+    expect(push).toHaveBeenNthCalledWith(2, { name: "media-item", params: { id: 2 } })
+  })
+
   it("空 section 不渲染查看全部链接", async () => {
     state.home = {
       continue_watching: [],

@@ -10,7 +10,7 @@ import { t } from "~/i18n"
 import VideoJsStage from "~/components/player/VideoJsStage"
 import type { DanmakuItem } from "~/components/player/danmaku/types"
 import type { PlayerEpisode, PlayerSubtitleTrack } from "~/components/player/types"
-import { formatDuration } from "~/utils/format"
+import { formatDuration, humanSize } from "~/utils/format"
 import { episodeGaps, episodeNumbers as numbers } from "~/utils/mediaCatalog"
 
 /** 三个视频入口共用布局与连播控制，父页面负责资源定位和导航。 */
@@ -64,6 +64,10 @@ export default defineComponent({
       type: Array as PropType<PlayerEpisode[]>,
       default: () => [],
     },
+    queueItems: {
+      type: Array as PropType<{ id: number; name: string; watched?: boolean }[]>,
+      default: () => [],
+    },
   },
   emits: {
     theaterChange: (_open: boolean) => true,
@@ -88,6 +92,7 @@ export default defineComponent({
     close: () => true,
     /** 宽屏侧栏里点了某一集（参数是文件路径）。 */
     episode: (_path: string) => true,
+    queueItem: (_id: number) => true,
     /** 弹幕已落盘：父组件据此重新读一遍本地弹幕。 */
     danmakuSaved: (_path: string) => true,
     /**
@@ -151,25 +156,42 @@ export default defineComponent({
     const theater = ref(props.theaterOpen)
     watch(() => props.theaterOpen, open => theater.value = open)
     /** 只有一集时不渲染右侧空列表，把宽度还给画面。 */
-    const hasEpisodeList = computed(() => props.episodes.length > 1)
+    const hasQueue = computed(() => props.queueItems.length > 1)
+    const showFiles = ref(false)
+    const showingQueue = computed(() => hasQueue.value && !showFiles.value)
+    const hasEpisodeList = computed(() => hasQueue.value || props.episodes.length > 1)
     const folded = ref(window.innerWidth <= 1100 || localStorage.getItem("media.panel.folded") === "true")
     function foldPanel(value: boolean) {
       folded.value = value
       if (window.innerWidth > 1100) localStorage.setItem("media.panel.folded", String(value))
     }
-    const panelWidth = ref(Number(localStorage.getItem("media.panel.width")) || 310)
+    const panelWidth = ref(Math.max(280, Math.min(380, Number(localStorage.getItem("media.panel.width")) || 310)))
     const search = ref("")
     const reverse = ref(false)
     const season = ref("")
     const details = ref(false)
-    const seasons = computed(() => [...new Set(props.episodes.map(e => numbers(e.name)?.season || "").filter(Boolean))])
+    const seasons = computed(() => showingQueue.value ? [] :
+      [...new Set(props.episodes.map(e => numbers(e.name)?.season || "").filter(Boolean))].sort((a, b) => Number(a) - Number(b)))
     const gaps = computed(() => {
       if (seasons.value.length !== 1 && !season.value) return []
       return episodeGaps(props.episodes.map(e => e.name), season.value || seasons.value[0]!)
     })
-    watch(() => props.itemId, () => { season.value = search.value = "" })
+    watch(() => props.itemId, () => {
+      showFiles.value = false
+      season.value = search.value = ""
+    })
+    watch(showingQueue, () => { season.value = search.value = "" })
+    watch(() => props.episodes.length, count => { if (count < 2) showFiles.value = false })
+    const rows = computed(() => showingQueue.value
+      ? props.queueItems.map(item => ({
+          key: item.id, name: item.name, watched: item.watched, active: item.id === props.itemId,
+          position: 0, duration: 0, size: 0, select: () => emit("queueItem", item.id),
+        }))
+      : props.episodes.map(file => ({
+          ...file, key: file.path, active: file.path === props.filePath, select: () => emit("episode", file.path),
+        })))
     const visibleEpisodes = computed(() => {
-      const list = props.episodes.map((episode, index) => ({ episode, index }))
+      const list = rows.value.map((episode, index) => ({ episode, index }))
         .filter(({ episode }) => !season.value || numbers(episode.name)?.season === season.value)
         .filter(({ episode }) => episode.name.toLowerCase().includes(search.value.trim().toLowerCase()))
       return reverse.value ? list.reverse() : list
@@ -197,7 +219,7 @@ export default defineComponent({
     watch([() => props.src, () => props.filePath, () => props.nextLabel, () => props.hasNext], cancelNext)
     onUnmounted(cancelNext)
     const episodeNumber = computed(() =>
-      props.episodes.findIndex((episode) => episode.path === props.filePath) + 1,
+      rows.value.findIndex(episode => episode.active) + 1,
     )
     const episodeList = ref<HTMLUListElement>()
     function revealEpisode() {
@@ -210,7 +232,7 @@ export default defineComponent({
         list.scrollTop += offset - (list.clientHeight - current.offsetHeight) / 2
       }
     }
-    watch(episodeNumber, revealEpisode, { flush: "post" })
+    watch([episodeNumber, reverse, season, search, showingQueue], revealEpisode, { flush: "post" })
     watch(episodeList, (list, _, onCleanup) => {
       if (!list || typeof ResizeObserver === "undefined") return
       const observer = new ResizeObserver(revealEpisode)
@@ -421,21 +443,27 @@ export default defineComponent({
           {hasEpisodeList.value && !folded.value ? (
             <aside class="ol-player-episodes">
               <div class="ol-player-episodes-head">
-                <span>{t("global.playlist")}</span>
+                {hasQueue.value && props.episodes.length > 1 ? (
+                  <div class="ol-player-list-tabs">
+                    <button type="button" aria-pressed={showingQueue.value} onClick={() => (showFiles.value = false)}>{t("global.playlist")}</button>
+                    <button type="button" aria-pressed={!showingQueue.value} onClick={() => (showFiles.value = true)}>{t("media.files")}</button>
+                  </div>
+                ) : <span>{t("global.playlist")}</span>}
                 <span class="ol-player-episodes-count">
-                  {episodeNumber.value ? `${episodeNumber.value} / ` : ""}{props.episodes.length}
+                  {episodeNumber.value ? `${episodeNumber.value} / ` : ""}{rows.value.length}
                 </span>
+                <button type="button" class="ol-list-close" aria-label={t("global.close")} onClick={() => foldPanel(true)}>×</button>
               </div>
               <div class="ol-episode-tools">
-                {seasons.value.length > 0 && <select value={season.value} onChange={e => season.value = (e.target as HTMLSelectElement).value}>
+                {seasons.value.length > 0 && <select aria-label={t("media.season_name")} value={season.value} onChange={e => season.value = (e.target as HTMLSelectElement).value}>
                   <option value="">{t("media.season_all")}</option>
                   {seasons.value.map(n => <option value={n}>{t("media.season_name")} {n}</option>)}
                 </select>}
                 {gaps.value.length > 0 && <small>{t("media.missing_episodes")} · {gaps.value.join(", ")}</small>}
-                <input type="search" placeholder={t("media.episode_search")} value={search.value}
+                <input type="search" aria-label={t("media.search")} placeholder={t(showingQueue.value ? "media.search_placeholder" : "media.episode_search")} value={search.value}
                   onInput={e => (search.value = (e.target as HTMLInputElement).value)} />
-                <button type="button" onClick={() => (reverse.value = !reverse.value)}>{reverse.value ? "↓" : "↑"}</button>
-                <button type="button" aria-label={t("global.close")} onClick={() => foldPanel(true)}>×</button>
+                <button type="button" aria-label={t(reverse.value ? "media.sort_asc" : "media.sort_desc")}
+                  onClick={() => (reverse.value = !reverse.value)}>{reverse.value ? "↓" : "↑"}</button>
                 <input type="range" min="280" max="380" aria-label={t("media.panel_width")} value={panelWidth.value}
                   onInput={e => {
                     panelWidth.value = Number((e.target as HTMLInputElement).value)
@@ -443,27 +471,29 @@ export default defineComponent({
                   }} />
               </div>
               <ul ref={episodeList} class="ol-player-episode-list">
+                {!visibleEpisodes.value.length && <li class="ol-list-empty">{t("media.search_no_results", { q: search.value })}</li>}
                 {visibleEpisodes.value.map(({ episode, index }) => (
-                  <li key={episode.path}>
+                  <li key={episode.key}>
                     <button
                       type="button"
                       class={[
                         "ol-player-episode",
-                        episode.path === props.filePath && "is-active",
+                        episode.active && "is-active",
                       ]
                         .filter(Boolean)
                         .join(" ")}
                       title={episode.name}
-                      aria-current={episode.path === props.filePath ? "true" : undefined}
-                      onClick={() => { cancelNext(); if (window.innerWidth <= 1100) foldPanel(true); emit("episode", episode.path) }}
+                      aria-current={episode.active ? "true" : undefined}
+                      onClick={() => { cancelNext(); if (window.innerWidth <= 1100) foldPanel(true); episode.select() }}
                     >
                       <span class="ol-player-episode-index">
                         {String(index + 1).padStart(2, "0")}
                       </span>
-                      <span class="ol-player-episode-name">{episode.watched ? "✓ " : ""}{episode.name}{!episode.watched && episode.position ? " · " + formatDuration(episode.position, "") : ""}</span>
-                      {episode.duration ? (
+                      <span class="ol-player-episode-name">{episode.watched ? "✓ " : ""}{episode.name}</span>
+                      {episode.duration || episode.size || episode.position ? (
                         <span class="ol-player-episode-duration">
-                          {formatDuration(episode.duration, "")}
+                          {!episode.watched && episode.position ? formatDuration(episode.position, "") + (episode.duration ? " / " : "") : ""}
+                          {episode.duration ? formatDuration(episode.duration, "") : !episode.position && episode.size ? humanSize(episode.size) : ""}
                         </span>
                       ) : null}
                     </button>

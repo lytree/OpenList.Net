@@ -62,6 +62,20 @@ const treeToggleCount = await page.locator(".ol-bar-left .ui-button").count()
 check("目录树折叠入口已移除", treeToggleCount === 0, `buttons=${treeToggleCount}`)
 const splitCount = await page.locator(".ol-home-split").count()
 check("文件主区不再使用左右分栏容器", splitCount === 0, `splits=${splitCount}`)
+for (const width of [320, 390, 768, 1440]) {
+  await page.setViewportSize({ width, height: 900 })
+  const layout = await page.locator(".ol-files-bar").evaluate(async bar => {
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    const viewport = document.documentElement
+    const inner = bar.closest(".ol-view-inner")
+    const gutter = parseFloat(getComputedStyle(inner).paddingLeft)
+    return {
+      overflow: viewport.scrollWidth - viewport.clientWidth,
+      unused: viewport.clientWidth - 2 * gutter - bar.getBoundingClientRect().width,
+    }
+  })
+  check(`${width}px 文件区铺满且无横向溢出`, layout.overflow === 0 && Math.abs(layout.unused) < 2, JSON.stringify(layout))
+}
 
 // --- 列表 + 分页 ---
 const rows = await page.locator(".vxe-body--row").count()
@@ -132,16 +146,18 @@ if (await searchInput.count()) {
 }
 
 // --- 面包屑导航：先进入子目录，再回到挂载点，最后验证浏览器后退 ---
-const mountName = TARGET.split("/").filter(Boolean)[0]
 const childPath = `${TARGET.replace(/\/+$/, "")}/子目录A`
 await page.goto(`${BASE}/files?path=${encodeURIComponent(childPath)}`, { waitUntil: "networkidle" })
 await page.waitForTimeout(800)
-const crumb = page.locator(".ol-bar-left .ui-breadcrumb-item, .ol-bar-left .el-breadcrumb__item")
+const crumb = page.locator(".ol-bar-left button.ol-crumb").last()
+const current = page.locator('.ol-bar-left [aria-current="page"]')
+check("面包屑显示当前目录", await current.evaluate(el =>
+  el.textContent === "子目录A" && el.getBoundingClientRect().right <= el.closest(".ol-bar-left").getBoundingClientRect().right + 1))
 const beforeNav = page.url()
-await crumb.filter({ hasText: mountName }).first().click()
+await crumb.press("Enter")
 await page.waitForTimeout(1000)
 check(
-  "点击面包屑导航回挂载点",
+  "键盘操作面包屑返回上级目录",
   new URL(page.url()).searchParams.get("path") === TARGET,
   `${beforeNav} -> ${page.url()}`,
 )

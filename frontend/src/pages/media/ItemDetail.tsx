@@ -43,6 +43,7 @@ import { downloadLink, rawLink, thumbLink } from "~/utils/link"
 import { formatDuration, formatTime, humanSize } from "~/utils/format"
 import { sourceDirectoryLocation } from "~/utils/mediaLinks"
 import { resumeIndex, resumeSeconds } from "~/utils/mediaResume"
+import { episodeNumbers } from "~/utils/mediaCatalog"
 import { parseExternalPlayers } from "~/utils/externalPlayers"
 import { useUserStore } from "~/stores/user"
 import { useSettingsStore } from "~/stores/settings"
@@ -73,6 +74,35 @@ export default defineComponent({
 
     const item = ref<MediaItem | null>(null)
     const files = ref<MediaFile[]>([])
+    const overviewExpanded = ref(false)
+    const overview = ref<HTMLElement>()
+    const overviewClipped = ref(false)
+    watch(overview, (element, _, onCleanup) => {
+      overviewClipped.value = false
+      if (!element) return
+      const observer = new ResizeObserver(() => {
+        if (!overviewExpanded.value) overviewClipped.value = element.scrollHeight > element.clientHeight
+      })
+      observer.observe(element)
+      onCleanup(() => observer.disconnect())
+    }, { flush: "post" })
+    const season = ref("")
+    // 仅按文件名识别季数，避免把目录名里的集号套到所有文件上。
+    const fileSeasons = computed(() => files.value.map(file => ({
+      file, season: episodeNumbers(file.path.split("/").pop() ?? "")?.season,
+    })))
+    const seasons = computed(() => [...new Set(fileSeasons.value.flatMap(row => row.season ? [row.season] : []))]
+      .sort((a, b) => Number(a) - Number(b)))
+    const seasonFiles = computed(() => season.value
+      ? fileSeasons.value.filter(row => row.season === season.value).map(row => row.file)
+      : files.value)
+    const resolution = ref("")
+    const resolutions = computed(() => [...new Set(seasonFiles.value.flatMap(file =>
+      file.resolution?.trim() ? [file.resolution.trim()] : [],
+    ))])
+    const visibleFiles = computed(() => resolution.value
+      ? seasonFiles.value.filter(file => file.resolution?.trim() === resolution.value)
+      : seasonFiles.value)
     const state = ref<UserMediaState | null>(null)
     /**
      * 文件级观看状态（按文件 id 索引）。只包含「播过」的文件 ——
@@ -200,6 +230,9 @@ export default defineComponent({
 
     onMounted(load)
     watch(itemId, () => {
+      overviewExpanded.value = false
+      season.value = ""
+      resolution.value = ""
       closePlayer(true)
       void load()
     })
@@ -719,17 +752,6 @@ export default defineComponent({
 
       return (
         <div class={["ol-media-detail", playing.value && layout.value === "cinema" && "ol-media-immersive", playing.value && "is-playing", "layout-" + layout.value]}>
-          <div class="ol-play-layout">
-            <select aria-label={t("media.layout")} value={layout.value}
-              onChange={e => (layout.value = (e.target as HTMLSelectElement).value)}>
-              <option value="player">{t("media.layout_player")}</option>
-              <option value="detail">{t("media.layout_detail")}</option>
-              <option value="cinema">{t("media.immersive_play")}</option>
-            </select>
-            {files.value.length > 0 && !playing.value && (
-              <UiButton size="small" type="primary" onClick={() => void play(resumeTarget())}>{t("media.play")}</UiButton>
-            )}
-          </div>
           <div class="ol-media-detail-head">
             {current.backdrop_path || current.poster_path ? (
               <img
@@ -743,6 +765,14 @@ export default defineComponent({
                 <UiIcon style={{ marginRight: "4px" }}><ArrowLeft /></UiIcon>
                 {t("media.back_to_library")}
               </UiButton>
+              <div class="ol-play-layout">
+                <select aria-label={t("media.layout")} value={layout.value}
+                  onChange={e => (layout.value = (e.target as HTMLSelectElement).value)}>
+                  <option value="player">{t("media.layout_player")}</option>
+                  <option value="detail">{t("media.layout_detail")}</option>
+                  <option value="cinema">{t("media.immersive_play")}</option>
+                </select>
+              </div>
             </div>
             <div class="ol-media-detail-info">
               {current.poster_path ? (
@@ -764,9 +794,23 @@ export default defineComponent({
                     </UiTag>
                   ))}
                 </div>
-                <p class="ol-media-detail-overview">
+                {files.value.length > 0 && !playing.value && (
+                  <div class="ol-detail-play">
+                    <UiButton type="primary" onClick={() => void play(resumeTarget())}>
+                      {resumeAtFor(resumeTarget()) > 0 ? t("media.continue_watching") : t("media.play")}
+                    </UiButton>
+                    {files.value.length > 1 && <span title={resumeTarget().path}>{resumeTarget().path.split("/").pop()}</span>}
+                  </div>
+                )}
+                <p ref={overview} class={["ol-media-detail-overview", !overviewExpanded.value && "is-clamped"]}>
                   {current.overview || t("media.no_overview")}
                 </p>
+                {(overviewClipped.value || overviewExpanded.value) && (
+                  <button type="button" class="ol-overview-toggle" aria-expanded={overviewExpanded.value}
+                    onClick={() => (overviewExpanded.value = !overviewExpanded.value)}>
+                    {t(overviewExpanded.value ? "media.overview_collapse" : "media.overview_expand")}
+                  </button>
+                )}
                 <ItemFields key={current.id} id={current.id} library={current.library_id} />
                 {/* 标签：所有人可读，登录后可增删（后端整体替换，缺失按名创建） */}
                 <div class="ol-media-detail-tagbar">
@@ -895,11 +939,36 @@ export default defineComponent({
           {/* 多文件条目播放中已有选集面板：隐藏底部文件列表，避免重复列表和白占位；单文件条目仍保留操作区 */}
           {!(playing.value && files.value.length > 1) && (
           <div class="ol-media-detail-files">
-            <div class="ol-media-section-title">{t("media.files")}</div>
+            <div class="ol-media-section-title">
+              {t("media.files")} <span class="ol-media-section-count">{visibleFiles.value.length}</span>
+            </div>
+            {seasons.value.length > 1 && (
+              <div class="ol-media-facet-row">
+                {["", ...seasons.value].map(value => (
+                  <button type="button" key={value} aria-pressed={season.value === value}
+                    class={["ol-media-chip-tag", season.value === value && "is-on"]}
+                    onClick={() => { season.value = value; resolution.value = "" }}>
+                    {value ? t("media.season_name") + " " + value : t("media.season_all")}
+                  </button>
+                ))}
+              </div>
+            )}
+            {resolutions.value.length > 1 && (
+              <div class="ol-media-facet-row">
+                <span class="ol-media-facet-label">{t("media.tpl_resolution")}</span>
+                {["", ...resolutions.value].map(value => (
+                  <button type="button" key={value} aria-pressed={resolution.value === value}
+                    class={["ol-media-chip-tag", resolution.value === value && "is-on"]}
+                    onClick={() => (resolution.value = value)}>
+                    {value || t("media.filter_all")}
+                  </button>
+                ))}
+              </div>
+            )}
             {files.value.length === 0 ? (
               <div class="ol-dialog-hint">{t("media.no_files")}</div>
             ) : (
-              files.value.map((file) => (
+              visibleFiles.value.map((file) => (
                 <div
                   key={file.id}
                   class={
@@ -941,7 +1010,7 @@ export default defineComponent({
             <span class="ol-media-source-path" title={current.directory_path}>
               {current.directory_path}
             </span>
-            {user.isLogin && current.directory_path ? (
+            {(user.isLogin || settings.homeGuestAccess) && current.directory_path ? (
               <UiButton
                 size="small"
                 text={true}

@@ -1,7 +1,7 @@
 import { http } from "~/api/client"
 import { computed, defineComponent, onBeforeUnmount, onMounted, ref, watch } from "vue"
 import { useRoute, useRouter } from "vue-router"
-import { UiButton, UiEmpty, UiIcon, UiInput, UiSelect, UiSelectOption, UiTag } from "~/ui"
+import { UiButton, UiEmpty, UiIcon, UiInput, UiSelect, UiSelectOption } from "~/ui"
 import { Lock, Search, VideoCamera } from "~/ui/icons"
 import {
   mediaBatchStates,
@@ -386,14 +386,13 @@ export default defineComponent({
       void loadItems()
     })
     // 关键词防抖：输入停顿后才真正发请求
-    let keywordTimer: ReturnType<typeof setTimeout> | null = null
-    watch(keyword, () => {
-      if (keywordTimer) clearTimeout(keywordTimer)
-      keywordTimer = setTimeout(() => {
+    watch(keyword, (_, __, onCleanup) => {
+      const keywordTimer = setTimeout(() => {
         page.value = 1
         syncQuery()
         void loadItems()
       }, 350)
+      onCleanup(() => clearTimeout(keywordTimer))
     })
     watch([genres, years, ratingMin], () => {
       page.value = 1
@@ -426,6 +425,7 @@ export default defineComponent({
     )
     const activeFilterCount = computed(
       () =>
+        Object.keys(filters.value).length +
         genres.value.length +
         years.value.length +
         (ratingMin.value > 0 ? 1 : 0) +
@@ -438,7 +438,7 @@ export default defineComponent({
 
     function clearFilters() {
       filters.value = {}
-        fieldSort.value = ""
+      fieldSort.value = ""
       field.value = fieldValue.value = ""
       keyword.value = ""
       state.value = ""
@@ -453,20 +453,6 @@ export default defineComponent({
 
     function removeYear(value: number) {
       years.value = years.value.filter((row) => row !== value)
-    }
-
-    function visibleGenres() {
-      const values = facets.value?.genres ?? []
-      if (filtersExpanded.value) return values
-      const selected = new Set(genres.value)
-      return values.filter((bucket, index) => index < 10 || selected.has(bucket.value)).slice(0, 16)
-    }
-
-    function visibleYears() {
-      const values = facets.value?.years ?? []
-      if (filtersExpanded.value) return values
-      const selected = new Set(years.value.map(String))
-      return values.filter((bucket, index) => index < 10 || selected.has(bucket.value)).slice(0, 16)
     }
 
     function openItem(item: MediaItem) {
@@ -557,35 +543,6 @@ export default defineComponent({
             ))}
           </div>
           <div class="ol-media-tools">
-            <details>
-              <summary>{t("media.card_fields")}</summary>
-              <div class="ol-custom-fields">
-                {cardFields.map(([key, label]) => <label key={key}>
-                  <input type="checkbox" checked={!hiddenFields.value.includes(key)} onChange={() => toggleField(key)} /> {t(label)}
-                </label>)}
-              </div>
-            </details>
-            <input aria-label={t("media.card_size")} title={t("media.card_size")} type="range" min="120" max="320" step="10" value={cardWidth.value || 200}
-              onInput={e => {
-                cardWidth.value = Number((e.target as HTMLInputElement).value)
-                localStorage.setItem("media.card.width", String(cardWidth.value))
-              }} />
-            {custom.value.length > 0 && <form class="ol-custom-fields" onSubmit={e => {
-              e.preventDefault()
-              if (!field.value || !fieldValue.value.trim()) return
-              filters.value[field.value] = fieldValue.value.trim()
-              field.value = fieldValue.value = ""
-              page.value = 1
-              syncQuery()
-              void loadItems()
-            }}>
-              <select value={field.value} onChange={e => { field.value = (e.target as HTMLSelectElement).value; fieldValue.value = "" }}>
-                <option value="">{t("media.field_filter")}</option>
-                {custom.value.filter(f => f.filterable).map(f => <option value={f.key}>{f.label}</option>)}
-              </select>
-              {field.value && <input value={fieldValue.value} placeholder={["date", "number"].includes(custom.value.find(f => f.key === field.value)?.type || "") ? t("media.range_hint") : t("media.field_filter")} onInput={e => fieldValue.value = (e.target as HTMLInputElement).value} />}
-              {field.value && <button type="submit" disabled={Object.keys(filters.value).length >= 16 && !Object.hasOwn(filters.value, field.value)}>{t("media.searchable")}</button>}
-            </form>}
             {custom.value.some(f => f.sortable) && <select aria-label={t("media.sortable")} value={fieldSort.value} onChange={e => {
               fieldSort.value = (e.target as HTMLSelectElement).value
               page.value = 1
@@ -595,16 +552,14 @@ export default defineComponent({
               <option value="">{t("media.sortable")}</option>
               {custom.value.filter(f => f.sortable).flatMap(f => [<option value={f.key}>{f.label} ↑</option>, <option value={"-" + f.key}>{f.label} ↓</option>])}
             </select>}
-            {Object.entries(filters.value).map(([key, value]) => <UiButton key={key} size="small" onClick={() => clearField(key)}>
-              {custom.value.find(f => f.key === key)?.label || key} · {value} ×
-            </UiButton>)}
             <UiInput
+              class="ol-catalog-search"
               modelValue={keyword.value}
               size="small"
               clearable={true}
               placeholder={t("media.search_placeholder")}
               prefixIcon={Search}
-              style={{ width: "200px" }}
+              aria-label={t("media.search_placeholder")}
               onUpdate:modelValue={(value: string) => (keyword.value = value)}
             />
             <UiSelect
@@ -633,12 +588,37 @@ export default defineComponent({
               syncQuery()
               void loadItems()
             }}>{descending.value ? "↓ " + t("media.sort_desc") : "↑ " + t("media.sort_asc")}</UiButton>}
+            {(facets.value || custom.value.some(f => f.filterable)) && (
+              <button type="button" class="ol-media-filter-more" aria-expanded={filtersExpanded.value}
+                onClick={() => (filtersExpanded.value = !filtersExpanded.value)}>
+                {filtersExpanded.value ? t("media.less_filters") : t("media.more_filters")}
+                {activeFilterCount.value > 0 && <span class="ol-media-facet-badge">{activeFilterCount.value}</span>}
+              </button>
+            )}
+            <details class="ol-card-settings">
+              <summary>{t("media.card_fields")}</summary>
+              <div class="ol-custom-fields">
+                {cardFields.map(([key, label]) => <label key={key}>
+                  <input type="checkbox" checked={!hiddenFields.value.includes(key)} onChange={() => toggleField(key)} /> {t(label)}
+                </label>)}
+              </div>
+              <label>{t("media.card_size")}
+                <input aria-label={t("media.card_size")} title={t("media.card_size")} type="range" min="120" max="320" step="10" value={cardWidth.value || 200}
+                  onInput={e => {
+                    cardWidth.value = Number((e.target as HTMLInputElement).value)
+                    localStorage.setItem("media.card.width", String(cardWidth.value))
+                  }} />
+              </label>
+            </details>
           </div>
         </div>
 
         {/* 筛选条：状态行来自首页「查看全部」的入口，题材/年份行来自 /media/facets */}
         {activeFilterCount.value > 0 ? (
           <div class="ol-active-filters" aria-label={t("media.filter_active")}>
+            {Object.entries(filters.value).map(([key, value]) => <UiButton key={key} size="small" onClick={() => clearField(key)}>
+              {custom.value.find(f => f.key === key)?.label || key} · {value} ×
+            </UiButton>)}
             {state.value ? (
               <button type="button" class="ol-active-filter" onClick={() => (state.value = "")}>
                 {STATES.find((item) => item.value === state.value)?.labelKey
@@ -673,24 +653,25 @@ export default defineComponent({
           </div>
         ) : null}
 
-        {facets.value || canPersonalize.value ? (
+        {canPersonalize.value || filtersExpanded.value ? (
           <div class="ol-media-facets">
             {canPersonalize.value ? (
               <div class="ol-media-facet-row">
                 <span class="ol-media-facet-label">{t("media.filter_state")}</span>
                 {STATES.map((item) => (
-                  <UiTag
+                  <button
                     key={item.value || "all"}
-                    size="small"
+                    type="button"
+                    aria-pressed={state.value === item.value}
                     class={state.value === item.value ? "ol-media-chip-tag is-on" : "ol-media-chip-tag"}
                     onClick={() => (state.value = item.value)}
                   >
                     {t(item.labelKey)}
-                  </UiTag>
+                  </button>
                 ))}
               </div>
             ) : null}
-            {showFacets.value && facets.value ? (
+            {filtersExpanded.value && showFacets.value && facets.value ? (
               <>
                 <div class="ol-media-facet-row">
                   <span class="ol-media-facet-label">
@@ -699,17 +680,19 @@ export default defineComponent({
                       <span class="ol-media-facet-badge">{genres.value.length}</span>
                     ) : null}
                   </span>
-                  <UiTag
-                    size="small"
+                  <button
+                    type="button"
+                    aria-pressed={genres.value.length === 0}
                     class={genres.value.length === 0 ? "ol-media-chip-tag is-on" : "ol-media-chip-tag"}
                     onClick={() => (genres.value = [])}
                   >
                     {t("media.filter_all")}
-                  </UiTag>
-                  {visibleGenres().map((bucket) => (
-                    <UiTag
+                  </button>
+                  {facets.value.genres.map((bucket) => (
+                    <button
                       key={bucket.value}
-                      size="small"
+                      type="button"
+                      aria-pressed={genres.value.includes(bucket.value)}
                       class={
                         genres.value.includes(bucket.value)
                           ? "ol-media-chip-tag is-on"
@@ -718,7 +701,7 @@ export default defineComponent({
                       onClick={() => toggleGenre(bucket.value)}
                     >
                       {bucket.value} <span class="ol-media-facet-count">{bucket.count}</span>
-                    </UiTag>
+                    </button>
                   ))}
                 </div>
                 <div class="ol-media-facet-row">
@@ -728,19 +711,21 @@ export default defineComponent({
                       <span class="ol-media-facet-badge">{years.value.length}</span>
                     ) : null}
                   </span>
-                  <UiTag
-                    size="small"
+                  <button
+                    type="button"
+                    aria-pressed={years.value.length === 0}
                     class={years.value.length === 0 ? "ol-media-chip-tag is-on" : "ol-media-chip-tag"}
                     onClick={() => (years.value = [])}
                   >
                     {t("media.filter_all")}
-                  </UiTag>
-                  {visibleYears().map((bucket) => {
+                  </button>
+                  {facets.value.years.map((bucket) => {
                     const value = Number(bucket.value)
                     return (
-                      <UiTag
+                      <button
                         key={bucket.value}
-                        size="small"
+                        type="button"
+                        aria-pressed={years.value.includes(value)}
                         class={
                           years.value.includes(value)
                             ? "ol-media-chip-tag is-on"
@@ -749,12 +734,28 @@ export default defineComponent({
                         onClick={() => toggleYear(value)}
                       >
                         {bucket.value} <span class="ol-media-facet-count">{bucket.count}</span>
-                      </UiTag>
+                      </button>
                     )
                   })}
                 </div>
               </>
             ) : null}
+            {filtersExpanded.value && custom.value.some(f => f.filterable) && <form class="ol-custom-fields" onSubmit={e => {
+              e.preventDefault()
+              if (!field.value || !fieldValue.value.trim()) return
+              filters.value[field.value] = fieldValue.value.trim()
+              field.value = fieldValue.value = ""
+              page.value = 1
+              syncQuery()
+              void loadItems()
+            }}>
+              <select value={field.value} onChange={e => { field.value = (e.target as HTMLSelectElement).value; fieldValue.value = "" }}>
+                <option value="">{t("media.field_filter")}</option>
+                {custom.value.filter(f => f.filterable).map(f => <option value={f.key}>{f.label}</option>)}
+              </select>
+              {field.value && <input value={fieldValue.value} placeholder={["date", "number"].includes(custom.value.find(f => f.key === field.value)?.type || "") ? t("media.range_hint") : t("media.field_filter")} onInput={e => fieldValue.value = (e.target as HTMLInputElement).value} />}
+              {field.value && <button type="submit" disabled={Object.keys(filters.value).length >= 16 && !Object.hasOwn(filters.value, field.value)}>{t("media.searchable")}</button>}
+            </form>}
             {filtersExpanded.value ? (
               <div class="ol-media-facet-row is-more">
                 <span class="ol-media-facet-label">{t("media.filter_rating")}</span>
@@ -774,16 +775,14 @@ export default defineComponent({
                 </UiSelect>
               </div>
             ) : null}
-            {facets.value ? (
-              <button
-                type="button"
-                class="ol-media-filter-more"
-                aria-expanded={filtersExpanded.value}
-                onClick={() => (filtersExpanded.value = !filtersExpanded.value)}
-              >
-                {filtersExpanded.value ? t("media.less_filters") : t("media.more_filters")}
-              </button>
-            ) : null}
+            {filtersExpanded.value && (
+              <div class="ol-filter-footer">
+                <UiButton size="small" disabled={!activeFilterCount.value} onClick={clearFilters}>{t("media.reset_filters")}</UiButton>
+                <UiButton size="small" type="primary" onClick={() => (filtersExpanded.value = false)}>
+                  {loading.value ? t("global.loading") : t("media.filter_results_count", { count: total.value })}
+                </UiButton>
+              </div>
+            )}
           </div>
         ) : null}
 

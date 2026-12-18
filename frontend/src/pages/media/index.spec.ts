@@ -1,10 +1,12 @@
-import { beforeEach, describe, expect, it, vi } from "vitest"
-import { mount } from "@vue/test-utils"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { enableAutoUnmount, mount } from "@vue/test-utils"
 import { createPinia, setActivePinia } from "pinia"
 import type { MediaItemQuery } from "~/api/media"
 import { setToken } from "~/api/client"
 import { setLocale } from "~/i18n"
 import MediaLibraryPage from "~/pages/media/index"
+
+enableAutoUnmount(afterEach)
 
 /**
  * 媒体库页对 URL 筛选参数的接收（媒体首页「查看全部 →」的落点）。
@@ -105,7 +107,6 @@ describe("媒体库页 接收首页预置筛选", () => {
     setToken("test-token")
     try {
       const wrapper = await mountLibrary({})
-      // UiTag 直接渲染成单个 span，没有 Transition 包裹，class 与 click 都落在同一个节点上
       const chips = wrapper.findAll(".ol-media-facet-row .ol-media-chip-tag")
       // 状态行：全部 / 收藏 / 继续观看
       await chips[1]!.trigger("click")
@@ -195,6 +196,9 @@ describe("媒体库页 接收首页预置筛选", () => {
       years: [{ value: "2026", count: 2 }],
     }
     const wrapper = await mountLibrary({})
+    const more = wrapper.find(".ol-media-filter-more")
+    expect(more.attributes("aria-expanded")).toBe("false")
+    await more.trigger("click")
     const genre = wrapper.findAll(".ol-media-facet-row .ol-media-chip-tag").find((node) =>
       node.text().includes("Drama"),
     )
@@ -206,10 +210,11 @@ describe("媒体库页 接收首页预置筛选", () => {
       }),
     )
 
-    const more = wrapper.find(".ol-media-filter-more")
-    expect(more.exists()).toBe(true)
-    await more.trigger("click")
-    expect(wrapper.find(".ol-media-facet-row.is-more").exists()).toBe(true)
+    expect(genre!.attributes("aria-pressed")).toBe("true")
+    await wrapper.findAll(".ol-filter-footer button")[1]!.trigger("click")
+    expect(more.attributes("aria-expanded")).toBe("false")
+    expect(wrapper.find(".ol-active-filter").text()).toContain("Drama")
+    expect(more.find(".ol-media-facet-badge").text()).toBe("1")
   })
 
   it("题材/年份很少或为空时评分仍可通过更多筛选到达", async () => {

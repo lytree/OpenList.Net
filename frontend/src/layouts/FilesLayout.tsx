@@ -1,4 +1,4 @@
-import { computed, defineComponent, ref, watch } from "vue"
+import { defineComponent, ref, watch } from "vue"
 import { RouterLink, RouterView, useRoute, useRouter } from "vue-router"
 import { UiButton, UiDropdown, UiDropdownItem, UiDropdownMenu, UiIcon, UiTooltip } from "~/ui"
 import { Menu, Moon, Sunny } from "~/ui/icons"
@@ -8,21 +8,7 @@ import { useUserStore } from "~/stores/user"
 import { useTheme } from "~/composables/useTheme"
 import AccountMenu from "~/components/AccountMenu"
 
-/**
- * 文件门面的外壳（原来的 `BasicLayout`）。
- *
- * 复刻 OpenList-Frontend 的 `pages/home` 布局：顶部一条 ~44px 的 logo 栏，下面是
- * **居中定宽**的内容列（`min(99%, 980px)`），最后是仅含「管理 / 登录」入口的页脚。
- * 导航（面包屑）、操作按钮和批量选择条都是浮在内容之上的小挂件，不占版面 ——
- * 文件浏览器的主视觉必须是列表本身。
- *
- * **与媒体门面（`MediaLayout`）完全隔离**：本布局里**没有任何通往 `/media` 的入口**，
- * 顶栏只留 logo / 语言 / 主题 / 账户。文件树是需要登录的私人门面，媒体是对外的公开
- * 门面，两者的导航语义不同 —— 把「媒体」摆进文件页的顶栏，等于在管理界面里塞一个
- * 内容消费入口，只会让人误以为两者是同一个板块的兄弟页面。媒体门面仍可通过 `/media`
- * 深链直达；反向同理，媒体左栏只在底部给一个「资源库」跳转（`/files`），文件树的主要
- * 入口仍在管理台（`layouts/ManageLayout` 的「看内容」组）与直接地址。
- */
+/** 资源库使用单列布局，目录导航由文件页的面包屑承担。 */
 export default defineComponent({
   name: "FilesLayout",
   setup() {
@@ -31,8 +17,6 @@ export default defineComponent({
     const settings = useSettingsStore()
     const user = useUserStore()
     const { isDark, toggle } = useTheme()
-
-    const wide = computed(() => route.meta.wide === true)
 
     /** 手机端汉堡抽屉：导航与账户操作收进这里，避免顶栏在窄屏挤崩。 */
     const navOpen = ref(false)
@@ -115,7 +99,7 @@ export default defineComponent({
           </div>
         </header>
 
-        <main class={["ol-view-body", wide.value && "is-wide"]}>
+        <main class="ol-view-body">
           <div class="ol-view-inner">
             <RouterView />
           </div>

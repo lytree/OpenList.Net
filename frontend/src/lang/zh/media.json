@@ -1,5 +1,7 @@
 {
   "season_all": "全部季",
+  "overview_expand": "展开简介",
+  "overview_collapse": "收起简介",
   "missing_episodes": "可能缺集",
   "season_name": "季",
   "file_panel": "文件信息",

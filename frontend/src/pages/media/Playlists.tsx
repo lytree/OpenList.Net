@@ -1,7 +1,7 @@
 import { defineComponent, onMounted, ref } from "vue"
 import { useRouter } from "vue-router"
 import { UiButton, UiDialog, UiDialogBackdrop, UiDialogBody, UiDialogClose, UiDialogFooter, UiDialogHeader, UiDialogPopup, UiDialogPortal, UiDialogTitle, UiEmpty, UiIcon, UiInput, confirm, toast } from "~/ui"
-import { ArrowLeft, Delete, Edit, Plus } from "~/ui/icons"
+import { ArrowLeft, Delete, Edit, Plus, VideoPlay } from "~/ui/icons"
 import {
   mediaCreatePlaylist,
   mediaDeletePlaylist,
@@ -119,18 +119,20 @@ export default defineComponent({
      */
     function renderCover(playlist: MediaPlaylistSummary) {
       const entries = playlist.preview_items.slice(0, 4)
-      if (entries.length === 0) return <div class="ol-media-playlist-cover is-empty" />
-      const cols = Math.min(2, entries.length)
       return (
-        <div class={`ol-media-playlist-cover cols-${cols}`}>
+        <button type="button" class="ol-media-playlist-cover" aria-label={playlist.name}
+          onClick={() => openDetail(playlist)}>
+          {!entries.length && <UiIcon size={36}><VideoPlay /></UiIcon>}
           {entries.map((entry) =>
             entry.poster_path ? (
               <img key={entry.id} src={mediaImageLink(entry.id)} alt={entry.title} loading="lazy" />
             ) : (
-              <div key={entry.id} class="ol-media-playlist-cover-cell" title={entry.title} />
+              <span key={entry.id} class="ol-media-playlist-cover-cell" title={entry.title}>
+                {Array.from(entry.title)[0]}
+              </span>
             ),
           )}
-        </div>
+        </button>
       )
     }
 
@@ -165,7 +167,7 @@ export default defineComponent({
           <div class="ol-media-playlist-grid">
             {playlists.value.map((playlist) => (
               <div key={playlist.id} class="ol-media-playlist-card">
-                <div onClick={() => openDetail(playlist)}>{renderCover(playlist)}</div>
+                {renderCover(playlist)}
                 <div class="ol-media-playlist-body">
                   <div class="ol-media-playlist-name" title={playlist.name}>
                     {playlist.name}
@@ -185,12 +187,12 @@ export default defineComponent({
                     <UiButton size="small" type="primary" plain={true} onClick={() => openDetail(playlist)}>
                       {t("media.open")}
                     </UiButton>
-                    <UiButton size="small" text={true} onClick={() => openEdit(playlist)}>
+                    <UiButton size="small" text={true} aria-label={t("global.edit")} onClick={() => openEdit(playlist)}>
                       <UiIcon>
                         <Edit />
                       </UiIcon>
                     </UiButton>
-                    <UiButton size="small" text={true} type="danger" onClick={() => void onDelete(playlist)}>
+                    <UiButton size="small" text={true} type="danger" aria-label={t("global.delete")} onClick={() => void onDelete(playlist)}>
                       <UiIcon>
                         <Delete />
                       </UiIcon>

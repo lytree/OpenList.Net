@@ -128,12 +128,12 @@ export default defineComponent({
           <>
             <div class="ol-media-tag-cloud">
               {rows.value.map((row) => (
-                <div key={row.id} class="ol-media-taxonomy-chip" onClick={() => open(row)}>
+                <button type="button" key={row.id} class="ol-media-taxonomy-chip" onClick={() => open(row)}>
                   <span class="ol-media-taxonomy-name" title={row.name}>
                     {row.name}
                   </span>
                   <span class="ol-media-taxonomy-count">{row.item_count}</span>
-                </div>
+                </button>
               ))}
             </div>
 
