@@ -110,12 +110,19 @@ export default defineComponent({
     const siblingObjs = ref<Obj[]>([])
     let siblingSeq = 0
 
-    const narrow = window.innerWidth <= 1100
-    const foldKey = narrow ? "files.panel.folded.mobile" : "media.panel.folded"
-    const folded = ref((localStorage.getItem(foldKey) ?? String(narrow)) === "true")
+    const narrow = ref(window.innerWidth <= 1100)
+    const foldKey = computed(() => narrow.value ? "files.panel.folded.mobile" : "media.panel.folded")
+    const readFolded = () => (localStorage.getItem(foldKey.value) ?? String(narrow.value)) === "true"
+    const folded = ref(readFolded())
+    function updateLayout() {
+      narrow.value = window.innerWidth <= 1100
+    }
+    onMounted(() => window.addEventListener("resize", updateLayout))
+    onUnmounted(() => window.removeEventListener("resize", updateLayout))
+    watch(narrow, () => { folded.value = readFolded() })
     function toggleList() {
       folded.value = !folded.value
-      localStorage.setItem(foldKey, String(folded.value))
+      localStorage.setItem(foldKey.value, String(folded.value))
     }
     watch(
       [() => pathDir(props.path), () => props.password],
@@ -130,6 +137,7 @@ export default defineComponent({
     )
 
     function openFile(item: Obj) {
+      if (narrow.value && !folded.value) toggleList()
       if (item.name === props.obj.name) return
       const index = playlist.value.findIndex(row => row.name === item.name)
       if (mediaKind.value && index >= 0) return playlistPlay(index)
@@ -446,7 +454,13 @@ export default defineComponent({
               h(entry.component, { key: `${entry.key}:${reloadTick.value}:${entry.key === "image" ? "" : props.path}`, ...childProps.value })
             ) : null}
             {!folded.value && !theater.value && siblingObjs.value.length > 0 && (
-              <aside ref={directoryList} class="ol-directory-list" aria-label={t("home.preview.directory_files")}>
+              <aside class="ol-directory-panel" aria-label={t("home.preview.directory_files")}
+                onKeydown={event => { if (event.key === "Escape") toggleList() }}>
+                <div class="ol-directory-head">
+                  <strong>{t("home.preview.directory_files")} ({siblingObjs.value.length})</strong>
+                  <button type="button" aria-label={t("home.preview.hide_files")} onClick={toggleList}>×</button>
+                </div>
+                <div ref={directoryList} class="ol-directory-list">
                 {siblingObjs.value.map((item, index) => (
                   <button key={item.name} type="button" title={item.name}
                     aria-current={item.name === props.obj.name ? "true" : undefined}
@@ -456,6 +470,7 @@ export default defineComponent({
                     <small>{humanSize(item.size)}</small>
                   </button>
                 ))}
+                </div>
               </aside>
             )}
             </div>

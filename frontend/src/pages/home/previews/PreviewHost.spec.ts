@@ -9,7 +9,9 @@ vi.mock("~/stores/settings", () => ({ useSettingsStore: () => ({ get: () => "", 
 vi.mock("vue-router", () => ({ useRoute: () => ({ path: "/files", query: { preview: "image" } }), useRouter: () => ({ replace }) }))
 vi.mock("~/utils/link", () => ({ rawLink: () => "/a.png", downloadLink: () => "/a.png" }))
 
-it("同目录混合文件不分页，排除目录，可切换与折叠", async () => {
+it("同目录混合文件不分页，排除目录，可切换与折叠", async ({ onTestFinished }) => {
+  vi.stubGlobal("innerWidth", 1440)
+  onTestFinished(() => { vi.unstubAllGlobals() })
   const obj = { name: "a.png", size: 1, type: ObjType.IMAGE, modified: "2026-01-01" } as FsGetData
   list.mockResolvedValue({ code: 200, data: { content: [obj, { name: "b.mp4", size: 2 }, { name: "c.txt", size: 3 }, { name: "sub", is_dir: true }] } })
   const wrapper = mount(PreviewHost, { props: { obj, path: "/dir/a.png" } })
@@ -30,5 +32,14 @@ it("同目录混合文件不分页，排除目录，可切换与折叠", async (
   expect(replace).toHaveBeenCalledWith({ path: "/files", query: { path: "/dir/c.txt", preview: undefined } })
   await toggle.trigger("click")
   expect(wrapper.find(".ol-directory-list").exists()).toBe(false)
+  vi.stubGlobal("innerWidth", 390)
+  window.dispatchEvent(new Event("resize"))
+  await flushPromises()
+  if (toggle.attributes("aria-expanded") === "false") await toggle.trigger("click")
+  await wrapper.get(".ol-directory-head button").trigger("click")
+  expect(wrapper.find(".ol-directory-panel").exists()).toBe(false)
+  await toggle.trigger("click")
+  await wrapper.get('[title="c.txt"]').trigger("click")
+  expect(wrapper.find(".ol-directory-panel").exists()).toBe(false)
   wrapper.unmount()
 })
