@@ -1,6 +1,6 @@
 import { computed, defineComponent, onMounted, ref } from "vue"
 import { useRouter } from "vue-router"
-import { UiButton, UiIcon } from "~/ui"
+import { UiButton, UiEmpty, UiIcon } from "~/ui"
 import {
   ArrowRight,
   Clock,
@@ -56,6 +56,7 @@ export default defineComponent({
     const recentlyFavorited = ref<MediaItem[]>([])
     const watchLater = ref<MediaItem[]>([])
     const loading = ref(true)
+    const loadFailed = ref(false)
     /** 收藏态缓存：各 section 共用一份，任一入口切换后同步。 */
     const favoriteIds = ref<Set<number>>(new Set())
     /** 已看秒数：继续观看的卡片与 hero 进度条共用。 */
@@ -84,13 +85,16 @@ export default defineComponent({
 
     async function load() {
       loading.value = true
+      loadFailed.value = false
       try {
         const resp = await mediaHome(LIMIT)
-        if (resp.code === 200) {
-          continueWatching.value = resp.data?.continue_watching ?? []
-          recentlyAdded.value = resp.data?.recently_added ?? []
-          recentlyFavorited.value = resp.data?.recently_favorited ?? []
+        if (resp.code !== 200) {
+          loadFailed.value = true
+          return
         }
+        continueWatching.value = resp.data?.continue_watching ?? []
+        recentlyAdded.value = resp.data?.recently_added ?? []
+        recentlyFavorited.value = resp.data?.recently_favorited ?? []
 
         // 「想看」是独立端点（`/media/watch-later`），游客没有这个概念，直接跳过，
         // 免得先发一个 401 再被全局处理器弹去登录页。
@@ -124,6 +128,9 @@ export default defineComponent({
             heroDuration.value = 0
           }
         }
+      } catch {
+        // 辅助请求异常时保留已加载的栏目。
+        loadFailed.value = !hasContent.value
       } finally {
         loading.value = false
       }
@@ -392,7 +399,13 @@ export default defineComponent({
 
     return () => (
       <div class="ol-media">
-        {!loading.value && !hasContent.value ? (
+        {loadFailed.value ? (
+          <div role="alert">
+            <UiEmpty title={t("media.home_load_error")}>
+              <UiButton onClick={() => void load()}>{t("media.retry")}</UiButton>
+            </UiEmpty>
+          </div>
+        ) : !loading.value && !hasContent.value ? (
           renderEmptyHome()
         ) : (
           <>

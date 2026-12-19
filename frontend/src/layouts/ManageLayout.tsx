@@ -1,4 +1,5 @@
-import { computed, defineComponent, ref, watch } from "vue"
+import { computed, defineComponent } from "vue"
+import { useNavDrawer } from "~/composables/useNavDrawer"
 import { RouterLink, RouterView, useRoute, useRouter } from "vue-router"
 import { UiButton, UiDropdown, UiDropdownItem, UiDropdownMenu, UiIcon, UiTooltip } from "~/ui"
 import {
@@ -112,7 +113,7 @@ export default defineComponent({
     const { isDark, toggle } = useTheme()
 
     /** 窄屏（< 900px）下侧栏改为抽屉，点菜单项后自动收起。 */
-    const asideOpen = ref(false)
+    const { open: asideOpen, panel, toggleDrawer } = useNavDrawer()
 
     /**
      * 侧栏高亮项。子页面（如 `/@manage/media-cleanup`）不在 MODULES 里，
@@ -124,7 +125,6 @@ export default defineComponent({
         .sort((a, b) => b.path.length - a.path.length)[0]
       return hit?.path ?? route.path
     })
-    watch(() => route.fullPath, () => (asideOpen.value = false))
 
     async function onLogout() {
       await user.logout()
@@ -155,14 +155,17 @@ export default defineComponent({
               class="ol-manage-burger"
               text={true}
               circle={true}
-              onClick={() => (asideOpen.value = !asideOpen.value)}
+              aria-label={t("global.expand_nav")}
+              aria-expanded={asideOpen.value}
+              aria-controls="ol-manage-side-panel"
+              onClick={toggleDrawer}
             >
               <UiIcon>
                 <Menu />
               </UiIcon>
             </UiButton>
-            <h1 class="ol-manage-title" onClick={() => router.push("/@manage")}>
-              {t("manage.title")}
+            <h1 class="ol-manage-title">
+              <RouterLink to="/@manage">{t("manage.title")}</RouterLink>
             </h1>
             <span class="ol-manage-site">{settings.siteTitle}</span>
           </div>
@@ -190,12 +193,12 @@ export default defineComponent({
               }}
             />
             <UiTooltip content={t("home.toolbar.toggle_theme")} placement="bottom">
-              <UiButton text={true} circle={true} onClick={toggle}>
+              <UiButton text={true} circle={true} aria-label={t("home.toolbar.toggle_theme")} onClick={toggle}>
                 <UiIcon>{isDark.value ? <Sunny /> : <Moon />}</UiIcon>
               </UiButton>
             </UiTooltip>
             <UiTooltip content={t("global.logout")} placement="bottom">
-              <UiButton text={true} circle={true} onClick={() => void onLogout()}>
+              <UiButton text={true} circle={true} aria-label={t("global.logout")} onClick={() => void onLogout()}>
                 <UiIcon>
                   <SwitchButton />
                 </UiIcon>
@@ -209,7 +212,7 @@ export default defineComponent({
             <div class="ol-manage-scrim" onClick={() => (asideOpen.value = false)} />
           )}
 
-          <aside class={["ol-manage-side", asideOpen.value && "is-open"]}>
+          <aside id="ol-manage-side-panel" ref={panel} class={["ol-manage-side", asideOpen.value && "is-open"]}>
             <nav class="ol-manage-menu">
               {GROUPS.map((group) => (
                 <div key={group.key} class="ol-manage-group">

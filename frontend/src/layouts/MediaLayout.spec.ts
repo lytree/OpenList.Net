@@ -5,6 +5,7 @@ import { createMemoryHistory, createRouter } from "vue-router"
 import { defineComponent, h } from "vue"
 import MediaLayout from "~/layouts/MediaLayout"
 import { setToken } from "~/api/client"
+import { useSettingsStore } from "~/stores/settings"
 
 // useTheme 在模块求值时读取 matchMedia；布局测试只关心抽屉，不测试主题。
 vi.mock("~/composables/useTheme", () => ({
@@ -63,6 +64,29 @@ describe("媒体外壳移动抽屉", () => {
         removeEventListener: vi.fn(),
       }),
     })
+  })
+
+  it("游客只在允许浏览资源时显示资源入口，始终隐藏管理和个人菜单", async () => {
+    setToken(null)
+    const { wrapper } = await mountLayout()
+    expect(wrapper.find('a[href="/@manage"]').exists()).toBe(false)
+    expect(wrapper.find('a[href="/files"]').exists()).toBe(false)
+    expect(wrapper.find(".olm-dock button").exists()).toBe(false)
+    useSettingsStore().settings.home_guest_access = "true"
+    await flushPromises()
+    expect(wrapper.findAll('a[href="/files"]')).toHaveLength(2)
+    wrapper.unmount()
+  })
+
+  it("底栏我的打开抽屉，Escape 关闭并同步展开状态", async () => {
+    const { wrapper } = await mountLayout()
+    const mine = wrapper.get(".olm-dock button")
+    await mine.trigger("click")
+    expect(mine.attributes("aria-expanded")).toBe("true")
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))
+    await flushPromises()
+    expect(mine.attributes("aria-expanded")).toBe("false")
+    wrapper.unmount()
   })
 
   it("路由变化和账户导航都会关闭抽屉", async () => {

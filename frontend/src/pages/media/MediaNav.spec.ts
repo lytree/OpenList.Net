@@ -65,7 +65,7 @@ describe("媒体左栏导航", () => {
     const wrapper = await mountNav(false)
     const labels = labelsOf(wrapper)
 
-    expect(labels).toEqual(["Home", "Libraries", "People", "Studios", "Series", "Search"])
+    expect(labels).toEqual(["Home", "Libraries", "Search", "People", "Studios", "Series"])
     expect(labels).not.toContain("File library")
     expect(wrapper.findAll(".olm-nav-extra")).toHaveLength(0)
 
@@ -96,15 +96,15 @@ describe("媒体左栏导航", () => {
     expect(labels).toEqual([
       "Home",
       "Libraries",
+      "Search",
+      "Following",
       "People",
       "Studios",
       "Series",
-      "Search",
       "Watch later",
       "History",
       "Favorites",
       "Playlists",
-      "Following",
       "More",
     ])
 

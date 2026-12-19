@@ -1,8 +1,9 @@
 import PlaybackQueue, { clearQueue } from "~/components/PlaybackQueue"
-import { defineComponent, onMounted, onUnmounted, ref, watch } from "vue"
+import { defineComponent, onMounted, onUnmounted, ref } from "vue"
+import { useNavDrawer } from "~/composables/useNavDrawer"
 import { RouterLink, RouterView, useRoute, useRouter } from "vue-router"
 import { UiButton, UiDropdown, UiDropdownItem, UiDropdownMenu, UiIcon, UiTooltip } from "~/ui"
-import { FolderOpened, Fold, Expand, Menu, Moon, Search, Setting, Sunny } from "~/ui/icons"
+import { Film, FolderOpened, Fold, Expand, HomeFilled, Menu, Moon, Search, Setting, Sunny, User } from "~/ui/icons"
 import AccountMenu from "~/components/AccountMenu"
 import TaskCenterPopover from "~/components/TaskCenterPopover"
 import { availableLanguages, locale, setLocale, t } from "~/i18n"
@@ -40,8 +41,7 @@ export default defineComponent({
     const { isDark, toggle } = useTheme()
 
     /** 窄屏抽屉开合。换页自动收起，否则点完导航抽屉还盖着内容。 */
-    const navOpen = ref(false)
-    watch(() => route.fullPath, () => (navOpen.value = false))
+    const { open: navOpen, panel, toggleDrawer } = useNavDrawer()
 
     /** 退出后立即离开需要个人数据的页面，不能等下一个 401 才由全局守卫处理。 */
     async function onLogout() {
@@ -54,10 +54,10 @@ export default defineComponent({
     }
 
     /**
-     * 桌面左栏折叠（248px ↔ 72px）。
+     * 桌面左栏折叠（224px ↔ 64px）。
      *
      * 折叠状态写进 localStorage：海报墙用户希望「进来就是宽的」，每次刷新都回弹成
-     * 248px 等于白折。窄屏（≤900px）左栏是抽屉，折叠类不生效（见 media-shell.scss）。
+     * 展开态等于白折。窄屏（≤900px）左栏是抽屉，折叠类不生效（见 media-shell.scss）。
      */
     const COLLAPSE_KEY = "ol.rail.collapsed"
     const collapsed = ref(localStorage.getItem(COLLAPSE_KEY) === "1")
@@ -90,7 +90,7 @@ export default defineComponent({
           onClick={() => (navOpen.value = false)}
         />
 
-        <aside class={["olm-side", navOpen.value && "is-open"]}>
+        <aside id="olm-side-panel" ref={panel} class={["olm-side", navOpen.value && "is-open"]}>
           <div class="olm-side-head">
             <RouterLink to="/media" class="olm-brand" title={settings.siteTitle}>
               {settings.logo ? (
@@ -117,7 +117,7 @@ export default defineComponent({
             <MediaNav />
           </div>
 
-          {user.isLogin && (
+          {(user.isLogin || settings.homeGuestAccess) && (
             <div class="olm-side-foot">
               {/* 底部放两条跳转：资源库（`/files`，回磁盘看原貌）在上，管理（`/@manage`，
                   改配置）在下。它们都不是媒体导航里的「栏目」，所以不和左栏那列内容混排。 */}
@@ -127,12 +127,14 @@ export default defineComponent({
                 </UiIcon>
                 <span class="olm-nav-label">{t("media.tab_resources")}</span>
               </RouterLink>
-              <RouterLink to="/@manage" class="olm-side-link" title={t("global.nav_manage")}>
-                <UiIcon class="olm-nav-icon">
-                  <Setting />
-                </UiIcon>
-                <span class="olm-nav-label">{t("global.nav_manage")}</span>
-              </RouterLink>
+              {user.isLogin && (
+                <RouterLink to="/@manage" class="olm-side-link" title={t("global.nav_manage")}>
+                  <UiIcon class="olm-nav-icon">
+                    <Setting />
+                  </UiIcon>
+                  <span class="olm-nav-label">{t("global.nav_manage")}</span>
+                </RouterLink>
+              )}
             </div>
           )}
         </aside>
@@ -144,7 +146,10 @@ export default defineComponent({
                 class="olm-menu-btn"
                 text={true}
                 circle={false}
-                onClick={() => (navOpen.value = !navOpen.value)}
+                aria-label={t("global.expand_nav")}
+                aria-expanded={navOpen.value}
+                aria-controls="olm-side-panel"
+                onClick={toggleDrawer}
               >
                 <UiIcon>
                   <Menu />
@@ -193,7 +198,7 @@ export default defineComponent({
                 />
 
                 <UiTooltip content={t("home.toolbar.toggle_theme")} placement="bottom">
-                  <UiButton text={true} circle={true} onClick={toggle} class="olm-icon-btn">
+                  <UiButton text={true} circle={true} aria-label={t("home.toolbar.toggle_theme")} onClick={toggle} class="olm-icon-btn">
                     <UiIcon>{isDark.value ? <Sunny /> : <Moon />}</UiIcon>
                   </UiButton>
                 </UiTooltip>
@@ -211,9 +216,29 @@ export default defineComponent({
 
           <footer class="olm-footer">
             <span class="olm-footer-brand">{settings.siteTitle}</span>
-            <span class="olm-footer-sep">·</span>
-            <RouterLink to="/@manage">{t("media.footer_manage")}</RouterLink>
+            {user.isLogin && <>
+              <span class="olm-footer-sep">·</span>
+              <RouterLink to="/@manage">{t("media.footer_manage")}</RouterLink>
+            </>}
           </footer>
+          <nav class="olm-dock" aria-label={t("media.nav_browse")}>
+            <RouterLink to="/media" exactActiveClass="is-current">
+              <UiIcon><HomeFilled /></UiIcon>{t("media.tab_home")}
+            </RouterLink>
+            <RouterLink to="/media/library" exactActiveClass="is-current">
+              <UiIcon><Film /></UiIcon>{t("media.tab_libraries")}
+            </RouterLink>
+            {(user.isLogin || settings.homeGuestAccess) && (
+              <RouterLink to="/files"><UiIcon><FolderOpened /></UiIcon>{t("media.nav_files")}</RouterLink>
+            )}
+            {user.isLogin && (
+              <button type="button" aria-controls="olm-side-panel" aria-expanded={navOpen.value}
+                class={{ "is-current": /^\/media\/(watch-later|history|favorites|playlists|wants|flagged|unseen|taste)(\/|$)/.test(route.path) }}
+                onClick={(event) => toggleDrawer(event, ".olm-nav-extra a")}>
+                <UiIcon><User /></UiIcon>{t("media.nav_mine")}
+              </button>
+            )}
+          </nav>
         </div>
       </div>
     )

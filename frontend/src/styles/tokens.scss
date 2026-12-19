@@ -47,14 +47,15 @@
 
   /* 布局尺寸：三套外壳共用 56px 顶栏；容器宽度按门面分档 */
   --ol-header-height: 56px;
-  --ol-topbar-h: 56px;
+  --ol-topbar-h: var(--ol-header-height);
   --ol-content-width: 1180px;
   --ol-content-width-wide: 1480px;
   --ol-content-width-manage: 1280px;
   --ol-gutter: 28px;
-  --ol-manage-header-height: 64px;
-  --ol-aside-width: 240px;
-  --ol-aside-width-collapsed: 76px;
+  --ol-manage-header-height: var(--ol-header-height);
+  --ol-aside-width: 224px;
+  --ol-aside-width-collapsed: 64px;
+  --ol-touch-target: 44px;
   /* 吸顶筛选条从这里开始，避免钻到顶栏下面 */
   --ol-filter-sticky-top: var(--ol-topbar-h);
 

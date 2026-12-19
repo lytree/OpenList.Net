@@ -787,6 +787,14 @@
   50% { opacity: 0.4; }
 }
 
+.olm-nav-more-toggle {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  font-family: inherit;
+  cursor: pointer;
+}
+
 .olm-nav-more-toggle .olm-nav-chevron {
   margin-left: auto;
   color: var(--ol-text-muted);
@@ -807,8 +815,20 @@
   border-left: 1px solid var(--ol-border-faint);
 }
 
-.olm-shell.is-collapsed .olm-nav-more {
+.olm-dock {
   display: none;
+}
+
+@media (min-width: 901px) {
+  .olm-shell.is-collapsed .olm-nav-more {
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+
+  .olm-shell.is-collapsed .olm-nav-chevron {
+    display: none;
+  }
 }
 
 .olm-task-times {
@@ -889,7 +909,57 @@
 /* ---------------------------------------------------------------- 窄屏 */
 
 @media (max-width: 900px) {
-  /* 左栏在窄屏收成抽屉：常驻 248px 在 900px 以下是硬切内容区的一半。 */
+  .olm-shell:not(:has(.ol-media-immersive, .ol-mediaplayer.is-immersive, :fullscreen)) {
+    --dock-height: calc(60px + env(safe-area-inset-bottom, 0px));
+
+    .olm-main { padding-bottom: var(--dock-height); }
+
+    .olm-dock {
+      position: fixed;
+      inset: auto 0 0;
+      z-index: 99;
+      display: flex;
+      height: var(--dock-height);
+      box-sizing: border-box;
+      padding: 5px 8px calc(5px + env(safe-area-inset-bottom, 0px));
+      background: var(--ol-bg-glass);
+      backdrop-filter: blur(18px);
+      border-top: 1px solid var(--ol-border-subtle);
+    }
+  }
+
+  .olm-dock > * {
+    display: flex;
+    flex: 1;
+    min-width: 0;
+    align-items: center;
+    justify-content: center;
+    flex-direction: column;
+    gap: 3px;
+    padding: 0;
+    border: none;
+    border-radius: var(--ol-radius-md);
+    background: transparent;
+    font: inherit;
+    font-size: var(--ol-fs-meta);
+    color: var(--ol-text-secondary);
+    text-decoration: none;
+    cursor: pointer;
+
+    .ui-icon { font-size: 19px; }
+    &.is-current {
+      background: var(--ui-selected);
+      color: var(--ol-text);
+      font-weight: 650;
+    }
+  }
+
+  .olm-nav-link, .olm-side-link {
+    min-height: var(--ol-touch-target);
+  }
+
+  .olm-side:not(.is-open) { visibility: hidden; }
+  /* 抽屉独立于桌面侧栏宽度。 */
   .olm-side {
     position: fixed;
     top: 0;

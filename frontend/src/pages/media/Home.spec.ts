@@ -18,6 +18,7 @@ import MediaHomePage from "~/pages/media/Home"
 
 /** 首页聚合的假数据（每个测试按需替换）。 */
 const state = vi.hoisted(() => ({
+  code: 200,
   home: {
     recently_added: [] as unknown[],
     continue_watching: [] as unknown[],
@@ -37,7 +38,7 @@ vi.mock("~/api/media", async (importOriginal) => {
   const actual = await importOriginal<typeof import("~/api/media")>()
   return {
     ...actual,
-    mediaHome: async () => ({ code: 200, message: "success", data: state.home }),
+    mediaHome: async () => ({ code: state.code, message: "success", data: state.home }),
     mediaBatchStates: async () => ({ code: 200, message: "success", data: [] }),
     mediaUpdateState: async () => ({ code: 200, message: "success", data: {} }),
     mediaImageLink: () => "about:blank",
@@ -72,6 +73,19 @@ describe("媒体首页 查看全部入口", () => {
     setActivePinia(createPinia())
     setLocale("en")
     push.mockReset()
+    state.code = 200
+  })
+
+  it("请求失败不显示空库引导，重试成功后恢复内容", async () => {
+    state.code = 500
+    const wrapper = await mountHome()
+    expect(wrapper.find(".ol-home-empty").exists()).toBe(false)
+    state.code = 200
+    state.home = { continue_watching: [], recently_added: [item(1, "Movie A")], recently_favorited: [] }
+    await wrapper.get('[role="alert"] button').trigger("click")
+    await flush()
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(wrapper.text()).toContain("Movie A")
   })
 
   it("三个 section 各有数据时都渲染查看全部链接", async () => {

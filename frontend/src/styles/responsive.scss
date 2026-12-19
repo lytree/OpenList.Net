@@ -293,6 +293,8 @@
     overflow-y: auto;
   }
 
+  .ol-view-drawer:not(.is-open) { visibility: hidden; }
+
   .ol-view-drawer.is-open {
     transform: none;
   }
@@ -306,6 +308,7 @@
   }
 
   .ol-view-drawer-link {
+    min-height: var(--ol-touch-target);
     display: flex;
     align-items: center;
     gap: var(--ol-space-2);

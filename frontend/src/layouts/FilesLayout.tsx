@@ -1,4 +1,5 @@
-import { defineComponent, ref, watch } from "vue"
+import { defineComponent } from "vue"
+import { useNavDrawer } from "~/composables/useNavDrawer"
 import { RouterLink, RouterView, useRoute, useRouter } from "vue-router"
 import { UiButton, UiDropdown, UiDropdownItem, UiDropdownMenu, UiIcon, UiTooltip } from "~/ui"
 import { Menu, Moon, Sunny } from "~/ui/icons"
@@ -19,8 +20,7 @@ export default defineComponent({
     const { isDark, toggle } = useTheme()
 
     /** 手机端汉堡抽屉：导航与账户操作收进这里，避免顶栏在窄屏挤崩。 */
-    const navOpen = ref(false)
-    watch(() => route.fullPath, () => (navOpen.value = false))
+    const { open: navOpen, panel, toggleDrawer } = useNavDrawer(767)
 
     async function onLogout() {
       navOpen.value = false
@@ -39,7 +39,10 @@ export default defineComponent({
               class="ol-view-menu-btn"
               text={true}
               circle={true}
-              onClick={() => (navOpen.value = !navOpen.value)}
+              aria-label={t("global.expand_nav")}
+              aria-expanded={navOpen.value}
+              aria-controls="ol-view-drawer-panel"
+              onClick={toggleDrawer}
             >
               <UiIcon>
                 <Menu />
@@ -59,12 +62,12 @@ export default defineComponent({
               )}
             </RouterLink>
 
-            <RouterLink to="/media" class="ol-view-media-link">
-              <UiIcon>
-                <Menu />
-              </UiIcon>
-              <span>{t("global.nav_media")}</span>
-            </RouterLink>
+            {(user.isLogin || settings.mediaGuestAccess) && (
+              <RouterLink to="/media" class="ol-view-media-link">
+                <UiIcon><Menu /></UiIcon>
+                <span>{t("global.nav_media")}</span>
+              </RouterLink>
+            )}
 
             <div class="ol-view-header-right">
               <UiDropdown
@@ -89,7 +92,7 @@ export default defineComponent({
               />
 
               <UiTooltip content={t("home.toolbar.toggle_theme")} placement="bottom">
-                <UiButton text={true} circle={true} onClick={toggle}>
+                <UiButton text={true} circle={true} aria-label={t("home.toolbar.toggle_theme")} onClick={toggle}>
                   <UiIcon>{isDark.value ? <Sunny /> : <Moon />}</UiIcon>
                 </UiButton>
               </UiTooltip>
@@ -116,7 +119,7 @@ export default defineComponent({
           class={["ol-view-drawer-mask", navOpen.value && "is-open"]}
           onClick={() => (navOpen.value = false)}
         />
-        <aside class={["ol-view-drawer", navOpen.value && "is-open"]}>
+        <aside id="ol-view-drawer-panel" ref={panel} class={["ol-view-drawer", navOpen.value && "is-open"]}>
           <div class="ol-view-drawer-section">{t("global.language")}</div>
           {availableLanguages.map((lang) => (
             <button
@@ -142,16 +145,18 @@ export default defineComponent({
 
           <div class="ol-view-drawer-row" style={{ padding: "10px 12px" }}>
             <span style={{ fontSize: "14px", color: "var(--ol-text)" }}>{t("home.toolbar.toggle_theme")}</span>
-            <UiButton text={true} circle={true} onClick={toggle}>
+            <UiButton text={true} circle={true} aria-label={t("home.toolbar.toggle_theme")} onClick={toggle}>
               <UiIcon>{isDark.value ? <Sunny /> : <Moon />}</UiIcon>
             </UiButton>
           </div>
 
           <div class="ol-view-drawer-sep" />
 
-          <RouterLink class="ol-view-drawer-link" to="/media" onClick={() => (navOpen.value = false)}>
-            {t("global.nav_media")}
-          </RouterLink>
+          {(user.isLogin || settings.mediaGuestAccess) && (
+            <RouterLink class="ol-view-drawer-link" to="/media" onClick={() => (navOpen.value = false)}>
+              {t("global.nav_media")}
+            </RouterLink>
+          )}
           <AccountMenu
             drawer={true}
             onLogout={() => void onLogout()}

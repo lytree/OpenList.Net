@@ -1115,6 +1115,7 @@ html.dark .ol-ctx-menu {
 }
 
 .ol-manage-title {
+  a { color: inherit; text-decoration: none; }
   margin: 0;
   font-size: 18px;
   line-height: 1.5;
@@ -1264,6 +1265,17 @@ html.dark .ol-manage-side {
 
 /* 窄屏：侧栏改成抽屉，标题栏出现菜单按钮 */
 @media (max-width: 900px) {
+  .olm-header .olm-menu-btn,
+  .ol-view-header .ol-view-menu-btn,
+  .ol-manage-header .ol-manage-burger,
+  .ol-manage-header .ui-button[aria-label] {
+    min-width: var(--ol-touch-target);
+    min-height: var(--ol-touch-target);
+  }
+
+  .ol-manage-side:not(.is-open) { visibility: hidden; }
+  .ol-manage-item { min-height: var(--ol-touch-target); }
+
   .ol-manage-burger {
     display: inline-flex;
   }

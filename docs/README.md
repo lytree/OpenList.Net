@@ -42,6 +42,7 @@
 
 | 文档 | 状态 | 最后更新 | 内容 |
 |---|---|---|---|
+| [ui-development-plan.md](ui-development-plan.md) | 部分实施 | 2026-12-19 | v0.8.0 导航与视觉规范已开始实施，§6 记录验收边界。后续开发计划配合[媒体库与资源库界面设计](library-interface-design.md)阅读 |
 | [unified-media-product-plan.md](unified-media-product-plan.md) | 现行（主计划 + 日志） | 2026-12-09 | 最大的长期主计划：Vue 3 前端改造、媒体域后端、里程碑 M0–M5、各批次交付记录与排障注记。**内部 `§` 编号是外部引用锚点，请勿重排**；标题中的 Element Plus 已于 2026-11-28 移除，现状见 §62 |
 | [peach-openlist-merge-plan.md](peach-openlist-merge-plan.md) | 规划（持续复核） | 2026-12-03 | OpenList × Peach 功能合并方案：差距矩阵、合并顺序、许可证边界与各轮源码复核记录 |
 | [high-value-media-roadmap-2026-12.md](high-value-media-roadmap-2026-12.md) | 规划 | 2026-12-07 | 高价值媒体能力实施路线图：备份恢复、Emby / Jellyfin / OpenSubsonic 兼容、整理与任务治理（实施规划，不代表已完成） |

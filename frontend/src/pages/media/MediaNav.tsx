@@ -48,10 +48,13 @@ export default defineComponent({
     const browse = computed<NavEntry[]>(() => [
       { prefix: "/media", label: t("media.tab_home"), icon: HomeFilled, exact: true },
       { prefix: "/media/library", label: t("media.tab_libraries"), icon: Film },
+      { prefix: "/media/search", label: t("media.search"), icon: Search },
+      ...(user.isLogin ? [{ prefix: "/media/follow", label: t("media.tab_follow"), icon: Bell }] : []),
+    ])
+    const categories = computed<NavEntry[]>(() => [
       { prefix: "/media/persons", label: t("media.persons"), icon: User },
       { prefix: "/media/studios", label: t("media.studios"), icon: OfficeBuilding },
       { prefix: "/media/series", label: t("media.series"), icon: Collection },
-      { prefix: "/media/search", label: t("media.search"), icon: Search },
     ])
 
     const mine = computed<NavEntry[]>(() =>
@@ -61,7 +64,6 @@ export default defineComponent({
             { prefix: "/media/history", label: t("media.tab_history"), icon: Clock },
             { prefix: "/media/favorites", label: t("media.tab_favorites"), icon: StarFilled },
             { prefix: "/media/playlists", label: t("media.tab_playlists"), icon: List },
-            { prefix: "/media/follow", label: t("media.tab_follow"), icon: Bell },
           ]
         : [],
     )
@@ -83,7 +85,7 @@ export default defineComponent({
     const isDetailPath = (path: string) => /^\/media\/(item\/\d+|play\/\d+)/.test(path)
     const sectionPrefix = (path?: string) => {
       if (!path?.startsWith("/media/")) return null
-      return [...browse.value, ...mine.value, ...more.value].find((entry) =>
+      return [...browse.value, ...categories.value, ...mine.value, ...more.value].find((entry) =>
         entry.exact ? path === entry.prefix : path === entry.prefix || path.startsWith(`${entry.prefix}/`),
       )?.prefix ?? null
     }
@@ -137,6 +139,8 @@ export default defineComponent({
         <nav class="olm-nav" aria-label={t("media.nav_browse")}>
           <div class="olm-nav-caption">{t("media.nav_browse")}</div>
           {browse.value.map(link)}
+          <div class="olm-nav-caption">{t("media.nav_categories")}</div>
+          {categories.value.map(link)}
 
           {!user.isLogin && (
             <button
@@ -163,6 +167,7 @@ export default defineComponent({
               <button
                 type="button"
                 class={["olm-nav-link olm-nav-more-toggle", moreActive.value && "is-active"]}
+                title={t("media.nav_more")}
                 aria-expanded={moreOpen.value}
                 aria-controls="olm-nav-more"
                 onClick={() => (moreOpen.value = !moreOpen.value)}
