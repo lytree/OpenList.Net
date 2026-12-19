@@ -207,7 +207,7 @@ export default defineComponent({
     const stageRef = ref<HTMLElement | null>(null)
     const imageTools = ref<HTMLElement>()
     // 异步预览器挂载后再定位，避免目录加载和列表滚动反复抢走页面位置。
-    watch([stageRef, () => !!mediaKind.value], ([stage, kind], _, onCleanup) => {
+    watch([stageRef, mediaKind, () => props.path], ([stage, kind], _, onCleanup) => {
       if (!stage || !kind || typeof ResizeObserver === "undefined") return
       let frame = 0
       const locate = () => {
@@ -220,9 +220,11 @@ export default defineComponent({
           frame = requestAnimationFrame(() => {
             resize.disconnect()
             if (theater.value || document.fullscreenElement) return
-            const top = document.querySelector(".ol-view-header")?.getBoundingClientRect().height ?? 0
+            const header = document.querySelector(".ol-view-header")?.getBoundingClientRect()
+            const top = Math.max(0, header?.bottom ?? 0)
+            const viewportHeight = window.visualViewport?.height ?? window.innerHeight
             const rect = area.getBoundingClientRect()
-            window.scrollBy({ top: rect.top + rect.height / 2 - (window.innerHeight + top) / 2, behavior: "instant" })
+            window.scrollBy({ top: rect.top + rect.height / 2 - (viewportHeight + top) / 2, behavior: "instant" })
           })
         })
         resize.observe(area)
