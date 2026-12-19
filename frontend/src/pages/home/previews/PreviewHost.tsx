@@ -230,9 +230,9 @@ export default defineComponent({
             if (theater.value || document.fullscreenElement) return
             const header = document.querySelector(".ol-view-header")?.getBoundingClientRect()
             const top = Math.max(0, header?.bottom ?? 0)
-            const viewportHeight = window.visualViewport?.height ?? window.innerHeight
-            const rect = area.getBoundingClientRect()
-            window.scrollBy({ top: rect.top + rect.height / 2 - (viewportHeight + top) / 2, behavior: "instant" })
+            const card = stage.closest<HTMLElement>(".ui-card") ?? stage
+            const rect = card.getBoundingClientRect()
+            window.scrollBy({ top: rect.top - top - 12, behavior: "instant" })
           })
         })
         resize.observe(area)
