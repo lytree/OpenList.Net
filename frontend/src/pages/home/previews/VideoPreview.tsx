@@ -48,6 +48,7 @@ export default defineComponent({
     obj: { type: Object as PropType<PreviewChildProps["obj"]>, required: true },
     src: { type: String, required: true },
     path: { type: String, required: true },
+    hostList: Boolean,
     playlist: { type: Array as PropType<Obj[]>, default: () => [] },
     playlistPlay: { type: Function as PropType<(index: number) => void>, default: undefined },
     /** 剧院模式由预览宿主持有。 */
@@ -252,7 +253,7 @@ export default defineComponent({
         externalPlayers={external.value}
         tracks={subtitleTracks.value}
         danmaku={danmakuItems.value}
-        episodes={episodes.value}
+        episodes={props.hostList ? [] : episodes.value}
         hasPrev={playlist.value.length > 1}
         hasNext={playlist.value.length > 1}
         nextLabel={playlist.value[(currentIndex.value + 1) % playlist.value.length]?.name}

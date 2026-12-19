@@ -13,6 +13,7 @@
     }
   },
   "preview": {
+    "directory_files": "当前目录文件",
     "download": "下载",
     "kind": {
       "unknown": "未知",
@@ -162,7 +163,8 @@
     "rename": "重命名",
     "input_new_name": "输入新名称",
     "move": "移动",
-    "copy": "复制",
+  "copy": "复制",
+  "copy_path": "复制完整路径",
     "choose_dst_folder": "选择目标文件夹",
     "delete": "删除",
     "delete-tips": "确定要删除选中的对象吗？",

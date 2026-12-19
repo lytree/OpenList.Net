@@ -49,6 +49,7 @@ export default defineComponent({
     obj: { type: Object as PropType<FsGetData>, required: true },
     /** 文件完整路径（`obj` 不含路径）。 */
     path: { type: String, required: true },
+    password: { type: String, default: "" },
     provider: { type: String, default: "" },
   },
   setup(props) {
@@ -98,11 +99,6 @@ export default defineComponent({
     }
 
     // ---- 同目录播放列表（图片 / 视频的「上一张 / 下一张」） ------------------
-    /**
-     * 当前预览器是否属于可连播的媒体类型；其余预览器不拉目录列表。
-     * 图片与视频共用**同一个混合队列**（`buildMediaPlaylist`），
-     * 因此「下一张」可以从图片跨到视频，视频播完也能接下一张图片。
-     */
     const mediaKind = computed<MediaKind | null>(() => {
       const key = current.value?.key
       if (key === "image") return "image"
@@ -114,21 +110,34 @@ export default defineComponent({
     const siblingObjs = ref<Obj[]>([])
     let siblingSeq = 0
 
+    const narrow = window.innerWidth <= 1100
+    const foldKey = narrow ? "files.panel.folded.mobile" : "media.panel.folded"
+    const folded = ref((localStorage.getItem(foldKey) ?? String(narrow)) === "true")
+    function toggleList() {
+      folded.value = !folded.value
+      localStorage.setItem(foldKey, String(folded.value))
+    }
     watch(
-      // 目录不变就不重拉：混合队列里图片/视频互相切换时 kind 会变，但兄弟列表是同一份
-      [() => pathDir(props.path), () => Boolean(mediaKind.value)],
-      async ([dir, media]) => {
+      [() => pathDir(props.path), () => props.password],
+      async ([dir, password]) => {
         const seq = ++siblingSeq
         siblingObjs.value = []
-        if (!media) return
-        const resp = await fsList(dir)
-        // 换目录/换预览器后旧响应不再写回，避免列表串台
+        const resp = await fsList(dir, password, 1, 0)
         if (seq !== siblingSeq || resp.code !== 200) return
-        siblingObjs.value = resp.data.content ?? []
+        siblingObjs.value = (resp.data.content ?? []).filter(item => !item.is_dir)
       },
       { immediate: true },
     )
 
+    function openFile(item: Obj) {
+      if (item.name === props.obj.name) return
+      const index = playlist.value.findIndex(row => row.name === item.name)
+      if (mediaKind.value && index >= 0) return playlistPlay(index)
+      void router.replace({
+        path: route.path,
+        query: { ...route.query, path: pathJoin(pathDir(props.path), item.name), preview: undefined },
+      })
+    }
     /** 播放列表：同目录图片 + 视频混排（当前文件保证在内，列表没回来时也能切）。 */
     const playlist = computed<Obj[]>(() =>
       mediaKind.value
@@ -177,7 +186,52 @@ export default defineComponent({
     const mediaUrl = computed(() => rawLink(props.path, props.obj.raw_url, props.obj.sign))
     const downloadUrl = computed(() => downloadLink(props.path, props.obj.sign))
 
+    const directoryList = ref<HTMLElement>()
+    watch([directoryList, () => props.obj.name, siblingObjs], ([list], _, onCleanup) => {
+      if (!list) return
+      const center = () => {
+        const row = list.querySelector<HTMLElement>('[aria-current="true"]')
+        if (row) list.scrollTop = row.offsetTop + (row.offsetHeight - list.clientHeight) / 2
+      }
+      center()
+      if (typeof ResizeObserver === "undefined") return
+      const observer = new ResizeObserver(center)
+      observer.observe(list)
+      onCleanup(() => observer.disconnect())
+    }, { flush: "post" })
+
     const stageRef = ref<HTMLElement | null>(null)
+    const imageTools = ref<HTMLElement>()
+    // 异步预览器挂载后再定位，避免目录加载和列表滚动反复抢走页面位置。
+    watch([stageRef, mediaKind, () => props.path], ([stage, kind], _, onCleanup) => {
+      if (!stage || !kind || typeof ResizeObserver === "undefined") return
+      let frame = 0
+      const locate = () => {
+        const area = stage.querySelector<HTMLElement>(".ol-image-stage, .ol-mediaplayer-stage")
+        if (!area) return
+        mutations.disconnect()
+        const resize = new ResizeObserver(() => {
+          if (!area.clientHeight) return
+          cancelAnimationFrame(frame)
+          frame = requestAnimationFrame(() => {
+            resize.disconnect()
+            if (theater.value || document.fullscreenElement) return
+            const top = document.querySelector(".ol-view-header")?.getBoundingClientRect().height ?? 0
+            const rect = area.getBoundingClientRect()
+            window.scrollBy({ top: rect.top + rect.height / 2 - (window.innerHeight + top) / 2, behavior: "instant" })
+          })
+        })
+        resize.observe(area)
+        onCleanup(() => resize.disconnect())
+      }
+      const mutations = new MutationObserver(locate)
+      mutations.observe(stage, { childList: true, subtree: true })
+      locate()
+      onCleanup(() => {
+        mutations.disconnect()
+        cancelAnimationFrame(frame)
+      })
+    }, { flush: "post" })
     const reloadTick = ref(0)
 
     /**
@@ -223,7 +277,19 @@ export default defineComponent({
       if (!mediaKind.value) return base
       const media = { ...base, playlist: playlist.value, playlistPlay }
       // 剧院模式只有视频预览实现；图片预览没有这套排布，别把控制它的 prop 递过去
-      if (mediaKind.value !== "video") return media
+      if (mediaKind.value === "image") {
+        const images = playlist.value.map((item, index) => ({ item, index }))
+          .filter(({ item }) => item.name === props.obj.name || isMediaKind(item, "image", typeExts.value))
+        return {
+          ...media,
+          toolbarTarget: isFullscreen.value ? undefined : imageTools.value,
+          playlist: images.map(row => row.item),
+          playlistPlay: (index: number) => {
+            const row = images[index]
+            if (row) playlistPlay(row.index)
+          },
+        }
+      }
       // 视频连播跳过海报和截图，导航仍使用宿主混合列表的原始下标。
       const videos = playlist.value.map((item, index) => ({ item, index }))
         .filter(({ item }) => item.name === props.obj.name || isMediaKind(item, "video", typeExts.value))
@@ -234,6 +300,7 @@ export default defineComponent({
           const row = videos[index]
           if (row) playlistPlay(row.index)
         },
+        hostList: true,
         theater: theater.value,
         onTheaterChange: (open: boolean) => (theater.value = open),
       }
@@ -241,6 +308,13 @@ export default defineComponent({
 
     return () => {
       const entry = current.value
+      const directoryToggle = siblingObjs.value.length > 0 && !theater.value && (
+              <div class="ol-directory-tools">
+                <button type="button" aria-expanded={!folded.value} onClick={toggleList}>
+                  {t("home.preview.directory_files")} ({siblingObjs.value.length}) {folded.value ? "▸" : "▾"}
+                </button>
+              </div>
+            )
       return (
         <div class="ol-preview">
           <div class="ol-preview-bar">
@@ -258,12 +332,14 @@ export default defineComponent({
               )}
             </div>
 
+            {mediaKind.value === "image" && <div ref={imageTools} class="ol-image-tools" />}
             <div class="ol-preview-actions">
+              {!isFullscreen.value && directoryToggle}
               {entries.value.length > 1 && (
                 <UiSelect
                   modelValue={entry?.key ?? ""}
                   size="xs"
-                  style={{ width: "180px" }}
+                  style={{ width: "clamp(112px, 10vw, 150px)" }}
                   onUpdate:modelValue={(value: string | number | boolean) => select(String(value))}
                 >
                   {entries.value.map((item) => (
@@ -271,17 +347,24 @@ export default defineComponent({
                   ))}
                 </UiSelect>
               )}
-              <UiButton size="small" onClick={reload}>
+              <div class="ol-preview-quick">
+              <span title={t("global.refresh")}>
+              <UiButton size="small" aria-label={t("global.refresh")} onClick={reload}>
                 <UiIcon>
                   <Refresh />
                 </UiIcon>
               </UiButton>
-              <UiButton size="small" onClick={() => window.open(mediaUrl.value, "_blank", "noopener")}>
+              </span>
+              <span title={t("home.preview.open_in_new_window")}>
+              <UiButton size="small" aria-label={t("home.preview.open_in_new_window")} onClick={() => window.open(mediaUrl.value, "_blank", "noopener")}>
                 <UiIcon>
                   <Link />
                 </UiIcon>
               </UiButton>
+              </span>
+              <span title={t("home.toolbar.download")}>
               <UiButton
+                aria-label={t("home.toolbar.download")}
                 size="small"
                 onClick={() => {
                   // 用隐藏链接触发浏览器原生下载，避免 window.open 被拦截
@@ -294,11 +377,11 @@ export default defineComponent({
                   a.remove()
                 }}
               >
-                <UiIcon style={{ marginRight: "4px" }}>
+                <UiIcon>
                   <Download />
                 </UiIcon>
-                {t("home.toolbar.download")}
               </UiButton>
+              </span>
               {/*
                 视频才有剧院模式：右上角只放「切换视图」的开关，图标保持与播放器工具条一致。
                 剧场态下这颗按钮会被铺满视口的播放器盖住，出口在播放器自己的标题行。
@@ -309,6 +392,7 @@ export default defineComponent({
                   <UiButton
                     size="small"
                     type={theater.value ? "primary" : "default"}
+                    aria-label={theater.value ? t("global.exit_theater") : t("global.theater")}
                     onClick={() => (theater.value = !theater.value)}
                   >
                     <UiIcon>
@@ -324,16 +408,20 @@ export default defineComponent({
                   size="small"
                   type={isFullscreen.value ? "primary" : "default"}
                   onClick={toggleFullscreen}
+                  aria-label={isFullscreen.value ? t("home.preview.exit_fullscreen") : t("home.preview.fullscreen")}
                 >
                   <UiIcon>
                     <FullScreen />
                   </UiIcon>
                 </UiButton>
               </span>
+              </div>
             </div>
           </div>
 
           <div class={["ol-preview-stage", mediaKind.value === "video" && "is-video"]} ref={stageRef}>
+            {isFullscreen.value && directoryToggle}
+            <div class={["ol-directory-body", !folded.value && !theater.value && siblingObjs.value.length && "is-open"]}>
             {error.value ? (
               <UiAlert
                 type="error"
@@ -344,6 +432,20 @@ export default defineComponent({
             ) : entry ? (
               h(entry.component, { key: `${entry.key}:${reloadTick.value}`, ...childProps.value })
             ) : null}
+            {!folded.value && !theater.value && siblingObjs.value.length > 0 && (
+              <aside ref={directoryList} class="ol-directory-list" aria-label={t("home.preview.directory_files")}>
+                {siblingObjs.value.map((item, index) => (
+                  <button key={item.name} type="button" title={item.name}
+                    aria-current={item.name === props.obj.name ? "true" : undefined}
+                    onClick={() => openFile(item)}>
+                    <span>{String(index + 1).padStart(2, "0")}</span>
+                    <span>{item.name}</span>
+                    <small>{humanSize(item.size)}</small>
+                  </button>
+                ))}
+              </aside>
+            )}
+            </div>
           </div>
         </div>
       )

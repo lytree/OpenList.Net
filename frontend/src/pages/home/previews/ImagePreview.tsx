@@ -1,4 +1,4 @@
-import { computed, defineComponent, onBeforeUnmount, onMounted, ref, watch, type PropType } from "vue"
+import { computed, defineComponent, onBeforeUnmount, onMounted, ref, Teleport, watch, type PropType } from "vue"
 import { UiButton, UiIcon, UiSpace } from "~/ui"
 import { RefreshLeft, RefreshRight, ZoomIn, ZoomOut } from "~/ui/icons"
 import { t } from "~/i18n"
@@ -13,8 +13,8 @@ import type { PreviewChildProps } from "./types"
  * 会丢掉宿主工具栏（切换预览器/下载）。这里在同一块舞台里做缩放/旋转/平移，
  * 双击在「适应窗口」与 1:1 之间切换。
  *
- * 「上一张 / 下一张」的列表由宿主注入（同目录图片 + 视频的混合队列），导航本身也由宿主改 URL 完成，
- * 因此本组件不需要知道路径拼接与预览器保持逻辑 —— 切到视频时会换成视频预览器，反之亦然。
+ * 「上一张 / 下一张」的列表由宿主注入（同目录图片），导航本身也由宿主改 URL 完成，
+ * 因此本组件不需要知道路径拼接与预览器保持逻辑。
  *
  * **键盘**：←/→ 切图，+/- 缩放，0 复位，r/R 顺时针/逆时针旋转 ——
  * 预览是整块内容，监听挂在 window 上；输入框、弹窗与带修饰键的组合一律让位。
@@ -24,6 +24,7 @@ export default defineComponent({
   props: {
     obj: { type: Object as PropType<PreviewChildProps["obj"]>, required: true },
     src: { type: String, required: true },
+    toolbarTarget: Object as PropType<HTMLElement>,
     playlist: { type: Array as PropType<Obj[]>, default: () => [] },
     playlistPlay: { type: Function as PropType<(index: number) => void>, default: undefined },
   },
@@ -157,6 +158,7 @@ export default defineComponent({
 
     return () => (
       <div class="ol-image-preview">
+        <Teleport to={props.toolbarTarget ?? "body"} disabled={!props.toolbarTarget}>
         <div class="ol-preview-toolbar">
           <UiSpace size="small">
             <UiButton onClick={() => zoomBy(1 / 1.2)}>
@@ -199,6 +201,7 @@ export default defineComponent({
           </span>
         </div>
 
+        </Teleport>
         <div
           class={dragging.value ? "ol-image-stage is-dragging" : "ol-image-stage"}
           onWheel={onWheel}

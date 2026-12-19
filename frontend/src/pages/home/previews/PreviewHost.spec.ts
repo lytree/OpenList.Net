@@ -1,0 +1,27 @@
+import { expect, it, vi } from "vitest"
+import { mount, flushPromises } from "@vue/test-utils"
+import { ObjType, type FsGetData } from "~/api/types"
+import PreviewHost from "./PreviewHost"
+
+const { list, replace } = vi.hoisted(() => ({ list: vi.fn(), replace: vi.fn() }))
+vi.mock("~/api/fs", () => ({ fsList: list }))
+vi.mock("~/stores/settings", () => ({ useSettingsStore: () => ({ get: () => "", getBool: () => false }) }))
+vi.mock("vue-router", () => ({ useRoute: () => ({ path: "/files", query: { preview: "image" } }), useRouter: () => ({ replace }) }))
+vi.mock("~/utils/link", () => ({ rawLink: () => "/a.png", downloadLink: () => "/a.png" }))
+
+it("同目录混合文件不分页，排除目录，可切换与折叠", async () => {
+  const obj = { name: "a.png", size: 1, type: ObjType.IMAGE, modified: "2026-01-01" } as FsGetData
+  list.mockResolvedValue({ code: 200, data: { content: [obj, { name: "b.mp4", size: 2 }, { name: "c.txt", size: 3 }, { name: "sub", is_dir: true }] } })
+  const wrapper = mount(PreviewHost, { props: { obj, path: "/dir/a.png" } })
+  await flushPromises()
+  expect(list).toHaveBeenCalledWith("/dir", "", 1, 0)
+  const toggle = wrapper.get(".ol-directory-tools button")
+  if (toggle.attributes("aria-expanded") === "false") await toggle.trigger("click")
+  expect(wrapper.findAll(".ol-directory-list button")).toHaveLength(3)
+  expect(wrapper.get("[aria-current]").text()).toContain("a.png")
+  await wrapper.get('[title="c.txt"]').trigger("click")
+  expect(replace).toHaveBeenCalledWith({ path: "/files", query: { path: "/dir/c.txt", preview: undefined } })
+  await toggle.trigger("click")
+  expect(wrapper.find(".ol-directory-list").exists()).toBe(false)
+  wrapper.unmount()
+})

@@ -13,6 +13,7 @@
     }
   },
   "preview": {
+    "directory_files": "Files in this folder",
     "download": "Download",
     "kind": {
       "unknown": "Unknown",
@@ -162,7 +163,8 @@
     "rename": "Rename",
     "input_new_name": "Input new name",
     "move": "Move",
-    "copy": "Copy",
+  "copy": "Copy",
+  "copy_path": "Copy full path",
     "choose_dst_folder": "Select destination folder",
     "delete": "Delete",
     "delete-tips": "Are you sure to delete the selected object?",

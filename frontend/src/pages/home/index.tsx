@@ -528,15 +528,15 @@ export default defineComponent({
     >
       <div class="ol-home-main">
       <div class="ol-home-nav">
-          <div class="ol-files-bar">
+          <div class={["ol-files-bar", files.state.value === "file" && "is-preview"]}>
             <div class="ol-bar-left" ref={breadcrumb}>
               <UiBreadcrumb separator="/">
                 {segments.value.map((seg, index) => (
                   <UiBreadcrumbItem key={seg.path}>
                     {index === segments.value.length - 1 ? (
-                      <span class="ol-crumb ol-crumb-current" aria-current="page">{seg.name}</span>
+                      <span class="ol-crumb ol-crumb-current" title={seg.name} aria-current="page">{seg.name}</span>
                     ) : (
-                      <button type="button" class="ol-crumb" onClick={() => void files.go(seg.path)}>
+                      <button type="button" class="ol-crumb" title={seg.name} onClick={() => void files.go(seg.path)}>
                         {seg.name}
                       </button>
                     )}
@@ -649,6 +649,12 @@ export default defineComponent({
                 />
               )}
 
+              <UiTooltip content={t("home.copy_path")} placement="bottom">
+                <UiButton size="small" aria-label={t("home.copy_path")}
+                  onClick={() => void copyRawUrl(files.path.value)}>
+                  <UiIcon><DocumentCopy /></UiIcon>
+                </UiButton>
+              </UiTooltip>
               <UiTooltip content={t("home.up")} placement="bottom">
                 <UiButton
                   size="small"
@@ -850,6 +856,7 @@ export default defineComponent({
 
           {files.state.value === "file" && files.current.value && (
             <PreviewHost
+              password={files.password.value}
               obj={files.current.value}
               path={files.path.value}
               provider={files.current.value.provider}
