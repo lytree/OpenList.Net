@@ -19,6 +19,13 @@ it("同目录混合文件不分页，排除目录，可切换与折叠", async (
   if (toggle.attributes("aria-expanded") === "false") await toggle.trigger("click")
   expect(wrapper.findAll(".ol-directory-list button")).toHaveLength(3)
   expect(wrapper.get("[aria-current]").text()).toContain("a.png")
+  const directory = wrapper.get(".ol-directory-list").element
+  directory.scrollTop = 120
+  await wrapper.setProps({ obj: { ...obj, name: "d.png" }, path: "/dir/d.png" })
+  await flushPromises()
+  expect(list).toHaveBeenCalledTimes(1)
+  expect(wrapper.get(".ol-directory-list").element).toBe(directory)
+  expect(directory.scrollTop).toBe(120)
   await wrapper.get('[title="c.txt"]').trigger("click")
   expect(replace).toHaveBeenCalledWith({ path: "/files", query: { path: "/dir/c.txt", preview: undefined } })
   await toggle.trigger("click")

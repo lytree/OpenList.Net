@@ -139,13 +139,20 @@ export function useFileList() {
    */
   const kindFilter = ref<"all" | "image">("all")
 
-  /** 真正的请求体：先 fsGet 判定类型，是目录再拉列表。 */
+  const currentPath = ref("")
+  let loadSeq = 0
+  /** 同目录切换时保留已加载的文件与路径，等新详情就绪再一起更新。 */
   async function load(force = false) {
-    state.value = "loading"
+    const seq = ++loadSeq
+    const target = path.value
+    if (force || state.value !== "file" || pathDir(currentPath.value) !== pathDir(target)) {
+      state.value = "loading"
+      current.value = null
+    }
     errorMessage.value = ""
-    current.value = null
 
-    const getResp = await fsGet(path.value, password.value)
+    const getResp = await fsGet(target, password.value)
+    if (seq !== loadSeq) return
     if (getResp.code === 403) {
       state.value = "need-password"
       return
@@ -158,13 +165,17 @@ export function useFileList() {
 
     const detail = getResp.data
     if (!detail.is_dir) {
+      currentPath.value = target
       current.value = detail
       state.value = "file"
       return
     }
 
     // per_page = 0 表示「不分页」，一次取全量；M1 后续接设置里的 default_page_size 时再改。
-    const listResp = await fsList(path.value, password.value, 1, 0, force)
+    state.value = "loading"
+    current.value = null
+    const listResp = await fsList(target, password.value, 1, 0, force)
+    if (seq !== loadSeq) return
     if (listResp.code === 403) {
       state.value = "need-password"
       return
@@ -403,6 +414,7 @@ export function useFileList() {
     canWrite,
     readme,
     current,
+    currentPath,
     directUploadTools,
     sortKey,
     sortOrder,

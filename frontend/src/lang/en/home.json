@@ -14,6 +14,8 @@
   },
   "preview": {
     "directory_files": "Files in this folder",
+    "hide_files": "Hide list",
+    "show_files": "Show list",
     "download": "Download",
     "kind": {
       "unknown": "Unknown",

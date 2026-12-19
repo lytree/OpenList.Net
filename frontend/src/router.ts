@@ -388,7 +388,12 @@ const router = createRouter({
   history,
   routes,
   // 媒体页都是长列表：从详情返回列表时恢复原滚动位置，新页面从顶部开始。
-  scrollBehavior: (_to, _from, savedPosition) => savedPosition ?? { top: 0 },
+  scrollBehavior: (to, from, savedPosition) => {
+    if (savedPosition) return savedPosition
+    if (to.path === "/files" && from.path === to.path && to.query.preview &&
+        to.query.path !== from.query.path) return false
+    return { top: 0 }
+  },
 })
 
 declare module "vue-router" {

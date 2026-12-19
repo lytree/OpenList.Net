@@ -178,7 +178,7 @@ export default defineComponent({
       return false
     })
     watch(
-      () => current.value?.key,
+      [() => current.value?.key, () => props.path],
       () => (error.value = ""),
     )
 
@@ -191,7 +191,11 @@ export default defineComponent({
       if (!list) return
       const center = () => {
         const row = list.querySelector<HTMLElement>('[aria-current="true"]')
-        if (row) list.scrollTop = row.offsetTop + (row.offsetHeight - list.clientHeight) / 2
+        if (!row) return
+        const bounds = list.getBoundingClientRect()
+        const item = row.getBoundingClientRect()
+        if (item.top < bounds.top) list.scrollTop += item.top - bounds.top
+        else if (item.bottom > bounds.bottom) list.scrollTop += item.bottom - bounds.bottom
       }
       center()
       if (typeof ResizeObserver === "undefined") return
@@ -203,7 +207,7 @@ export default defineComponent({
     const stageRef = ref<HTMLElement | null>(null)
     const imageTools = ref<HTMLElement>()
     // 异步预览器挂载后再定位，避免目录加载和列表滚动反复抢走页面位置。
-    watch([stageRef, mediaKind, () => props.path], ([stage, kind], _, onCleanup) => {
+    watch([stageRef, () => !!mediaKind.value], ([stage, kind], _, onCleanup) => {
       if (!stage || !kind || typeof ResizeObserver === "undefined") return
       let frame = 0
       const locate = () => {
@@ -308,10 +312,12 @@ export default defineComponent({
 
     return () => {
       const entry = current.value
+      const count = playlist.value.length
+      const index = playlist.value.findIndex(item => item.name === props.obj.name)
       const directoryToggle = siblingObjs.value.length > 0 && !theater.value && (
               <div class="ol-directory-tools">
                 <button type="button" aria-expanded={!folded.value} onClick={toggleList}>
-                  {t("home.preview.directory_files")} ({siblingObjs.value.length}) {folded.value ? "▸" : "▾"}
+                  {t(folded.value ? "home.preview.show_files" : "home.preview.hide_files")} ({siblingObjs.value.length})
                 </button>
               </div>
             )
@@ -334,6 +340,11 @@ export default defineComponent({
 
             {mediaKind.value === "image" && <div ref={imageTools} class="ol-image-tools" />}
             <div class="ol-preview-actions">
+              {!isFullscreen.value && count > 1 && index >= 0 && <>
+                <UiButton size="small" onClick={() => playlistPlay((index + count - 1) % count)}>{t("home.preview.prev")}</UiButton>
+                <UiButton size="small" onClick={() => playlistPlay((index + 1) % count)}>{t("home.preview.next")}</UiButton>
+                <span class="ol-preview-hint">{index + 1} / {count}</span>
+              </>}
               {!isFullscreen.value && directoryToggle}
               {entries.value.length > 1 && (
                 <UiSelect
@@ -430,7 +441,7 @@ export default defineComponent({
                 closable={false}
               />
             ) : entry ? (
-              h(entry.component, { key: `${entry.key}:${reloadTick.value}`, ...childProps.value })
+              h(entry.component, { key: `${entry.key}:${reloadTick.value}:${entry.key === "image" ? "" : props.path}`, ...childProps.value })
             ) : null}
             {!folded.value && !theater.value && siblingObjs.value.length > 0 && (
               <aside ref={directoryList} class="ol-directory-list" aria-label={t("home.preview.directory_files")}>

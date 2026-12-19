@@ -858,7 +858,7 @@ export default defineComponent({
             <PreviewHost
               password={files.password.value}
               obj={files.current.value}
-              path={files.path.value}
+              path={files.currentPath.value}
               provider={files.current.value.provider}
             />
           )}

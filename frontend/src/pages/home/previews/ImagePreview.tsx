@@ -183,13 +183,13 @@ export default defineComponent({
             </UiButton>
             <UiButton onClick={reset}>{t("home.preview.reset_zoom")}</UiButton>
           </UiSpace>
-          {currentIndex.value >= 0 && props.playlist.length > 1 && (
+          {!props.toolbarTarget && canNavigate.value && (
             <UiSpace size="small">
               <UiButton onClick={playPrev}>{t("home.preview.prev")}</UiButton>
               <UiButton onClick={playNext}>{t("home.preview.next")}</UiButton>
             </UiSpace>
           )}
-          {currentIndex.value >= 0 && props.playlist.length > 1 && (
+          {!props.toolbarTarget && canNavigate.value && (
             <span class="ol-preview-hint">
               {currentIndex.value + 1} / {props.playlist.length}
             </span>
