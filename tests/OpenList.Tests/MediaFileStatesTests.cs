@@ -142,6 +142,12 @@ public class MediaFileStatesTests
         await Assert.That(ok.Data.AudioTrack).IsEqualTo("a:1");
         await Assert.That(ok.Data.SubtitleTrack).IsEqualTo("zh-Hans");
 
+        ctx.ChangeTracker.Clear();
+        var saved = (await svc.ListAsync(first.ItemId, User)).Data!.Single();
+        await Assert.That(saved.PositionSeconds).IsEqualTo(42L);
+        await Assert.That(saved.AudioTrack).IsEqualTo("a:1");
+        await Assert.That(saved.SubtitleTrack).IsEqualTo("zh-Hans");
+
         var bad = await svc.UpdateAsync(first.Id, new UpdateFileWatchStateReq { PositionSeconds = -1 }, User);
         await Assert.That(bad.Code).IsEqualTo(400);
 

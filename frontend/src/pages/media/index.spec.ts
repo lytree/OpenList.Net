@@ -21,6 +21,7 @@ enableAutoUnmount(afterEach)
 const routeState = vi.hoisted(() => ({
   query: {} as Record<string, unknown>,
   replace: vi.fn(),
+  paged: false,
 }))
 
 /** `/media/items` 收到的查询参数（逐次记录）。 */
@@ -44,7 +45,8 @@ vi.mock("~/api/media", async (importOriginal) => {
   const actual = await importOriginal<typeof import("~/api/media")>()
   return {
     ...actual,
-    mediaListLibraries: async () => ({ code: 200, message: "success", data: [] }),
+    mediaListLibraries: async () => ({ code: 200, message: "success",
+      data: routeState.paged ? [{ id: 1, name: "Movies" }] : [] }),
     mediaFacets: async () => ({
       code: 200,
       message: "success",
@@ -53,6 +55,9 @@ vi.mock("~/api/media", async (importOriginal) => {
     // 只要记录查询参数，内容留空（断言与渲染无关）
     mediaListItems: async (query: Record<string, unknown>) => {
       listCalls.value.push(query)
+      if (routeState.paged) return { code: 200, data: {
+        content: [{ id: query.page, title: "Page " + query.page }], total: 60,
+      } }
       return { code: 200, message: "success", data: { content: [], total: 0 } }
     },
     mediaBatchStates: async () => ({ code: 200, message: "success", data: [] }),
@@ -79,6 +84,7 @@ describe("媒体库页 接收首页预置筛选", () => {
     setLocale("en")
     listCalls.value = []
     routeState.replace.mockClear()
+    routeState.paged = false
     facetsState.value = { total: 0, genres: [], years: [] }
   })
 
@@ -215,6 +221,42 @@ describe("媒体库页 接收首页预置筛选", () => {
     expect(more.attributes("aria-expanded")).toBe("false")
     expect(wrapper.find(".ol-active-filter").text()).toContain("Drama")
     expect(more.find(".ol-media-facet-badge").text()).toBe("1")
+  })
+
+  it("追加第二页后打开第一页的作品，返回地址保留筛选并指向第一页", async () => {
+    routeState.paged = true
+    const wrapper = await mountLibrary({ keyword: "Movie" })
+    await wrapper.get(".ol-media-load-more button").trigger("click")
+    await flush()
+    expect(wrapper.findAll(".ol-media-card")).toHaveLength(2)
+    await wrapper.get(".ol-media-card").trigger("click")
+    expect(routeState.replace).toHaveBeenLastCalledWith(expect.objectContaining({
+      query: expect.objectContaining({ page: undefined, keyword: "Movie" }),
+    }))
+  })
+
+  it("记住列表视图，游客不显示常用筛选", async () => {
+    const wrapper = await mountLibrary({})
+    await wrapper.get(".ol-catalog-view").setValue("list")
+    expect(wrapper.classes()).toContain("ol-catalog-list")
+    expect(localStorage.getItem("media.library.view")).toBe("list")
+    expect(wrapper.find(".ol-catalog-presets").exists()).toBe(false)
+    localStorage.removeItem("media.library.view")
+  })
+
+  it("常用筛选保留特殊字符并排除页码及无关参数", async () => {
+    setToken("test-token")
+    try {
+      const wrapper = await mountLibrary({ keyword: "A&B", page: "3", unrelated: "x" })
+      await wrapper.get(".ol-catalog-presets input").setValue("My filter")
+      await wrapper.get(".ol-catalog-presets form").trigger("submit")
+      expect(wrapper.get(".ol-catalog-presets a").attributes("href")).toBe("/media/library?keyword=A%26B")
+      await wrapper.get(".ol-catalog-presets span button").trigger("click")
+      expect(wrapper.find(".ol-catalog-presets a").exists()).toBe(false)
+    } finally {
+      setToken(null)
+      localStorage.removeItem("media.library.presets.0")
+    }
   })
 
   it("题材/年份很少或为空时评分仍可通过更多筛选到达", async () => {

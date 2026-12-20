@@ -17,12 +17,14 @@ import {
   mediaHome,
   mediaImageLink,
   mediaListItemFiles,
+  mediaListItemFileStates,
   mediaListWatchLater,
   mediaUpdateState,
   type MediaItem,
 } from "~/api/media"
 import MediaGrid from "~/components/MediaGrid"
 import { moveInArray } from "~/utils/mediaCatalog"
+import { resumeIndex, resumeSeconds } from "~/utils/mediaResume"
 import { useUserStore } from "~/stores/user"
 import { useSettingsStore } from "~/stores/settings"
 import { t } from "~/i18n"
@@ -114,14 +116,18 @@ export default defineComponent({
         }
         await loadFavoriteStates([...ids])
 
-        // hero 的进度条需要「总时长」，而聚合端点只给条目。只对首屏这一条补一次
-        // 文件列表请求；拿不到 duration 就退化成「已看 N 分钟」，不画百分比。
-        if (heroItem.value && progressMap.value[heroItem.value.id]) {
+        // 多集作品必须使用同一文件的位置与时长，避免拿第一集的片长计算其他集的进度。
+        heroDuration.value = 0
+        const id = heroItem.value?.id
+        if (user.isLogin && id && progressMap.value[id]) {
           try {
-            const files = await mediaListItemFiles(heroItem.value.id)
-            if (files.code === 200) {
-              heroDuration.value =
-                (files.data ?? []).find((row) => row.duration_seconds)?.duration_seconds ?? 0
+            const [files, states] = await Promise.all([mediaListItemFiles(id), mediaListItemFileStates(id)])
+            if (heroItem.value?.id === id && files.code === 200 && files.data?.length && states.code === 200) {
+              const byFile = Object.fromEntries((states.data ?? []).map(row => [row.file_id, row]))
+              const index = resumeIndex(files.data, byFile)
+              const file = files.data[index]!
+              progressMap.value[id] = resumeSeconds(file.id, index === 0, byFile, progressMap.value[id])
+              heroDuration.value = byFile[file.id]?.duration_seconds || file.duration_seconds || 0
             }
           } catch {
             // 拿不到时长就退化成「已看 N 分钟」，不影响首屏其它内容
@@ -282,7 +288,7 @@ export default defineComponent({
       if (items.length === 0 || hidden.value.includes(key)) return null
       const title = t("media." + key)
       return (
-        <section key={key} class="ol-media-section">
+        <section key={key} class={["ol-media-section", key === "continue_watching" && "is-continue"]}>
           <div class="ol-media-section-head">
             <div class="ol-media-section-title">
               {title}
@@ -435,12 +441,12 @@ export default defineComponent({
                   ) : null}
                   {heroProgressSeconds.value > 0 ? (
                     <div class="ol-media-hero-progress">
-                      <div class="ol-media-hero-track">
+                    {heroDuration.value > 0 && <div class="ol-media-hero-track">
                         <div
                           class="ol-media-hero-fill"
                           style={{ width: `${heroPercent.value}%` }}
                         />
-                      </div>
+                      </div>}
                       <span class="ol-media-hero-progress-label">
                         {heroPercent.value > 0
                           ? `${heroPercent.value}%`

@@ -75,7 +75,7 @@ public sealed class UserMediaFileStateService : IUserMediaFileStateService
 
         var state = await _db.UserMediaFileStates
             .FirstOrDefaultAsync(s => s.UserId == user.Id && s.FileId == fileId, ct);
-        state ??= AddNew(user.Id, file.ItemId, fileId);
+        state ??= AddNew(_db, user.Id, file.ItemId, fileId);
 
         // 显式写回是「整段覆盖」语义：传了才改，没传保持原值。
         if (req.PositionSeconds is { } position) state.PositionSeconds = position;

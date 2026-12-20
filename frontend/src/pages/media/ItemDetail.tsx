@@ -43,7 +43,7 @@ import { downloadLink, rawLink, thumbLink } from "~/utils/link"
 import { formatDuration, formatTime, humanSize } from "~/utils/format"
 import { sourceDirectoryLocation } from "~/utils/mediaLinks"
 import { resumeIndex, resumeSeconds } from "~/utils/mediaResume"
-import { episodeNumbers } from "~/utils/mediaCatalog"
+import { episodeGroups, episodeNumbers } from "~/utils/mediaCatalog"
 import { parseExternalPlayers } from "~/utils/externalPlayers"
 import { useUserStore } from "~/stores/user"
 import { useSettingsStore } from "~/stores/settings"
@@ -104,6 +104,8 @@ export default defineComponent({
       ? seasonFiles.value.filter(file => file.resolution?.trim() === resolution.value)
       : seasonFiles.value)
     const state = ref<UserMediaState | null>(null)
+    const versions = ref<Record<string, number>>({})
+    const groups = computed(() => episodeGroups(visibleFiles.value))
     /**
      * 文件级观看状态（按文件 id 索引）。只包含「播过」的文件 ——
      * 多集条目靠它记住每一集看到哪，而不是所有集共用一个条目进度。
@@ -231,6 +233,7 @@ export default defineComponent({
     onMounted(load)
     watch(itemId, () => {
       overviewExpanded.value = false
+      versions.value = {}
       season.value = ""
       resolution.value = ""
       closePlayer(true)
@@ -799,6 +802,9 @@ export default defineComponent({
                     <UiButton type="primary" onClick={() => void play(resumeTarget())}>
                       {resumeAtFor(resumeTarget()) > 0 ? t("media.continue_watching") : t("media.play")}
                     </UiButton>
+                    {resumeAtFor(resumeTarget()) > 0 && (
+                      <span class="ol-detail-resume-time">{formatDuration(resumeAtFor(resumeTarget()))}</span>
+                    )}
                     {files.value.length > 1 && <span title={resumeTarget().path}>{resumeTarget().path.split("/").pop()}</span>}
                   </div>
                 )}
@@ -940,7 +946,7 @@ export default defineComponent({
           {!(playing.value && files.value.length > 1) && (
           <div class="ol-media-detail-files">
             <div class="ol-media-section-title">
-              {t("media.files")} <span class="ol-media-section-count">{visibleFiles.value.length}</span>
+              {t("media.files")} <span class="ol-media-section-count">{groups.value.length}</span>
             </div>
             {seasons.value.length > 1 && (
               <div class="ol-media-facet-row">
@@ -968,9 +974,13 @@ export default defineComponent({
             {files.value.length === 0 ? (
               <div class="ol-dialog-hint">{t("media.no_files")}</div>
             ) : (
-              visibleFiles.value.map((file) => (
+              groups.value.map(([key, options]) => {
+                const file = options.find(f => f.id === versions.value[key])
+                  ?? options[resumeIndex(options, fileStates.value)]!
+                const position = resumeAtFor(file)
+                return (
                 <div
-                  key={file.id}
+                  key={key}
                   class={
                     playing.value?.id === file.id
                       ? "ol-media-file is-active"
@@ -978,12 +988,24 @@ export default defineComponent({
                   }
                 >
                   <UiIcon class="ol-media-file-icon"><VideoCamera /></UiIcon>
-                  <span class="ol-media-file-name" title={file.path}>
+                  {options.length > 1 ? (
+                    <select class="ol-media-file-name ol-version-select" value={file.id}
+                      aria-label={key + " " + t("media.file_version")}
+                      onChange={event => { versions.value[key] = Number((event.target as HTMLSelectElement).value) }}>
+                      {options.map(option => (
+                        <option key={option.id} value={option.id}>
+                          {option.path.split("/").pop()} · {option.resolution || humanSize(option.size)}
+                        </option>
+                      ))}
+                    </select>
+                  ) : <span class="ol-media-file-name" title={file.path}>
                     {file.path.split("/").pop()}
-                  </span>
+                  </span>}
                   <span class="ol-media-file-meta">
                     {file.resolution || "-"} · {formatDuration(file.duration_seconds)} ·{" "}
                     {humanSize(file.size)}
+                    {fileStates.value[file.id]?.watched ? " · " + t("media.state_watched")
+                      : position > 0 ? " · " + t("media.continue_watching") + " " + formatDuration(position) : ""}
                   </span>
                   {user.isLogin && <UiButton size="small" onClick={async () => {
                     const res = await fsGet(file.path)
@@ -1000,7 +1022,8 @@ export default defineComponent({
                     {t("media.immersive_play")}
                   </UiButton>
                 </div>
-              ))
+                )
+              })
             )}
           </div>
           )}

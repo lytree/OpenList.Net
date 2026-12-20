@@ -100,6 +100,28 @@
   box-shadow: var(--ol-shadow-md);
 }
 
+.ol-media-card-title {
+  padding: 0;
+  border: 0;
+  background: none;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ol-media-section.is-continue .ol-media-strip .ol-media-card {
+  width: clamp(200px, 24vw, 320px);
+}
+
+.ol-media-section.is-continue .ol-media-poster {
+  aspect-ratio: 16 / 9;
+}
+
+.ol-media-hero-title,
+.ol-media-card-title {
+  overflow-wrap: anywhere;
+}
+
 /* 有剧照：左侧压暗保证白字可读；无剧照：中性墨色 + 一层极淡光。 */
 .ol-media-hero::after {
   position: absolute;
@@ -1743,6 +1765,17 @@ html.dark .olm-side {
   > span { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; font-size: 13px; }
 }
 
+.ol-detail-play .ol-detail-resume-time { flex: none; font-variant-numeric: tabular-nums; }
+.ol-media-file .ol-version-select {
+  min-width: 0;
+  max-width: 100%;
+  padding: 7px 10px;
+  background: var(--ol-bg-surface);
+  color: var(--ol-text);
+  border: 1px solid var(--ol-border);
+  border-radius: var(--ol-radius-sm);
+}
+
 .ol-media-detail-overview.is-clamped {
   display: -webkit-box;
   overflow: hidden;
@@ -2679,3 +2712,43 @@ html.dark .olm-side {
 .ol-sized-grid .ol-media-grid { grid-template-columns: repeat(auto-fill, minmax(min(var(--card-width), 100%), 1fr)); }
 .ol-media-grid .ol-media-card { content-visibility: auto; contain-intrinsic-size: auto 300px; }
 .ol-media-tools { flex-wrap: wrap; }
+
+.ol-catalog-view, .ol-catalog-presets :is(input, button) {
+  background: var(--ol-bg-surface);
+  color: var(--ol-text);
+  border: 1px solid var(--ol-border);
+  border-radius: var(--ol-radius-sm);
+  min-height: 32px;
+  padding-inline: 10px;
+  max-width: 100%;
+}
+.ol-catalog-presets {
+  font-size: var(--ol-fs-sm);
+  summary { width: fit-content; cursor: pointer; color: var(--ol-text-secondary); }
+  form, form > span { display: flex; gap: 8px; align-items: center; }
+  form { flex-wrap: wrap; margin-top: 8px; }
+  a { overflow-wrap: anywhere; color: var(--ol-brand-text); }
+  button { cursor: pointer; }
+  button:disabled { opacity: .55; cursor: default; }
+}
+.ol-media.ol-catalog-compact .ol-media-grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(128px, 100%), 1fr));
+  gap: 12px 8px;
+}
+.ol-media.ol-catalog-list .ol-media-grid {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+  .ol-media-card {
+    display: grid;
+    grid-template-columns: 110px minmax(0, 1fr);
+    grid-template-rows: 1fr 1fr;
+    gap: 4px 14px;
+    padding-block: 10px;
+    border-bottom: 1px solid var(--ol-border-subtle);
+    contain-intrinsic-size: auto 104px;
+  }
+  .ol-media-poster { grid-row: 1 / 3; aspect-ratio: 4 / 3; }
+  .ol-media-card-title { align-self: end; }
+  .ol-media-card-sub { align-self: start; flex-wrap: wrap; }
+  .ol-media-play { display: none; }
+}

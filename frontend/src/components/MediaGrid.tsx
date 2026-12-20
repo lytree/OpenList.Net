@@ -1,5 +1,6 @@
 import MediaActions from "./MediaActions"
-import { defineComponent, onUnmounted, ref, type PropType } from "vue"
+import { defineComponent, nextTick, onMounted, onUnmounted, ref, watch, type PropType } from "vue"
+import { useRoute } from "vue-router"
 import { Star, StarFilled, VideoCamera, VideoPlay } from "~/ui/icons"
 import { UiCheckbox, UiEmpty, UiIcon, UiTag } from "~/ui"
 import {
@@ -25,6 +26,7 @@ import { t } from "~/i18n"
 export default defineComponent({
   name: "MediaGrid",
   props: {
+    focusKey: String,
     items: { type: Array as PropType<MediaItem[]>, default: () => [] },
     hiddenFields: { type: Array as PropType<string[]>, default: () => [] },
     /** 已收藏的条目 id（父组件持有，切换后回传刷新）。 */
@@ -68,6 +70,37 @@ export default defineComponent({
     select: (_item: MediaItem) => true,
   },
   setup(props, { emit }) {
+    const route = useRoute()
+    let grid: HTMLElement | null = null
+    const returnKey = () => "openlist.media.focus:" + (props.focusKey || route.fullPath)
+
+    function openItem(item: MediaItem) {
+      try { sessionStorage.setItem(returnKey(), String(item.id)) } catch { /* 存储不可用时继续导航 */ }
+      emit("open", item)
+    }
+
+    async function restoreFocus() {
+      await nextTick()
+      let id: string | null = null
+      try { id = sessionStorage.getItem(returnKey()) } catch { return }
+      if (!id || !props.items.some(item => String(item.id) === id)) return
+      const button = grid?.querySelector<HTMLElement>(`[data-media-title="${id}"]`)
+      if (!button) return
+      try { sessionStorage.removeItem(returnKey()) } catch { /* 忽略存储错误 */ }
+      const strip = grid?.classList.contains("ol-media-strip") ? grid : null
+      if (strip) {
+        const bounds = button.getBoundingClientRect()
+        const container = strip.getBoundingClientRect()
+        if (bounds.left < container.left || bounds.right > container.right)
+          strip.scrollLeft += bounds.left - container.left
+      }
+      button.focus({ preventScroll: true })
+      if (props.focusKey) requestAnimationFrame(() => requestAnimationFrame(() => {
+        if (document.activeElement === button) button.closest(".ol-media-card")?.scrollIntoView({ block: "center" })
+      }))
+    }
+    onMounted(() => void restoreFocus())
+    watch(() => props.items, () => void restoreFocus())
     const actions = ref<MediaItem>()
     /** 海报加载失败的条目：换成占位块而不是裂图（无 sidecar 的条目很常见）。 */
     const broken = ref<Set<number>>(new Set())
@@ -133,7 +166,7 @@ export default defineComponent({
       const show = (key: string) => !props.hiddenFields.includes(key)
       const current = actions.value
       return (
-        <div class={strip ? "ol-media-strip" : "ol-media-grid"}>
+        <div ref={el => { grid = el as HTMLElement | null }} class={strip ? "ol-media-strip" : "ol-media-grid"}>
           {current && <MediaActions key={"actions-" + current.id} item={current}
             favorite={favoriteSet.has(current.id)} showFavorite={props.showFavorite}
             onFavorite={() => emit("favorite", current)} onChanged={state => emit("changed", state)}
@@ -153,7 +186,7 @@ export default defineComponent({
                 ]
                   .filter(Boolean)
                   .join(" ")}
-                onClick={() => (props.selectable ? emit("select", item) : emit("open", item))}
+                onClick={() => (props.selectable ? emit("select", item) : openItem(item))}
                 onContextmenu={(e: MouseEvent) => {
                   if (!props.selectable) { e.preventDefault(); stopPreview(); actions.value = item }
                 }}
@@ -244,9 +277,15 @@ export default defineComponent({
                       <UiIcon size={13}>{fav ? <StarFilled /> : <Star />}</UiIcon>
                     </span>
                   ) : null}                </div>
-                <div class="ol-media-card-title" title={item.title}>
+                <button type="button" class="ol-media-card-title" title={item.title} data-media-title={item.id}
+                  aria-label={item.title}
+                  onClick={event => {
+                    event.stopPropagation()
+                    if (props.selectable) emit("select", item)
+                    else openItem(item)
+                  }}>
                   {item.card_title || item.title}
-                </div>
+                </button>
                 <div class="ol-media-card-sub">
                   <span class="ol-media-card-meta-line">
                     {year ? <span>{year}</span> : null}

@@ -26,6 +26,19 @@ export function episodeGaps(names: string[], season: string) {
   return missing
 }
 
+/** 只合并有明确季集号的版本，花絮及无法识别的文件仍能单独播放。 */
+export function episodeGroups<T extends { id: number; path: string }>(files: T[]) {
+  const groups = new Map<string, T[]>()
+  for (const file of files) {
+    const parts = episodeNumbers(file.path.split("/").pop() ?? "")
+    const key = parts ? `S${parts.season}E${parts.episode}` : `file-${file.id}`
+    const group = groups.get(key)
+    if (group) group.push(file)
+    else groups.set(key, [file])
+  }
+  return [...groups.entries()]
+}
+
 /** 把 `from` 位置的元素移动到 `to`，越界索引自动收敛到端点；返回新数组。 */
 export function moveInArray<T>(list: readonly T[], from: number, to: number): T[] {
   const next = [...list]

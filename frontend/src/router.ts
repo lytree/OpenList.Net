@@ -390,6 +390,7 @@ const router = createRouter({
   // 媒体页都是长列表：从详情返回列表时恢复原滚动位置，新页面从顶部开始。
   scrollBehavior: (to, from, savedPosition) => {
     if (savedPosition) return savedPosition
+    if (to.path === "/media/library" && from.path === to.path) return false
     if (to.path === "/files" && from.path === to.path && to.query.preview &&
         to.query.path !== from.query.path) return false
     return { top: 0 }

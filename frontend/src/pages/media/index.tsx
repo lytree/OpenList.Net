@@ -149,6 +149,10 @@ export default defineComponent({
     const descending = ref(urlDesc === "true" || (urlDesc !== "false" && defaultDesc.value))
     const page = ref(Math.max(1, Math.trunc(Number(queryText(route.query.page))) || 1))
     const firstPage = ref(page.value)
+    const modes = ["grid", "compact", "list"]
+    const savedMode = localStorage.getItem("media.library.view") || ""
+    const view = ref(modes.includes(savedMode) ? savedMode : "grid")
+    const itemPages = new Map<number, number>()
     const cardWidth = ref(Number(localStorage.getItem("media.card.width")) || 0)
     const hiddenFields = ref(localStorage.getItem("media.card.hidden")?.split(",").filter(Boolean) ?? [])
     function toggleField(key: string) {
@@ -186,12 +190,7 @@ export default defineComponent({
     // 之前的「选择模式」勾选条、批次轮询进度都随之下线，接口与组件仍然保留在 api 层。
 
     /** URL 记住当前库与筛选，刷新/返回不掉状态（排序/状态也回写，便于分享当前视图）。 */
-    const syncQuery = () => {
-      void router.replace({
-        path: route.path,
-        query: {
-          ...route.query,
-          page: page.value > 1 ? String(page.value) : undefined,
+    const catalogQuery = () => ({
           library: libraryId.value ? String(libraryId.value) : undefined,
           state: state.value || undefined,
           sort: sort.value === "created" && state.value !== "favorite" ? undefined : sort.value,
@@ -203,8 +202,46 @@ export default defineComponent({
           genres: genres.value.length > 0 ? genres.value.join(",") : undefined,
           years: years.value.length > 0 ? years.value.join(",") : undefined,
           rating_min: ratingMin.value > 0 ? String(ratingMin.value) : undefined,
-        },
-      })
+    })
+    const syncQuery = (number = page.value) => router.replace({
+      path: route.path,
+      query: { ...route.query, ...catalogQuery(), page: number > 1 ? String(number) : undefined },
+    })
+
+    const presetKey = computed(() => "media.library.presets." + libraryId.value)
+    const presetName = ref("")
+    const presets = ref<{ name: string; search: string }[]>([])
+    const storageError = ref(false)
+    watch([presetKey, canPersonalize], () => {
+      presets.value = []
+      presetName.value = ""
+      storageError.value = false
+      if (!canPersonalize.value) return
+      try {
+        const rows = JSON.parse(localStorage.getItem(presetKey.value) || "[]")
+        if (Array.isArray(rows)) presets.value = rows.filter(row =>
+          typeof row?.name === "string" && typeof row.search === "string" &&
+          (new URLSearchParams(row.search).get("library") || "0") === String(libraryId.value))
+      } catch { storageError.value = true }
+    }, { immediate: true })
+
+    function storePresets(rows: typeof presets.value) {
+      try {
+        localStorage.setItem(presetKey.value, JSON.stringify(rows))
+        presets.value = rows
+        presetName.value = ""
+        storageError.value = false
+      } catch { storageError.value = true }
+    }
+
+    function savePreset() {
+      const name = presetName.value.trim()
+      if (!name || presets.value.some(row => row.name === name)) return
+      const params = new URLSearchParams()
+      for (const [key, value] of Object.entries(catalogQuery())) {
+        if (value !== undefined) params.set(key, value)
+      }
+      storePresets([...presets.value, { name, search: params.toString() }])
     }
 
     async function loadLibraries() {
@@ -268,8 +305,10 @@ export default defineComponent({
       try {
         const resp = await mediaListItems(buildQuery(page.value))
         if (current !== requestId) return
+        itemPages.clear()
         if (resp.code === 200) {
           items.value = resp.data?.content ?? []
+          for (const item of items.value) itemPages.set(item.id, page.value)
           total.value = resp.data?.total ?? 0
         } else {
           items.value = []
@@ -294,6 +333,7 @@ export default defineComponent({
         if (resp.code !== 200 || !resp.data) return
         const seen = new Set(items.value.map((item) => item.id))
         const added = (resp.data.content ?? []).filter(item => !seen.has(item.id))
+        for (const item of added) itemPages.set(item.id, previous ? firstPage.value - 1 : page.value + 1)
         if (previous) {
           firstPage.value--
           items.value = [...added, ...items.value]
@@ -455,7 +495,10 @@ export default defineComponent({
       years.value = years.value.filter((row) => row !== value)
     }
 
-    function openItem(item: MediaItem) {
+    async function openItem(item: MediaItem) {
+      // 无限滚动后 URL 指向最后加载页，返回时应从实际点击的卡片所在页加载。
+      const target = itemPages.get(item.id)
+      if (target && target !== page.value) await syncQuery(target)
       void router.push({ name: "media-item", params: { id: item.id } })
     }
 
@@ -493,7 +536,7 @@ export default defineComponent({
     }
 
     return () => (
-      <div class={["ol-media", cardWidth.value && "ol-sized-grid"]} style={{ "--card-width": cardWidth.value + "px" }}>
+      <div class={["ol-media", "ol-catalog-" + view.value, cardWidth.value && "ol-sized-grid"]} style={{ "--card-width": cardWidth.value + "px" }}>
         <div class="ol-media-library-head">
           <div>
             <div class="ol-media-title-row">
@@ -595,6 +638,13 @@ export default defineComponent({
                 {activeFilterCount.value > 0 && <span class="ol-media-facet-badge">{activeFilterCount.value}</span>}
               </button>
             )}
+            <select class="ol-catalog-view" aria-label={t("media.catalog_view")} value={view.value}
+              onChange={event => {
+                view.value = (event.target as HTMLSelectElement).value
+                localStorage.setItem("media.library.view", view.value)
+              }}>
+              {modes.map(mode => <option key={mode} value={mode}>{t("media.view_" + mode)}</option>)}
+            </select>
             <details class="ol-card-settings">
               <summary>{t("media.card_fields")}</summary>
               <div class="ol-custom-fields">
@@ -602,15 +652,31 @@ export default defineComponent({
                   <input type="checkbox" checked={!hiddenFields.value.includes(key)} onChange={() => toggleField(key)} /> {t(label)}
                 </label>)}
               </div>
-              <label>{t("media.card_size")}
+              {view.value === "grid" && <label>{t("media.card_size")}
                 <input aria-label={t("media.card_size")} title={t("media.card_size")} type="range" min="120" max="320" step="10" value={cardWidth.value || 200}
                   onInput={e => {
                     cardWidth.value = Number((e.target as HTMLInputElement).value)
                     localStorage.setItem("media.card.width", String(cardWidth.value))
                   }} />
-              </label>
+              </label>}
             </details>
           </div>
+          {canPersonalize.value && <details class="ol-catalog-presets">
+            <summary>{t("media.catalog_presets")} ({presets.value.length})</summary>
+            <form onSubmit={e => { e.preventDefault(); savePreset() }}>
+              <input maxlength={40} value={presetName.value} placeholder={t("media.preset_name")}
+                aria-label={t("media.preset_name")} onInput={e => { presetName.value = (e.target as HTMLInputElement).value }} />
+              <button type="submit" disabled={!presetName.value.trim() || presets.value.some(row => row.name === presetName.value.trim())}>
+                {t("media.save_preset")}
+              </button>
+              {storageError.value && <span role="alert">{t("media.preset_error")}</span>}
+              {presets.value.map(row => <span key={row.name}>
+                <a href={route.path + "?" + row.search}>{row.name}</a>
+                <button type="button" aria-label={t("media.remove_preset") + " " + row.name}
+                  onClick={() => storePresets(presets.value.filter(entry => entry !== row))}>×</button>
+              </span>)}
+            </form>
+          </details>}
         </div>
 
         {/* 筛选条：状态行来自首页「查看全部」的入口，题材/年份行来自 /media/facets */}
@@ -824,6 +890,7 @@ export default defineComponent({
                 {firstPage.value > 1 && <UiButton size="small" loading={loadingMore.value}
                   onClick={() => void loadMore(true)}>{t("media.load_previous")}</UiButton>}
                 <MediaGrid
+                  focusKey={scrollBucket.value}
                   items={items.value}
                   hiddenFields={hiddenFields.value}
                   onChanged={stateChanged}
