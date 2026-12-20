@@ -4,6 +4,7 @@ import { MoreFilled } from "~/ui/icons"
 import type { Obj } from "~/api/types"
 import { formatTime, humanSize } from "~/utils/format"
 import ThumbIcon from "~/components/ThumbIcon"
+import FileName from "./FileName"
 import type { RowAction } from "~/pages/home/rowActions"
 
 /**
@@ -47,6 +48,8 @@ export default defineComponent({
           return (
             <div
               key={rowKey}
+              data-result-path={obj.path}
+              tabindex={-1}
               class={{ "ol-row": true, "is-selected": checked }}
               onClick={() => emit("open", obj)}
               onContextmenu={(ev: MouseEvent) => {
@@ -65,7 +68,7 @@ export default defineComponent({
               )}
               <ThumbIcon class="ol-row-icon" obj={obj} size={36} iconSize={20} />
               <div class="ol-row-main">
-                <div class="ol-row-name">{obj.name}</div>
+                <div class="ol-row-name"><FileName obj={obj} /></div>
                 {props.showLocation && directory && (
                   <div class="ol-row-location" title={directory}>{directory}</div>
                 )}

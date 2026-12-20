@@ -1,6 +1,6 @@
 import { defineComponent, ref, type PropType } from "vue"
 import { Headset } from "~/ui/icons"
-import { UiSelect, UiSelectOption, UiSwitch } from "~/ui"
+import { UiButton, UiSelect, UiSelectOption, UiSwitch } from "~/ui"
 import { humanSize } from "~/utils/format"
 import { useSettingsStore } from "~/stores/settings"
 import { t } from "~/i18n"
@@ -8,14 +8,17 @@ import type { PreviewChildProps } from "./types"
 
 const RATES = [0.5, 0.75, 1, 1.25, 1.5, 2]
 
-/** 音频预览：单曲播放 + 倍速/循环。封面用后端 `thumb`，没有则退回图标。 */
+/** 音频预览使用宿主提供的同目录歌单。 */
 export default defineComponent({
   name: "AudioPreview",
   props: {
     obj: { type: Object as PropType<PreviewChildProps["obj"]>, required: true },
     src: { type: String, required: true },
+    trackIndex: { type: Number, default: -1 },
+    trackCount: { type: Number, default: 0 },
   },
-  setup(props) {
+  emits: { trackChange: (_index: number) => true },
+  setup(props, { emit }) {
     const audioRef = ref<HTMLAudioElement | null>(null)
     const settings = useSettingsStore()
     // 自动播放由设置项 audio_autoplay 控制（默认关）：此前这里硬编码 true，
@@ -66,6 +69,10 @@ export default defineComponent({
             src={props.src}
             controls={true}
             autoplay={autoplay}
+            onEnded={() => {
+              if (autoplay && !loop.value && props.trackIndex >= 0 && props.trackIndex + 1 < props.trackCount)
+                emit("trackChange", props.trackIndex + 1)
+            }}
             onLoadedmetadata={() => {
               if (audioRef.value) audioRef.value.playbackRate = rate.value
             }}
@@ -73,6 +80,15 @@ export default defineComponent({
           />
         )}
 
+        {props.trackCount > 1 && props.trackIndex >= 0 && (
+          <div class="ol-preview-toolbar ol-audio-tracks">
+            <UiButton size="small" disabled={props.trackIndex === 0}
+              onClick={() => emit("trackChange", props.trackIndex - 1)}>{t("home.preview.prev_track")}</UiButton>
+            <span class="ol-preview-hint">{props.trackIndex + 1} / {props.trackCount}</span>
+            <UiButton size="small" disabled={props.trackIndex + 1 >= props.trackCount}
+              onClick={() => emit("trackChange", props.trackIndex + 1)}>{t("home.preview.next_track")}</UiButton>
+          </div>
+        )}
         <div class="ol-preview-toolbar">
           <span class="ol-preview-hint">{t("home.preview.playback_rate")}</span>
           <UiSelect

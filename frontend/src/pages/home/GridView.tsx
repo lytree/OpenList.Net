@@ -4,6 +4,7 @@ import { ObjType, type Obj } from "~/api/types"
 import { humanSize } from "~/utils/format"
 import { downloadLink } from "~/utils/link"
 import { pathJoin } from "~/utils/path"
+import FileName from "./FileName"
 import { kindColor, kindIcon } from "~/pages/home/kind"
 
 /**
@@ -123,6 +124,8 @@ export default defineComponent({
             return (
               <div
                 key={key}
+                data-result-path={obj.path}
+                tabindex={-1}
                 class={{ "ol-grid-card": true, "is-selected": checked }}
                 title={props.showLocation && directory ? `${obj.name}\n${directory}` : obj.name}
                 onClick={() => emit("open", obj)}
@@ -159,7 +162,7 @@ export default defineComponent({
                     <span class="ol-grid-badge">{humanSize(obj.size)}</span>
                   )}
                 </div>
-                <div class="ol-grid-name">{obj.name}</div>
+                <div class="ol-grid-name"><FileName obj={obj} /></div>
                 {props.showLocation && directory && (
                   <div class="ol-grid-location" title={directory}>{directory}</div>
                 )}

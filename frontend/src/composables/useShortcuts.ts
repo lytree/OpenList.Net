@@ -30,7 +30,7 @@ export function isTypingTarget(target: EventTarget | null): boolean {
 
 /** Dialog / 确认框打开时快捷键让位（否则 Delete 会在弹层底下继续触发）。 */
 export function hasBlockingOverlay(): boolean {
-  return document.querySelector(".ui-dialog__popup") !== null
+  return document.querySelector(".ui-dialog__popup, dialog[open], [role='alertdialog']") !== null
 }
 
 /**

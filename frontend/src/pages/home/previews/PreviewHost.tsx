@@ -13,6 +13,8 @@ import { useRoute, useRouter } from "vue-router"
 import { UiAlert, UiButton, UiIcon, UiSelect, UiSelectOption, UiTag } from "~/ui"
 import { Download, FullScreen, Link, Refresh } from "~/ui/icons"
 import TheaterIcon from "~/components/player/TheaterIcon"
+import ThumbIcon from "~/components/ThumbIcon"
+import FileName from "../FileName"
 import { useSettingsStore } from "~/stores/settings"
 import { humanSize, formatTime } from "~/utils/format"
 import { downloadLink, rawLink } from "~/utils/link"
@@ -146,6 +148,7 @@ export default defineComponent({
         query: { ...route.query, path: pathJoin(pathDir(props.path), item.name), preview: undefined },
       })
     }
+    const tracks = computed(() => siblingObjs.value.filter(item => isMediaKind(item, "audio", typeExts.value)))
     /** 播放列表：同目录图片 + 视频混排（当前文件保证在内，列表没回来时也能切）。 */
     const playlist = computed<Obj[]>(() =>
       mediaKind.value
@@ -195,7 +198,15 @@ export default defineComponent({
     const downloadUrl = computed(() => downloadLink(props.path, props.obj.sign))
 
     const directoryList = ref<HTMLElement>()
-    watch([directoryList, () => props.obj.name, siblingObjs], ([list], _, onCleanup) => {
+    const filter = ref("")
+    const reverse = ref(false)
+    const displayed = computed(() => {
+      const keyword = filter.value.trim().toLowerCase()
+      const rows = siblingObjs.value.map((item, index) => ({ item, index }))
+        .filter(row => row.item.name.toLowerCase().includes(keyword))
+      return reverse.value ? rows.reverse() : rows
+    })
+    watch([directoryList, () => props.obj.name, displayed], ([list], _, onCleanup) => {
       if (!list) return
       const center = () => {
         const row = list.querySelector<HTMLElement>('[aria-current="true"]')
@@ -286,6 +297,17 @@ export default defineComponent({
         // 归档预览据此判断条目类型，与主列表保持同一套可配置扩展名
         typeExts: typeExts.value,
       }
+      if (current.value?.key === "audio") {
+        return {
+          ...base,
+          trackIndex: tracks.value.findIndex(item => item.name === props.obj.name),
+          trackCount: tracks.value.length,
+          onTrackChange: (index: number) => {
+            const track = tracks.value[index]
+            if (track) openFile(track)
+          },
+        }
+      }
       // 播放列表只注入给认这两个 prop 的图片/视频预览器，
       // 否则会作为普通 attrs 落到其它预览器根节点上
       if (!mediaKind.value) return base
@@ -324,7 +346,7 @@ export default defineComponent({
       const entry = current.value
       const count = playlist.value.length
       const index = playlist.value.findIndex(item => item.name === props.obj.name)
-      const directoryToggle = siblingObjs.value.length > 0 && !theater.value && (
+      const directoryToggle = siblingObjs.value.length > 1 && !theater.value && (
               <div class="ol-directory-tools">
                 <button type="button" aria-expanded={!folded.value} onClick={toggleList}>
                   {t(folded.value ? "home.preview.show_files" : "home.preview.hide_files")} ({siblingObjs.value.length})
@@ -335,9 +357,7 @@ export default defineComponent({
         <div class="ol-preview">
           <div class="ol-preview-bar">
             <div class="ol-preview-meta">
-              <span class="ol-preview-name" title={props.obj.name}>
-                {props.obj.name}
-              </span>
+              <span class="ol-preview-name" title={props.obj.name}><FileName obj={props.obj} /></span>
               <span class="ol-preview-sub">
                 {humanSize(props.obj.size)} · {formatTime(props.obj.modified)}
               </span>
@@ -442,7 +462,7 @@ export default defineComponent({
 
           <div class={["ol-preview-stage", mediaKind.value === "video" && "is-video"]} ref={stageRef}>
             {isFullscreen.value && directoryToggle}
-            <div class={["ol-directory-body", !folded.value && !theater.value && siblingObjs.value.length && "is-open"]}>
+            <div class={["ol-directory-body", !folded.value && !theater.value && siblingObjs.value.length > 1 && "is-open"]}>
             {error.value ? (
               <UiAlert
                 type="error"
@@ -453,20 +473,27 @@ export default defineComponent({
             ) : entry ? (
               h(entry.component, { key: `${entry.key}:${reloadTick.value}:${entry.key === "image" ? "" : props.path}`, ...childProps.value })
             ) : null}
-            {!folded.value && !theater.value && siblingObjs.value.length > 0 && (
+            {!folded.value && !theater.value && siblingObjs.value.length > 1 && (
               <aside class="ol-directory-panel" aria-label={t("home.preview.directory_files")}
                 onKeydown={event => { if (event.key === "Escape") toggleList() }}>
                 <div class="ol-directory-head">
                   <strong>{t("home.preview.directory_files")} ({siblingObjs.value.length})</strong>
                   <button type="button" aria-label={t("home.preview.hide_files")} onClick={toggleList}>×</button>
                 </div>
+                <div class="ol-directory-filter">
+                  <input type="search" placeholder={t("home.nav.search")} aria-label={t("home.nav.search")}
+                    value={filter.value} onInput={e => { filter.value = (e.target as HTMLInputElement).value }} />
+                  <button type="button" aria-label={t(reverse.value ? "media.sort_asc" : "media.sort_desc")}
+                    onClick={() => { reverse.value = !reverse.value }}>{reverse.value ? "↑" : "↓"}</button>
+                </div>
                 <div ref={directoryList} class="ol-directory-list">
-                {siblingObjs.value.map((item, index) => (
+                {!displayed.value.length && <small>{t("media.filter_results_count", { count: 0 })}</small>}
+                {displayed.value.map(({item, index}) => (
                   <button key={item.name} type="button" title={item.name}
                     aria-current={item.name === props.obj.name ? "true" : undefined}
                     onClick={() => openFile(item)}>
-                    <span>{String(index + 1).padStart(2, "0")}</span>
-                    <span>{item.name}</span>
+                    <span>{item.thumb ? <ThumbIcon obj={item} size={32} /> : String(index + 1).padStart(2, "0")}</span>
+                    <FileName obj={item} />
                     <small>{humanSize(item.size)}</small>
                   </button>
                 ))}

@@ -45,6 +45,8 @@ import { useFileOps } from "~/composables/useFileOps"
 import { useShortcuts } from "~/composables/useShortcuts"
 import { useViewLayout, VIEW_MODES, type ViewMode } from "~/composables/useViewLayout"
 import FolderPickerDialog from "~/components/FolderPickerDialog"
+import DirectoryDrawer from "./DirectoryDrawer"
+import FileName from "./FileName"
 import FileContextMenu, { type ContextMenuItem } from "~/components/FileContextMenu"
 import FileGridView from "~/pages/home/GridView"
 import FileListRows from "~/pages/home/ListRows"
@@ -133,7 +135,20 @@ export default defineComponent({
       toast.info(t("home.toolbar.thunder_hint"))
     }
 
+    let previewOrigin: (ReturnType<typeof files.rememberOrigin> & {
+      y: number; names: Set<string>; target: string
+    }) | undefined
     function openObj(obj: Obj) {
+      if (!obj.is_dir || files.filtering.value) {
+        previewOrigin = { ...files.rememberOrigin(), y: window.scrollY, target: files.objPath(obj),
+          names: new Set(files.filtering.value ? [] : ops.selected.value.map(row => row.name)) }
+        // 预览期间刷新也能通过浏览器后退恢复，记录只属于当前目录的历史条目。
+        try {
+          history.replaceState({ ...history.state, fileOrigin: previewOrigin }, "")
+        } catch {
+          // 浏览器限制历史记录大小时，仍保留本页内存中的快照。
+        }
+      }
       // 目录进列表，文件进预览页（`?path=/a/b.txt` 由 useFileList 判定为文件态）。
       // 不再 window.open 直链：「打开」应该停在应用内，下载另有入口。
       void files.open(obj)
@@ -261,7 +276,7 @@ export default defineComponent({
         if (canManageResults.value && ops.selected.value.length > 0) clipboard.value = { mode: "move", objs: [...ops.selected.value] }
       },
       onPaste: () => {
-        if (!files.filtering.value) void pasteClipboard()
+        if (canManageResults.value) void pasteClipboard()
       },
       onEscape: () => {
         if (ops.selected.value.length > 0) {
@@ -390,11 +405,44 @@ export default defineComponent({
         !files.searchLoading.value &&
         files.filtering.value &&
         files.filteredObjs.value.length === 0 &&
-        (files.searchDone.value || files.objs.value.length > 0),
+        files.searchDone.value,
     )
     const writable = computed(() => files.canWrite.value)
+    function fromSearch() {
+      const back = history.state?.back
+      return typeof back === "string" && back.startsWith("/files?") &&
+        Boolean(new URLSearchParams(back.slice(7)).get("q")?.trim())
+    }
     /** 跨目录搜索结果不能套用“当前目录 + 文件名”的批量写接口。 */
-    const canManageResults = computed(() => writable.value && !files.filtering.value)
+    const canManageResults = computed(() => files.state.value === "folder" && writable.value && !files.filtering.value)
+    watch(files.path, () => { ops.selected.value = [] }, { flush: "sync" })
+    watch([files.state, files.searchDone], async ([state, done]) => {
+      if (state !== "folder" || (files.filtering.value && !done)) return
+      const snapshot = history.state?.fileOrigin ?? previewOrigin
+      previewOrigin = undefined
+      if (history.state?.fileOrigin) {
+        try { history.replaceState({ ...history.state, fileOrigin: null }, "") } catch { /* 历史记录不可写 */ }
+      }
+      if (!(snapshot?.names instanceof Set)) return
+      if (!files.matchesOrigin(snapshot)) return
+      await nextTick()
+      if (files.path.value !== snapshot.dir) return
+      const restored = canManageResults.value
+        ? files.viewObjs.value.filter(row => snapshot.names.has(row.name)) : []
+      for (const row of restored) tableRef.value?.toggleRowSelection(row, true)
+      ops.selected.value = restored
+      requestAnimationFrame(() => {
+        if (!files.matchesOrigin(snapshot) || files.state.value !== "folder") return
+        window.scrollTo(0, snapshot.y)
+        if (!snapshot.keyword) return
+        const row = Array.from(document.querySelectorAll<HTMLElement>(".ol-files [data-result-path]"))
+          .find(el => el.dataset.resultPath === snapshot.target)
+        if (!row) return
+        row.focus({ preventScroll: true })
+        const rect = row.getBoundingClientRect()
+        if (rect.top < 56 || rect.bottom > window.innerHeight) row.scrollIntoView({ block: "center" })
+      })
+    })
     const searchScopeOptions = computed(() => [
       { value: "current", label: t("home.search.scope_current") },
       { value: "tree", label: t("home.search.scope_tree") },
@@ -549,6 +597,13 @@ export default defineComponent({
                 原来十个控件平铺成一行，视觉上没有主次（上传和「排序方向」一样重）。
                 分组之后主按钮只剩一个（上传），其余是图标或菜单。 */}
             <div class="ol-bar-right">
+              {files.state.value === "file" && fromSearch() && (
+                <UiButton size="small" class="ol-return-results" onClick={() => router.back()}>
+                  {t("home.nav.results")}
+                </UiButton>
+              )}
+              {files.state.value === "folder" && <DirectoryDrawer directory={files.path.value}
+                password={files.password.value} onNavigate={path => void files.go(path)} />}
               {files.state.value === "folder" && (
                 <div class="ol-files-search-group">
                   <UiInput
@@ -747,11 +802,13 @@ export default defineComponent({
             </div>
           </div>
 
-          {ops.selected.value.length > 0 && !files.filtering.value && (
+          {ops.selected.value.length > 0 && canManageResults.value && (
             <div class="ol-batch-bar">
               <span class="ol-batch-count">
                 {t("ops.selected_count", { count: ops.selected.value.length })}
               </span>
+              <button type="button" class="ol-batch-clear" aria-label={t("global.cancel")}
+                onClick={() => { tableRef.value?.clearSelection(); ops.selected.value = [] }}>×</button>
               <UiSpace size={8}>
                 {packageDownloadEnabled.value && (
                   <UiButton
@@ -932,9 +989,9 @@ export default defineComponent({
                   default: ({ row }) => {
                     const obj = row as unknown as Obj
                     return (
-                      <span class="ol-file-name" onClick={() => openObj(obj)}>
+                      <span class="ol-file-name" data-result-path={obj.path} tabindex={-1} onClick={() => openObj(obj)}>
                         <ThumbIcon obj={obj} size={40} iconSize={18} />
-                        <span>{obj.name}</span>
+                        <FileName obj={obj} />
                       </span>
                     )
                   },

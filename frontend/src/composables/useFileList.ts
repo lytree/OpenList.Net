@@ -1,4 +1,4 @@
-import { computed, ref, watch } from "vue"
+import { computed, nextTick, ref, watch } from "vue"
 import { useRoute, useRouter } from "vue-router"
 import { fsGet, fsList, fsSearch, type SearchNode } from "~/api/fs"
 import { ObjType, type FsGetData, type Obj } from "~/api/types"
@@ -140,6 +140,23 @@ export function useFileList() {
   const kindFilter = ref<"all" | "image">("all")
 
   const currentPath = ref("")
+  function captureOrigin() {
+    return {
+      dir: path.value, keyword: keyword.value.trim(), scope: searchScope.value,
+      page: page.value, pageSize: pageSize.value, sort: sortKey.value, order: sortOrder.value,
+    }
+  }
+
+  function matchesOrigin(origin: ReturnType<typeof captureOrigin>) {
+    return origin.dir === path.value && origin.keyword === keyword.value.trim() &&
+      (!origin.keyword || origin.scope === searchScope.value)
+  }
+
+  let pendingOrigin: ReturnType<typeof captureOrigin> | undefined
+  function rememberOrigin() {
+    pendingOrigin = captureOrigin()
+    return pendingOrigin
+  }
   let loadSeq = 0
   /** 同目录切换时保留已加载的文件与路径，等新详情就绪再一起更新。 */
   async function load(force = false) {
@@ -194,9 +211,20 @@ export function useFileList() {
     // 免得下游每个消费点都要写 `?? ""`。
     readme.value = listResp.data.readme ?? ""
     directUploadTools.value = listResp.data.direct_upload_tools
-    page.value = 1
+    const origin = history.state?.fileOrigin ?? pendingOrigin
+    pendingOrigin = undefined
+    if (origin && matchesOrigin(origin)) {
+      pageSize.value = resolvePageSize(origin.pageSize)
+      sortKey.value = origin.sort
+      sortOrder.value = origin.order
+      // 在普通分页与搜索共用的监听器重置页码后，再定位到原页。
+      await nextTick()
+      if (seq !== loadSeq) return
+      page.value = origin.page
+    } else page.value = 1
+    await nextTick()
+    if (seq !== loadSeq) return
     state.value = "folder"
-    // page 在 state 仍为 loading 时重置，watcher 不会发搜索；这里明确补一次。
     if (filtering.value) void runSearch()
   }
 
@@ -253,8 +281,14 @@ export function useFileList() {
         searchTotal.value = 0
         return
       }
-      searchResults.value = (resp.data?.content ?? []).map(toObj)
-      searchTotal.value = resp.data?.total ?? searchResults.value.length
+      const results = (resp.data?.content ?? []).map(toObj)
+      searchTotal.value = resp.data?.total ?? results.length
+      const last = size > 0 ? Math.max(1, Math.ceil(searchTotal.value / size)) : 1
+      if (page.value > last) {
+        page.value = last
+        return
+      }
+      searchResults.value = results
       searchDone.value = true
     } catch (error) {
       if (generation !== searchGeneration) return
@@ -273,12 +307,14 @@ export function useFileList() {
 
   function syncSearchQuery() {
     const q = keyword.value.trim()
+    const scope = q && searchScope.value !== "tree" ? searchScope.value : undefined
+    if (route.query.q === (q || undefined) && route.query.scope === scope) return
     void router.replace({
       path: route.path,
       query: {
         ...route.query,
         q: q || undefined,
-        scope: q && searchScope.value !== "tree" ? searchScope.value : undefined,
+        scope,
       },
     })
   }
@@ -289,6 +325,7 @@ export function useFileList() {
     const query = {
       ...route.query,
       path: next === "/" ? undefined : next,
+      preview: undefined,
       // 打开结果后回到普通目录浏览，避免新目录仍带着原关键词显示搜索态。
       q: undefined,
       scope: undefined,
@@ -328,7 +365,18 @@ export function useFileList() {
 
   // 只依赖 path：密码提交/手动刷新走 load()，避免 watch 里再判断一次来源。
   // q 不随目录变化清空，因此「全部资源」搜索可以在跳转后保留关键词（go 会主动清除）。
+  function resetSearch() {
+    searchGeneration++
+    searchDone.value = false
+    searchLoading.value = false
+    searchResults.value = []
+    searchTotal.value = 0
+    searchError.value = ""
+    if (searchTimer) clearTimeout(searchTimer)
+    searchTimer = null
+  }
   watch(path, () => {
+    resetSearch()
     page.value = 1
     void load()
   }, { immediate: true })
@@ -351,25 +399,18 @@ export function useFileList() {
 
   // 关键词 / 范围变化：回第 1 页、同步 URL 并防抖发起新搜索。
   watch([keyword, searchScope], () => {
+    // 防抖窗口内旧请求可能先返回，不能把旧结果当成新关键词的命中。
+    resetSearch()
     const wasFirstPage = page.value === 1
     if (!wasFirstPage) page.value = 1
     syncSearchQuery()
     // 从第 2 页回到第 1 页时 page watcher 会立即搜索；这里不再叠加防抖请求。
-    if (filtering.value) {
-      if (wasFirstPage) scheduleSearch()
-    } else {
-      searchGeneration++
-      searchResults.value = []
-      searchTotal.value = 0
-      searchError.value = ""
-      searchDone.value = false
-      searchLoading.value = false
-    }
+    if (filtering.value && wasFirstPage && state.value === "folder") scheduleSearch()
   })
   // 每页条数变化时回第 1 页；搜索需要按新的 pageSize 重新请求服务端。
   watch(pageSize, () => {
     page.value = 1
-    if (filtering.value) scheduleSearch()
+    if (filtering.value && state.value === "folder") scheduleSearch()
   })
   watch(page, (next, previous) => {
     if (next !== previous && filtering.value && state.value === "folder") void runSearch()
@@ -378,7 +419,7 @@ export function useFileList() {
   watch([kindFilter, sortKey, sortOrder], () => {
     const wasFirstPage = page.value === 1
     if (!wasFirstPage) page.value = 1
-    if (filtering.value && wasFirstPage) scheduleSearch()
+    if (filtering.value && wasFirstPage && state.value === "folder") scheduleSearch()
   })
   watch(
     () => pagedObjs.value.page,
@@ -402,6 +443,8 @@ export function useFileList() {
     searchLoading,
     searchError,
     searchDone,
+    rememberOrigin,
+    matchesOrigin,
     filtering,
     objPath,
     searchNow: runSearch,

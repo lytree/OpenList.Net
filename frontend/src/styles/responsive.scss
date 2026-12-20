@@ -240,6 +240,10 @@
 
   /* ---- 底部批量操作条：手机上更贴边、可滚动 ---- */
   .ol-batch-bar {
+    bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+    box-sizing: border-box;
+    white-space: nowrap;
+    > * { flex: none; }
     left: 50%;
     right: auto;
     max-width: calc(100vw - 24px);

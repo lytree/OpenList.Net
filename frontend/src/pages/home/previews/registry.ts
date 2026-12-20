@@ -336,11 +336,11 @@ export interface MediaPlaylistItem {
 /** 判定条目是否属于某类可连播媒体：后端类型与可配置扩展名任一命中即可。 */
 export function isMediaKind(
   obj: MediaPlaylistItem,
-  kind: MediaKind,
+  kind: MediaKind | "audio",
   typeExts: TypeExtMap = {},
 ): boolean {
   if (obj.is_dir) return false
-  const type = kind === "image" ? ObjType.IMAGE : ObjType.VIDEO
+  const type = kind === "audio" ? ObjType.AUDIO : kind === "image" ? ObjType.IMAGE : ObjType.VIDEO
   return obj.type === type || guessObjType(obj.name, typeExts) === type
 }
 

@@ -1,4 +1,15 @@
 {
+  "nav": {
+    "title": "Folders",
+    "results": "Back to results",
+    "pin": "Pin current folder",
+    "unpin": "Unpin current folder",
+    "pinned": "Pinned",
+    "recent": "Recent folders",
+    "remove": "Unpin",
+    "failed": "Cannot load folders. Click ↻ to retry.",
+    "search": "Filter files"
+  },
   "obj": {
     "name": "Name",
     "size": "Size",
@@ -33,6 +44,8 @@
     "download_link": "Download link",
     "play_failed": "Failed to play this file (codec or network issue)",
     "playback_rate": "Speed",
+    "prev_track": "Previous track",
+    "next_track": "Next track",
     "loop": "Loop",
     "next": "Next",
     "prev": "Previous",
