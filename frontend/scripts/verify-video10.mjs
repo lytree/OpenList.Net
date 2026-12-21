@@ -49,7 +49,7 @@ try {
   writeFileSync(join(root,name+".en.srt"), "1\n00:00:00,100 --> 00:00:29,000\nOpenList subtitle\n\n")
   writeFileSync(join(root,name+".danmaku.xml"), "<i>" + Array.from({length:30},(_,i)=>`<d p="${i}.2,1,25,16777215,0,0,0,0">OpenList ${i}</d>`).join("") + "</i>")
   writeFileSync(join(dir,"embedded.srt"),"1\n00:00:00,100 --> 00:00:29,000\nEmbedded subtitle\n\n")
-  execFileSync("ffmpeg", ["-loglevel","error","-f","lavfi","-i","color=c=blue:s=1280x720:r=24","-f","lavfi","-i","sine=frequency=400","-i",join(dir,"embedded.srt"),"-c:s","mov_text","-t","30","-c:v","libx264","-preset","ultrafast","-c:a","aac",join(root,name+".mp4")])
+  execFileSync("ffmpeg", ["-loglevel","error","-f","lavfi","-i",`color=c=blue:s=${process.env.PORTRAIT ? "720x1280" : "1280x720"}:r=24`,"-f","lavfi","-i","sine=frequency=400","-i",join(dir,"embedded.srt"),"-c:s","mov_text","-t","30","-c:v","libx264","-preset","ultrafast","-c:a","aac",join(root,name+".mp4")])
   await until("server",()=>fetch(base+"/ping").then(r=>r.ok).catch(()=>false))
   token = (await api("/auth/login",{username:"admin",password:pass})).token
   await api("/admin/storage/create",{mount_path:"/test",driver:"Local",addition:JSON.stringify({root_folder_path:root,transcode:true})})
@@ -81,15 +81,45 @@ try {
   })
   await until("danmaku pixels",ink)
   const buttons = page.locator(".ol-stage-actions button")
-  await buttons.nth(2).click()
-  await until("danmaku off",async()=>!(await ink()))
-  await buttons.nth(2).click()
-  await until("danmaku on",ink)
+  const originalViewport = page.viewportSize()
+  await page.setViewportSize({width: 1920, height: 780})
+  await page.locator(".ol-vjs-fit").hover()
+  await until("wide window controls inside player", async () => {
+    const frame = await page.locator(".ol-vjs-fit").boundingBox()
+    const slider = await page.locator("media-time-slider").boundingBox()
+    return frame && slider && slider.width > 100 && slider.y >= frame.y &&
+      slider.y + slider.height <= frame.y + frame.height + 1 && frame.height <= 780 * .78 + 1
+  })
+  const checkFit = async () => {
+    const frame = await page.locator(".ol-vjs-fit").boundingBox()
+    const box = await media.boundingBox()
+    console.log("frame", frame, "video", box)
+    assert.ok(frame.height > 100 && Math.abs(box.height - frame.height) <= 1 && Math.abs(box.width - frame.width) <= 1)
+    assert.equal(await media.evaluate(v => getComputedStyle(v).objectFit), "contain")
+  }
+  await checkFit()
+  assert.equal(await buttons.count(), 2)
+  await page.setViewportSize(originalViewport)
+  for (const mode of ["ol-wide", "ol-web-fullscreen"]) {
+    await page.locator(".ol-vjs-fit").hover()
+    await page.locator("." + mode).click()
+    await until(mode, () => page.evaluate(mode => {
+      const box = document.querySelector(".ol-vjs-fit").getBoundingClientRect()
+      const player = document.querySelector(".ol-mediaplayer")
+      return player.classList.contains("is-theater") && box.bottom <= innerHeight + 1 &&
+        box.height >= innerHeight * .85 && (mode !== "ol-web-fullscreen" || Math.abs(box.height - innerHeight) <= 1)
+    }, mode))
+    await checkFit()
+    await page.keyboard.press("Escape")
+    await page.locator(".ol-mediaplayer:not(.is-theater)").waitFor()
+  }
   await page.mouse.move(355,320); await page.locator("media-captions-button").click(); await media.evaluate(v=>{v.currentTime=8})
   const subtitle = () => media.evaluate(v=>Array.from(v.textTracks).some(t=>t.mode!=="disabled" && t.activeCues?.[0]?.text==="OpenList subtitle"))
   await until("SRT cue",subtitle)
   const quality = async index=>{
-    await buttons.nth(4).click()
+    await page.locator(".ol-vjs-fit").hover()
+    await page.locator(".video-controls-settings-button").click()
+    await page.locator(".ol-quality-trigger").click()
     await page.locator(".ol-quality-item").nth(index).click()
   }
   await quality(1)
@@ -128,6 +158,15 @@ try {
   await until("library subtitle",()=>media.evaluate(v=>Array.from(v.textTracks).some(t=>t.label.endsWith(".srt"))))
   await media.evaluate(v=>{Array.from(v.textTracks).find(t=>t.label.endsWith(".srt")).mode="showing"})
   await until("library SRT cue",subtitle)
+  await page.route("**/playback/resolve", route => route.fulfill({
+    json: { code: 200, data: { enabled: false, qualities: [{ id: "720p", label: "720P" }] } },
+  }))
+  await page.reload()
+  await page.locator(".ol-vjs-fit").hover()
+  await page.locator(".video-controls-settings-button").click()
+  await page.locator(".media-settings-menu-trigger").waitFor()
+  assert.equal(await page.locator(".ol-quality-trigger, .ol-quality-panel").count(), 0)
+  assert.equal(await page.locator(".ol-stage-actions").innerText(), "")
   assert.deepEqual(errors,[])
 } catch(e) {
   console.error("Inspect isolated server log:",join(dir,"server.log"))

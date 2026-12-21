@@ -1,4 +1,4 @@
-import { computed, defineComponent, onMounted, onUnmounted, ref, watch, type PropType } from "vue"
+import { computed, defineComponent, onMounted, onUnmounted, ref, Teleport, watch, type PropType } from "vue"
 import { UiButton, UiDropdown, UiDropdownItem, UiDropdownMenu, UiIcon } from "~/ui"
 import { Close, RefreshRight } from "~/ui/icons"
 import TheaterIcon from "~/components/player/TheaterIcon"
@@ -20,6 +20,7 @@ export default defineComponent({
   name: "MediaPlayer",
   props: {
     preview: Boolean,
+    toolbarTarget: Object as PropType<HTMLElement>,
     theaterOpen: Boolean,
     src: { type: String, required: true },
     /** 起播位置（秒），来自条目的 `progress_seconds`。 */
@@ -154,6 +155,7 @@ export default defineComponent({
      * 与首页视频预览的剧院模式是同一套语义：不改页面路由，纯前端视图切换。
      */
     const theater = ref(props.theaterOpen)
+    const webFullscreen = ref(false)
     watch(() => props.theaterOpen, open => theater.value = open)
     /** 只有一集时不渲染右侧空列表，把宽度还给画面。 */
     const hasQueue = computed(() => props.queueItems.length > 1)
@@ -256,7 +258,13 @@ export default defineComponent({
     )
 
     function onKeydown(event: KeyboardEvent) {
-      if (event.key !== "Escape" || !theater.value) return
+      if (event.key !== "Escape" || document.fullscreenElement) return
+      if (webFullscreen.value) {
+        event.preventDefault()
+        webFullscreen.value = false
+        return
+      }
+      if (!theater.value) return
       event.preventDefault()
       theater.value = false
     }
@@ -376,7 +384,8 @@ export default defineComponent({
         class={[
           "ol-mediaplayer",
           props.preview && "is-file-preview",
-          theater.value && "is-theater",
+          (theater.value || webFullscreen.value) && "is-theater",
+          webFullscreen.value && "is-web-fullscreen",
           props.immersive && "is-immersive",
           !folded.value && hasEpisodeList.value && "has-episodes",
         ]}
@@ -398,12 +407,17 @@ export default defineComponent({
               rotation={rotation.value}
               tracks={props.tracks}
               danmaku={props.danmaku}
-              theater={theater.value}
+              theater={theater.value && !webFullscreen.value}
+              webFullscreen={webFullscreen.value}
+              onWebFullscreenChange={(open: boolean) => (webFullscreen.value = open)}
               shortcutsGlobal={props.preview}
               hasPrev={props.hasPrev}
               hasNext={props.hasNext}
               reloadKey={reloadKey.value}
-              onTheaterChange={(open: boolean) => (theater.value = open)}
+              onTheaterChange={(open: boolean) => {
+                webFullscreen.value = false
+                theater.value = open
+              }}
               onPrev={() => { cancelNext(); emit("prev") }}
               onNext={() => { cancelNext(); emit("next") }}
               onDanmakuSaved={(path: string) => emit("danmakuSaved", path)}
@@ -517,78 +531,80 @@ export default defineComponent({
         ) : null}
 
         {/* 普通模式：标题与播放操作位于画面下方；宽屏/沉浸模式由 CSS 浮在顶部。 */}
-        <div
-          class={[
-            "ol-mediaplayer-bar",
-            !barVisible.value && (theater.value || props.immersive) && "is-hidden",
-          ]}
-        >
-          <div class="ol-mediaplayer-info">
-            <span class="ol-mediaplayer-title" title={props.title}>{props.title}</span>
-            {props.startAt > 5 && <span class="ol-mediaplayer-resume">{t("media.resume_hint")} · {formatDuration(props.startAt)}</span>}
-          </div>
-          <button type="button" class="ol-player-action" aria-label={t("media.file_panel")} onClick={() => details.value = !details.value}>ⓘ</button>
-          {details.value && <div class="ol-file-details">{props.filePath} · {formatDuration(duration.value, "")}</div>}
-          {hasEpisodeList.value && <button class="ol-player-action" type="button" aria-expanded={!folded.value}
-            onClick={() => foldPanel(!folded.value)}>{t("global.playlist")}</button>}
-          {props.hasNext && <label class="ol-player-action"><input type="checkbox" checked={autoNext.value}
-            onChange={() => {
-              autoNext.value = !autoNext.value
-              localStorage.setItem("media.autoNext", String(autoNext.value))
-              if (!autoNext.value) cancelNext()
-            }} /> {t("media.auto_continue")}</label>}
-          {props.externalPlayers.length > 0 ? (
-            <UiDropdown
-              trigger="click"
-              onCommand={(id: string) => openExternal(id)}
-              v-slots={{
-                default: () => (
-                  <UiButton size="small" text={true}>
-                    {t("media.external_player")}
-                  </UiButton>
-                ),
-                dropdown: () => (
-                  <UiDropdownMenu>
-                    {props.externalPlayers.map((player) => (
-                      <UiDropdownItem key={player.id} command={player.id}>
-                        {player.name}
-                      </UiDropdownItem>
-                    ))}
-                  </UiDropdownMenu>
-                ),
-              }}
-            />
-          ) : null}
-          <span title={t("media.rotate")}>
-            <UiButton size="small" text={true} aria-label={t("media.rotate")} onClick={rotate}>
-              <UiIcon style={{ transform: `rotate(${rotation.value}deg)` }}>
-                <RefreshRight />
-              </UiIcon>
-            </UiButton>
-          </span>
-          <span class="ol-theater-toggle" title={theater.value ? t("global.exit_theater") : t("global.theater")}>
-            <UiButton
-              size="small"
-              text={true}
-              type={theater.value ? "primary" : "default"}
-              aria-label={theater.value ? t("global.exit_theater") : t("global.theater")}
-              onClick={toggleTheater}
-            >
-              <UiIcon>
-                <TheaterIcon />
-              </UiIcon>
-            </UiButton>
-          </span>
-          {!props.preview && <UiButton
-            size="small"
-            class="ol-mediaplayer-close"
-            aria-label={t("media.stop")}
-            onClick={() => emit("close")}
+        <Teleport to={props.toolbarTarget ?? "body"} disabled={!props.toolbarTarget}>
+          <div
+            class={[
+              props.toolbarTarget ? "ol-preview-video-actions" : "ol-mediaplayer-bar",
+              !barVisible.value && (theater.value || props.immersive) && "is-hidden",
+            ]}
           >
-            <UiIcon><Close /></UiIcon>
-            <span class="ol-mediaplayer-close-label">{t("media.stop")}</span>
-          </UiButton>}
-        </div>
+            {(!props.toolbarTarget || props.startAt > 5) && <div class="ol-mediaplayer-info">
+              {!props.toolbarTarget && <span class="ol-mediaplayer-title" title={props.title}>{props.title}</span>}
+              {props.startAt > 5 && <span class="ol-mediaplayer-resume">{t("media.resume_hint")} · {formatDuration(props.startAt)}</span>}
+            </div>}
+            <button type="button" class="ol-player-action" aria-label={t("media.file_panel")} onClick={() => details.value = !details.value}>ⓘ</button>
+            {details.value && <div class="ol-file-details">{props.filePath} · {formatDuration(duration.value, "")}</div>}
+            {hasEpisodeList.value && <button class="ol-player-action" type="button" aria-expanded={!folded.value}
+              onClick={() => foldPanel(!folded.value)}>{t("global.playlist")}</button>}
+            {props.hasNext && <label class="ol-player-action"><input type="checkbox" checked={autoNext.value}
+              onChange={() => {
+                autoNext.value = !autoNext.value
+                localStorage.setItem("media.autoNext", String(autoNext.value))
+                if (!autoNext.value) cancelNext()
+              }} /> {t("media.auto_continue")}</label>}
+            {props.externalPlayers.length > 0 ? (
+              <UiDropdown
+                trigger="click"
+                onCommand={(id: string) => openExternal(id)}
+                v-slots={{
+                  default: () => (
+                    <UiButton size="small" text={true}>
+                      {t("media.external_player")}
+                    </UiButton>
+                  ),
+                  dropdown: () => (
+                    <UiDropdownMenu>
+                      {props.externalPlayers.map((player) => (
+                        <UiDropdownItem key={player.id} command={player.id}>
+                          {player.name}
+                        </UiDropdownItem>
+                      ))}
+                    </UiDropdownMenu>
+                  ),
+                }}
+              />
+            ) : null}
+            <span title={t("media.rotate")}>
+              <UiButton size="small" text={true} aria-label={t("media.rotate")} onClick={rotate}>
+                <UiIcon style={{ transform: `rotate(${rotation.value}deg)` }}>
+                  <RefreshRight />
+                </UiIcon>
+              </UiButton>
+            </span>
+            <span class="ol-theater-toggle" title={theater.value ? t("global.exit_theater") : t("global.theater")}>
+              <UiButton
+                size="small"
+                text={true}
+                type={theater.value ? "primary" : "default"}
+                aria-label={theater.value ? t("global.exit_theater") : t("global.theater")}
+                onClick={toggleTheater}
+              >
+                <UiIcon>
+                  <TheaterIcon />
+                </UiIcon>
+              </UiButton>
+            </span>
+            {!props.preview && <UiButton
+              size="small"
+              class="ol-mediaplayer-close"
+              aria-label={t("media.stop")}
+              onClick={() => emit("close")}
+            >
+              <UiIcon><Close /></UiIcon>
+              <span class="ol-mediaplayer-close-label">{t("media.stop")}</span>
+            </UiButton>}
+          </div>
+        </Teleport>
       </div>
     )
   },

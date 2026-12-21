@@ -42,16 +42,33 @@
   background: #000;
 }
 
-.ol-vjs-host :is(media-i18n, video-player, video-skin) {
+.ol-vjs-host :is(media-i18n, video-player, ol-video-skin) {
   display: block;
   width: 100%;
   height: 100%;
 }
-.ol-stage-actions {
-  position: absolute;
-  inset: 12px 62px auto 12px;
-  z-index: 8;
+.ol-quality-trigger {
+  width: 100%;
   display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 7px 10px;
+  border: none;
+  border-radius: 6px;
+  color: white;
+  background: transparent;
+  cursor: pointer;
+  white-space: nowrap;
+  &:hover, &:focus-visible { background: #ffffff20; }
+}
+.ol-stage-toolbar {
+  flex: none;
+  .ol-stage-actions button { background-color: transparent; }
+}
+.ol-stage-actions {
+  display: flex;
+  min-width: 0;
   gap: 4px;
   overflow-x: auto;
   scrollbar-width: none;
@@ -61,8 +78,11 @@
     border-radius: 6px;
     background: #101218cc;
     color: white;
-    padding: 7px 10px;
+    padding: 7px;
+    font-size: 13px;
+    white-space: nowrap;
     cursor: pointer;
+    &:hover:not(:disabled) { background: #ffffff30; }
     &:disabled { opacity: .5; cursor: default; }
     &[aria-pressed=true], &[aria-expanded=true] { background: #2461bb; }
   }
@@ -73,14 +93,48 @@
   background: var(--subtitle-bg, #0009);
 }
 .ol-vjs-mount {
+  /* 片源的固有尺寸不能撑大皮肤内的画布，尤其是竖屏视频。 */
+  position: absolute;
+  inset: 0;
   width: 100%;
-  /* 父级高度确定时（剧院 / 沉浸 / 全屏）跟着撑满；父级 auto 时这条按 auto 处理，不影响 16:9 */
   height: 100%;
+  background: #000;
+  :is(ol-lazy-video, video, hlsjs-video, native-hls-video, dash-video) {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    object-position: center;
+  }
 }
 
-/* 普通详情页：播放器跟随主栏宽度，不再按 62vh 缩成中间一小条。 */
-.ol-mediaplayer:not(.is-theater) .ol-vjs-fit {
-  max-width: none;
+/* 在外层确定高度，让皮肤内的控制栏和视频共用可视区域。 */
+.ol-mediaplayer:not(.is-theater, .is-immersive) .ol-vjs-host {
+  aspect-ratio: 16 / 9;
+  max-height: 78dvh;
+  min-height: 0;
+}
+
+.ol-stage-actions button[aria-label] {
+  display: grid;
+  place-items: center;
+  padding: 4px 6px;
+  &[aria-pressed=true], &[aria-expanded=true] { color: #91ceff; }
+}
+
+body:has(.ol-mediaplayer.is-web-fullscreen) { overflow: hidden; }
+.ol-mediaplayer.is-theater {
+  box-sizing: border-box;
+  height: 100dvh;
+  overflow: hidden;
+  .ol-vjs-host > media-i18n { min-height: 0; }
+  .ol-vjs-host .ol-vjs-fit { height: 100%; }
+  &.is-web-fullscreen {
+    padding: 0;
+    background: black;
+    .ol-mediaplayer-bar, .ol-player-episodes, .ol-episode-resizer { display: none; }
+    .ol-vjs-fit { border-radius: 0; }
+  }
 }
 
 .ol-files .ui-card__body:has(.ol-preview-stage.is-video .is-file-preview) {
@@ -1317,12 +1371,12 @@
 }
 
 .ol-play-tools {
-  position: absolute; z-index: 9; top: 12px; right: 12px; color: white;
-  > button { background: #101218aa; border-radius: 50%; width: 40px; height: 40px; font-size: 22px; }
+  flex: none; color: white;
+  > button { background: #101218aa; border-radius: 50%; width: 32px; height: 32px; font-size: 20px; }
 }
 .ol-tool-sheet {
-  position: absolute; right: 0; top: 44px; width: min(335px, 88vw);
-  max-height: min(62dvh, 440px); overflow-y: auto; display: grid; gap: 10px;
+  position: absolute; right: 0; bottom: calc(100% + 6px); width: min(335px, 100%);
+  max-height: min(62dvh, 440px, var(--ol-tools-height)); overflow-y: auto; display: grid; gap: 10px;
   padding: 16px; border: 1px solid #ffffff24; border-radius: 12px;
   color: white; background: #10151af5; font-size: 13px;
   button, input, select { border: 1px solid #ffffff36; padding: 5px 8px; color: white; border-radius: 6px; background: #21272d; }
@@ -1353,6 +1407,16 @@
   position: absolute; z-index: 5; inset: auto 8px 100% auto; max-width: min(420px, 90vw);
   padding: 12px; background: #10131eee; color: white; border-radius: 10px; overflow-wrap: anywhere;
 }
+.ol-video-tools:empty { display: none; }
+.ol-preview-video-actions {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  .ol-mediaplayer-info { flex: none; }
+}
+.ol-preview-video-actions .ol-file-details,
 .ol-media-immersive .ol-file-details, .is-theater .ol-file-details { inset: 100% 8px auto auto; }
 .ol-episode-tools small { width: 100%; }
 .ol-episode-tools select { color: CanvasText; background: Canvas; }

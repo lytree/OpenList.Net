@@ -71,7 +71,7 @@ export function useSpritePreview(
   }
 
   function ensure() {
-    const skin = host()?.querySelector("video-skin")
+    const skin = host()?.querySelector("ol-video-skin")
     if (!skin || el) return
     const owner = skin.shadowRoot?.querySelector<HTMLElement>("media-time-slider")
     if (!owner) return

@@ -10,13 +10,14 @@ import {
 } from "vue"
 import "@videojs/html/i18n"
 import "@videojs/html/video/player"
-import "@videojs/html/video/skin"
+import "./videoSkin"
 import { createLazyVideoElement } from "@videojs/html/media/lazy/create"
 import { video } from "@videojs/html/media/lazy/video"
 import { nativeHlsVideo } from "@videojs/html/media/lazy/native-hls-video"
 import { hlsjsVideo } from "@videojs/html/media/lazy/hlsjs-video"
 import { dashVideo } from "@videojs/html/media/lazy/dash-video"
 import { stageLabels } from "./skin"
+import TheaterIcon from "./TheaterIcon"
 import "~/styles/player.scss"
 import { locale, t } from "~/i18n"
 import { danmakuSettings } from "./danmaku/settings"
@@ -61,6 +62,7 @@ export default defineComponent({
     danmaku: { type: Array as PropType<DanmakuItem[]>, default: () => [] },
     /** 是否处于宽屏（剧院）模式：宽屏按钮据此高亮，状态由父组件持有。 */
     theater: { type: Boolean, default: false },
+    webFullscreen: Boolean,
     /**
      * 快捷键是否整页生效。
      * 默认只在鼠标悬停或外壳持有焦点时接管键盘（避免抢页面输入的默认行为）；
@@ -92,6 +94,7 @@ export default defineComponent({
     qualityFallback: (_qualityId: string) => true,
     /** 请求切换宽屏；真正的状态写回由父组件完成。 */
     theaterChange: (_open: boolean) => true,
+    webFullscreenChange: (_open: boolean) => true,
     /** 弹幕已落盘（参数是 VFS 路径），父组件据此刷新本地弹幕清单。 */
     danmakuSaved: (_path: string) => true,
     /** 控制条里的上一集 / 下一集。 */
@@ -221,7 +224,7 @@ export default defineComponent({
       switchSource(qualityId.value, { time: 0, play: props.autoplay })
     }
 
-    /** 当前档位的显示名（原画 / 1080P），用于控制条按钮。 */
+    /** 当前档位的显示名（原画 / 1080P），用于设置菜单。 */
     function qualityLabel(): string {
       if (plannedStream?.id === qualityId.value) return plannedStream.container
       if (qualityId.value === "audio" || qualityId.value === "remux") return "MP4"
@@ -553,7 +556,7 @@ export default defineComponent({
     function toggleFullscreen() {
       if (document.fullscreenElement) void document.exitFullscreen()
       else {
-        const container = hostRef.value?.querySelector("video-skin")?.shadowRoot?.querySelector("media-container")
+        const container = hostRef.value?.querySelector("ol-video-skin")?.shadowRoot?.querySelector("media-container")
         const target = container ?? hostRef.value
         if (target?.requestFullscreen) void target.requestFullscreen().catch(() => techVideo()?.requestFullscreen?.())
         else (techVideo() as HTMLVideoElement & { webkitEnterFullscreen?: () => void })?.webkitEnterFullscreen?.()
@@ -697,7 +700,12 @@ export default defineComponent({
     }
 
     onMounted(() => {
-      resizeObserver = new ResizeObserver(applyRotation)
+      const skin = mountRef.value!.parentElement!
+      resizeObserver = new ResizeObserver(() => {
+        skin.style.setProperty("--ol-tools-height", (skin.clientHeight - 110) + "px")
+        applyRotation()
+      })
+      resizeObserver.observe(skin)
       resizeObserver.observe(hostRef.value!)
       document.addEventListener("fullscreenchange", applyRotation)
       document.addEventListener("keydown", handleKey)
@@ -787,6 +795,8 @@ export default defineComponent({
 
     return () => {
       const labels = stageLabels(locale.value)
+      const wideLabel = props.theater ? labels.exitTheater : labels.theater
+      const webLabel = props.webFullscreen ? labels.exitWeb : labels.web
       return (
       <div
         ref={hostRef}
@@ -809,17 +819,33 @@ export default defineComponent({
       >
         <media-i18n lang={locale.value === "zh" ? "zh-CN" : "en"}>
         <video-player>
-        <video-skin class="ol-vjs-fit video-skin">
+        <ol-video-skin class="ol-vjs-fit video-skin">
           <div ref={mountRef} class="ol-vjs-mount" />
-          <div class="ol-stage-actions">
-            <button disabled={!props.hasPrev} onClick={() => emit("prev")}>{labels.prev}</button>
-            <button disabled={!props.hasNext} onClick={() => emit("next")}>{labels.next}</button>
-            <button aria-pressed={danmakuSettings.enabled} onClick={() => danmakuSettings.enabled = !danmakuSettings.enabled}>{labels.comments}</button>
-            <button aria-expanded={panelOpen.value} onClick={() => { qualityOpen.value = false; panelOpen.value = !panelOpen.value }}>{labels.settings}</button>
-            <button disabled={!qualities.value.length} aria-expanded={qualityOpen.value} onClick={() => { panelOpen.value = false; qualityOpen.value = !qualityOpen.value }}>{qualityLabel()}</button>
-            <button aria-pressed={props.theater} onClick={() => emit("theaterChange", !props.theater)}>{labels.theater}</button>
+          {qualities.value.length > 0 && (
+            <button slot="ol-quality" class="ol-quality-trigger" role="menuitem" onClick={() => {
+              panelOpen.value = false
+              qualityOpen.value = true
+            }}>
+              <span>{t("media.quality")}</span>
+              <span>{qualityLabel()} ›</span>
+            </button>
+          )}
+          <div class="ol-stage-toolbar" slot="ol-actions">
+            <div class="ol-stage-actions">
+              <button class="ol-wide" title={wideLabel} aria-label={wideLabel} aria-pressed={props.theater}
+                onClick={() => emit("theaterChange", !props.theater)}>
+                <TheaterIcon style={{ width: "22px", height: "22px" }} />
+              </button>
+              <button class="ol-web-fullscreen" title={webLabel} aria-label={webLabel} aria-pressed={props.webFullscreen}
+                onClick={() => emit("webFullscreenChange", !props.webFullscreen)}>
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <rect x="2" y="4" width="20" height="16" rx="2" />
+                  <path d="M2 8h20" />
+                  {props.webFullscreen && <path d="M8 12h8v5H8z" />}
+                </svg>
+              </button>
+            </div>
           </div>
-          {tools.render()}
           {danmakuItems.value.length > 0 ? (
             <DanmakuLayer items={danmakuItems.value} getTime={currentTimeSeconds} />
           ) : null}
@@ -835,7 +861,7 @@ export default defineComponent({
           />
 
           <QualityPanel
-            open={qualityOpen.value}
+            open={qualityOpen.value && qualities.value.length > 0}
             probe={probe.value}
             qualities={qualities.value}
             qualityId={qualityId.value}
@@ -860,7 +886,7 @@ export default defineComponent({
               qualityOpen.value = false
             }}
           />
-        </video-skin>
+        </ol-video-skin>
         </video-player>
         </media-i18n>
       </div>

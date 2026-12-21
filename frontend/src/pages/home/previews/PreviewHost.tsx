@@ -12,7 +12,6 @@ import {
 import { useRoute, useRouter } from "vue-router"
 import { UiAlert, UiButton, UiIcon, UiSelect, UiSelectOption, UiTag } from "~/ui"
 import { Download, FullScreen, Link, Refresh } from "~/ui/icons"
-import TheaterIcon from "~/components/player/TheaterIcon"
 import ThumbIcon from "~/components/ThumbIcon"
 import FileName from "../FileName"
 import { useSettingsStore } from "~/stores/settings"
@@ -232,6 +231,7 @@ export default defineComponent({
 
     const stageRef = ref<HTMLElement | null>(null)
     const imageTools = ref<HTMLElement>()
+    const videoTools = ref<HTMLElement>()
     // 异步预览器挂载后再定位，避免目录加载和列表滚动反复抢走页面位置。
     watch([stageRef, mediaKind, () => props.path], ([stage, kind], _, onCleanup) => {
       if (!stage || !kind || typeof ResizeObserver === "undefined") return
@@ -331,6 +331,7 @@ export default defineComponent({
         ...media,
         playlistPlay: (index: number) => playlistPlay(index, true),
         hostList: true,
+        toolbarTarget: isFullscreen.value || theater.value ? undefined : videoTools.value,
         theater: theater.value,
         onTheaterChange: (open: boolean) => (theater.value = open),
       }
@@ -364,6 +365,7 @@ export default defineComponent({
 
             {mediaKind.value === "image" && <div ref={imageTools} class="ol-image-tools" />}
             <div class="ol-preview-actions">
+              {mediaKind.value === "video" && <div ref={videoTools} class="ol-video-tools" />}
               {!isFullscreen.value && count > 1 && index >= 0 && <>
                 <UiButton size="small" onClick={() => playlistPlay((index + count - 1) % count)}>{t("home.preview.prev")}</UiButton>
                 <UiButton size="small" onClick={() => playlistPlay((index + 1) % count)}>{t("home.preview.next")}</UiButton>
@@ -383,20 +385,20 @@ export default defineComponent({
                 </UiSelect>
               )}
               <div class="ol-preview-quick">
-              <span title={t("global.refresh")}>
+              {mediaKind.value !== "video" && <span title={t("global.refresh")}>
               <UiButton size="small" aria-label={t("global.refresh")} onClick={reload}>
                 <UiIcon>
                   <Refresh />
                 </UiIcon>
               </UiButton>
-              </span>
-              <span title={t("home.preview.open_in_new_window")}>
+              </span>}
+              {mediaKind.value !== "video" && <span title={t("home.preview.open_in_new_window")}>
               <UiButton size="small" aria-label={t("home.preview.open_in_new_window")} onClick={() => window.open(mediaUrl.value, "_blank", "noopener")}>
                 <UiIcon>
                   <Link />
                 </UiIcon>
               </UiButton>
-              </span>
+              </span>}
               <span title={t("home.toolbar.download")}>
               <UiButton
                 aria-label={t("home.toolbar.download")}
@@ -417,26 +419,7 @@ export default defineComponent({
                 </UiIcon>
               </UiButton>
               </span>
-              {/*
-                视频才有剧院模式：右上角只放「切换视图」的开关，图标保持与播放器工具条一致。
-                剧场态下这颗按钮会被铺满视口的播放器盖住，出口在播放器自己的标题行。
-                原生 title 不能直接挂组件（TSX 类型拒绝），包一层 span 承载提示。
-              */}
-              {mediaKind.value === "video" ? (
-                <span title={theater.value ? t("global.exit_theater") : t("global.theater")}>
-                  <UiButton
-                    size="small"
-                    type={theater.value ? "primary" : "default"}
-                    aria-label={theater.value ? t("global.exit_theater") : t("global.theater")}
-                    onClick={() => (theater.value = !theater.value)}
-                  >
-                    <UiIcon>
-                      <TheaterIcon />
-                    </UiIcon>
-                  </UiButton>
-                </span>
-              ) : null}
-              <span
+              {mediaKind.value !== "video" && <span
                 title={isFullscreen.value ? t("home.preview.exit_fullscreen") : t("home.preview.fullscreen")}
               >
                 <UiButton
@@ -449,7 +432,7 @@ export default defineComponent({
                     <FullScreen />
                   </UiIcon>
                 </UiButton>
-              </span>
+              </span>}
               </div>
             </div>
           </div>
