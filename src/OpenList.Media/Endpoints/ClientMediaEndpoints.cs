@@ -7,6 +7,7 @@ using Microsoft.Extensions.DependencyInjection;
 using OpenList.Core.Interfaces;
 using OpenList.Core.Models;
 using OpenList.Infrastructure.Services;
+using OpenList.Infrastructure.Transcode;
 using OpenList.Media.Domain;
 using OpenList.Media.Domain.Abstractions;
 using OpenList.Vfs;
@@ -158,6 +159,9 @@ internal static class ClientMediaEndpoints
         if (file is null) return Results.NotFound();
         var path = new UPath(file.Path);
         if (!mount.Root.FileExists(path)) return Results.NotFound();
+        var repairs = ctx.RequestServices.GetRequiredService<Mp4RepairService>();
+        if (await repairs.OpenAsync(mount, file.Path, ct) is { } repaired)
+            return Results.Stream(repaired, "video/mp4", enableRangeProcessing: true);
         return Results.Stream(mount.Root.OpenFile(path, FileMode.Open, FileAccess.Read), new Microsoft.AspNetCore.StaticFiles.FileExtensionContentTypeProvider().TryGetContentType(file.Path, out var mime) ? mime : "application/octet-stream", enableRangeProcessing: true);
     }
 

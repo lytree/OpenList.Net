@@ -3,6 +3,7 @@ using System.Security.Claims;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.StaticFiles;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Net.Http.Headers;
 using OpenList.Core.Interfaces;
 using OpenList.Core.Models;
@@ -154,6 +155,9 @@ internal static class ItemEndpoints
 
             var upath = new UPath(filePath);
             if (!mount.Root.FileExists(upath)) return Results.NotFound();
+            var repairs = ctx.RequestServices.GetRequiredService<Mp4RepairService>();
+            if (await repairs.OpenAsync(mount, filePath, ctx.RequestAborted) is { } repaired)
+                return Results.Stream(repaired, "video/mp4", enableRangeProcessing: true);
             var entry = mount.Root.GetFileEntry(upath);
 
             long fileSize = entry.Length;

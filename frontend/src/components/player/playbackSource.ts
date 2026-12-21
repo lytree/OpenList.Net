@@ -58,7 +58,15 @@ export function sourceForAttempt(
   audioIndex: number,
   burnIndex: number,
 ): string {
-  const base = id === "original" ? src : qualitySrc(src, id, audioIndex, burnIndex)
+  let base = id === "original" ? src : qualitySrc(src, id, audioIndex, burnIndex)
+  if (id === "original" && src) {
+    const url = new URL(src, location.origin)
+    // 单独区分播放和下载的 URL，避免浏览器将两种内容的 Range 混用。
+    if (url.origin === location.origin && /^\/(p|d)\/.+\.mp4$/i.test(url.pathname) && !url.searchParams.has("type")) {
+      url.searchParams.set("type", "play")
+      base = url.pathname + url.search
+    }
+  }
   if (attempt <= 0) return base
   const url = new URL(base, location.origin)
   url.searchParams.set("_r", String(attempt))

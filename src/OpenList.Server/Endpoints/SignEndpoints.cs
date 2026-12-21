@@ -535,6 +535,14 @@ public static class SignEndpoints
         MountService mount, string fullPath, HttpContext ctx, bool preferProxy,
         ISettingService settings, RateLimitManager? limits = null)
     {
+        if (ctx.Request.Query["type"] == "play" && mount.Root.FileExists(new UPath(fullPath)))
+        {
+            if (limits != null) await limits.EnsureFreshAsync(ctx.RequestAborted);
+            var repairs = ctx.RequestServices.GetRequiredService<Mp4RepairService>();
+            if (await repairs.OpenAsync(mount, fullPath, ctx.RequestAborted) is { } repaired)
+                return Results.Stream(TrafficLimit.LimitRead(repaired, limits?.ClientDownload),
+                    "video/mp4", enableRangeProcessing: true);
+        }
         if (mount.FindDriverForPath(fullPath) is IFileSystemLinkProvider linkProvider)
         {
             var relative = mount.ToDriverRelativePath(fullPath);

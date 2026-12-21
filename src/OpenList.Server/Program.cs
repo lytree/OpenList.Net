@@ -251,6 +251,7 @@ try
     builder.Services.AddSingleton<VideoTranscodeService>();
     // 统一播放服务（M2 / §4.2）：媒体探测 + 播放决策 + 无损转封装 / 仅音频转码流式输出。
     builder.Services.AddSingleton<PlaybackService>();
+    builder.Services.AddSingleton<Mp4RepairService>();
     // 缓存维护：按容量 LRU 淘汰 + 删除 30 天未访问的磁盘缓存（每天一轮）。
     builder.Services.AddHostedService<ThumbnailCacheMaintenanceHostedService>();
     // 列表过滤（hide_files / ignore_system_files）同样用 20s 快照，避免 fs/list 逐请求查库。
