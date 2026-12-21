@@ -1,11 +1,16 @@
 {
   "sidemenu": {
     "groups": {
-      "overview": "概览",
-      "content": "内容",
-      "site": "站点",
-      "ops": "运维"
+      "overview": "控制台",
+      "site": "资源管理",
+      "content": "媒体管理",
+      "automation": "自动化",
+      "connections": "服务与连接",
+      "ops": "系统"
     },
+    "ftp": "FTP",
+    "media-items": "作品管理",
+    "media-review": "人工复核",
     "dashboard": "仪表盘",
     "users": "用户管理",
     "settings": "设置",
@@ -44,6 +49,16 @@
   "load_default_setting": "载入默认设置",
   "load_default_setting_success": "载入成功，尚未保存",
   "dashboard": {
+    "works": "作品",
+    "active": "运行中",
+    "issues": "待处理",
+    "scope": "文件与下载任务",
+    "failed": "失败任务",
+    "recent": "近期任务",
+    "src_tasks": "任务",
+    "src_system": "系统信息",
+    "restart": "FTP 设置保存后需重启服务生效",
+    "sections": "基础|外观|访问|播放|缓存|诊断",
     "title": "仪表盘",
     "refresh": "刷新",
     "updated_at": "更新于 {time}",

@@ -73,6 +73,8 @@
     "fullview": "完整视图",
     "exit_fullview": "退出完整视图",
     "auto_fit": "自适应",
+    "slideshow": "开始轮播",
+    "slide_seconds": "图片停留时间（秒）",
     "reset_zoom": "重置缩放",
     "keyboard_hint": "键盘：←/→ 切换，+/- 缩放，0 重置，r/R 旋转",
     "names": {

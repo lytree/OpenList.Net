@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import { nextTick } from "vue"
 import { mount, type VueWrapper } from "@vue/test-utils"
 import { ObjType, type FsGetData, type Obj } from "~/api/types"
@@ -59,6 +59,31 @@ function navButtons(wrapper: ReturnType<typeof mountPreview>) {
 }
 
 describe("ImagePreview", () => {
+  it("图片加载后按自定义秒数轮播，暂停后继续剩余时间", async ({ onTestFinished }) => {
+    vi.useFakeTimers()
+    onTestFinished(() => {
+      vi.useRealTimers()
+      localStorage.removeItem("preview.slideSeconds")
+    })
+    const playlistPlay = vi.fn()
+    const wrapper = mountPreview({ playing: true, playlistPlay })
+    const input = wrapper.get('input[type="number"]')
+    await input.setValue("3")
+    await input.trigger("change")
+    expect(localStorage.getItem("preview.slideSeconds")).toBe("3")
+    vi.advanceTimersByTime(5000)
+    expect(playlistPlay).not.toHaveBeenCalled()
+    await wrapper.get("img").trigger("load")
+    vi.advanceTimersByTime(1000)
+    await wrapper.setProps({ playing: false })
+    vi.advanceTimersByTime(5000)
+    await wrapper.setProps({ playing: true })
+    vi.advanceTimersByTime(1999)
+    expect(playlistPlay).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(1)
+    expect(playlistPlay).toHaveBeenCalledWith(2)
+  })
+
   it("下一张按列表下标回调，结尾回卷到第一张", async () => {
     const calls: number[] = []
     const wrapper = mountPreview({ playlistPlay: (index: number) => calls.push(index) })

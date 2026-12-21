@@ -1,14 +1,11 @@
-import { defineComponent, computed, reactive, ref, onMounted } from "vue"
-import { onBeforeRouteLeave } from "vue-router"
+import { defineComponent, computed, reactive, ref, onMounted, watch } from "vue"
+import { RouterLink, useRoute, useRouter, onBeforeRouteLeave } from "vue-router"
 import {
   UiAlert,
   UiButton,
   UiCard,
   UiIcon,
   UiInput,
-  UiTabs,
-  UiTabsList,
-  UiTabsTrigger,
   confirm,
   toast,
 } from "~/ui"
@@ -39,7 +36,15 @@ export default defineComponent({
     const items = ref<SettingItem[]>([])
     const model = reactive<Record<string, string>>({})
     const baseline = reactive<Record<string, string>>({})
-    const activeGroup = ref(1)
+    const route = useRoute()
+    const router = useRouter()
+    const activeGroup = ref(Number(route.query.group) || 1)
+    const sections = [[1, 4, 5, 6, 11], [2], [13, 7, 8, 9, 10], [3, 12], [14, 15], []]
+    const saved = ref(false)
+    watch(() => route.query.group, value => {
+      activeGroup.value = Number(value) || 1
+      keyword.value = ""
+    })
     const keyword = ref("")
     const loading = ref(false)
     const saving = ref(false)
@@ -79,6 +84,8 @@ export default defineComponent({
     }
 
     async function load() {
+      if (dirtyCount.value && !window.confirm(t("global.unsaved_changes_confirm"))) return
+      saved.value = false
       loading.value = true
       error.value = ""
       const resp = await listSettings()
@@ -95,6 +102,7 @@ export default defineComponent({
     onMounted(load)
 
     function onChange(key: string, value: string) {
+      saved.value = false
       model[key] = value
     }
 
@@ -111,6 +119,7 @@ export default defineComponent({
         return
       }
       for (const item of changed) baseline[item.key] = item.value
+      saved.value = true
       toast.success(t("global.save_success"))
       // 站点名 / logo / 主题色等都在公开设置里，必须强制重拉
       await settingsStore.load(true)
@@ -157,6 +166,7 @@ export default defineComponent({
     }
 
     function onDiscard() {
+      saved.value = false
       for (const key of Object.keys(model)) model[key] = baseline[key] ?? ""
     }
 
@@ -212,20 +222,26 @@ export default defineComponent({
             <UiAlert type="error" showIcon={true} title={error.value} closable={false} />
           )}
 
-          <UiTabs
-            modelValue={String(activeGroup.value)}
-            class="ol-settings-tabs"
-            onUpdate:modelValue={(v: string | number) => (activeGroup.value = Number(v))}
-          >
-            <UiTabsList>
-              {groups.value.map((g) => (
-                // 12 个分组 + 计数会撑爆标签栏（右侧出现滚动箭头），只留分组名
-                <UiTabsTrigger key={g.group} value={String(g.group)}>
-                  {t(g.labelKey)}
-                </UiTabsTrigger>
-              ))}
-            </UiTabsList>
-          </UiTabs>
+          <div class="ol-settings-sections">
+            {sections.map((ids, index) => {
+              const entries = groups.value.filter(g => ids.includes(g.group))
+              if (!entries.length && ids.length) return null
+              return <div>
+                <strong>{t("manage.dashboard.sections").split("|")[index]}</strong>
+                {!ids.length && <RouterLink to="/@manage/about">{t("manage.dashboard.src_system")}</RouterLink>}
+                {entries.map(g => (
+                  <UiButton size="small" type={activeGroup.value === g.group ? "primary" : "default"}
+                    onClick={() => router.replace({ query: { group: g.group } })}>
+                    {t(g.labelKey)}{items.value.some(i => i.group === g.group && dirtyKeys.value.includes(i.key)) ? " *" : ""}
+                  </UiButton>
+                ))}
+              </div>
+            })}
+          </div>
+          <div role="status">
+            {saved.value && t("global.save_success")}
+            {(activeGroup.value === 10 || dirtyKeys.value.some(k => k.startsWith("ftp_"))) && <p>{t("manage.dashboard.restart")}</p>}
+          </div>
 
           {groupItems.value.length ? (
             <SettingForm items={groupItems.value} model={model} onChange={onChange} />
@@ -239,7 +255,7 @@ export default defineComponent({
           )}
 
           <div class="ol-manage-form-actions ol-settings-footer">
-            <UiButton size="small" onClick={onResetGroup}>
+            <UiButton size="small" disabled={!!dirtyCount.value} onClick={onResetGroup}>
               {t("settings.reset_group")}
             </UiButton>
             <UiButton size="small" type="danger" plain={true} onClick={onResetToken}>

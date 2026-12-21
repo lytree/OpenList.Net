@@ -55,50 +55,35 @@ type ModuleGroup = {
   items: ModuleItem[]
 }
 
-/**
- * 管理台导航分组。
- *
- * 原来是一列 10 项的平铺列表；合并 Peach 的媒体管理后条目继续增加，
- * 平铺会让「看内容」与「改配置」混在一起。这里按**用途**分四组：
- * - 概览：整站状态（仪表盘）；
- * - 内容：媒体库、标签与统计（库的内容治理与体检）、数据清理；
- * - 站点：OpenList 的底座管理（存储 / 用户 / 元信息 / 索引 / 设置）；
- * - 运维：任务、备份恢复、关于。
- */
 const GROUPS: ModuleGroup[] = [
-  {
-    key: "overview",
-    items: [{ key: "dashboard", path: "/@manage/dashboard", icon: Odometer }],
-  },
-  {
-    key: "content",
-    items: [
-      { key: "media", path: "/@manage/media", icon: VideoCamera },
-      // 标签 / 统计原来在媒体门面的「我的」分组里，但它们不是个人状态：
-      // 标签是全局分类治理，统计是库级客观数字（所有用户看到的同一库数字相同）。
-      { key: "tags", path: "/@manage/tags", icon: Collection },
-      { key: "stats", path: "/@manage/stats", icon: Odometer },
-      { key: "media-cleanup", path: "/@manage/media-cleanup", icon: Delete },
-    ],
-  },
-  {
-    key: "site",
-    items: [
-      { key: "storages", path: "/@manage/storages", icon: Coin },
-      { key: "users", path: "/@manage/users", icon: User },
-      { key: "metas", path: "/@manage/metas", icon: Collection },
-      { key: "indexes", path: "/@manage/indexes", icon: Search },
-      { key: "settings", path: "/@manage/settings", icon: Setting },
-    ],
-  },
-  {
-    key: "ops",
-    items: [
-      { key: "tasks", path: "/@manage/tasks", icon: List },
-      { key: "backup-restore", path: "/@manage/backup-restore", icon: FolderOpened },
-      { key: "about", path: "/@manage/about", icon: InfoFilled },
-    ],
-  },
+  { key: "overview", items: [
+    { key: "dashboard", path: "/@manage/dashboard", icon: Odometer },
+  ] },
+  { key: "site", items: [
+    { key: "storages", path: "/@manage/storages", icon: Coin },
+    { key: "indexes", path: "/@manage/indexes", icon: Search },
+    { key: "metas", path: "/@manage/metas", icon: Collection },
+  ] },
+  { key: "content", items: [
+    { key: "media", path: "/@manage/media", icon: VideoCamera },
+    { key: "media-items", path: "/@manage/media-items", icon: Setting },
+    { key: "media-review", path: "/@manage/media-review", icon: Setting },
+    { key: "tags", path: "/@manage/tags", icon: Collection },
+    { key: "stats", path: "/@manage/stats", icon: Odometer },
+    { key: "media-cleanup", path: "/@manage/media-cleanup", icon: Delete },
+  ] },
+  { key: "automation", items: [
+    { key: "tasks", path: "/@manage/tasks", icon: List },
+  ] },
+  { key: "connections", items: [
+    { key: "ftp", path: "/@manage/settings?group=10", icon: Setting },
+  ] },
+  { key: "ops", items: [
+    { key: "settings", path: "/@manage/settings", icon: Setting },
+    { key: "users", path: "/@manage/users", icon: User },
+    { key: "backup-restore", path: "/@manage/backup-restore", icon: FolderOpened },
+    { key: "about", path: "/@manage/about", icon: InfoFilled },
+  ] },
 ]
 
 const MODULES = GROUPS.flatMap((group) => group.items)
@@ -120,6 +105,7 @@ export default defineComponent({
      * 直接拿 `route.path` 会让整个侧栏都没有选中态，所以按「最长前缀」归到父模块。
      */
     const activeModule = computed(() => {
+      if (route.path === "/@manage/settings" && route.query.group === "10") return "/@manage/settings?group=10"
       const hit = MODULES
         .filter((m) => route.path === m.path || route.path.startsWith(m.path))
         .sort((a, b) => b.path.length - a.path.length)[0]

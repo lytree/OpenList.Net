@@ -49,6 +49,7 @@ export default defineComponent({
     src: { type: String, required: true },
     path: { type: String, required: true },
     hostList: Boolean,
+    playing: Boolean,
     playlist: { type: Array as PropType<Obj[]>, default: () => [] },
     playlistPlay: { type: Function as PropType<(index: number) => void>, default: undefined },
     /** 剧院模式由预览宿主持有。 */
@@ -173,7 +174,7 @@ export default defineComponent({
       }
     }
 
-    /** 宿主提供同目录视频，独立预览时按文件名排序。 */
+    /** 宿主提供同目录图片和视频，独立预览时按文件名排序。 */
     const playlist = computed<PlaylistEntry[]>(() => {
       const host = props.playlist
       if (host && host.length > 0) {
@@ -200,7 +201,7 @@ export default defineComponent({
       if (!item) return
       const target = pathJoin(pathDir(props.path), item.name)
       switchAutoplay.value = true
-      pendingPlay = { path: target, theater: theater.value }
+      if (!props.hostList) pendingPlay = { path: target, theater: theater.value }
       // 宿主注入的列表由宿主完成导航（路径拼接 + 保持预览器）
       if (props.playlistPlay && props.playlist.length) {
         props.playlistPlay(index)
@@ -245,7 +246,7 @@ export default defineComponent({
         onTheaterChange={open => { theater.value = open; emit("theaterChange", open) }}
         title={props.obj.name}
         src={currentSrc.value}
-        autoplay={autoplay || switchAutoplay.value}
+        autoplay={props.playing || autoplay || switchAutoplay.value}
         startAt={startAt.value}
         fileId={location.value?.file_id ?? 0}
         itemId={mediaItemId.value}

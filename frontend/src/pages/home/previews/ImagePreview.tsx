@@ -13,7 +13,7 @@ import type { PreviewChildProps } from "./types"
  * 会丢掉宿主工具栏（切换预览器/下载）。这里在同一块舞台里做缩放/旋转/平移，
  * 双击在「适应窗口」与 1:1 之间切换。
  *
- * 「上一张 / 下一张」的列表由宿主注入（同目录图片），导航本身也由宿主改 URL 完成，
+ * 「上一张 / 下一张」的列表由宿主注入（同目录图片和视频），导航本身也由宿主改 URL 完成，
  * 因此本组件不需要知道路径拼接与预览器保持逻辑。
  *
  * **键盘**：←/→ 切图，+/- 缩放，0 复位，r/R 顺时针/逆时针旋转 ——
@@ -24,11 +24,13 @@ export default defineComponent({
   props: {
     obj: { type: Object as PropType<PreviewChildProps["obj"]>, required: true },
     src: { type: String, required: true },
+    playing: Boolean,
     toolbarTarget: Object as PropType<HTMLElement>,
     playlist: { type: Array as PropType<Obj[]>, default: () => [] },
     playlistPlay: { type: Function as PropType<(index: number) => void>, default: undefined },
   },
-  setup(props) {
+  emits: { playingChange: (_playing: boolean) => true },
+  setup(props, { emit }) {
     const scale = ref(1)
     const rotate = ref(0)
     const tx = ref(0)
@@ -87,6 +89,35 @@ export default defineComponent({
 
     /** 列表里能找到当前文件、且不止一张时，键盘切图才有效。 */
     const canNavigate = computed(() => props.playlist.length > 1 && currentIndex.value >= 0)
+
+    const intervalKey = "preview.slideSeconds"
+    const valid = (seconds: number) => Number.isInteger(seconds) && seconds >= 1 && seconds <= 3600
+    const saved = Number(localStorage.getItem(intervalKey))
+    const duration = ref(valid(saved) ? saved : 5)
+    const ready = ref(false)
+    let remaining = duration.value * 1000
+    watch([() => props.src, () => props.obj.name], () => { ready.value = false })
+    // 暂停保留剩余时间，换图或修改时长时重新计时。
+    watch([() => props.src, () => props.obj.name, duration, () => props.playing, ready, canNavigate],
+      ([src, name, seconds, playing, loaded, enabled], previous, cleanup) => {
+        if (src !== previous[0] || name !== previous[1] || seconds !== previous[2]) remaining = seconds * 1000
+        if (!playing || !loaded || !enabled) return
+        const start = Date.now()
+        const timer = window.setTimeout(playNext, remaining)
+        cleanup(() => {
+          window.clearTimeout(timer)
+          remaining = Math.max(0, remaining - (Date.now() - start))
+        })
+      })
+
+    function changeDuration(event: Event) {
+      const input = event.target as HTMLInputElement
+      if (valid(input.valueAsNumber)) {
+        duration.value = input.valueAsNumber
+        localStorage.setItem(intervalKey, input.value)
+      }
+      input.value = String(duration.value)
+    }
 
     function onKeydown(event: KeyboardEvent) {
       // 已被别人消费（例如播放器的空格）或带修饰键的组合（Ctrl+0 是浏览器缩放）都不碰
@@ -194,6 +225,16 @@ export default defineComponent({
               {currentIndex.value + 1} / {props.playlist.length}
             </span>
           )}
+          {canNavigate.value && <>
+            <UiButton aria-pressed={props.playing} onClick={() => emit("playingChange", !props.playing)}>
+              {t(props.playing ? "media.run_pause" : "home.preview.slideshow")}
+            </UiButton>
+            <label title={t("home.preview.slide_seconds")}>
+              <input type="number" min={1} max={3600} step={1} value={duration.value}
+                aria-label={t("home.preview.slide_seconds")} onChange={changeDuration}
+                style={{ width: "5em", color: "inherit", background: "transparent", border: "1px solid currentColor", borderRadius: "6px", padding: "4px" }} /> s
+            </label>
+          </>}
           <span class="ol-preview-hint">{Math.round(scale.value * 100)}%</span>
           {/* 快捷键提示：符号本身与语言无关，说明放在原生 title 里。 */}
           <span class="ol-preview-hint" title={t("home.preview.keyboard_hint")}>
@@ -215,6 +256,8 @@ export default defineComponent({
             <div class="ol-preview-empty">{t("home.preview.failed_load_img")}</div>
           ) : (
             <img
+              key={props.src}
+              onLoad={() => { ready.value = true }}
               class="ol-image-canvas"
               src={props.src}
               alt={props.obj.name}
@@ -223,7 +266,7 @@ export default defineComponent({
                 transform: `translate(${tx.value}px, ${ty.value}px) scale(${scale.value}) rotate(${rotate.value}deg)`,
                 cursor: scale.value > 1 ? (dragging.value ? "grabbing" : "grab") : "default",
               }}
-              onError={() => (failed.value = true)}
+              onError={() => { failed.value = true; ready.value = true }}
             />
           )}
         </div>

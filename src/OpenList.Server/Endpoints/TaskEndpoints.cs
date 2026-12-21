@@ -49,6 +49,32 @@ public static class TaskEndpoints
             return u.IsAdmin() ? tids.ToList() : tids.Where(t => tasks.OwnerOf(t) == u.Id).ToList();
         }
 
+        g.MapGet("/overview", async (ITaskService tasks, ClaimsPrincipal user, CancellationToken ct) =>
+        {
+            var owner = user.ToUser();
+            var rows = new List<(string Type, TaskInfo Info)>();
+            foreach (var (key, type) in TypeAliases)
+            {
+                var done = await tasks.DoneAsync(type, ct);
+                var active = await tasks.UndoneAsync(type, ct);
+                if (done.Code != RespCodes.Ok || active.Code != RespCodes.Ok ||
+                    done.Data is null || active.Data is null)
+                    return Results.Ok(Resp.Fail("Task overview unavailable"));
+                rows.AddRange(done.Data.Concat(active.Data)
+                    .Where(t => owner.IsAdmin() || t.OwnerId == owner.Id)
+                    .Select(t => (key, t)));
+            }
+            var counts = rows.GroupBy(r => r.Type).Select(group => new
+            {
+                type = group.Key,
+                running = group.Count(r => r.Info.State == TaskState.Running),
+                failed = group.Count(r => r.Info.State == TaskState.Errored)
+            });
+            var recent = rows.OrderByDescending(r => r.Info.CompletedAt ?? r.Info.CreatedAt)
+                .Take(5).Select(r => new { type = r.Type, name = r.Info.Name, state = (int)r.Info.State });
+            return Results.Ok(Resp<object>.Ok(new { counts, recent }));
+        });
+
         // GET /api/task/{type}/{done} — list tasks. {done} is "done" or "undone".
         g.MapGet("/{type}/{done}", async (string type, string done, ITaskService tasks, ClaimsPrincipal user, HttpContext ctx) =>
         {

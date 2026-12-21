@@ -14,7 +14,7 @@ import { chromium } from "playwright"
  * 再逐张卡片、逐个单元格去对。
  *
  * **单用户产品**：仪表盘不再有用户 / 分享指标卡，因此脚本只造挂载与媒体库数据，
- * 断言的是 4 张卡（挂载 / 媒体库 / 容量 / 索引对象）与后端接口数字一致。
+ * 断言的是 6 张卡（挂载 / 作品 / 运行 / 失败 / 容量 / 索引对象）与后端接口数字一致。
  */
 
 const BASE = process.env.BASE || "http://127.0.0.1:5055"
@@ -114,10 +114,10 @@ await page.waitForTimeout(1000)
 const heading = (await page.locator(".ol-manage-toolbar .ol-manage-h2").innerText().catch(() => "")).trim()
 check("页面标题", heading === "Dashboard", heading)
 
-// 卡片：4 张，顺序即 挂载 / 媒体库 / 容量 / 索引对象
+// 卡片：6 张，顺序即 挂载 / 作品 / 运行 / 失败 / 容量 / 索引对象
 const cards = page.locator(".ol-dash-card")
 const cardCount = await cards.count()
-check("4 张指标卡", cardCount === 4, `count=${cardCount}`)
+check("6 张指标卡", cardCount === 6, `count=${cardCount}`)
 const cardValues = []
 for (let i = 0; i < cardCount; i++) {
   cardValues.push((await cards.nth(i).locator(".ol-dash-card-value").innerText()).trim())
@@ -128,15 +128,20 @@ for (let i = 0; i < cardCount; i++) {
 }
 log("cards:", cardLabels.map((l, i) => `${l}=${cardValues[i]}`).join(" | "))
 check("挂载卡 = 1", cardValues[0] === "1", cardValues[0])
-check("媒体库卡 = 1", cardValues[1] === "1", cardValues[1])
-check("容量卡是体积（非占位符）", /\d/.test(cardValues[2]) && cardValues[2] !== "-", cardValues[2])
-check("索引对象卡有数字", /\d/.test(cardValues[3]), cardValues[3])
+check("作品卡 = 2", cardValues[1] === "2", cardValues[1])
+check("容量卡是体积（非占位符）", /\d/.test(cardValues[4]) && cardValues[4] !== "-", cardValues[4])
+check("索引对象卡有数字", /\d/.test(cardValues[5]), cardValues[5])
 
+const overview = await api("get", "/task/overview")
+for (const [index, key] of [[2, "running"], [3, "failed"]]) {
+  const total = overview.data.counts.reduce((sum, row) => sum + row[key], 0)
+  check(key, cardValues[index] === String(total))
+}
 const libSub = (await cards.nth(1).locator(".ol-dash-card-sub").innerText()).trim()
-check("媒体库卡副标题：2 个条目", libSub.includes("2"), libSub)
+check("作品卡副标题：1 个媒体库", libSub.includes("1"), libSub)
 
 // 元数据健康表（第一块面板）
-const healthPanel = page.locator(".ol-dash-panel").first()
+const healthPanel = page.locator(".ol-dash-panel").filter({ has: page.locator(".ol-health-wide") })
 const rows = healthPanel.locator(".vxe-body--row")
 check("健康表 1 行", (await rows.count()) === 1, `rows=${await rows.count()}`)
 const cells = []
@@ -182,14 +187,34 @@ check("刷新重新拉取", true, "")
 const navTexts = (await page.locator(".ol-manage-menu .ol-manage-item").allInnerTexts()).map((s) =>
   s.replace(/\s+/g, " ").trim(),
 )
-check("导航 12 项", navTexts.length === 12, navTexts.join(","))
+check("导航 16 项", navTexts.length === 16, navTexts.join(","))
 check("导航无 Plugins", !navTexts.some((t) => /Plugins/i.test(t)), navTexts.join(","))
 check("导航首项为 Dashboard", navTexts[0] === "Dashboard", navTexts[0])
 check("Dashboard 未标 (soon)", !navTexts[0].includes("soon"), navTexts[0])
 const disabledCount = await page.locator(".ol-manage-menu .ol-manage-item.is-disabled").count()
-// about 在 §38 放开后，导航里没有任何 (soon) —— 12 项全部可点
+// about 在 §38 放开后，导航里没有任何 (soon) —— 16 项全部可点
 check("导航无未就绪项", disabledCount === 0, `disabled=${disabledCount}`)
 
+await page.waitForLoadState("networkidle")
+check("六组菜单", await page.locator(".ol-manage-group").count() === 6)
+await page.setViewportSize({ width: 390, height: 844 })
+const summary = page.locator(".ol-health-mobile summary").first()
+check("手机健康摘要", await summary.isVisible())
+await summary.click()
+check("手机健康详情", await page.locator(".ol-health-mobile details[open]").count() === 1)
+await page.route("**/api/media/stats*", route => route.fulfill({ json: { code: 503, message: "offline" } }), { times: 1 })
+await page.reload({ waitUntil: "networkidle" })
+check("统计失败显示未知", await cards.nth(1).locator(".ol-dash-card-value").innerText() === "Unknown")
+let unrelated = 0
+page.on("request", req => { if (req.url().includes("/api/task/overview")) unrelated++ })
+const retried = page.waitForResponse(r => r.url().includes("/api/media/stats"))
+await page.locator(".ol-dash-alert + button").click({ timeout: 5000 })
+await retried
+await cards.nth(1).locator(".ol-dash-card-value").filter({ hasText: /^2$/ }).waitFor({ timeout: 5000 })
+check("单独重试统计", unrelated === 0 && await cards.nth(1).locator(".ol-dash-card-value").innerText() === "2")
+await page.goto(BASE + "/@manage/settings?group=10", { waitUntil: "networkidle" })
+check("设置分组", await page.locator(".ol-settings-sections > div").count() === 6)
+check("FTP 重启提示", await page.locator('[role="status"]').filter({ hasText: "Restart" }).count() === 1)
 check("零控制台错误", errors.length === 0, errors.slice(0, 3).join(" | "))
 
 // ---------- 汇总 ----------

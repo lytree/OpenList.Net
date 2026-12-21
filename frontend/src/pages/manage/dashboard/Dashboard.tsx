@@ -1,3 +1,6 @@
+import { RouterLink } from "vue-router"
+import { taskOverview, type TaskOverview } from "~/api/tasks"
+import { systemInfo, type SystemInfo } from "~/api/system"
 import { computed, defineComponent, onMounted, ref } from "vue"
 import {
   UiAlert,
@@ -39,21 +42,12 @@ import { t } from "~/i18n"
 /**
  * 管理台仪表盘 —— `/@manage/dashboard`。
  *
- * 后端**没有**统计端点（承方案 §32.8：上游也没有，仪表盘是各页各取一份）。
- * 所以这里并发拉 5 个既有端点，在本地做计数/分组。几条约定：
- *
- * 1. **不引图表库**：只有条形分布和计数，用 div 画即可；为一张图引 echarts
- *    （300 KB+）不划算，而且暗色变量还要单独适配一遍。
- * 2. **数据源失败不整体爆掉**：5 个请求里有 1 个失败，其余面板照常显示，
- *    顶部用一条 warning 列出失败的来源 —— 比「整页白屏 + 一个 toast」可诊断得多。
- * 3. **口径以 `utils/dashboard.ts` 为准**：计数逻辑全在那个纯函数文件里，便于单测；
- *    这里只负责取值、拼文案、渲染。
- * 4. 不做自动轮询：仪表盘是「看一眼现状」的页面，进来拉一次 + 手动刷新就够了。
+ * 不做自动轮询：仪表盘是「看一眼现状」的页面，进来拉一次 + 手动刷新就够了。
  *    真要盯进度，媒体库管理页与索引页本来就有轮询。
  */
 
 /** 失败来源在界面上显示的名字（也用于拼 warning 文案）。 */
-const SOURCES = ["storages", "stats", "scrape", "index", "scan"] as const
+const SOURCES = ["storages", "stats", "scrape", "index", "scan", "tasks", "system"] as const
 type SourceName = (typeof SOURCES)[number]
 
 /** 分布图最多展示的桶数：再多就成噪音。 */
@@ -74,16 +68,21 @@ export default defineComponent({
     const loadedAt = ref("")
     const failed = ref<SourceName[]>([])
 
-    async function load() {
+    const tasks = ref<TaskOverview | null>(null)
+    const system = ref<SystemInfo | null>(null)
+
+    async function load(only?: SourceName) {
+      if (loading.value) return
       loading.value = true
-      const failures: SourceName[] = []
+      const failures = only ? failed.value.filter(n => n !== only) : []
 
       // 统一收口：业务失败（code != 200）与网络层异常都只记来源，不抛给调用方，
       // 否则 Promise.all 会在第一个失败处短路，剩下的面板永远拿不到数据。
       async function settle<T>(name: SourceName, run: () => Promise<Resp<T>>): Promise<T | null> {
+        if (only && only !== name) return null
         try {
           const resp = await run()
-          if (resp.code === 200) return (resp.data ?? null) as T | null
+          if (resp.code === 200 && resp.data != null) return (resp.data ?? null) as T | null
         } catch {
           /* 网络层失败：与业务失败同样处理 */
         }
@@ -91,21 +90,25 @@ export default defineComponent({
         return null
       }
 
-      const [storagePage, statsData, scrapeRows, indexData, scanData] =
+      const [storagePage, statsData, scrapeRows, indexData, overview, info, scanData] =
         await Promise.all([
           settle<PageResp<StorageWithDriver>>("storages", () => listStorages()),
           settle<MediaStats>("stats", () => mediaStats()),
           settle<MediaScrapeStatus[]>("scrape", () => mediaListScrapeTasks()),
           settle<IndexProgress>("index", () => getIndexProgress()),
+          settle("tasks", taskOverview),
+          settle("system", systemInfo),
           settle<ScanProgress>("scan", () => getScanProgress()),
         ])
 
       // 列表类端点都返回 `{ content, total }` 信封，仪表盘只需要 content（total 与长度一致）
-      storages.value = storagePage?.content ?? []
-      stats.value = statsData
-      scrape.value = scrapeRows ?? []
-      index.value = indexData
-      scan.value = scanData
+      if (!only || only === "tasks") tasks.value = overview
+      if (!only || only === "system") system.value = info
+      if (!only || only === "storages") storages.value = storagePage?.content ?? []
+      if (!only || only === "stats") stats.value = statsData
+      if (!only || only === "scrape") scrape.value = scrapeRows ?? []
+      if (!only || only === "index") index.value = indexData
+      if (!only || only === "scan") scan.value = scanData
 
       failed.value = failures
       loadedAt.value = new Date().toISOString()
@@ -147,6 +150,8 @@ export default defineComponent({
 
     return () => {
       const media = stats.value
+      const unknown = t("manage.dashboard.unknown")
+      const counts = tasks.value?.counts ?? []
       const cards: {
         key: string
         value: string | number
@@ -156,9 +161,9 @@ export default defineComponent({
       }[] = [
         {
           key: "storages",
-          value: storage.value.total,
+          value: failed.value.includes("storages") ? unknown : storage.value.total,
           label: t("manage.dashboard.card_storages"),
-          sub: t("manage.dashboard.sub_storages", {
+          sub: failed.value.includes("storages") ? "" : t("manage.dashboard.sub_storages", {
             enabled: storage.value.enabled,
             disabled: storage.value.disabled,
           }),
@@ -166,16 +171,30 @@ export default defineComponent({
         },
         {
           key: "libraries",
-          value: media?.library_count ?? 0,
-          label: t("manage.dashboard.card_libraries"),
-          sub: t("manage.dashboard.sub_libraries", { count: media?.item_count ?? 0 }),
+          value: media?.item_count ?? unknown,
+          label: t("manage.dashboard.works"),
+          sub: media ? t("manage.dashboard.card_libraries") + " · " + media.library_count : "",
           icon: VideoCamera,
         },
         {
+          key: "running",
+          value: tasks.value ? counts.reduce((n, c) => n + c.running, 0) : unknown,
+          label: t("manage.dashboard.active"),
+          sub: t("manage.dashboard.scope"),
+          icon: Refresh,
+        },
+        {
+          key: "failed",
+          value: tasks.value ? counts.reduce((n, c) => n + c.failed, 0) : unknown,
+          label: t("manage.dashboard.issues"),
+          sub: t("manage.dashboard.failed"),
+          icon: Search,
+        },
+        {
           key: "capacity",
-          value: humanSize(media?.total_bytes ?? 0),
+          value: media && media.total_bytes > 0 ? humanSize(media.total_bytes) : unknown,
           label: t("manage.dashboard.card_capacity"),
-          sub: t("manage.dashboard.sub_capacity", {
+          sub: !media ? "" : t("manage.dashboard.sub_capacity", {
             hours: hoursOf(media?.total_duration_seconds ?? 0),
             files: media?.file_count ?? 0,
           }),
@@ -183,10 +202,10 @@ export default defineComponent({
         },
         {
           key: "index",
-          value: (index.value?.obj_count ?? 0).toLocaleString(),
+          value: index.value?.obj_count.toLocaleString() ?? unknown,
           label: t("manage.dashboard.card_index"),
           sub:
-            index.value && !index.value.is_done
+            !index.value ? "" : !index.value.is_done
               ? t("manage.dashboard.sub_index_running")
               : t("manage.dashboard.sub_index", {
                   time: formatTime(index.value?.last_done_time),
@@ -228,6 +247,11 @@ export default defineComponent({
             />
           ) : null}
 
+          {failed.value.map(name => (
+            <UiButton disabled={loading.value} onClick={() => load(name)}>
+              {t("manage.dashboard.refresh")} · {t("manage.dashboard.src_" + name)}
+            </UiButton>
+          ))}
           {firstLoad.value ? (
             <UiSkeleton rows={10} animated={true} />
           ) : (
@@ -245,12 +269,28 @@ export default defineComponent({
                       <span class="ol-dash-card-label">{card.label}</span>
                       <span class="ol-dash-card-value">{card.value}</span>
                       <span class="ol-dash-card-sub">{card.sub}</span>
+                      {(card.key === "failed" || card.key === "running") && counts.map(c => {
+                        const failedTask = card.key === "failed"
+                        const count = failedTask ? c.failed : c.running
+                        return count > 0 && <RouterLink to={{ path: "/@manage/tasks", query: { type: c.type, state: failedTask ? "3" : "1" } }}>
+                          {t("tasks." + c.type)} · {count}
+                        </RouterLink>
+                      })}
                     </div>
                   )
                 })}
               </div>
 
-              <section class="ol-dash-panel">
+              {tasks.value && <section class="ol-dash-panel">
+                <h3 class="ol-dash-panel-title">{t("manage.dashboard.recent")}</h3>
+                {tasks.value.recent.length === 0 && t("manage.dashboard.no_data")}
+                {tasks.value.recent.map(row => <div style={{ overflowWrap: "anywhere" }}>
+                  <RouterLink to={{ path: "/@manage/tasks", query: { type: row.type, done: [2, 3, 5].includes(row.state) ? "1" : "0" } }}>
+                    {row.name} · {t("tasks.state." + row.state)}
+                  </RouterLink>
+                </div>)}
+              </section>}
+              {!failed.value.includes("scrape") && <section class="ol-dash-panel">
                 <div class="ol-dash-panel-head">
                   <h3 class="ol-dash-panel-title">{t("manage.dashboard.library_health")}</h3>
                   <span class="ol-dash-panel-note">
@@ -265,7 +305,14 @@ export default defineComponent({
                 {scrape.value.length === 0 ? (
                   <UiEmpty description={t("manage.dashboard.no_library")} imageSize={60} />
                 ) : (
-                  <VexTable data={scrape.value} size="small" rowKey="library_id" border={false}>
+                  <>
+                    <div class="ol-health-mobile">
+                      {scrape.value.map(row => <details key={row.library_id}>
+                        <summary>{row.library_name} · {libraryMatchRate(row)}%</summary>
+                        {t("manage.dashboard.library_health_sub", { matched: row.matched, total: row.matched + row.pending + row.unmatched, pending: row.pending, unmatched: row.unmatched })}
+                      </details>)}
+                    </div>
+                    <div class="ol-health-wide"><VexTable data={scrape.value} size="small" rowKey="library_id" border={false}>
                     <VexColumn label={t("manage.dashboard.col_library")} minWidth={160}>
                       {{
                         default: ({ row }) => {
@@ -341,12 +388,13 @@ export default defineComponent({
                         },
                       }}
                     </VexColumn>
-                  </VexTable>
+                  </VexTable></div>
+                  </>
                 )}
-              </section>
+              </section>}
 
               <div class="ol-dash-grid">
-                <section class="ol-dash-panel">
+                {!failed.value.includes("storages") && <section class="ol-dash-panel">
                   <div class="ol-dash-panel-head">
                     <h3 class="ol-dash-panel-title">{t("manage.dashboard.driver_dist")}</h3>
                     <span class="ol-dash-panel-note">
@@ -373,9 +421,9 @@ export default defineComponent({
                       ))}
                     </div>
                   )}
-                </section>
+                </section>}
 
-                <section class="ol-dash-panel">
+                {media && <section class="ol-dash-panel">
                   <div class="ol-dash-panel-head">
                     <h3 class="ol-dash-panel-title">{t("manage.dashboard.genre_dist")}</h3>
                     <span class="ol-dash-panel-note">
@@ -402,17 +450,18 @@ export default defineComponent({
                       ))}
                     </div>
                   )}
-                </section>
+                </section>}
               </div>
 
               <section class="ol-dash-panel">
                 <div class="ol-dash-panel-head">
                   <h3 class="ol-dash-panel-title">{t("manage.dashboard.system")}</h3>
                 </div>
+                {system.value && <p>{system.value.version} · {system.value.os} · {system.value.runtime} · {system.value.database.type}</p>}
                 {renderSysRow(
                   t("manage.dashboard.sys_index"),
                   index.value ? !index.value.is_done : null,
-                  [
+                  !index.value ? unknown : [
                     t("manage.dashboard.objects", { count: index.value?.obj_count ?? 0 }),
                     formatTime(index.value?.last_done_time),
                   ].join(" · "),
@@ -421,7 +470,7 @@ export default defineComponent({
                 {renderSysRow(
                   t("manage.dashboard.sys_scan"),
                   scan.value ? !scan.value.is_done : null,
-                  t("manage.dashboard.objects", { count: scan.value?.obj_count ?? 0 }),
+                  !scan.value ? unknown : t("manage.dashboard.objects", { count: scan.value?.obj_count ?? 0 }),
                 )}
                 {renderSysRow(
                   t("manage.dashboard.sys_scrape"),
@@ -431,7 +480,7 @@ export default defineComponent({
                         count: health.value.running,
                         total: health.value.libraries,
                       })
-                    : t("manage.dashboard.no_library"),
+                    : failed.value.includes("scrape") ? unknown : t("manage.dashboard.no_library"),
                 )}
               </section>
             </>

@@ -1,11 +1,16 @@
 {
   "sidemenu": {
     "groups": {
-      "overview": "Overview",
-      "content": "Content",
-      "site": "Site",
-      "ops": "Operations"
+      "overview": "Console",
+      "site": "Resources",
+      "content": "Media management",
+      "automation": "Automation",
+      "connections": "Services & connections",
+      "ops": "System"
     },
+    "ftp": "FTP",
+    "media-items": "Media items",
+    "media-review": "Review",
     "dashboard": "Dashboard",
     "users": "Users",
     "settings": "Settings",
@@ -44,6 +49,16 @@
   "load_default_setting": "Load default settings",
   "load_default_setting_success": "Loaded successfully, not saved",
   "dashboard": {
+    "works": "Media items",
+    "active": "Running",
+    "issues": "Needs attention",
+    "scope": "File and download tasks",
+    "failed": "Failed tasks",
+    "recent": "Recent tasks",
+    "src_tasks": "Tasks",
+    "src_system": "System information",
+    "restart": "Restart the server to apply saved FTP settings",
+    "sections": "General|Appearance|Access|Playback|Cache|Diagnostics",
     "title": "Dashboard",
     "refresh": "Refresh",
     "updated_at": "Updated {time}",

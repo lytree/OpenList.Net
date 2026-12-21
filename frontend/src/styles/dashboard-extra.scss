@@ -105,7 +105,7 @@
 
 .ol-dash-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
   gap: var(--ol-space-3);
 }
 
@@ -208,4 +208,11 @@
 .ol-dash-state-note {
   font-size: 12px;
   color: var(--ol-text-muted);
+}
+
+.ol-health-mobile { display: none; }
+@media (max-width: 700px) {
+  .ol-health-wide { display: none; }
+  .ol-health-mobile { display: block; overflow-wrap: anywhere; }
+  .ol-health-mobile summary { padding: 12px 0; }
 }

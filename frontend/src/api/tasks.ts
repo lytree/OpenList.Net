@@ -71,3 +71,11 @@ export const taskBatchAction = (
   tids: string[],
 ): PResp<Record<string, string>> =>
   http.post<Record<string, string>>(`/task/${type}/${action}`, tids)
+
+export interface TaskOverview {
+  counts: { type: TaskTypeKey; running: number; failed: number }[]
+  recent: { type: TaskTypeKey; name: string; state: number }[]
+}
+
+export const taskOverview = (): PResp<TaskOverview> =>
+  http.get<TaskOverview>("/task/overview") as PResp<TaskOverview>

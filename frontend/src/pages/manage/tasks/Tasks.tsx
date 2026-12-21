@@ -1,3 +1,4 @@
+import { useRoute } from "vue-router"
 import { defineComponent, ref, computed, onMounted, onUnmounted, watch } from "vue"
 import {
   UiAlert,
@@ -44,7 +45,7 @@ import { t } from "~/i18n"
  * 三个后端约定必须照顾到：
  * 1. `GET /task/{type}/{done}` 返回**裸数组**，不是 `{ content, total }`。
  * 2. `{type}` 只能是 snake_case 别名（`offline_download`），C# 枚举名会被拒。
- * 3. `state` 是数值枚举，文案在 `tasks.state.{n}`；2 成功、4 取消、5/7 失败/出错，
+ * 3. `state` 是数值枚举，文案在 `tasks.state.{n}`；2 成功、3 出错、5 取消，
  *    其余按「进行中」展示。
  *
  * 轮询只在「进行中」页签开启（1.5s），已完成页签不轮询，避免无意义请求。
@@ -53,8 +54,8 @@ const POLL_MS = 1500
 
 /** 成功 / 取消 / 失败 三类的具体 state 值（见 `TaskState` 枚举）。 */
 const STATE_SUCCEEDED = 2
-const STATE_CANCELED = 4
-const STATE_ERROR = new Set([5, 6, 7])
+const STATE_CANCELED = 5
+const STATE_ERROR = new Set([3])
 
 function stateType(state: number): "success" | "info" | "warning" | "danger" {
   if (state === STATE_SUCCEEDED) return "success"
@@ -66,9 +67,13 @@ function stateType(state: number): "success" | "info" | "warning" | "danger" {
 export default defineComponent({
   name: "TasksPage",
   setup() {
-    const type = ref<TaskTypeKey>("offline_download")
-    const listState = ref<TaskListState>("undone")
+    const query = useRoute().query
+    const type = ref<TaskTypeKey>(TASK_TYPES.find(k => k === query.type) ?? "offline_download")
+    const listState = ref<TaskListState>(query.state === "3" || query.done === "1" ? "done" : "undone")
     const rows = ref<TaskInfo[]>([])
+    const filter = ref(query.state === "3" || query.state === "1" ? Number(query.state) : null)
+    const visibleRows = computed(() => filter.value === null
+      ? rows.value : rows.value.filter(row => row.state === filter.value))
     const loading = ref(false)
     const error = ref("")
     const autoRefresh = ref(true)
@@ -423,7 +428,7 @@ export default defineComponent({
                 size="xs"
                 style={{ width: "220px" }}
                 onUpdate:modelValue={(v: string | number | boolean) =>
-                  (type.value = String(v) as TaskTypeKey)
+                  { filter.value = null; type.value = String(v) as TaskTypeKey }
                 }
               >
                 {TASK_TYPES.map((key) => (
@@ -435,7 +440,7 @@ export default defineComponent({
                 type="single"
                 modelValue={listState.value}
                 onUpdate:modelValue={(v: string | number | boolean | undefined) =>
-                  (listState.value = String(v) as TaskListState)
+                  { filter.value = null; listState.value = String(v) as TaskListState }
                 }
               >
                 <UiToggleGroupItem value="undone">{t("tasks.undone")}</UiToggleGroupItem>
@@ -464,7 +469,7 @@ export default defineComponent({
             <UiAlert type="error" showIcon={true} title={error.value} closable={false} />
           )}
 
-          <div class="ol-manage-actions ol-manage-bulk">
+          {filter.value !== null ? <UiButton onClick={() => filter.value = null}>{t("tasks.state." + filter.value)} ×</UiButton> : <div class="ol-manage-actions ol-manage-bulk">
             <UiButton
               size="small"
               loading={busy.value === "retry_failed"}
@@ -487,9 +492,9 @@ export default defineComponent({
               </UiIcon>
               {t("tasks.clear_succeeded")}
             </UiButton>
-          </div>
+          </div>}
 
-          <VexTable data={rows.value} size="small" style={{ width: "100%" }} emptyText={emptyText.value}>
+          <VexTable data={visibleRows.value} size="small" style={{ width: "100%" }} emptyText={emptyText.value}>
             <VexColumn label={t("tasks.attr.name")} minWidth={220} showOverflowTooltip={true}>
               {{
                 default: ({ row }) => {

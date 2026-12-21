@@ -4756,3 +4756,12 @@ body.ol-theater-lock {
     display: none;
   }
 }
+
+.ol-settings-sections {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr));
+  gap: 12px;
+  margin-bottom: 20px;
+  > div { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  strong { width: 100%; }
+}

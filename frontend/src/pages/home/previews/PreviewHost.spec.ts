@@ -8,6 +8,39 @@ vi.mock("~/api/fs", () => ({ fsList: list }))
 vi.mock("~/stores/settings", () => ({ useSettingsStore: () => ({ get: () => "", getBool: () => false }) }))
 vi.mock("vue-router", () => ({ useRoute: () => ({ path: "/files", query: { preview: "image" } }), useRouter: () => ({ replace }) }))
 vi.mock("~/utils/link", () => ({ rawLink: () => "/a.png", downloadLink: () => "/a.png" }))
+vi.mock("~/components/player/VideoJsStage", () => ({
+  default: { name: "VideoJsStage", props: ["autoplay", "hasNext"], render: () => null },
+}))
+
+it("图片轮播进入视频后自动起播，视频结束回到图片继续轮播", async ({ onTestFinished }) => {
+  await Promise.all([import("./ImagePreview"), import("./VideoPreview")])
+  replace.mockClear()
+  const obj = { name: "a.png", size: 1, type: ObjType.IMAGE } as FsGetData
+  const video = { ...obj, name: "b.mp4", type: ObjType.VIDEO }
+  list.mockResolvedValue({ code: 200, data: { content: [video, obj] } })
+  const wrapper = mount(PreviewHost, { props: { obj, path: "/dir/a.png" } })
+  onTestFinished(() => {
+    wrapper.unmount()
+    vi.useRealTimers()
+    list.mockClear()
+  })
+  await flushPromises()
+  vi.useFakeTimers()
+  await wrapper.get(".ol-image-tools [aria-pressed=false]").trigger("click")
+  await wrapper.get(".ol-image-canvas").trigger("load")
+  vi.advanceTimersByTime(5000)
+  expect(replace).toHaveBeenCalledWith({ path: "/files", query: { path: "/dir/b.mp4", preview: "video" } })
+  await wrapper.setProps({ obj: video, path: "/dir/b.mp4" })
+  await flushPromises()
+  const stage = wrapper.getComponent({ name: "VideoJsStage" })
+  expect(stage.props("autoplay")).toBe(true)
+  stage.vm.$emit("ended")
+  vi.advanceTimersByTime(8000)
+  expect(replace).toHaveBeenLastCalledWith({ path: "/files", query: { path: "/dir/a.png", preview: "image" } })
+  await wrapper.setProps({ obj, path: "/dir/a.png" })
+  await flushPromises()
+  expect(wrapper.find(".ol-image-tools [aria-pressed=true]").exists()).toBe(true)
+})
 
 it("单文件不显示目录切换面板", async () => {
   const obj = { name: "a.png", size: 1, type: ObjType.IMAGE } as FsGetData

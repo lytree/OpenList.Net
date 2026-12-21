@@ -157,9 +157,16 @@ export default defineComponent({
     )
 
     /** 播放列表导航：改 URL 的 `path`，与视频播放器原来的切集方式一致。 */
-    function playlistPlay(index: number) {
+    // 只将连播意图传给目标文件，普通打开图片时保持静止。
+    const playingPath = ref("")
+    watch(() => props.path, path => {
+      if (path !== playingPath.value) playingPath.value = ""
+    })
+    function playlistPlay(index: number, play = playingPath.value === props.path) {
       const item = playlist.value[index]
       if (!item) return
+      const path = pathJoin(pathDir(props.path), item.name)
+      playingPath.value = play ? path : ""
       // 同类型沿用当前预览器（可能选过 360 / 外部播放器）；跨类型则切到对方的默认预览器
       const targetKind: MediaKind = isMediaKind(item, "image", typeExts.value) ? "image" : "video"
       const preview = targetKind === mediaKind.value ? (current.value?.key ?? targetKind) : targetKind
@@ -167,7 +174,7 @@ export default defineComponent({
         path: route.path,
         query: {
           ...route.query,
-          path: pathJoin(pathDir(props.path), item.name),
+          path,
           preview,
         },
       })
@@ -311,31 +318,18 @@ export default defineComponent({
       // 播放列表只注入给认这两个 prop 的图片/视频预览器，
       // 否则会作为普通 attrs 落到其它预览器根节点上
       if (!mediaKind.value) return base
-      const media = { ...base, playlist: playlist.value, playlistPlay }
-      // 剧院模式只有视频预览实现；图片预览没有这套排布，别把控制它的 prop 递过去
+      const media = { ...base, playlist: playlist.value, playing: playingPath.value === props.path }
       if (mediaKind.value === "image") {
-        const images = playlist.value.map((item, index) => ({ item, index }))
-          .filter(({ item }) => item.name === props.obj.name || isMediaKind(item, "image", typeExts.value))
         return {
           ...media,
+          playlistPlay,
+          onPlayingChange: (play: boolean) => { playingPath.value = play ? props.path : "" },
           toolbarTarget: isFullscreen.value ? undefined : imageTools.value,
-          playlist: images.map(row => row.item),
-          playlistPlay: (index: number) => {
-            const row = images[index]
-            if (row) playlistPlay(row.index)
-          },
         }
       }
-      // 视频连播跳过海报和截图，导航仍使用宿主混合列表的原始下标。
-      const videos = playlist.value.map((item, index) => ({ item, index }))
-        .filter(({ item }) => item.name === props.obj.name || isMediaKind(item, "video", typeExts.value))
       return {
         ...media,
-        playlist: videos.map(row => row.item),
-        playlistPlay: (index: number) => {
-          const row = videos[index]
-          if (row) playlistPlay(row.index)
-        },
+        playlistPlay: (index: number) => playlistPlay(index, true),
         hostList: true,
         theater: theater.value,
         onTheaterChange: (open: boolean) => (theater.value = open),
