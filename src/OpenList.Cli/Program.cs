@@ -73,6 +73,7 @@ public static class Program
                 BuildAdminCommand(),
                 BuildStorageCommand(),
                 BuildCancel2FaCommand(),
+                BuildDbCommand(),
                 BuildDoctorCommand(),
                 BuildDiagnosticsCommand(),
                 BuildVersionCommand(),
@@ -387,6 +388,109 @@ public static class Program
         return ExitOk;
     }
 
+    // ---------------- db（跨数据库迁移） ----------------
+
+    private static Command BuildDbCommand()
+    {
+        var cmd = new Command("db", "数据库工具：把 SQLite 数据迁移到 PostgreSQL");
+
+        var migrate = new Command("migrate",
+            "把 SQLite 数据迁移到 PostgreSQL（目标连接取配置 Database.*，可用 OpenList__Database__* 覆盖）");
+        var source = new Option<string?>("--source")
+        {
+            Description = "SQLite 数据库文件路径（默认取配置里的 Database.DBFile）",
+        };
+        var overwrite = new Option<bool>("--overwrite")
+        {
+            Description = "目标数据库非空时先清空再迁移",
+        };
+        migrate.Options.Add(source);
+        migrate.Options.Add(overwrite);
+        migrate.SetAction(async (ctx, ct) =>
+            await MigrateDatabaseAsync(ctx.GetValue(source), ctx.GetValue(overwrite), ct));
+
+        cmd.Subcommands.Add(migrate);
+        cmd.SetAction((_, _) => Task.FromResult(ExitFail)); // 缺子命令 → 打印用法
+        return cmd;
+    }
+
+    /// <summary>
+    /// 把 SQLite 数据完整迁移到 PostgreSQL。目标库不存在时自动创建；目标结构通过
+    /// PostgreSQL 迁移程序集建立，再按 EF 模型逐表复制（含自增序列对齐）。
+    /// </summary>
+    private static async Task<int> MigrateDatabaseAsync(string? sourcePath, bool overwrite, CancellationToken ct)
+    {
+        var config = LoadConfiguration(createDirectory: false);
+        var target = config.Database;
+        if (string.IsNullOrWhiteSpace(target.Host) || string.IsNullOrWhiteSpace(target.User) ||
+            string.IsNullOrWhiteSpace(target.Name))
+        {
+            Console.Error.WriteLine(
+                "PostgreSQL target is not configured. Set OpenList__Database__Host/User/Password/Name " +
+                "(or Database.* in appsettings.json).");
+            return ExitFail;
+        }
+        if (target.Port is <= 0 or > 65535)
+        {
+            Console.Error.WriteLine($"Invalid PostgreSQL port: {target.Port}");
+            return ExitFail;
+        }
+
+        var sqliteFile = string.IsNullOrWhiteSpace(sourcePath)
+            ? config.Database.DBFile
+            : sourcePath.Trim();
+        if (!Path.IsPathRooted(sqliteFile)) sqliteFile = Path.GetFullPath(sqliteFile);
+        if (!File.Exists(sqliteFile))
+        {
+            Console.Error.WriteLine($"SQLite source database not found: {sqliteFile}");
+            return ExitFail;
+        }
+
+        var prefix = string.IsNullOrWhiteSpace(target.TablePrefix) ? "x_" : target.TablePrefix;
+        var sourceDbConfig = new DatabaseConfig
+        {
+            Type = "sqlite",
+            DBFile = sqliteFile,
+            TablePrefix = prefix,
+        };
+        var targetDbConfig = new DatabaseConfig
+        {
+            Type = "postgres",
+            Host = target.Host,
+            Port = target.Port <= 0 ? 5432 : target.Port,
+            User = target.User,
+            Password = target.Password,
+            Name = target.Name,
+            TablePrefix = prefix,
+        };
+
+        Console.WriteLine($"Source (SQLite):      {sqliteFile}");
+        Console.WriteLine($"Target (PostgreSQL):  {targetDbConfig.Host}:{targetDbConfig.Port}/{targetDbConfig.Name}");
+
+        try
+        {
+            await DatabaseMigrator.EnsurePostgresDatabaseExistsAsync(targetDbConfig, ct);
+            var sourceOptions = BuildDbContextOptions(sourceDbConfig);
+            var targetOptions = BuildDbContextOptions(targetDbConfig);
+            await using var sourceDb = new OpenListDbContext(sourceOptions, sourceDbConfig);
+            await using var targetDb = new OpenListDbContext(targetOptions, targetDbConfig);
+
+            var result = await DatabaseMigrator.MigrateAsync(
+                sourceDb, targetDb, overwrite,
+                progress: line => Console.WriteLine($"  {line}"), ct);
+
+            if (result.SkippedSourceTables.Count > 0)
+                Console.WriteLine($"Skipped tables missing in source: {string.Join(", ", result.SkippedSourceTables)}");
+            Console.WriteLine($"Migration completed: {result.TotalRows} rows across {result.Tables.Count} tables.");
+            return ExitOk;
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"Migration failed: {ex.Message}");
+            return ExitFail;
+        }
+    }
+
     // ---------------- doctor / diagnostics / version ----------------
 
     private static Command BuildDoctorCommand()
@@ -574,10 +678,14 @@ public static class Program
     {
         // 用绝对路径而非 SetBasePath：后者需要额外的 FileExtensions 包，
         // 而这里只需要读一个固定文件。
+        // 与 Server 一致：发布包把可编辑配置放在 exe 同级 config/ 下，优先于默认位置。
         var settingsPath = SettingsFilePath;
+        var configDirSettings = Path.Combine(AppContext.BaseDirectory, "config", "appsettings.json");
         var builder = new ConfigurationBuilder()
-            .AddJsonFile(settingsPath, optional: true, reloadOnChange: false)
-            .AddEnvironmentVariables("OpenList__");
+            .AddJsonFile(settingsPath, optional: true, reloadOnChange: false);
+        if (File.Exists(configDirSettings))
+            builder.AddJsonFile(configDirSettings, optional: true, reloadOnChange: false);
+        builder.AddEnvironmentVariables("OpenList__");
 
         var config = builder.Build().Get<AppConfiguration>() ?? new AppConfiguration();
 
@@ -597,23 +705,26 @@ public static class Program
     /// 与 <c>OpenList.Server/Program.cs</c> 保持一致。
     /// </summary>
     internal static DbContextOptions<OpenListDbContext> BuildDbContextOptions(AppConfiguration config)
+        => BuildDbContextOptions(config.Database);
+
+    internal static DbContextOptions<OpenListDbContext> BuildDbContextOptions(DatabaseConfig database)
     {
         var builder = new DbContextOptionsBuilder<OpenListDbContext>();
-        if (IsPostgres(config.Database.Type))
+        if (IsPostgres(database.Type))
         {
             var cs = new Npgsql.NpgsqlConnectionStringBuilder
             {
-                Host = config.Database.Host,
-                Port = config.Database.Port,
-                Username = config.Database.User,
-                Password = config.Database.Password,
-                Database = config.Database.Name,
+                Host = database.Host,
+                Port = database.Port <= 0 ? 5432 : database.Port,
+                Username = database.User,
+                Password = database.Password,
+                Database = database.Name,
             }.ToString();
             builder.UseNpgsql(cs, npgsql => npgsql.MigrationsAssembly("OpenList.Migrations.Postgres"));
         }
         else
         {
-            builder.UseSqlite($"Data Source={config.Database.DBFile}",
+            builder.UseSqlite($"Data Source={database.DBFile}",
                 sqlite => sqlite.MigrationsAssembly("OpenList.Migrations.Sqlite"));
         }
         return builder.Options;

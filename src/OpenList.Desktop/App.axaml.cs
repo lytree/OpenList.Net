@@ -170,6 +170,7 @@ public partial class App : Application
         services.AddSingleton(log);
         services.AddSingleton(settings);
         services.AddSingleton(core);
+        services.AddSingleton(new DatabaseMigrationService(core));
         services.AddSingleton(api);
         services.AddSingleton(rclone);
         services.AddSingleton(update);

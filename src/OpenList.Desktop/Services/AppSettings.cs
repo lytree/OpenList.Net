@@ -20,6 +20,33 @@ public sealed class MountConfig
     public bool AutoMount { get; set; }
 }
 
+/// <summary>桌面端选择的数据库后端（sqlite / postgres），启动核心时通过环境变量注入。</summary>
+public sealed class DesktopDatabaseSettings
+{
+    /// <summary>数据库类型：<c>sqlite</c>（默认）或 <c>postgres</c>。</summary>
+    public string Type { get; set; } = "sqlite";
+    public string Host { get; set; } = "localhost";
+    public int Port { get; set; } = 5432;
+    public string User { get; set; } = "postgres";
+    public string Password { get; set; } = "";
+    public string Name { get; set; } = "openlist";
+
+    [JsonIgnore]
+    public bool IsPostgres =>
+        string.Equals(Type, "postgres", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(Type, "postgresql", StringComparison.OrdinalIgnoreCase);
+
+    public DesktopDatabaseSettings Clone() => new()
+    {
+        Type = Type,
+        Host = Host,
+        Port = Port,
+        User = User,
+        Password = Password,
+        Name = Name,
+    };
+}
+
 /// <summary>桌面端设置（JSON 持久化到用户应用数据目录）。</summary>
 public sealed class AppSettings
 {
@@ -56,6 +83,9 @@ public sealed class AppSettings
     public bool LaunchOnSystemStartup { get; set; }
     public string RclonePath { get; set; } = "rclone";
     public List<MountConfig> Mounts { get; set; } = [];
+
+    /// <summary>数据库后端配置（SQLite / PostgreSQL），启动核心时作为环境变量注入。</summary>
+    public DesktopDatabaseSettings Database { get; set; } = new();
 
     /// <summary>界面主题：light / dark（上游 ThemeSwitcher）。</summary>
     public string Theme { get; set; } = "light";
@@ -158,6 +188,13 @@ public sealed class AppSettings
         // 手改 settings.json 写成 null 时兜底成空串，避免拼命令行参数时抛 NRE。
         s.ProxyUrl = s.ProxyUrl?.Trim() ?? "";
         s.ProxyBypass = s.ProxyBypass?.Trim() ?? "";
+        s.Database ??= new DesktopDatabaseSettings();
+        s.Database.Type = s.Database.IsPostgres ? "postgres" : "sqlite";
+        s.Database.Host = string.IsNullOrWhiteSpace(s.Database.Host) ? "localhost" : s.Database.Host.Trim();
+        if (s.Database.Port is <= 0 or > 65535) s.Database.Port = 5432;
+        s.Database.User = string.IsNullOrWhiteSpace(s.Database.User) ? "postgres" : s.Database.User.Trim();
+        s.Database.Password ??= "";
+        s.Database.Name = string.IsNullOrWhiteSpace(s.Database.Name) ? "openlist" : s.Database.Name.Trim();
         return s;
     }
 

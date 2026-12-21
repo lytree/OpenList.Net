@@ -1,20 +1,9 @@
 import { mediaSpriteMeta, mediaSpriteUrl, type MediaSpriteMeta } from "~/api/media"
 import { formatClock } from "./playbackSource"
 
-/** 精灵图预览只需要的最小播放器能力。 */
-interface SpritePlayer {
-  el: () => Element | null
-  duration: () => number | undefined
-}
-
-/**
- * 时间轴预览：悬停在 Video.js 进度条上显示缩略帧（没装 ffmpeg 时退化为时间标签）。
- *
- * 全部是命令式 DOM 操作（挂在 Video.js 自建的 `.vjs-progress-control` 上），
- * 因此独立于 Vue 渲染：由舞台在播放器 ready / 换集 / 卸载时调用 ensure / load / reset / dispose。
- */
 export function useSpritePreview(
-  player: () => SpritePlayer | null,
+  host: () => HTMLElement | null,
+  duration: () => number,
   itemId: () => number,
   fileId: () => number,
 ) {
@@ -24,11 +13,6 @@ export function useSpritePreview(
   let control: HTMLElement | null = null
   let move: ((event: MouseEvent) => void) | null = null
   let leave: (() => void) | null = null
-
-  function duration(): number {
-    const value = player()?.duration() ?? 0
-    return Number.isFinite(value) && value > 0 ? value : 0
-  }
 
   function dispose() {
     if (control && move) control.removeEventListener("mousemove", move)
@@ -44,9 +28,7 @@ export function useSpritePreview(
     const owner = control
     const tip = el
     if (!owner || !tip) return
-    const bar = owner.querySelector(".vjs-progress-holder") as HTMLElement | null
-    if (!bar) return
-    const barRect = bar.getBoundingClientRect()
+    const barRect = owner.getBoundingClientRect()
     if (barRect.width <= 0) return
     const total = duration()
     if (total <= 0) {
@@ -79,7 +61,8 @@ export function useSpritePreview(
       tip.style.removeProperty("background-position")
     }
 
-    const controlRect = owner.getBoundingClientRect()
+    const controlRect = tip.parentElement!.getBoundingClientRect()
+    tip.style.bottom = `${controlRect.bottom - barRect.top + 24}px`
     const center = barRect.left - controlRect.left + ratio * barRect.width
     // 先显形再量宽度：只显示时间时尺寸由内容决定，隐藏状态下 offsetWidth 是 0。
     tip.hidden = false
@@ -88,9 +71,9 @@ export function useSpritePreview(
   }
 
   function ensure() {
-    const p = player()
-    if (!p || el) return
-    const owner = p.el()?.querySelector(".vjs-progress-control") as HTMLElement | null
+    const skin = host()?.querySelector("video-skin")
+    if (!skin || el) return
+    const owner = skin.shadowRoot?.querySelector<HTMLElement>("media-time-slider")
     if (!owner) return
     const tip = document.createElement("div")
     tip.className = "ol-vjs-sprite is-time-only"
@@ -99,7 +82,7 @@ export function useSpritePreview(
     label.className = "ol-vjs-sprite-time"
     label.textContent = "0:00"
     tip.appendChild(label)
-    owner.appendChild(tip)
+    skin.appendChild(tip)
 
     el = tip
     control = owner

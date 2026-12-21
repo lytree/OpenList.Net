@@ -40,10 +40,14 @@
     <ProjectReference Include="..\OpenList.Server\OpenList.Server.csproj"
                       ReferenceOutputAssembly="false"
                       Private="false" />
+    <ProjectReference Include="..\OpenList.Cli\OpenList.Cli.csproj"
+                      ReferenceOutputAssembly="false"
+                      Private="false" />
   </ItemGroup>
 
   <PropertyGroup>
     <OpenListServerProjectPath>$(MSBuildThisFileDirectory)..\OpenList.Server\OpenList.Server.csproj</OpenListServerProjectPath>
+    <OpenListCliProjectPath>$(MSBuildThisFileDirectory)..\OpenList.Cli\OpenList.Cli.csproj</OpenListCliProjectPath>
   </PropertyGroup>
 
   <!-- 问 Server 项目要它的 TargetPath（bin/<Config>/<tfm>/OpenList.Server.dll），
@@ -65,5 +69,19 @@
     </ItemGroup>
     <Message Importance="normal"
              Text="OpenList.Desktop: 联动核心 OpenListServerPath = &quot;@(_OpenListServerTargetOutput->'%(FullPath)')&quot;" />
+  </Target>
+
+  <!-- 同上：注入运维 CLI（openlist）的输出路径，数据库迁移时桌面端要拉起它。 -->
+  <Target Name="ResolveOpenListCliCorePath" BeforeTargets="GetAssemblyAttributes">
+    <MSBuild Projects="$(OpenListCliProjectPath)" Targets="GetTargetPath"
+             Properties="Configuration=$(Configuration)">
+      <Output TaskParameter="TargetOutputs" ItemName="_OpenListCliTargetOutput" />
+    </MSBuild>
+    <ItemGroup>
+      <AssemblyMetadata Include="OpenListCliPath"
+                        Value="@(_OpenListCliTargetOutput->'%(FullPath)')" />
+    </ItemGroup>
+    <Message Importance="normal"
+             Text="OpenList.Desktop: 联动 CLI OpenListCliPath = &quot;@(_OpenListCliTargetOutput->'%(FullPath)')&quot;" />
   </Target>
 </Project>

@@ -122,7 +122,7 @@ public static class DbInitializer
     /// <param name="db">EF Core 数据库上下文。</param>
     /// <param name="isPostgres">是否使用 PostgreSQL（否则按 SQLite 处理）。</param>
     /// <param name="ct">取消令牌。</param>
-    private static async Task MigrateSchemaAsync(OpenListDbContext db, bool isPostgres, CancellationToken ct)
+    internal static async Task MigrateSchemaAsync(OpenListDbContext db, bool isPostgres, CancellationToken ct)
     {
         // Columns to add: (table, column, sqlite declaration, postgres declaration).
         // Only additive changes are safe with ALTER TABLE ADD COLUMN.
@@ -159,13 +159,42 @@ public static class DbInitializer
 
         foreach (var (table, column, sqliteDecl, pgDecl) in additions)
         {
+            if (isPostgres)
+            {
+                // PostgreSQL 标识符加引号：EF 建列用的是带引号的混合大小写（"WebdavPolicy"），
+                // 不加引号会被折成小写，EF 查询时找不到列。
+                if (await ColumnExistsAsync(db, table, column, true, ct))
+                    continue;
+                var lower = column.ToLowerInvariant();
+                if (await ColumnExistsAsync(db, table, lower, true, ct))
+                {
+                    // 旧版本补列时没加引号留下了小写列：原地改名，避免出现重复列。
+                    try
+                    {
+                        await db.Database.ExecuteSqlRawAsync(
+                            $"ALTER TABLE \"{table}\" RENAME COLUMN \"{lower}\" TO \"{column}\";", ct);
+                    }
+                    catch { /* 已存在或改名失败：忽略 */ }
+                    continue;
+                }
+                try
+                {
+                    await db.Database.ExecuteSqlRawAsync(
+                        $"ALTER TABLE \"{table}\" ADD COLUMN \"{column}\" {pgDecl};", ct);
+                }
+                catch
+                {
+                    // Column may already exist (race) or table missing — ignore.
+                }
+                continue;
+            }
+
             if (await ColumnExistsAsync(db, table, column, isPostgres, ct))
                 continue;
-            var decl = isPostgres ? pgDecl : sqliteDecl;
             try
             {
                 await db.Database.ExecuteSqlRawAsync(
-                    $"ALTER TABLE {table} ADD COLUMN {column} {decl};", ct);
+                    $"ALTER TABLE {table} ADD COLUMN {column} {sqliteDecl};", ct);
             }
             catch
             {
@@ -223,34 +252,34 @@ public static class DbInitializer
         {
             await EnsureTableAsync(db, "x_search_index", isPostgres, """
                 CREATE TABLE IF NOT EXISTS x_search_index (
-                    Id BIGSERIAL PRIMARY KEY,
-                    Parent TEXT NOT NULL DEFAULT '',
-                    Name TEXT NOT NULL DEFAULT '',
-                    IsDir BOOLEAN NOT NULL DEFAULT FALSE,
-                    Size BIGINT NOT NULL DEFAULT 0,
-                    Path TEXT NOT NULL DEFAULT '',
-                    Type INTEGER NOT NULL DEFAULT 0
+                    "Id" BIGSERIAL PRIMARY KEY,
+                    "Parent" TEXT NOT NULL DEFAULT '',
+                    "Name" TEXT NOT NULL DEFAULT '',
+                    "IsDir" BOOLEAN NOT NULL DEFAULT FALSE,
+                    "Size" BIGINT NOT NULL DEFAULT 0,
+                    "Path" TEXT NOT NULL DEFAULT '',
+                    "Type" INTEGER NOT NULL DEFAULT 0
                 );
-                CREATE INDEX IF NOT EXISTS ix_x_search_index_Name ON x_search_index (Name);
-                CREATE INDEX IF NOT EXISTS ix_x_search_index_Parent ON x_search_index (Parent);
-                CREATE UNIQUE INDEX IF NOT EXISTS ix_x_search_index_Path ON x_search_index (Path);
+                CREATE INDEX IF NOT EXISTS "IX_x_search_index_Name" ON x_search_index ("Name");
+                CREATE INDEX IF NOT EXISTS "IX_x_search_index_Parent" ON x_search_index ("Parent");
+                CREATE UNIQUE INDEX IF NOT EXISTS "IX_x_search_index_Path" ON x_search_index ("Path");
                 """, ct);
 
             await EnsureTableAsync(db, "x_authn_credentials", isPostgres, """
                 CREATE TABLE IF NOT EXISTS x_authn_credentials (
-                    Id BIGSERIAL PRIMARY KEY,
-                    UserId BIGINT NOT NULL,
-                    CredentialId TEXT NOT NULL,
-                    UserHandle TEXT NOT NULL,
-                    PublicKey TEXT NOT NULL,
-                    SignCount INTEGER NOT NULL DEFAULT 0,
-                    Aaguid TEXT NOT NULL DEFAULT '',
-                    Transports TEXT NOT NULL DEFAULT '',
-                    Discoverable BOOLEAN NOT NULL DEFAULT FALSE,
-                    CreatedAt TIMESTAMPTZ NOT NULL DEFAULT '0001-01-01T00:00:00+00:00'
+                    "Id" BIGSERIAL PRIMARY KEY,
+                    "UserId" BIGINT NOT NULL,
+                    "CredentialId" TEXT NOT NULL,
+                    "UserHandle" TEXT NOT NULL,
+                    "PublicKey" TEXT NOT NULL,
+                    "SignCount" BIGINT NOT NULL DEFAULT 0,
+                    "Aaguid" TEXT NOT NULL DEFAULT '',
+                    "Transports" TEXT NOT NULL DEFAULT '',
+                    "Discoverable" BOOLEAN NOT NULL DEFAULT FALSE,
+                    "CreatedAt" TIMESTAMPTZ NOT NULL DEFAULT '0001-01-01T00:00:00+00:00'
                 );
-                CREATE INDEX IF NOT EXISTS ix_x_authn_credentials_UserId ON x_authn_credentials (UserId);
-                CREATE UNIQUE INDEX IF NOT EXISTS ix_x_authn_credentials_UserId_CredentialId ON x_authn_credentials (UserId, CredentialId);
+                CREATE INDEX IF NOT EXISTS "IX_x_authn_credentials_UserId" ON x_authn_credentials ("UserId");
+                CREATE UNIQUE INDEX IF NOT EXISTS "IX_x_authn_credentials_UserId_CredentialId" ON x_authn_credentials ("UserId", "CredentialId");
                 """, ct);
         }
         else

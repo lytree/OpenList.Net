@@ -113,6 +113,7 @@ public sealed class PhysicalFileSystem : FileSystem
         {
             if (Directory.Exists(target))
             {
+                if (_isWindows) ClearReadOnlyRecursive(target);
                 Directory.Delete(target, recursive: true);
                 return;
             }
@@ -121,6 +122,7 @@ public sealed class PhysicalFileSystem : FileSystem
             return;
         }
 
+        if (_isWindows) ClearReadOnly(target);
         Directory.Delete(target, recursive: false);
     }
 
@@ -130,7 +132,38 @@ public sealed class PhysicalFileSystem : FileSystem
     protected override void DeleteFileImpl(UPath path)
     {
         var target = ConvertPathToInternalImpl(path);
-        if (File.Exists(target)) File.Delete(target);
+        if (!File.Exists(target)) return;
+        if (_isWindows) ClearReadOnly(target);
+        File.Delete(target);
+    }
+
+    /// <summary>
+    /// Windows 上带 ReadOnly 属性的文件/目录无法删除（<c>File.Delete</c> /
+    /// <c>Directory.Delete</c> 抛 <see cref="UnauthorizedAccessException"/>）。
+    /// 网盘同步目录（如百度网盘下载）常给文件打只读标记，删除前先清掉该属性。
+    /// </summary>
+    private static void ClearReadOnlyRecursive(string target)
+    {
+        ClearReadOnly(target);
+        if ((File.GetAttributes(target) & FileAttributes.Directory) == 0) return;
+
+        foreach (var child in Directory.EnumerateFileSystemEntries(target))
+        {
+            var attributes = File.GetAttributes(child);
+            // 不递归重解析点（符号链接/目录联接），避免改到根目录之外的属性。
+            if ((attributes & FileAttributes.Directory) != 0 && (attributes & FileAttributes.ReparsePoint) == 0)
+                ClearReadOnlyRecursive(child);
+            else
+                ClearReadOnly(child);
+        }
+    }
+
+    /// <summary>清除单个路径的 ReadOnly 属性；没有该属性时不做任何写入。</summary>
+    private static void ClearReadOnly(string target)
+    {
+        var attributes = File.GetAttributes(target);
+        if ((attributes & FileAttributes.ReadOnly) != 0)
+            File.SetAttributes(target, attributes & ~FileAttributes.ReadOnly);
     }
 
     /// <inheritdoc/>

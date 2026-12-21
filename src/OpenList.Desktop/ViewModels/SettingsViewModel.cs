@@ -7,6 +7,12 @@ using OpenList.Desktop.Services;
 
 namespace OpenList.Desktop.ViewModels;
 
+/// <summary>数据库类型下拉项；DisplayName 存文案 key，切换语言后可重新解析。</summary>
+public sealed record DatabaseTypeOption(string Value, string DisplayNameKey)
+{
+    public override string ToString() => Localizer.Get(DisplayNameKey);
+}
+
 /// <summary>设置页：核心路径/端口/数据目录、自启、rclone 路径、界面语言。</summary>
 public partial class SettingsViewModel : ViewModelBase
 {
@@ -14,10 +20,22 @@ public partial class SettingsViewModel : ViewModelBase
     private readonly OpenListCoreService _core;
     private readonly LogEventBus _log;
     private readonly OpenListApiClient _api;
+    private readonly DatabaseMigrationService _migration;
 
     [ObservableProperty] private string _coreExePath = "";
     [ObservableProperty] private string _dataDir = "";
     [ObservableProperty] private int _httpPort = 5244;
+
+    // --- 数据库（SQLite / PostgreSQL 切换与迁移） ---
+    [ObservableProperty] private DatabaseTypeOption? _selectedDatabaseType;
+    [ObservableProperty] private bool _isPostgresSelected;
+    [ObservableProperty] private string _pgHost = "localhost";
+    [ObservableProperty] private int _pgPort = 5432;
+    [ObservableProperty] private string _pgUser = "postgres";
+    [ObservableProperty] private string _pgPassword = "";
+    [ObservableProperty] private string _pgName = "openlist";
+    [ObservableProperty] private string _dbStatusText = "";
+    [ObservableProperty] private bool _isMigratingDatabase;
     /// <summary>出站代理地址（传核心 --proxy）。空 = 直连。</summary>
     [ObservableProperty] private string _proxyUrl = "";
     /// <summary>代理直连名单（传核心 --proxy-bypass）。</summary>
@@ -57,21 +75,40 @@ public partial class SettingsViewModel : ViewModelBase
     /// <summary>语言下拉数据源。</summary>
     public IReadOnlyList<LanguageOption> Languages => Localizer.Languages;
 
+    /// <summary>数据库类型下拉数据源。</summary>
+    public IReadOnlyList<DatabaseTypeOption> DatabaseTypes { get; } =
+    [
+        new("sqlite", "set.dbSqlite"),
+        new("postgres", "set.dbPostgres"),
+    ];
+
     public bool AutostartOk => AutostartHelper.IsSupported;
 
     /// <summary>开机自启项的补充说明：支持时提示实现方式，不支持时明确告知。</summary>
     public string AutostartNote => Localizer.Get(
         AutostartHelper.IsSupported ? "set.launchOnStartupNote" : "set.notSupported");
 
-    public SettingsViewModel(AppSettings settings, OpenListCoreService core, LogEventBus log, OpenListApiClient api)
+    public SettingsViewModel(
+        AppSettings settings, OpenListCoreService core, LogEventBus log, OpenListApiClient api,
+        DatabaseMigrationService migration)
     {
         _settings = settings;
         _core = core;
         _log = log;
         _api = api;
+        _migration = migration;
         _coreExePath = settings.CoreExePath;
         _dataDir = settings.DataDir;
         _httpPort = settings.HttpPort;
+        var db = settings.Database;
+        _selectedDatabaseType = DatabaseTypes.FirstOrDefault(o => o.Value == (db.IsPostgres ? "postgres" : "sqlite"))
+                                ?? DatabaseTypes[0];
+        _isPostgresSelected = db.IsPostgres;
+        _pgHost = db.Host;
+        _pgPort = db.Port;
+        _pgUser = db.User;
+        _pgPassword = db.Password;
+        _pgName = db.Name;
         _proxyUrl = settings.ProxyUrl;
         _proxyBypass = settings.ProxyBypass;
         _heartbeatIntervalSeconds = Math.Clamp(settings.HeartbeatIntervalSeconds,
@@ -96,6 +133,9 @@ public partial class SettingsViewModel : ViewModelBase
         _settings.Language = Localizer.Instance.Language;
         _settings.Save();
     }
+
+    partial void OnSelectedDatabaseTypeChanged(DatabaseTypeOption? value)
+        => IsPostgresSelected = string.Equals(value?.Value, "postgres", StringComparison.OrdinalIgnoreCase);
 
     [RelayCommand]
     private async Task BrowseCoreAsync()
@@ -155,11 +195,26 @@ public partial class SettingsViewModel : ViewModelBase
             !string.Equals(proxyUrl, _settings.ProxyUrl, StringComparison.Ordinal)
             || !string.Equals(ProxyBypass.Trim(), _settings.ProxyBypass, StringComparison.Ordinal);
 
+        if (!TryBuildDatabaseSettings(out var database, out var dbError))
+        {
+            StatusText = dbError;
+            DbStatusText = dbError;
+            return;
+        }
+        var dbChanged =
+            !string.Equals(database.Type, _settings.Database.Type, StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(database.Host, _settings.Database.Host, StringComparison.Ordinal)
+            || database.Port != _settings.Database.Port
+            || !string.Equals(database.User, _settings.Database.User, StringComparison.Ordinal)
+            || !string.Equals(database.Password, _settings.Database.Password, StringComparison.Ordinal)
+            || !string.Equals(database.Name, _settings.Database.Name, StringComparison.Ordinal);
+
         _settings.CoreExePath = CoreExePath.Trim();
         _settings.DataDir = DataDir.Trim();
         _settings.HttpPort = HttpPort > 0 ? HttpPort : 5244;
         _settings.ProxyUrl = proxyUrl;
         _settings.ProxyBypass = ProxyBypass.Trim();
+        _settings.Database = database;
         _settings.HeartbeatIntervalSeconds = Math.Clamp(HeartbeatIntervalSeconds,
             AppSettings.MinHeartbeatSeconds, AppSettings.MaxHeartbeatSeconds);
         _settings.AutoStartCore = AutoStartCore;
@@ -183,9 +238,11 @@ public partial class SettingsViewModel : ViewModelBase
                     AutostartHelper.SetEnabled(false, "");
             }
             _settings.LaunchOnSystemStartup = LaunchOnSystemStartup;
-            StatusText = proxyChanged && _core.Status == CoreStatus.Running
-                ? Localizer.Get("set.proxyRestartHint")
-                : Localizer.Get("set.saved");
+            StatusText = dbChanged && _core.Status == CoreStatus.Running
+                ? Localizer.Get("set.dbRestartHint")
+                : proxyChanged && _core.Status == CoreStatus.Running
+                    ? Localizer.Get("set.proxyRestartHint")
+                    : Localizer.Get("set.saved");
             _log.Info(LogSources.Settings, Localizer.Get("set.savedLog"));
         }
         catch (Exception ex)
@@ -210,9 +267,166 @@ public partial class SettingsViewModel : ViewModelBase
         CloseToTray = _settings.CloseToTray;
         AutoLogin = _settings.AutoLogin;
         RclonePath = _settings.RclonePath;
+        var db = _settings.Database;
+        SelectedDatabaseType = DatabaseTypes.FirstOrDefault(o => o.Value == (db.IsPostgres ? "postgres" : "sqlite"))
+                               ?? DatabaseTypes[0];
+        IsPostgresSelected = db.IsPostgres;
+        PgHost = db.Host;
+        PgPort = db.Port;
+        PgUser = db.User;
+        PgPassword = db.Password;
+        PgName = db.Name;
+        DbStatusText = "";
         LaunchOnSystemStartup = AutostartHelper.IsEnabled();
         SelectedLanguage = Languages.FirstOrDefault(l => l.Code == _settings.Language) ?? Languages[0];
         StatusText = Localizer.Get("set.resetDone");
+    }
+
+    /// <summary>把表单里的数据库字段整理成持久化配置；PostgreSQL 字段在选中时做基本校验。</summary>
+    private bool TryBuildDatabaseSettings(out DesktopDatabaseSettings db, out string error)
+    {
+        error = "";
+        var type = string.Equals(SelectedDatabaseType?.Value, "postgres", StringComparison.OrdinalIgnoreCase)
+            ? "postgres"
+            : "sqlite";
+        var host = string.IsNullOrWhiteSpace(PgHost) ? "localhost" : PgHost.Trim();
+        var port = PgPort is > 0 and <= 65535 ? PgPort : 5432;
+        var user = string.IsNullOrWhiteSpace(PgUser) ? "postgres" : PgUser.Trim();
+        var name = string.IsNullOrWhiteSpace(PgName) ? "openlist" : PgName.Trim();
+        db = new DesktopDatabaseSettings
+        {
+            Type = type,
+            Host = host,
+            Port = port,
+            User = user,
+            Password = PgPassword ?? "",
+            Name = name,
+        };
+        if (type == "postgres")
+        {
+            if (string.IsNullOrWhiteSpace(PgHost))
+            {
+                error = Localizer.Get("set.dbInvalidHost");
+                return false;
+            }
+            if (PgPort is <= 0 or > 65535)
+            {
+                error = Localizer.Get("set.dbInvalidPort");
+                return false;
+            }
+            if (string.IsNullOrWhiteSpace(PgUser))
+            {
+                error = Localizer.Get("set.dbInvalidUser");
+                return false;
+            }
+            if (string.IsNullOrWhiteSpace(PgName))
+            {
+                error = Localizer.Get("set.dbInvalidName");
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private void ApplyDatabaseToSettings(DesktopDatabaseSettings db)
+    {
+        _settings.Database = db;
+        PgHost = db.Host;
+        PgPort = db.Port;
+        PgUser = db.User;
+        PgPassword = db.Password;
+        PgName = db.Name;
+    }
+
+    /// <summary>应用数据库配置并重启核心（普通切换：不搬运数据）。</summary>
+    [RelayCommand]
+    private async Task ApplyDatabaseAsync()
+    {
+        if (IsMigratingDatabase) return;
+        if (!TryBuildDatabaseSettings(out var db, out var error))
+        {
+            DbStatusText = error;
+            return;
+        }
+        IsMigratingDatabase = true;
+        try
+        {
+            ApplyDatabaseToSettings(db);
+            _settings.Save();
+            DbStatusText = Localizer.Get("set.dbRestarting");
+            await _core.RestartAsync();
+            DbStatusText = _core.Status == CoreStatus.Running
+                ? Localizer.Get("set.dbApplied")
+                : Localizer.Get("set.dbApplyFailed");
+            _log.Info(LogSources.Settings, DbStatusText);
+        }
+        catch (Exception ex)
+        {
+            DbStatusText = Localizer.Format("set.dbApplyFailedDetail", ex.Message);
+            _log.Error(LogSources.Settings, DbStatusText);
+        }
+        finally
+        {
+            IsMigratingDatabase = false;
+        }
+    }
+
+    /// <summary>把当前 SQLite 数据迁移到 PostgreSQL，成功后切换配置并重启核心。</summary>
+    [RelayCommand]
+    private async Task MigrateToPostgresAsync()
+    {
+        if (IsMigratingDatabase) return;
+        if (!string.Equals(SelectedDatabaseType?.Value, "postgres", StringComparison.OrdinalIgnoreCase))
+        {
+            DbStatusText = Localizer.Get("set.dbSelectPostgres");
+            return;
+        }
+        if (!TryBuildDatabaseSettings(out var db, out var error))
+        {
+            DbStatusText = error;
+            return;
+        }
+
+        IsMigratingDatabase = true;
+        var wasRunning = _core.Status is CoreStatus.Running or CoreStatus.Starting;
+        try
+        {
+            DbStatusText = Localizer.Get("set.dbMigrateStopping");
+            if (wasRunning) await _core.StopAsync();
+
+            DbStatusText = Localizer.Get("set.dbMigrating");
+            _log.Info(LogSources.Settings,
+                Localizer.Format("set.dbMigrateStart", db.Host, db.Port, db.Name));
+            var result = await _migration.MigrateSqliteToPostgresAsync(db, line =>
+            {
+                if (!string.IsNullOrWhiteSpace(line))
+                    _log.Info(LogSources.Settings, line);
+            });
+
+            if (!result.Success)
+            {
+                DbStatusText = Localizer.Format("set.dbMigrateFailed", result.ErrorSummary);
+                _log.Error(LogSources.Settings, DbStatusText);
+                if (wasRunning) await _core.StartAsync();
+                return;
+            }
+
+            ApplyDatabaseToSettings(db);
+            _settings.Save();
+            DbStatusText = Localizer.Get("set.dbMigrateDone");
+            _log.Info(LogSources.Settings, DbStatusText);
+            if (wasRunning || _settings.AutoStartCore) await _core.StartAsync();
+        }
+        catch (Exception ex)
+        {
+            DbStatusText = Localizer.Format("set.dbMigrateFailed", ex.Message);
+            _log.Error(LogSources.Settings, DbStatusText);
+            if (wasRunning && _core.Status == CoreStatus.Stopped) await _core.StartAsync();
+        }
+        finally
+        {
+            IsMigratingDatabase = false;
+        }
     }
 
     [RelayCommand]

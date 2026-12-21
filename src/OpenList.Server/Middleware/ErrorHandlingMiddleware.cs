@@ -27,6 +27,11 @@ public sealed class ErrorHandlingMiddleware
         {
             await _next(ctx);
         }
+        catch (OperationCanceledException) when (ctx.RequestAborted.IsCancellationRequested)
+        {
+            // 播放器换源或跳转时会主动取消旧请求，连接已断开，无需再写错误响应。
+            if (!ctx.Response.HasStarted) ctx.Response.StatusCode = StatusCodes.Status499ClientClosedRequest;
+        }
         catch (BackupException ex)
         {
             if (ctx.Response.HasStarted) throw;

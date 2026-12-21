@@ -344,6 +344,15 @@ internal static class Diagnostics
         var config = Program.LoadConfiguration(createDirectory: false);
         var configPath = Program.SettingsFilePath;
         var configFound = File.Exists(configPath);
+        if (!configFound)
+        {
+            var configDirPath = Path.Combine(AppContext.BaseDirectory, "config", "appsettings.json");
+            if (File.Exists(configDirPath))
+            {
+                configPath = configDirPath;
+                configFound = true;
+            }
+        }
         var checks = new List<CheckResult>();
 
         checks.Add(configFound

@@ -8,17 +8,22 @@ import {
   watch,
   type PropType,
 } from "vue"
-import videojs from "video.js"
-import "video.js/dist/video-js.css"
+import "@videojs/html/i18n"
+import "@videojs/html/video/player"
+import "@videojs/html/video/skin"
+import { createLazyVideoElement } from "@videojs/html/media/lazy/create"
+import { video } from "@videojs/html/media/lazy/video"
+import { nativeHlsVideo } from "@videojs/html/media/lazy/native-hls-video"
+import { hlsjsVideo } from "@videojs/html/media/lazy/hlsjs-video"
+import { dashVideo } from "@videojs/html/media/lazy/dash-video"
+import { stageLabels } from "./skin"
 import "~/styles/player.scss"
-import zhCN from "video.js/dist/lang/zh-CN.json"
 import { locale, t } from "~/i18n"
 import { danmakuSettings } from "./danmaku/settings"
 import type { DanmakuItem } from "./danmaku/types"
 import DanmakuLayer from "./DanmakuLayer"
 import DanmakuPanel from "./DanmakuPanel"
 import QualityPanel from "./QualityPanel"
-import { CONTROL_BAR_CHILDREN, installPlayerSkin } from "./skin"
 import type { PlayerSubtitleTrack } from "./types"
 import { fsPlaybackPlan, resolveVideo, type VideoQualityOption, type VideoQualitiesData } from "~/api/fs"
 import { detectPlaybackCapabilities, extractSignFromSource, resolveInitialQuality, resolveOriginalSource, sourceMimeType } from "./playbackPlan"
@@ -27,31 +32,12 @@ import { useSpritePreview } from "./useSpritePreview"
 import { createPlayerShortcuts } from "./usePlayerShortcuts"
 import { subtitleCssVars } from "./subtitleStyle"
 
-/**
- * Video.js 播放舞台。
- *
- * 与 Peach 的做法一致：**本地打包固定版本的 Video.js**（不使用 CDN），
- * 由它接管解码、控制条、字幕与倍速。本组件负责三件事：
- *
- * 1. **外壳**：Vue 拥有 `.ol-vjs-fit`，Video.js 只拥有里面的 `.ol-vjs-mount` ——
- *    两层分开才不会出现「DOM 被两个框架同时改」。
- * 2. **弹幕**：一块盖在画面上的 Canvas（`DanmakuLayer`），与播放内核解耦，
- *    数据来自父组件（本地文件）与组件自己的在线拉取。
- * 3. **全屏归属**：全屏请求发给 `.ol-vjs-host` 而不是 `player.el()` —— 否则弹幕
- *    画布不在全屏元素里，一进全屏就消失。原生 `fullscreenToggle` 因此被移除，
- *    换成本文件注册的 `OlFullscreenToggle`（它只抛事件，真正的调用在这里）。
- *
- * 为什么 `<video>` 仍然命令式创建：Video.js 会原地包一层 `.video-js` 并接管子节点，
- * Vue 的 diff 不认识这层结构；卸载时先 `dispose()` 再移除才安全。
- */
+// 默认 lazy-video 还会引入第三方站点的嵌入适配器，本站只需要文件、HLS、DASH。
+if (!customElements.get("ol-lazy-video")) {
+  customElements.define("ol-lazy-video", createLazyVideoElement([video, nativeHlsVideo, hlsjsVideo, dashVideo]))
+}
 
-videojs.addLanguage("zh-CN", zhCN)
-installPlayerSkin(videojs)
-
-/** 倍速菜单项（与控制条内置的 PlaybackRateMenuButton 对应）。 */
 export const PLAYBACK_RATES = [0.5, 0.75, 1, 1.25, 1.5, 2]
-
-type VjsPlayer = ReturnType<typeof videojs>
 
 export default defineComponent({
   name: "VideoJsStage",
@@ -114,9 +100,11 @@ export default defineComponent({
   },
   setup(props, { emit }) {
     const hostRef = ref<HTMLDivElement | null>(null)
-    const mountRef = ref<HTMLDivElement | null>(null)
-
-    let player: VjsPlayer | null = null
+    const mountRef = ref<HTMLElement | null>(null)
+    let player: HTMLVideoElement | null = null
+    let events = new AbortController()
+    let observer: MutationObserver | undefined
+    let loadTimer: number | undefined
     let startAtConsumed = false
 
     // ---- 清晰度（按需转码）与换源恢复 --------------------------------------
@@ -165,10 +153,10 @@ export default defineComponent({
       attempt: 0,
     }
 
-    function requestPlay(p: VjsPlayer) {
+    function requestPlay(p: HTMLVideoElement) {
       void p.play()?.catch((error: unknown) => {
-        if ((error as { name?: string })?.name === "NotAllowedError" && !p.muted()) {
-          p.muted(true)
+        if ((error as { name?: string })?.name === "NotAllowedError" && !p.muted) {
+          p.muted = true
           void p.play()?.catch(() => undefined)
         }
       })
@@ -188,17 +176,16 @@ export default defineComponent({
       const preferred = localStorage.getItem("media.audioLanguage")
       audioIndex.value = probe.value?.audio.find(a => preferred && a.language === preferred)?.index ?? 0
       qualities.value = resp.data.enabled ? (resp.data.qualities ?? []) : []
-      syncControlStates()
+
       syncTracks()
     }
 
     async function openSource() {
-      const p = player
-      if (!p) return
       const ticket = ++qualityRequest
       ++switchSeq
       waitingForSource = true
-      p.pause()
+      detachMedia()
+      selectedSubtitle = undefined
       plannedStream = null
       hlsSource = props.src
       probe.value = undefined
@@ -207,7 +194,7 @@ export default defineComponent({
       burnIndex.value = -1
       qualityMode.value = suggested.value = qualityId.value = "original"
       qualityReason.value = null
-      syncControlStates()
+
       // 游客媒体流沿用媒体库授权，不能改走文件门面的 /p 地址。
       if (props.filePath && !props.src.includes("/api/media/items/")) {
         void loadQualities(ticket)
@@ -230,7 +217,7 @@ export default defineComponent({
           }
         }
       }
-      syncControlStates()
+
       switchSource(qualityId.value, { time: 0, play: props.autoplay })
     }
 
@@ -246,7 +233,6 @@ export default defineComponent({
     /**
      * 换源：记住位置 / 播放态 / 倍速 → 换地址 → 元数据到位后恢复。
      *
-     * 换源走 Video.js 自己的 `src()`，**不重建播放器外壳**（全屏、宽屏、弹幕画布都保持不变）。
      * `consumeStart` 决定父组件传下来的续播位置要不要消费：手动换档要「保留当前位置」，
      * 切集则要「消费新的 startAt」。
      */
@@ -255,15 +241,14 @@ export default defineComponent({
       options: { time?: number; play?: boolean; consumeStart?: boolean } = {},
     ) {
       const p = player
-      if (!p) return
       const seq = ++switchSeq
-      const restore = options.time ?? p.currentTime() ?? 0
+      const restore = options.time ?? p?.currentTime ?? 0
       active = {
         seq,
         qualityId: id,
         restore: restore > 0 ? restore : 0,
-        wasPlaying: options.play ?? !p.paused(),
-        rate: p.playbackRate() ?? 1,
+        wasPlaying: options.play ?? !(p?.paused ?? true),
+        rate: p?.playbackRate ?? 1,
         attempt: 0,
       }
       if (options.consumeStart) startAtConsumed = true
@@ -272,9 +257,6 @@ export default defineComponent({
 
     /** 按当前上下文发一次请求；失败与否交给 `onSourceError` 决定重试还是降级。 */
     function loadSource(context: SwitchContext) {
-      const p = player
-      if (!p) return
-      const seq = context.seq
       const id = context.qualityId
       const stream = id === "remux" || id === "audio"
       // 决策地址保留服务端选定的容器和音轨，手动切回原画仍使用原始地址。
@@ -282,35 +264,54 @@ export default defineComponent({
         ? sourceForAttempt(plannedStream.url, "original", context.attempt, 0, -1)
         : sourceForAttempt(stream || id === "original" ? props.src : hlsSource, id,
             context.attempt, audioIndex.value, burnIndex.value)
-      p.src({ src, type: sourceMimeType(src) })
-      p.one("loadedmetadata", () => {
-        if (seq !== switchSeq) return
-        if (context.restore > 0) {
-          try {
-            p.currentTime(context.restore)
-          } catch {
-            // 元数据刚到位时个别浏览器会拒绝 seek，忽略即可
-          }
-        }
-        if (context.restore > 0) p.playbackRate(context.rate)
-        if (context.wasPlaying) requestPlay(p)
+      const mount = mountRef.value
+      if (!mount) return
+      waitingForSource = true
+      detachMedia()
+      const lazy = document.createElement("ol-lazy-video")
+      lazy.setAttribute("playsinline", "")
+      lazy.setAttribute("preload", "metadata")
+      if (props.poster) lazy.setAttribute("poster", props.poster)
+      lazy.setAttribute("type", sourceMimeType(src))
+      // dash.js 的 CMCD 模块需要绝对地址才能解析清单 URL。
+      lazy.setAttribute("src", new URL(src, document.baseURI).href)
+      // lazy-video 异步选择原生 video 或流媒体适配器，事件由实际媒体元素发出。
+      observer = new MutationObserver(() => {
+        const media = lazy.firstElementChild
+        if (!(media instanceof HTMLElement) || !("play" in media) || context.seq !== switchSeq) return
+        observer?.disconnect()
+        window.clearTimeout(loadTimer)
+        bindMedia(media as HTMLVideoElement, context)
       })
+      observer.observe(lazy, { childList: true })
+      mount.replaceChildren(lazy)
+      loadTimer = window.setTimeout(() => onSourceError(context.seq), 15000)
     }
 
+    function detachMedia() {
+      rememberSubtitle()
+      observer?.disconnect()
+      window.clearTimeout(loadTimer)
+      events.abort()
+      player?.pause()
+      player = null
+      remoteTracks = []
+      mountRef.value?.replaceChildren()
+    }
     /**
      * 源出错：同一档按预算重试 → 仍失败则退回原画（上一可用档）→ 最后才报错。
      * 全程不销毁外壳，用户不会因为一次换源失败被赶出播放器。
      */
     function onSourceError(seq: number) {
       const p = player
-      if (!p || seq !== switchSeq) return
+      if (seq !== switchSeq) return
       const context = active
 
       if (context.attempt < SWITCH_RETRY_DELAYS.length) {
         const delay = SWITCH_RETRY_DELAYS[context.attempt] ?? 0
         context.attempt += 1
         // 出错后 tech 可能已经把当前位置重置为 0：保留出错前更靠后的那个位置
-        context.restore = Math.max(context.restore, p.currentTime() || 0)
+        context.restore = Math.max(context.restore, p?.currentTime || 0)
         window.setTimeout(() => {
           if (seq === switchSeq) loadSource(context)
         }, delay)
@@ -322,7 +323,7 @@ export default defineComponent({
         if (suggested.value === failed) suggested.value = "original"
         qualityId.value = "original"
         qualityOpen.value = false
-        syncControlStates()
+
         emit("qualityFallback", failed)
         switchSource("original", {
           time: context.restore,
@@ -337,29 +338,26 @@ export default defineComponent({
         applyQuality(mode)
         return
       }
-      emit("error", p.error()?.message ?? "")
+      emit("error", p?.error?.message ?? "")
     }
 
     /** 切清晰度：换源后回到同一秒继续播；同档重复点不动作。 */
     function applyQuality(id: string) {
-      const p = player
-      if (!p) return
       qualityOpen.value = false
       if (id === qualityId.value) return
       qualityId.value = id
-      syncControlStates()
+
       switchSource(id, { consumeStart: true })
     }
 
     /** 外部「重试」：按当前档位重新加载，位置与播放态保持。 */
     function reloadSource() {
       const p = player
-      if (!p) return
       switchSource(qualityId.value, {
         // 出错后 tech 的 currentTime 可能已经是 0：退回父组件给的续播位置，
         // 免得「点重试」变成「从头再看一遍」。
-        time: p.currentTime() || props.startAt || 0,
-        play: !p.paused(),
+        time: p?.currentTime || props.startAt || 0,
+        play: !p?.paused,
         consumeStart: true,
       })
     }
@@ -437,7 +435,7 @@ export default defineComponent({
     }
 
     const tools = usePlaybackTools(techVideo, () => props.fileId ? "file." + props.fileId : props.filePath,
-      () => remoteTracks.map(el => (el as unknown as { track?: TextTrack }).track).filter((track): track is TextTrack => !!track), () => emit("ended"),
+      () => remoteTracks.map(playbackTrack), () => emit("ended"),
       () => props.fileId, diagnostics)
 
     const danmakuItems = computed<DanmakuItem[]>(() => {
@@ -456,7 +454,8 @@ export default defineComponent({
 
     /** 当前播放时间：直接读 tech 元素，浏览器逐帧更新，不需要插值。 */
     function techVideo(): HTMLVideoElement | null {
-      return (player?.el()?.querySelector("video.vjs-tech") as HTMLVideoElement | null) ?? null
+      const media: HTMLElement | null = player
+      return media?.querySelector("video") ?? media?.shadowRoot?.querySelector("video") ?? player
     }
 
     function currentTimeSeconds(): number {
@@ -464,19 +463,32 @@ export default defineComponent({
     }
 
     // ---- 字幕轨道 --------------------------------------------------------
-    // Video.js 有自己的一套 Track 类型（不是 lib.dom 的 HTMLTrackElement）。
-    let remoteTracks: Array<ReturnType<VjsPlayer["addRemoteTextTrack"]>> = []
+    let remoteTracks: HTMLTrackElement[] = []
+    let selectedSubtitle: string | undefined
+    function playbackTrack(el: HTMLTrackElement): TextTrack {
+      // HLS/DASH 适配器会把 track 复制到内部 video，原节点的 mode 和 cues 不再反映播放状态。
+      const actual = Array.from(player?.textTracks ?? [])
+      return actual.find(track => track === el.track)
+        ?? actual.find(track => track.kind === el.kind && track.label === el.label && track.language === el.srclang)
+        ?? el.track
+    }
+
+    function rememberSubtitle() {
+      // 重试期间适配器可能在加载元数据前就失败，此时保留上一次正常播放的选择。
+      if (!remoteTracks.length || !player?.readyState) return
+      selectedSubtitle = remoteTracks.find(el => playbackTrack(el).mode === "showing")?.src
+    }
+
+    function restoreSubtitle() {
+      const selected = remoteTracks.find(el => el.src === selectedSubtitle)
+      if (selected) playbackTrack(selected).mode = "showing"
+    }
 
     function syncTracks() {
       const p = player
       if (!p) return
-      for (const track of remoteTracks) {
-        try {
-          p.removeRemoteTextTrack(track)
-        } catch {
-          // 已被 Video.js 清理过的轨道再删会抛错，忽略即可
-        }
-      }
+      rememberSubtitle()
+      remoteTracks.forEach(track => track.remove())
       remoteTracks = []
       const embedded = (probe.value?.subtitles || []).filter(sub => ["ass", "ssa", "subrip", "webvtt", "mov_text"].includes(sub.codec))
         .map(sub => {
@@ -486,32 +498,26 @@ export default defineComponent({
           return { src: url.toString(), lang: sub.language, label: sub.title || sub.language || "#" + (sub.index + 1) }
         })
       for (const track of [...props.tracks, ...embedded]) {
-        remoteTracks.push(
-          p.addRemoteTextTrack(
-            {
-              kind: "subtitles",
-              src: track.src,
-              srclang: track.lang || "und",
-              label: track.label,
-              default: false,
-            },
-            false,
-          ),
-        )
+        const element = document.createElement("track")
+        element.kind = "subtitles"
+        element.src = track.src
+        element.srclang = track.lang || "und"
+        element.label = track.label
+        p.append(element)
+        remoteTracks.push(element)
       }
+      restoreSubtitle()
     }
-
     // ---- 时间轴精灵图预览 ----
     function durationOf(): number {
-      const value = player?.duration() ?? 0
+      const value = player?.duration ?? 0
       return Number.isFinite(value) && value > 0 ? value : 0
     }
 
-    const sprite = useSpritePreview(() => player, () => props.itemId, () => props.fileId)
-
+    const sprite = useSpritePreview(() => hostRef.value, durationOf, () => props.itemId, () => props.fileId)
     // ---- 画面旋转 ----
     function applyRotation() {
-      const root = player?.el()
+      const root = hostRef.value
       const video = techVideo()
       if (!root || !video) return
       video.style.removeProperty("width")
@@ -544,56 +550,15 @@ export default defineComponent({
     let resizeObserver: ResizeObserver | null = null
 
     // ---- 全屏 / 宽屏 ------------------------------------------------------
-    /**
-     * 全屏对象是外壳而不是 `player.el()`：弹幕画布是外壳的子节点，只有外壳全屏它才会跟着进。
-     * iOS 上普通元素不支持 Fullscreen API（只有 video 元素可以），这时退回 Video.js
-     * 自己的实现 —— 宁可没有弹幕也不能没全屏。
-     */
     function toggleFullscreen() {
-      const shell = hostRef.value
-      const p = player
-      if (!p) return
-      if (document.fullscreenElement) {
-        void Promise.resolve(document.exitFullscreen?.()).catch(() => undefined)
-        return
+      if (document.fullscreenElement) void document.exitFullscreen()
+      else {
+        const container = hostRef.value?.querySelector("video-skin")?.shadowRoot?.querySelector("media-container")
+        const target = container ?? hostRef.value
+        if (target?.requestFullscreen) void target.requestFullscreen().catch(() => techVideo()?.requestFullscreen?.())
+        else (techVideo() as HTMLVideoElement & { webkitEnterFullscreen?: () => void })?.webkitEnterFullscreen?.()
       }
-      if (shell && typeof shell.requestFullscreen === "function") {
-        void shell.requestFullscreen().catch(() => {
-          p.requestFullscreen()
-        })
-        return
-      }
-      p.requestFullscreen()
     }
-
-    function isShellFullscreen(): boolean {
-      return Boolean(hostRef.value) && document.fullscreenElement === hostRef.value
-    }
-
-    const controlRefs: {
-      danmaku?: { syncState: (on: boolean) => void }
-      theater?: { syncActive: (on: boolean) => void }
-      fullscreen?: { syncActive: (on: boolean) => void }
-      prev?: { syncAvailable: (available: boolean) => void }
-      next?: { syncAvailable: (available: boolean) => void }
-      quality?: { syncAvailable: (available: boolean) => void; syncLabel: (text: string) => void }
-    } = {}
-
-    function syncControlStates() {
-      controlRefs.danmaku?.syncState(danmakuSettings.enabled)
-      controlRefs.theater?.syncActive(props.theater)
-      controlRefs.fullscreen?.syncActive(isShellFullscreen())
-      controlRefs.prev?.syncAvailable(props.hasPrev)
-      controlRefs.next?.syncAvailable(props.hasNext)
-      controlRefs.quality?.syncAvailable(qualities.value.length > 0)
-      controlRefs.quality?.syncLabel(qualityLabel())
-    }
-
-    function onFullscreenChange() {
-      syncControlStates()
-      applyRotation()
-    }
-
     // ---- 快捷键 ----------------------------------------------------------
     /** 鼠标是否停在播放器上：只有这时才接管键盘，避免抢页面的输入。 */
     const hovering = ref(false)
@@ -615,26 +580,26 @@ export default defineComponent({
       togglePlay: () => {
         const p = player
         if (!p) return
-        if (p.paused()) void p.play()
+        if (p.paused) void p.play()
         else p.pause()
       },
       seekBy: (delta) => {
         const p = player
         if (!p) return
-        const current = p.currentTime() ?? 0
+        const current = p?.currentTime ?? 0
         const target =
           delta > 0
             ? Math.min(durationOf() || Number.MAX_SAFE_INTEGER, current + delta)
             : Math.max(0, current + delta)
-        p.currentTime(target)
+        p.currentTime = target
       },
       volumeBy: (delta) => {
         const p = player
-        if (p) p.volume(Math.min(1, Math.max(0, (p.volume() ?? 1) + delta)))
+        if (p) p.volume = Math.min(1, Math.max(0, p.volume + delta))
       },
       toggleMute: () => {
         const p = player
-        if (p) p.muted(!p.muted())
+        if (p) p.muted = !p.muted
       },
       toggleFullscreen,
       toggleDanmaku: () => {
@@ -645,12 +610,12 @@ export default defineComponent({
         const p = player
         if (!p) return
         const rates = props.rates.length > 0 ? props.rates : PLAYBACK_RATES
-        const index = rates.indexOf(p.playbackRate() ?? 1)
+        const index = rates.indexOf(p?.playbackRate ?? 1)
         const next =
           direction > 0
             ? Math.min(rates.length - 1, index + 1)
             : Math.max(0, (index < 0 ? 2 : index) - 1)
-        p.playbackRate(rates[next] ?? 1)
+        p.playbackRate = rates[next] ?? 1
       },
       prev: () => {
         if (props.hasPrev) emit("prev")
@@ -660,104 +625,26 @@ export default defineComponent({
       },
     })
 
-    // ---- 播放器生命周期 ----
-    onMounted(() => {
-      const mount = mountRef.value
-      if (!mount) return
-
-      const video = document.createElement("video")
-      video.className = "video-js vjs-big-play-centered"
-      video.setAttribute("playsinline", "")
-      mount.appendChild(video)
-
-      player = videojs(video, {
-        controls: true,
-        preload: "metadata",
-        autoplay: props.autoplay,
-        poster: props.poster || undefined,
-        language: locale.value === "zh" ? "zh-CN" : "en",
-        playbackRates: props.rates,
-        // 3 秒无操作收起控制条（B 站的手感）：Video.js 用 vjs-user-inactive 实现，
-        // 默认是 2s，调长一点更像播放器而不是网页控件。
-        inactivityTimeout: 3000,
-        // 单击/双击都由本组件处理：Video.js 的双击全屏对象是 player.el()，
-        // 那里没有弹幕画布；而且它的单击在双击时会触发两次（暂停又播放）。
-        userActions: { click: false, doubleClick: false },
-        controlBar: {
-          children: CONTROL_BAR_CHILDREN,
-          // 音量滑杆做成图标上方弹出的竖排浮层（B 站手感），不要横向撑开挤动其他按钮。
-          volumePanel: { inline: false },
-
-          // 进度条悬停提示由本组件的精灵图预览接管（没有精灵图时退化成时间标签），
-          // 关掉 Video.js 自带的时间气泡，避免两层提示叠在一起。
-          progressControl: {
-            seekBar: {
-              mouseTimeDisplay: false,
-              playProgressBar: { timeTooltip: false },
-            },
-          },
-        },
-      })
-      const p = player
-
-      // Video.js 初始化时会把原生 video 的 className 重置为 `vjs-tech`，
-      // 所以 `ol-mediaplayer-video` 这个稳定标记要等它建好之后补回去
-      //（e2e 用它判断播放器已挂载，并在该元素上 seek）。
-      const markTech = () => {
-        p.el()?.querySelector("video.vjs-tech")?.classList.add("ol-mediaplayer-video")
-      }
-      markTech()
-
-      p.ready(() => {
-        if (player !== p) return
-        markTech()
-        syncTracks()
-        sprite.ensure()
-        applyRotation()
-
-        const bar = p.getChild("controlBar") as unknown as { getChild: (name: string) => unknown } | null
-        controlRefs.danmaku = bar?.getChild("OlDanmakuToggle") as typeof controlRefs.danmaku
-        controlRefs.theater = bar?.getChild("OlTheaterToggle") as typeof controlRefs.theater
-        controlRefs.fullscreen = bar?.getChild("OlFullscreenToggle") as typeof controlRefs.fullscreen
-        controlRefs.prev = bar?.getChild("OlPrevToggle") as typeof controlRefs.prev
-        controlRefs.next = bar?.getChild("OlNextToggle") as typeof controlRefs.next
-        controlRefs.quality = bar?.getChild("OlQualityToggle") as typeof controlRefs.quality
-        syncControlStates()
-
-        resizeObserver = new ResizeObserver(() => applyRotation())
-        resizeObserver.observe(p.el())
-        void openSource()
-      })
-
-      // 三个自定义按钮只抛意图，状态全在 Vue 这一侧
-      p.on("oldanmaku:toggle", () => {
-        danmakuSettings.enabled = !danmakuSettings.enabled
-      })
-      p.on("oltheater:toggle", () => emit("theaterChange", !props.theater))
-      p.on("olfullscreen:toggle", () => toggleFullscreen())
-      p.on("olprev:click", () => {
-        if (props.hasPrev) emit("prev")
-      })
-      p.on("olnext:click", () => {
-        if (props.hasNext) emit("next")
-      })
-      p.on("oldanmaku:settings", () => {
-        panelOpen.value = !panelOpen.value
-      })
-      p.on("olquality:toggle", () => {
-        if (active.seq === switchSeq && qualities.value.length > 0) qualityOpen.value = !qualityOpen.value
-      })
-
-      p.on("loadedmetadata", () => {
+    function bindMedia(p: HTMLVideoElement, context: SwitchContext) {
+      player = p
+      events = new AbortController()
+      const { signal } = events
+      const on = (name: string, handler: () => void) => p.addEventListener(name, handler, { signal })
+      techVideo()?.classList.add("ol-mediaplayer-video")
+      syncTracks()
+      sprite.ensure()
+      applyRotation()
+      on("loadedmetadata", () => {
         if (player !== p || active.seq !== switchSeq) return
         waitingForSource = false
+        restoreSubtitle()
         const length = durationOf()
         if (length > 0) emit("loaded", length)
         if (!startAtConsumed) {
           // 只有「上次看到一半」才续播：太靠前（<5s）或已经接近结尾（<10s）都从头开始。
           if (props.startAt > 5 && length > 0 && props.startAt < length - 10) {
             try {
-              p.currentTime(props.startAt)
+              p.currentTime = props.startAt
             } catch {
               // 元数据刚到位时个别浏览器会拒绝 seek，忽略即可
             }
@@ -771,51 +658,55 @@ export default defineComponent({
         }
         void sprite.load()
         applyRotation()
-      })
-
-      const volume = localStorage.getItem("media.volume")
-      if (volume != null && Number(volume) >= 0 && Number(volume) <= 1) p.volume(Number(volume))
-      p.on("volumechange", () => localStorage.setItem("media.volume", String(p.volume() ?? 1)))
-      p.on("ratechange", () => {
-        if (player === p && !p.error()) localStorage.setItem("ol.playback.rate", String(p.playbackRate()))
-      })
-      p.on("loadedmetadata", () => {
         const rate = Number(localStorage.getItem("ol.playback.rate"))
-        if (rate > 0 && props.rates.includes(rate)) p.playbackRate(rate)
+        if (context.restore > 0) {
+          p.currentTime = context.restore
+          p.playbackRate = context.rate
+        } else if (props.rates.includes(rate)) p.playbackRate = rate
+        if (context.wasPlaying) requestPlay(p)
       })
-      p.on("timeupdate", () => {
+      const volume = localStorage.getItem("media.volume")
+      if (volume != null && Number(volume) >= 0 && Number(volume) <= 1) p.volume = Number(volume)
+      on("volumechange", () => localStorage.setItem("media.volume", String(p.volume ?? 1)))
+      on("ratechange", () => {
+        if (player === p && !p.error) localStorage.setItem("ol.playback.rate", String(p.playbackRate))
+      })
+      on("timeupdate", () => {
         if (player !== p || waitingForSource) return
         tools.tick()
-        const seconds = p.currentTime() ?? 0
+        const seconds = p?.currentTime ?? 0
         if (!seconds) return
         emit("progress", seconds, durationOf())
       })
 
-      p.on("seeking", () => {
+      on("seeking", () => {
         if (player === p && !waitingForSource) emit("seek")
       })
-      p.on("pause", () => {
-        if (player === p && !waitingForSource && !p.ended() && (p.currentTime() || 0) > 0) emit("paused", p.currentTime() || 0)
+      on("pause", () => {
+        if (player === p && !waitingForSource && !p.ended && (p?.currentTime || 0) > 0) emit("paused", p?.currentTime || 0)
       })
-      p.on("playing", () => emit("progressResume"))
-      p.on("ended", () => {
+      on("playing", () => emit("progressResume"))
+      on("ended", () => {
         if (player === p && !waitingForSource) emit("ended")
       })
-      p.on("error", () => {
-        // 初次加载产生的 error 也走同一条恢复链路：重试 → 降级 → 报错。
-        if (player === p && active.seq === switchSeq) onSourceError(switchSeq)
-      })
-      p.on("fullscreenchange", onFullscreenChange)
+      p.addEventListener("error", () => onSourceError(context.seq), { signal, once: true })
+    }
 
-      document.addEventListener("fullscreenchange", onFullscreenChange)
-      document.addEventListener("keydown", onKeydown)
+    function handleKey(event: KeyboardEvent) {
+      if (!event.defaultPrevented && !(event.composedPath()[0] as HTMLElement)?.closest?.("button,input,select,textarea")) onKeydown(event)
+    }
+
+    onMounted(() => {
+      resizeObserver = new ResizeObserver(applyRotation)
+      resizeObserver.observe(hostRef.value!)
+      document.addEventListener("fullscreenchange", applyRotation)
+      document.addEventListener("keydown", handleKey)
+      void openSource()
     })
 
     watch(
       [() => props.src, () => props.filePath],
       () => {
-        const p = player
-        if (!p) return
         startAtConsumed = false
         const video = techVideo()
         if (video) video.loop = false
@@ -824,10 +715,6 @@ export default defineComponent({
         onlineDanmaku.value = []
         qualityOpen.value = false
         void openSource()
-        p.poster(props.poster || "")
-        syncTracks()
-        sprite.ensure()
-        void sprite.load()
         applyRotation()
       },
     )
@@ -841,7 +728,7 @@ export default defineComponent({
     watch(
       () => props.poster,
       (poster) => {
-        player?.poster(poster || "")
+        mountRef.value?.querySelector("ol-lazy-video")?.setAttribute("poster", poster || "")
       },
     )
 
@@ -869,9 +756,9 @@ export default defineComponent({
         const length = durationOf()
         if (length <= 0 || value >= length - 10) return
         // 用户已经自己开始看了就别抢回续播点
-        if ((p.currentTime() ?? 0) > 5) return
+        if ((p?.currentTime ?? 0) > 5) return
         try {
-          p.currentTime(value)
+          p.currentTime = value
         } catch {
           // 元数据刚到位时个别浏览器会拒绝 seek，忽略即可
         }
@@ -884,92 +771,23 @@ export default defineComponent({
       () => applyRotation(),
     )
 
-    watch(
-      () => [props.theater, props.hasPrev, props.hasNext],
-      () => syncControlStates(),
-    )
-
-    watch(
-      () => danmakuSettings.enabled,
-      () => syncControlStates(),
-    )
-
-    watch(locale, (next) => {
-      player?.language(next === "zh" ? "zh-CN" : "en")
-    })
-
     onBeforeUnmount(() => {
       ++qualityRequest
       ++switchSeq
       sprite.dispose()
-      if (clickTimer) {
-        clearTimeout(clickTimer)
-        clickTimer = null
-      }
       resizeObserver?.disconnect()
       resizeObserver = null
-      document.removeEventListener("fullscreenchange", onFullscreenChange)
-      document.removeEventListener("keydown", onKeydown)
-      const p = player
-      player = null
-      if (!p) return
-      // dispose 之后就取不到播放位置了：离开前把最后一秒交给父组件。
-      const seconds = p.currentTime() || 0
+      document.removeEventListener("fullscreenchange", applyRotation)
+      document.removeEventListener("keydown", handleKey)
+      const seconds = player?.currentTime ?? 0
       const length = durationOf()
-      try {
-        p.dispose()
-      } catch {
-        // 已经销毁过（例如父级先卸载了宿主节点）时忽略
-      }
+      detachMedia()
       if (seconds > 0) emit("progress", seconds, length)
     })
 
-    /** 单击延迟 220ms：给双击让路，否则双击会「先暂停再播放」闪一下。 */
-    let clickTimer: ReturnType<typeof setTimeout> | null = null
-
-    function onShellClick(event: MouseEvent) {
-      if (tools.suppress()) return
-      if (tools.open.value) { tools.open.value = false; return }
-      const target = event.target as HTMLElement | null
-      // 控制条、大播放按钮、设置面板有自己的行为，不算「点画面」
-      if (
-        target?.closest(".vjs-control-bar, .vjs-big-play-button, .ol-danmaku-panel, .ol-quality-panel, .vjs-menu")
-      ) {
-        return
-      }
-      // 面板开着时，第一次点画面只关面板 —— 顺手把播放也暂停掉是误伤
-      if (panelOpen.value) {
-        panelOpen.value = false
-        return
-      }
-      if (qualityOpen.value) {
-        qualityOpen.value = false
-        return
-      }
-      if (clickTimer) clearTimeout(clickTimer)
-      clickTimer = setTimeout(() => {
-        clickTimer = null
-        const p = player
-        if (!p) return
-        if (p.paused()) void p.play()
-        else p.pause()
-      }, 220)
-    }
-
-    /** 双击全屏：Video.js 的同名行为已关掉（它全屏的是 player.el()）。 */
-    function onDoubleClick(event: MouseEvent) {
-      if (tools.suppress()) return
-      const target = event.target as HTMLElement | null
-      // 控制条 / 设置面板上的双击不该触发全屏
-      if (target?.closest(".vjs-control-bar, .ol-danmaku-panel, .ol-quality-panel")) return
-      if (clickTimer) {
-        clearTimeout(clickTimer)
-        clickTimer = null
-      }
-      toggleFullscreen()
-    }
-
-    return () => (
+    return () => {
+      const labels = stageLabels(locale.value)
+      return (
       <div
         ref={hostRef}
         class="ol-vjs-host"
@@ -979,29 +797,28 @@ export default defineComponent({
           ...subtitleCssVars(tools.subtitleFont.value, tools.subtitleBg.value),
         }}
         onPointermove={tools.move}
-        onPointerup={e => { tools.up(e); if (tools.suppress() && clickTimer) clearTimeout(clickTimer) }}
+        onPointerup={tools.up}
         onPointercancel={tools.up}
         tabindex={0}
-        onClick={onShellClick}
-        onDblclick={onDoubleClick}
         onMouseenter={() => (hovering.value = true)}
         onMouseleave={() => (hovering.value = false)}
         onPointerdown={(event: PointerEvent) => {
-          // 点画面（不含控制条 / 面板）就把焦点交给外壳：鼠标随后移开，
-          // 键盘快捷键仍然有效，直到用户把焦点点到别处。
-          const target = event.target as HTMLElement | null
-          if (
-            target?.closest(".vjs-control-bar, .ol-danmaku-panel, .ol-quality-panel, .vjs-menu")
-          ) {
-            return
-          }
-          if (target?.closest(".ol-play-tools")) return
+          if (event.composedPath().some(el => el instanceof HTMLElement && el.matches("button,input,select,.ol-stage-actions,.ol-danmaku-panel,.ol-quality-panel,.ol-play-tools,media-time-slider"))) return
           tools.down(event)
-          hostRef.value?.focus({ preventScroll: true })
         }}
       >
-        <div class="ol-vjs-fit">
+        <media-i18n lang={locale.value === "zh" ? "zh-CN" : "en"}>
+        <video-player>
+        <video-skin class="ol-vjs-fit video-skin">
           <div ref={mountRef} class="ol-vjs-mount" />
+          <div class="ol-stage-actions">
+            <button disabled={!props.hasPrev} onClick={() => emit("prev")}>{labels.prev}</button>
+            <button disabled={!props.hasNext} onClick={() => emit("next")}>{labels.next}</button>
+            <button aria-pressed={danmakuSettings.enabled} onClick={() => danmakuSettings.enabled = !danmakuSettings.enabled}>{labels.comments}</button>
+            <button aria-expanded={panelOpen.value} onClick={() => { qualityOpen.value = false; panelOpen.value = !panelOpen.value }}>{labels.settings}</button>
+            <button disabled={!qualities.value.length} aria-expanded={qualityOpen.value} onClick={() => { panelOpen.value = false; qualityOpen.value = !qualityOpen.value }}>{qualityLabel()}</button>
+            <button aria-pressed={props.theater} onClick={() => emit("theaterChange", !props.theater)}>{labels.theater}</button>
+          </div>
           {tools.render()}
           {danmakuItems.value.length > 0 ? (
             <DanmakuLayer items={danmakuItems.value} getTime={currentTimeSeconds} />
@@ -1039,12 +856,15 @@ export default defineComponent({
               else switchSource("auto", { consumeStart: true })
             }}
             onSeek={(seconds: number) => {
-              player?.currentTime(seconds)
+              if (player) player.currentTime = seconds
               qualityOpen.value = false
             }}
           />
-        </div>
+        </video-skin>
+        </video-player>
+        </media-i18n>
       </div>
-    )
+      )
+    }
   },
 })

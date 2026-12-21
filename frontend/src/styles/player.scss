@@ -2,9 +2,9 @@
  * 播放器皮肤（哔哩哔哩观感）+ 弹幕层。
  *
  * 结构与职责：
- *   .ol-vjs-host        全屏目标（弹幕画布是它的子节点，所以全屏能带上弹幕）
+ *   .ol-vjs-host        快捷键与手势作用域
  *     .ol-vjs-fit       实际画面框：限宽/限高都在这层，画布与浮层和它对齐
- *       .ol-vjs-mount   Video.js 的地盘（`.video-js` 由它命令式 append）
+ *       .ol-vjs-mount   Video.js 10 按来源加载的媒体元素
  *       canvas          弹幕
  *       .ol-danmaku-panel 弹幕设置
  *
@@ -42,6 +42,36 @@
   background: #000;
 }
 
+.ol-vjs-host :is(media-i18n, video-player, video-skin) {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.ol-stage-actions {
+  position: absolute;
+  inset: 12px 62px auto 12px;
+  z-index: 8;
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  button {
+    flex: none;
+    border: 0;
+    border-radius: 6px;
+    background: #101218cc;
+    color: white;
+    padding: 7px 10px;
+    cursor: pointer;
+    &:disabled { opacity: .5; cursor: default; }
+    &[aria-pressed=true], &[aria-expanded=true] { background: #2461bb; }
+  }
+}
+.ol-vjs-mount video::cue {
+  font: var(--subtitle-size, 20px) var(--subtitle-font, sans-serif);
+  color: var(--subtitle-color, white);
+  background: var(--subtitle-bg, #0009);
+}
 .ol-vjs-mount {
   width: 100%;
   /* 父级高度确定时（剧院 / 沉浸 / 全屏）跟着撑满；父级 auto 时这条按 auto 处理，不影响 16:9 */
@@ -274,8 +304,17 @@
  */
 .ol-vjs-host .ol-vjs-fit .video-js .vjs-volume-panel {
   position: relative;
+  z-index: 3;
   width: 34px;
   min-width: 34px;
+}
+
+/* 仅在浮层可点击时接通按钮与浮层之间的空隙，避免经过进度条时失去悬停。 */
+.ol-vjs-host .ol-vjs-fit .video-js .vjs-volume-panel .vjs-volume-control.vjs-volume-vertical::after {
+  content: "";
+  position: absolute;
+  inset: 100% 0 auto;
+  height: 8px;
 }
 
 /* 音量滑杆从喇叭图标上方弹出（竖排浮层），不再在控制条里横向撑开挤动其他按钮。 */

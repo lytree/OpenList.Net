@@ -176,6 +176,84 @@
           </StackPanel>
         </Border>
 
+        <!-- 数据库：SQLite / PostgreSQL 切换与迁移 -->
+        <Border Classes="card" Padding="18">
+          <StackPanel Spacing="14">
+            <StackPanel Orientation="Horizontal" Spacing="10">
+              <Border Classes="icon-chip" Width="28" Height="28">
+                <Path Classes="icon white" Data="{StaticResource I.HardDrive}" Width="14" Height="14" />
+              </Border>
+              <TextBlock Classes="card-title" Text="{DynamicResource L.set.dbTitle}" FontSize="15" VerticalAlignment="Center" />
+            </StackPanel>
+            <TextBlock Text="{DynamicResource L.set.dbHint}" FontSize="11" Opacity="0.7"
+                       Foreground="{DynamicResource Brush.TextMain}" TextWrapping="Wrap" />
+
+            <Border Classes="field">
+              <StackPanel Spacing="8">
+                <TextBlock Text="{DynamicResource L.set.dbType}" FontSize="12" FontWeight="SemiBold"
+                           Foreground="{DynamicResource Brush.TextMain}" />
+                <ComboBox ItemsSource="{Binding DatabaseTypes}"
+                          SelectedItem="{Binding SelectedDatabaseType}"
+                          MinWidth="220" MinHeight="32" HorizontalAlignment="Left" />
+              </StackPanel>
+            </Border>
+
+            <StackPanel Spacing="14" IsVisible="{Binding IsPostgresSelected}">
+              <Grid ColumnDefinitions="*,*" ColumnSpacing="14">
+                <Border Classes="field">
+                  <StackPanel Spacing="8">
+                    <TextBlock Text="{DynamicResource L.set.dbHost}" FontSize="12" FontWeight="SemiBold"
+                               Foreground="{DynamicResource Brush.TextMain}" />
+                    <TextBox Text="{Binding PgHost}" PlaceholderText="localhost" />
+                  </StackPanel>
+                </Border>
+                <Border Classes="field" Grid.Column="1">
+                  <StackPanel Spacing="8">
+                    <TextBlock Text="{DynamicResource L.set.dbPort}" FontSize="12" FontWeight="SemiBold"
+                               Foreground="{DynamicResource Brush.TextMain}" />
+                    <TextBox Text="{Binding PgPort}" PlaceholderText="5432" />
+                  </StackPanel>
+                </Border>
+              </Grid>
+              <Grid ColumnDefinitions="*,*" ColumnSpacing="14">
+                <Border Classes="field">
+                  <StackPanel Spacing="8">
+                    <TextBlock Text="{DynamicResource L.set.dbUser}" FontSize="12" FontWeight="SemiBold"
+                               Foreground="{DynamicResource Brush.TextMain}" />
+                    <TextBox Text="{Binding PgUser}" PlaceholderText="postgres" />
+                  </StackPanel>
+                </Border>
+                <Border Classes="field" Grid.Column="1">
+                  <StackPanel Spacing="8">
+                    <TextBlock Text="{DynamicResource L.set.dbPassword}" FontSize="12" FontWeight="SemiBold"
+                               Foreground="{DynamicResource Brush.TextMain}" />
+                    <TextBox Text="{Binding PgPassword}" PasswordChar="•" />
+                  </StackPanel>
+                </Border>
+              </Grid>
+              <Border Classes="field">
+                <StackPanel Spacing="8">
+                  <TextBlock Text="{DynamicResource L.set.dbName}" FontSize="12" FontWeight="SemiBold"
+                             Foreground="{DynamicResource Brush.TextMain}" />
+                  <TextBox Text="{Binding PgName}" PlaceholderText="openlist" />
+                </StackPanel>
+              </Border>
+            </StackPanel>
+
+            <StackPanel Orientation="Horizontal" Spacing="10">
+              <Button Classes="btn btn-primary" Command="{Binding MigrateToPostgresCommand}"
+                      IsEnabled="{Binding !IsMigratingDatabase}">
+                <TextBlock Text="{DynamicResource L.set.dbMigrate}" />
+              </Button>
+              <Button Classes="btn btn-secondary" Command="{Binding ApplyDatabaseCommand}"
+                      IsEnabled="{Binding !IsMigratingDatabase}">
+                <TextBlock Text="{DynamicResource L.set.dbApply}" />
+              </Button>
+            </StackPanel>
+            <TextBlock Text="{Binding DbStatusText}" Classes="muted" TextWrapping="Wrap" />
+          </StackPanel>
+        </Border>
+
         <!-- 出站代理：只作用于核心发起的刮削/字幕/封面/找资源请求，不改变本机访问入口 -->
         <Border Classes="card" Padding="18">
           <StackPanel Spacing="14">

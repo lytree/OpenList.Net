@@ -59,7 +59,8 @@ internal static class FileDownloadHelper
         ctx.Response.Headers.AcceptRanges = "bytes";
         ctx.Response.Headers.LastModified = entry.LastWriteTime.ToString("R");
 
-        await using var stream = mount.Root.OpenFile(upath, FileMode.Open, FileAccess.Read);
+        // 拖动进度时，新 Range 请求可能早于旧请求释放文件句柄。
+        await using var stream = mount.Root.OpenFile(upath, FileMode.Open, FileAccess.Read, FileShare.Read);
         if (start > 0) stream.Seek(start, SeekOrigin.Begin);
         // 精确拷贝 [start, end] 区间字节 —— CopyToAsync 的第二个参数是缓冲区大小而非限制，
         // 若写超 ContentLength 会触发 "Response Content-Length mismatch" 500。

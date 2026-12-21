@@ -103,6 +103,9 @@ public sealed class OpenListCoreService : IDisposable
     /// <summary>编译期由 OpenList.Desktop.csproj 注入的 Server 输出程序集路径。</summary>
     private const string ServerPathMetadataKey = "OpenListServerPath";
 
+    /// <summary>编译期注入的运维 CLI（openlist）输出程序集路径，用于执行数据库迁移等命令。</summary>
+    private const string CliPathMetadataKey = "OpenListCliPath";
+
     /// <summary>环境变量覆盖核心路径，便于把桌面端指向任意构建产物调试。</summary>
     private const string ServerPathEnvVar = "OPENLIST_SERVER_PATH";
 
@@ -147,7 +150,41 @@ public sealed class OpenListCoreService : IDisposable
         var injected = ToLaunchablePath(CompileTimeServerPath());
         if (injected is not null) return injected;
 
-        return ProbeServerProjectOutput();
+        return ProbeProjectOutput("OpenList.Server", "OpenList.Server");
+    }
+
+    /// <summary>
+    /// 解析运维 CLI（openlist）可执行文件路径，供数据库迁移等操作使用。
+    /// 发布形态在桌面 exe 同级（bundle 根）或 cli/ 子目录；开发态取编译期注入的 Cli 输出。
+    /// </summary>
+    public string? ResolveCliPath()
+    {
+        var baseDir = AppContext.BaseDirectory;
+        string[] bundled =
+        [
+            Path.Combine(baseDir, "openlist.exe"),
+            Path.Combine(baseDir, "openlist"),
+            Path.Combine(baseDir, "cli", "openlist.exe"),
+            Path.Combine(baseDir, "cli", "openlist"),
+        ];
+        foreach (var c in bundled)
+        {
+            var full = Path.GetFullPath(c);
+            if (File.Exists(full)) return full;
+        }
+
+        var injected = ToLaunchablePath(CompileTimeCliPath());
+        if (injected is not null) return injected;
+
+        return ProbeProjectOutput("OpenList.Cli", "openlist");
+    }
+
+    private static string? CompileTimeCliPath()
+    {
+        var value = typeof(OpenListCoreService).Assembly
+            .GetCustomAttributes<AssemblyMetadataAttribute>()
+            .FirstOrDefault(a => a.Key == CliPathMetadataKey)?.Value;
+        return string.IsNullOrWhiteSpace(value) ? null : value;
     }
 
     /// <summary>读编译期注入的 Server 程序集路径；未注入（如旧构建产物）时返回 null。</summary>
@@ -188,34 +225,34 @@ public sealed class OpenListCoreService : IDisposable
     /// TFM 从目录结构读出来而不是写死，改 <c>TargetFramework</c> 后不用同步维护。
     /// 只对源码树内的开发态布局有效；发布形态下这些目录不存在，直接返回 null。
     /// </summary>
-    private static string? ProbeServerProjectOutput()
+    private static string? ProbeProjectOutput(string projectDirName, string assemblyName)
     {
         // AppContext.BaseDirectory = <repo>/src/OpenList.Desktop/bin/<Config>/<tfm>/
         var baseDir = AppContext.BaseDirectory;
         var configuration = Path.GetFileName(Path.GetFullPath(Path.Combine(baseDir, "..")));
         var srcDir = Path.GetFullPath(Path.Combine(baseDir, "..", "..", "..", ".."));
-        var serverBin = Path.Combine(srcDir, "OpenList.Server", "bin");
-        if (!Directory.Exists(serverBin)) return null;
+        var projectBin = Path.Combine(srcDir, projectDirName, "bin");
+        if (!Directory.Exists(projectBin)) return null;
 
         // 当前构建配置优先，其次其余配置（Debug / Release）
         var configs = new List<string>();
         if (!string.IsNullOrWhiteSpace(configuration)) configs.Add(configuration);
-        configs.AddRange(Directory.EnumerateDirectories(serverBin)
+        configs.AddRange(Directory.EnumerateDirectories(projectBin)
             .Select(Path.GetFileName)
             .Where(n => !string.IsNullOrWhiteSpace(n) && !configs.Contains(n, StringComparer.OrdinalIgnoreCase))
             .Select(n => n!));
 
         foreach (var config in configs)
         {
-            var configRoot = Path.Combine(serverBin, config);
+            var configRoot = Path.Combine(projectBin, config);
             if (!Directory.Exists(configRoot)) continue;
 
             foreach (var tfmDir in Directory.EnumerateDirectories(configRoot))
             {
                 foreach (var probe in new[]
                          {
-                             Path.Combine(tfmDir, "OpenList.Server.exe"),
-                             Path.Combine(tfmDir, "OpenList.Server"),
+                             Path.Combine(tfmDir, assemblyName + ".exe"),
+                             Path.Combine(tfmDir, assemblyName),
                          })
                 {
                     if (File.Exists(probe)) return probe;
@@ -334,6 +371,28 @@ public sealed class OpenListCoreService : IDisposable
             // 但 Kestrel 实际监听地址由 ASPNETCORE_URLS 决定，必须一并注入
             psi.Environment["OpenList__Scheme__HttpPort"] = _settings.HttpPort.ToString();
             psi.Environment["ASPNETCORE_URLS"] = $"http://0.0.0.0:{_settings.HttpPort}";
+
+            // 数据库后端：SQLite / PostgreSQL 切换由桌面端设置决定，
+            // 用环境变量覆盖 config/appsettings.json 里的 Database.*。
+            var db = _settings.Database;
+            psi.Environment["OpenList__Database__Type"] = db.IsPostgres ? "postgres" : "sqlite";
+            if (db.IsPostgres)
+            {
+                psi.Environment["OpenList__Database__Host"] = db.Host;
+                psi.Environment["OpenList__Database__Port"] = db.Port.ToString();
+                psi.Environment["OpenList__Database__User"] = db.User;
+                psi.Environment["OpenList__Database__Password"] = db.Password;
+                psi.Environment["OpenList__Database__Name"] = db.Name;
+            }
+            else
+            {
+                // 切回 SQLite 时清掉可能残留的 PostgreSQL 覆盖项，避免半套配置互相干扰。
+                psi.Environment.Remove("OpenList__Database__Host");
+                psi.Environment.Remove("OpenList__Database__Port");
+                psi.Environment.Remove("OpenList__Database__User");
+                psi.Environment.Remove("OpenList__Database__Password");
+                psi.Environment.Remove("OpenList__Database__Name");
+            }
 
             // 发布形态：把前端产物的绝对路径注入给核心，覆盖 appsettings.json 里的相对
             // DistDir（核心的工作目录是 data 目录，相对路径会解析错）。
