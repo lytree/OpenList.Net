@@ -22,6 +22,9 @@ public partial class SettingsViewModel : ViewModelBase
     private readonly OpenListApiClient _api;
     private readonly DatabaseMigrationService _migration;
 
+    /// <summary>避免失败回滚 / 初始化时给 LaunchOnSystemStartup 赋值反过来再次触发应用逻辑。</summary>
+    private bool _syncingAutostart;
+
     [ObservableProperty] private string _coreExePath = "";
     [ObservableProperty] private string _dataDir = "";
     [ObservableProperty] private int _httpPort = 5244;
@@ -125,6 +128,59 @@ public partial class SettingsViewModel : ViewModelBase
                             ?? Localizer.Languages[0];
     }
 
+    /// <summary>
+    /// 开机自启切换即生效（不必再点保存）；写入注册表后立刻回读校验，失败则把开关回滚到真实状态，
+    /// 避免界面显示已开启而注册表里其实什么都没写。
+    /// </summary>
+    partial void OnLaunchOnSystemStartupChanged(bool value)
+    {
+        if (_syncingAutostart || !AutostartHelper.IsSupported) return;
+
+        if (TryApplyAutostart(value, out var error))
+        {
+            _settings.LaunchOnSystemStartup = value;
+            _settings.Save();
+            StatusText = Localizer.Get(value ? "set.autostartOn" : "set.autostartOff");
+            _log.Info(LogSources.Settings,
+                Localizer.Get(value ? "set.autostartOnLog" : "set.autostartOffLog"));
+            return;
+        }
+
+        var actual = AutostartHelper.IsEnabled();
+        _syncingAutostart = true;
+        try { LaunchOnSystemStartup = actual; }
+        finally { _syncingAutostart = false; }
+
+        StatusText = Localizer.Format("set.autostartFailed", error);
+        _log.Error(LogSources.Settings, StatusText);
+    }
+
+    /// <summary>把开机自启写入/移出注册表，并回读确认确实生效。</summary>
+    private static bool TryApplyAutostart(bool enabled, out string error)
+    {
+        error = "";
+        try
+        {
+            if (enabled && AutostartHelper.GetStartupCommand() is null)
+            {
+                error = Localizer.Get("set.autostartNoCommand");
+                return false;
+            }
+            AutostartHelper.SetEnabled(enabled);
+            if (AutostartHelper.IsEnabled() != enabled)
+            {
+                error = Localizer.Get("set.autostartNotEffective");
+                return false;
+            }
+            return true;
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+            return false;
+        }
+    }
+
     /// <summary>语言即时生效（不必先点保存），并持久化到设置文件。</summary>
     partial void OnSelectedLanguageChanged(LanguageOption? value)
     {
@@ -224,31 +280,23 @@ public partial class SettingsViewModel : ViewModelBase
         _settings.AutoLogin = AutoLogin;
         _settings.RclonePath = string.IsNullOrWhiteSpace(RclonePath) ? "rclone" : RclonePath.Trim();
         _settings.Language = Localizer.Instance.Language;
+        _settings.LaunchOnSystemStartup = LaunchOnSystemStartup;
         _settings.Save();
 
-        // 开机自启
-        try
+        // 开机自启：幂等再落一次注册表（开关切换时已即时生效，这里兜底修正旧路径 / 被拦截后重试）。
+        if (AutostartHelper.IsSupported && !TryApplyAutostart(LaunchOnSystemStartup, out var autostartError))
         {
-            if (AutostartHelper.IsSupported)
-            {
-                var exe = Environment.ProcessPath;
-                if (LaunchOnSystemStartup && exe is not null)
-                    AutostartHelper.SetEnabled(true, exe);
-                else
-                    AutostartHelper.SetEnabled(false, "");
-            }
-            _settings.LaunchOnSystemStartup = LaunchOnSystemStartup;
-            StatusText = dbChanged && _core.Status == CoreStatus.Running
-                ? Localizer.Get("set.dbRestartHint")
-                : proxyChanged && _core.Status == CoreStatus.Running
-                    ? Localizer.Get("set.proxyRestartHint")
-                    : Localizer.Get("set.saved");
-            _log.Info(LogSources.Settings, Localizer.Get("set.savedLog"));
+            StatusText = Localizer.Format("set.autostartFailed", autostartError);
+            _log.Error(LogSources.Settings, StatusText);
+            return;
         }
-        catch (Exception ex)
-        {
-            StatusText = Localizer.Format("set.saveFailed", ex.Message);
-        }
+
+        StatusText = dbChanged && _core.Status == CoreStatus.Running
+            ? Localizer.Get("set.dbRestartHint")
+            : proxyChanged && _core.Status == CoreStatus.Running
+                ? Localizer.Get("set.proxyRestartHint")
+                : Localizer.Get("set.saved");
+        _log.Info(LogSources.Settings, Localizer.Get("set.savedLog"));
     }
 
     [RelayCommand]
