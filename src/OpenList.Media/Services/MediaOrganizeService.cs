@@ -1038,7 +1038,7 @@ public sealed class MediaOrganizeService : IMediaOrganizeService
 
                 if (batch.State == "running")
                 {
-                    foreach (var group in groups.Where(g => g.State == "running"))
+                    foreach (var group in groups.Where(g => g.State is "running" or "ready"))
                     {
                         foreach (var item in items.Where(i => i.GroupId == group.Id))
                         {

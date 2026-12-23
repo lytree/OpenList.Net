@@ -676,7 +676,9 @@ public class MediaOrganizeBatchTests
     }
 
     [Test]
-    public async Task Recovery_Marks_Unconfirmed_Move_For_Manual_Review_Without_Touching_Files()
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task Recovery_Marks_Unfinished_Group_For_Manual_Review_Without_Touching_Files(bool started)
     {
         await using var factory = new TestWebAppFactory();
         await factory.SeedStorageAsync();
@@ -692,8 +694,11 @@ public class MediaOrganizeBatchTests
         {
             var db = scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
             (await db.Set<MediaOrganizeBatch>().FirstAsync(x => x.Id == batchId)).State = "running";
-            (await db.Set<MediaOrganizeGroup>().FirstAsync(x => x.Id == groupId)).State = "running";
-            (await db.Set<MediaOrganizeItem>().FirstAsync(x => x.GroupId == groupId && x.Role == "video")).State = "moving";
+            if (started)
+            {
+                (await db.Set<MediaOrganizeGroup>().FirstAsync(x => x.Id == groupId)).State = "running";
+                (await db.Set<MediaOrganizeItem>().FirstAsync(x => x.GroupId == groupId && x.Role == "video")).State = "moving";
+            }
             await db.SaveChangesAsync();
         }
 
@@ -713,7 +718,7 @@ public class MediaOrganizeBatchTests
             var db = scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
             var video = await db.Set<MediaOrganizeItem>().AsNoTracking()
                 .FirstAsync(x => x.GroupId == groupId && x.Role == "video");
-            await Assert.That(video.State).IsEqualTo("failed");
+            await Assert.That(video.State).IsEqualTo(started ? "failed" : "stopped");
             await Assert.That(video.Error).IsEqualTo("interrupted");
         }
     }

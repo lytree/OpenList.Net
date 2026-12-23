@@ -255,6 +255,9 @@ public sealed class JellyfinClientTests
                 IsPaused = true,
             }))
                 await Assert.That(pause.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+            using (var noPosition = await tv.PostAsJsonAsync("/jellyfin/Sessions/Playing/Stopped",
+                new { ItemId = itemToken, MediaSourceId = sourceId }))
+                await Assert.That(noPosition.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
             state = await GetApiAsync(admin, $"/api/media/items/{seed.ItemId}/state");
             await Assert.That(state.GetProperty("data").GetProperty("progress_seconds").GetInt64()).IsEqualTo(40);
 

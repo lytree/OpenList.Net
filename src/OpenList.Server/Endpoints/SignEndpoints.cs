@@ -409,7 +409,7 @@ public static class SignEndpoints
             return Results.StatusCode(StatusCodes.Status400BadRequest);
         }
 
-        var result = await transcodes.GetSegmentAsync(plan, index, ctx.RequestAborted);
+        var result = await transcodes.GetSegmentAsync(plan, index, ctx.RequestAborted, ctx.Request.Query["player"].ToString());
         if (!result.Ok || result.Data is null)
         {
             ctx.Response.Headers.CacheControl = "no-store";

@@ -141,8 +141,8 @@ export const fsPlaybackPlan = (
   }, { timeout: 6000 })
 
 /** 释放某文件的按需转码会话（播放器卸载 / 切换源时调用，后端立即停编码进程）。 */
-export const fsReleasePlayback = (path: string): PResp<number> =>
-  http.post<number>("/fs/playback/release", { path }, { timeout: 4000 })
+export const fsReleasePlayback = (path: string, player: string): PResp<number> =>
+  http.post<number>("/fs/playback/release", { path }, { timeout: 4000, params: { player } })
 
 export const fsList = (
   path = "/",

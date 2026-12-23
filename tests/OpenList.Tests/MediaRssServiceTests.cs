@@ -168,6 +168,12 @@ public class MediaRssServiceTests
 
         // 任务完成后后台推进。
         fed.Tasks.Set("task-1", TaskState.Succeeded);
+        await SeedTransferAsync(check, TaskState.Running);
+        await svc1.ReconcileAsync();
+        await Assert.That((await check.MediaRssCandidates.AsNoTracking().SingleAsync()).State)
+            .IsEqualTo(MediaRssCandidateStates.Downloading);
+        (await check.BackgroundTasks.SingleAsync()).State = TaskState.Succeeded;
+        await check.SaveChangesAsync();
         await svc1.ReconcileAsync();
         var done = await check.MediaRssCandidates.AsNoTracking().SingleAsync();
         await Assert.That(done.State).IsEqualTo(MediaRssCandidateStates.Downloaded);
@@ -294,6 +300,7 @@ public class MediaRssServiceTests
         // 源恢复后检查成功会清空 LastError。
         fed.Fetcher.Throw = null;
         fed.Fetcher.Feed = new RssFetchResult("Demo Feed", []);
+        await Assert.That(await svc.CheckDueAsync()).IsEqualTo(0);
         var ok = await svc.CheckAsync(subId, apply: true, Admin);
         await Assert.That(ok.Code).IsEqualTo(RespCodes.Ok);
         var recovered = await ctx.MediaRssSubscriptions.AsNoTracking().SingleAsync();
@@ -341,6 +348,7 @@ public class MediaRssServiceTests
         using (var ctx2 = db.NewContext())
         {
             var svc2 = fed.NewService(ctx2);
+            await SeedTransferAsync(ctx2);
             await svc2.ReconcileAsync();
             var downloaded = await CandidateAsync(ctx2, candidateId);
             await Assert.That(downloaded.State).IsEqualTo(MediaRssCandidateStates.Downloaded);
@@ -526,6 +534,7 @@ public class MediaRssServiceTests
 
         // 下载完成 → 文件稳定（两次一致快照）→ 进入索引扫描。
         fed.Tasks.Set("task-1", TaskState.Succeeded);
+        await SeedTransferAsync(ctx);
         await svc.ReconcileAsync(); // downloading → downloaded
         fed.Fs.AddFile(stageDir, "Show.Name.S01E02.1080p.WEB-DL.mkv", 1000, fed.Time.UtcNow);
         await svc.ReconcileAsync(); // stable 1
@@ -612,6 +621,7 @@ public class MediaRssServiceTests
 
         // 整理明细（替身：录一条 video 明细指向已索引的 MediaFile）。
         var fileId = await ctx.MediaFiles.AsNoTracking().Select(f => f.Id).FirstAsync();
+        (await ctx.MediaFiles.SingleAsync(f => f.Id == fileId)).Path = "/lib/Show Name/Show.Name.S01E02.1080p.WEB-DL.mkv";
         await SeedOrganizeVideoItemAsync(ctx, libraryId, 78, 201, fileId);
 
         fed.Scans.State = "completed";
@@ -823,6 +833,7 @@ public class MediaRssServiceTests
         var stageDir = $"/staging/rss-{candidateId}";
 
         fed.Tasks.Set("task-1", TaskState.Succeeded);
+        await SeedTransferAsync(ctx);
         await svc.ReconcileAsync();
         await Assert.That((await CandidateAsync(ctx, candidateId)).State)
             .IsEqualTo(MediaRssCandidateStates.Downloaded);
@@ -1033,6 +1044,34 @@ public class MediaRssServiceTests
     }
 
     /// <summary>替身整理批次/分组/明细：核验扫描按明细里的 video 文件找到入库条目。</summary>
+    [Test]
+    public async Task Changed_Source_Discards_Previous_Fetch()
+    {
+        using var db = new TestDb();
+        using var ctx = db.NewContext();
+        var fed = new TestFeed();
+        var svc = fed.NewService(ctx);
+        var created = await svc.CreateAsync(SubRequest(autoDownload: true, tool: "aria2", staging: "/staging"), Admin);
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        fed.Fetcher.Gate = gate.Task;
+        fed.Fetcher.Feed = new RssFetchResult("Old", [It("Show.S01E02.1080p", "g", Enc("Show.S01E02.1080p"))]);
+        var pending = svc.CheckAsync(created.Data!.Id, true, Admin);
+        using var edit = db.NewContext();
+        (await edit.MediaRssSubscriptions.SingleAsync()).Url = "https://new.example/rss";
+        await edit.SaveChangesAsync();
+        gate.SetResult();
+        await Assert.That((await pending).Code).IsEqualTo(RespCodes.Conflict);
+        await Assert.That(await ctx.MediaRssCandidates.CountAsync()).IsEqualTo(0);
+        await Assert.That(fed.Offline.Requests.Count).IsEqualTo(0);
+    }
+
+    private static async Task SeedTransferAsync(OpenListDbContext ctx, TaskState state = TaskState.Succeeded)
+    {
+        ctx.BackgroundTasks.Add(new BackgroundTask { Id = "transfer-1", DedupeKey = "transfer:task-1",
+            Type = TaskType.Aria2Transfer, State = state });
+        await ctx.SaveChangesAsync();
+    }
+
     private static async Task SeedOrganizeVideoItemAsync(
         OpenListDbContext ctx, long libraryId, long batchId, long groupId, long fileId)
     {

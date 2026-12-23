@@ -1280,7 +1280,7 @@ internal static class ClientMediaEndpoints
             }, user, ct);
             await states.UpdateAsync(item.Id, new UpdateUserMediaStateReq { ProgressSeconds = seconds }, user, ct);
         }
-        else if (stopped)
+        else if (stopped && report.PositionTicks == 0)
         {
             await fileStates.UpdateAsync(file.Id, new UpdateFileWatchStateReq { PositionSeconds = 0 }, user, ct);
             await states.UpdateAsync(item.Id, new UpdateUserMediaStateReq { ProgressSeconds = 0 }, user, ct);

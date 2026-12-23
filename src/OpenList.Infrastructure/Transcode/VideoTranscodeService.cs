@@ -288,7 +288,7 @@ public sealed class VideoTranscodeService : IDisposable
     /// 前两次按正常窗口重来，第三次退化成「只编这一片」—— 单片起编虽然慢，但几乎不会再失败。
     /// </remarks>
     public async Task<VideoSegmentResult> GetSegmentAsync(
-        VideoTranscodePlan plan, int index, CancellationToken ct)
+        VideoTranscodePlan plan, int index, CancellationToken ct, string player = "")
     {
         var count = plan.SegmentCount;
         if (index < 0 || index >= count) return new VideoSegmentResult(false, "segment-out-of-range", null);
@@ -313,7 +313,7 @@ public sealed class VideoTranscodeService : IDisposable
             var session = await AttachAsync(
                 plan, index, attempt >= 2 ? 1 : window, count, directory, ct).ConfigureAwait(false);
 
-            session.Enter();
+            if (!session.Enter(player)) continue;
             try
             {
                 last = await session.WaitAsync(index, ct).ConfigureAwait(false);
@@ -367,13 +367,13 @@ public sealed class VideoTranscodeService : IDisposable
         => _sessions.TryRemove(new KeyValuePair<string, TranscodeSession>(session.Key, session));
 
     /// <summary>
-    /// 释放某个文件的全部按需转码会话（播放器卸载 / 切换源时由端点调用，不必等空闲宽限）。
+    /// 释放当前播放器独占的按需转码会话（播放器卸载 / 切换源时由端点调用，不必等空闲宽限）。
     /// </summary>
     /// <remarks>
     /// 只停编码进程并清理 staging；已经搬进缓存的分片保持不变，下次播放仍可命中。
     /// 没有活动会话时直接返回 0，不做文件探测。返回实际停止的会话数。
     /// </remarks>
-    public async Task<int> ReleaseAsync(string fullPath, CancellationToken ct)
+    public async Task<int> ReleaseAsync(string fullPath, CancellationToken ct, string player = "")
     {
         if (_sessions.IsEmpty) return 0;
         var resolved = await ResolveAsync(fullPath, ct).ConfigureAwait(false);
@@ -384,6 +384,7 @@ public sealed class VideoTranscodeService : IDisposable
         foreach (var candidate in _sessions.Values.ToArray())
         {
             if (!string.Equals(candidate.SourcePath, physical, StringComparison.Ordinal)) continue;
+            if (!candidate.ReleasePlayer(player)) continue;
             if (!_sessions.TryRemove(new KeyValuePair<string, TranscodeSession>(candidate.Key, candidate))) continue;
             await candidate.StopAsync("released").ConfigureAwait(false);
             stopped++;

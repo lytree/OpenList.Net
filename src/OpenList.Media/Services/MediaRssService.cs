@@ -141,7 +141,7 @@ public sealed class MediaRssService : IMediaRssService
     public async Task<Resp<List<RssSubscriptionView>>> ListAsync(User user, CancellationToken ct = default)
     {
         if (!user.IsAdmin()) return Resp<List<RssSubscriptionView>>.Fail("permission denied", RespCodes.Forbidden);
-        var subs = await _db.MediaRssSubscriptions.AsNoTracking().OrderByDescending(s => s.Id).Take(200).ToListAsync(ct);
+        var subs = await _db.MediaRssSubscriptions.AsNoTracking().OrderByDescending(s => s.Id).ToListAsync(ct);
         return Resp<List<RssSubscriptionView>>.Ok(await ToViewsAsync(subs, ct));
     }
 
@@ -280,7 +280,7 @@ public sealed class MediaRssService : IMediaRssService
             if (apply)
             {
                 var tracked = await _db.MediaRssSubscriptions.FirstOrDefaultAsync(s => s.Id == id, ct);
-                if (tracked is not null)
+                if (tracked is not null && tracked.UpdatedAt == subscription.UpdatedAt && tracked.Url == subscription.Url)
                 {
                     tracked.LastError = error;
                     tracked.UpdatedAt = _time.GetUtcNow();
@@ -320,6 +320,15 @@ public sealed class MediaRssService : IMediaRssService
         {
             var sub = await _db.MediaRssSubscriptions.FirstOrDefaultAsync(s => s.Id == id, ct);
             if (sub is null) return Resp<RssCheckResult>.Fail("subscription not found", RespCodes.NotFound);
+            await _db.Entry(sub).ReloadAsync(ct);
+            if (_db.Entry(sub).State == EntityState.Detached || sub.Url != subscription.Url ||
+                sub.Enabled != subscription.Enabled || sub.AutoDownload != subscription.AutoDownload ||
+                sub.AutoOrganize != subscription.AutoOrganize || sub.LibraryId != subscription.LibraryId ||
+                sub.DownloadTool != subscription.DownloadTool || sub.StagingDirectory != subscription.StagingDirectory ||
+                sub.IncludeKeywords != subscription.IncludeKeywords || sub.ExcludeKeywords != subscription.ExcludeKeywords ||
+                sub.Preset != subscription.Preset || sub.Pattern != subscription.Pattern ||
+                (user.Id == User.SystemUserId && !sub.Enabled))
+                return Resp<RssCheckResult>.Fail("subscription changed during fetch", RespCodes.Conflict);
             var now = _time.GetUtcNow();
             var libraryIndex = await MediaRssMatcher.LoadLibraryIndexAsync(_db, sub.LibraryId, ct);
             var existingKeys = (await _db.MediaRssCandidates.AsNoTracking()
@@ -696,7 +705,7 @@ public sealed class MediaRssService : IMediaRssService
         var subs = await _db.MediaRssSubscriptions.AsNoTracking()
             .Where(s => s.Enabled)
             .OrderBy(s => s.Id)
-            .Select(s => new { s.Id, s.LastCheckedAt, s.CreatedAt, s.CheckIntervalMinutes })
+            .Select(s => new { s.Id, s.LastCheckedAt, s.LastError, s.UpdatedAt, s.CheckIntervalMinutes })
             .ToListAsync(ct);
         var now = _time.GetUtcNow();
         var checkedCount = 0;
@@ -704,7 +713,8 @@ public sealed class MediaRssService : IMediaRssService
         {
             ct.ThrowIfCancellationRequested();
             var interval = TimeSpan.FromMinutes(Math.Clamp(sub.CheckIntervalMinutes, 5, 10080));
-            var due = sub.LastCheckedAt is null || now - sub.LastCheckedAt.Value >= interval;
+            var lastAttempt = sub.LastError is null ? sub.LastCheckedAt : sub.UpdatedAt;
+            var due = lastAttempt is null || now - lastAttempt.Value >= interval;
             if (!due) continue;
             try
             {
@@ -850,6 +860,16 @@ public sealed class MediaRssService : IMediaRssService
                     case TaskState.Running:
                         return;
                     case TaskState.Succeeded:
+                        // RSS 使用 DeleteOnUploadSucceed，所有工具均需等待独立转存任务。
+                        var transfer = await _db.BackgroundTasks.AsNoTracking()
+                            .SingleOrDefaultAsync(t => t.DedupeKey == "transfer:" + c.DownloadTaskId, ct);
+                        if (transfer?.State is TaskState.Pending or TaskState.Running or TaskState.Canceling) return;
+                        if (transfer?.State != TaskState.Succeeded)
+                        {
+                            await FailAsync(c, transfer is null ? MediaRssReasons.TaskMissing : MediaRssReasons.DownloadFailed,
+                                transfer?.Error ?? (transfer is null ? "transfer task missing" : "transfer failed or cancelled"), now, ct);
+                            return;
+                        }
                         c.State = MediaRssCandidateStates.Downloaded;
                         c.Reason = null;
                         c.Error = null;
@@ -1266,25 +1286,20 @@ public sealed class MediaRssService : IMediaRssService
         long? itemId = null;
         if (c.OrganizeBatchId is long batchId)
         {
-            var videoFileIds = await _db.Set<MediaOrganizeItem>().AsNoTracking()
-                .Where(i => i.BatchId == batchId && i.Role == "video" && i.FileId != null)
-                .Select(i => i.FileId!.Value)
-                .Distinct()
+            var expected = await _db.Set<MediaOrganizeItem>().AsNoTracking()
+                .Where(i => i.BatchId == batchId && i.Role == "video")
+                .Select(i => new { i.FileId, i.Target })
                 .ToListAsync(ct);
-            if (videoFileIds.Count > 0)
-            {
-                var file = await _db.MediaFiles.AsNoTracking()
-                    .Where(f => videoFileIds.Contains(f.Id))
-                    .Select(f => new { f.ItemId })
-                    .FirstOrDefaultAsync(ct);
-                if (file is not null)
-                {
-                    var belongs = await _db.MediaItems.AsNoTracking().AnyAsync(i => i.Id == file.ItemId && i.LibraryId == libraryId, ct);
-                    if (belongs) itemId = file.ItemId;
-                }
-            }
+            var ids = expected.Select(i => i.FileId ?? 0).ToArray();
+            var actual = await (from file in _db.MediaFiles.AsNoTracking()
+                                join item in _db.MediaItems on file.ItemId equals item.Id
+                                where ids.Contains(file.Id) && item.LibraryId == libraryId
+                                select new { file.Id, file.Path, file.ItemId }).ToDictionaryAsync(f => f.Id, ct);
+            if (expected.Count > 0 && expected.All(i => i.FileId is long id &&
+                    actual.TryGetValue(id, out var file) && file.Path == i.Target))
+                itemId = actual[ids[0]].ItemId;
         }
-        if (itemId is null && !string.IsNullOrWhiteSpace(c.StageDirectory))
+        else if (!string.IsNullOrWhiteSpace(c.StageDirectory))
         {
             var prefix = c.StageDirectory.TrimEnd('/') + "/";
             var stagedFile = await _db.MediaFiles.AsNoTracking()
@@ -1858,9 +1873,8 @@ public sealed class MediaRssService : IMediaRssService
         foreach (var sub in subs)
         {
             var list = bySub.GetValueOrDefault(sub.Id) ?? [];
-            var next = sub.LastCheckedAt is null
-                ? (DateTimeOffset?)null
-                : sub.LastCheckedAt.Value.AddMinutes(sub.CheckIntervalMinutes);
+            var lastAttempt = sub.LastError is null ? sub.LastCheckedAt : sub.UpdatedAt;
+            var next = lastAttempt?.AddMinutes(sub.CheckIntervalMinutes);
             views.Add(new RssSubscriptionView
             {
                 Id = sub.Id,

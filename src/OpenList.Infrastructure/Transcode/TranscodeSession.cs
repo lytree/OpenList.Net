@@ -126,19 +126,35 @@ internal sealed class TranscodeSession
         }
     }
 
+    private readonly HashSet<string> _players = new(StringComparer.Ordinal);
+    private bool _released;
+
+    public bool ReleasePlayer(string player)
+    {
+        lock (_lock)
+        {
+            if (!_players.Remove(player) || _players.Count != 0) return false;
+            _released = true;
+            return true;
+        }
+    }
+
     /// <summary>
     /// 有人要看这个分片：消费者 +1，取消上一位离开时定的宽限计时，第一次访问时启动流水线。
     /// </summary>
-    public void Enter()
+    public bool Enter(string player = "")
     {
-        Interlocked.Increment(ref _consumers);
         lock (_lock)
         {
+            if (_released) return false;
+            _players.Add(player);
+            Interlocked.Increment(ref _consumers);
             _idle?.Cancel();
             _idle?.Dispose();
             _idle = null;
             // 惰性启动：ConcurrentDictionary.GetOrAdd 的落选实例永远不会被 Enter，也就不会白占一个并发槽。
             _pipeline ??= Task.Run(RunAsync);
+            return true;
         }
     }
 

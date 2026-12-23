@@ -185,6 +185,8 @@ export default defineComponent({
     const metricsSummary = ref<PlaybackInfoMetrics>(loadPlaybackMetrics(metricsKey()))
     let metricsPath = metricsKey()
     /** 本会话是否起过转码（HLS / 转封装 / 仅音频）；退出或换源时要显式释放会话。 */
+    const newPlayerId = () => crypto.getRandomValues(new Uint32Array(4)).join("-")
+    let playerId = newPlayerId()
     let hadTranscode = false
     let activeFilePath = props.filePath
     let coldStartAt = 0
@@ -196,7 +198,8 @@ export default defineComponent({
 
     function releaseTranscode(path: string) {
       if (!path) return
-      void fsReleasePlayback(path).catch(() => undefined)
+      void fsReleasePlayback(path, playerId).catch(() => undefined)
+      playerId = newPlayerId()
     }
 
     function noteMetric(kind: PlaybackMetricKind, value: number) {
@@ -413,7 +416,9 @@ export default defineComponent({
       if (props.poster) lazy.setAttribute("poster", props.poster)
       lazy.setAttribute("type", sourceMimeType(src))
       // dash.js 的 CMCD 模块需要绝对地址才能解析清单 URL。
-      lazy.setAttribute("src", new URL(src, document.baseURI).href)
+      const sourceUrl = new URL(src, document.baseURI)
+      if (!stream && id !== "original") sourceUrl.searchParams.set("player", playerId)
+      lazy.setAttribute("src", sourceUrl.href)
       // lazy-video 异步选择原生 video 或流媒体适配器，事件由实际媒体元素发出。
       observer = new MutationObserver(() => {
         const media = lazy.firstElementChild

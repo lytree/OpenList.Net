@@ -743,7 +743,7 @@ public sealed class BackupScheduleService
         OffsiteFile = run.OffsiteFile,
         OffsiteError = run.OffsiteError,
         OffsitePruned = run.OffsitePruned,
-        CanRetryOffsite = run.LocalVerified && run.LocalFile is not null &&
+        CanRetryOffsite = run.LocalVerified && !run.LocalPruned && File.Exists(run.LocalFile) &&
                           plan?.OffsiteDirectory is not null && run.OffsiteState != "verified",
     };
 
