@@ -302,9 +302,8 @@ public sealed class MountFileSystem : FileSystem
         var emitted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var child in fs.EnumeratePaths(rel, searchPattern, searchOption, searchTarget))
         {
-            var item = path == UPath.Root ? child : path.Combine(child.GetName());
-            if (emitted.Add(item.GetName()))
-                yield return item;
+            var item = MapMountedChild(path, rel, child);
+            if (emitted.Add(item.FullName)) yield return item;
         }
 
         // 子挂载点也要补进列表：/a 处已有存储、又在其下挂了 /a/b 时，
@@ -320,7 +319,23 @@ public sealed class MountFileSystem : FileSystem
         }
     }
 
-    /// <summary>通配符匹配（<c>*</c> 任意多字符、<c>?</c> 单字符）。</summary>
+    /// <summary>
+    /// 把驱动返回的路径映射到挂载根下的完整路径。递归枚举时驱动返回的是带相对前缀的
+    /// 子路径（如 <c>/src/sub/c.txt</c>），必须保留完整的相对段，不能只取文件名。
+    /// </summary>
+    private static UPath MapMountedChild(UPath mountPath, UPath mountRelative, UPath child)
+    {
+        if (mountPath == UPath.Root) return child;
+        var full = child.ToString();
+        if (mountRelative == UPath.Root)
+            return mountPath.Combine(full.TrimStart('/'));
+        var rel = mountRelative.ToString().TrimEnd('/');
+        if (full.StartsWith(rel + "/", StringComparison.OrdinalIgnoreCase))
+            return mountPath.Combine(full[(rel.Length + 1)..]);
+        return mountPath.Combine(child.GetName());
+    }
+
+    /// <summary>通配符匹配（<c>*</c> 任意多字符，<c>?</c> 单字符）。</summary>
     private static bool MatchesPattern(string name, string pattern)
     {
         if (string.IsNullOrEmpty(pattern) || pattern == "*") return true;

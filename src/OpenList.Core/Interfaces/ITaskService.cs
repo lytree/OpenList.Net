@@ -117,6 +117,31 @@ public interface ITaskService
     Task<string> CreateAsync(TaskType type, Func<IProgress<TaskProgress>, CancellationToken, Task> work, CancellationToken ct = default, long ownerId = 0);
 
     /// <summary>
+    /// 创建带恢复元数据的任务：保存参数快照 / 外部任务 id / 去重键，工作负载可写检查点。
+    /// 指定 <see cref="TaskCreateOptions.DedupeKey"/> 且已有同键记录时直接返回已有任务 id。
+    /// </summary>
+    Task<string> CreateAsync(TaskType type, TaskCreateOptions options,
+        Func<ITaskContext, CancellationToken, Task> work, CancellationToken ct = default);
+
+    /// <summary>
+    /// 人工处理「待确认」任务：确认已完成、确认按原参数重试，或确认删除源文件（仅移动任务）。
+    /// 返回处理后的最新任务信息（完成 → 成功；重试 / 删源 → 排队中）。
+    /// </summary>
+    Task<Resp<TaskInfo>> ConfirmAsync(TaskType type, string tid, TaskConfirmDecision decision, CancellationToken ct = default);
+
+    /// <summary>
+    /// 手动重新对账一条任务（只读核对现状，不直接覆盖或删除）：用于「待确认」「等待重新对账」
+    /// 或不可恢复任务在用户处理后重新检查。
+    /// </summary>
+    Task<Resp<TaskInfo>> RecheckAsync(TaskType type, string tid, CancellationToken ct = default);
+
+    /// <summary>
+    /// 列出所有类型中等待人工确认（重启对账进入 <see cref="TaskRecoveryState.NeedsConfirmation"/>）的任务，
+    /// 按结束时间倒序；调用方负责按归属过滤。
+    /// </summary>
+    Task<Resp<List<TaskInfo>>> PendingAsync(CancellationToken ct = default);
+
+    /// <summary>
     /// 启动期恢复：把持久化的任务记录读回内存，让服务重启后仍能查询历史任务。
     /// <para>
     /// 重启时仍未完成的任务（等待中/执行中/取消中）的工作负载已随进程丢失、无法续跑，
@@ -144,6 +169,12 @@ public sealed class TaskInfo
 
     /// <summary>数值化状态，供前端读取（见 <see cref="TaskState"/>）。</summary>
     public TaskState State { get; set; } = TaskState.Pending;
+
+    /// <summary>重启对账结果（None / Reconciled / NeedsConfirmation / Unrecoverable / Reconciling / RetryLater）。</summary>
+    public TaskRecoveryState Recovery { get; set; } = TaskRecoveryState.None;
+
+    /// <summary>重启对账说明（原因、处理建议或恢复备注），可为空。</summary>
+    public string? RecoveryMessage { get; set; }
 
     /// <summary>UI 中展示的可读状态文案（如 "pending"、"running"）。</summary>
     public string Status => State.ToString().ToLowerInvariant();

@@ -417,6 +417,24 @@ export default defineComponent({
     const currentFileIndex = computed(() =>
       files.value.findIndex((file) => file.id === playing.value?.id),
     )
+
+    /** 正在播放文件所在分组的其它版本：播放失败时可从提示条直接换一个版本重试。 */
+    const playingVersions = computed(() => {
+      const file = playing.value
+      if (!file) return []
+      const options = episodeGroups(files.value).find(([, entries]) => entries.some((entry) => entry.id === file.id))?.[1]
+      if (!options || options.length < 2) return []
+      return options.map((option) => ({
+        id: option.id,
+        label: `${option.path.split("/").pop() ?? option.path}${option.resolution ? ` · ${option.resolution}` : ""}`,
+      }))
+    })
+
+    function onVersionChange(fileId: number) {
+      const file = files.value.find((entry) => entry.id === fileId)
+      if (!file || file.id === playing.value?.id) return
+      void play(file)
+    }
     const nextFile = computed<MediaFile | null>(() => {
       const index = currentFileIndex.value
       return index >= 0 ? (files.value[index + 1] ?? null) : null
@@ -730,6 +748,8 @@ export default defineComponent({
             onCompleted={onCompleted} onEnded={onEnded}
             onPrev={onPrev}
             onNext={onNext}
+            versions={playingVersions.value}
+            onVersionChange={onVersionChange}
             immersive={true}
             onClose={exitImmersive}
           />
@@ -938,6 +958,8 @@ export default defineComponent({
               onCompleted={onCompleted} onEnded={onEnded}
               onPrev={onPrev}
               onNext={onNext}
+              versions={playingVersions.value}
+              onVersionChange={onVersionChange}
               onClose={() => layout.value === "cinema" ? (layout.value = "player") : closePlayer()}
             />
           )}

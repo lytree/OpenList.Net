@@ -26,9 +26,19 @@ import DanmakuLayer from "./DanmakuLayer"
 import DanmakuPanel from "./DanmakuPanel"
 import QualityPanel from "./QualityPanel"
 import type { PlayerSubtitleTrack } from "./types"
-import { fsPlaybackPlan, resolveVideo, type VideoQualityOption, type VideoQualitiesData } from "~/api/fs"
+import { fsPlaybackPlan, fsReleasePlayback, resolveVideo, type PlaybackPlanData, type VideoQualityOption, type VideoQualitiesData } from "~/api/fs"
 import { detectPlaybackCapabilities, extractSignFromSource, resolveInitialQuality, resolveOriginalSource, sourceMimeType } from "./playbackPlan"
 import { sourceForAttempt, SWITCH_RETRY_DELAYS } from "./playbackSource"
+import PlaybackInfoPanel from "./PlaybackInfoPanel"
+import {
+  buildPlaybackDiagnosticText,
+  buildPlaybackInfo,
+  classifyPlaybackFailure,
+  type PlaybackFailureCode,
+  type PlaybackInfoMetrics,
+  type PlaybackInfoSnapshot,
+} from "./playbackInfo"
+import { loadPlaybackMetrics, recordPlaybackMetric, type PlaybackMetricKind } from "./playbackMetrics"
 import { useSpritePreview } from "./useSpritePreview"
 import { createPlayerShortcuts } from "./usePlayerShortcuts"
 import { subtitleCssVars } from "./subtitleStyle"
@@ -77,6 +87,11 @@ export default defineComponent({
      * 用计数器而不是布尔：同一次换源可能连续重试多次，每次都要生效。
      */
     reloadKey: { type: Number, default: 0 },
+    /** 外部要求执行一次播放信息里的操作（换用备用方案等），`seq` 变化即触发。 */
+    command: {
+      type: Object as PropType<{ id: string; seq: number } | null>,
+      default: null,
+    },
   },
   emits: {
     /** 元数据加载完，片长已知。 */
@@ -88,8 +103,8 @@ export default defineComponent({
     paused: (_seconds: number) => true,
     progressResume: () => true,
     ended: () => true,
-    /** 所有恢复手段都失败：参数是最接近的原因文本（可能为空）。 */
-    error: (_reason: string) => true,
+    /** 所有恢复手段都失败：参数是失败原因码与仍可手动切换的备选方式。 */
+    error: (_code: string, _alternatives?: string[]) => true,
     /** 某档清晰度播不了，已自动退回原画（参数是失败的档位 id）。 */
     qualityFallback: (_qualityId: string) => true,
     /** 请求切换宽屏；真正的状态写回由父组件完成。 */
@@ -156,6 +171,102 @@ export default defineComponent({
       attempt: 0,
     }
 
+    // ---- 播放信息 / 实测指标 / 失败处理 ----------------------------------
+    const infoOpen = ref(false)
+    /** 最近一次 `/fs/playback_plan` 的决策结果（含编码、音轨、原因码），未成功时为 null。 */
+    const planData = ref<PlaybackPlanData | null>(null)
+    /** 计划不可用 / 请求失败的原因码。 */
+    const planUnavailable = ref<string | null>(null)
+    /** 最终失败时的原因与所在档位；成功起播或重新加载后清空。 */
+    const failure = ref<{ code: PlaybackFailureCode; qualityId: string } | null>(null)
+    /** 本次换源已经自动重试的次数。 */
+    const attemptUsed = ref(0)
+    const metricsKey = () => (props.fileId > 0 ? "file." + props.fileId : props.filePath ? "path." + props.filePath : "")
+    const metricsSummary = ref<PlaybackInfoMetrics>(loadPlaybackMetrics(metricsKey()))
+    let metricsPath = metricsKey()
+    /** 本会话是否起过转码（HLS / 转封装 / 仅音频）；退出或换源时要显式释放会话。 */
+    let hadTranscode = false
+    let activeFilePath = props.filePath
+    let coldStartAt = 0
+    let firstFramePending = false
+    let resumePending = false
+    let resumeTarget = 0
+    let seekStartedAt = 0
+    const nowMs = () => (typeof performance !== "undefined" ? performance.now() : Date.now())
+
+    function releaseTranscode(path: string) {
+      if (!path) return
+      void fsReleasePlayback(path).catch(() => undefined)
+    }
+
+    function noteMetric(kind: PlaybackMetricKind, value: number) {
+      if (!metricsPath) return
+      metricsSummary.value = recordPlaybackMetric(metricsPath, kind, value)
+    }
+
+    /** 首帧到达（只记第一次）：冷启动首帧耗时与续播落点偏差。 */
+    function noteFirstFrame() {
+      if (!firstFramePending) return
+      firstFramePending = false
+      noteMetric("first_frame", Math.max(0, nowMs() - coldStartAt))
+      if (resumePending) {
+        resumePending = false
+        const actual = player?.currentTime ?? 0
+        noteMetric("resume", Math.abs(actual - resumeTarget))
+      }
+    }
+
+    function currentSubtitleTrack(): { label: string | null; language: string | null } | null {
+      const track = remoteTracks.find((el) => playbackTrack(el).mode === "showing")
+      return track ? { label: track.label || null, language: track.srclang || null } : null
+    }
+
+    /** 当前状态整理成的播放信息快照（面板与诊断共用，渲染时现算以保证轨道选择最新）。 */
+    function infoSnapshot(): PlaybackInfoSnapshot {
+      return buildPlaybackInfo({
+        plan: planData.value,
+        planUnavailable: planUnavailable.value,
+        qualityId: qualityId.value,
+        qualityMode: qualityMode.value,
+        qualityReason: qualityReason.value,
+        probe: probe.value,
+        qualities: qualities.value,
+        audioIndex: audioIndex.value,
+        burnIndex: burnIndex.value,
+        subtitle: currentSubtitleTrack(),
+        failure: failure.value,
+        attempts: attemptUsed.value,
+        maxAttempts: SWITCH_RETRY_DELAYS.length,
+        sessionId: planData.value?.sessionId ?? null,
+        metrics: metricsSummary.value,
+      })
+    }
+
+    /** 失败后仍可手动换用的备选方式（排除当前失败档位，仅列出服务端确认可用的）。 */
+    function fallbackActions(failedId: string): string[] {
+      const ids: string[] = []
+      const plan = planData.value
+      const usable = Boolean(plan?.ok && plan.available)
+      if (failedId !== "original") ids.push("original")
+      if (usable && plan?.mode === "remux" && failedId !== "remux") ids.push("remux")
+      if (usable && plan?.mode === "audio_transcode" && failedId !== "audio") ids.push("audio")
+      if (qualities.value.length > 0 && failedId !== "auto" && !qualities.value.some((entry) => entry.id === failedId)) {
+        ids.push("auto")
+      }
+      return ids.filter((id, index) => ids.indexOf(id) === index)
+    }
+
+    /** 播放信息面板 / 失败横幅触发的操作。 */
+    function runInfoAction(id: string) {
+      if (id === "retry") {
+        reloadSource()
+        return
+      }
+      if (id === "original" || id === "remux" || id === "audio" || id === "auto" || qualities.value.some((entry) => entry.id === id)) {
+        applyQuality(id)
+      }
+    }
+
     function requestPlay(p: HTMLVideoElement) {
       void p.play()?.catch((error: unknown) => {
         if ((error as { name?: string })?.name === "NotAllowedError" && !p.muted) {
@@ -184,6 +295,9 @@ export default defineComponent({
     }
 
     async function openSource() {
+      if (hadTranscode && activeFilePath) releaseTranscode(activeFilePath)
+      hadTranscode = false
+      activeFilePath = props.filePath
       const ticket = ++qualityRequest
       ++switchSeq
       waitingForSource = true
@@ -197,6 +311,17 @@ export default defineComponent({
       burnIndex.value = -1
       qualityMode.value = suggested.value = qualityId.value = "original"
       qualityReason.value = null
+      planData.value = null
+      planUnavailable.value = null
+      failure.value = null
+      attemptUsed.value = 0
+      infoOpen.value = false
+      metricsPath = metricsKey()
+      metricsSummary.value = loadPlaybackMetrics(metricsPath)
+      coldStartAt = nowMs()
+      firstFramePending = true
+      resumePending = false
+      resumeTarget = 0
 
       // 游客媒体流沿用媒体库授权，不能改走文件门面的 /p 地址。
       if (props.filePath && !props.src.includes("/api/media/items/")) {
@@ -206,9 +331,19 @@ export default defineComponent({
         }).catch(() => null)
         if (ticket !== qualityRequest) return
         const plan = resp?.code === 200 ? resp.data : null
+        if (plan) {
+          planData.value = plan
+          if (!plan.ok) planUnavailable.value = plan.reason ?? "unavailable"
+          else if (!plan.available) {
+            planUnavailable.value = plan.reasons?.find((reason) => reason.endsWith("-unavailable")) ?? "unavailable"
+          }
+        } else {
+          planUnavailable.value = "request-failed"
+        }
         if (plan?.ok && plan.available && plan.url) {
           if (plan.mode === "remux" || plan.mode === "audio_transcode") {
             qualityId.value = plan.mode === "remux" ? "remux" : "audio"
+            hadTranscode = true
             plannedStream = {
               id: qualityId.value,
               url: resolveOriginalSource(props.src, plan),
@@ -217,6 +352,7 @@ export default defineComponent({
           } else if (plan.mode === "video_transcode") {
             hlsSource = plan.url
             qualityId.value = plan.qualityId ? resolveInitialQuality(plan) : "auto"
+            hadTranscode = true
           }
         }
       }
@@ -288,7 +424,7 @@ export default defineComponent({
       })
       observer.observe(lazy, { childList: true })
       mount.replaceChildren(lazy)
-      loadTimer = window.setTimeout(() => onSourceError(context.seq), 15000)
+      loadTimer = window.setTimeout(() => onSourceError(context.seq, true), 15000)
     }
 
     function detachMedia() {
@@ -305,14 +441,16 @@ export default defineComponent({
      * 源出错：同一档按预算重试 → 仍失败则退回原画（上一可用档）→ 最后才报错。
      * 全程不销毁外壳，用户不会因为一次换源失败被赶出播放器。
      */
-    function onSourceError(seq: number) {
+    function onSourceError(seq: number, timedOut = false) {
       const p = player
       if (seq !== switchSeq) return
       const context = active
+      const code = classifyPlaybackFailure(timedOut ? null : p?.error ?? null, timedOut)
 
       if (context.attempt < SWITCH_RETRY_DELAYS.length) {
         const delay = SWITCH_RETRY_DELAYS[context.attempt] ?? 0
         context.attempt += 1
+        attemptUsed.value = context.attempt
         // 出错后 tech 可能已经把当前位置重置为 0：保留出错前更靠后的那个位置
         context.restore = Math.max(context.restore, p?.currentTime || 0)
         window.setTimeout(() => {
@@ -341,13 +479,24 @@ export default defineComponent({
         applyQuality(mode)
         return
       }
-      emit("error", p?.error?.message ?? "")
+      // 重试预算已用完，所有自动降级都失败：记录明确原因与仍可手动换用的备选方式。
+      attemptUsed.value = context.attempt
+      failure.value = { code, qualityId: context.qualityId }
+      emit("error", code, fallbackActions(context.qualityId))
     }
 
     /** 切清晰度：换源后回到同一秒继续播；同档重复点不动作。 */
     function applyQuality(id: string) {
       qualityOpen.value = false
       if (id === qualityId.value) return
+      if (id === "original") {
+        if (hadTranscode && activeFilePath) {
+          releaseTranscode(activeFilePath)
+          hadTranscode = false
+        }
+      } else {
+        hadTranscode = true
+      }
       qualityId.value = id
 
       switchSource(id, { consumeStart: true })
@@ -356,6 +505,8 @@ export default defineComponent({
     /** 外部「重试」：按当前档位重新加载，位置与播放态保持。 */
     function reloadSource() {
       const p = player
+      failure.value = null
+      attemptUsed.value = 0
       switchSource(qualityId.value, {
         // 出错后 tech 的 currentTime 可能已经是 0：退回父组件给的续播位置，
         // 免得「点重试」变成「从头再看一遍」。
@@ -637,6 +788,20 @@ export default defineComponent({
       syncTracks()
       sprite.ensure()
       applyRotation()
+      /** 等到下一帧真正呈现（有 rVFC 用 rVFC，否则退回 loadeddata / 立即回调）。 */
+      const onFrame = (cb: () => void) => {
+        const media = p as HTMLVideoElement & { requestVideoFrameCallback?: (callback: () => void) => number }
+        if (typeof media.requestVideoFrameCallback === "function") {
+          try {
+            media.requestVideoFrameCallback(() => cb())
+            return
+          } catch {
+            // 个别环境注册失败时退回事件
+          }
+        }
+        if (p.readyState >= 2) cb()
+        else p.addEventListener("loadeddata", cb, { once: true, signal })
+      }
       on("loadedmetadata", () => {
         if (player !== p || active.seq !== switchSeq) return
         waitingForSource = false
@@ -646,6 +811,8 @@ export default defineComponent({
         if (!startAtConsumed) {
           // 只有「上次看到一半」才续播：太靠前（<5s）或已经接近结尾（<10s）都从头开始。
           if (props.startAt > 5 && length > 0 && props.startAt < length - 10) {
+            resumePending = true
+            resumeTarget = props.startAt
             try {
               p.currentTime = props.startAt
             } catch {
@@ -683,16 +850,35 @@ export default defineComponent({
       })
 
       on("seeking", () => {
-        if (player === p && !waitingForSource) emit("seek")
+        if (player !== p || waitingForSource) return
+        seekStartedAt = nowMs()
+        emit("seek")
+      })
+      on("seeked", () => {
+        if (player !== p || waitingForSource || seekStartedAt <= 0) return
+        const startedAt = seekStartedAt
+        seekStartedAt = 0
+        onFrame(() => {
+          if (player !== p) return
+          noteMetric("seek", Math.max(0, nowMs() - startedAt))
+        })
       })
       on("pause", () => {
         if (player === p && !waitingForSource && !p.ended && (p?.currentTime || 0) > 0) emit("paused", p?.currentTime || 0)
       })
-      on("playing", () => emit("progressResume"))
+      on("loadeddata", () => {
+        if (player === p) noteFirstFrame()
+      })
+      on("playing", () => {
+        noteFirstFrame()
+        if (failure.value) failure.value = null
+        emit("progressResume")
+      })
       on("ended", () => {
         if (player === p && !waitingForSource) emit("ended")
       })
       p.addEventListener("error", () => onSourceError(context.seq), { signal, once: true })
+      onFrame(() => noteFirstFrame())
     }
 
     function handleKey(event: KeyboardEvent) {
@@ -733,6 +919,15 @@ export default defineComponent({
       () => reloadSource(),
     )
 
+    // 父组件转发的播放信息操作（失败横幅里的备用方案按钮等）。
+    watch(
+      () => props.command?.seq,
+      () => {
+        const id = props.command?.id
+        if (id) runInfoAction(id)
+      },
+    )
+
     watch(
       () => props.poster,
       (poster) => {
@@ -765,6 +960,8 @@ export default defineComponent({
         if (length <= 0 || value >= length - 10) return
         // 用户已经自己开始看了就别抢回续播点
         if ((p?.currentTime ?? 0) > 5) return
+        resumePending = true
+        resumeTarget = value
         try {
           p.currentTime = value
         } catch {
@@ -782,6 +979,8 @@ export default defineComponent({
     onBeforeUnmount(() => {
       ++qualityRequest
       ++switchSeq
+      if (hadTranscode && activeFilePath) releaseTranscode(activeFilePath)
+      hadTranscode = false
       sprite.dispose()
       resizeObserver?.disconnect()
       resizeObserver = null
@@ -813,7 +1012,7 @@ export default defineComponent({
         onMouseenter={() => (hovering.value = true)}
         onMouseleave={() => (hovering.value = false)}
         onPointerdown={(event: PointerEvent) => {
-          if (event.composedPath().some(el => el instanceof HTMLElement && el.matches("button,input,select,.ol-stage-actions,.ol-danmaku-panel,.ol-quality-panel,.ol-play-tools,media-time-slider"))) return
+          if (event.composedPath().some(el => el instanceof HTMLElement && el.matches("button,input,select,.ol-stage-actions,.ol-danmaku-panel,.ol-quality-panel,.ol-playback-info-panel,.ol-playback-info-toggle,.ol-play-tools,media-time-slider"))) return
           tools.down(event)
         }}
       >
@@ -824,6 +1023,7 @@ export default defineComponent({
           {qualities.value.length > 0 && (
             <button slot="ol-quality" class="ol-quality-trigger" role="menuitem" onClick={() => {
               panelOpen.value = false
+              infoOpen.value = false
               qualityOpen.value = true
             }}>
               <span>{t("media.quality")}</span>
@@ -832,6 +1032,19 @@ export default defineComponent({
           )}
           <div class="ol-stage-toolbar" slot="ol-actions">
             <div class="ol-stage-actions">
+              <button
+                class="ol-playback-info-toggle"
+                title={t("media.playback_info")}
+                aria-label={t("media.playback_info")}
+                aria-pressed={infoOpen.value}
+                onClick={() => {
+                  panelOpen.value = false
+                  qualityOpen.value = false
+                  infoOpen.value = !infoOpen.value
+                }}
+              >
+                i
+              </button>
               <button class="ol-wide" title={wideLabel} aria-label={wideLabel} aria-pressed={props.theater}
                 onClick={() => emit("theaterChange", !props.theater)}>
                 <TheaterIcon style={{ width: "22px", height: "22px" }} />
@@ -849,6 +1062,14 @@ export default defineComponent({
           {danmakuItems.value.length > 0 ? (
             <DanmakuLayer items={danmakuItems.value} getTime={currentTimeSeconds} />
           ) : null}
+
+          <PlaybackInfoPanel
+            open={infoOpen.value}
+            info={infoSnapshot()}
+            diagnostics={buildPlaybackDiagnosticText(infoSnapshot())}
+            onClose={() => (infoOpen.value = false)}
+            onAction={runInfoAction}
+          />
 
           <DanmakuPanel
             open={panelOpen.value}

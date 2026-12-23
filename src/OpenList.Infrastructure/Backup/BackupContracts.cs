@@ -64,6 +64,15 @@ public sealed class BackupTableManifest
     public string Sha256 { get; set; } = string.Empty;
 }
 
+/// <summary>恢复预检中的单项检查结果：阻断项阻止恢复，告警与提示仅作说明。</summary>
+public sealed class BackupCheck
+{
+    public string Code { get; set; } = string.Empty;
+    /// <summary><c>blocker</c> / <c>warning</c> / <c>info</c>。</summary>
+    public string Severity { get; set; } = "blocker";
+    public string Message { get; set; } = string.Empty;
+}
+
 public sealed class BackupPreview
 {
     public string Format { get; set; } = string.Empty;
@@ -71,12 +80,35 @@ public sealed class BackupPreview
     public string AppVersion { get; set; } = string.Empty;
     public string CreatedAt { get; set; } = string.Empty;
     public string Provider { get; set; } = string.Empty;
+    public string CurrentProvider { get; set; } = string.Empty;
+    public bool ProviderMatches { get; set; }
     public bool Encrypted { get; set; }
     public long TotalRows { get; set; }
     public List<BackupTablePreview> Tables { get; set; } = [];
     public List<string> Warnings { get; set; } = [];
     public List<string> Errors { get; set; } = [];
+    public List<string> BackupMigrations { get; set; } = [];
+    public List<string> CurrentMigrations { get; set; } = [];
+    /// <summary>备份包含、当前程序尚未应用的迁移（阻断）。</summary>
+    public List<string> MigrationsInBackupOnly { get; set; } = [];
+    /// <summary>当前数据库已应用、备份中不存在的迁移（告警：备份早于当前结构）。</summary>
+    public List<string> MigrationsInCurrentOnly { get; set; } = [];
+    /// <summary>不包含在备份中的可重建表（如搜索索引）。</summary>
+    public List<string> ExcludedTables { get; set; } = [];
+    /// <summary>恢复后现有登录令牌会失效，需要重新登录。</summary>
+    public bool RequiresSignIn { get; set; } = true;
+    /// <summary>结构化预检结果，明确区分阻断项（blocker）与告警（warning / info）。</summary>
+    public List<BackupCheck> Checks { get; set; } = [];
     public bool CanRestore => Errors.Count == 0;
+}
+
+/// <summary>恢复后需要管理员核对的被中断任务。</summary>
+public sealed class BackupTaskReview
+{
+    public string Id { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public string Type { get; set; } = string.Empty;
+    public string Message { get; set; } = string.Empty;
 }
 
 public sealed class BackupTablePreview
@@ -91,6 +123,10 @@ public sealed class BackupRestoreResult
     public List<BackupTablePreview> Tables { get; set; } = [];
     public List<string> Warnings { get; set; } = [];
     public string? SafetyBackupFile { get; set; }
+    /// <summary>恢复后需要人工核对的任务（备份中未结束、恢复时已标记为中断）。</summary>
+    public List<BackupTaskReview> TasksToReview { get; set; } = [];
+    /// <summary>恢复后未能自动挂载的存储路径。</summary>
+    public List<string> MountAnomalies { get; set; } = [];
 }
 
 public sealed class BackupExportRequest

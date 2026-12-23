@@ -5,10 +5,11 @@ namespace OpenList.Core.Models;
 /// <summary>
 /// 后台任务的持久化记录（表 <c>x_tasks</c>）。
 /// <para>
-/// 运行中的任务本身（工作负载委托）只存在于进程内存；本实体只保存「可跨重启展示」的状态快照，
-/// 让 <c>/api/task</c> 的列表与详情在服务重启后仍能查到历史任务。
-/// 重启时仍未完成的任务无法续跑（工作负载是闭包，不可序列化），由
-/// <see cref="ITaskService.RestoreAsync"/> 统一标记为失败。
+/// 运行中的工作负载（闭包）只存在于进程内存；本实体保存状态快照和重启对账所需的数据：
+/// 参数快照 <see cref="Payload"/>、外部任务 id <see cref="ExternalId"/>、对账去重键
+/// <see cref="DedupeKey"/> 与上次对账结果 <see cref="RecoveryState"/>。
+/// 服务重启时由 <see cref="ITaskService.RestoreAsync"/> 交给对应类型的恢复处理器核对，
+/// 不能恢复的任务会被标记为失败并说明重新发起方式。
 /// </para>
 /// </summary>
 public sealed class BackgroundTask
@@ -37,4 +38,16 @@ public sealed class BackgroundTask
     public string Creator { get; set; } = string.Empty;
     /// <summary>创建者用户 id（0 = 系统任务）。</summary>
     public long OwnerId { get; set; }
+    /// <summary>重启对账所需的参数快照（JSON），按任务类型解释。</summary>
+    public string? Payload { get; set; }
+    /// <summary>外部系统任务 id（如下载工具返回的 gid / hash）。</summary>
+    public string? ExternalId { get; set; }
+    /// <summary>阶段检查点（JSON：执行阶段、已完成文件数、是否已删除源文件等）。</summary>
+    public string? Checkpoint { get; set; }
+    /// <summary>重启对账结果。</summary>
+    public TaskRecoveryState RecoveryState { get; set; } = TaskRecoveryState.None;
+    /// <summary>重启对账说明（原因、处理建议或恢复备注）。</summary>
+    public string? RecoveryMessage { get; set; }
+    /// <summary>对账去重键：同一键已有任务记录时复用已有任务，避免重启后重复创建转移任务。</summary>
+    public string? DedupeKey { get; set; }
 }

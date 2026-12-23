@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { mount } from "@vue/test-utils"
 import { nextTick } from "vue"
 import OrganizePreviewDialog from "./OrganizePreviewDialog"
-import type { MediaOperation } from "~/api/media"
+import { ORGANIZE_PATTERNS, type MediaOperation, type OrganizeBatch } from "~/api/media"
 import { setLocale, t } from "~/i18n"
 import { humanSize } from "~/utils/format"
 
@@ -69,6 +69,14 @@ function footerButton(label: string): HTMLButtonElement {
   return button
 }
 
+function clickButton(root: ParentNode, label: string): void {
+  const button = [...root.querySelectorAll<HTMLButtonElement>("button")].find(
+    (node) => node.textContent?.trim() === label,
+  )
+  if (!button) throw new Error(`button not found: ${label}`)
+  button.click()
+}
+
 describe("OrganizePreviewDialog", () => {
   it("展示任务类型、源路径、目标路径与大小", async () => {
     await mountDialog()
@@ -132,5 +140,213 @@ describe("OrganizePreviewDialog", () => {
     expect(document.querySelector('[data-slot="dialog-popup"]')).not.toBeNull()
     expect(document.querySelector(".ol-organize-preview")).toBeNull()
     expect(document.querySelector('[data-slot="dialog-footer"]')).not.toBeNull()
+  })
+})
+
+const NOW = "2026-12-23T00:00:00Z"
+
+const BATCH: OrganizeBatch = {
+  id: 9,
+  libraryId: 1,
+  preset: "movie",
+  pattern: ORGANIZE_PATTERNS.movie,
+  revision: 2,
+  state: "preview",
+  error: null,
+  createdAt: NOW,
+  updatedAt: NOW,
+  readyGroups: 1,
+  conflictGroups: 1,
+  skippedGroups: 0,
+  itemCount: 2,
+  groups: [
+    {
+      id: 101,
+      batchId: 9,
+      ordinal: 1,
+      label: "Alien (1979)",
+      state: "ready",
+      reason: null,
+      detail: null,
+      updatedAt: NOW,
+      items: [
+        {
+          id: 1,
+          batchId: 9,
+          groupId: 101,
+          fileId: 5,
+          role: "video",
+          source: "/test/raw/Alien.1080p.mkv",
+          target: "/test/Alien (1979)/Alien (1979) - 1080p.mkv",
+          size: 2048,
+          stamp: 1,
+          storage: "/test",
+          storageVersion: "1:1",
+          state: "pending",
+          error: null,
+          updatedAt: NOW,
+        },
+      ],
+    },
+    {
+      id: 102,
+      batchId: 9,
+      ordinal: 2,
+      label: "NoYear",
+      state: "conflict",
+      reason: "missing_value",
+      detail: "missing value for 'year'",
+      updatedAt: NOW,
+      items: [
+        {
+          id: 2,
+          batchId: 9,
+          groupId: 102,
+          fileId: 6,
+          role: "video",
+          source: "/test/raw/NoYear.1080p.mkv",
+          target: "",
+          size: 1024,
+          stamp: 1,
+          storage: "/test",
+          storageVersion: "1:1",
+          state: "conflict",
+          error: "missing_value",
+          updatedAt: NOW,
+        },
+      ],
+    },
+  ],
+}
+
+async function mountBatchDialog(
+  overrides: {
+    batch?: OrganizeBatch | null
+    editor?: boolean
+    planning?: boolean
+    planError?: string
+    pattern?: string
+  } = {},
+) {
+  const handlers = {
+    onConfirmGroups: vi.fn(),
+    onUndoBatch: vi.fn(),
+    onCancelBatch: vi.fn(),
+    onCancel: vi.fn(),
+    onPresetChange: vi.fn(),
+    onPatternChange: vi.fn(),
+    onRegenerate: vi.fn(),
+  }
+  const props: Record<string, unknown> = {
+    open: true,
+    mode: "batch",
+    batch: BATCH,
+    preset: "movie",
+    pattern: BATCH.pattern,
+    busy: false,
+    undoBusy: false,
+    planning: false,
+    planError: "",
+    editor: true,
+    ...overrides,
+    ...handlers,
+  }
+  wrapper = mount(OrganizePreviewDialog, {
+    props: props as never,
+    attachTo: document.body,
+  })
+  await flush()
+  return handlers
+}
+
+function groupEls(): HTMLElement[] {
+  return [...document.querySelectorAll<HTMLElement>(".ol-organize-batch-group")]
+}
+
+describe("OrganizePreviewDialog 批量整理模式", () => {
+  it("展示分组、冲突原因与路径差异，默认只勾选可执行组并支持逐组切换", async () => {
+    const handlers = await mountBatchDialog()
+
+    expect(document.querySelector('[data-slot="dialog-title"]')?.textContent).toBe(
+      t("media.organize_batch.title"),
+    )
+    expect(document.querySelector(".ol-organize-batch-editor")).not.toBeNull()
+    expect(groupEls()).toHaveLength(2)
+    const conflictGroup = document.querySelector(".ol-organize-batch-group--conflict")!
+    expect(conflictGroup.textContent).toContain("NoYear")
+    expect(conflictGroup.textContent).toContain(t("media.organize_batch.reason_missing_value"))
+    expect(conflictGroup.querySelector('input[type="checkbox"]')).toBeNull()
+    expect(groupEls()[0]!.textContent).toContain("/test/raw/Alien.1080p.mkv")
+    expect(groupEls()[0]!.textContent).toContain("/test/Alien (1979)/Alien (1979) - 1080p.mkv")
+
+    const confirm = footerButton(t("media.organize_batch.confirm_count", { count: 1 }))
+    expect(confirm.disabled).toBe(false)
+    confirm.click()
+    await flush()
+    expect(handlers.onConfirmGroups).toHaveBeenCalledWith([101])
+
+    const selectBox = groupEls()[0]!.querySelector<HTMLInputElement>(
+      '.ol-organize-batch-group-head input[type="checkbox"]',
+    )!
+    expect(selectBox.checked).toBe(true)
+    selectBox.click()
+    await flush()
+    expect(footerButton(t("media.organize_batch.confirm_count", { count: 0 })).disabled).toBe(true)
+  })
+
+  it("仅看冲突筛选只显示冲突组，取消计划触发回调", async () => {
+    const handlers = await mountBatchDialog()
+    const filter = document.querySelector<HTMLInputElement>(".ol-organize-batch-filter input")!
+    filter.click()
+    await flush()
+
+    expect(groupEls()).toHaveLength(1)
+    expect(groupEls()[0]!.textContent).toContain("NoYear")
+
+    footerButton(t("media.organize_batch.cancel")).click()
+    await flush()
+    expect(handlers.onCancelBatch).toHaveBeenCalledTimes(1)
+  })
+
+  it("修改模板与切换预设触发对应回调，重新生成按钮可重算计划", async () => {
+    const handlers = await mountBatchDialog()
+    const patternInput = document.querySelector<HTMLInputElement>(".ol-organize-batch-pattern input")!
+    patternInput.value = "{title}/{title}"
+    patternInput.dispatchEvent(new Event("input", { bubbles: true }))
+    await flush()
+    expect(handlers.onPatternChange).toHaveBeenCalledWith("{title}/{title}")
+
+    clickButton(document.body, t("media.organize_batch.regenerate"))
+    await flush()
+    expect(handlers.onRegenerate).toHaveBeenCalledTimes(1)
+  })
+
+  it("预览失败时显示错误提示；历史批次隐藏模板编辑并可撤销已完成项", async () => {
+    await mountBatchDialog({ batch: null, planning: false, planError: "unknown template field 'bad'" })
+    expect(document.querySelector(".ol-organize-batch-error")?.textContent).toContain(
+      "unknown template field 'bad'",
+    )
+    expect(document.querySelector(".ol-organize-batch-confirm")).toBeNull()
+
+    wrapper?.unmount()
+    document.querySelectorAll('[data-slot="dialog-layer"]').forEach((el) => el.remove())
+
+    const doneBatch: OrganizeBatch = {
+      ...BATCH,
+      state: "completed",
+      revision: 4,
+      readyGroups: 0,
+      groups: [
+        { ...BATCH.groups[0]!, state: "completed", items: [{ ...BATCH.groups[0]!.items[0]!, state: "completed" }] },
+        BATCH.groups[1]!,
+      ],
+    }
+    const handlers = await mountBatchDialog({ batch: doneBatch, editor: false })
+    expect(document.querySelector(".ol-organize-batch-editor")).toBeNull()
+    expect(document.querySelector(".ol-organize-batch-group-head input[type=\"checkbox\"]")).toBeNull()
+    clickButton(document.body, t("media.organize_batch.undo"))
+    await flush()
+    expect(handlers.onUndoBatch).toHaveBeenCalledTimes(1)
+    expect(handlers.onCancelBatch).not.toHaveBeenCalled()
   })
 })

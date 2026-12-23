@@ -179,6 +179,7 @@ public sealed class FullBackupService
         ValidateVersion(descriptor);
         var manifestJson = await ReadManifestTextAsync(archive, ct);
         var manifest = DeserializeManifest(manifestJson);
+        var currentProviderName = _db.Database.ProviderName ?? _database.Type;
         var preview = new BackupPreview
         {
             Format = manifest.Format,
@@ -186,49 +187,90 @@ public sealed class FullBackupService
             AppVersion = manifest.AppVersion,
             CreatedAt = manifest.CreatedAt,
             Provider = manifest.Provider,
+            CurrentProvider = currentProviderName,
             Encrypted = descriptor.Encrypted,
             Warnings = [.. manifest.Warnings],
+            BackupMigrations = [.. manifest.Migrations],
+            ExcludedTables = BackupSchema.Discover(_db).Where(t => t.Excluded).Select(t => t.Name).ToList(),
         };
+        void AddBlocker(string code, string message)
+        {
+            preview.Errors.Add(message);
+            preview.Checks.Add(new BackupCheck { Code = code, Severity = "blocker", Message = message });
+        }
+        void AddWarning(string code, string message)
+        {
+            preview.Checks.Add(new BackupCheck { Code = code, Severity = "warning", Message = message });
+        }
+        foreach (var warning in manifest.Warnings)
+            AddWarning("backup_warning", warning);
+        if (preview.ExcludedTables.Count > 0)
+            preview.Checks.Add(new BackupCheck
+            {
+                Code = "excluded_tables",
+                Severity = "info",
+                Message = "Rebuildable tables excluded from this backup: " + string.Join(", ", preview.ExcludedTables),
+            });
+        AddWarning("login_invalidated", "Restoring invalidates existing sign-in tokens; administrators must sign in again.");
 
         var current = BackupSchema.Included(_db).ToDictionary(t => t.Name, StringComparer.OrdinalIgnoreCase);
-        var appliedMigrations = (await _db.Database.GetAppliedMigrationsAsync(ct)).ToHashSet(StringComparer.Ordinal);
+        var appliedMigrations = (await _db.Database.GetAppliedMigrationsAsync(ct)).ToList();
+        preview.CurrentMigrations = [.. appliedMigrations];
+        var appliedMigrationsSet = appliedMigrations.ToHashSet(StringComparer.Ordinal);
+        var backupMigrationsSet = manifest.Migrations.ToHashSet(StringComparer.Ordinal);
         foreach (var migration in manifest.Migrations)
         {
-            if (!appliedMigrations.Contains(migration))
-                preview.Errors.Add($"Backup contains a migration unknown to this application version: {migration}");
+            if (!appliedMigrationsSet.Contains(migration))
+            {
+                preview.MigrationsInBackupOnly.Add(migration);
+                AddBlocker("migration_unknown", $"Backup contains a migration unknown to this application version: {migration}");
+            }
         }
-        ValidateArchiveEntries(archive, preview.Errors);
+        foreach (var migration in appliedMigrations)
+        {
+            if (!backupMigrationsSet.Contains(migration))
+            {
+                preview.MigrationsInCurrentOnly.Add(migration);
+                AddWarning("migration_newer_in_current", $"Current database has a migration not present in this backup: {migration}");
+            }
+        }
+        var archiveErrors = new List<string>();
+        ValidateArchiveEntries(archive, archiveErrors);
+        foreach (var error in archiveErrors) AddBlocker("unsafe_archive_entry", error);
+
         var provider = NormalizeProvider(manifest.Provider);
-        var currentProvider = NormalizeProvider(_db.Database.ProviderName ?? _database.Type);
-        if (provider != currentProvider)
-            preview.Errors.Add($"Cross-database restore is not supported: backup={manifest.Provider}, current={_db.Database.ProviderName}.");
+        var currentProvider = NormalizeProvider(currentProviderName);
+        preview.ProviderMatches = provider == currentProvider;
+        if (!preview.ProviderMatches)
+            AddBlocker("provider_mismatch", $"Cross-database restore is not supported: backup={manifest.Provider}, current={currentProviderName}.");
+
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var table in manifest.Tables)
         {
-            if (!seen.Add(table.Name)) { preview.Errors.Add($"Duplicate manifest table: {table.Name}"); continue; }
+            if (!seen.Add(table.Name)) { AddBlocker("duplicate_table", $"Duplicate manifest table: {table.Name}"); continue; }
             if (!current.TryGetValue(table.Name, out var schema))
             {
-                preview.Errors.Add($"Unknown or excluded table: {table.Name}");
+                AddBlocker("unknown_table", $"Unknown or excluded table: {table.Name}");
                 continue;
             }
             if (!table.Columns.SequenceEqual(BackupSchema.GetColumnNames(schema), StringComparer.Ordinal))
-                preview.Errors.Add($"Column mismatch: {table.Name}");
+                AddBlocker("column_mismatch", $"Column mismatch: {table.Name}");
             if (!table.PrimaryKey.SequenceEqual(BackupSchema.GetPrimaryKeyNames(schema), StringComparer.Ordinal))
-                preview.Errors.Add($"Primary key mismatch: {table.Name}");
-            if (table.Entry != schema.Entry) preview.Errors.Add($"Invalid entry path: {table.Name}");
-            if (table.Rows is < 0 or > MaxRowsPerTable) preview.Errors.Add($"Invalid row count: {table.Name}");
+                AddBlocker("primary_key_mismatch", $"Primary key mismatch: {table.Name}");
+            if (table.Entry != schema.Entry) AddBlocker("invalid_entry", $"Invalid entry path: {table.Name}");
+            if (table.Rows is < 0 or > MaxRowsPerTable) AddBlocker("invalid_rows", $"Invalid row count: {table.Name}");
             preview.Tables.Add(new BackupTablePreview { Name = table.Name, Rows = table.Rows });
             preview.TotalRows += Math.Max(0, table.Rows);
         }
         foreach (var missing in current.Keys.Where(name => !seen.Contains(name)))
-            preview.Errors.Add($"Missing table: {missing}");
+            AddBlocker("missing_table", $"Missing table: {missing}");
 
         byte[]? key = null;
         if (descriptor.Encrypted)
         {
             if (string.IsNullOrEmpty(password))
             {
-                preview.Errors.Add("Backup password is required.");
+                AddBlocker("password_required", "Backup password is required.");
                 return preview;
             }
             try
@@ -239,13 +281,16 @@ public sealed class FullBackupService
             }
             catch (BackupException ex)
             {
-                preview.Errors.Add(ex.Message);
+                var code = ex.Message.Contains("password", StringComparison.OrdinalIgnoreCase)
+                    ? "password_invalid"
+                    : "manifest_invalid";
+                AddBlocker(code, ex.Message);
                 return preview;
             }
         }
         else if (archive.GetEntry(FullBackupFormat.ManifestMacEntry) is not null)
         {
-            preview.Errors.Add("Unencrypted backup must not contain a manifest MAC.");
+            AddBlocker("unexpected_mac", "Unencrypted backup must not contain a manifest MAC.");
             return preview;
         }
 
@@ -254,13 +299,13 @@ public sealed class FullBackupService
         var usersSchema = current.Values.FirstOrDefault(t => BackupSchema.ShortName(t.Name).Equals("users", StringComparison.OrdinalIgnoreCase));
         if (usersSchema is null)
         {
-            preview.Errors.Add("The users table is missing from the current model.");
+            AddBlocker("users_table_missing", "The users table is missing from the current model.");
             return preview;
         }
         var usernameColumn = usersSchema.Columns.FirstOrDefault(c => c.Name.Equals("Username", StringComparison.OrdinalIgnoreCase));
         var disabledColumn = usersSchema.Columns.FirstOrDefault(c => c.Name.Equals("Disabled", StringComparison.OrdinalIgnoreCase));
-        if (usernameColumn is null) preview.Errors.Add("The users table has no Username column.");
-        if (usersSchema.PrimaryKey.Count != 1) preview.Errors.Add("The users table must have exactly one primary key.");
+        if (usernameColumn is null) AddBlocker("username_missing", "The users table has no Username column.");
+        if (usersSchema.PrimaryKey.Count != 1) AddBlocker("users_primary_key", "The users table must have exactly one primary key.");
         var budget = new DecompressedBudget();
         foreach (var table in manifest.Tables)
         {
@@ -279,18 +324,18 @@ public sealed class FullBackupService
                         if (id > 0 && !string.IsNullOrWhiteSpace(username) && !disabled)
                             hasUser = true;
                         else if (id == 0)
-                            preview.Errors.Add("The users table contains the anonymous guest id 0.");
+                            AddBlocker("anonymous_user_present", "The users table contains the anonymous guest id 0.");
                     }
                 }
                 if (count != table.Rows)
-                    preview.Errors.Add($"Row count mismatch for {table.Name}: expected {table.Rows}, actual {count}.");
+                    AddBlocker("row_count_mismatch", $"Row count mismatch for {table.Name}: expected {table.Rows}, actual {count}.");
             }
             catch (Exception ex) when (ex is BackupException or JsonException or NotSupportedException or FormatException)
             {
-                preview.Errors.Add($"{table.Name}: {ex.Message}");
+                AddBlocker("integrity_error", $"{table.Name}: {ex.Message}");
             }
         }
-        if (!hasUser) preview.Errors.Add("Backup does not contain an administrator user row.");
+        if (!hasUser) AddBlocker("no_admin", "Backup does not contain an administrator user row.");
         preview.CanRestoreAfterValidation();
         return preview;
     }
@@ -315,16 +360,40 @@ public sealed class FullBackupService
         string? safetyFile = null;
         if (!string.IsNullOrWhiteSpace(safetyBackupDirectory))
         {
-            Directory.CreateDirectory(safetyBackupDirectory);
-            safetyFile = Path.Combine(safetyBackupDirectory, $"pre-restore-{_time.GetUtcNow():yyyyMMdd-HHmmss-fff}.zip");
-            await using var file = new FileStream(safetyFile, FileMode.CreateNew, FileAccess.Write, FileShare.None);
-            await ExportAsync(file, null, ct);
+            var finalSafety = Path.Combine(safetyBackupDirectory, $"pre-restore-{_time.GetUtcNow():yyyyMMdd-HHmmss-fff}.zip");
+            var tempSafety = finalSafety + ".tmp";
+            try
+            {
+                Directory.CreateDirectory(safetyBackupDirectory);
+                await using (var file = new FileStream(tempSafety, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    await ExportAsync(file, null, ct);
+                    await file.FlushAsync(ct);
+                }
+                await using (var check = new FileStream(tempSafety, FileMode.Open, FileAccess.Read, FileShare.Read))
+                {
+                    var safetyPreview = await PreviewAsync(check, null, ct);
+                    if (!safetyPreview.CanRestore)
+                        throw new BackupException(
+                            "Emergency safety backup failed validation; restore aborted. " + string.Join(" ", safetyPreview.Errors), 500);
+                }
+                File.Move(tempSafety, finalSafety, overwrite: false);
+                safetyFile = finalSafety;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                try { if (File.Exists(tempSafety)) File.Delete(tempSafety); } catch { /* best effort */ }
+                if (ex is BackupException backup && backup.Message.StartsWith("Emergency safety backup failed", StringComparison.Ordinal))
+                    throw;
+                throw new BackupException("Emergency safety backup failed; restore aborted. " + ex.Message, 500, ex);
+            }
         }
 
         await using var transaction = await _db.Database.BeginTransactionAsync(ct);
         var connection = _db.Database.GetDbConnection();
         var committed = false;
         var warnings = new List<string>();
+        var tasksToReview = new List<BackupTaskReview>();
         var total = 0L;
         var results = new List<BackupTablePreview>();
         try
@@ -364,7 +433,7 @@ public sealed class FullBackupService
                     var columns = table.Columns;
                     insert.CommandText = $"INSERT INTO {table.QualifiedName} ({string.Join(", ", columns.Select(c => BackupTable.Quote(c.Name)))}) VALUES ({string.Join(", ", columns.Select((_, i) => $"@p{i}"))})";
                     if (BackupSchema.ShortName(table.Name).Equals("tasks", StringComparison.OrdinalIgnoreCase))
-                        NormalizeInterruptedTaskRow(row, columns);
+                        NormalizeInterruptedTaskRow(row, columns, tasksToReview);
                     for (var i = 0; i < columns.Count; i++)
                         BackupSchema.AddParameter(insert, $"@p{i}", row.GetValueOrDefault(columns[i].Name), columns[i]);
                     await insert.ExecuteNonQueryAsync(ct);
@@ -422,7 +491,14 @@ public sealed class FullBackupService
             }
         }
         _logger?.LogInformation("Full backup restored: {Rows} rows; safety={Safety}", total, safetyFile);
-        return new BackupRestoreResult { RestoredRows = total, Tables = results, Warnings = warnings, SafetyBackupFile = safetyFile };
+        return new BackupRestoreResult
+        {
+            RestoredRows = total,
+            Tables = results,
+            Warnings = warnings,
+            SafetyBackupFile = safetyFile,
+            TasksToReview = tasksToReview,
+        };
     }
 
     private static async IAsyncEnumerable<Dictionary<string, object?>> ReadRowsAsync(
@@ -601,7 +677,10 @@ public sealed class FullBackupService
         }
     }
 
-    private static void NormalizeInterruptedTaskRow(Dictionary<string, object?> row, IReadOnlyList<BackupColumn> columns)
+    private static void NormalizeInterruptedTaskRow(
+        Dictionary<string, object?> row,
+        IReadOnlyList<BackupColumn> columns,
+        List<BackupTaskReview>? tasksToReview = null)
     {
         var stateColumn = columns.FirstOrDefault(c => c.Name.Equals("State", StringComparison.OrdinalIgnoreCase));
         if (stateColumn is null || !row.TryGetValue(stateColumn.Name, out var value)) return;
@@ -609,6 +688,7 @@ public sealed class FullBackupService
         // 与启动恢复一致：Pending/Running/Canceling 的工作负载不会随备份恢复执行。
         if (state is 0 or 1 or 4)
         {
+            const string message = "Interrupted by full backup restore; task cannot continue.";
             row[stateColumn.Name] = (int)TaskState.Errored;
             var endColumn = columns.FirstOrDefault(c => c.Name.Equals("EndTime", StringComparison.OrdinalIgnoreCase));
             var now = DateTimeOffset.UtcNow;
@@ -616,7 +696,21 @@ public sealed class FullBackupService
             var completedColumn = columns.FirstOrDefault(c => c.Name.Equals("CompletedAt", StringComparison.OrdinalIgnoreCase));
             if (completedColumn is not null) row[completedColumn.Name] = now;
             var errorColumn = columns.FirstOrDefault(c => c.Name.Equals("Error", StringComparison.OrdinalIgnoreCase));
-            if (errorColumn is not null) row[errorColumn.Name] = "Interrupted by full backup restore; task cannot continue.";
+            if (errorColumn is not null) row[errorColumn.Name] = message;
+            if (tasksToReview is not null)
+            {
+                string Text(string name) => columns.FirstOrDefault(c => c.Name.Equals(name, StringComparison.OrdinalIgnoreCase))
+                    is { } column && row.GetValueOrDefault(column.Name) is { } cell
+                    ? Convert.ToString(cell, System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty
+                    : string.Empty;
+                tasksToReview.Add(new BackupTaskReview
+                {
+                    Id = Text("Id"),
+                    Name = Text("Name"),
+                    Type = Text("Type"),
+                    Message = message,
+                });
+            }
         }
     }
 

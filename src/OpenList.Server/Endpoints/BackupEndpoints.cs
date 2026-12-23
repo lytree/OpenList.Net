@@ -18,6 +18,68 @@ public static class BackupEndpoints
     {
         var group = app.MapGroup("/api/admin/backup").WithTags("Admin").RequireAuthorization("admin");
 
+        group.MapGet("/plans", async (BackupScheduleService schedules, CancellationToken ct) =>
+        {
+            var plans = await schedules.ListPlansAsync(ct);
+            return Results.Ok(Resp<IReadOnlyList<BackupPlanView>>.Ok(plans));
+        });
+
+        group.MapPost("/plans", async (
+            BackupScheduleService schedules,
+            BackupPlanRequest request,
+            CancellationToken ct) =>
+        {
+            var plan = await schedules.SavePlanAsync(null, request, ct);
+            return Results.Ok(Resp<BackupPlanView>.Ok(plan));
+        });
+
+        group.MapPut("/plans/{id:long}", async (
+            long id,
+            BackupScheduleService schedules,
+            BackupPlanRequest request,
+            CancellationToken ct) =>
+        {
+            var plan = await schedules.SavePlanAsync(id, request, ct);
+            return Results.Ok(Resp<BackupPlanView>.Ok(plan));
+        });
+
+        group.MapDelete("/plans/{id:long}", async (
+            long id,
+            BackupScheduleService schedules,
+            CancellationToken ct) =>
+        {
+            await schedules.DeletePlanAsync(id, ct);
+            return Results.Ok(Resp.Ok());
+        });
+
+        group.MapPost("/plans/{id:long}/run", async (
+            long id,
+            BackupScheduleService schedules,
+            CancellationToken ct) =>
+        {
+            var run = await schedules.RunNowAsync(id, ct);
+            return Results.Ok(Resp<BackupRunView>.Ok(run));
+        });
+
+        group.MapGet("/runs", async (
+            long? planId,
+            int? limit,
+            BackupScheduleService schedules,
+            CancellationToken ct) =>
+        {
+            var runs = await schedules.ListRunsAsync(planId, limit ?? 50, ct);
+            return Results.Ok(Resp<IReadOnlyList<BackupRunView>>.Ok(runs));
+        });
+
+        group.MapPost("/runs/{id:long}/offsite", async (
+            long id,
+            BackupScheduleService schedules,
+            CancellationToken ct) =>
+        {
+            var run = await schedules.RetryOffsiteAsync(id, ct);
+            return Results.Ok(Resp<BackupRunView>.Ok(run));
+        });
+
         group.MapPost("/export", async (
             FullBackupService backup,
             BackupExportRequest? request,
@@ -100,6 +162,7 @@ public static class BackupEndpoints
                 {
                     logger.LogError(ex, "Failed to unload mount {MountPath} after backup restore", path);
                     result.Warnings.Add($"Database restored, but mount {path} could not be unloaded safely.");
+                    result.MountAnomalies.Add($"{path}: previous mount could not be unloaded.");
                 }
             }
 
@@ -108,11 +171,21 @@ public static class BackupEndpoints
                 using var scope = request.HttpContext.RequestServices.CreateScope();
                 var storage = scope.ServiceProvider.GetRequiredService<IStorageService>();
                 await storage.LoadAllAsync(CancellationToken.None);
+                var enabledPaths = await db.Storages.AsNoTracking()
+                    .Where(s => !s.Disabled).Select(s => s.MountPath).ToListAsync(CancellationToken.None);
+                foreach (var path in enabledPaths)
+                {
+                    if (!mounts.Mounted.ContainsKey(path))
+                        result.MountAnomalies.Add($"{path}: storage is enabled but was not mounted.");
+                }
+                if (result.MountAnomalies.Count > 0)
+                    result.Warnings.Add($"Database restored, but {result.MountAnomalies.Count} mount(s) need review. Check the mounts page and reload manually.");
             }
             catch (Exception ex)
             {
                 logger.LogError(ex, "Failed to reload storages after backup restore");
                 result.Warnings.Add("Database restored, but storage remounting failed. Review the mounts page and reload manually.");
+                result.MountAnomalies.Add("Storage remounting failed: " + ex.Message);
             }
 
             // 全局失效边界与密钥轮换分开处理：epoch 文件写失败时内存边界仍已推进，

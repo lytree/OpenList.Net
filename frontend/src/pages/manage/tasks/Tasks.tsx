@@ -22,6 +22,11 @@ import {
   listTasks,
   taskAction,
   taskBulkAction,
+  taskConfirm,
+  taskPending,
+  taskRecheck,
+  type PendingTaskGroup,
+  type TaskConfirmDecision,
   type TaskListState,
   type TaskTypeKey,
 } from "~/api/tasks"
@@ -57,6 +62,12 @@ const STATE_SUCCEEDED = 2
 const STATE_CANCELED = 5
 const STATE_ERROR = new Set([3])
 
+/** Restart reconciliation states (`TaskRecoveryState`). */
+const RECOVERY_NEEDS_CONFIRM = 2
+const RECOVERY_UNRECOVERABLE = 3
+const RECOVERY_RECONCILING = 4
+const RECOVERY_RETRY_LATER = 5
+
 function stateType(state: number): "success" | "info" | "warning" | "danger" {
   if (state === STATE_SUCCEEDED) return "success"
   if (state === STATE_CANCELED) return "info"
@@ -64,16 +75,37 @@ function stateType(state: number): "success" | "info" | "warning" | "danger" {
   return "warning"
 }
 
+/** Distinct state tag for restart reconciliation outcomes (null = use the plain state tag). */
+function recoveryTagOf(
+  recovery?: number,
+): { key: string; type: "info" | "warning" | "danger" } | null {
+  if (recovery === RECOVERY_NEEDS_CONFIRM)
+    return { key: "tasks.needs_confirmation", type: "warning" }
+  if (recovery === RECOVERY_UNRECOVERABLE)
+    return { key: "tasks.recovery_unrecoverable", type: "danger" }
+  if (recovery === RECOVERY_RETRY_LATER)
+    return { key: "tasks.recovery_retry_later", type: "warning" }
+  if (recovery === RECOVERY_RECONCILING)
+    return { key: "tasks.recovery_reconciling", type: "info" }
+  return null
+}
+
 export default defineComponent({
   name: "TasksPage",
   setup() {
-    const query = useRoute().query
+    const route = useRoute()
+    const query = route.query
     const type = ref<TaskTypeKey>(TASK_TYPES.find(k => k === query.type) ?? "offline_download")
     const listState = ref<TaskListState>(query.state === "3" || query.done === "1" ? "done" : "undone")
     const rows = ref<TaskInfo[]>([])
     const filter = ref(query.state === "3" || query.state === "1" ? Number(query.state) : null)
+    /** Cross-type view listing every task awaiting manual confirmation after restart. */
+    const pendingView = ref(query.pending === "1")
+    const pendingGroups = ref<PendingTaskGroup[]>([])
     const visibleRows = computed(() => filter.value === null
       ? rows.value : rows.value.filter(row => row.state === filter.value))
+    const pendingCount = computed(() =>
+      pendingGroups.value.reduce((n, group) => n + group.tasks.length, 0))
     const loading = ref(false)
     const error = ref("")
     const autoRefresh = ref(true)
@@ -94,8 +126,25 @@ export default defineComponent({
     async function load() {
       loading.value = true
       error.value = ""
-      const resp = await listTasks(type.value, listState.value)
+      if (pendingView.value) {
+        const pending = await taskPending()
+        loading.value = false
+        if (pending.code !== 200) {
+          error.value = pending.message
+          stopPolling()
+          return
+        }
+        pendingGroups.value = pending.data ?? []
+        if (!autoRefresh.value) stopPolling()
+        else if (!timer) timer = setInterval(tick, POLL_MS)
+        return
+      }
+      const [resp, pending] = await Promise.all([
+        listTasks(type.value, listState.value),
+        taskPending(),
+      ])
       loading.value = false
+      if (pending.code === 200) pendingGroups.value = pending.data ?? []
       if (resp.code !== 200) {
         error.value = resp.message
         stopPolling()
@@ -125,12 +174,24 @@ export default defineComponent({
 
     function restartPolling() {
       stopPolling()
-      if (listState.value === "undone" && autoRefresh.value) timer = setInterval(tick, POLL_MS)
+      if (autoRefresh.value && (pendingView.value || listState.value === "undone"))
+        timer = setInterval(tick, POLL_MS)
     }
 
-    watch([type, listState, autoRefresh], () => {
+    watch([type, listState, autoRefresh, pendingView], () => {
       void load()
       restartPolling()
+    })
+
+    // Dashboard / bell links arrive via query (?type=&state=&done=&pending=1); sync when they change.
+    watch(() => route.query, (q) => {
+      const nextType = TASK_TYPES.find(k => k === q.type)
+      if (nextType && nextType !== type.value) type.value = nextType as TaskTypeKey
+      const nextState: TaskListState = q.state === "3" || q.done === "1" ? "done" : "undone"
+      if (nextState !== listState.value) listState.value = nextState
+      filter.value = q.state === "3" || q.state === "1" ? Number(q.state) : null
+      const nextPending = q.pending === "1"
+      if (nextPending !== pendingView.value) pendingView.value = nextPending
     })
 
     onMounted(() => {
@@ -139,7 +200,23 @@ export default defineComponent({
     })
     onUnmounted(stopPolling)
 
-    async function onSingle(row: TaskInfo, action: "cancel" | "delete" | "retry") {
+    /** Apply the task returned by re-check / confirm in place in the pending view, else reload. */
+    function applyUpdated(updated: TaskInfo, rowType: TaskTypeKey) {
+      if (!pendingView.value) {
+        void load()
+        return
+      }
+      pendingGroups.value = pendingGroups.value
+        .map(group => group.type !== rowType ? group : {
+          ...group,
+          tasks: updated.recovery === RECOVERY_NEEDS_CONFIRM
+            ? group.tasks.map(r => r.id === updated.id ? updated : r)
+            : group.tasks.filter(r => r.id !== updated.id),
+        })
+        .filter(group => group.tasks.length > 0)
+    }
+
+    async function onSingle(row: TaskInfo, action: "cancel" | "delete" | "retry", rowType: TaskTypeKey = type.value) {
       if (action === "delete") {
         if (
           !(await confirm({
@@ -151,7 +228,7 @@ export default defineComponent({
           return
       }
       busy.value = row.id
-      const resp = await taskAction(type.value, action, row.id)
+      const resp = await taskAction(rowType, action, row.id)
       busy.value = ""
       if (resp.code !== 200) {
         toast.error(resp.message)
@@ -159,6 +236,74 @@ export default defineComponent({
       }
       toast.success(t("indexes.action_success"))
       await load()
+    }
+
+    async function onRecheck(row: TaskInfo, rowType: TaskTypeKey = type.value) {
+      busy.value = `${row.id}:recheck`
+      const resp = await taskRecheck(rowType, row.id)
+      busy.value = ""
+      if (resp.code !== 200) {
+        toast.error(resp.message)
+        return
+      }
+      toast.success(t("tasks.recheck_success"))
+      if (resp.data) applyUpdated(resp.data, rowType)
+      else await load()
+    }
+
+    async function onConfirm(row: TaskInfo, decision: TaskConfirmDecision, rowType: TaskTypeKey = type.value) {
+      if (decision === "retry" || decision === "delete_source") {
+        const ok = await confirm({
+          title: decision === "delete_source"
+            ? t("tasks.confirm_delete_source") : t("tasks.confirm_retry"),
+          description: decision === "delete_source"
+            ? t("tasks.confirm_delete_source_desc") : t("tasks.confirm_retry_desc"),
+          danger: true,
+        })
+        if (!ok) return
+      }
+      busy.value = `${row.id}:${decision}`
+      const resp = await taskConfirm(rowType, row.id, decision)
+      busy.value = ""
+      if (resp.code !== 200) {
+        toast.error(resp.message)
+        return
+      }
+      toast.success(t("indexes.action_success"))
+      if (resp.data) applyUpdated(resp.data, rowType)
+      else await load()
+    }
+
+    /** 一键重确认：把当前所有待确认任务按「标记已完成」批量处理，不改动任何文件。 */
+    async function onConfirmAll() {
+      const items = pendingGroups.value.flatMap(group =>
+        group.tasks.map(row => ({ row, rowType: group.type })))
+      if (items.length === 0) return
+      const ok = await confirm({
+        title: t("tasks.confirm_all"),
+        description: t("tasks.confirm_all_desc", { count: items.length }),
+      })
+      if (!ok) return
+      busy.value = "pending:confirm_all"
+      let confirmed = 0
+      const failed: string[] = []
+      for (const { row, rowType } of items) {
+        const resp = await taskConfirm(rowType, row.id, "complete")
+        if (resp.code === 200) {
+          confirmed += 1
+          if (resp.data) applyUpdated(resp.data, rowType)
+          else await load()
+        } else {
+          failed.push(resp.message)
+        }
+      }
+      busy.value = ""
+      if (failed.length === 0) {
+        toast.success(t("tasks.confirm_all_success", { count: confirmed }))
+      } else {
+        toast.error(t("tasks.confirm_all_partial", { count: failed.length, message: failed[0] ?? "" }))
+        await load()
+      }
     }
 
     async function onBulk(action: "clear_succeeded" | "retry_failed") {
@@ -292,7 +437,214 @@ export default defineComponent({
     }
 
     const emptyText = computed(() =>
-      listState.value === "done" ? t("tasks.empty_done") : t("tasks.empty_undone"),
+      pendingView.value
+        ? t("tasks.empty_pending")
+        : listState.value === "done" ? t("tasks.empty_done") : t("tasks.empty_undone"),
+    )
+
+    const renderTaskTable = (data: TaskInfo[], rowType: TaskTypeKey, done: boolean) => (
+      <VexTable data={data} size="small" style={{ width: "100%" }} emptyText={emptyText.value}>
+        <VexColumn label={t("tasks.attr.name")} minWidth={220} showOverflowTooltip={true}>
+          {{
+            default: ({ row }) => {
+              const r = row as unknown as TaskInfo
+              return (
+                <div class="ol-task-name">
+                  <span>{r.name}</span>
+                  <span class="ol-mono ol-muted">{r.id}</span>
+                </div>
+              )
+            },
+          }}
+        </VexColumn>
+        <VexColumn label={t("tasks.attr.creator")} prop="creator" width={110} />
+        <VexColumn label={t("tasks.attr.state")} width={120}>
+          {{
+            default: ({ row }) => {
+              const r = row as unknown as TaskInfo
+              const tag = recoveryTagOf(r.recovery)
+              if (tag) {
+                return (
+                  <UiTag size="small" type={tag.type}>
+                    {t(tag.key)}
+                  </UiTag>
+                )
+              }
+              return (
+                <UiTag size="small" type={stateType(r.state)}>
+                  {t(`tasks.state.${r.state}`)}
+                </UiTag>
+              )
+            },
+          }}
+        </VexColumn>
+        <VexColumn label={t("tasks.attr.progress")} minWidth={200}>
+          {{
+            default: ({ row }) => {
+              const r = row as unknown as TaskInfo
+              return (
+                <div class="ol-task-progress">
+                  <UiProgress
+                    percentage={percent(r)}
+                    strokeWidth={6}
+                    status={stateType(r.state) === "danger" ? "error" : undefined}
+                    showText={false}
+                  />
+                  <span class="ol-mono ol-field-help">
+                    {humanSize(r.progress)} / {humanSize(r.total_bytes)}
+                  </span>
+                </div>
+              )
+            },
+          }}
+        </VexColumn>
+        <VexColumn label={t("tasks.attr.time_elapsed")} width={170}>
+          {{
+            default: ({ row }) => {
+              const r = row as unknown as TaskInfo
+              return (
+                <span class="ol-field-help">
+                  {formatTime(r.start_time)} → {formatTime(r.end_time)}
+                </span>
+              )
+            },
+          }}
+        </VexColumn>
+        <VexColumn label={t("tasks.attr.err")} minWidth={200} showOverflowTooltip={true}>
+          {{
+            default: ({ row }) => {
+              const r = row as unknown as TaskInfo
+              const message = r.recovery_message || r.error
+              if (!message) return <span class="ol-muted">-</span>
+              const hint = r.recovery === RECOVERY_NEEDS_CONFIRM
+                ? t("tasks.needs_confirmation_hint") : ""
+              return (
+                <div class="ol-task-name">
+                  {hint ? <span class="ol-field-help">{hint}</span> : null}
+                  <span
+                    class={r.recovery_message && r.recovery_message !== r.error
+                      ? "ol-field-help" : "ol-text-danger"}
+                    title={message}
+                  >
+                    {message}
+                  </span>
+                </div>
+              )
+            },
+          }}
+        </VexColumn>
+        <VexColumn label={t("tasks.attr.operation")} width={280} align="center">
+          {{
+            default: ({ row }) => {
+              const r = row as unknown as TaskInfo
+              const needsConfirm = r.recovery === RECOVERY_NEEDS_CONFIRM
+              const canRecheck = STATE_ERROR.has(r.state) && (needsConfirm
+                || r.recovery === RECOVERY_UNRECOVERABLE || r.recovery === RECOVERY_RETRY_LATER)
+              return (
+                <div class="ol-manage-row-ops">
+                  {!done && !needsConfirm && (
+                    <UiButton
+                      size="small"
+                      text={true}
+                      loading={busy.value === r.id}
+                      onClick={() => onSingle(r, "cancel", rowType)}
+                    >
+                      <UiIcon>
+                        <VideoPause />
+                      </UiIcon>
+                      {t("global.cancel")}
+                    </UiButton>
+                  )}
+                  {needsConfirm && (
+                    <>
+                      <UiButton
+                        size="small"
+                        text={true}
+                        loading={busy.value === `${r.id}:recheck`}
+                        onClick={() => void onRecheck(r, rowType)}
+                      >
+                        <UiIcon>
+                          <Refresh />
+                        </UiIcon>
+                        {t("tasks.recheck")}
+                      </UiButton>
+                      <UiButton
+                        size="small"
+                        text={true}
+                        type="primary"
+                        loading={busy.value === `${r.id}:complete`}
+                        onClick={() => void onConfirm(r, "complete", rowType)}
+                      >
+                        {t("tasks.confirm_complete")}
+                      </UiButton>
+                      <UiButton
+                        size="small"
+                        text={true}
+                        loading={busy.value === `${r.id}:retry`}
+                        onClick={() => void onConfirm(r, "retry", rowType)}
+                      >
+                        <UiIcon>
+                          <RefreshRight />
+                        </UiIcon>
+                        {t("tasks.confirm_retry")}
+                      </UiButton>
+                      {rowType === "move" && (
+                        <UiButton
+                          size="small"
+                          text={true}
+                          type="danger"
+                          loading={busy.value === `${r.id}:delete_source`}
+                          onClick={() => void onConfirm(r, "delete_source", rowType)}
+                        >
+                          {t("tasks.confirm_delete_source")}
+                        </UiButton>
+                      )}
+                    </>
+                  )}
+                  {canRecheck && !needsConfirm && (
+                    <UiButton
+                      size="small"
+                      text={true}
+                      loading={busy.value === `${r.id}:recheck`}
+                      onClick={() => void onRecheck(r, rowType)}
+                    >
+                      <UiIcon>
+                        <Refresh />
+                      </UiIcon>
+                      {t("tasks.recheck")}
+                    </UiButton>
+                  )}
+                  {done && !needsConfirm && (
+                    <UiButton
+                      size="small"
+                      text={true}
+                      type="primary"
+                      loading={busy.value === r.id}
+                      onClick={() => onSingle(r, "retry", rowType)}
+                    >
+                      <UiIcon>
+                        <RefreshRight />
+                      </UiIcon>
+                      {t("tasks.retry")}
+                    </UiButton>
+                  )}
+                  <UiButton
+                    size="small"
+                    text={true}
+                    type="danger"
+                    onClick={() => onSingle(r, "delete", rowType)}
+                  >
+                    <UiIcon>
+                      <Delete />
+                    </UiIcon>
+                    {t("global.delete")}
+                  </UiButton>
+                </div>
+              )
+            },
+          }}
+        </VexColumn>
+      </VexTable>
     )
 
     return () => (
@@ -423,29 +775,33 @@ export default defineComponent({
           <div class="ol-manage-toolbar">
             <h2 class="ol-manage-h2">{t("manage.sidemenu.tasks")}</h2>
             <div class="ol-manage-actions">
-              <UiSelect
-                modelValue={type.value}
-                size="xs"
-                style={{ width: "220px" }}
-                onUpdate:modelValue={(v: string | number | boolean) =>
-                  { filter.value = null; type.value = String(v) as TaskTypeKey }
-                }
-              >
-                {TASK_TYPES.map((key) => (
-                  <UiSelectOption key={key} label={typeLabel(key)} value={key} />
-                ))}
-              </UiSelect>
-              <UiToggleGroup
-                size="sm"
-                type="single"
-                modelValue={listState.value}
-                onUpdate:modelValue={(v: string | number | boolean | undefined) =>
-                  { filter.value = null; listState.value = String(v) as TaskListState }
-                }
-              >
-                <UiToggleGroupItem value="undone">{t("tasks.undone")}</UiToggleGroupItem>
-                <UiToggleGroupItem value="done">{t("tasks.done")}</UiToggleGroupItem>
-              </UiToggleGroup>
+              {!pendingView.value && (
+                <>
+                  <UiSelect
+                    modelValue={type.value}
+                    size="xs"
+                    style={{ width: "220px" }}
+                    onUpdate:modelValue={(v: string | number | boolean) =>
+                      { filter.value = null; type.value = String(v) as TaskTypeKey }
+                    }
+                  >
+                    {TASK_TYPES.map((key) => (
+                      <UiSelectOption key={key} label={typeLabel(key)} value={key} />
+                    ))}
+                  </UiSelect>
+                  <UiToggleGroup
+                    size="sm"
+                    type="single"
+                    modelValue={listState.value}
+                    onUpdate:modelValue={(v: string | number | boolean | undefined) =>
+                      { filter.value = null; listState.value = String(v) as TaskListState }
+                    }
+                  >
+                    <UiToggleGroupItem value="undone">{t("tasks.undone")}</UiToggleGroupItem>
+                    <UiToggleGroupItem value="done">{t("tasks.done")}</UiToggleGroupItem>
+                  </UiToggleGroup>
+                </>
+              )}
               <span class="ol-manage-inline">
                 <UiSwitch
                   size="small"
@@ -456,6 +812,23 @@ export default defineComponent({
                 />
                 <span class="ol-field-help">{t("tasks.auto_refresh")}</span>
               </span>
+              <UiButton
+                size="small"
+                type={pendingView.value ? "primary" : "default"}
+                onClick={() => { pendingView.value = !pendingView.value }}
+              >
+                {t("tasks.pending_view")} ({pendingCount.value})
+              </UiButton>
+              {pendingView.value && pendingCount.value > 0 && (
+                <UiButton
+                  size="small"
+                  type="primary"
+                  loading={busy.value === "pending:confirm_all"}
+                  onClick={() => void onConfirmAll()}
+                >
+                  {t("tasks.confirm_all")} ({pendingCount.value})
+                </UiButton>
+              )}
               <UiButton size="small" loading={loading.value} onClick={load}>
                 <UiIcon>
                   <Refresh />
@@ -469,7 +842,7 @@ export default defineComponent({
             <UiAlert type="error" showIcon={true} title={error.value} closable={false} />
           )}
 
-          {filter.value !== null ? <UiButton onClick={() => filter.value = null}>{t("tasks.state." + filter.value)} ×</UiButton> : <div class="ol-manage-actions ol-manage-bulk">
+          {!pendingView.value && (filter.value !== null ? <UiButton onClick={() => filter.value = null}>{t("tasks.state." + filter.value)} ×</UiButton> : <div class="ol-manage-actions ol-manage-bulk">
             <UiButton
               size="small"
               loading={busy.value === "retry_failed"}
@@ -492,130 +865,21 @@ export default defineComponent({
               </UiIcon>
               {t("tasks.clear_succeeded")}
             </UiButton>
-          </div>}
+          </div>)}
 
-          <VexTable data={visibleRows.value} size="small" style={{ width: "100%" }} emptyText={emptyText.value}>
-            <VexColumn label={t("tasks.attr.name")} minWidth={220} showOverflowTooltip={true}>
-              {{
-                default: ({ row }) => {
-                  const r = row as unknown as TaskInfo
-                  return (
-                    <div class="ol-task-name">
-                      <span>{r.name}</span>
-                      <span class="ol-mono ol-muted">{r.id}</span>
+          {pendingView.value
+            ? (pendingGroups.value.length === 0
+                ? renderTaskTable([], type.value, true)
+                : pendingGroups.value.map(group => (
+                    <div key={group.type} class="ol-task-group">
+                      <div class="ol-manage-toolbar">
+                        <h3 class="ol-manage-h2">{typeLabel(group.type)}</h3>
+                        <span class="ol-field-help">{group.tasks.length}</span>
+                      </div>
+                      {renderTaskTable(group.tasks, group.type, true)}
                     </div>
-                  )
-                },
-              }}
-            </VexColumn>
-            <VexColumn label={t("tasks.attr.creator")} prop="creator" width={110} />
-            <VexColumn label={t("tasks.attr.state")} width={120}>
-              {{
-                default: ({ row }) => {
-                  const r = row as unknown as TaskInfo
-                  return (
-                    <UiTag size="small" type={stateType(r.state)}>
-                      {t(`tasks.state.${r.state}`)}
-                    </UiTag>
-                  )
-                },
-              }}
-            </VexColumn>
-            <VexColumn label={t("tasks.attr.progress")} minWidth={200}>
-              {{
-                default: ({ row }) => {
-                  const r = row as unknown as TaskInfo
-                  return (
-                    <div class="ol-task-progress">
-                      <UiProgress
-                        percentage={percent(r)}
-                        strokeWidth={6}
-                        status={stateType(r.state) === "danger" ? "error" : undefined}
-                        showText={false}
-                      />
-                      <span class="ol-mono ol-field-help">
-                        {humanSize(r.progress)} / {humanSize(r.total_bytes)}
-                      </span>
-                    </div>
-                  )
-                },
-              }}
-            </VexColumn>
-            <VexColumn label={t("tasks.attr.time_elapsed")} width={170}>
-              {{
-                default: ({ row }) => {
-                  const r = row as unknown as TaskInfo
-                  return (
-                    <span class="ol-field-help">
-                      {formatTime(r.start_time)} → {formatTime(r.end_time)}
-                    </span>
-                  )
-                },
-              }}
-            </VexColumn>
-            <VexColumn label={t("tasks.attr.err")} minWidth={160} showOverflowTooltip={true}>
-              {{
-                default: ({ row }) => {
-                  const r = row as unknown as TaskInfo
-                  return r.error ? (
-                    <span class="ol-text-danger">{r.error}</span>
-                  ) : (
-                    <span class="ol-muted">-</span>
-                  )
-                },
-              }}
-            </VexColumn>
-            <VexColumn label={t("tasks.attr.operation")} width={200} align="center">
-              {{
-                default: ({ row }) => {
-                  const r = row as unknown as TaskInfo
-                  const done = listState.value === "done"
-                  return (
-                    <div class="ol-manage-row-ops">
-                      {!done && (
-                        <UiButton
-                          size="small"
-                          text={true}
-                          loading={busy.value === r.id}
-                          onClick={() => onSingle(r, "cancel")}
-                        >
-                          <UiIcon>
-                            <VideoPause />
-                          </UiIcon>
-                          {t("global.cancel")}
-                        </UiButton>
-                      )}
-                      {done && (
-                        <UiButton
-                          size="small"
-                          text={true}
-                          type="primary"
-                          loading={busy.value === r.id}
-                          onClick={() => onSingle(r, "retry")}
-                        >
-                          <UiIcon>
-                            <RefreshRight />
-                          </UiIcon>
-                          {t("tasks.retry")}
-                        </UiButton>
-                      )}
-                      <UiButton
-                        size="small"
-                        text={true}
-                        type="danger"
-                        onClick={() => onSingle(r, "delete")}
-                      >
-                        <UiIcon>
-                          <Delete />
-                        </UiIcon>
-                        {t("global.delete")}
-                      </UiButton>
-                    </div>
-                  )
-                },
-              }}
-            </VexColumn>
-          </VexTable>
+                  )))
+            : renderTaskTable(visibleRows.value, type.value, listState.value === "done")}
         </UiCard>
       </div>
     )

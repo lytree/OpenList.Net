@@ -37,7 +37,7 @@ function scrape(over: Partial<MediaScrapeStatus> = {}): MediaScrapeStatus {
   }
 }
 
-const taskApi = vi.hoisted(() => ({ scans: vi.fn(), scrapes: vi.fn(), push: vi.fn() }))
+const taskApi = vi.hoisted(() => ({ scans: vi.fn(), scrapes: vi.fn(), pending: vi.fn(), push: vi.fn() }))
 vi.mock("~/api/media", async (importOriginal) => {
   const actual = await importOriginal<typeof import("~/api/media")>()
   return {
@@ -45,6 +45,10 @@ vi.mock("~/api/media", async (importOriginal) => {
     mediaListScanTasks: taskApi.scans,
     mediaListScrapeTasks: taskApi.scrapes,
   }
+})
+vi.mock("~/api/tasks", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("~/api/tasks")>()
+  return { ...actual, taskPending: taskApi.pending }
 })
 vi.mock("vue-router", () => ({ useRouter: () => ({ push: taskApi.push }) }))
 
@@ -92,6 +96,7 @@ describe("媒体任务顶栏轮询", () => {
     setToken("test-token")
     taskApi.scans.mockReset().mockResolvedValue({ code: 200, data: [] })
     taskApi.scrapes.mockReset().mockResolvedValue({ code: 200, data: [] })
+    taskApi.pending.mockReset().mockResolvedValue({ code: 200, data: [] })
     taskApi.push.mockReset()
     vi.useFakeTimers()
   })
@@ -179,5 +184,21 @@ describe("媒体任务顶栏轮询", () => {
     expect(document.querySelectorAll(".olm-task-state.is-running")).toHaveLength(1)
     expect(document.querySelectorAll(".olm-task-state.is-failed")).toHaveLength(2)
     expect(document.querySelector(".olm-task-panel")?.textContent).toContain("Movies")
+  })
+
+  it("待确认任务计入徽标并可从弹层进入任务页待确认视图", async () => {
+    taskApi.pending.mockResolvedValue({
+      code: 200,
+      data: [{ type: "copy", tasks: [{ id: "copy-1" }, { id: "copy-2" }] }],
+    })
+    await mountAndOpen()
+    expect(wrapper!.find(".olm-task-badge").text()).toBe("2")
+    const pending = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((node) =>
+      node.textContent?.includes("Needs confirmation"),
+    )
+    expect(pending).toBeTruthy()
+    pending!.click()
+    await flushPromises()
+    expect(taskApi.push).toHaveBeenCalledWith({ path: "/@manage/tasks", query: { pending: "1" } })
   })
 })

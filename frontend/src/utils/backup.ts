@@ -192,9 +192,10 @@ export function looksLikeZip(bytes: Uint8Array): boolean {
     (bytes[2] === 0x03 || bytes[2] === 0x05 || bytes[2] === 0x07)
 }
 
-/** 只有后端明确给出 canRestore 且无错误时才允许进入危险确认。 */
+/** 只有后端明确给出 canRestore 且无阻断项时才允许进入危险确认。 */
 export function canConfirmFullRestore(preview: FullBackupPreview | null): boolean {
-  return preview !== null && preview.canRestore && preview.errors.length === 0
+  if (preview === null || !preview.canRestore || preview.errors.length > 0) return false
+  return !(preview.checks ?? []).some((check) => check.severity === "blocker")
 }
 
 export function parseBackupText(text: string): ParseResult {

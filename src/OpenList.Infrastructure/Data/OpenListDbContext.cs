@@ -98,6 +98,12 @@ public sealed class OpenListDbContext : DbContext
     public DbSet<MediaWant> MediaWants => Set<MediaWant>();
     /// <summary>后台任务持久化记录表。</summary>
     public DbSet<BackgroundTask> BackgroundTasks => Set<BackgroundTask>();
+    /// <summary>后台任务的文件级检查点明细（x_task_items）。</summary>
+    public DbSet<TaskItem> TaskItems => Set<TaskItem>();
+    /// <summary>定时备份计划表（x_backup_plans）。</summary>
+    public DbSet<BackupPlan> BackupPlans => Set<BackupPlan>();
+    /// <summary>定时 / 手动备份执行记录表（x_backup_runs）。</summary>
+    public DbSet<BackupRun> BackupRuns => Set<BackupRun>();
 
     /// <summary>
     /// 配置实体到数据表的映射关系（表名、主键、唯一索引等）。
@@ -157,7 +163,48 @@ public sealed class OpenListDbContext : DbContext
             e.ToTable(prefix + "tasks");
             e.HasKey(t => t.Id);
             e.Property(t => t.Id).HasMaxLength(64);
+            e.Property(t => t.RecoveryState);
             e.HasIndex(t => t.Type);
+            // 去重键唯一（空值在 SQLite / PostgreSQL 的唯一索引中均可重复）。
+            e.HasIndex(t => t.DedupeKey).IsUnique();
+        });
+        b.Entity<TaskItem>(e =>
+        {
+            e.ToTable(prefix + "task_items");
+            e.HasKey(t => t.Id);
+            e.Property(t => t.TaskId).HasMaxLength(64).IsRequired();
+            e.Property(t => t.RelativePath).HasMaxLength(1024).IsRequired();
+            e.Property(t => t.Stage).HasMaxLength(32).IsRequired();
+            e.Property(t => t.Error).HasMaxLength(2048);
+            e.HasIndex(t => new { t.TaskId, t.RelativePath }).IsUnique();
+        });
+        b.Entity<BackupPlan>(e =>
+        {
+            e.ToTable(prefix + "backup_plans");
+            e.HasKey(p => p.Id);
+            e.Property(p => p.Name).HasMaxLength(100).IsRequired();
+            e.Property(p => p.TimeZone).HasMaxLength(100).IsRequired();
+            e.Property(p => p.TimeOfDay).HasMaxLength(5).IsRequired();
+            e.Property(p => p.Directory).HasMaxLength(1024).IsRequired();
+            e.Property(p => p.Secret).HasMaxLength(2048);
+            e.Property(p => p.OffsiteDirectory).HasMaxLength(1024);
+        });
+        b.Entity<BackupRun>(e =>
+        {
+            e.ToTable(prefix + "backup_runs");
+            e.HasKey(r => r.Id);
+            e.Property(r => r.Trigger).HasMaxLength(16).IsRequired();
+            e.Property(r => r.State).HasMaxLength(16).IsRequired();
+            e.Property(r => r.ErrorCode).HasMaxLength(64);
+            e.Property(r => r.Error).HasMaxLength(1000);
+            e.Property(r => r.LocalFile).HasMaxLength(1024);
+            e.Property(r => r.OffsiteState).HasMaxLength(16).IsRequired();
+            e.Property(r => r.OffsiteFile).HasMaxLength(1024);
+            e.Property(r => r.OffsiteError).HasMaxLength(1000);
+            e.HasIndex(r => new { r.PlanId, r.StartedAt });
+            // 同一计划同一调度时间窗只执行一次（手动执行 WindowStart 为 NULL，可重复触发）。
+            e.HasIndex(r => new { r.PlanId, r.WindowStart }).IsUnique();
+            e.HasOne<BackupPlan>().WithMany().HasForeignKey(r => r.PlanId).OnDelete(DeleteBehavior.Cascade);
         });
         // 媒体域映射单独归档（表名/索引/列宽集中在 Infrastructure，领域实体不沾 EF 特性）。
         MediaModelConfiguration.Apply(b, prefix);

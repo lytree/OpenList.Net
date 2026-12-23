@@ -6,18 +6,40 @@ export interface FullBackupTablePreview {
   rows: number
 }
 
+export interface BackupCheck {
+  code: string
+  severity: "blocker" | "warning" | "info" | string
+  message: string
+}
+
 export interface FullBackupPreview {
   format: string
   version: number
   appVersion: string
   createdAt: string
   provider: string
+  currentProvider: string
+  providerMatches: boolean
   encrypted: boolean
   totalRows: number
   tables: FullBackupTablePreview[]
   warnings: string[]
   errors: string[]
+  backupMigrations: string[]
+  currentMigrations: string[]
+  migrationsInBackupOnly: string[]
+  migrationsInCurrentOnly: string[]
+  excludedTables: string[]
+  requiresSignIn: boolean
+  checks: BackupCheck[]
   canRestore: boolean
+}
+
+export interface BackupTaskReview {
+  id: string
+  name: string
+  type: string
+  message: string
 }
 
 export interface FullBackupRestoreResult {
@@ -25,6 +47,68 @@ export interface FullBackupRestoreResult {
   tables: FullBackupTablePreview[]
   warnings: string[]
   safetyBackupFile: string | null
+  tasksToReview: BackupTaskReview[]
+  mountAnomalies: string[]
+}
+
+export interface BackupPlan {
+  id: number
+  name: string
+  enabled: boolean
+  timeZone: string
+  timeOfDay: string
+  retention: number
+  directory: string
+  encrypt: boolean
+  hasPassword: boolean
+  offsiteDirectory: string | null
+  offsiteRetention: number
+  nextRunAt: string | null
+  lastSuccessAt: string | null
+  lastRunAt: string | null
+  createdAt: string
+  updatedAt: string
+  credentialAvailable: boolean
+  lastRunState: string | null
+  lastRunErrorCode: string | null
+  lastRunError: string | null
+  lastOffsiteState: string | null
+}
+
+export interface BackupPlanInput {
+  name: string
+  enabled: boolean
+  timeZone: string
+  timeOfDay: string
+  retention: number
+  directory: string
+  encrypt: boolean
+  password?: string
+  offsiteDirectory?: string | null
+  offsiteRetention: number
+}
+
+export interface BackupRun {
+  id: number
+  planId: number
+  planName: string | null
+  trigger: string
+  windowStart: string | null
+  state: string
+  errorCode: string | null
+  error: string | null
+  startedAt: string
+  completedAt: string | null
+  localFile: string | null
+  localBytes: number
+  localVerified: boolean
+  localPruned: boolean
+  totalRows: number
+  offsiteState: string
+  offsiteFile: string | null
+  offsiteError: string | null
+  offsitePruned: boolean
+  canRetryOffsite: boolean
 }
 
 export async function exportFullBackup(password: string, signal?: AbortSignal): Promise<Blob> {
@@ -66,3 +150,28 @@ export const restoreFullBackup = (file: File, password: string): Promise<FullBac
   fetchData<FullBackupRestoreResult>("post", "/admin/backup/restore", uploadBackup(file, password), {
     timeout: 30 * 60_000,
   })
+
+// ---------------------------------------------------------------------------
+// 定时备份计划 / 执行记录 / 异地副本重传
+// ---------------------------------------------------------------------------
+
+export const listBackupPlans = (): Promise<Resp<BackupPlan[]>> =>
+  http.get<BackupPlan[]>("/admin/backup/plans")
+
+export const createBackupPlan = (input: BackupPlanInput): Promise<Resp<BackupPlan>> =>
+  http.post<BackupPlan>("/admin/backup/plans", input)
+
+export const updateBackupPlan = (id: number, input: BackupPlanInput): Promise<Resp<BackupPlan>> =>
+  http.put<BackupPlan>(`/admin/backup/plans/${id}`, input)
+
+export const deleteBackupPlan = (id: number): Promise<Resp<unknown>> =>
+  http.delete(`/admin/backup/plans/${id}`)
+
+export const runBackupPlanNow = (id: number): Promise<Resp<BackupRun>> =>
+  http.post<BackupRun>(`/admin/backup/plans/${id}/run`)
+
+export const listBackupRuns = (planId?: number, limit = 20): Promise<Resp<BackupRun[]>> =>
+  http.get<BackupRun[]>("/admin/backup/runs", { params: { planId, limit } })
+
+export const retryBackupOffsite = (runId: number): Promise<Resp<BackupRun>> =>
+  http.post<BackupRun>(`/admin/backup/runs/${runId}/offsite`)

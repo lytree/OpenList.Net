@@ -1,8 +1,13 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils"
 import { nextTick } from "vue"
-import { MediaLibraryType } from "~/api/media"
-import type { MediaLibrary, MediaOperation } from "~/api/media"
+import { MediaLibraryType, ORGANIZE_PATTERNS } from "~/api/media"
+import type {
+  MediaLibrary,
+  MediaOperation,
+  OrganizeBatch,
+  OrganizeBatchSummary,
+} from "~/api/media"
 import { setLocale, t } from "~/i18n"
 import MediaCleanup from "./MediaCleanup"
 
@@ -21,6 +26,11 @@ const api = vi.hoisted(() => ({
   listOperations: vi.fn(),
   previewOrganize: vi.fn(),
   controlOperation: vi.fn(),
+  listOrganizeBatches: vi.fn(),
+  getOrganizeBatch: vi.fn(),
+  confirmOrganize: vi.fn(),
+  cancelOrganize: vi.fn(),
+  undoOrganize: vi.fn(),
 }))
 
 const toastMock = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }))
@@ -41,6 +51,11 @@ vi.mock("~/api/media", async (importOriginal) => {
     mediaListOperations: api.listOperations,
     mediaPreviewOrganize: api.previewOrganize,
     mediaControlOperation: api.controlOperation,
+    mediaListOrganizeBatches: api.listOrganizeBatches,
+    mediaGetOrganizeBatch: api.getOrganizeBatch,
+    mediaConfirmOrganize: api.confirmOrganize,
+    mediaCancelOrganize: api.cancelOrganize,
+    mediaUndoOrganize: api.undoOrganize,
   }
 })
 
@@ -79,6 +94,111 @@ const LIBRARY: MediaLibrary = {
 }
 
 const TRASH_PATH = "/test/trash/test/lib/a.mkv"
+const NOW = "2026-01-01T00:00:00Z"
+
+const BATCH_SUMMARY: OrganizeBatchSummary = {
+  id: 9,
+  libraryId: 5,
+  preset: "movie",
+  pattern: ORGANIZE_PATTERNS.movie,
+  revision: 2,
+  state: "preview",
+  error: null,
+  createdAt: NOW,
+  updatedAt: NOW,
+  readyGroups: 1,
+  conflictGroups: 1,
+  skippedGroups: 0,
+  itemCount: 2,
+}
+
+const BATCH_PREVIEW: OrganizeBatch = {
+  ...BATCH_SUMMARY,
+  groups: [
+    {
+      id: 101,
+      batchId: 9,
+      ordinal: 1,
+      label: "Alien (1979)",
+      state: "ready",
+      reason: null,
+      detail: null,
+      updatedAt: NOW,
+      items: [
+        {
+          id: 1,
+          batchId: 9,
+          groupId: 101,
+          fileId: 5,
+          role: "video",
+          source: "/test/raw/Alien.1080p.mkv",
+          target: "/test/Alien (1979)/Alien (1979) - 1080p.mkv",
+          size: 2048,
+          stamp: 1,
+          storage: "/test",
+          storageVersion: "1:1",
+          state: "pending",
+          error: null,
+          updatedAt: NOW,
+        },
+      ],
+    },
+    {
+      id: 102,
+      batchId: 9,
+      ordinal: 2,
+      label: "NoYear",
+      state: "conflict",
+      reason: "missing_value",
+      detail: "missing value for 'year'",
+      updatedAt: NOW,
+      items: [
+        {
+          id: 2,
+          batchId: 9,
+          groupId: 102,
+          fileId: 6,
+          role: "video",
+          source: "/test/raw/NoYear.1080p.mkv",
+          target: "",
+          size: 1024,
+          stamp: 1,
+          storage: "/test",
+          storageVersion: "1:1",
+          state: "conflict",
+          error: "missing_value",
+          updatedAt: NOW,
+        },
+      ],
+    },
+  ],
+}
+
+const BATCH_DONE: OrganizeBatch = {
+  ...BATCH_PREVIEW,
+  revision: 3,
+  state: "completed",
+  readyGroups: 0,
+  groups: [
+    {
+      ...BATCH_PREVIEW.groups[0]!,
+      state: "completed",
+      items: [{ ...BATCH_PREVIEW.groups[0]!.items[0]!, state: "completed" }],
+    },
+    BATCH_PREVIEW.groups[1]!,
+  ],
+}
+
+const BATCH_UNDONE: OrganizeBatch = {
+  ...BATCH_DONE,
+  revision: 4,
+  state: "undone",
+  groups: BATCH_DONE.groups.map((group) =>
+    group.id === 101
+      ? { ...group, state: "undone", items: group.items.map((item) => ({ ...item, state: "undone" })) }
+      : group,
+  ),
+}
 
 const PREVIEW: MediaOperation = {
   id: 42,
@@ -163,6 +283,11 @@ beforeEach(() => {
     .mockReset()
     .mockResolvedValue({ code: 200, message: "success", data: PREVIEW })
   api.controlOperation.mockReset().mockResolvedValue({ code: 200, message: "success", data: {} })
+  api.listOrganizeBatches.mockReset().mockResolvedValue({ code: 200, message: "success", data: [] })
+  api.getOrganizeBatch.mockReset()
+  api.confirmOrganize.mockReset()
+  api.cancelOrganize.mockReset()
+  api.undoOrganize.mockReset()
   toastMock.success.mockReset()
   toastMock.error.mockReset()
 })
@@ -216,5 +341,118 @@ describe("MediaCleanup 回收站恢复预览", () => {
     expect(toastMock.error).toHaveBeenCalledWith("Missing source or occupied target")
     expect(popups().some((node) => node.querySelector(".ol-organize-preview"))).toBe(false)
     expect(api.controlOperation).not.toHaveBeenCalled()
+  })
+})
+
+describe("MediaCleanup 批量整理记录", () => {
+  it("展示历史批次，查看后可确认选中组并刷新记录", async () => {
+    api.listOrganizeBatches.mockResolvedValue({
+      code: 200,
+      message: "success",
+      data: [BATCH_SUMMARY],
+    })
+    api.getOrganizeBatch.mockResolvedValue({
+      code: 200,
+      message: "success",
+      data: BATCH_PREVIEW,
+    })
+    api.confirmOrganize.mockResolvedValue({
+      code: 200,
+      message: "success",
+      data: BATCH_DONE,
+    })
+    const page = await mountAndSelectLibrary()
+    expect(api.listOrganizeBatches).toHaveBeenCalledWith(5)
+    expect(page.element.textContent).toContain(ORGANIZE_PATTERNS.movie)
+    expect(page.element.textContent).toContain(
+      t("media.cleanup.batch_summary", { ready: 1, conflict: 1, skipped: 0 }),
+    )
+
+    clickButton(page.element, t("media.cleanup.view"))
+    await flushPromises()
+    await settle()
+    expect(api.getOrganizeBatch).toHaveBeenCalledWith(9)
+    const popup = popups().find((node) => node.querySelector(".ol-organize-batch"))
+    if (!popup) throw new Error("批量整理对话框未打开")
+    // 历史查看不显示模板编辑（避免用丢失的范围重算整库）
+    expect(popup.querySelector(".ol-organize-batch-editor")).toBeNull()
+    expect(popup.textContent).toContain("Alien (1979)")
+
+    clickButton(popup, t("media.organize_batch.confirm_count", { count: 1 }))
+    await flushPromises()
+    await settle()
+    expect(api.confirmOrganize).toHaveBeenCalledWith(9, 2, [101])
+    expect(toastMock.success).toHaveBeenCalledWith(t("media.organize_batch.done"))
+    expect(api.getTrash).toHaveBeenCalledTimes(2)
+    expect(api.listOrganizeBatches).toHaveBeenCalledTimes(2)
+  })
+
+  it("已完成批次可撤销并提示结果", async () => {
+    api.listOrganizeBatches.mockResolvedValue({
+      code: 200,
+      message: "success",
+      data: [{ ...BATCH_SUMMARY, state: "completed", revision: 3, readyGroups: 0, error: null }],
+    })
+    api.getOrganizeBatch.mockResolvedValue({
+      code: 200,
+      message: "success",
+      data: BATCH_DONE,
+    })
+    api.undoOrganize.mockResolvedValue({
+      code: 200,
+      message: "success",
+      data: BATCH_UNDONE,
+    })
+    const page = await mountAndSelectLibrary()
+    clickButton(page.element, t("media.cleanup.view"))
+    await flushPromises()
+    await settle()
+
+    const popup = popups().find((node) => node.querySelector(".ol-organize-batch"))
+    if (!popup) throw new Error("批量整理对话框未打开")
+    clickButton(popup, t("media.organize_batch.undo"))
+    await flushPromises()
+    await settle()
+
+    expect(api.undoOrganize).toHaveBeenCalledWith(9, 3)
+    expect(toastMock.success).toHaveBeenCalledWith(t("media.organize_batch.undone"))
+    expect(api.getTrash).toHaveBeenCalledTimes(2)
+    expect(api.listOrganizeBatches).toHaveBeenCalledTimes(2)
+  })
+
+  it("预览批次可取消计划并关闭对话框", async () => {
+    api.listOrganizeBatches.mockResolvedValue({
+      code: 200,
+      message: "success",
+      data: [BATCH_SUMMARY],
+    })
+    api.getOrganizeBatch.mockResolvedValue({
+      code: 200,
+      message: "success",
+      data: BATCH_PREVIEW,
+    })
+    api.cancelOrganize.mockResolvedValue({
+      code: 200,
+      message: "success",
+      data: { ...BATCH_PREVIEW, revision: 3, state: "cancelled" },
+    })
+    const page = await mountAndSelectLibrary()
+    clickButton(page.element, t("media.cleanup.view"))
+    await flushPromises()
+    await settle()
+
+    const popup = popups().find((node) => node.querySelector(".ol-organize-batch"))
+    if (!popup) throw new Error("批量整理对话框未打开")
+    clickButton(popup, t("media.organize_batch.cancel"))
+    await flushPromises()
+    await settle()
+
+    expect(api.cancelOrganize).toHaveBeenCalledWith(9, 2)
+    expect(toastMock.success).toHaveBeenCalledWith(t("media.organize_batch.cancelled"))
+    // 浮层退场动画保留 150ms，等它真正卸载。
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    await settle()
+    expect(popups().some((node) => node.querySelector(".ol-organize-batch"))).toBe(false)
+    expect(api.listOrganizeBatches).toHaveBeenCalledTimes(2)
   })
 })

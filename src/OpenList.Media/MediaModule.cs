@@ -104,6 +104,8 @@ public static class MediaModule
         services.AddScoped<IResourceSearchService, ResourceSearchService>();
         // 数据清理：孤儿行 / 重复文件 / 单条删除 / 回收站。文件操作走 IFileSystemService + 内部系统身份。
         services.AddScoped<IMediaCleanupService, MediaCleanupService>();
+        // 批量整理：模板预览、分组确认、执行与撤销（按批次 / 分组 / 明细持久化）。
+        services.AddScoped<IMediaOrganizeService, MediaOrganizeService>();
         // 用户自定义标签：建 / 删 / 合并 / 条目标签，读取按可见条目统计。
         services.AddScoped<IMediaTagService, MediaTagService>();
         // 元数据复核：低置信度条目 + 人工修正（修正字段记为 manual 所有权）。
@@ -120,6 +122,7 @@ public static class MediaModule
 
         // 定时增量扫描：间隔取自设置项 media_auto_scan_interval_hours，0 表示关闭（默认）。
         services.AddHostedService<MediaOperationRecovery>();
+        services.AddHostedService<MediaOrganizeRecovery>();
         services.AddHostedService<LibraryExtractionWorker>();
         services.AddHostedService<MediaAutoScanHostedService>();
         // 关注更新检查：间隔取自 media_follow_check_interval_hours，0 表示关闭（默认）。

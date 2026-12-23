@@ -570,6 +570,25 @@ public class MediaFollowWantDownloadTests
             CancellationToken ct = default, long ownerId = 0)
             => Task.FromResult(Guid.NewGuid().ToString("N"));
 
+        public Task<string> CreateAsync(
+            TaskType type, TaskCreateOptions options,
+            Func<ITaskContext, CancellationToken, Task> work, CancellationToken ct = default)
+            => Task.FromResult(Guid.NewGuid().ToString("N"));
+
+        public Task<Resp<TaskInfo>> ConfirmAsync(
+            TaskType type, string tid, TaskConfirmDecision decision, CancellationToken ct = default)
+            => Task.FromResult(_tasks.TryGetValue(tid, out var info)
+                ? Resp<TaskInfo>.Ok(info)
+                : Resp<TaskInfo>.Fail("task not found", RespCodes.NotFound));
+
+        public Task<Resp<TaskInfo>> RecheckAsync(TaskType type, string tid, CancellationToken ct = default)
+            => Task.FromResult(_tasks.TryGetValue(tid, out var info)
+                ? Resp<TaskInfo>.Ok(info)
+                : Resp<TaskInfo>.Fail("task not found", RespCodes.NotFound));
+
+        public Task<Resp<List<TaskInfo>>> PendingAsync(CancellationToken ct = default)
+            => Task.FromResult(Resp<List<TaskInfo>>.Ok([]));
+
         public Task RestoreAsync(CancellationToken ct = default) => Task.CompletedTask;
     }
 

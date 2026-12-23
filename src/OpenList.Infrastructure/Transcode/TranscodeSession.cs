@@ -102,6 +102,9 @@ internal sealed class TranscodeSession
     /// <summary>本会话的 staging 目录（写一半的产物在这里）。</summary>
     public string StagingDirectory => _stagingDirectory;
 
+    /// <summary>源文件的宿主机真实路径（按文件释放会话时比对）。</summary>
+    public string SourcePath => _plan.SourcePath;
+
     /// <summary>该分片是否落在本窗口内。</summary>
     public bool Covers(int index) => index >= FirstIndex && index <= LastIndex;
 

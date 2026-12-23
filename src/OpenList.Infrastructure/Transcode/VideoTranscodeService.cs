@@ -366,6 +366,31 @@ public sealed class VideoTranscodeService : IDisposable
     internal void Forget(TranscodeSession session)
         => _sessions.TryRemove(new KeyValuePair<string, TranscodeSession>(session.Key, session));
 
+    /// <summary>
+    /// 释放某个文件的全部按需转码会话（播放器卸载 / 切换源时由端点调用，不必等空闲宽限）。
+    /// </summary>
+    /// <remarks>
+    /// 只停编码进程并清理 staging；已经搬进缓存的分片保持不变，下次播放仍可命中。
+    /// 没有活动会话时直接返回 0，不做文件探测。返回实际停止的会话数。
+    /// </remarks>
+    public async Task<int> ReleaseAsync(string fullPath, CancellationToken ct)
+    {
+        if (_sessions.IsEmpty) return 0;
+        var resolved = await ResolveAsync(fullPath, ct).ConfigureAwait(false);
+        var physical = resolved.Physical;
+        if (string.IsNullOrEmpty(physical)) return 0;
+
+        var stopped = 0;
+        foreach (var candidate in _sessions.Values.ToArray())
+        {
+            if (!string.Equals(candidate.SourcePath, physical, StringComparison.Ordinal)) continue;
+            if (!_sessions.TryRemove(new KeyValuePair<string, TranscodeSession>(candidate.Key, candidate))) continue;
+            await candidate.StopAsync("released").ConfigureAwait(false);
+            stopped++;
+        }
+        return stopped;
+    }
+
     /// <summary>取一个并发槽；等不到返回 false（端点据此回 503）。</summary>
     internal async Task<bool> TryAcquireSlotAsync(CancellationToken ct)
     {

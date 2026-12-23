@@ -35,12 +35,14 @@ public sealed class TaskService : ITaskService
     private readonly IServiceScopeFactory? _scopes;
     private readonly BackupMaintenanceGate? _maintenance;
     private readonly ILogger<TaskService>? _logger;
+    private readonly TaskRecoveryOptions _recoveryOptions;
     private readonly ConcurrentDictionary<string, TaskRecord> _tasks = new();
     private readonly ConcurrentDictionary<string, CancellationTokenSource> _cts = new();
     private readonly ConcurrentDictionary<TaskType, ConcurrencyGate> _gates = new();
     private readonly object _restoreGate = new();
     private Task? _restore;
     private int _seq;
+    private int _recoveryInFlight;
 
     /// <summary>
     /// 创建任务服务实例。
@@ -54,13 +56,15 @@ public sealed class TaskService : ITaskService
         ITaskConcurrencyProvider? concurrency = null,
         IServiceScopeFactory? scopes = null,
         ILogger<TaskService>? logger = null,
-        BackupMaintenanceGate? maintenance = null)
+        BackupMaintenanceGate? maintenance = null,
+        TaskRecoveryOptions? recoveryOptions = null)
     {
         _time = time ?? TimeProvider.System;
         _concurrency = concurrency;
         _scopes = scopes;
         _logger = logger;
         _maintenance = maintenance;
+        _recoveryOptions = recoveryOptions ?? TaskRecoveryOptions.Default;
     }
 
     /// <summary>
@@ -108,6 +112,7 @@ public sealed class TaskService : ITaskService
     {
         if (!_tasks.TryRemove(tid, out var rec) || rec.Info.Type != type)
             return Resp.Fail("task not found", RespCodes.NotFound);
+        CancelRecoveryTimer(rec);
         await CancelInternalAsync(tid);
         await PersistAsync(rec, remove: true);
         return Resp.Ok();
@@ -122,6 +127,8 @@ public sealed class TaskService : ITaskService
             return Resp.Fail("task not found", RespCodes.NotFound);
         if (IsFinished(rec.Info.State))
             return Resp.Fail("task already finished", RespCodes.BadRequest);
+        CancelRecoveryTimer(rec);
+        rec.RecoveryAttempts = 0;
         rec.Info.State = TaskState.Canceling;
         await CancelInternalAsync(tid);
         rec.Info.State = TaskState.Canceled;
@@ -138,8 +145,14 @@ public sealed class TaskService : ITaskService
     {
         foreach (var kvp in _tasks)
         {
-            if (kvp.Value.Info.Type == type && IsFinished(kvp.Value.Info.State) && _tasks.TryRemove(kvp.Key, out var rec))
+            if (kvp.Value.Info.Type == type && IsFinished(kvp.Value.Info.State)
+                && kvp.Value.Info.Recovery is not (TaskRecoveryState.NeedsConfirmation
+                    or TaskRecoveryState.RetryLater or TaskRecoveryState.Reconciling)
+                && _tasks.TryRemove(kvp.Key, out var rec))
+            {
+                CancelRecoveryTimer(rec);
                 await PersistAsync(rec, remove: true);
+            }
         }
         return Resp.Ok();
     }
@@ -163,7 +176,9 @@ public sealed class TaskService : ITaskService
     public async Task<Resp> RetryFailedAsync(TaskType type, CancellationToken ct = default)
     {
         var failed = _tasks.Values
-            .Where(r => r.Info.Type == type && (r.Info.State == TaskState.Errored || r.Info.State == TaskState.Canceled))
+            .Where(r => r.Info.Type == type
+                && (r.Info.State == TaskState.Errored || r.Info.State == TaskState.Canceled)
+                && r.Info.Recovery is not (TaskRecoveryState.NeedsConfirmation or TaskRecoveryState.RetryLater))
             .Select(r => r.Info.Id)
             .ToList();
         foreach (var tid in failed)
@@ -222,8 +237,14 @@ public sealed class TaskService : ITaskService
             return Resp.Fail("task not found", RespCodes.NotFound);
         if (rec.Info.State != TaskState.Errored && rec.Info.State != TaskState.Canceled)
             return Resp.Fail("only failed or canceled tasks can be retried", RespCodes.BadRequest);
+        if (rec.Info.Recovery == TaskRecoveryState.NeedsConfirmation)
+            return Resp.Fail("task requires confirmation after server restart; confirm retry or completion first", RespCodes.BadRequest);
+        if (rec.Info.Recovery is TaskRecoveryState.RetryLater or TaskRecoveryState.Reconciling)
+            return Resp.Fail("task is waiting for reconciliation; use re-check instead", RespCodes.BadRequest);
         if (rec.Work is null)
-            return Resp.Fail("task cannot be retried after server restart", RespCodes.BadRequest);
+            rec.Work = rec.RecoveryWork;
+        if (rec.Work is null)
+            return Resp.Fail("task cannot be retried after server restart; please re-initiate the operation", RespCodes.BadRequest);
 
         rec.MaintenanceLease ??= _maintenance?.EnterBackgroundOperation();
 
@@ -256,14 +277,198 @@ public sealed class TaskService : ITaskService
     }
 
     /// <summary>
-    /// 创建一个后台任务并立即启动执行，返回生成的任务 id（格式：<c>&lt;type&gt;-&lt;序号&gt;</c>）。
+    /// 人工处理待确认任务：确认完成、确认重试或确认删除源文件。
     /// </summary>
-    /// <param name="type">任务类型。</param>
-    /// <param name="work">任务工作负载（通过 <see cref="IProgress{T}"/> 上报进度，可响应取消）。</param>
-    /// <param name="ct">取消令牌。</param>
-    /// <returns>新建任务的任务 id。</returns>
-    public async Task<string> CreateAsync(TaskType type, Func<IProgress<TaskProgress>, CancellationToken, Task> work, CancellationToken ct = default, long ownerId = 0)
+    public async Task<Resp<TaskInfo>> ConfirmAsync(TaskType type, string tid, TaskConfirmDecision decision, CancellationToken ct = default)
     {
+        if (!_tasks.TryGetValue(tid, out var rec) || rec.Info.Type != type)
+            return Resp<TaskInfo>.Fail("task not found", RespCodes.NotFound);
+        if (rec.Info.State != TaskState.Errored || rec.Info.Recovery != TaskRecoveryState.NeedsConfirmation)
+            return Resp<TaskInfo>.Fail("task is not awaiting confirmation", RespCodes.BadRequest);
+
+        await rec.RecoveryGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            // 等待锁期间状态可能已变化（另一个请求确认/删除/重查）。
+            if (!_tasks.TryGetValue(tid, out rec) || rec.Info.Type != type)
+                return Resp<TaskInfo>.Fail("task not found", RespCodes.NotFound);
+            if (rec.Info.State != TaskState.Errored || rec.Info.Recovery != TaskRecoveryState.NeedsConfirmation)
+                return Resp<TaskInfo>.Fail("task is not awaiting confirmation", RespCodes.BadRequest);
+
+            if (decision == TaskConfirmDecision.Complete)
+            {
+                rec.Info.State = TaskState.Succeeded;
+                rec.Info.Error = null;
+                rec.Info.Recovery = TaskRecoveryState.Reconciled;
+                rec.Info.RecoveryMessage = "manually confirmed as completed after server restart";
+                rec.Info.EndTime = _time.GetUtcNow();
+                rec.Info.CompletedAt = rec.Info.EndTime;
+                rec.RecoveryWork = null;
+                rec.DeleteSourceWork = null;
+                CancelRecoveryTimer(rec);
+                await PersistAsync(rec).ConfigureAwait(false);
+                return Resp<TaskInfo>.Ok(rec.Info);
+            }
+
+            Func<ITaskContext, CancellationToken, Task>? work = decision == TaskConfirmDecision.DeleteSource
+                ? rec.DeleteSourceWork
+                : rec.RecoveryWork;
+            if (work is null)
+            {
+                // Workload closures are lost after restart: ask the recovery handler to rebuild them.
+                var rebuilt = await TryRebuildRecoveryWorkAsync(rec, ct).ConfigureAwait(false);
+                if (rebuilt is not null)
+                {
+                    if (rebuilt.Action == TaskRecoveryAction.Completed)
+                    {
+                        rec.Info.State = TaskState.Succeeded;
+                        rec.Info.Error = null;
+                        rec.Info.Recovery = TaskRecoveryState.Reconciled;
+                        rec.Info.RecoveryMessage = rebuilt.Message ?? "re-checked: operation already complete";
+                        rec.Info.EndTime = _time.GetUtcNow();
+                        rec.Info.CompletedAt = rec.Info.EndTime;
+                        rec.Info.Progress = rec.Info.Total;
+                        rec.RecoveryWork = null;
+                        rec.DeleteSourceWork = null;
+                        await PersistAsync(rec, throwOnFailure: true).ConfigureAwait(false);
+                        return Resp<TaskInfo>.Ok(rec.Info);
+                    }
+                    if (rebuilt.Action == TaskRecoveryAction.RetryLater)
+                        return Resp<TaskInfo>.Fail(rebuilt.Message ?? "service unavailable; please re-check later", RespCodes.BadRequest);
+                    if (rebuilt.Action == TaskRecoveryAction.Unrecoverable)
+                    {
+                        // 现状已不可恢复：同步结论，避免用户反复点击确认。
+                        var msg = rebuilt.Message ?? "restart recovery failed; please re-initiate the operation";
+                        rec.Info.State = TaskState.Errored;
+                        rec.Info.Error = msg;
+                        rec.Info.Recovery = TaskRecoveryState.Unrecoverable;
+                        rec.Info.RecoveryMessage = msg;
+                        rec.RecoveryWork = null;
+                        rec.DeleteSourceWork = null;
+                        CancelRecoveryTimer(rec);
+                        await PersistAsync(rec).ConfigureAwait(false);
+                        return Resp<TaskInfo>.Fail(msg, RespCodes.BadRequest);
+                    }
+                    // DeleteSource 必须严格取删源工作负载，绝不能回退到 RetryWork（那会变成覆盖重做）。
+                    work = decision == TaskConfirmDecision.DeleteSource
+                        ? rebuilt.DeleteSourceWork
+                        : rebuilt.RetryWork ?? rebuilt.Work;
+                }
+            }
+            if (work is null)
+                return Resp<TaskInfo>.Fail(
+                    decision == TaskConfirmDecision.DeleteSource
+                        ? "delete-source action is unavailable for this task; use re-check or re-initiate the operation"
+                        : "retry workload is unavailable after server restart; please re-initiate the operation",
+                    RespCodes.BadRequest);
+
+            rec.Work = work;
+            rec.RecoveryWork = null;
+            rec.DeleteSourceWork = null;
+            rec.Info.State = TaskState.Pending;
+            rec.Info.Error = null;
+            rec.Info.Recovery = TaskRecoveryState.Reconciled;
+            rec.Info.RecoveryMessage = decision == TaskConfirmDecision.DeleteSource
+                ? "confirmed delete source after destination verification"
+                : "confirmed manual retry after server restart";
+            rec.Info.Progress = 0;
+            rec.Info.EndTime = null;
+            rec.Info.CompletedAt = null;
+            rec.RecoveryAttempts = 0;
+            CancelRecoveryTimer(rec);
+            rec.MaintenanceLease ??= _maintenance?.EnterBackgroundOperation();
+            rec.Cts?.Dispose();
+            rec.Cts = new CancellationTokenSource();
+            _cts[tid] = rec.Cts;
+            await PersistAsync(rec).ConfigureAwait(false);
+            ScheduleRun(tid, rec);
+            return Resp<TaskInfo>.Ok(rec.Info);
+        }
+        finally
+        {
+            rec.RecoveryGate.Release();
+        }
+    }
+
+    /// <summary>
+    /// 手动重新对账：只读核对现状并根据结论更新任务状态。
+    /// 已成功的任务直接返回当前信息；等待中/运行中/取消中或正在对账的任务拒绝。
+    /// </summary>
+    public async Task<Resp<TaskInfo>> RecheckAsync(TaskType type, string tid, CancellationToken ct = default)
+    {
+        if (!_tasks.TryGetValue(tid, out var rec) || rec.Info.Type != type)
+            return Resp<TaskInfo>.Fail("task not found", RespCodes.NotFound);
+        if (rec.Info.State is TaskState.Running or TaskState.Canceling or TaskState.Pending)
+            return Resp<TaskInfo>.Fail("task is still active", RespCodes.BadRequest);
+        if (rec.Info.State == TaskState.Succeeded)
+            return Resp<TaskInfo>.Ok(rec.Info);
+        if (rec.Info.Recovery == TaskRecoveryState.Reconciling)
+            return Resp<TaskInfo>.Fail("task reconciliation is still in progress", RespCodes.BadRequest);
+
+        CancelRecoveryTimer(rec);
+        // ReconcileOnceAsync 自己会占用 RecoveryGate（非重入），这里不能先加锁再调用。
+        var handlers = ResolveHandlers();
+        rec.RecoveryAttempts = 0;
+        await ReconcileOnceAsync(rec, handlers, manual: true, ct).ConfigureAwait(false);
+        if (!_tasks.TryGetValue(tid, out rec) || rec.Info.Type != type)
+            return Resp<TaskInfo>.Fail("task not found", RespCodes.NotFound);
+        return Resp<TaskInfo>.Ok(rec.Info);
+    }
+
+    /// <summary>
+    /// 列出所有类型中等待人工确认的任务（按结束时间倒序）；归属过滤由调用方完成。
+    /// </summary>
+    public Task<Resp<List<TaskInfo>>> PendingAsync(CancellationToken ct = default)
+    {
+        var list = _tasks.Values
+            .Where(r => r.Info.Recovery == TaskRecoveryState.NeedsConfirmation)
+            .OrderByDescending(r => r.Info.EndTime ?? r.Info.CreatedAt)
+            .Select(r => r.Info)
+            .ToList();
+        return Task.FromResult(Resp<List<TaskInfo>>.Ok(list));
+    }
+
+    public Task<string> CreateAsync(TaskType type, Func<IProgress<TaskProgress>, CancellationToken, Task> work, CancellationToken ct = default, long ownerId = 0)
+        => CreateTrackedAsync(type, new TaskCreateOptions { OwnerId = ownerId },
+            (ctx, token) => work(ctx, token), ct);
+
+    /// <summary>
+    /// 创建带恢复元数据的任务；指定去重键且已有同键记录时复用已有任务 id。
+    /// </summary>
+    public async Task<string> CreateAsync(TaskType type, TaskCreateOptions options,
+        Func<ITaskContext, CancellationToken, Task> work, CancellationToken ct = default)
+        => await CreateTrackedAsync(type, options, work, ct);
+
+    private async Task<string> CreateTrackedAsync(TaskType type, TaskCreateOptions options,
+        Func<ITaskContext, CancellationToken, Task> work, CancellationToken ct)
+    {
+        var dedupeKey = string.IsNullOrWhiteSpace(options.DedupeKey) ? null : options.DedupeKey;
+
+        if (dedupeKey is not null && _scopes is not null)
+        {
+            // 去重键用于避免重启对账重复创建转移任务：查询失败时必须拒绝创建，
+            // 否则无法确认是否已有任务，可能造成重复下载或重复写入。
+            BackgroundTask? existing;
+            try
+            {
+                using var scope = _scopes.CreateScope();
+                var db = scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+                existing = await db.BackgroundTasks.AsNoTracking()
+                    .FirstOrDefaultAsync(t => t.DedupeKey == dedupeKey, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                throw new InvalidOperationException(
+                    $"failed to verify dedupe key '{dedupeKey}'; refusing to create a duplicate task", ex);
+            }
+            if (existing is not null)
+            {
+                if (!_tasks.ContainsKey(existing.Id))
+                    _tasks[existing.Id] = MaterializeExisting(existing);
+                return existing.Id;
+            }
+        }
+
         var id = Interlocked.Increment(ref _seq).ToString();
         var tid = type.ToString().ToLowerInvariant() + "-" + id;
         var cts = new CancellationTokenSource();
@@ -276,14 +481,17 @@ public sealed class TaskService : ITaskService
             {
                 Id = tid,
                 Type = type,
-                Name = type.ToString(),
+                Name = string.IsNullOrWhiteSpace(options.Name) ? type.ToString() : options.Name,
                 State = TaskState.Pending,
-                OwnerId = ownerId,
+                OwnerId = options.OwnerId,
                 CreatedAt = now,
                 StartTime = now,
             },
             Work = work,
             Cts = cts,
+            Payload = options.Payload,
+            ExternalId = options.ExternalId,
+            DedupeKey = dedupeKey,
         };
         try
         {
@@ -292,18 +500,40 @@ public sealed class TaskService : ITaskService
             _tasks[tid] = rec;
             // 先落库再调度：任务通常在毫秒级完成，先写一条 Pending 记录能保证
             // 「创建成功但立即结束」的任务也不会漏掉；后续状态转换会覆盖这一行。
-            await PersistAsync(rec);
+            // 带去重键的任务要求写库成功后才能继续，并发插入撞唯一索引时复用已有任务。
+            await PersistAsync(rec, throwOnFailure: dedupeKey is not null);
             ScheduleRun(tid, rec);
             return tid;
         }
-        catch
+        catch (Exception ex)
         {
             rec.MaintenanceLease?.Dispose();
             rec.MaintenanceLease = null;
             _tasks.TryRemove(tid, out _);
             _cts.TryRemove(tid, out _);
             cts.Dispose();
-            throw;
+            if (dedupeKey is not null && _scopes is not null)
+            {
+                try
+                {
+                    using var scope = _scopes.CreateScope();
+                    var db = scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+                    var existing = await db.BackgroundTasks.AsNoTracking()
+                        .FirstOrDefaultAsync(t => t.DedupeKey == dedupeKey, CancellationToken.None)
+                        .ConfigureAwait(false);
+                    if (existing is not null)
+                    {
+                        if (!_tasks.ContainsKey(existing.Id))
+                            _tasks[existing.Id] = MaterializeExisting(existing);
+                        return existing.Id;
+                    }
+                }
+                catch (Exception lookupEx)
+                {
+                    _logger?.LogWarning(lookupEx, "去重键冲突后查询已有任务失败：{Key}", dedupeKey);
+                }
+            }
+            throw new InvalidOperationException($"failed to create task with dedupe key '{dedupeKey}': {ex.Message}", ex);
         }
     }
 
@@ -316,6 +546,7 @@ public sealed class TaskService : ITaskService
         // 调用方仍持有恢复独占许可，因此这里不会与新的任务创建/释放竞争。
         foreach (var rec in _tasks.Values)
         {
+            CancelRecoveryTimer(rec);
             rec.Removed = true;
             rec.MaintenanceLease?.Dispose();
             rec.MaintenanceLease = null;
@@ -333,7 +564,14 @@ public sealed class TaskService : ITaskService
             var dash = row.Id.LastIndexOf('-');
             if (dash >= 0 && int.TryParse(row.Id[(dash + 1)..], out var n) && n > maxSeq)
                 maxSeq = n;
-            _tasks[row.Id] = new TaskRecord { Info = MapToInfo(row) };
+            _tasks[row.Id] = new TaskRecord
+            {
+                Info = MapToInfo(row),
+                Payload = row.Payload,
+                ExternalId = row.ExternalId,
+                DedupeKey = row.DedupeKey,
+                Checkpoint = row.Checkpoint,
+            };
         }
         if (maxSeq > Volatile.Read(ref _seq)) _seq = maxSeq;
     }
@@ -390,7 +628,8 @@ public sealed class TaskService : ITaskService
             rec.Info.State = TaskState.Running;
             rec.Info.StartTime = _time.GetUtcNow();
             await PersistAsync(rec);
-            await rec.Work!(progress, token);
+            var ctx = new TaskContext(this, rec, progress);
+            await rec.Work!(ctx, token);
             rec.Info.State = TaskState.Succeeded;
             rec.Info.Progress = rec.Info.Total > 0 ? rec.Info.Total : rec.Info.Progress;
         }
@@ -436,9 +675,14 @@ public sealed class TaskService : ITaskService
     /// 写（或删除）一条持久化任务记录。持久化失败只记录日志：任务本身仍在内存中正常运行，
     /// 不能因为库写不进去就让一个已经开始的复制/解压任务失败。
     /// </summary>
-    private async Task PersistAsync(TaskRecord rec, bool remove = false)
+    private async Task PersistAsync(TaskRecord rec, bool remove = false, bool throwOnFailure = false)
     {
         if (_scopes is null) return;
+        // 同一记录的「删除」与「收尾回写」必须串行：否则删除的 SaveChanges 与
+        // 运行收尾的 SaveChanges 交错时，迟到的回写会把已删的行重新插回库里。
+        await rec.PersistGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
         if (remove) rec.Removed = true;
         else if (rec.Removed) return;
         // 每次状态写入顺带重置进度节流基线：刚写过的状态不需要进度回调再补写一次。
@@ -453,11 +697,11 @@ public sealed class TaskService : ITaskService
             if (rec.Removed && !remove) return;
             if (remove)
             {
-                if (row is not null)
-                {
-                    db.BackgroundTasks.Remove(row);
+                var oldItems = await db.TaskItems.Where(i => i.TaskId == rec.Info.Id).ToListAsync().ConfigureAwait(false);
+                if (oldItems.Count > 0) db.TaskItems.RemoveRange(oldItems);
+                if (row is not null) db.BackgroundTasks.Remove(row);
+                if (row is not null || oldItems.Count > 0)
                     await db.SaveChangesAsync().ConfigureAwait(false);
-                }
                 return;
             }
 
@@ -478,17 +722,27 @@ public sealed class TaskService : ITaskService
             row.Error = rec.Info.Error;
             row.Creator = rec.Info.Creator;
             row.OwnerId = rec.Info.OwnerId;
+            row.Payload = rec.Payload;
+            row.ExternalId = rec.ExternalId;
+            row.DedupeKey = rec.DedupeKey;
+            row.Checkpoint = rec.Checkpoint;
+            row.RecoveryState = rec.Info.Recovery;
+            row.RecoveryMessage = rec.Info.RecoveryMessage;
             await db.SaveChangesAsync().ConfigureAwait(false);
         }
         catch (Exception ex)
         {
-            _logger?.LogWarning(ex, "任务 {Tid} 持久化失败（任务本身不受影响）", rec.Info.Id);
+            _logger?.LogWarning(ex, "任务 {Tid} 持久化失败", rec.Info.Id);
+            if (throwOnFailure)
+                throw new InvalidOperationException($"failed to persist task {rec.Info.Id}: {ex.Message}", ex);
+        }
+        }
+        finally
+        {
+            rec.PersistGate.Release();
         }
     }
 
-    /// <summary>
-    /// 恢复持久化任务：未完成的标记为出错，并恢复任务序号以免新任务复用历史 id。
-    /// </summary>
     private async Task RestoreCoreAsync(CancellationToken ct)
     {
         if (_scopes is null) return;
@@ -499,44 +753,408 @@ public sealed class TaskService : ITaskService
             var rows = await db.BackgroundTasks.ToListAsync(ct).ConfigureAwait(false);
             if (rows.Count == 0) return;
 
+            List<ITaskRecoveryHandler> handlers;
+            try
+            {
+                handlers = scope.ServiceProvider.GetServices<ITaskRecoveryHandler>().ToList();
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogWarning(ex, "Task recovery handlers unavailable, treating interrupted tasks as unrecoverable");
+                handlers = [];
+            }
+
             var now = _time.GetUtcNow();
             var maxSeq = 0;
             var changed = 0;
+            var interrupted = 0;
+            var queued = 0;
+            var unrecoverable = 0;
+            var pending = new List<(TaskRecord Rec, IReadOnlyList<ITaskRecoveryHandler> Handlers)>();
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+
             foreach (var row in rows)
             {
+                if (!seen.Add(row.Id)) continue;
                 var dash = row.Id.LastIndexOf('-');
                 if (dash >= 0 && int.TryParse(row.Id[(dash + 1)..], out var n) && n > maxSeq)
                     maxSeq = n;
 
-                if (!IsFinished(row.State))
+                var loadRec = new TaskRecord
                 {
-                    row.State = TaskState.Errored;
-                    row.Error = RestartErrorMessage;
-                    row.EndTime = now;
-                    changed++;
+                    Info = MapToInfo(row),
+                    Payload = row.Payload,
+                    ExternalId = row.ExternalId,
+                    DedupeKey = row.DedupeKey,
+                    Checkpoint = row.Checkpoint,
+                    RecoveryAttempts = 0,
+                };
+
+                if (row.RecoveryState == TaskRecoveryState.NeedsConfirmation)
+                {
+                    _tasks[row.Id] = loadRec;
+                    continue;
                 }
 
-                // 历史任务的工作负载已随进程消失：Work 为 null，retry 会明确拒绝。
-                _tasks[row.Id] = new TaskRecord { Info = MapToInfo(row) };
+                if (IsFinished(row.State) && row.RecoveryState != TaskRecoveryState.RetryLater
+                    && row.RecoveryState != TaskRecoveryState.Reconciling)
+                {
+                    _tasks[row.Id] = loadRec;
+                    continue;
+                }
+
+                interrupted++;
+                var handler = handlers.FirstOrDefault(h => h.CanHandle(row.Type));
+                if (string.IsNullOrEmpty(row.Payload) || handler is null)
+                {
+                    row.State = TaskState.Errored;
+                    row.Error = RestartErrorMessage + "; please re-initiate the operation";
+                    row.RecoveryState = TaskRecoveryState.Unrecoverable;
+                    row.RecoveryMessage = row.Error;
+                    row.EndTime = now;
+                    loadRec.Info.State = row.State;
+                    loadRec.Info.Error = row.Error;
+                    loadRec.Info.Recovery = row.RecoveryState;
+                    loadRec.Info.RecoveryMessage = row.RecoveryMessage;
+                    loadRec.Info.EndTime = row.EndTime;
+                    loadRec.Info.CompletedAt = row.EndTime;
+                    _tasks[row.Id] = loadRec;
+                    unrecoverable++;
+                    changed++;
+                    continue;
+                }
+
+                // 参数快照与处理器都具备：先标记「正在对账」，把真实核对放到后台，
+                // 避免远程存储/下载器不可达拖慢整个服务启动。
+                row.State = TaskState.Pending;
+                row.Error = null;
+                row.RecoveryState = TaskRecoveryState.Reconciling;
+                row.RecoveryMessage = "reconciling task state after server restart";
+                row.EndTime = null;
+                loadRec.Info.State = row.State;
+                loadRec.Info.Error = null;
+                loadRec.Info.Recovery = row.RecoveryState;
+                loadRec.Info.RecoveryMessage = row.RecoveryMessage;
+                loadRec.Info.EndTime = null;
+                loadRec.Info.CompletedAt = null;
+                _tasks[row.Id] = loadRec;
+                pending.Add((loadRec, handlers));
+                queued++;
+                changed++;
             }
 
             if (changed > 0)
                 await db.SaveChangesAsync(ct).ConfigureAwait(false);
 
-            // 任务 id 是「类型-自增序号」，序号如果从 0 重新开始就会与历史行撞 id
-            // （撞上后新任务的写入会覆盖历史记录）。恢复时把序号推进到历史最大值。
             if (maxSeq > _seq) _seq = maxSeq;
 
+            foreach (var (rec, handlerList) in pending)
+                ScheduleBackgroundRecovery(rec, handlerList);
+
             _logger?.LogInformation(
-                "已恢复 {Count} 条任务记录，其中 {Interrupted} 条未完成任务标记为失败（服务重启）。",
-                rows.Count, changed);
+                "Restored {Count} task rows: {Interrupted} interrupted ({Queued} queued for reconciliation, {Unrecoverable} unrecoverable)",
+                rows.Count, interrupted, queued, unrecoverable);
         }
         catch (Exception ex)
         {
-            // 恢复失败不应阻塞启动：大不了这次启动没有历史任务列表。
             _logger?.LogWarning(ex, "恢复持久化任务失败");
         }
     }
+
+    /// <summary>
+    /// 后台执行启动对账；<see cref="WaitForRecoveryAsync"/> 可等待这些任务全部结束。
+    /// </summary>
+    private void ScheduleBackgroundRecovery(TaskRecord rec, IReadOnlyList<ITaskRecoveryHandler> handlers)
+    {
+        Interlocked.Increment(ref _recoveryInFlight);
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await ReconcileOnceAsync(rec, handlers, manual: false, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogWarning(ex, "后台对账任务 {Tid} 失败", rec.Info.Id);
+            }
+            finally
+            {
+                Interlocked.Decrement(ref _recoveryInFlight);
+            }
+        });
+    }
+
+    /// <summary>等待启动期后台对账全部完成（测试与优雅启动用）。</summary>
+    public async Task WaitForRecoveryAsync(CancellationToken ct = default)
+    {
+        while (Volatile.Read(ref _recoveryInFlight) > 0
+               || _tasks.Values.Any(r => r.Info.Recovery == TaskRecoveryState.Reconciling))
+            await Task.Delay(10, ct).ConfigureAwait(false);
+    }
+
+    private async Task ReconcileOnceAsync(
+        TaskRecord rec, IReadOnlyList<ITaskRecoveryHandler> handlers, bool manual, CancellationToken ct)
+    {
+        await rec.RecoveryGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (rec.Removed || !_tasks.ContainsKey(rec.Info.Id)) return;
+            if (!manual && rec.Info.Recovery != TaskRecoveryState.Reconciling
+                && rec.Info.Recovery != TaskRecoveryState.RetryLater) return;
+            if (rec.Info.State is TaskState.Running or TaskState.Canceling or TaskState.Succeeded) return;
+            CancelRecoveryTimer(rec);
+            var outcome = await InvokeHandlerAsync(rec, handlers, ct).ConfigureAwait(false);
+            await ApplyOutcomeAsync(rec, outcome, manual, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            rec.RecoveryGate.Release();
+        }
+    }
+
+    private async Task<TaskRecoveryOutcome> InvokeHandlerAsync(
+        TaskRecord rec, IReadOnlyList<ITaskRecoveryHandler> handlers, CancellationToken ct)
+    {
+        var handler = handlers.FirstOrDefault(h => h.CanHandle(rec.Info.Type));
+        if (handler is null)
+            return TaskRecoveryOutcome.Unrecoverable(
+                "no recovery handler is available for this task type; please re-initiate the operation");
+        if (string.IsNullOrEmpty(rec.Payload))
+            return TaskRecoveryOutcome.Unrecoverable(
+                "task parameters are unavailable (legacy record); please re-initiate the operation");
+        try
+        {
+            var items = await LoadItemsAsync(rec.Info.Id, ct).ConfigureAwait(false);
+            return await handler.ReconcileAsync(new TaskRecoveryContext
+            {
+                TaskId = rec.Info.Id,
+                Type = rec.Info.Type,
+                Name = rec.Info.Name,
+                Payload = rec.Payload,
+                ExternalId = rec.ExternalId,
+                OwnerId = rec.Info.OwnerId,
+                LastState = rec.Info.State,
+                Checkpoint = rec.Checkpoint,
+                RecoveryState = rec.Info.Recovery,
+                Items = items,
+            }, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogWarning(ex, "对账任务 {Tid} 时处理器抛出异常", rec.Info.Id);
+            return TaskRecoveryOutcome.Unrecoverable(
+                $"restart reconciliation failed: {ex.Message}; please re-initiate the operation");
+        }
+    }
+
+    private IReadOnlyList<ITaskRecoveryHandler> ResolveHandlers()
+    {
+        if (_scopes is null) return [];
+        try
+        {
+            using var scope = _scopes.CreateScope();
+            return scope.ServiceProvider.GetServices<ITaskRecoveryHandler>().ToList();
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogWarning(ex, "恢复处理器不可用");
+            return [];
+        }
+    }
+
+    private async Task<IReadOnlyList<TaskItem>> LoadItemsAsync(string tid, CancellationToken ct)
+    {
+        if (_scopes is null) return [];
+        using var scope = _scopes.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+        return await db.TaskItems.AsNoTracking().Where(i => i.TaskId == tid)
+            .OrderBy(i => i.RelativePath).ToListAsync(ct).ConfigureAwait(false);
+    }
+
+    private async Task ApplyOutcomeAsync(
+        TaskRecord rec, TaskRecoveryOutcome outcome, bool manual, CancellationToken ct)
+    {
+        var now = _time.GetUtcNow();
+        switch (outcome.Action)
+        {
+            case TaskRecoveryAction.Completed:
+                rec.Info.State = TaskState.Succeeded;
+                rec.Info.Error = null;
+                rec.Info.Recovery = TaskRecoveryState.Reconciled;
+                rec.Info.RecoveryMessage = outcome.Message
+                    ?? (manual ? "re-checked: operation already complete" : "operation already complete after restart");
+                rec.Info.EndTime = now;
+                rec.Info.CompletedAt = now;
+                if (rec.Info.Total > 0) rec.Info.Progress = rec.Info.Total;
+                rec.RecoveryWork = null;
+                rec.DeleteSourceWork = null;
+                rec.RecoveryAttempts = 0;
+                await PersistAsync(rec).ConfigureAwait(false);
+                break;
+
+            case TaskRecoveryAction.Retry when outcome.Work is not null:
+                rec.Work = outcome.Work;
+                rec.RecoveryWork = null;
+                rec.DeleteSourceWork = null;
+                rec.Info.State = TaskState.Pending;
+                rec.Info.Error = null;
+                rec.Info.Recovery = TaskRecoveryState.Reconciled;
+                rec.Info.RecoveryMessage = outcome.Message
+                    ?? (manual ? "re-checked: resuming operation" : "restart reconciliation: resuming operation");
+                rec.Info.Progress = 0;
+                rec.Info.EndTime = null;
+                rec.Info.CompletedAt = null;
+                rec.RecoveryAttempts = 0;
+                rec.MaintenanceLease ??= _maintenance?.EnterBackgroundOperation();
+                rec.Cts?.Dispose();
+                rec.Cts = new CancellationTokenSource();
+                _cts[rec.Info.Id] = rec.Cts;
+                try
+                {
+                    await PersistAsync(rec, throwOnFailure: true).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    rec.Info.State = TaskState.Errored;
+                    rec.Info.Error = "recovery aborted: " + ex.Message;
+                    rec.Info.Recovery = TaskRecoveryState.Unrecoverable;
+                    rec.Info.RecoveryMessage = rec.Info.Error;
+                    rec.Info.EndTime = now;
+                    rec.Info.CompletedAt = now;
+                    rec.DeleteSourceWork = null;
+                    rec.RecoveryWork = null;
+                    await PersistAsync(rec).ConfigureAwait(false);
+                    break;
+                }
+                ScheduleRun(rec.Info.Id, rec);
+                break;
+
+            case TaskRecoveryAction.NeedsConfirmation:
+            {
+                var msg = outcome.Message ?? "task state is ambiguous after server restart; please confirm";
+                rec.Info.State = TaskState.Errored;
+                rec.Info.Error = msg;
+                rec.Info.Recovery = TaskRecoveryState.NeedsConfirmation;
+                rec.Info.RecoveryMessage = msg;
+                rec.Info.EndTime = now;
+                rec.Info.CompletedAt = now;
+                rec.RecoveryWork = outcome.RetryWork;
+                rec.DeleteSourceWork = outcome.DeleteSourceWork;
+                rec.RecoveryAttempts = 0;
+                await PersistAsync(rec).ConfigureAwait(false);
+                break;
+            }
+
+            case TaskRecoveryAction.RetryLater:
+            {
+                var delays = _recoveryOptions.RetryDelays;
+                var reason = outcome.Message ?? "external service temporarily unavailable";
+                if (rec.RecoveryAttempts < delays.Count)
+                {
+                    var delay = delays[rec.RecoveryAttempts];
+                    rec.RecoveryAttempts++;
+                    var waitMsg = string.Create(System.Globalization.CultureInfo.InvariantCulture,
+                        $"{reason} (retry {rec.RecoveryAttempts}/{delays.Count} in {delay.TotalSeconds:0}s)");
+                    rec.Info.State = TaskState.Errored;
+                    rec.Info.Error = waitMsg;
+                    rec.Info.Recovery = TaskRecoveryState.RetryLater;
+                    rec.Info.RecoveryMessage = waitMsg;
+                    rec.Info.EndTime = now;
+                    rec.Info.CompletedAt = now;
+                    await PersistAsync(rec).ConfigureAwait(false);
+                    ScheduleRecoveryTimer(rec, delay);
+                    break;
+                }
+                var finalMsg = reason + "; retries exhausted, please confirm or re-check";
+                rec.Info.State = TaskState.Errored;
+                rec.Info.Error = finalMsg;
+                rec.Info.Recovery = TaskRecoveryState.NeedsConfirmation;
+                rec.Info.RecoveryMessage = finalMsg;
+                rec.Info.EndTime = now;
+                rec.Info.CompletedAt = now;
+                rec.Info.Progress = rec.Info.Progress;
+                rec.RecoveryWork = null;
+                rec.DeleteSourceWork = null;
+                rec.RecoveryAttempts = 0;
+                await PersistAsync(rec).ConfigureAwait(false);
+                break;
+            }
+
+            default:
+            {
+                var msg = outcome.Message ?? "restart recovery failed; please re-initiate the operation";
+                rec.Info.State = TaskState.Errored;
+                rec.Info.Error = msg;
+                rec.Info.Recovery = TaskRecoveryState.Unrecoverable;
+                rec.Info.RecoveryMessage = msg;
+                rec.Info.EndTime = now;
+                rec.Info.CompletedAt = now;
+                rec.RecoveryWork = null;
+                rec.DeleteSourceWork = null;
+                await PersistAsync(rec).ConfigureAwait(false);
+                break;
+            }
+        }
+    }
+
+    private void ScheduleRecoveryTimer(TaskRecord rec, TimeSpan delay)
+    {
+        CancelRecoveryTimer(rec);
+        var cts = new CancellationTokenSource();
+        Interlocked.Exchange(ref rec.RecoveryTimer, cts)?.Dispose();
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(delay, cts.Token).ConfigureAwait(false);
+                if (cts.IsCancellationRequested || rec.Removed) return;
+                await ReconcileOnceAsync(rec, ResolveHandlers(), manual: false, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex)
+            {
+                _logger?.LogWarning(ex, "延迟对账任务 {Tid} 失败", rec.Info.Id);
+            }
+            finally
+            {
+                if (ReferenceEquals(Interlocked.CompareExchange(ref rec.RecoveryTimer, null, cts), cts))
+                    cts.Dispose();
+            }
+        });
+    }
+
+    private static void CancelRecoveryTimer(TaskRecord rec)
+    {
+        var cts = Interlocked.Exchange(ref rec.RecoveryTimer, null);
+        if (cts is null) return;
+        try { cts.Cancel(); } catch (ObjectDisposedException) { }
+        cts.Dispose();
+    }
+
+    private async Task<TaskRecoveryOutcome?> TryRebuildRecoveryWorkAsync(TaskRecord rec, CancellationToken ct)
+    {
+        var handlers = ResolveHandlers();
+        if (handlers.Count == 0) return null;
+        try
+        {
+            return await InvokeHandlerAsync(rec, handlers, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogWarning(ex, "重建任务 {Tid} 恢复工作负载失败", rec.Info.Id);
+            return null;
+        }
+    }
+
+    /// <summary>去重命中的历史行 → 内存记录（保留载荷 / 外部 ID / 检查点，保证后续对账可用）。</summary>
+    private static TaskRecord MaterializeExisting(BackgroundTask row) => new()
+    {
+        Info = MapToInfo(row),
+        Payload = row.Payload,
+        ExternalId = row.ExternalId,
+        DedupeKey = row.DedupeKey,
+        Checkpoint = row.Checkpoint,
+    };
 
     /// <summary>持久化行 → 任务信息。</summary>
     private static TaskInfo MapToInfo(BackgroundTask row) => new()
@@ -554,6 +1172,8 @@ public sealed class TaskService : ITaskService
         OwnerId = row.OwnerId,
         CreatedAt = row.CreatedAt,
         CompletedAt = row.EndTime,
+        Recovery = row.RecoveryState,
+        RecoveryMessage = row.RecoveryMessage,
     };
 
     /// <summary>
@@ -590,7 +1210,23 @@ public sealed class TaskService : ITaskService
     {
         public required TaskInfo Info { get; init; }
         /// <summary>工作负载；从持久化恢复的历史任务为 null（无法续跑/重试）。</summary>
-        public Func<IProgress<TaskProgress>, CancellationToken, Task>? Work { get; init; }
+        public Func<ITaskContext, CancellationToken, Task>? Work { get; set; }
+        /// <summary>待确认任务在用户确认重试时使用的工作负载。</summary>
+        public Func<ITaskContext, CancellationToken, Task>? RecoveryWork { get; set; }
+        /// <summary>待确认移动任务在用户确认删除源文件时使用的工作负载。</summary>
+        public Func<ITaskContext, CancellationToken, Task>? DeleteSourceWork { get; set; }
+        /// <summary>重启对账用的串行门，避免后台对账与人工确认/重查并发修改同一记录。</summary>
+        public SemaphoreSlim RecoveryGate { get; } = new(1, 1);
+        /// <summary>持久化串行门：避免删除与运行收尾回写交错把已删行重新插回库。</summary>
+        public SemaphoreSlim PersistGate { get; } = new(1, 1);
+        /// <summary>本轮重启对账已延迟重试次数。</summary>
+        public int RecoveryAttempts { get; set; }
+        /// <summary>延迟重新对账定时器（原子交换，见 <see cref="CancelRecoveryTimer"/>）。</summary>
+        public CancellationTokenSource? RecoveryTimer;
+        public string? Checkpoint { get; set; }
+        public string? Payload { get; set; }
+        public string? ExternalId { get; set; }
+        public string? DedupeKey { get; set; }
         public CancellationTokenSource? Cts { get; set; }
         /// <summary>下一次允许写进度快照的时间（1 秒节流）。</summary>
         public DateTimeOffset LastPersistedAt { get; set; }
@@ -616,5 +1252,97 @@ public sealed class TaskService : ITaskService
         public SynchronousProgress(Action<T> handler) => _handler = handler;
 
         public void Report(T value) => _handler(value);
+    }
+
+    private sealed class TaskContext : ITaskContext
+    {
+        private readonly TaskService _svc;
+        private readonly TaskRecord _rec;
+        private readonly IProgress<TaskProgress> _progress;
+
+        public TaskContext(TaskService svc, TaskRecord rec, IProgress<TaskProgress> progress)
+        {
+            _svc = svc;
+            _rec = rec;
+            _progress = progress;
+        }
+
+        public string Id => _rec.Info.Id;
+        public TaskType Type => _rec.Info.Type;
+        public void Report(TaskProgress value) => _progress.Report(value);
+
+        public Task CheckpointAsync(
+            string? externalId = null, string? payload = null, string? checkpoint = null,
+            TaskRecoveryState? recovery = null, string? recoveryMessage = null)
+        {
+            var oldExt = _rec.ExternalId;
+            var oldPayload = _rec.Payload;
+            var oldCheckpoint = _rec.Checkpoint;
+            var oldRecovery = _rec.Info.Recovery;
+            var oldMessage = _rec.Info.RecoveryMessage;
+
+            if (externalId is not null) _rec.ExternalId = externalId;
+            if (payload is not null) _rec.Payload = payload;
+            if (checkpoint is not null) _rec.Checkpoint = checkpoint;
+            if (recovery.HasValue) _rec.Info.Recovery = recovery.Value;
+            if (recoveryMessage is not null) _rec.Info.RecoveryMessage = recoveryMessage;
+
+            return SaveOrRollbackAsync(oldExt, oldPayload, oldCheckpoint, oldRecovery, oldMessage);
+        }
+
+        private async Task SaveOrRollbackAsync(
+            string? externalId, string? payload, string? checkpoint,
+            TaskRecoveryState recovery, string? recoveryMessage)
+        {
+            try
+            {
+                await _svc.PersistAsync(_rec, throwOnFailure: true).ConfigureAwait(false);
+            }
+            catch
+            {
+                _rec.ExternalId = externalId;
+                _rec.Payload = payload;
+                _rec.Checkpoint = checkpoint;
+                _rec.Info.Recovery = recovery;
+                _rec.Info.RecoveryMessage = recoveryMessage;
+                throw;
+            }
+        }
+
+        public async Task RecordItemAsync(
+            string relativePath, string stage, long sourceSize, long? destinationSize = null,
+            string? error = null, CancellationToken ct = default)
+        {
+            if (_svc._scopes is null) return;
+            if (_rec.Removed)
+                throw new InvalidOperationException("task was deleted; cannot persist item checkpoint");
+            try
+            {
+                using var scope = _svc._scopes.CreateScope();
+                var db = scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+                var row = await db.TaskItems
+                    .FirstOrDefaultAsync(i => i.TaskId == _rec.Info.Id && i.RelativePath == relativePath, ct)
+                    .ConfigureAwait(false);
+                if (row is null)
+                {
+                    row = new TaskItem { TaskId = _rec.Info.Id, RelativePath = relativePath };
+                    db.TaskItems.Add(row);
+                }
+                row.Stage = stage;
+                row.SourceSize = sourceSize;
+                if (destinationSize.HasValue) row.DestinationSize = destinationSize.Value;
+                row.Error = error;
+                row.UpdatedAt = _svc._time.GetUtcNow();
+                await db.SaveChangesAsync(ct).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                throw new InvalidOperationException(
+                    $"failed to persist item checkpoint '{relativePath}': {ex.Message}", ex);
+            }
+        }
+
+        public Task<IReadOnlyList<TaskItem>> GetItemsAsync(CancellationToken ct = default)
+            => _svc.LoadItemsAsync(_rec.Info.Id, ct);
     }
 }

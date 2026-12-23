@@ -128,6 +128,15 @@ public static class FsEndpoints
             return Results.Ok(Resp<PlaybackPlanData>.Ok(BuildPlaybackPlanData(req.Path, req.Sign, result)));
         }).AllowAnonymous();
 
+        // 显式释放某个文件的按需转码会话：播放器卸载 / 切换源时调用，立刻停掉编码进程与 staging，
+        // 不必等空闲宽限。只影响该文件，已缓存的分片保持可复用；返回实际停止的会话数。
+        g.MapPost("/playback/release", async (FsGetReq req, IMetaService metaSvc, VideoTranscodeService transcodes, ClaimsPrincipal user, CancellationToken ct) =>
+        {
+            var path = Clean(req.Path);
+            if (await AccessGateAsync(metaSvc, user.ToUser(), path, req.Password, ct) is { } denied) return denied;
+            return Results.Ok(Resp<int>.Ok(await transcodes.ReleaseAsync(path, ct)));
+        }).AllowAnonymous();
+
         g.MapMethods("/dirs", ["GET", "POST"], async (HttpContext ctx, IFileSystemService svc, IMetaService metaSvc, ClaimsPrincipal user, CancellationToken ct) =>
         {
             var req = await RequestBinder.BodyOrQueryAsync<DirsReq>(ctx, ctx.RequestAborted);

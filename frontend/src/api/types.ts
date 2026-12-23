@@ -257,6 +257,10 @@ export interface TaskInfo {
   name: string
   state: number
   status: string
+  /** Restart reconciliation result: 0 none / 1 reconciled / 2 needs confirmation / 3 unrecoverable / 4 reconciling / 5 retry later. */
+  recovery?: number
+  /** Restart reconciliation message (reason, advice or note). */
+  recovery_message?: string | null
   progress: number
   total_bytes: number
   start_time?: string | null

@@ -152,6 +152,7 @@ export default defineComponent({
       const media = stats.value
       const unknown = t("manage.dashboard.unknown")
       const counts = tasks.value?.counts ?? []
+      const pendingTotal = counts.reduce((n, c) => n + (c.pending ?? 0), 0)
       const cards: {
         key: string
         value: string | number
@@ -276,6 +277,11 @@ export default defineComponent({
                           {t("tasks." + c.type)} · {count}
                         </RouterLink>
                       })}
+                      {card.key === "failed" && pendingTotal > 0 && (
+                        <RouterLink to={{ path: "/@manage/tasks", query: { pending: "1" } }}>
+                          {t("tasks.needs_confirmation")} · {pendingTotal}
+                        </RouterLink>
+                      )}
                     </div>
                   )
                 })}
@@ -286,7 +292,7 @@ export default defineComponent({
                 {tasks.value.recent.length === 0 && t("manage.dashboard.no_data")}
                 {tasks.value.recent.map(row => <div style={{ overflowWrap: "anywhere" }}>
                   <RouterLink to={{ path: "/@manage/tasks", query: { type: row.type, done: [2, 3, 5].includes(row.state) ? "1" : "0" } }}>
-                    {row.name} · {t("tasks.state." + row.state)}
+                    {row.name} · {row.recovery === 2 ? t("tasks.needs_confirmation") : t("tasks.state." + row.state)}
                   </RouterLink>
                 </div>)}
               </section>}

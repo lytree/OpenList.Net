@@ -37,7 +37,13 @@ public sealed class ErrorHandlingMiddleware
             if (ctx.Response.HasStarted) throw;
             ctx.Response.Clear();
             ctx.Response.StatusCode = ex.StatusCode;
-            await WriteAsync(ctx, Resp.Fail(ex.Message, ex.StatusCode == 409 ? RespCodes.Conflict : RespCodes.BadRequest));
+            await WriteAsync(ctx, Resp.Fail(ex.Message, ex.StatusCode switch
+            {
+                409 => RespCodes.Conflict,
+                404 => RespCodes.NotFound,
+                403 => RespCodes.Forbidden,
+                _ => RespCodes.BadRequest,
+            }));
         }
         catch (BadHttpRequestException ex)
         {

@@ -68,11 +68,73 @@ public static class TaskEndpoints
             {
                 type = group.Key,
                 running = group.Count(r => r.Info.State == TaskState.Running),
-                failed = group.Count(r => r.Info.State == TaskState.Errored)
+                failed = group.Count(r => r.Info.State == TaskState.Errored),
+                pending = group.Count(r => r.Info.Recovery == TaskRecoveryState.NeedsConfirmation)
             });
             var recent = rows.OrderByDescending(r => r.Info.CompletedAt ?? r.Info.CreatedAt)
-                .Take(5).Select(r => new { type = r.Type, name = r.Info.Name, state = (int)r.Info.State });
+                .Take(5).Select(r => new
+                {
+                    type = r.Type,
+                    name = r.Info.Name,
+                    state = (int)r.Info.State,
+                    recovery = (int)r.Info.Recovery
+                });
             return Results.Ok(Resp<object>.Ok(new { counts, recent }));
+        });
+
+        // GET /api/task/pending - tasks awaiting manual confirmation after restart reconciliation,
+        // grouped by type so the UI can jump straight to them from anywhere.
+        g.MapGet("/pending", async (ITaskService tasks, ClaimsPrincipal user, CancellationToken ct) =>
+        {
+            var r = await tasks.PendingAsync(ct);
+            if (r.Code != RespCodes.Ok || r.Data is null)
+                return Results.Ok(Resp.Fail("Task pending list unavailable"));
+            var owner = user.ToUser();
+            var order = TypeAliases.Keys.ToList();
+            var groups = r.Data
+                .Where(t => owner.IsAdmin() || t.OwnerId == owner.Id)
+                .GroupBy(t => t.Type)
+                .Select(group => new
+                {
+                    type = AliasOf(group.Key),
+                    tasks = group.OrderByDescending(t => t.EndTime ?? t.CreatedAt).ToList()
+                })
+                .OrderBy(g => { var i = order.IndexOf(g.type); return i < 0 ? int.MaxValue : i; })
+                .ToList();
+            return Results.Ok(Resp<object>.Ok(groups));
+        });
+
+        // GET /api/task/capabilities - E1 capability table: which operations each task type supports.
+        g.MapGet("/capabilities", () => Results.Ok(Resp<List<TaskCapabilityInfo>>.Ok(TaskCapabilities.All.ToList())));
+
+        // POST /api/task/{type}/confirm?tid=&decision=complete|retry|delete_source - resolve a
+        // task awaiting confirmation after restart reconciliation.
+        g.MapPost("/{type}/confirm", async (string type, HttpContext ctx, ITaskService tasks, ClaimsPrincipal user) =>
+        {
+            if (!TryParseType(type, out var taskType))
+                return Results.Ok(Resp.Fail($"unknown task type: {type}", RespCodes.BadRequest));
+            var tid = ctx.Request.Query["tid"].ToString();
+            if (string.IsNullOrEmpty(tid))
+                return Results.Ok(Resp.Fail("tid is required", RespCodes.BadRequest));
+            if (!CanManage(user, tasks, tid))
+                return Results.Ok(Resp.Fail("task not found", RespCodes.NotFound));
+            if (!TryParseDecision(ctx.Request.Query["decision"].ToString(), out var decision))
+                return Results.Ok(Resp.Fail(
+                    "decision must be complete, retry or delete_source", RespCodes.BadRequest));
+            return Results.Ok(await tasks.ConfirmAsync(taskType, tid, decision, ctx.RequestAborted));
+        });
+
+        // POST /api/task/{type}/recheck?tid= - re-run read-only reconciliation for a task.
+        g.MapPost("/{type}/recheck", async (string type, HttpContext ctx, ITaskService tasks, ClaimsPrincipal user) =>
+        {
+            if (!TryParseType(type, out var taskType))
+                return Results.Ok(Resp.Fail($"unknown task type: {type}", RespCodes.BadRequest));
+            var tid = ctx.Request.Query["tid"].ToString();
+            if (string.IsNullOrEmpty(tid))
+                return Results.Ok(Resp.Fail("tid is required", RespCodes.BadRequest));
+            if (!CanManage(user, tasks, tid))
+                return Results.Ok(Resp<TaskInfo>.Fail("task not found", RespCodes.NotFound));
+            return Results.Ok(await tasks.RecheckAsync(taskType, tid, ctx.RequestAborted));
         });
 
         // GET /api/task/{type}/{done} — list tasks. {done} is "done" or "undone".
@@ -273,6 +335,39 @@ public static class TaskEndpoints
         ["pikpak_down"] = TaskType.PikPakDown,
         ["pikpak_transfer"] = TaskType.PikPakTransfer,
     };
+
+    private static string AliasOf(TaskType type)
+    {
+        foreach (var kv in TypeAliases)
+        {
+            if (kv.Value == type) return kv.Key;
+        }
+        return type.ToString().ToLowerInvariant();
+    }
+
+    private static bool TryParseDecision(string? value, out TaskConfirmDecision decision)
+    {
+        switch ((value ?? "").Trim().ToLowerInvariant())
+        {
+            case "complete":
+            case "completed":
+            case "0":
+                decision = TaskConfirmDecision.Complete;
+                return true;
+            case "retry":
+            case "1":
+                decision = TaskConfirmDecision.Retry;
+                return true;
+            case "delete_source":
+            case "deletesource":
+            case "2":
+                decision = TaskConfirmDecision.DeleteSource;
+                return true;
+            default:
+                decision = default;
+                return false;
+        }
+    }
 
     private static bool TryParseType(string? value, out TaskType type)
     {

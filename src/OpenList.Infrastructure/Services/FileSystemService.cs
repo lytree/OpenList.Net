@@ -5,6 +5,7 @@ using OpenList.Core.Drivers.Base;
 using OpenList.Core.Interfaces;
 using OpenList.Core.Models;
 using OpenList.Core.Security;
+using OpenList.Infrastructure.TaskRecovery;
 using OpenList.Vfs;
 using DirectUploadInfo = OpenList.Core.Interfaces.DirectUploadInfo;
 using ArchiveEntry = OpenList.Core.Interfaces.ArchiveEntry;
@@ -502,8 +503,18 @@ public sealed class FileSystemService : IFileSystemService
             return Resp<FsManageResp>.Ok(new FsManageResp { Message = "Move operations completed immediately", Tasks = [] });
 
         // 任务化执行：依次把每条 src 移动到 dstDir 下。
-        var tids = await Task.WhenAll(valid.Select(src => _tasks!.CreateAsync(TaskType.Move,
-            (progress, cancel) => DoMoveAsync(src, dstDir, progress, cancel), ct, user.Id)));
+        var tids = await Task.WhenAll(valid.Select(src =>
+        {
+            var payload = BuildCopyMovePayload(src, dstDir, req, isMove: true);
+            return _tasks!.CreateAsync(TaskType.Move,
+                new TaskCreateOptions
+                {
+                    Name = Normalize(src).GetName(),
+                    OwnerId = user.Id,
+                    Payload = payload,
+                },
+                (ctx, cancel) => DoMoveWorkAsync(ctx, payload, cancel), ct);
+        }));
         return Resp<FsManageResp>.Ok(new FsManageResp
         {
             Message = $"Successfully created {tids.Length} move task(s)",
@@ -567,8 +578,18 @@ public sealed class FileSystemService : IFileSystemService
         if (valid.Count == 0)
             return Resp<FsManageResp>.Ok(new FsManageResp { Message = "Copy operations completed immediately", Tasks = [] });
 
-        var tids = await Task.WhenAll(valid.Select(src => _tasks!.CreateAsync(TaskType.Copy,
-            (progress, cancel) => DoCopyAsync(src, dstDir, req.Merge, progress, cancel), ct, user.Id)));
+        var tids = await Task.WhenAll(valid.Select(src =>
+        {
+            var payload = BuildCopyMovePayload(src, dstDir, req, isMove: false);
+            return _tasks!.CreateAsync(TaskType.Copy,
+                new TaskCreateOptions
+                {
+                    Name = Normalize(src).GetName(),
+                    OwnerId = user.Id,
+                    Payload = payload,
+                },
+                (ctx, cancel) => DoCopyWorkAsync(ctx, payload, cancel), ct);
+        }));
         return Resp<FsManageResp>.Ok(new FsManageResp
         {
             Message = $"Successfully created {tids.Length} copy task(s)",
@@ -576,56 +597,37 @@ public sealed class FileSystemService : IFileSystemService
         });
     }
 
-    /// <summary>任务体：在同一挂载根内把 src 移到 dstDir 下同名位置，并发布 IObjsUpdateHooks。</summary>
-    private async Task DoMoveAsync(string srcPath, UPath dstDir, IProgress<TaskProgress> progress, CancellationToken ct)
+    private string BuildCopyMovePayload(string srcPath, UPath dstDir, MoveCopyReq req, bool isMove)
     {
         var src = Normalize(srcPath);
-        if (!_mount.Root.FileExists(src) && !_mount.Root.DirectoryExists(src))
-            throw new FileNotFoundException($"source not found: {srcPath}");
-        var target = UPath.Combine(dstDir, src.GetName());
-        var isDir = _mount.Root.DirectoryExists(src);
-        if (isDir) PublishRemoved(src.ToString());
-        if (_mount.Root.FileExists(src))
-            _mount.Root.MoveFile(src, target);
-        else
-            _mount.Root.MoveDirectory(src, target);
-        PublishDir(src.GetDirectory().ToString());
-        PublishDir(dstDir.ToString());
-        progress.Report(new TaskProgress { Current = 1, Total = 1 });
-        await Task.CompletedTask;
+        var payload = new CopyMovePayload
+        {
+            SourcePath = src.FullName,
+            DestinationDir = dstDir.FullName,
+            IsDirectory = _mount.Root.DirectoryExists(src),
+            Merge = !isMove && req.Merge,
+            Overwrite = req.Overwrite,
+        };
+        return TaskRecoveryJson.Serialize(payload);
     }
 
-    /// <summary>任务体：把 src 复制到 dstDir 下同名位置；merge=true 时把同名目录的内容合并到目标目录。</summary>
-    private async Task DoCopyAsync(string srcPath, UPath dstDir, bool merge, IProgress<TaskProgress> progress, CancellationToken ct)
+    /// <summary>Task body: move a source path to dstDir with file-level checkpoints.</summary>
+    private async Task DoMoveWorkAsync(ITaskContext ctx, string payloadJson, CancellationToken ct)
     {
-        var src = Normalize(srcPath);
-        if (!_mount.Root.FileExists(src) && !_mount.Root.DirectoryExists(src))
-            throw new FileNotFoundException($"source not found: {srcPath}");
-        var target = UPath.Combine(dstDir, src.GetName());
-        if (_mount.Root.FileExists(src))
-        {
-            CopyFile(src, target);
-        }
-        else if (_mount.Root.DirectoryExists(src))
-        {
-            if (merge && _mount.Root.DirectoryExists(target))
-            {
-                // merge：把 src 的内容复制到已存在的 target 下（保持同名唯一语义）。
-                foreach (var p in _mount.Root.EnumeratePaths(src))
-                {
-                    var inner = UPath.Combine(target, p.GetName());
-                    if (_mount.Root.FileExists(p)) CopyFile(p, inner);
-                    else if (_mount.Root.DirectoryExists(p)) CopyDir(p, inner);
-                }
-            }
-            else
-            {
-                CopyDir(src, target);
-            }
-        }
-        PublishDir(dstDir.ToString());
-        progress.Report(new TaskProgress { Current = 1, Total = 1 });
-        await Task.CompletedTask;
+        var payload = TaskRecoveryJson.Deserialize<CopyMovePayload>(payloadJson)
+            ?? throw new InvalidOperationException("invalid move task payload");
+        await FileTaskExecutor.MoveAsync(_mount, payload, ctx, resume: false, forceOverwrite: false, ct);
+        if (payload.IsDirectory) PublishRemoved(payload.SourcePath);
+        PublishDir(payload.DestinationDir);
+    }
+
+    /// <summary>Task body: copy a source path to dstDir with file-level checkpoints.</summary>
+    private async Task DoCopyWorkAsync(ITaskContext ctx, string payloadJson, CancellationToken ct)
+    {
+        var payload = TaskRecoveryJson.Deserialize<CopyMovePayload>(payloadJson)
+            ?? throw new InvalidOperationException("invalid copy task payload");
+        await FileTaskExecutor.CopyAsync(_mount, payload, ctx, resume: false, forceOverwrite: false, ct);
+        PublishDir(payload.DestinationDir);
     }
 
     /// <summary>

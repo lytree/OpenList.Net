@@ -24,21 +24,28 @@ import { VexTable, VexColumn } from "~/components/table"
 import { ArrowLeft, Film, MagicStick, Refresh } from "~/ui/icons"
 import {
   MediaItemStatus,
+  ORGANIZE_PATTERNS,
   mediaBatchCorrectItems,
   mediaBatchItemTags,
+  mediaCancelOrganize,
+  mediaConfirmOrganize,
   mediaControlOperation,
   mediaImageLink,
   mediaListItems,
   mediaListLibraries,
   mediaListItemFiles,
+  mediaPlanOrganize,
   mediaPreviewOrganize,
   mediaScrapeItem,
   mediaSetFileScrape,
+  mediaUndoOrganize,
   type MediaCorrectReq,
   type MediaFile,
   type MediaItem,
   type MediaLibrary,
   type MediaOperation,
+  type OrganizeBatch,
+  type OrganizePreset,
 } from "~/api/media"
 import ScrapeDialog from "~/components/ScrapeDialog"
 import type { ScrapeTarget } from "~/components/ScrapeDialog"
@@ -392,6 +399,128 @@ export default defineComponent({
       if (op && op.state === "preview") void mediaControlOperation(op.id, "cancel")
     }
 
+    // ---- 批量整理（选中条目 → 模板计划 → 分组确认 → 撤销） ----------------
+    const organizeBatchOpen = ref(false)
+    const organizeBatch = ref<OrganizeBatch | null>(null)
+    const organizeBatchLibraryId = ref(0)
+    const organizeScopeIds = ref<number[]>([])
+    const organizePlanPreset = ref<OrganizePreset>("movie")
+    const organizePlanPattern = ref(ORGANIZE_PATTERNS.movie)
+    const organizePlanning = ref(false)
+    const organizeConfirmBusy = ref(false)
+    const organizeUndoBusy = ref(false)
+    const organizePlanError = ref("")
+
+    function openBatchOrganize() {
+      const selected = items.value.filter((item) => selectedIds.value.has(item.id))
+      const libraryIds = new Set(selected.map((item) => item.library_id))
+      if (selected.length === 0) return
+      if (libraryIds.size > 1) {
+        toast.error(t("media.organize_batch.single_library_only"))
+        return
+      }
+      organizeBatchLibraryId.value = [...libraryIds][0]!
+      organizeScopeIds.value = selected.map((item) => item.id)
+      organizePlanPreset.value = "movie"
+      organizePlanPattern.value = ORGANIZE_PATTERNS.movie
+      organizeBatch.value = null
+      organizePlanError.value = ""
+      organizeBatchOpen.value = true
+      void planOrganize()
+    }
+
+    async function planOrganize() {
+      if (organizePlanning.value || organizeConfirmBusy.value) return
+      if (!organizeBatchLibraryId.value || !organizePlanPattern.value.trim()) return
+      organizePlanning.value = true
+      organizePlanError.value = ""
+      try {
+        const resp = await mediaPlanOrganize(organizeBatchLibraryId.value, {
+          preset: organizePlanPreset.value,
+          pattern: organizePlanPattern.value.trim(),
+          itemIds: organizeScopeIds.value,
+        })
+        if (resp.code !== 200 || !resp.data) {
+          organizePlanError.value = resp.message || t("media.organize_batch.empty")
+          return
+        }
+        organizeBatch.value = resp.data
+      } finally {
+        organizePlanning.value = false
+      }
+    }
+
+    function changeOrganizePreset(preset: OrganizePreset) {
+      if (organizePlanPreset.value === preset) return
+      organizePlanPreset.value = preset
+      organizePlanPattern.value = ORGANIZE_PATTERNS[preset]
+      void planOrganize()
+    }
+
+    async function confirmOrganizeGroups(groupIds: number[]) {
+      const batch = organizeBatch.value
+      if (!batch || organizeConfirmBusy.value || groupIds.length === 0) return
+      organizeConfirmBusy.value = true
+      organizePlanError.value = ""
+      try {
+        const resp = await mediaConfirmOrganize(batch.id, batch.revision, groupIds)
+        if (resp.code !== 200 || !resp.data) {
+          organizePlanError.value = resp.message
+          toast.error(resp.message)
+          return
+        }
+        organizeBatch.value = resp.data
+        toast.success(t("media.organize_batch.done"))
+        await load()
+      } finally {
+        organizeConfirmBusy.value = false
+      }
+    }
+
+    async function undoOrganizeBatch() {
+      const batch = organizeBatch.value
+      if (!batch || organizeUndoBusy.value) return
+      organizeUndoBusy.value = true
+      organizePlanError.value = ""
+      try {
+        const resp = await mediaUndoOrganize(batch.id, batch.revision)
+        if (resp.code !== 200 || !resp.data) {
+          organizePlanError.value = resp.message
+          toast.error(resp.message)
+          return
+        }
+        organizeBatch.value = resp.data
+        toast.success(t("media.organize_batch.undone"))
+        await load()
+      } finally {
+        organizeUndoBusy.value = false
+      }
+    }
+
+    async function cancelOrganizeBatch() {
+      const batch = organizeBatch.value
+      if (!batch || organizeConfirmBusy.value) return
+      if (batch.state !== "preview") {
+        closeOrganizeBatch()
+        return
+      }
+      organizeConfirmBusy.value = true
+      try {
+        const resp = await mediaCancelOrganize(batch.id, batch.revision)
+        if (resp.code === 200 && resp.data) organizeBatch.value = resp.data
+        toast.success(t("media.organize_batch.cancelled"))
+        closeOrganizeBatch()
+      } finally {
+        organizeConfirmBusy.value = false
+      }
+    }
+
+    function closeOrganizeBatch() {
+      organizeBatchOpen.value = false
+      organizeBatch.value = null
+      organizePlanError.value = ""
+    }
+
     // ---- 展示 ------------------------------------------------------------
     const pages = computed(() => Math.max(1, Math.ceil(total.value / PAGE_SIZE)))
     const enabledFiles = computed(() => files.value.filter((f) => f.scrape_enabled !== false).length)
@@ -522,6 +651,9 @@ export default defineComponent({
               </UiButton>
               <UiButton size="small" onClick={openBatchCorrect}>
                 {t("media.items.batch_edit")}
+              </UiButton>
+              <UiButton size="small" onClick={openBatchOrganize}>
+                {t("media.organize_batch.button")}
               </UiButton>
               <UiButton size="small" text={true} onClick={clearSelection}>
                 {t("media.items.clear_selection")}
@@ -865,6 +997,26 @@ export default defineComponent({
           busy={organizeBusy.value}
           onConfirm={() => void confirmOrganize()}
           onCancel={cancelOrganize}
+        />
+
+        {/* 批量整理：模板预览 → 分组确认 → 结果与撤销 */}
+        <OrganizePreviewDialog
+          mode="batch"
+          open={organizeBatchOpen.value}
+          batch={organizeBatch.value}
+          planning={organizePlanning.value}
+          planError={organizePlanError.value}
+          preset={organizePlanPreset.value}
+          pattern={organizePlanPattern.value}
+          busy={organizeConfirmBusy.value}
+          undoBusy={organizeUndoBusy.value}
+          onPresetChange={changeOrganizePreset}
+          onPatternChange={(value: string) => (organizePlanPattern.value = value)}
+          onRegenerate={() => void planOrganize()}
+          onConfirmGroups={(ids: number[]) => void confirmOrganizeGroups(ids)}
+          onUndoBatch={() => void undoOrganizeBatch()}
+          onCancelBatch={() => void cancelOrganizeBatch()}
+          onCancel={closeOrganizeBatch}
         />
 
         <ScrapeDialog

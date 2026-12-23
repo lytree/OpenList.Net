@@ -16,6 +16,7 @@ using OpenList.Core.Models;
 using OpenList.Infrastructure.Data;
 using OpenList.Infrastructure.Services;
 using OpenList.Infrastructure.Tasks;
+using OpenList.Infrastructure.TaskRecovery;
 using OpenList.Infrastructure.Thumbnails;
 using OpenList.Infrastructure.Transcode;
 using OpenList.Media;
@@ -205,6 +206,9 @@ try
     builder.Services.AddSingleton<TaskService>();
     builder.Services.AddSingleton<ITaskService>(sp => sp.GetRequiredService<TaskService>());
     builder.Services.AddSingleton<OpenList.Infrastructure.Backup.BackupMaintenanceGate>();
+    builder.Services.AddSingleton<OpenList.Infrastructure.Backup.BackupScheduleCoordinator>();
+    builder.Services.AddScoped<OpenList.Infrastructure.Backup.BackupScheduleService>();
+    builder.Services.AddHostedService<OpenList.Server.Hosting.BackupScheduleHostedService>();
     builder.Services.AddSingleton<OpenList.Core.Interfaces.IOperationMaintenanceGate>(
         sp => sp.GetRequiredService<OpenList.Infrastructure.Backup.BackupMaintenanceGate>());
     builder.Services.AddScoped<OpenList.Infrastructure.Backup.FullBackupService>(sp =>
@@ -276,11 +280,22 @@ try
     // in its singleton factory below) and IOfflineDownloadService (depends on IFileSystemService).
     // The Func only captures sp, so building OfflineDownloadService never resolves IFileSystemService.
     builder.Services.AddSingleton<Func<IFileSystemService>>(sp => () => sp.GetRequiredService<IFileSystemService>());
+    // Rebuilds offline-download tools from current settings/HTTP clients; stateless singleton.
+    builder.Services.AddSingleton<IOfflineDownloadToolFactory, OfflineDownloadToolFactory>();
+    // Restart reconciliation handlers (E3): each one reads persisted task state and returns
+    // a recovery outcome; the service applies it.  They only depend on singletons.
+    builder.Services.AddSingleton<ITaskRecoveryHandler, CopyRecoveryHandler>();
+    builder.Services.AddSingleton<ITaskRecoveryHandler, MoveRecoveryHandler>();
+    builder.Services.AddSingleton<ITaskRecoveryHandler, DownloadRecoveryHandler>();
+    builder.Services.AddSingleton<ITaskRecoveryHandler, TransferRecoveryHandler>();
+    builder.Services.AddSingleton<TaskRecoveryOptions>();
     // IOfflineDownloadService is a singleton because it only depends on singletons
     // (ITaskService, IHttpClientFactory, MountService) + IServiceScopeFactory for the scoped
     // ISettingService lookups,
     // plus the lazy Func<IFileSystemService>. Resolving it never triggers IFileSystemService construction.
     builder.Services.AddSingleton<IOfflineDownloadService, OfflineDownloadService>();
+    builder.Services.AddSingleton<IOfflineDownloadRecoverySupport>(sp =>
+        sp.GetRequiredService<OfflineDownloadService>());
     // ITorrentService is a singleton — torrent parsing is stateless and only needs the
     // mount registry to resolve the destination storage for rapid_upload. Adding new
     // drivers (e.g. Cloud189PC) would plug into its capability check here.
@@ -606,14 +621,14 @@ try
         await DbInitializer.InitializeAsync(
             db, appConfig, app.Environment.IsDevelopment(), logger: startupLogger);
 
-        // Restore persisted task records (x_tasks). Tasks left unfinished by the previous
-        // shutdown cannot resume (the workload is a closure), so they are marked failed here —
-        // otherwise /api/task would list phantom "running" tasks forever.
-        await scope.ServiceProvider.GetRequiredService<ITaskService>().RestoreAsync();
-
-        // Load all enabled storages into the mount filesystem.
+        // Load all enabled storages into the mount filesystem FIRST: restart reconciliation
+        // (RestoreAsync) resolves destination storages and queries download tools in the background.
         var storageSvc = scope.ServiceProvider.GetRequiredService<IStorageService>();
         await storageSvc.LoadAllAsync();
+
+        // Restore persisted task records (x_tasks) and reconcile tasks interrupted by the
+        // previous shutdown. Reconciliation runs in the background and updates the records.
+        await scope.ServiceProvider.GetRequiredService<ITaskService>().RestoreAsync();
 
         // Restore persisted search-index progress (Go bootstrap.InitIndex): re-enables
         // incremental updates after restart and recovers a stale "running" state.

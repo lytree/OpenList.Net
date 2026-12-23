@@ -126,6 +126,8 @@ public static class BackupSchema
             ["media_follows"] = 30,
             ["media_follow_entries"] = 31,
             ["media_downloads"] = 32,
+            ["backup_plans"] = 35,
+            ["backup_runs"] = 36,
             ["tasks"] = 40,
         };
         return tables

@@ -12,6 +12,7 @@ import type { DanmakuItem } from "~/components/player/danmaku/types"
 import type { PlayerEpisode, PlayerSubtitleTrack } from "~/components/player/types"
 import { formatDuration, humanSize } from "~/utils/format"
 import { episodeGaps, episodeNumbers as numbers } from "~/utils/mediaCatalog"
+import { failureMessageKey } from "~/components/player/playbackInfo"
 
 /** 三个视频入口共用布局与连播控制，父页面负责资源定位和导航。 */
 export type { PlayerSubtitleTrack }
@@ -69,6 +70,11 @@ export default defineComponent({
       type: Array as PropType<{ id: number; name: string; watched?: boolean }[]>,
       default: () => [],
     },
+    /** 当前播放文件可切换的其它版本（多版本条目）；为空则不提供「换版本」入口。 */
+    versions: {
+      type: Array as PropType<{ id: number; label: string }[]>,
+      default: () => [],
+    },
   },
   emits: {
     theaterChange: (_open: boolean) => true,
@@ -101,6 +107,8 @@ export default defineComponent({
      * 参数是重试时的位置与片长。
      */
     retry: (_seconds: number, _duration: number) => true,
+    /** 播放失败时切换同一文件的其它版本。 */
+    versionChange: (_fileId: number) => true,
   },
   setup(props, { emit }) {
     /**
@@ -111,13 +119,19 @@ export default defineComponent({
      * 可恢复的问题（某档清晰度失败、分片暂时 5xx）只显示一条会自己消失的提示，
      * 彻底失败才给一条带「重试」的横幅。
      */
-    const problem = ref<{ text: string; fatal: boolean } | null>(null)
+    const problem = ref<{
+      text: string
+      fatal: boolean
+      code?: string
+      /** 自动重试与降级都失败后仍可手动换用的备选方式。 */
+      alternatives?: string[]
+    } | null>(null)
     let problemTimer: ReturnType<typeof setTimeout> | null = null
 
-    function showProblem(text: string, fatal: boolean) {
+    function showProblem(text: string, fatal: boolean, extra: { code?: string; alternatives?: string[] } = {}) {
       if (problemTimer) clearTimeout(problemTimer)
       problemTimer = null
-      problem.value = { text, fatal }
+      problem.value = { text, fatal, ...extra }
       if (fatal) return
       problemTimer = setTimeout(() => {
         problemTimer = null
@@ -133,6 +147,29 @@ export default defineComponent({
 
     /** 递增即触发播放器内部重新加载（同一地址也能生效）。 */
     const reloadKey = ref(0)
+    /** 转发给播放器的操作命令（换用备用方案等）；`seq` 递增触发。 */
+    const command = ref<{ id: string; seq: number } | null>(null)
+    let commandSeq = 0
+
+    function runAlternative(id: string) {
+      command.value = { id, seq: ++commandSeq }
+      clearProblem()
+    }
+
+    function alternativeLabel(id: string): string {
+      switch (id) {
+        case "original":
+          return t("media.playback_action_original")
+        case "remux":
+          return t("media.playback_action_remux")
+        case "audio":
+          return t("media.playback_action_audio")
+        case "auto":
+          return t("media.playback_action_hls")
+        default:
+          return id
+      }
+    }
 
     function retryPlayback() {
       clearProblem()
@@ -414,6 +451,7 @@ export default defineComponent({
               hasPrev={props.hasPrev}
               hasNext={props.hasNext}
               reloadKey={reloadKey.value}
+              command={command.value}
               onTheaterChange={(open: boolean) => {
                 webFullscreen.value = false
                 theater.value = open
@@ -427,7 +465,9 @@ export default defineComponent({
               onEnded={ended}
               onPaused={(seconds: number) => emit("paused", seconds)}
               onProgressResume={cancelNext}
-              onError={() => showProblem(t("media.play_failed"), true)}
+              onError={(code: string, alternatives?: string[]) =>
+                showProblem(t("media.play_failed_reason", { reason: t(failureMessageKey(code)) }), true, { code, alternatives })
+              }
               onQualityFallback={() => showProblem(t("media.quality_fallback"), false)}
             />
             {countdown.value > 0 && <div class="ol-next-countdown">
@@ -523,9 +563,32 @@ export default defineComponent({
           <div class={["ol-mediaplayer-problem", problem.value.fatal && "is-fatal"]}>
             <span class="ol-mediaplayer-problem-text">{problem.value.text}</span>
             {problem.value.fatal ? (
-              <UiButton size="small" onClick={retryPlayback}>
-                {t("media.retry")}
-              </UiButton>
+              <div class="ol-mediaplayer-problem-actions">
+                <UiButton size="small" onClick={retryPlayback}>
+                  {t("media.retry")}
+                </UiButton>
+                {(problem.value.alternatives ?? []).map((id) => (
+                  <UiButton size="small" key={id} onClick={() => runAlternative(id)}>
+                    {alternativeLabel(id)}
+                  </UiButton>
+                ))}
+                {props.versions.length > 1 ? (
+                  <select
+                    class="ol-mediaplayer-problem-version"
+                    aria-label={t("media.switch_version")}
+                    value=""
+                    onChange={(event: Event) => {
+                      const value = Number((event.target as HTMLSelectElement).value)
+                      if (value > 0) emit("versionChange", value)
+                    }}
+                  >
+                    <option value="" disabled>{t("media.switch_version")}</option>
+                    {props.versions.map((version) => (
+                      <option key={version.id} value={version.id}>{version.label}</option>
+                    ))}
+                  </select>
+                ) : null}
+              </div>
             ) : null}
           </div>
         ) : null}

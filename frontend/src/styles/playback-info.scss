@@ -1,0 +1,150 @@
+/* 播放信息面板（0.9.2）：浮在画面上，样式跟随其它播放器浮层的深色玻璃质感。 */
+
+.ol-playback-info-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  border-radius: 50%;
+  background: rgba(16, 18, 24, 0.62);
+  color: #fff;
+  font-size: 14px;
+  font-style: italic;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.ol-playback-info-toggle[aria-pressed="true"] {
+  background: #2461bb;
+  border-color: #2461bb;
+}
+
+.ol-playback-info-panel {
+  position: absolute;
+  top: 56px;
+  right: 12px;
+  z-index: 8;
+  display: grid;
+  gap: 10px;
+  width: min(360px, calc(100% - 24px));
+  max-height: calc(100% - 120px);
+  overflow-y: auto;
+  padding: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 12px;
+  background: #10151af2;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.45);
+  color: #fff;
+  font-size: 12px;
+  line-height: 1.5;
+  backdrop-filter: blur(16px);
+}
+
+.ol-playback-info-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ol-playback-info-head strong {
+  font-size: 13px;
+}
+
+.ol-playback-info-head button {
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+  font-size: 16px;
+  cursor: pointer;
+}
+
+.ol-playback-info-failure {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: rgba(230, 80, 80, 0.22);
+  color: #ffd7d7;
+}
+
+.ol-playback-info-list {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 10px;
+  margin: 0;
+}
+
+.ol-playback-info-list dt {
+  color: rgba(255, 255, 255, 0.58);
+  white-space: nowrap;
+}
+
+.ol-playback-info-list dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ol-playback-info-chip {
+  display: inline-block;
+  margin: 0 4px 2px 0;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  font-size: 11px;
+}
+
+.ol-playback-info-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ol-playback-info-actions button {
+  padding: 5px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  border-radius: 6px;
+  background: #21272d;
+  color: #fff;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.ol-playback-info-actions button:hover {
+  background: #2c343c;
+}
+
+.ol-playback-info-copy {
+  margin-left: auto;
+}
+
+.ol-playback-info-diagnostics {
+  margin: 0;
+  padding: 8px;
+  max-height: 140px;
+  overflow: auto;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(255, 255, 255, 0.78);
+  font-size: 11px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 640px) {
+  .ol-playback-info-panel {
+    top: 8px;
+    right: 8px;
+    width: calc(100% - 16px);
+    max-height: calc(100% - 96px);
+  }
+}

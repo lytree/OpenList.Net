@@ -73,9 +73,45 @@ export const taskBatchAction = (
   http.post<Record<string, string>>(`/task/${type}/${action}`, tids)
 
 export interface TaskOverview {
-  counts: { type: TaskTypeKey; running: number; failed: number }[]
-  recent: { type: TaskTypeKey; name: string; state: number }[]
+  counts: { type: TaskTypeKey; running: number; failed: number; pending: number }[]
+  recent: { type: TaskTypeKey; name: string; state: number; recovery: number }[]
 }
 
 export const taskOverview = (): PResp<TaskOverview> =>
   http.get<TaskOverview>("/task/overview") as PResp<TaskOverview>
+
+/** One group of tasks awaiting manual confirmation (restart reconciliation), grouped by type. */
+export interface PendingTaskGroup {
+  type: TaskTypeKey
+  tasks: TaskInfo[]
+}
+
+/** `GET /task/pending` — needs-confirmation tasks across every type, filtered by ownership. */
+export const taskPending = (): PResp<PendingTaskGroup[]> =>
+  http.get<PendingTaskGroup[]>("/task/pending") as PResp<PendingTaskGroup[]>
+
+/** Capability declaration of one task type (E1). */
+export interface TaskCapability {
+  type: string
+  pause: boolean
+  resume: boolean
+  cancel: boolean
+  retry: boolean
+  reconcile: "none" | "auto" | "confirm"
+}
+
+export const taskCapabilities = (): PResp<TaskCapability[]> =>
+  http.get<TaskCapability[]>("/task/capabilities")
+
+/** Manual decision for a task awaiting confirmation after restart reconciliation. */
+export type TaskConfirmDecision = "complete" | "retry" | "delete_source"
+
+export const taskConfirm = (
+  type: TaskTypeKey,
+  tid: string,
+  decision: TaskConfirmDecision,
+): PResp<TaskInfo> =>
+  http.post<TaskInfo>(`/task/${type}/confirm`, undefined, { params: { tid, decision } })
+
+export const taskRecheck = (type: TaskTypeKey, tid: string): PResp<TaskInfo> =>
+  http.post<TaskInfo>(`/task/${type}/recheck`, undefined, { params: { tid } })

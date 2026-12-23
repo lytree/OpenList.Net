@@ -1,15 +1,28 @@
-import { computed, defineComponent, ref } from "vue"
+import { computed, defineComponent, onMounted, ref } from "vue"
 import {
   UiAlert,
   UiButton,
   UiCard,
+  UiDialog,
+  UiDialogBackdrop,
+  UiDialogBody,
+  UiDialogClose,
+  UiDialogFooter,
+  UiDialogHeader,
+  UiDialogPopup,
+  UiDialogPortal,
+  UiDialogTitle,
+  UiForm,
+  UiFormField,
   UiIcon,
   UiInput,
+  UiInputNumber,
   UiSwitch,
+  UiTag,
   confirm,
   toast,
 } from "~/ui"
-import { Download, Upload } from "~/ui/icons"
+import { Delete, Download, Edit, Plus, Refresh, Upload, VideoPlay } from "~/ui/icons"
 import "~/styles/backup-extra.scss"
 import {
   createStorage,
@@ -38,11 +51,23 @@ import {
 import { useSettingsStore } from "~/stores/settings"
 import { useUserStore } from "~/stores/user"
 import {
+  createBackupPlan,
+  deleteBackupPlan,
   exportFullBackup,
+  listBackupPlans,
+  listBackupRuns,
   previewFullBackup,
   restoreFullBackup,
+  retryBackupOffsite,
+  runBackupPlanNow,
+  updateBackupPlan,
+  type BackupPlan,
+  type BackupPlanInput,
+  type BackupRun,
   type FullBackupPreview,
+  type FullBackupRestoreResult,
 } from "~/api/backup"
+import { formatTime, humanSize } from "~/utils/format"
 import { t } from "~/i18n"
 
 /**
@@ -92,6 +117,99 @@ const FAILURE_TEXT: Record<OpenFailure, string> = {
   corrupted: "backup.err_corrupted",
 }
 
+interface PlanFormState {
+  name: string
+  enabled: boolean
+  timeZone: string
+  timeOfDay: string
+  retention: number
+  directory: string
+  encrypt: boolean
+  password: string
+  offsiteDirectory: string
+  offsiteRetention: number
+}
+
+function defaultPlanForm(): PlanFormState {
+  return {
+    name: "",
+    enabled: false,
+    timeZone: "UTC",
+    timeOfDay: "03:00",
+    retention: 7,
+    directory: "",
+    encrypt: true,
+    password: "",
+    offsiteDirectory: "",
+    offsiteRetention: 7,
+  }
+}
+
+const KNOWN_ERROR_CODES = new Set([
+  "credential_unavailable",
+  "write_failed",
+  "export_failed",
+  "verify_failed",
+  "interrupted",
+  "offsite_write_failed",
+  "offsite_verify_failed",
+  "offsite_failed",
+  "offsite_unconfigured",
+  "local_missing",
+])
+
+const RUN_STATES = new Set(["running", "completed", "partial", "failed"])
+
+function errorText(code: string | null | undefined, fallback?: string | null): string {
+  if (code) {
+    const raw = code.split(":")[0]?.trim() ?? ""
+    if (KNOWN_ERROR_CODES.has(raw)) return t(`backup.schedule.error_${raw}`)
+  }
+  return fallback || t("backup.schedule.error_unknown")
+}
+
+function runStateLabel(state: string | null | undefined): string {
+  return state && RUN_STATES.has(state) ? t(`backup.schedule.state_${state}`) : "-"
+}
+
+function runStateType(state: string | null | undefined): "success" | "warning" | "danger" | "info" {
+  switch (state) {
+    case "completed":
+      return "success"
+    case "partial":
+      return "warning"
+    case "failed":
+      return "danger"
+    default:
+      return "info"
+  }
+}
+
+function offsiteStateLabel(state: string | null | undefined): string {
+  switch (state) {
+    case "none":
+    case "pending":
+    case "verified":
+    case "failed":
+      return t(`backup.schedule.state_offsite_${state}`)
+    default:
+      return "-"
+  }
+}
+
+function offsiteStateType(state: string | null | undefined): "success" | "warning" | "danger" | "info" {
+  switch (state) {
+    case "verified":
+      return "success"
+    case "failed":
+      return "danger"
+    case "pending":
+      return "warning"
+    default:
+      return "info"
+  }
+}
+
 export default defineComponent({
   name: "BackupRestorePage",
   setup() {
@@ -105,7 +223,24 @@ export default defineComponent({
     const fullPreview = ref<FullBackupPreview | null>(null)
     const fullBusy = ref(false)
     const fullFileInput = ref<HTMLInputElement | null>(null)
-    const fullResult = ref<{ rows: number; safety: string | null; warnings: string[] } | null>(null)
+    const fullResult = ref<{ result: FullBackupRestoreResult; warnings: string[] } | null>(null)
+
+    // ---------------------------------------------------------------------
+    // 定时备份计划 / 执行记录
+    // ---------------------------------------------------------------------
+
+    const plans = ref<BackupPlan[]>([])
+    const runs = ref<BackupRun[]>([])
+    const schedulesLoading = ref(false)
+    const schedulesLoaded = ref(false)
+    const schedulesError = ref("")
+    const busyPlanId = ref<number | null>(null)
+    const busyRunId = ref<number | null>(null)
+
+    const scheduleDialogOpen = ref(false)
+    const editingPlan = ref<BackupPlan | null>(null)
+    const planForm = ref<PlanFormState>(defaultPlanForm())
+    const savingPlan = ref(false)
 
     const password = ref("")
     const backingUp = ref(false)
@@ -127,6 +262,24 @@ export default defineComponent({
     const fileInfo = computed(() => {
       const file = restoreFile.value
       return file ? `${file.name} · ${(file.size / 1024).toFixed(1)} KB` : ""
+    })
+
+    const previewBlockers = computed(() => {
+      const preview = fullPreview.value
+      if (!preview) return []
+      const fromChecks = (preview.checks ?? [])
+        .filter((check) => check.severity === "blocker")
+        .map((check) => check.message)
+      return Array.from(new Set([...preview.errors, ...fromChecks]))
+    })
+
+    const previewWarnings = computed(() => {
+      const preview = fullPreview.value
+      if (!preview) return []
+      const fromChecks = (preview.checks ?? [])
+        .filter((check) => check.severity === "warning")
+        .map((check) => check.message)
+      return Array.from(new Set([...preview.warnings, ...fromChecks]))
     })
 
     // ---------------------------------------------------------------------
@@ -208,9 +361,15 @@ export default defineComponent({
       try {
         const result = await restoreFullBackup(file, fullRestorePassword.value)
         fullResult.value = {
-          rows: result.restoredRows,
-          safety: result.safetyBackupFile,
-          warnings: result.warnings.filter((warning) => !fullPreview.value?.warnings.includes(warning)),
+          result: {
+            ...result,
+            tables: result.tables ?? [],
+            tasksToReview: result.tasksToReview ?? [],
+            mountAnomalies: result.mountAnomalies ?? [],
+          },
+          warnings: (result.warnings ?? []).filter(
+            (warning) => !fullPreview.value?.warnings.includes(warning),
+          ),
         }
         toast.success(t("backup.full_restore_success"))
         // 管理员账号/密码可能已被备份替换；直接清除本地凭据，避免使用已失效 token。
@@ -224,6 +383,252 @@ export default defineComponent({
         fullBusy.value = false
       }
     }
+
+    // ---------------------------------------------------------------------
+    // 定时备份计划
+    // ---------------------------------------------------------------------
+
+    async function loadSchedules() {
+      if (schedulesLoading.value) return
+      schedulesLoading.value = true
+      schedulesError.value = ""
+      try {
+        const [plansResp, runsResp] = await Promise.all([
+          listBackupPlans(),
+          listBackupRuns(undefined, 50),
+        ])
+        if (plansResp.code !== 200) {
+          schedulesError.value = t("backup.schedule.load_failed", {
+            msg: plansResp.message || t("backup.schedule.error_unknown"),
+          })
+          return
+        }
+        plans.value = plansResp.data ?? []
+        if (runsResp.code === 200) runs.value = runsResp.data ?? []
+        schedulesLoaded.value = true
+      } catch (error) {
+        schedulesError.value = t("backup.schedule.load_failed", {
+          msg: error instanceof Error ? error.message : t("backup.schedule.error_unknown"),
+        })
+      } finally {
+        schedulesLoading.value = false
+      }
+    }
+
+    function planInput(plan: BackupPlan, patch: Partial<BackupPlanInput> = {}): BackupPlanInput {
+      return {
+        name: plan.name,
+        enabled: plan.enabled,
+        timeZone: plan.timeZone,
+        timeOfDay: plan.timeOfDay,
+        retention: plan.retention,
+        directory: plan.directory,
+        encrypt: plan.encrypt,
+        offsiteDirectory: plan.offsiteDirectory ?? null,
+        offsiteRetention: plan.offsiteRetention,
+        ...patch,
+      }
+    }
+
+    function openCreatePlan() {
+      editingPlan.value = null
+      planForm.value = defaultPlanForm()
+      scheduleDialogOpen.value = true
+    }
+
+    function openEditPlan(plan: BackupPlan) {
+      editingPlan.value = plan
+      planForm.value = {
+        name: plan.name,
+        enabled: plan.enabled,
+        timeZone: plan.timeZone,
+        timeOfDay: plan.timeOfDay,
+        retention: plan.retention,
+        directory: plan.directory,
+        encrypt: plan.encrypt,
+        password: "",
+        offsiteDirectory: plan.offsiteDirectory ?? "",
+        offsiteRetention: plan.offsiteRetention,
+      }
+      scheduleDialogOpen.value = true
+    }
+
+    async function savePlan() {
+      if (savingPlan.value) return
+      savingPlan.value = true
+      const form = planForm.value
+      const input: BackupPlanInput = {
+        name: form.name.trim(),
+        enabled: form.enabled,
+        timeZone: form.timeZone.trim(),
+        timeOfDay: form.timeOfDay.trim(),
+        retention: Number(form.retention) || 1,
+        directory: form.directory.trim(),
+        encrypt: form.encrypt,
+        offsiteDirectory: form.offsiteDirectory.trim() || null,
+        offsiteRetention: Number(form.offsiteRetention) || 1,
+      }
+      if (form.password) input.password = form.password
+
+      try {
+        const editing = editingPlan.value
+        const resp = editing
+          ? await updateBackupPlan(editing.id, input)
+          : await createBackupPlan(input)
+        if (resp.code !== 200) {
+          toast.error(
+            t("backup.schedule.save_failed", {
+              msg: resp.message || t("backup.schedule.error_unknown"),
+            }),
+          )
+          return
+        }
+        scheduleDialogOpen.value = false
+        toast.success(t(editing ? "backup.schedule.save_done" : "backup.schedule.create_done"))
+        await loadSchedules()
+      } catch (error) {
+        toast.error(
+          t("backup.schedule.save_failed", {
+            msg: error instanceof Error ? error.message : t("backup.schedule.error_unknown"),
+          }),
+        )
+      } finally {
+        savingPlan.value = false
+      }
+    }
+
+    async function togglePlan(plan: BackupPlan) {
+      if (busyPlanId.value !== null) return
+      busyPlanId.value = plan.id
+      try {
+        const resp = await updateBackupPlan(plan.id, planInput(plan, { enabled: !plan.enabled }))
+        if (resp.code !== 200) {
+          toast.error(
+            t("backup.schedule.toggle_failed", {
+              msg: resp.message || t("backup.schedule.error_unknown"),
+            }),
+          )
+          return
+        }
+        toast.success(t("backup.schedule.save_done"))
+        await loadSchedules()
+      } catch (error) {
+        toast.error(
+          t("backup.schedule.toggle_failed", {
+            msg: error instanceof Error ? error.message : t("backup.schedule.error_unknown"),
+          }),
+        )
+      } finally {
+        busyPlanId.value = null
+      }
+    }
+
+    async function runPlanNow(plan: BackupPlan) {
+      if (busyPlanId.value !== null) return
+      busyPlanId.value = plan.id
+      try {
+        const resp = await runBackupPlanNow(plan.id)
+        if (resp.code !== 200 || !resp.data) {
+          toast.error(
+            t("backup.schedule.run_failed", {
+              msg: resp.message || t("backup.schedule.error_unknown"),
+            }),
+          )
+          return
+        }
+        const run = resp.data
+        if (run.state === "completed") {
+          toast.success(t("backup.schedule.run_done"))
+        } else if (run.state === "partial") {
+          toast.warning(t("backup.schedule.run_partial"))
+        } else {
+          toast.error(
+            t("backup.schedule.run_failed", {
+              msg: errorText(run.errorCode, run.error),
+            }),
+          )
+        }
+        await loadSchedules()
+      } catch (error) {
+        toast.error(
+          t("backup.schedule.run_failed", {
+            msg: error instanceof Error ? error.message : t("backup.schedule.error_unknown"),
+          }),
+        )
+      } finally {
+        busyPlanId.value = null
+      }
+    }
+
+    async function removePlan(plan: BackupPlan) {
+      const confirmed = await confirm({
+        title: t("backup.schedule.delete_confirm_title"),
+        description: t("backup.schedule.delete_confirm_body", { name: plan.name }),
+        confirmText: t("backup.schedule.delete"),
+        cancelText: t("global.cancel"),
+        danger: true,
+      })
+      if (!confirmed) return
+      try {
+        const resp = await deleteBackupPlan(plan.id)
+        if (resp.code !== 200) {
+          toast.error(
+            t("backup.schedule.delete_failed", {
+              msg: resp.message || t("backup.schedule.error_unknown"),
+            }),
+          )
+          return
+        }
+        toast.success(t("backup.schedule.delete_done"))
+        await loadSchedules()
+      } catch (error) {
+        toast.error(
+          t("backup.schedule.delete_failed", {
+            msg: error instanceof Error ? error.message : t("backup.schedule.error_unknown"),
+          }),
+        )
+      }
+    }
+
+    async function retryOffsite(run: BackupRun) {
+      if (busyRunId.value !== null) return
+      busyRunId.value = run.id
+      try {
+        const resp = await retryBackupOffsite(run.id)
+        if (resp.code !== 200 || !resp.data) {
+          toast.error(
+            t("backup.schedule.offsite_failed", {
+              msg: resp.message || t("backup.schedule.error_unknown"),
+            }),
+          )
+          return
+        }
+        const next = resp.data
+        if (next.offsiteState === "verified") {
+          toast.success(t("backup.schedule.offsite_done"))
+        } else {
+          const raw = next.offsiteError ?? ""
+          toast.error(
+            t("backup.schedule.offsite_failed", {
+              msg: errorText(raw.split(":")[0], raw),
+            }),
+          )
+        }
+        await loadSchedules()
+      } catch (error) {
+        toast.error(
+          t("backup.schedule.offsite_failed", {
+            msg: error instanceof Error ? error.message : t("backup.schedule.error_unknown"),
+          }),
+        )
+      } finally {
+        busyRunId.value = null
+      }
+    }
+
+    onMounted(() => {
+      void loadSchedules()
+    })
 
     // ---------------------------------------------------------------------
     // 采集 / 备份
@@ -595,12 +1000,104 @@ export default defineComponent({
                   tables: fullPreview.value.tables.length,
                 })}
               </div>
-              {fullPreview.value.errors.map((error) => (
-                <UiAlert type="error" showIcon={true} closable={false} title={error} />
-              ))}
-              {fullPreview.value.warnings.map((warning) => (
-                <UiAlert type="warning" showIcon={true} closable={false} title={warning} />
-              ))}
+              <div class="ol-br-preview-grid">
+                <div class="ol-br-preview-item">
+                  <span>{t("backup.preview_source")}</span>
+                  <b>
+                    {fullPreview.value.appVersion} · {fullPreview.value.provider}
+                  </b>
+                </div>
+                <div class="ol-br-preview-item">
+                  <span>{t("backup.preview_current")}</span>
+                  <b>{fullPreview.value.currentProvider}</b>
+                  <em
+                    class={[
+                      "ol-br-preview-flag",
+                      fullPreview.value.providerMatches ? "is-ok" : "is-bad",
+                    ]}
+                  >
+                    {t(
+                      fullPreview.value.providerMatches
+                        ? "backup.preview_provider_match"
+                        : "backup.preview_provider_mismatch",
+                    )}
+                  </em>
+                </div>
+                <div class="ol-br-preview-item">
+                  <span>{t("backup.preview_rows")}</span>
+                  <b>{fullPreview.value.totalRows}</b>
+                </div>
+                <div class="ol-br-preview-item">
+                  <span>{t("backup.preview_excluded")}</span>
+                  <b>{(fullPreview.value.excludedTables ?? []).join(", ") || "-"}</b>
+                </div>
+              </div>
+              <div class="ol-br-preview-migrations">
+                <span class="ol-br-label">{t("backup.preview_migrations")}</span>
+                {fullPreview.value.migrationsInBackupOnly?.length ||
+                fullPreview.value.migrationsInCurrentOnly?.length ? (
+                  <>
+                    {fullPreview.value.migrationsInBackupOnly?.length ? (
+                      <span class="ol-br-preview-flag is-bad">
+                        {t("backup.preview_migrations_backup_only", {
+                          list: fullPreview.value.migrationsInBackupOnly.join(", "),
+                        })}
+                      </span>
+                    ) : null}
+                    {fullPreview.value.migrationsInCurrentOnly?.length ? (
+                      <span class="ol-br-preview-flag is-warn">
+                        {t("backup.preview_migrations_current_only", {
+                          list: fullPreview.value.migrationsInCurrentOnly.join(", "),
+                        })}
+                      </span>
+                    ) : null}
+                  </>
+                ) : (
+                  <span class="ol-br-preview-flag is-ok">{t("backup.preview_migrations_same")}</span>
+                )}
+              </div>
+              {fullPreview.value.requiresSignIn ? (
+                <UiAlert
+                  type="warning"
+                  showIcon={true}
+                  closable={false}
+                  title={t("backup.login_invalidated")}
+                />
+              ) : null}
+              <UiAlert
+                type="info"
+                showIcon={true}
+                closable={false}
+                title={t("backup.safety_backup_note")}
+              />
+              {previewBlockers.value.length > 0 ? (
+                <div class="ol-br-preview-group">
+                  <div class="ol-br-preview-group-title is-bad">{t("backup.blockers")}</div>
+                  {previewBlockers.value.map((blocker) => (
+                    <UiAlert
+                      key={blocker}
+                      type="error"
+                      showIcon={true}
+                      closable={false}
+                      title={blocker}
+                    />
+                  ))}
+                </div>
+              ) : null}
+              {previewWarnings.value.length > 0 ? (
+                <div class="ol-br-preview-group">
+                  <div class="ol-br-preview-group-title is-warn">{t("backup.warnings")}</div>
+                  {previewWarnings.value.map((warning) => (
+                    <UiAlert
+                      key={warning}
+                      type="warning"
+                      showIcon={true}
+                      closable={false}
+                      title={warning}
+                    />
+                  ))}
+                </div>
+              ) : null}
               <div class="ol-br-full-tables">
                 {fullPreview.value.tables.map((table) => (
                   <span class="ol-br-full-chip" key={table.name} title={table.name}>
@@ -617,16 +1114,441 @@ export default defineComponent({
                 showIcon={true}
                 closable={false}
                 title={t("backup.full_result", {
-                  rows: fullResult.value.rows,
-                  safety: fullResult.value.safety ?? "-",
+                  rows: fullResult.value.result.restoredRows,
+                  safety: fullResult.value.result.safetyBackupFile ?? "-",
                 })}
               />
               {fullResult.value.warnings.map((warning) => (
-                <UiAlert type="warning" showIcon={true} closable={false} title={warning} />
+                <UiAlert
+                  key={warning}
+                  type="warning"
+                  showIcon={true}
+                  closable={false}
+                  title={warning}
+                />
               ))}
+              {fullResult.value.result.tables.length > 0 ? (
+                <div class="ol-br-result-block">
+                  <div class="ol-br-result-title">{t("backup.result_tables_title")}</div>
+                  <div class="ol-br-full-tables">
+                    {fullResult.value.result.tables.map((table) => (
+                      <span class="ol-br-full-chip" key={table.name} title={table.name}>
+                        {table.name.replace(/^x_/, "")} <b>{table.rows}</b>
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+              {fullResult.value.result.tasksToReview.length > 0 ? (
+                <div class="ol-br-result-block">
+                  <div class="ol-br-result-title is-warn">{t("backup.tasks_to_review")}</div>
+                  <div class="ol-br-result-list">
+                    {fullResult.value.result.tasksToReview.map((task) => (
+                      <div class="ol-br-result-item" key={`${task.id}:${task.type}`}>
+                        <b>{task.name || task.id}</b>
+                        <span class="ol-br-result-meta">{task.type}</span>
+                        <span>{task.message}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+              {fullResult.value.result.mountAnomalies.length > 0 ? (
+                <div class="ol-br-result-block">
+                  <div class="ol-br-result-title is-bad">{t("backup.mount_anomalies")}</div>
+                  {fullResult.value.result.mountAnomalies.map((anomaly) => (
+                    <UiAlert
+                      key={anomaly}
+                      type="warning"
+                      showIcon={true}
+                      closable={false}
+                      title={anomaly}
+                    />
+                  ))}
+                </div>
+              ) : null}
             </>
           ) : null}
         </UiCard>
+
+        <UiCard shadow="never" class="ol-br-card ol-br-schedule">
+          <div class="ol-br-card-head">
+            <span class="ol-br-card-title">{t("backup.schedule.title")}</span>
+            <div class="ol-br-schedule-head-actions">
+              <UiButton
+                size="small"
+                loading={schedulesLoading.value}
+                onClick={() => void loadSchedules()}
+              >
+                <UiIcon style={{ marginRight: "4px" }}>
+                  <Refresh />
+                </UiIcon>
+                {t("backup.schedule.refresh")}
+              </UiButton>
+              <UiButton size="small" type="primary" onClick={openCreatePlan}>
+                <UiIcon style={{ marginRight: "4px" }}>
+                  <Plus />
+                </UiIcon>
+                {t("backup.schedule.new_plan")}
+              </UiButton>
+            </div>
+          </div>
+          <div class="ol-br-card-note ol-br-schedule-note">{t("backup.schedule.note")}</div>
+          {schedulesError.value ? (
+            <UiAlert
+              class="ol-br-inline-alert"
+              type="error"
+              showIcon={true}
+              closable={false}
+              title={schedulesError.value}
+            />
+          ) : null}
+          {schedulesLoading.value && !schedulesLoaded.value ? (
+            <div class="ol-br-schedule-empty">{t("backup.schedule.loading")}</div>
+          ) : plans.value.length === 0 ? (
+            <div class="ol-br-schedule-empty">{t("backup.schedule.empty")}</div>
+          ) : (
+            <div class="ol-br-plan-list">
+              {plans.value.map((plan) => (
+                <div class="ol-br-plan" key={plan.id} data-plan-id={plan.id}>
+                  <div class="ol-br-plan-head">
+                    <span class="ol-br-plan-name">{plan.name}</span>
+                    <UiTag size="small" type={plan.enabled ? "success" : "info"}>
+                      {t(
+                        plan.enabled ? "backup.schedule.enabled_tag" : "backup.schedule.disabled_tag",
+                      )}
+                    </UiTag>
+                    <div class="ol-br-plan-actions">
+                      <UiButton
+                        size="small"
+                        disabled={busyPlanId.value !== null && busyPlanId.value !== plan.id}
+                        onClick={() => void togglePlan(plan)}
+                      >
+                        {t(plan.enabled ? "backup.schedule.disable" : "backup.schedule.enable")}
+                      </UiButton>
+                      <UiButton
+                        size="small"
+                        loading={busyPlanId.value === plan.id}
+                        onClick={() => void runPlanNow(plan)}
+                      >
+                        <UiIcon style={{ marginRight: "4px" }}>
+                          <VideoPlay />
+                        </UiIcon>
+                        {t(
+                          busyPlanId.value === plan.id
+                            ? "backup.schedule.running"
+                            : "backup.schedule.run_now",
+                        )}
+                      </UiButton>
+                      <UiButton size="small" onClick={() => openEditPlan(plan)}>
+                        <UiIcon style={{ marginRight: "4px" }}>
+                          <Edit />
+                        </UiIcon>
+                        {t("global.edit")}
+                      </UiButton>
+                      <UiButton size="small" type="danger" onClick={() => void removePlan(plan)}>
+                        <UiIcon style={{ marginRight: "4px" }}>
+                          <Delete />
+                        </UiIcon>
+                        {t("backup.schedule.delete")}
+                      </UiButton>
+                    </div>
+                  </div>
+                  {plan.encrypt && !plan.credentialAvailable ? (
+                    <UiAlert
+                      class="ol-br-plan-alert"
+                      type="warning"
+                      showIcon={true}
+                      closable={false}
+                      title={t("backup.schedule.credential_unavailable")}
+                    />
+                  ) : null}
+                  <div class="ol-br-plan-meta">
+                    <span>
+                      <em>{t("backup.schedule.timezone")}</em>
+                      {plan.timeZone}
+                    </span>
+                    <span>
+                      <em>{t("backup.schedule.time")}</em>
+                      {plan.timeOfDay}
+                    </span>
+                    <span>
+                      <em>{t("backup.schedule.next_run")}</em>
+                      {plan.enabled
+                        ? formatTime(plan.nextRunAt, t("backup.schedule.never"))
+                        : "-"}
+                    </span>
+                    <span>
+                      <em>{t("backup.schedule.last_success")}</em>
+                      {formatTime(plan.lastSuccessAt, t("backup.schedule.never"))}
+                    </span>
+                    <span>
+                      <em>{t("backup.schedule.retention")}</em>
+                      {t("backup.schedule.retention_summary", { count: plan.retention })}
+                    </span>
+                    <span>
+                      <em>{t("backup.schedule.directory")}</em>
+                      {plan.directory}
+                    </span>
+                    <span>
+                      <em>{t("backup.schedule.offsite")}</em>
+                      {plan.offsiteDirectory
+                        ? t("backup.schedule.offsite_summary", {
+                            dir: plan.offsiteDirectory,
+                            count: plan.offsiteRetention,
+                          })
+                        : t("backup.schedule.offsite_none")}
+                    </span>
+                  </div>
+                  {plan.lastRunState || plan.lastRunErrorCode ? (
+                    <div class={["ol-br-plan-last", plan.lastRunErrorCode ? "is-bad" : ""]}>
+                      <span>
+                        {t("backup.schedule.state_col")}:{" "}
+                        {runStateLabel(plan.lastRunState)}
+                      </span>
+                      {plan.lastRunErrorCode ? (
+                        <span> · {errorText(plan.lastRunErrorCode, plan.lastRunError)}</span>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div class="ol-br-runs">
+            <div class="ol-br-runs-head">
+              <span class="ol-br-card-title">{t("backup.schedule.runs_title")}</span>
+            </div>
+            {runs.value.length === 0 ? (
+              <div class="ol-br-schedule-empty">{t("backup.schedule.runs_empty")}</div>
+            ) : (
+              <div class="ol-br-runs-table">
+                <div class="ol-br-runs-row is-head">
+                  <span>{t("backup.schedule.plan_col")}</span>
+                  <span>{t("backup.schedule.started_col")}</span>
+                  <span>{t("backup.schedule.state_col")}</span>
+                  <span>{t("backup.schedule.local_col")}</span>
+                  <span>{t("backup.schedule.offsite_col")}</span>
+                </div>
+                {runs.value.map((run) => (
+                  <div class="ol-br-runs-row" key={run.id} data-run-id={run.id}>
+                    <span>{run.planName ?? "-"}</span>
+                    <span>
+                      {formatTime(run.startedAt)}
+                      <span class="ol-br-run-trigger">
+                        {t(
+                          run.trigger === "manual"
+                            ? "backup.schedule.trigger_manual"
+                            : "backup.schedule.trigger_scheduled",
+                        )}
+                      </span>
+                    </span>
+                    <span class="ol-br-run-state">
+                      <UiTag size="small" type={runStateType(run.state)}>
+                        {runStateLabel(run.state)}
+                      </UiTag>
+                      {run.errorCode || run.error ? (
+                        <span class="ol-br-run-error">
+                          {errorText(run.errorCode, run.error)}
+                        </span>
+                      ) : null}
+                    </span>
+                    <span class="ol-br-run-local">
+                      {run.localVerified ? (
+                        <>
+                          <span class="ol-br-run-ok">{humanSize(run.localBytes)}</span>
+                          <span class="ol-br-run-sub">
+                            {t("backup.schedule.rows", { count: run.totalRows })}
+                          </span>
+                        </>
+                      ) : (
+                        <span class="ol-br-run-sub">-</span>
+                      )}
+                      {run.localPruned ? (
+                        <span class="ol-br-run-pruned">
+                          {t("backup.schedule.local_pruned")}
+                        </span>
+                      ) : null}
+                    </span>
+                    <span class="ol-br-run-offsite">
+                      <UiTag size="small" type={offsiteStateType(run.offsiteState)}>
+                        {offsiteStateLabel(run.offsiteState)}
+                      </UiTag>
+                      {run.offsiteFile && run.offsiteState === "verified" ? (
+                        <span class="ol-br-run-sub">
+                          {run.offsiteFile.split(/[\\/]/).pop()}
+                        </span>
+                      ) : null}
+                      {run.offsiteError ? (
+                        <span class="ol-br-run-error">
+                          {errorText(run.offsiteError.split(":")[0], run.offsiteError)}
+                        </span>
+                      ) : null}
+                      {run.offsitePruned ? (
+                        <span class="ol-br-run-pruned">
+                          {t("backup.schedule.offsite_pruned")}
+                        </span>
+                      ) : null}
+                      {run.canRetryOffsite ? (
+                        <UiButton
+                          size="small"
+                          loading={busyRunId.value === run.id}
+                          onClick={() => void retryOffsite(run)}
+                        >
+                          {t("backup.schedule.offsite_retry")}
+                        </UiButton>
+                      ) : null}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </UiCard>
+
+        <UiDialog
+          open={scheduleDialogOpen.value}
+          onOpenChange={(open: boolean) => (scheduleDialogOpen.value = open)}
+        >
+          <UiDialogPortal>
+            <UiDialogBackdrop />
+            <UiDialogPopup style={{ "--ui-dialog-width": "620px" }}>
+              <UiDialogHeader>
+                <UiDialogTitle>
+                  {t(
+                    editingPlan.value
+                      ? "backup.schedule.form_edit_title"
+                      : "backup.schedule.form_new_title",
+                  )}
+                </UiDialogTitle>
+              </UiDialogHeader>
+              <UiDialogBody>
+                <UiForm labelWidth="160px">
+                  <UiFormField label={t("backup.schedule.name")} required={true}>
+                    <UiInput
+                      modelValue={planForm.value.name}
+                      placeholder={t("backup.schedule.name_placeholder")}
+                      onUpdate:modelValue={(v: string) => (planForm.value.name = v)}
+                    />
+                  </UiFormField>
+                  <UiFormField
+                    label={t("backup.schedule.enabled")}
+                    description={t("backup.schedule.enabled_help")}
+                  >
+                    <UiSwitch
+                      modelValue={planForm.value.enabled}
+                      onUpdate:modelValue={(v: string | number | boolean) =>
+                        (planForm.value.enabled = Boolean(v))
+                      }
+                    />
+                  </UiFormField>
+                  <UiFormField
+                    label={t("backup.schedule.timezone")}
+                    description={t("backup.schedule.timezone_help")}
+                  >
+                    <UiInput
+                      modelValue={planForm.value.timeZone}
+                      placeholder="Asia/Shanghai"
+                      onUpdate:modelValue={(v: string) => (planForm.value.timeZone = v)}
+                    />
+                  </UiFormField>
+                  <UiFormField
+                    label={t("backup.schedule.time")}
+                    description={t("backup.schedule.time_help")}
+                  >
+                    <UiInput
+                      modelValue={planForm.value.timeOfDay}
+                      placeholder="03:00"
+                      onUpdate:modelValue={(v: string) => (planForm.value.timeOfDay = v)}
+                    />
+                  </UiFormField>
+                  <UiFormField
+                    label={t("backup.schedule.retention")}
+                    description={t("backup.schedule.retention_help")}
+                  >
+                    <UiInputNumber
+                      modelValue={planForm.value.retention}
+                      min={1}
+                      max={365}
+                      precision={0}
+                      onUpdate:modelValue={(v: number | undefined) =>
+                        (planForm.value.retention = v ?? 1)
+                      }
+                    />
+                  </UiFormField>
+                  <UiFormField label={t("backup.schedule.directory")} required={true}>
+                    <UiInput
+                      modelValue={planForm.value.directory}
+                      placeholder={t("backup.schedule.directory_placeholder")}
+                      onUpdate:modelValue={(v: string) => (planForm.value.directory = v)}
+                    />
+                  </UiFormField>
+                  <UiFormField
+                    label={t("backup.schedule.encrypt")}
+                    description={t("backup.schedule.encrypt_help")}
+                  >
+                    <UiSwitch
+                      modelValue={planForm.value.encrypt}
+                      onUpdate:modelValue={(v: string | number | boolean) =>
+                        (planForm.value.encrypt = Boolean(v))
+                      }
+                    />
+                  </UiFormField>
+                  {planForm.value.encrypt ? (
+                    <UiFormField label={t("backup.schedule.password")}>
+                      <UiInput
+                        modelValue={planForm.value.password}
+                        type="password"
+                        showPassword={true}
+                        clearable={true}
+                        placeholder={t(
+                          editingPlan.value
+                            ? "backup.schedule.password_placeholder_edit"
+                            : "backup.schedule.password_placeholder_new",
+                        )}
+                        onUpdate:modelValue={(v: string) => (planForm.value.password = v)}
+                      />
+                    </UiFormField>
+                  ) : null}
+                  <UiFormField
+                    label={t("backup.schedule.offsite")}
+                    description={t("backup.schedule.offsite_help")}
+                  >
+                    <UiInput
+                      modelValue={planForm.value.offsiteDirectory}
+                      placeholder={t("backup.schedule.offsite_placeholder")}
+                      onUpdate:modelValue={(v: string) => (planForm.value.offsiteDirectory = v)}
+                    />
+                  </UiFormField>
+                  <UiFormField label={t("backup.schedule.offsite_retention")}>
+                    <UiInputNumber
+                      modelValue={planForm.value.offsiteRetention}
+                      min={1}
+                      max={365}
+                      precision={0}
+                      onUpdate:modelValue={(v: number | undefined) =>
+                        (planForm.value.offsiteRetention = v ?? 1)
+                      }
+                    />
+                  </UiFormField>
+                </UiForm>
+              </UiDialogBody>
+              <UiDialogFooter>
+                <UiDialogClose asChild>
+                  <UiButton>{t("backup.schedule.cancel")}</UiButton>
+                </UiDialogClose>
+                <UiButton
+                  variant="default"
+                  loading={savingPlan.value}
+                  onClick={() => void savePlan()}
+                >
+                  {t(savingPlan.value ? "backup.schedule.saving" : "backup.schedule.save")}
+                </UiButton>
+              </UiDialogFooter>
+            </UiDialogPopup>
+          </UiDialogPortal>
+        </UiDialog>
 
         <div class="ol-br-section-title">{t("backup.legacy_title")}</div>
         <UiAlert class="ol-br-alert" type="info" showIcon={false} closable={false} title={t("backup.intro")} />

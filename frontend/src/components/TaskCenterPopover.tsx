@@ -8,6 +8,7 @@ import {
   type MediaScanTask,
   type MediaScrapeStatus,
 } from "~/api/media"
+import { taskPending } from "~/api/tasks"
 import { t } from "~/i18n"
 import { useUserStore } from "~/stores/user"
 
@@ -80,6 +81,8 @@ export default defineComponent({
     const user = useUserStore()
     const scans = ref<MediaScanTask[]>([])
     const scrapes = ref<MediaScrapeStatus[]>([])
+    /** Tasks awaiting manual confirmation after restart reconciliation (all types). */
+    const pendingConfirm = ref(0)
     const open = ref(false)
     const loaded = ref(false)
     const unavailable = ref(false)
@@ -96,7 +99,7 @@ export default defineComponent({
       stopPolling()
       if (disposed || document.hidden) return
       const summary = summarizeMediaTasks(scans.value, scrapes.value)
-      if (open.value || summary.running > 0) {
+      if (open.value || summary.running > 0 || pendingConfirm.value > 0) {
         timer = setInterval(() => void load(), POLL_MS)
       }
     }
@@ -105,11 +108,15 @@ export default defineComponent({
       if (!user.isLogin || inFlight || disposed) return
       inFlight = true
       try {
-        const [scanResp, scrapeResp] = await Promise.all([
+        const [scanResp, scrapeResp, pendingResp] = await Promise.all([
           mediaListScanTasks(),
           mediaListScrapeTasks(),
+          taskPending().catch(() => null),
         ])
         if (disposed) return
+        pendingConfirm.value = pendingResp?.code === 200
+          ? (pendingResp.data ?? []).reduce((n, group) => n + group.tasks.length, 0)
+          : 0
         if (scanResp.code === 200 && scrapeResp.code === 200) {
           scans.value = scanResp.data ?? []
           scrapes.value = scrapeResp.data ?? []
@@ -148,6 +155,11 @@ export default defineComponent({
       void router.push("/@manage/tasks")
     }
 
+    function openPending() {
+      open.value = false
+      void router.push({ path: "/@manage/tasks", query: { pending: "1" } })
+    }
+
     onMounted(() => {
       document.addEventListener("visibilitychange", onVisibility)
       void load()
@@ -160,13 +172,16 @@ export default defineComponent({
 
     return () => {
       const summary = summarizeMediaTasks(scans.value, scrapes.value)
-      const count = summary.running
+      const count = summary.running + pendingConfirm.value
       return (
         <UiDropdown
           trigger="click"
           placement="bottom-end"
           onVisibleChange={onVisible}
-          onCommand={(command: string) => command === "all" && openTasks()}
+          onCommand={(command: string) => {
+            if (command === "all") openTasks()
+            else if (command === "pending") openPending()
+          }}
           v-slots={{
             default: () => (
               <UiButton
@@ -219,6 +234,11 @@ export default defineComponent({
                     ))
                   )}
                 </div>
+                {pendingConfirm.value > 0 ? (
+                  <UiDropdownItem command="pending">
+                    {t("tasks.needs_confirmation")} · {pendingConfirm.value}
+                  </UiDropdownItem>
+                ) : null}
                 <UiDropdownItem command="all" divided={true}>
                   {t("media.tasks_manage")}
                 </UiDropdownItem>

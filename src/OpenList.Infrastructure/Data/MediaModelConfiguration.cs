@@ -35,6 +35,37 @@ internal static class MediaModelConfiguration
             e.Property(p => p.State).IsConcurrencyToken();
             e.HasOne<MediaLibrary>().WithMany().HasForeignKey(p => p.LibraryId).OnDelete(DeleteBehavior.Cascade);
         });
+        // 批量整理：批次 → 分组 → 明细三级；预览只落记录，确认 / 撤销按明细状态推进。
+        b.Entity<MediaOrganizeBatch>(e =>
+        {
+            e.ToTable(prefix + "media_organize_batches");
+            e.HasKey(p => p.Id);
+            e.HasIndex(p => new { p.LibraryId, p.State, p.Id });
+            e.Property(p => p.Revision).IsConcurrencyToken();
+            e.Property(p => p.Pattern).HasMaxLength(400);
+            e.HasOne<MediaLibrary>().WithMany().HasForeignKey(p => p.LibraryId).OnDelete(DeleteBehavior.Cascade);
+        });
+        b.Entity<MediaOrganizeGroup>(e =>
+        {
+            e.ToTable(prefix + "media_organize_groups");
+            e.HasKey(p => p.Id);
+            e.HasIndex(p => new { p.BatchId, p.Ordinal });
+            e.Property(p => p.Label).HasMaxLength(300);
+            e.Property(p => p.Reason).HasMaxLength(64);
+            e.HasOne<MediaOrganizeBatch>().WithMany().HasForeignKey(p => p.BatchId).OnDelete(DeleteBehavior.Cascade);
+        });
+        b.Entity<MediaOrganizeItem>(e =>
+        {
+            e.ToTable(prefix + "media_organize_items");
+            e.HasKey(p => p.Id);
+            e.HasIndex(p => new { p.BatchId, p.GroupId });
+            e.HasIndex(p => p.Source);
+            e.Property(p => p.Role).HasMaxLength(16);
+            e.Property(p => p.Storage).HasMaxLength(64);
+            e.Property(p => p.StorageVersion).HasMaxLength(128);
+            e.Property(p => p.Error).HasMaxLength(300);
+            e.HasOne<MediaOrganizeGroup>().WithMany().HasForeignKey(p => p.GroupId).OnDelete(DeleteBehavior.Cascade);
+        });
         b.Entity<PlaybackMarks>(e =>
         {
             e.ToTable(prefix + "media_playback_marks");

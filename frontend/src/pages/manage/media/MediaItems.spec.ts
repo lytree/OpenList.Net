@@ -2,8 +2,14 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils"
 import { createApp, nextTick } from "vue"
 import { VxeTableMenuModule } from "vxe-table"
-import { MediaItemStatus, MediaLibraryType } from "~/api/media"
-import type { MediaFile, MediaItem, MediaLibrary, MediaOperation } from "~/api/media"
+import { MediaItemStatus, MediaLibraryType, ORGANIZE_PATTERNS } from "~/api/media"
+import type {
+  MediaFile,
+  MediaItem,
+  MediaLibrary,
+  MediaOperation,
+  OrganizeBatch,
+} from "~/api/media"
 import { setLocale, t } from "~/i18n"
 import MediaItems from "./MediaItems"
 
@@ -25,6 +31,10 @@ const api = vi.hoisted(() => ({
   controlOperation: vi.fn(),
   scrapeItem: vi.fn(),
   setFileScrape: vi.fn(),
+  planOrganize: vi.fn(),
+  confirmOrganize: vi.fn(),
+  cancelOrganize: vi.fn(),
+  undoOrganize: vi.fn(),
 }))
 
 const toastMock = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }))
@@ -47,6 +57,10 @@ vi.mock("~/api/media", async (importOriginal) => {
     mediaControlOperation: api.controlOperation,
     mediaScrapeItem: api.scrapeItem,
     mediaSetFileScrape: api.setFileScrape,
+    mediaPlanOrganize: api.planOrganize,
+    mediaConfirmOrganize: api.confirmOrganize,
+    mediaCancelOrganize: api.cancelOrganize,
+    mediaUndoOrganize: api.undoOrganize,
     mediaImageLink: () => "about:blank",
   }
 })
@@ -133,6 +147,74 @@ const PREVIEW: MediaOperation = {
 }
 
 let wrapper: VueWrapper | undefined
+
+const NOW = "2026-01-01T00:00:00Z"
+
+const BATCH_PREVIEW: OrganizeBatch = {
+  id: 9,
+  libraryId: 1,
+  preset: "movie",
+  pattern: ORGANIZE_PATTERNS.movie,
+  revision: 2,
+  state: "preview",
+  error: null,
+  createdAt: NOW,
+  updatedAt: NOW,
+  readyGroups: 1,
+  conflictGroups: 0,
+  skippedGroups: 0,
+  itemCount: 1,
+  groups: [
+    {
+      id: 101,
+      batchId: 9,
+      ordinal: 1,
+      label: "甲 (2020)",
+      state: "ready",
+      reason: null,
+      detail: null,
+      updatedAt: NOW,
+      items: [
+        {
+          id: 1,
+          batchId: 9,
+          groupId: 101,
+          fileId: 31,
+          role: "video",
+          source: "/test/lib/a/old.mkv",
+          target: "/test/lib/甲 (2020)/甲 (2020).mkv",
+          size: 100,
+          stamp: 1,
+          storage: "/test",
+          storageVersion: "1:1",
+          state: "pending",
+          error: null,
+          updatedAt: NOW,
+        },
+      ],
+    },
+  ],
+}
+
+const BATCH_DONE: OrganizeBatch = {
+  ...BATCH_PREVIEW,
+  revision: 3,
+  state: "completed",
+  readyGroups: 0,
+  groups: [
+    {
+      ...BATCH_PREVIEW.groups[0]!,
+      state: "completed",
+      items: [{ ...BATCH_PREVIEW.groups[0]!.items[0]!, state: "completed" }],
+    },
+  ],
+}
+
+const BATCH_CANCELLED: OrganizeBatch = {
+  ...BATCH_PREVIEW,
+  revision: 3,
+  state: "cancelled",
+}
 
 async function settle() {
   await nextTick()
@@ -234,6 +316,16 @@ beforeEach(() => {
   api.controlOperation.mockReset().mockResolvedValue({ code: 200, message: "success", data: {} })
   api.scrapeItem.mockReset()
   api.setFileScrape.mockReset()
+  api.planOrganize
+    .mockReset()
+    .mockResolvedValue({ code: 200, message: "success", data: BATCH_PREVIEW })
+  api.confirmOrganize
+    .mockReset()
+    .mockResolvedValue({ code: 200, message: "success", data: BATCH_DONE })
+  api.cancelOrganize
+    .mockReset()
+    .mockResolvedValue({ code: 200, message: "success", data: BATCH_CANCELLED })
+  api.undoOrganize.mockReset().mockResolvedValue({ code: 200, message: "success", data: BATCH_DONE })
   toastMock.success.mockReset()
   toastMock.error.mockReset()
   sessionStorage.clear()
@@ -380,5 +472,73 @@ describe("MediaItems 重命名整理预览", () => {
     expect(toastMock.error).toHaveBeenCalledWith("destination occupied")
     expect(popups().some((popup) => popup.querySelector(".ol-organize-preview"))).toBe(false)
     expect(api.controlOperation).not.toHaveBeenCalled()
+  })
+})
+
+describe("MediaItems 批量整理计划", () => {
+  it("选中条目后按库范围生成计划，确认选中组后执行并刷新", async () => {
+    const page = await mountPage()
+    await selectRow("甲")
+    clickButton(page.find(".ol-media-items-batch").element, t("media.organize_batch.button"))
+    await flushPromises()
+    await settle()
+
+    expect(api.planOrganize).toHaveBeenCalledWith(1, {
+      preset: "movie",
+      pattern: ORGANIZE_PATTERNS.movie,
+      itemIds: [11],
+    })
+    const popup = lastPopup()
+    expect(popup.querySelector(".ol-organize-batch")).not.toBeNull()
+    expect(popup.textContent).toContain("甲 (2020)")
+    expect(popup.textContent).toContain("/test/lib/甲 (2020)/甲 (2020).mkv")
+
+    clickButton(popup, t("media.organize_batch.confirm_count", { count: 1 }))
+    await flushPromises()
+    await settle()
+
+    expect(api.confirmOrganize).toHaveBeenCalledWith(9, 2, [101])
+    expect(toastMock.success).toHaveBeenCalledWith(t("media.organize_batch.done"))
+    expect(api.listItems).toHaveBeenCalledTimes(2)
+    // 完成后对话框切到可撤销状态
+    expect(lastPopup().textContent).toContain(t("media.organize_batch.undo"))
+  })
+
+  it("取消计划调用 cancel 并关闭对话框", async () => {
+    const page = await mountPage()
+    await selectRow("甲")
+    clickButton(page.find(".ol-media-items-batch").element, t("media.organize_batch.button"))
+    await flushPromises()
+    await settle()
+
+    clickButton(lastPopup(), t("media.organize_batch.cancel"))
+    await flushPromises()
+    await settle()
+
+    expect(api.cancelOrganize).toHaveBeenCalledWith(9, 2)
+    expect(toastMock.success).toHaveBeenCalledWith(t("media.organize_batch.cancelled"))
+    // 浮层退场动画保留 150ms，等它真正卸载。
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    await settle()
+    expect(popups().some((popup) => popup.querySelector(".ol-organize-batch"))).toBe(false)
+  })
+
+  it("计划生成失败时显示错误信息且不显示确认操作", async () => {
+    api.planOrganize.mockResolvedValue({
+      code: 400,
+      message: "unknown template field 'bad'",
+      data: null,
+    })
+    const page = await mountPage()
+    await selectRow("甲")
+    clickButton(page.find(".ol-media-items-batch").element, t("media.organize_batch.button"))
+    await flushPromises()
+    await settle()
+
+    const popup = lastPopup()
+    expect(popup.querySelector(".ol-organize-batch-error")?.textContent).toContain(
+      "unknown template field 'bad'",
+    )
+    expect(popup.textContent).not.toContain(t("media.organize_batch.confirm_count", { count: 1 }))
   })
 })

@@ -15,21 +15,29 @@ import {
 import { ArrowLeft, Delete, Refresh } from "~/ui/icons"
 import { VexTable, VexColumn } from "~/components/table"
 import {
+  mediaCancelOrganize,
+  mediaConfirmOrganize,
   mediaControlOperation,
   mediaDeleteDuplicates,
   mediaDeleteOrphans,
   mediaEmptyTrash,
+  mediaGetOrganizeBatch,
   mediaGetTrash,
   mediaListDuplicates,
   mediaListLibraries,
   mediaListOperations,
   mediaListOrphans,
+  mediaListOrganizeBatches,
   mediaPreviewOrganize,
   mediaSetTrashDirectory,
+  mediaUndoOrganize,
   type DuplicateGroup,
   type MediaLibrary,
   type MediaOperation,
   type OrphanItem,
+  type OrganizeBatch,
+  type OrganizeBatchSummary,
+  type OrganizePreset,
 } from "~/api/media"
 import { humanSize } from "~/utils/format"
 import { t } from "~/i18n"
@@ -73,6 +81,7 @@ export default defineComponent({
     const restoreBusy = ref("")
     const operations = ref<MediaOperation[]>([])
     const opBusy = ref<number | null>(null)
+    const organizeBatches = ref<OrganizeBatchSummary[]>([])
 
     async function loadLibraries() {
       const resp = await mediaListLibraries()
@@ -86,15 +95,21 @@ export default defineComponent({
         trash.value = { paths: [] }
         trashInput.value = ""
         operations.value = []
+        organizeBatches.value = []
         return
       }
       trashInput.value = lib.trash_directory ?? ""
-      const [trashResp, opsResp] = await Promise.all([mediaGetTrash(lib.id), mediaListOperations(lib.id)])
+      const [trashResp, opsResp, batchResp] = await Promise.all([
+        mediaGetTrash(lib.id),
+        mediaListOperations(lib.id),
+        mediaListOrganizeBatches(lib.id),
+      ])
       trash.value =
         trashResp.code === 200 && trashResp.data
           ? { directory: trashResp.data.directory, paths: trashResp.data.paths ?? [] }
           : { paths: [] }
       operations.value = opsResp.code === 200 ? (opsResp.data ?? []) : []
+      organizeBatches.value = batchResp.code === 200 ? (batchResp.data ?? []) : []
     }
 
     async function load() {
@@ -268,6 +283,84 @@ export default defineComponent({
         await Promise.all([load(), loadSelected()])
       } finally {
         organizeBusy.value = false
+      }
+    }
+
+    /** 批量整理记录：查看历史批次（可确认预览 / 撤销已完成项）。 */
+    const batchOpen = ref(false)
+    const batch = ref<OrganizeBatch | null>(null)
+    const batchBusy = ref(false)
+    const batchUndoBusy = ref(false)
+    const batchError = ref("")
+
+    async function openBatch(id: number) {
+      batchError.value = ""
+      const resp = await mediaGetOrganizeBatch(id)
+      if (resp.code !== 200 || !resp.data) return toast.error(resp.message)
+      batch.value = resp.data
+      batchOpen.value = true
+    }
+
+    function closeBatch() {
+      batchOpen.value = false
+      batch.value = null
+      batchError.value = ""
+    }
+
+    async function confirmBatchGroups(groupIds: number[]) {
+      const current = batch.value
+      if (!current || batchBusy.value || groupIds.length === 0) return
+      batchBusy.value = true
+      batchError.value = ""
+      try {
+        const resp = await mediaConfirmOrganize(current.id, current.revision, groupIds)
+        if (resp.code !== 200 || !resp.data) {
+          batchError.value = resp.message
+          return toast.error(resp.message)
+        }
+        batch.value = resp.data
+        toast.success(t("media.organize_batch.done"))
+        await Promise.all([load(), loadSelected()])
+      } finally {
+        batchBusy.value = false
+      }
+    }
+
+    async function undoBatch() {
+      const current = batch.value
+      if (!current || batchUndoBusy.value) return
+      batchUndoBusy.value = true
+      batchError.value = ""
+      try {
+        const resp = await mediaUndoOrganize(current.id, current.revision)
+        if (resp.code !== 200 || !resp.data) {
+          batchError.value = resp.message
+          return toast.error(resp.message)
+        }
+        batch.value = resp.data
+        toast.success(t("media.organize_batch.undone"))
+        await Promise.all([load(), loadSelected()])
+      } finally {
+        batchUndoBusy.value = false
+      }
+    }
+
+    async function cancelBatchPlan() {
+      const current = batch.value
+      if (!current || batchBusy.value) return
+      if (current.state !== "preview") {
+        closeBatch()
+        return
+      }
+      batchBusy.value = true
+      try {
+        const resp = await mediaCancelOrganize(current.id, current.revision)
+        if (resp.code === 200 && resp.data) batch.value = resp.data
+        toast.success(t("media.organize_batch.cancelled"))
+        closeBatch()
+        await loadSelected()
+      } finally {
+        batchBusy.value = false
       }
     }
 
@@ -600,6 +693,65 @@ export default defineComponent({
               </VexColumn>
             </VexTable>
           )}
+          {/* ---------- 批量整理记录 ---------- */}
+          <h3 class="ol-manage-h3">
+            {t("media.cleanup.batch_history")}
+            <UiTag size="small" type="info" class="ol-cleanup-count">
+              {organizeBatches.value.length}
+            </UiTag>
+          </h3>
+          {!currentLibrary.value ? (
+            <p class="ol-field-help">{t("media.cleanup.select_library_hint")}</p>
+          ) : organizeBatches.value.length === 0 ? (
+            <p class="ol-field-help">{t("media.cleanup.no_batches")}</p>
+          ) : (
+            <VexTable data={organizeBatches.value} size="small" style={{ width: "100%" }}>
+              <VexColumn label="#" width={64}>
+                {{ default: ({ row }) => `#${(row as OrganizeBatchSummary).id}` }}
+              </VexColumn>
+              <VexColumn label={t("media.cleanup.col_pattern")} minWidth={220} showOverflowTooltip={true}>
+                {{
+                  default: ({ row }) => (
+                    <span class="ol-mono">{(row as OrganizeBatchSummary).pattern}</span>
+                  ),
+                }}
+              </VexColumn>
+              <VexColumn label={t("media.cleanup.col_state")} width={130}>
+                {{
+                  default: ({ row }) => {
+                    const item = row as OrganizeBatchSummary
+                    return (
+                      <span title={item.error || undefined}>
+                        {item.state}
+                        {item.error ? ` · ${item.error}` : ""}
+                      </span>
+                    )
+                  },
+                }}
+              </VexColumn>
+              <VexColumn label={t("media.cleanup.col_groups")} minWidth={200}>
+                {{
+                  default: ({ row }) => {
+                    const item = row as OrganizeBatchSummary
+                    return t("media.cleanup.batch_summary", {
+                      ready: item.readyGroups,
+                      conflict: item.conflictGroups,
+                      skipped: item.skippedGroups,
+                    })
+                  },
+                }}
+              </VexColumn>
+              <VexColumn label={t("media.cleanup.col_actions")} width={110} align="right">
+                {{
+                  default: ({ row }) => (
+                    <UiButton size="small" onClick={() => void openBatch((row as OrganizeBatchSummary).id)}>
+                      {t("media.cleanup.view")}
+                    </UiButton>
+                  ),
+                }}
+              </VexColumn>
+            </VexTable>
+          )}
         </UiCard>
 
         <OrganizePreviewDialog
@@ -608,6 +760,22 @@ export default defineComponent({
           busy={organizeBusy.value}
           onConfirm={() => void confirmOrganize()}
           onCancel={cancelOrganize}
+        />
+
+        <OrganizePreviewDialog
+          mode="batch"
+          editor={false}
+          open={batchOpen.value}
+          batch={batch.value}
+          planError={batchError.value}
+          preset={(batch.value?.preset as OrganizePreset) ?? "movie"}
+          pattern={batch.value?.pattern ?? ""}
+          busy={batchBusy.value}
+          undoBusy={batchUndoBusy.value}
+          onConfirmGroups={(ids: number[]) => void confirmBatchGroups(ids)}
+          onUndoBatch={() => void undoBatch()}
+          onCancelBatch={() => void cancelBatchPlan()}
+          onCancel={closeBatch}
         />
       </div>
     )

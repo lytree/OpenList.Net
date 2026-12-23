@@ -209,6 +209,27 @@ public class FsEndpointsTests
         }
     }
 
+    [Test]
+    public async Task Playback_Release_Stops_No_Session_For_Idle_File()
+    {
+        // 播放器退出时显式释放转码会话：没有活动会话时直接回 0，不触发探测也不报错。
+        var (factory, client) = await SetupAsync();
+        await using (factory)
+        {
+            await AllowGuestBrowsingAsync(factory);
+            await factory.WriteFileAsync("a.mp4", "v"u8.ToArray());
+
+            var ok = await PostJsonAsync(client, "/api/fs/playback/release", new { path = "/test/a.mp4" });
+            await Assert.That(ok.RootElement.GetProperty("code").GetInt32()).IsEqualTo(200);
+            await Assert.That(ok.RootElement.GetProperty("data").GetInt32()).IsEqualTo(0);
+
+            // 未挂载的路径同样不报错（不泄漏内部路径 / 不 500）。
+            var missing = await PostJsonAsync(client, "/api/fs/playback/release", new { path = "/nope/x.mp4" });
+            await Assert.That(missing.RootElement.GetProperty("code").GetInt32()).IsEqualTo(200);
+            await Assert.That(missing.RootElement.GetProperty("data").GetInt32()).IsEqualTo(0);
+        }
+    }
+
     /// <summary>
     /// 等待某类型的后台任务清空。
     /// </summary>

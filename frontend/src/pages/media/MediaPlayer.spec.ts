@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { enableAutoUnmount, mount } from "@vue/test-utils"
+import { nextTick } from "vue"
+import { setLocale, t } from "~/i18n"
 import MediaPlayer from "./MediaPlayer"
 
 vi.mock("~/components/player/VideoJsStage", () => ({
-  default: { name: "VideoJsStage", render: () => null },
+  default: { name: "VideoJsStage", props: ["command", "reloadKey"], render: () => null },
 }))
 
 enableAutoUnmount(afterEach)
@@ -52,5 +54,70 @@ describe("共享播放器侧栏", () => {
     expect(player.emitted("queueItem")).toEqual([[31]])
     expect(toggle.attributes("aria-expanded")).toBe("false")
     expect(localStorage.getItem("media.panel.folded")).toBeNull()
+  })
+})
+
+describe("播放失败横幅与换版本", () => {
+  it("最终失败时展示具体原因、重试与可用备用方案，并能多版本切换", async () => {
+    setLocale("zh")
+    const player = mount(MediaPlayer, {
+      props: {
+        ...props,
+        versions: [
+          { id: 12, label: "alpha-1080p.mp4 · 1080p" },
+          { id: 13, label: "alpha-720p.mp4 · 720p" },
+        ],
+      },
+    })
+    const stage = player.findComponent({ name: "VideoJsStage" })
+
+    stage.vm.$emit("error", "network", ["remux", "auto"])
+    await nextTick()
+
+    const problem = player.get(".ol-mediaplayer-problem")
+    expect(problem.classes()).toContain("is-fatal")
+    expect(problem.text()).toContain(t("media.play_failed_reason", { reason: t("media.fail_network") }))
+
+    const actions = player.findAll(".ol-mediaplayer-problem-actions button")
+    expect(actions.map((button) => button.text())).toEqual([
+      t("media.retry"),
+      t("media.playback_action_remux"),
+      t("media.playback_action_hls"),
+    ])
+
+    // 点备用方案：横幅收起，命令转发给播放器（父组件负责重新加载 / 换档）
+    await actions[1]!.trigger("click")
+    await nextTick()
+    expect(player.find(".ol-mediaplayer-problem").exists()).toBe(false)
+    expect((stage.props("command") as { id: string; seq: number }).id).toBe("remux")
+
+    // 再失败一次，从横幅里的版本下拉切换其它版本
+    stage.vm.$emit("error", "decode", [])
+    await nextTick()
+    const select = player.get(".ol-mediaplayer-problem-version")
+    expect(select.findAll("option").map((option) => option.text())).toEqual([
+      t("media.switch_version"),
+      "alpha-1080p.mp4 · 1080p",
+      "alpha-720p.mp4 · 720p",
+    ])
+    await select.setValue("13")
+    expect(player.emitted("versionChange")).toEqual([[13]])
+  })
+
+  it("没有多版本且无备用方案时只提供重试，重试递增 reloadKey", async () => {
+    setLocale("zh")
+    const player = mount(MediaPlayer, { props })
+    const stage = player.findComponent({ name: "VideoJsStage" })
+    stage.vm.$emit("error", "timeout", [])
+    await nextTick()
+    expect(player.find(".ol-mediaplayer-problem-version").exists()).toBe(false)
+    const buttons = player.findAll(".ol-mediaplayer-problem-actions button")
+    expect(buttons).toHaveLength(1)
+    const before = Number(stage.props("reloadKey"))
+    await buttons[0]!.trigger("click")
+    await nextTick()
+    expect(player.find(".ol-mediaplayer-problem").exists()).toBe(false)
+    expect(Number(stage.props("reloadKey"))).toBe(before + 1)
+    expect(player.emitted("retry")).toHaveLength(1)
   })
 })

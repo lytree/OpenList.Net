@@ -4437,6 +4437,36 @@ body.ol-theater-lock {
   overflow-wrap: anywhere;
 }
 
+.ol-mediaplayer-problem-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--ol-space-2);
+  flex: none;
+  max-width: 70%;
+}
+
+.ol-mediaplayer-problem-version {
+  max-width: 200px;
+  padding: 4px 6px;
+  border: 1px solid var(--ol-border);
+  border-radius: var(--ol-radius-sm);
+  background: var(--ol-bg-surface);
+  color: var(--ol-text);
+  font-size: 12px;
+}
+
+@media (max-width: 640px) {
+  .ol-mediaplayer-problem {
+    flex-wrap: wrap;
+  }
+  .ol-mediaplayer-problem-actions {
+    max-width: 100%;
+    justify-content: flex-start;
+  }
+}
+
 /* ---- 时间轴预览：悬停在 Video.js 进度条上出缩略帧（精灵图按 background-position 取格） ---- */
 
 .ol-vjs-sprite {

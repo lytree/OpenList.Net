@@ -50,6 +50,7 @@ public static class MediaEndpoints
 
         app.MapClientMedia();
         g.MapOperations();
+        g.MapOrganizeBatches();    // 批量整理：计划 / 确认 / 撤销
         g.MapLibraryEndpoints();   // 库 CRUD + 扫描
         g.MapItemEndpoints();      // 条目查询 + 刮削
         g.MapStateEndpoints();     // 收藏 / 看过 / 稍后 / 标记 / 口味

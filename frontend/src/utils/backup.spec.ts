@@ -242,11 +242,20 @@ describe("canConfirmFullRestore", () => {
     appVersion: "1",
     createdAt: "",
     provider: "sqlite",
+    currentProvider: "sqlite",
+    providerMatches: true,
     encrypted: false,
     totalRows: 1,
     tables: [],
     warnings: ["media files excluded"],
     errors: [],
+    backupMigrations: ["20260101000000_Init"],
+    currentMigrations: ["20260101000000_Init"],
+    migrationsInBackupOnly: [],
+    migrationsInCurrentOnly: [],
+    excludedTables: ["search_index"],
+    requiresSignIn: true,
+    checks: [{ code: "login_invalidated", severity: "warning", message: "login invalidated" }],
     canRestore: true,
   }
 
@@ -255,6 +264,23 @@ describe("canConfirmFullRestore", () => {
     expect(canConfirmFullRestore(preview)).toBe(true)
     expect(canConfirmFullRestore({ ...preview, canRestore: false })).toBe(false)
     expect(canConfirmFullRestore({ ...preview, errors: ["bad table"] })).toBe(false)
+  })
+
+  it("checks 里的 blocker 即使 canRestore/errors 未同步也会阻止确认", () => {
+    expect(
+      canConfirmFullRestore({
+        ...preview,
+        canRestore: true,
+        errors: [],
+        checks: [{ code: "provider_mismatch", severity: "blocker", message: "provider mismatch" }],
+      }),
+    ).toBe(false)
+    expect(
+      canConfirmFullRestore({
+        ...preview,
+        checks: [{ code: "excluded_tables", severity: "info", message: "tables excluded" }],
+      }),
+    ).toBe(true)
   })
 })
 
