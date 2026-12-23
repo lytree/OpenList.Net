@@ -14,6 +14,7 @@ import {
   shortCommit,
 } from "~/utils/about"
 import { t } from "~/i18n"
+import JellyfinCompatCard from "./JellyfinCompatCard"
 
 /**
  * 一行「键 → 值」。定义在模块级而不是 setup 里：放在 setup 里每次渲染都会造出一个
@@ -107,6 +108,7 @@ export default defineComponent({
           <p>{t("media.sessions")} {status.value.sessions.length} · {t("media.slots")} {status.value.freeSlots}</p>
           {status.value.sessions.map(s => <span>#{s.firstIndex} – {s.lastIndex} </span>)}
         </UiCard>}
+        <JellyfinCompatCard />
         <UiCard shadow="never" v-loading={loading.value}>
           <div class="ol-manage-toolbar">
             <h2 class="ol-manage-h2">{t("about.title")}</h2>

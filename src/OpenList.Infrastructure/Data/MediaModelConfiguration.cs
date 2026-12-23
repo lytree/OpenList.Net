@@ -285,5 +285,20 @@ internal static class MediaModelConfiguration
             e.Property(w => w.Title).HasMaxLength(512);
             e.Property(w => w.ReleaseDate).HasMaxLength(32);
         });
+        // Jellyfin 客户端验证记录（0.9.3）：只供管理台留档，不参与播放 / 认证决策。
+        b.Entity<JellyfinClientRecord>(e =>
+        {
+            e.ToTable(prefix + "jellyfin_clients");
+            e.HasKey(r => r.Id);
+            e.Property(r => r.Client).HasMaxLength(100).IsRequired();
+            e.Property(r => r.Version).HasMaxLength(64).IsRequired();
+            e.Property(r => r.Platform).HasMaxLength(120).IsRequired();
+            e.Property(r => r.Device).HasMaxLength(160).IsRequired();
+            e.Property(r => r.Sample).HasMaxLength(300).IsRequired();
+            e.Property(r => r.ServerCommit).HasMaxLength(64).IsRequired();
+            e.Property(r => r.Result).HasMaxLength(16).IsRequired();
+            e.Property(r => r.Steps).HasMaxLength(4000).IsRequired();
+            e.Property(r => r.Notes).HasMaxLength(2000);
+        });
     }
 }

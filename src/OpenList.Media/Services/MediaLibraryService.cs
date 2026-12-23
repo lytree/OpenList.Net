@@ -161,6 +161,7 @@ public sealed class MediaLibraryService : IMediaLibraryService
         }
 
         if (query.Status is not null) q = q.Where(i => i.Status == query.Status);
+        if (query.Types is { Count: > 0 } types) q = q.Where(i => types.Contains(i.Type));
 
         // 个人状态过滤：全部用 EXISTS 子查询下推到 SQL，避免把整库拉到内存再筛。
         if (!string.IsNullOrWhiteSpace(query.State))

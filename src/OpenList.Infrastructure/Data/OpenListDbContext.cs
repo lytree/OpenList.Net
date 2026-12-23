@@ -104,6 +104,8 @@ public sealed class OpenListDbContext : DbContext
     public DbSet<BackupPlan> BackupPlans => Set<BackupPlan>();
     /// <summary>定时 / 手动备份执行记录表（x_backup_runs）。</summary>
     public DbSet<BackupRun> BackupRuns => Set<BackupRun>();
+    /// <summary>Jellyfin 客户端验证记录表（x_jellyfin_clients）。</summary>
+    public DbSet<JellyfinClientRecord> JellyfinClients => Set<JellyfinClientRecord>();
 
     /// <summary>
     /// 配置实体到数据表的映射关系（表名、主键、唯一索引等）。

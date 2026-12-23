@@ -1,0 +1,230 @@
+/* ============================================================================
+ * 管理台「关于」页内的 Jellyfin 客户端兼容性卡片（0.9.3）
+ * 命名统一 ol-jf-*；颜色全部走 --ol-* 变量，深浅色跟随主题。
+ * ========================================================================== */
+
+.ol-jf-card {
+  margin-bottom: var(--ol-space-4);
+}
+
+.ol-jf-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--ol-space-2);
+}
+
+/* ---- 键值行（服务地址 / 开关 / 版本 / 会话）---- */
+.ol-jf-rows {
+  margin-bottom: var(--ol-space-3);
+}
+
+.ol-jf-row {
+  display: grid;
+  grid-template-columns: 132px minmax(0, 1fr);
+  gap: var(--ol-space-3);
+  padding: 7px 0;
+  border-bottom: 1px dashed var(--ol-border);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.ol-jf-row:last-child {
+  border-bottom: none;
+}
+
+.ol-jf-key {
+  color: var(--ol-text-muted);
+}
+
+.ol-jf-val {
+  min-width: 0;
+  color: var(--ol-text);
+  overflow-wrap: anywhere;
+}
+
+.ol-jf-url-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--ol-space-2);
+}
+
+.ol-jf-url {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  padding: 2px 8px;
+  border-radius: var(--ol-radius-sm);
+  background: var(--ol-bg-tint);
+  color: var(--ol-text-secondary);
+  word-break: break-all;
+}
+
+/* ---- 限制与回退 ---- */
+.ol-jf-limits {
+  padding: var(--ol-space-3) var(--ol-space-4);
+  margin-bottom: var(--ol-space-3);
+  border: 1px solid var(--ol-border);
+  border-radius: var(--ol-radius-md);
+  background: var(--ol-bg-tint-lighter);
+}
+
+.ol-jf-limit-list {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--ol-text-secondary);
+}
+
+/* ---- 分区（客户端验证记录 / 最近请求）---- */
+.ol-jf-section {
+  padding: var(--ol-space-3) var(--ol-space-4) var(--ol-space-4);
+  margin-bottom: var(--ol-space-3);
+  border: 1px solid var(--ol-border);
+  border-radius: var(--ol-radius-md);
+  background: var(--ol-bg-surface);
+}
+
+.ol-jf-section:last-child {
+  margin-bottom: 0;
+}
+
+.ol-jf-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--ol-space-2);
+}
+
+.ol-jf-section-title {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--ol-space-2);
+}
+
+.ol-jf-note {
+  font-size: 12px;
+  color: var(--ol-text-muted);
+}
+
+.ol-jf-note-block {
+  margin: 0 0 var(--ol-space-3);
+  line-height: 1.6;
+}
+
+/* ---- 客户端验证记录 ---- */
+.ol-jf-clients {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ol-space-3);
+}
+
+.ol-jf-client {
+  padding: var(--ol-space-3);
+  border: 1px solid var(--ol-border);
+  border-radius: var(--ol-radius-sm);
+  background: var(--ol-bg-tint-lighter);
+}
+
+.ol-jf-client-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--ol-space-2);
+  margin-bottom: var(--ol-space-2);
+}
+
+.ol-jf-client-name {
+  font-size: 14px;
+  color: var(--ol-text);
+}
+
+.ol-jf-client-ver {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  color: var(--ol-text-secondary);
+}
+
+.ol-jf-spacer {
+  flex: 1 1 auto;
+}
+
+.ol-jf-client-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ol-space-2) var(--ol-space-4);
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--ol-text-secondary);
+}
+
+.ol-jf-steps {
+  margin: var(--ol-space-2) 0 0;
+  padding: var(--ol-space-2) var(--ol-space-3);
+  border-radius: var(--ol-radius-sm);
+  background: var(--ol-bg-tint);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--ol-text);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.ol-jf-notes {
+  margin: var(--ol-space-2) 0 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--ol-text-muted);
+  white-space: pre-wrap;
+}
+
+/* ---- 最近请求表 ---- */
+.ol-jf-requests {
+  overflow-x: auto;
+}
+
+.ol-jf-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.ol-jf-table th {
+  padding: 6px 8px;
+  text-align: left;
+  font-weight: 600;
+  color: var(--ol-text-secondary);
+  border-bottom: 1px solid var(--ol-border);
+  white-space: nowrap;
+}
+
+.ol-jf-table td {
+  padding: 6px 8px;
+  vertical-align: top;
+  color: var(--ol-text-secondary);
+  border-bottom: 1px dashed var(--ol-border);
+  white-space: nowrap;
+}
+
+.ol-jf-table td.ol-jf-path {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color: var(--ol-text);
+  white-space: normal;
+  word-break: break-all;
+}
+
+.ol-jf-table tr.is-failed td {
+  color: var(--ol-danger);
+  background: var(--ol-danger-light-9, var(--ol-fill-secondary));
+}
+
+@media (max-width: 720px) {
+  .ol-jf-row {
+    grid-template-columns: 96px minmax(0, 1fr);
+  }
+}

@@ -112,6 +112,12 @@ public static class MediaModule
         services.AddScoped<IMediaReviewService, MediaReviewService>();
         // 时间轴预览精灵图：生成态需要跨请求缓存与单飞，注册为单例（内部按需开作用域读设置）。
         services.AddSingleton<MediaSpriteService>();
+        // Jellyfin 实验兼容层（0.9.3）：令牌、诊断日志与显示偏好均为进程内单例；管理服务按请求。
+        services.AddSingleton<JellyfinCompatState>();
+        services.AddSingleton<JellyfinSessionStore>();
+        services.AddSingleton<JellyfinRequestLog>();
+        services.AddSingleton<JellyfinPreferenceStore>();
+        services.AddScoped<JellyfinCompatService>();
 
         // 扫描执行器是 transient：无可释放资源，只借用调用方传入的 DbContext。
         services.AddTransient<MediaLibraryScanner>();
@@ -150,5 +156,9 @@ public static class MediaModule
 
     /// <summary>挂载 <c>/api/media</c> 路由组（全部需要登录，权限在端点内按用户校验）。</summary>
     public static IEndpointRouteBuilder MapMediaModule(this IEndpointRouteBuilder app)
-        => MediaEndpoints.MapMediaApi(app);
+    {
+        var mapped = MediaEndpoints.MapMediaApi(app);
+        JellyfinAdminEndpoints.MapJellyfinAdminApi(app);
+        return mapped;
+    }
 }

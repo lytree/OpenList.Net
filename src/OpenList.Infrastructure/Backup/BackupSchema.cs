@@ -128,6 +128,7 @@ public static class BackupSchema
             ["media_downloads"] = 32,
             ["backup_plans"] = 35,
             ["backup_runs"] = 36,
+            ["jellyfin_clients"] = 38,
             ["tasks"] = 40,
         };
         return tables

@@ -105,6 +105,12 @@ public sealed class MediaItemQuery
     /// <summary>媒体库 id。</summary>
     [JsonPropertyName("library_id")]
     public long LibraryId { get; set; }
+    /// <summary>
+    /// 限定条目类型（空或 null 表示不限）。Jellyfin 兼容层按 <c>IncludeItemTypes</c> 传入
+    /// （Movie / TvShow），确保分页与总数在过滤后仍一致。
+    /// </summary>
+    [JsonPropertyName("types")]
+    public List<MediaLibraryType>? Types { get; set; }
     /// <summary>页码，从 1 开始。</summary>
     public int Page { get; set; } = 1;
     /// <summary>每页条数。</summary>
