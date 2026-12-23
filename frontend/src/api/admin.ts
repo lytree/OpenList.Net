@@ -35,6 +35,16 @@ export const getDriverInfo = (driver: string): PResp<DriverInfo> =>
 export const listStorages = (): PResp<PageResp<StorageWithDriver>> =>
   http.get<PageResp<StorageWithDriver>>("/admin/storage/list")
 
+export interface StorageCapacity {
+  status: "ok" | "full" | "unknown" | "failed" | "disabled"
+  totalBytes?: number | null
+  availableBytes?: number | null
+  sampledAt?: string | null
+}
+
+export const getStorageCapacity = (id: number, refresh = false): PResp<StorageCapacity> =>
+  http.get<StorageCapacity>("/admin/storage/capacity", { params: { id, refresh } })
+
 /** `GET /admin/storage/get?id=` → Resp<StorageWithDriver>。 */
 export const getStorage = (id: number): PResp<StorageWithDriver> =>
   http.get<StorageWithDriver>("/admin/storage/get", { params: { id } })

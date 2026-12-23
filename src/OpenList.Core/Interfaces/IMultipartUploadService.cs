@@ -22,7 +22,7 @@ public interface IMultipartUploadService
     /// <summary>接收会话的单个分片。流控：窗口已满时返回 code 429。</summary>
     Task<Resp<MultipartSnapshot>> UploadChunkAsync(string uploadId, int chunkIndex, Stream body, CancellationToken ct = default);
 
-    /// <summary>获取会话快照。会话不存在时返回 code 404（完成后即被回收）。</summary>
+    /// <summary>获取会话快照。会话不存在或已过期时返回 code 404，不能据此判断上传成功。</summary>
     Task<Resp<MultipartSnapshot>> StatusAsync(string uploadId, CancellationToken ct = default);
 
     /// <summary>
@@ -45,6 +45,7 @@ public interface IMultipartUploadService
 /// </summary>
 public sealed class MultipartInitRequest
 {
+    public bool Overwrite { get; set; }
     /// <summary>目标存储路径。</summary>
     public string Path { get; set; } = "";
     /// <summary>文件总大小（字节）。</summary>
@@ -68,7 +69,7 @@ public class MultipartSnapshot
     [JsonPropertyName("upload_id")]
     public string UploadId { get; set; } = "";
 
-    /// <summary>会话状态：receiving | completed | failed_retriable | failed_permanent | aborted。</summary>
+    /// <summary>会话状态：receiving | backending | pending_verification | completed | failed_retriable | aborted。</summary>
     public string State { get; set; } = "receiving";
 
     /// <summary>重试次数。</summary>

@@ -50,7 +50,7 @@ public sealed class TransferRecoveryHandler : ITaskRecoveryHandler
         var unrecoverable = new List<string>();
         var needsWork = 0;
         var total = 0;
-        var retryable = true;
+        var remaining = new List<TransferFileEntry>();
 
         foreach (var f in p.Files)
         {
@@ -60,7 +60,8 @@ public sealed class TransferRecoveryHandler : ITaskRecoveryHandler
             var dest = CombineVfsPath(p.DestPath, relative);
             items.TryGetValue(key, out var item);
 
-            if (!root.TryResolve(new UPath(dest), out var mountedDest, out var fs))
+            var target = new UPath(dest);
+            if (!root.TryResolve(target, out _, out _))
                 return Task.FromResult(TaskRecoveryOutcome.RetryLater(
                     $"destination storage for transfer is not mounted: {dest}"));
 
@@ -71,55 +72,35 @@ public sealed class TransferRecoveryHandler : ITaskRecoveryHandler
                 try { localSize = new FileInfo(f.Local).Length; }
                 catch { localExists = false; }
             }
-            var expected = localExists ? localSize : f.Size;
-            var destExists = fs.FileExists(mountedDest);
-            var destSize = destExists ? fs.GetFileLength(mountedDest) : 0;
-
-            if (item is not null && item.Stage == ItemCompleted)
+            var destExists = root.FileExists(target);
+            var expected = f.Size;
+            var matches = destExists && root.GetFileLength(target) == expected;
+            if (matches && item?.Stage == ItemCompleted) continue;
+            if (!localExists || localSize != expected)
             {
-                if (destExists && destSize == expected) continue;
-                if (!localExists)
-                {
-                    unrecoverable.Add($"source and destination are both missing: {relative}");
-                    continue;
-                }
-                ambiguous.Add($"destination was modified after interruption: {relative}");
+                unrecoverable.Add($"temporary file missing or changed: {relative}");
                 continue;
             }
 
-            if (!localExists)
-            {
-                // Upload may have finished just before the crash without a Completed checkpoint.
-                if (destExists && destSize == expected) continue;
-                unrecoverable.Add($"temporary file is missing: {relative}");
-                continue;
-            }
-
+            remaining.Add(f);
             if (destExists)
             {
-                ambiguous.Add(destSize == expected
-                    ? $"destination already exists: {relative}"
+                ambiguous.Add(matches ? $"destination already exists: {relative}"
                     : $"destination exists with a different size: {relative}");
                 continue;
             }
-
             needsWork++;
         }
 
-        if (ambiguous.Count > 0)
-        {
-            Func<ITaskContext, CancellationToken, Task>? retryWork = retryable
-                ? _support.BuildTransferResumeWork(p, forceOverwrite: true)
-                : null;
-            return Task.FromResult(TaskRecoveryOutcome.NeedsConfirmation(
-                "transfer state needs confirmation: " + string.Join("; ", ambiguous.Take(3)), retryWork));
-        }
         if (unrecoverable.Count > 0)
-        {
             return Task.FromResult(TaskRecoveryOutcome.Unrecoverable(
-                "transfer cannot resume: " + string.Join("; ", unrecoverable.Take(3))
-                + "; please re-initiate the download"));
-        }
+                "transfer cannot resume: " + string.Join("; ", unrecoverable.Take(3))));
+        // 只裁剪本次反序列化的副本，持久化清单仍保留全部文件供下一轮核对。
+        p.Files = remaining;
+        if (ambiguous.Count > 0)
+            return Task.FromResult(TaskRecoveryOutcome.NeedsConfirmation(
+                "transfer state needs confirmation: " + string.Join("; ", ambiguous.Take(3)),
+                _support.BuildTransferResumeWork(p, forceOverwrite: true)));
         if (needsWork > 0)
         {
             return Task.FromResult(TaskRecoveryOutcome.Retry(

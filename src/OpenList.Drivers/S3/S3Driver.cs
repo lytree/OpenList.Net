@@ -1,4 +1,3 @@
-using System.Reflection;
 using System.Text.Json.Serialization;
 using Minio;
 using OpenList.Core.Drivers;
@@ -11,7 +10,7 @@ namespace OpenList.Drivers.S3;
 /// 兼容 S3 协议的对象存储驱动（AWS S3、Minio、R2、B2 等）。
 /// 使用 Minio SDK，可与任意 S3 兼容 API 对接。对应 OpenList Go 的 <c>drivers/s3</c>。
 /// </summary>
-public sealed class S3Driver : DriverBase, IFileSystemUploader, IFileSystemLinkProvider
+public sealed partial class S3Driver : DriverBase, IVerifiedDirectUploader, IFileSystemUploader, IFileSystemLinkProvider
 {
     /// <summary>驱动名称。</summary>
     public override string DriverName => "S3";
@@ -32,11 +31,13 @@ public sealed class S3Driver : DriverBase, IFileSystemUploader, IFileSystemLinkP
         new() { Name = "bucket", Help = "Bucket name", Required = true, ValueType = typeof(string) },
         new() { Name = "root_folder_path", Help = "Root path within bucket (e.g. /photos)", ValueType = typeof(string) },
         new() { Name = "use_ssl", Help = "Use HTTPS", ValueType = typeof(bool), Default = true },
+        new() { Name = "direct_upload", Help = "Enable only after verifying conditional PUT, SHA-256 and CORS on this HTTPS bucket", ValueType = typeof(bool), Default = false },
         new() { Name = "session_token", Help = "Temporary session token (optional)", ValueType = typeof(string) },
     ];
 
     /// <summary>S3 驱动专用配置项（通过 <see cref="InitAsync"/> 解析填充）。</summary>
     public S3Addition Addition { get; private set; } = new();
+    internal HttpClient? Transport { get; init; }
 
     /// <summary>
     /// 初始化 S3 驱动：校验必填字段、构造 Minio 客户端并挂载 S3 文件系统。
@@ -57,17 +58,19 @@ public sealed class S3Driver : DriverBase, IFileSystemUploader, IFileSystemLinkP
         if (string.IsNullOrWhiteSpace(Addition.Bucket))
             throw new InvalidOperationException("bucket is required");
 
+        var endpoint = Addition.Endpoint.Trim().TrimEnd('/');
+        if (!endpoint.Contains("://")) endpoint = (Addition.UseSSL ? "https://" : "http://") + endpoint;
+        if (!Uri.TryCreate(endpoint, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https")
+            || uri.UserInfo.Length != 0 || uri.PathAndQuery != "/" || uri.Fragment.Length != 0)
+            throw new InvalidOperationException("invalid S3 endpoint");
         var client = new MinioClient();
-        var minioConfig = client.Config;
-        // Minio 首版 API 未暴露公开设置器，故通过反射设置连接配置项。
-        var configType = minioConfig.GetType();
-        configType.GetProperty("Endpoint")!.SetValue(minioConfig, Addition.Endpoint);
-        configType.GetProperty("AccessKey")!.SetValue(minioConfig, Addition.AccessKeyId);
-        configType.GetProperty("SecretKey")!.SetValue(minioConfig, Addition.SecretAccessKey);
-        configType.GetProperty("Region")!.SetValue(minioConfig, string.IsNullOrWhiteSpace(Addition.Region) ? "us-east-1" : Addition.Region);
-        configType.GetProperty("Secure")!.SetValue(minioConfig, Addition.UseSSL);
-        if (!string.IsNullOrWhiteSpace(Addition.SessionToken))
-            configType.GetProperty("SessionToken")!.SetValue(minioConfig, Addition.SessionToken);
+        if (Transport is not null) client.WithHttpClient(Transport, false);
+        client.WithEndpoint(uri.Authority).WithCredentials(Addition.AccessKeyId, Addition.SecretAccessKey)
+            .WithRegion(string.IsNullOrWhiteSpace(Addition.Region) ? "us-east-1" : Addition.Region)
+            .WithSSL(Addition.UseSSL);
+        if (!string.IsNullOrWhiteSpace(Addition.SessionToken)) client.WithSessionToken(Addition.SessionToken);
+        client.Build();
+        _endpoint = uri;
 
         // root_folder_path 作为 bucket 内的公共前缀，整个桶作为文件系统挂载。
         var rootPrefix = Addition.RootFolderPath?.TrimStart('/') ?? "";
@@ -107,6 +110,9 @@ public sealed class S3Driver : DriverBase, IFileSystemUploader, IFileSystemLinkP
 /// <summary>S3 驱动的配置项模型，映射 endpoint、密钥、bucket 等 JSON 输入字段。</summary>
 public sealed class S3Addition
 {
+    [JsonPropertyName("direct_upload")]
+    public bool DirectUpload { get; set; }
+
     /// <summary>S3 兼容服务的端点 URL。</summary>
     [JsonPropertyName("endpoint")]
     public string Endpoint { get; set; } = string.Empty;

@@ -4,6 +4,9 @@ using Microsoft.AspNetCore.Http;
 using OpenList.Core.Interfaces;
 using OpenList.Core.Models;
 using OpenList.Core.Security;
+using OpenList.Infrastructure.Services;
+using OpenList.Infrastructure.OfflineDownload;
+using OpenList.Infrastructure.TaskRecovery;
 using OpenList.Infrastructure.Transcode;
 using OpenList.Server.Middleware;
 using OpenList.Server.Models;
@@ -294,13 +297,39 @@ public static class FsEndpoints
         });
 
         // Go: handles.FsGetDirectUploadInfo. Returns presigned upload URL if driver supports it.
-        g.MapPost("/get_direct_upload_info", async (DirectUploadInfoReq req, IFileSystemService svc, ClaimsPrincipal user, CancellationToken ct) =>
+        g.MapPost("/get_direct_upload_info", async (DirectUploadInfoReq req, HttpContext context, IFileSystemService svc, ClaimsPrincipal user, CancellationToken ct) =>
         {
             var path = Clean(req.Path);
             // file_name 必须是纯名称（镜像 Go FsGetDirectUploadInfo 的 checkRelativePath(req.FileName)）。
             if (!UPath.IsValidName(req.FileName))
                 return Results.Ok(Resp.Fail("using relative path is not allowed", RespCodes.Forbidden));
-            return Results.Ok(await svc.GetDirectUploadInfoAsync(path, req.FileSize, user.ToUser(), ct));
+            if (req.Tool is not (null or "" or "direct" or "HttpDirect"))
+                return Results.Ok(Resp.Fail("unsupported upload tool", RespCodes.BadRequest));
+            var target = UPath.Combine(new UPath(path), req.FileName!).FullName;
+            context.Response.Headers.CacheControl = "no-store";
+            return Results.Ok(await svc.GetDirectUploadInfoAsync(target, req.FileSize, user.ToUser(), ct, req.Sha256));
+        });
+
+        g.MapPost("/verify_direct_upload", async (DirectUploadInfoReq req, MountService mounts, ClaimsPrincipal user, CancellationToken ct) =>
+        {
+            if (!user.ToUser().IsAdmin() || !UPath.IsValidName(req.FileName))
+                return Results.Ok(Resp.Fail("upload forbidden", RespCodes.Forbidden));
+            var target = UPath.Combine(new UPath(Clean(req.Path)), req.FileName!).FullName;
+            if (!mounts.CanUpload(target) || req.FileSize < 0 || string.IsNullOrEmpty(req.UploadId)
+                || mounts.FindDriverForPath(target) is not OpenList.Core.Drivers.IVerifiedDirectUploader driver)
+                return Results.Ok(Resp.Fail("verification unavailable", 400));
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(12));
+            try
+            {
+                if (await driver.VerifyAsync(mounts.ToDriverRelativePath(target), req.FileSize, req.UploadId, timeout.Token))
+                    return Results.Ok(Resp.Ok());
+            }
+            catch (Exception) when (!ct.IsCancellationRequested)
+            {
+                // SDK 错误可能包含签名请求信息，只返回核对状态。
+            }
+            return Results.Ok(Resp.Fail("verification pending", 409));
         });
 
         // Go: handles.FsRecursiveMove (alias for move with single src).
@@ -359,6 +388,29 @@ public static class FsEndpoints
         });
 
         // --- Offline download (Phase 6) ---
+        g.MapGet("/offline_download_check", async (string tool, string path, IOfflineDownloadToolFactory factory,
+            MountService mounts, CancellationToken ct) =>
+        {
+            if (!OfflineDownloadCatalog.TryNormalize(tool, out var key))
+                return Resp<object>.Fail("unknown tool", 400);
+            var dest = new UPath(Clean(path));
+            var driver = mounts.FindDriverForPath(dest.FullName);
+            var writable = driver is { ReadOnly: false, NoUpload: false } && mounts.Root.DirectoryExists(dest);
+            var adapter = await factory.ResolveAsync(key, ct);
+            bool? connected = null;
+            if (adapter?.Enabled == true && key is "aria2" or "qbit" or "transmission" or "thunder")
+            {
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                timeout.CancelAfter(TimeSpan.FromSeconds(5));
+                try { connected = await adapter.ProbeAsync(timeout.Token).WaitAsync(timeout.Token); }
+                catch (Exception) when (!ct.IsCancellationRequested) { connected = false; }
+            }
+            var schemes = new[] { "http", "https", "ftp", "magnet", "ed2k", "thunder" }
+                .Where(s => OfflineDownloadCatalog.Accepts(key, s + "://example.org")).ToArray();
+            return Resp<object>.Ok(new { configured = adapter?.Enabled == true, connected, writable, schemes,
+                sharedDirectory = key is "aria2" or "qbit" or "transmission", torrentOnly = key is "qbit" or "transmission" });
+        }).RequireAuthorization("admin");
+
         g.MapPost("/add_offline_download", async (OfflineDownloadReq req, IFileSystemService svc, ClaimsPrincipal user, CancellationToken ct) =>
         {
             var u = user.ToUser();
@@ -816,6 +868,9 @@ public sealed class ArchiveDecompressReq
 /// <summary>获取直传（预签 URL）信息的请求体（<c>POST /fs/get_direct_upload_info</c>，对应 Go <c>FsGetDirectUploadInfoReq</c>）。</summary>
 public sealed class DirectUploadInfoReq
 {
+    public string? Sha256 { get; set; }
+    [JsonPropertyName("upload_id")]
+    public string? UploadId { get; set; }
     public string Path { get; set; } = "";
     [JsonPropertyName("file_name")]
     public string? FileName { get; set; }

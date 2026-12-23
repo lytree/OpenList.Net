@@ -1,4 +1,6 @@
 import { http } from "~/api/client"
+import { t } from "~/i18n"
+import { calculateHash } from "./util"
 import type { SetUpload, Upload } from "./types"
 
 /**
@@ -38,6 +40,23 @@ function createSpeedCalculator(throttleMs = 500) {
   }
 }
 
+export class PendingDirectUpload extends Error {
+  constructor(readonly verify: () => Promise<boolean>) {
+    super(t("home.upload.direct_pending"))
+  }
+}
+
+function verification(target: { path: string; file_name?: string; file_size: number }, uploadId: string) {
+  return async () => {
+    try {
+      const checked = await http.post("/fs/verify_direct_upload", { ...target, upload_id: uploadId })
+      return checked.code === 200
+    } catch {
+      return false
+    }
+  }
+}
+
 export const HttpDirectUpload: Upload = async (
   uploadPath,
   file,
@@ -47,23 +66,28 @@ export const HttpDirectUpload: Upload = async (
   // 目标父目录（get_direct_upload_info 按 path + file_name 定位）
   const dir = uploadPath.split("/").slice(0, -1).join("/") || "/"
 
+  if (file.size > 5 * 1024 ** 3) throw new Error(t("home.upload.direct_unavailable"))
+  setUpload?.("status", "hashing")
+  const { sha256 } = await calculateHash(file, (progress) => setUpload?.("progress", progress | 0))
+  const target = { path: dir, file_name: uploadPath.split("/").pop(), file_size: file.size }
   const resp = await http.post<DirectUploadInfo | null>("/fs/get_direct_upload_info", {
-    path: dir,
-    file_name: file.name.replace(/^.*\//, ""),
-    file_size: file.size,
+    ...target,
+    sha256,
     tool: "HttpDirect",
   }, {
     headers: {
       Password: opts.password,
-      Overwrite: String(opts.overwrite),
+      Overwrite: "false",
     },
   })
 
   const uploadInfo = resp.data
   if (!uploadInfo || !uploadInfo.url) {
-    throw new Error("Http Direct Upload not supported")
+    throw new Error(t(resp.code === 409 ? "home.upload.direct_conflict" : "home.upload.direct_unavailable"))
   }
 
+  setUpload?.("status", "uploading")
+  setUpload?.("progress", 0)
   const chunkSize = uploadInfo.chunk_size || 0
   const method = uploadInfo.method || "PUT"
 
@@ -77,8 +101,23 @@ export const HttpDirectUpload: Upload = async (
       setUpload,
     )
   }
-  return await uploadSingle(file, uploadInfo.url, method, uploadInfo.headers, setUpload)
+  const uploadId = uploadInfo.headers?.["x-amz-meta-openlist-id"]
+  if (!uploadId) return await uploadSingle(file, uploadInfo.url, method, uploadInfo.headers, setUpload)
+
+  let conflict = false
+  try {
+    await uploadSingle(file, uploadInfo.url, method, uploadInfo.headers, setUpload)
+  } catch (error) {
+    conflict = error instanceof DirectConflict
+  }
+  setUpload?.("status", "backending")
+  const verify = verification(target, uploadId)
+  if (await verify()) return
+  if (conflict) throw new Error(t("home.upload.direct_conflict"))
+  throw new PendingDirectUpload(verify)
 }
+
+class DirectConflict extends Error {}
 
 async function uploadSingle(
   file: File,
@@ -103,7 +142,7 @@ async function uploadSingle(
       if (xhr.status >= 200 && xhr.status < 300) {
         resolve(undefined)
       } else {
-        reject(new Error(`Upload failed with status ${xhr.status}`))
+        reject(xhr.status === 409 || xhr.status === 412 ? new DirectConflict() : new Error("Upload failed"))
       }
     })
 
@@ -111,7 +150,10 @@ async function uploadSingle(
       reject(new Error("Upload failed"))
     })
 
+    xhr.addEventListener("abort", () => reject(new Error("Upload aborted")))
+    xhr.addEventListener("timeout", () => reject(new Error("Upload timed out")))
     xhr.open(method, uploadURL)
+    xhr.timeout = 60 * 60 * 1000
 
     if (headers) {
       Object.entries(headers).forEach(([key, value]) => {

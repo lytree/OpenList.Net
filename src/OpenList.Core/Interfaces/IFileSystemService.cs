@@ -60,7 +60,7 @@ public interface IFileSystemService
     /// </summary>
     Task<Resp<byte[]>> ReadFileAsync(string path, long maxBytes, User user, CancellationToken ct = default);
     /// <summary>获取直传（客户端侧上传）所需的信息。</summary>
-    Task<Resp<DirectUploadInfo>> GetDirectUploadInfoAsync(string path, long size, User user, CancellationToken ct = default);
+    Task<Resp<DirectUploadInfo>> GetDirectUploadInfoAsync(string path, long size, User user, CancellationToken ct = default, string? sha256 = null);
     /// <summary>生成文件的下载链接。</summary>
     Task<Resp<LinkResp>> LinkAsync(string path, User user, CancellationToken ct = default);
     /// <summary>添加离线下载请求。</summary>
@@ -125,6 +125,15 @@ public sealed class FsListResp
     /// <summary>可用的直传工具列表，可为空。</summary>
     [JsonPropertyName("direct_upload_tools")]
     public List<string>? DirectUploadTools { get; set; }
+
+    [JsonPropertyName("can_upload")]
+    public bool CanUpload { get; set; }
+
+    [JsonPropertyName("can_multipart")]
+    public bool CanMultipart { get; set; }
+
+    [JsonPropertyName("upload_blocked_reason")]
+    public string? UploadBlockedReason { get; set; }
 }
 
 /// <summary>

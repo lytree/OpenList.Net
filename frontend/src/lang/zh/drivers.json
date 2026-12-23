@@ -1169,6 +1169,8 @@
     "enable_direct_upload": "启用直传",
     "endpoint": "端点",
     "endpoint-tips": "S3 服务端点地址（例如 https://s3.amazonaws.com）",
+    "direct_upload": "浏览器直传（实验性）",
+    "direct_upload-tips": "仅在验证 HTTPS、路径式访问、条件 PUT、SHA-256 和跨域配置后开启。仅新建，最大 5 GiB，已签发链接 5 分钟后过期，不支持临时会话令牌。",
     "force_path_style": "强制 path style",
     "list_object_version": "列出对象版本",
     "list_object_versions": {

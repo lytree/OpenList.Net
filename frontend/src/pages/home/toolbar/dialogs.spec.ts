@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest"
-import { mount } from "@vue/test-utils"
+import { flushPromises, mount } from "@vue/test-utils"
 import { nextTick } from "vue"
 import type { Component } from "vue"
 
@@ -16,6 +16,7 @@ vi.mock("~/api/fs", () => ({
   fsRemoveEmptyDirectory: vi.fn(async () => ({ code: 200, message: "" })),
   fsRecursiveMove: vi.fn(async () => ({ code: 200, message: "" })),
   fsArchiveDecompress: vi.fn(async () => ({ code: 200, message: "" })),
+  checkOfflineDownload: vi.fn(async () => ({ code: 200, data: { configured: true, connected: true, writable: true, schemes: ["https"] } })),
   fetchOfflineDownloadTools: vi.fn(async () => ({ code: 200, data: ["aria2"] })),
   fsAddOfflineDownload: vi.fn(async () => ({ code: 200, message: "" })),
   fsDirs: vi.fn(async () => ({ code: 200, data: { dirs: ["/a", "/a/b"] } })),
@@ -32,6 +33,7 @@ import NewFileDialog from "~/pages/home/toolbar/NewFileDialog"
 import RemoveEmptyDirDialog from "~/pages/home/toolbar/RemoveEmptyDirDialog"
 import RecursiveMoveDialog from "~/pages/home/toolbar/RecursiveMoveDialog"
 import DecompressDialog from "~/pages/home/toolbar/DecompressDialog"
+import { checkOfflineDownload, fetchOfflineDownloadTools } from "~/api/fs"
 import OfflineDownloadDialog from "~/pages/home/toolbar/OfflineDownloadDialog"
 import FolderPickerDialog from "~/components/FolderPickerDialog"
 
@@ -52,6 +54,33 @@ const CASES: Case[] = [
 ]
 
 describe("工具栏弹窗", () => {
+  it("磁力链接优先使用已配置的 qBittorrent", async () => {
+    vi.mocked(fetchOfflineDownloadTools).mockResolvedValueOnce({ code: 200, message: "", data: ["SimpleHttp", "aria2", "qBittorrent"] })
+    const wrapper = mount(OfflineDownloadDialog, {
+      props: { visible: true, dir: "/target", initialUrls: ["magnet:?xt=urn:btih:abc"] },
+      attachTo: document.body,
+    })
+    await flushPromises()
+    expect(checkOfflineDownload).toHaveBeenLastCalledWith("qBittorrent", "/target")
+    wrapper.unmount()
+  })
+
+  it("迅雷链接直接交给本机客户端", async () => {
+    vi.mocked(checkOfflineDownload).mockClear()
+    const wrapper = mount(OfflineDownloadDialog, {
+      props: { visible: true, dir: "/target", initialUrls: ["thunder://QUF0ZXN0Wlo="] },
+      attachTo: document.body,
+    })
+    try {
+      await flushPromises()
+      expect(checkOfflineDownload).not.toHaveBeenCalled()
+      expect(document.body.textContent).toContain("打开本机迅雷")
+    } finally {
+      wrapper.unmount()
+      document.querySelectorAll('[data-slot="dialog-layer"]').forEach((el) => el.remove())
+    }
+  })
+
   for (const item of CASES) {
     it(`${item.name} 用 UiDialog 零件拼出卡片`, async () => {
       const wrapper = mount(item.C, { props: item.props, attachTo: document.body })

@@ -57,6 +57,7 @@ const TOOLS = [
   { value: "aria2", label: "aria2" },
   { value: "qbit", label: "qBittorrent" },
   { value: "transmission", label: "Transmission" },
+  { value: "thunder", label: "迅雷云离线 (Thunder)" },
   { value: "simple_http", label: "SimpleHttp（内置）" },
 ]
 
@@ -146,7 +147,7 @@ export default defineComponent({
       current.value = want
       form.value = {
         libraryId: libraries.value[0]?.id ?? 0,
-        tool: tools.value[0] ?? "",
+        tool: tools.value.find(name => /^(qbit|qbittorrent)$/i.test(name)) ?? tools.value[0] ?? "",
         url: "",
       }
       searchQuery.value = [want.title, want.year].filter(Boolean).join(" ")

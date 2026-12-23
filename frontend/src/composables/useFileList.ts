@@ -56,6 +56,8 @@ export function useFileList() {
   const total = ref(0)
   const provider = ref("")
   const canWrite = ref(false)
+  const canUpload = ref(false)
+  const canMultipart = ref<boolean>()
   const readme = ref("")
   const current = ref<FsGetData | null>(null)
   /** 当前目录可用的直传工具（如 HttpDirect），供上传面板挑选通道。 */
@@ -207,6 +209,8 @@ export function useFileList() {
     total.value = listResp.data.total ?? objs.value.length
     provider.value = listResp.data.provider
     canWrite.value = listResp.data.write
+    canUpload.value = listResp.data.can_upload ?? listResp.data.write
+    canMultipart.value = listResp.data.can_multipart
     // 后端在「没有任何 meta readme」时下发的是 null（不是空串），这里归一，
     // 免得下游每个消费点都要写 `?? ""`。
     readme.value = listResp.data.readme ?? ""
@@ -455,6 +459,8 @@ export function useFileList() {
     total,
     provider,
     canWrite,
+    canUpload,
+    canMultipart,
     readme,
     current,
     currentPath,

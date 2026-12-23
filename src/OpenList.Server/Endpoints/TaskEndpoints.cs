@@ -1,4 +1,8 @@
 using System.Security.Claims;
+using Microsoft.EntityFrameworkCore;
+using OpenList.Infrastructure.Data;
+using OpenList.Infrastructure.OfflineDownload;
+using OpenList.Infrastructure.TaskRecovery;
 using Microsoft.AspNetCore.Http;
 using OpenList.Core.Interfaces;
 using OpenList.Core.Models;
@@ -48,6 +52,34 @@ public static class TaskEndpoints
             var u = principal.ToUser();
             return u.IsAdmin() ? tids.ToList() : tids.Where(t => tasks.OwnerOf(t) == u.Id).ToList();
         }
+
+        g.MapGet("/offline_detail", async (string tid, OpenListDbContext db, CancellationToken ct) =>
+        {
+            var rows = db.BackgroundTasks.AsNoTracking();
+            var current = await rows.FirstOrDefaultAsync(r => r.Id == tid, ct);
+            if (current is null) return Resp<object>.Fail("task not found", 404);
+            var child = OfflineDownloadCatalog.IsTransferType(current.Type);
+            if (!child && !OfflineDownloadCatalog.IsDownloadType(current.Type))
+                return Resp<object>.Fail("not an offline task", 400);
+            var parentId = child && current.DedupeKey?.StartsWith("transfer:", StringComparison.Ordinal) == true
+                ? current.DedupeKey["transfer:".Length..] : tid;
+            var download = child ? await rows.FirstOrDefaultAsync(r => r.Id == parentId, ct) : current;
+            var transfer = child ? current : await rows.FirstOrDefaultAsync(r => r.DedupeKey == "transfer:" + tid, ct);
+            var source = TaskRecoveryJson.Deserialize<OfflineDownloadPayload>(download?.Payload);
+            var target = TaskRecoveryJson.Deserialize<OfflineTransferPayload>(transfer?.Payload);
+            var dest = target?.DestPath ?? source?.DestPath ?? "";
+            var itemId = transfer?.Id ?? parentId;
+            var items = await db.TaskItems.AsNoTracking().Where(i => i.TaskId == itemId)
+                .Select(i => new { i.RelativePath, i.Stage }).ToListAsync(ct);
+            var stages = items.ToDictionary(i => i.RelativePath, i => i.Stage);
+            var names = target?.Files.Select(f => f.Relative) ?? stages.Keys;
+            var files = names.Select(name => new { path = dest.TrimEnd('/') + "/" + name.TrimStart('/'),
+                stage = stages.GetValueOrDefault(name, "Pending") }).ToArray();
+            var candidates = await db.MediaRssCandidates.AsNoTracking().Where(c => c.DownloadTaskId == parentId)
+                .Select(c => new { c.Id, c.SubscriptionId, c.State }).ToListAsync(ct);
+            return Resp<object>.Ok(new { parentId, externalId = download?.ExternalId, downloadState = download?.State,
+                transferId = transfer?.Id, transferState = transfer?.State, dest, files, candidates });
+        }).RequireAuthorization("admin");
 
         g.MapGet("/overview", async (ITaskService tasks, ClaimsPrincipal user, CancellationToken ct) =>
         {

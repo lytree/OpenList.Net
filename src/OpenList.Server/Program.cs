@@ -162,6 +162,7 @@ try
     // optional constructor parameter resolves.
     builder.Services.AddSingleton<IStorageAdditionSink, StorageAdditionSink>();
     builder.Services.AddSingleton<MountService>();
+    builder.Services.AddSingleton<StorageCapacityService>();
     builder.Services.AddScoped<IUserService, UserService>();
     // ILdapAuthenticator is a singleton because it only depends on AppConfiguration.
     // JwtService picks it up optionally — empty Url means Enabled=false and /login/ldap returns 501.
@@ -293,7 +294,8 @@ try
     // (ITaskService, IHttpClientFactory, MountService) + IServiceScopeFactory for the scoped
     // ISettingService lookups,
     // plus the lazy Func<IFileSystemService>. Resolving it never triggers IFileSystemService construction.
-    builder.Services.AddSingleton<IOfflineDownloadService, OfflineDownloadService>();
+    builder.Services.AddSingleton<OfflineDownloadService>();
+    builder.Services.AddSingleton<IOfflineDownloadService>(sp => sp.GetRequiredService<OfflineDownloadService>());
     builder.Services.AddSingleton<IOfflineDownloadRecoverySupport>(sp =>
         sp.GetRequiredService<OfflineDownloadService>());
     // ITorrentService is a singleton — torrent parsing is stateless and only needs the
@@ -332,7 +334,11 @@ try
             sp.GetService<IThumbnailUrlBuilder>()!,
             sp.GetService<ListFilterOptionsProvider>()!));
     // Multipart (chunked) upload sessions — singleton; depends only on IFileSystemService.
-    builder.Services.AddSingleton<IMultipartUploadService, MultipartUploadService>();
+    builder.Services.AddSingleton<IMultipartUploadService>(sp => new MultipartUploadService(
+        sp.GetRequiredService<IFileSystemService>(), scopes: sp.GetRequiredService<IServiceScopeFactory>(),
+        root: Path.Combine(Path.GetDirectoryName(Path.GetFullPath(appConfig.Database.DBFile))!, "multipart"),
+        mounts: sp.GetRequiredService<MountService>(),
+        maxBytes: builder.Configuration.GetValue<long>("Multipart:MaxStagingBytes", 64L << 30)));
     // S3 gateway multipart-upload sessions — singleton; parts staged on disk, TTL-reaped
     // (mirrors Go server/s3/multipart.go). TTL comes from S3.MultipartTTL.
     builder.Services.AddSingleton(sp =>
@@ -635,8 +641,7 @@ try
         var searchSvc = scope.ServiceProvider.GetRequiredService<ISearchService>();
         await searchSvc.InitIndexAsync();
 
-        // Start multipart session GC (Go multipart.DefaultManager.StartGC): sweep orphaned
-        // temp chunks from a previous run and begin periodic expiry of idle sessions.
+        // Recover staged uploads before accepting requests.
         if (scope.ServiceProvider.GetRequiredService<IMultipartUploadService>() is MultipartUploadService mp)
             mp.StartGc();
 

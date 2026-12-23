@@ -294,6 +294,13 @@
     "error": "失败",
     "back": "返回上传",
     "clear_done": "清除已完成",
+    "direct_only_new": "仅新建，最大 5 GiB，上传前校验 SHA-256。",
+    "direct_conflict": "目标已存在或正在被写入，请更换文件名。",
+    "direct_check": "重新核对",
+    "multipart_pending": "提交结果待核对，请检查目标文件后重新选择原文件核对。",
+    "multipart_expired": "分片会话已过期或无法恢复，请先检查目标，再重新选择文件。",
+    "direct_pending": "直传结果待核对，请先检查目标文件，勿直接重传。",
+    "direct_unavailable": "直传不可用，请改用中转上传或检查是否超出 5 GiB 限制。",
     "retry": "重试"
   },
   "local_settings": {

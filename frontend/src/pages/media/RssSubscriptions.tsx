@@ -63,6 +63,7 @@ const TOOLS = [
   { value: "aria2", label: "aria2" },
   { value: "qbit", label: "qBittorrent" },
   { value: "transmission", label: "Transmission" },
+  { value: "thunder", label: "迅雷云离线 (Thunder)" },
   { value: "simple_http", label: "SimpleHttp（内置）" },
 ]
 
@@ -592,7 +593,9 @@ export default defineComponent({
     }
 
     const toolOptions = computed(() => {
-      const names = tools.value.length > 0 ? tools.value : TOOLS.map((x) => x.value)
+      const names = tools.value.length > 0 ? [...tools.value] : TOOLS.map((x) => x.value)
+      const qbit = names.findIndex(name => /^(qbit|qbittorrent)$/i.test(name))
+      if (qbit > 0) names.unshift(...names.splice(qbit, 1))
       return names.map((name) => ({
         value: name,
         label: TOOLS.find((x) => x.value === name.toLowerCase())?.label ?? name,

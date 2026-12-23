@@ -1,4 +1,4 @@
-import { computed, defineComponent, reactive, ref } from "vue"
+import { computed, defineComponent, reactive, ref, watch } from "vue"
 import {
   UiButton,
   UiCheckbox,
@@ -23,6 +23,7 @@ import { humanSize } from "~/utils/format"
 import { pathJoin } from "~/utils/path"
 import { asyncPool, File2Upload, traverseFileTree } from "./util"
 import { useUploaders } from "./uploads"
+import { PendingDirectUpload } from "./direct"
 import { StatusBadge, type SetUpload, type UploadFileProps, type UploadStatus } from "./types"
 
 /**
@@ -61,6 +62,7 @@ export default defineComponent({
     /** 目录密码（加密目录需要）。 */
     password: { type: String, default: "" },
     /** 当前目录可用的直传工具（fs/list 的 direct_upload_tools）。 */
+    canMultipart: { type: Boolean, default: undefined },
     directUploadTools: { type: Array as () => string[] | undefined, default: undefined },
   },
   emits: {
@@ -69,9 +71,14 @@ export default defineComponent({
     uploaded: () => true,
   },
   setup(props, { emit }) {
-    const uploaders = useUploaders(() => props.directUploadTools)
+    const uploaders = useUploaders(() => props.directUploadTools, () => props.canMultipart)
     const availableUploaders = computed(() => uploaders.filter((u) => u.available()))
-    const curUploaderName = ref(availableUploaders.value[0]?.name ?? "Stream")
+    const defaultChannel = () => availableUploaders.value.find((u) => u.name !== "HTTP Direct")?.name ?? "Stream"
+    const curUploaderName = ref(defaultChannel())
+    watch(availableUploaders, (options) => {
+      if (!options.some((option) => option.name === curUploaderName.value))
+        curUploaderName.value = defaultChannel()
+    })
 
     const config = reactive(loadUploadConfig())
     const saveConfig = () => {
@@ -119,6 +126,7 @@ export default defineComponent({
           emit("uploaded")
         } else {
           setUpload(rel, "status", "error")
+          if (err instanceof PendingDirectUpload) setUpload(rel, "verify", err.verify)
           setUpload(rel, "msg", err.message)
         }
       } catch (e) {
@@ -148,7 +156,21 @@ export default defineComponent({
       input.value = ""
     }
 
-    const retryFile = (path: string) => {
+    const retryFile = async (path: string) => {
+      const row = uploads.value.find((u) => u.path === path)
+      if (row?.verify) {
+        row.status = "backending"
+        if (await row.verify()) {
+          row.status = "success"
+          row.progress = 100
+          row.msg = ""
+          row.verify = undefined
+          emit("uploaded")
+        } else {
+          row.status = "error"
+        }
+        return
+      }
       const file = fileMap.get(path)
       if (!file) return
       setUpload(path, "msg", "")
@@ -244,6 +266,9 @@ export default defineComponent({
                             <UiSelectOption key={u.name} label={u.name} value={u.name} />
                           ))}
                         </UiSelect>
+                        {curUploaderName.value === "HTTP Direct" ? (
+                          <small>{t("home.upload.direct_only_new")}</small>
+                        ) : <>
                         <UiCheckbox
                           modelValue={config.overwrite}
                           onUpdate:modelValue={(v) => { config.overwrite = v === true; saveConfig() }}
@@ -256,6 +281,7 @@ export default defineComponent({
                         >
                           {t("home.upload.try_rapid")}
                         </UiCheckbox>
+                        </>}
                       </div>
                     </>
                   )}
@@ -289,7 +315,7 @@ export default defineComponent({
                           {u.status === "error" && (
                             <UiButton variant="ghost" size="sm" onClick={() => retryFile(u.path)}>
                               <UiIcon style={{ marginRight: "4px" }}><RefreshRight /></UiIcon>
-                              {t("home.upload.retry")}
+                              {t(u.verify ? "home.upload.direct_check" : "home.upload.retry")}
                             </UiButton>
                           )}
                           <span class="ol-upload-size">{humanSize(u.size)}</span>

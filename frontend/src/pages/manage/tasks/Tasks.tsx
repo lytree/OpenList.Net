@@ -19,6 +19,8 @@ import { VexTable, VexColumn } from "~/components/table"
 import { Delete, Refresh, RefreshRight, VideoPause } from "~/ui/icons"
 import {
   TASK_TYPES,
+  offlineDetail,
+  type OfflineDetail,
   listTasks,
   taskAction,
   taskBulkAction,
@@ -442,6 +444,16 @@ export default defineComponent({
         : listState.value === "done" ? t("tasks.empty_done") : t("tasks.empty_undone"),
     )
 
+    const detail = ref<OfflineDetail>()
+    let detailRequest = 0
+    async function inspect(id: string) {
+      const request = ++detailRequest
+      const resp = await offlineDetail(id)
+      if (request !== detailRequest) return
+      if (resp.code !== 200) return toast.error(resp.message)
+      detail.value = resp.data
+    }
+
     const renderTaskTable = (data: TaskInfo[], rowType: TaskTypeKey, done: boolean) => (
       <VexTable data={data} size="small" style={{ width: "100%" }} emptyText={emptyText.value}>
         <VexColumn label={t("tasks.attr.name")} minWidth={220} showOverflowTooltip={true}>
@@ -452,6 +464,8 @@ export default defineComponent({
                 <div class="ol-task-name">
                   <span>{r.name}</span>
                   <span class="ol-mono ol-muted">{r.id}</span>
+                  {(rowType.startsWith("offline_download") || /_(down|transfer)$/.test(rowType)) &&
+                    <UiButton size="small" text={true} onClick={() => inspect(r.id)}>{t("tasks.offline_detail")}</UiButton>}
                 </div>
               )
             },
@@ -491,7 +505,9 @@ export default defineComponent({
                     showText={false}
                   />
                   <span class="ol-mono ol-field-help">
-                    {humanSize(r.progress)} / {humanSize(r.total_bytes)}
+                    {rowType.endsWith("_transfer")
+                    ? `${r.progress} / ${r.total_bytes} ${t("tasks.files")}`
+                    : `${humanSize(r.progress)} / ${humanSize(r.total_bytes)}`}
                   </span>
                 </div>
               )
@@ -649,6 +665,21 @@ export default defineComponent({
 
     return () => (
       <div class="ol-manage-page">
+        {detail.value && <UiCard shadow="never">
+          <div class="ol-manage-toolbar">
+            <strong>{t("tasks.offline_detail")}</strong>
+            <UiButton size="small" onClick={() => inspect(detail.value!.transferId || detail.value!.parentId)}>{t("global.refresh")}</UiButton>
+            <UiButton size="small" onClick={() => { detailRequest++; detail.value = undefined }}>{t("global.close")}</UiButton>
+          </div>
+          <p>{detail.value.parentId} · {detail.value.downloadState != null && t(`tasks.state.${detail.value.downloadState}`)}
+            {detail.value.externalId && ` · ${t("tasks.external_id")} ${detail.value.externalId}`}</p>
+          {detail.value.transferId && <p>{detail.value.transferId} · {t(`tasks.state.${detail.value.transferState}`)}</p>}
+          {detail.value.candidates.map(c => <p key={c.id}>RSS #{c.subscriptionId} / #{c.id} · {c.state}</p>)}
+          {detail.value.dest && <a href={`/files?path=${encodeURIComponent(detail.value.dest)}`}>{t("tasks.open_dest")} · {detail.value.dest}</a>}
+          <div style={{ maxHeight: "220px", overflow: "auto", overflowWrap: "anywhere" }}>
+            {detail.value.files.map(file => <p key={file.path}>{file.stage} · {file.path}</p>)}
+          </div>
+        </UiCard>}
         {/* 媒体任务：扫描 / 刮削属于媒体域，状态来自 /api/media，操作入口统一收在这里。
             媒体门面的 `/media/tasks` 已改为重定向到本页，不再维护第二套界面。 */}
         <UiCard shadow="never" style={{ marginBottom: "var(--ol-space-4)" }}>

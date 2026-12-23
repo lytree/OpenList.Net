@@ -120,6 +120,12 @@ public sealed class ThunderApiClient
         await SendDriveAsync<JsonElement>(HttpMethod.Delete, url, null, ct);
     }
 
+    internal async Task ProbeAsync(CancellationToken ct)
+    {
+        await SendDriveAsync<ThunderTaskListResponse>(HttpMethod.Get,
+            $"{DriveApi}/tasks?type=offline&limit=1", null, ct);
+    }
+
     /// <summary>列出全部离线任务（迅雷分页，这里一次拉完）。</summary>
     public async Task<List<ThunderOfflineTask>> ListOfflineTasksAsync(CancellationToken ct)
     {

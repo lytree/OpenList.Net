@@ -28,6 +28,7 @@ export interface UploadFileProps {
   speed: number
   status: UploadStatus
   msg?: string
+  verify?: () => Promise<boolean>
 }
 
 export const StatusBadge = {

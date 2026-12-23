@@ -17,6 +17,12 @@ public sealed class TransmissionTool : IOfflineDownloadTool
     /// <inheritdoc/>
     public bool Enabled => _enabled;
 
+    public async Task<bool?> ProbeAsync(CancellationToken ct)
+    {
+        var result = await CallAsync("session-get", new Dictionary<string, object?>(), ct);
+        return result.Ok && result.Result.TryGetProperty("version", out _);
+    }
+
     private readonly HttpClient _http;
     private readonly bool _enabled;
     private readonly string _rpcUrl;
@@ -195,7 +201,10 @@ public sealed class TransmissionTool : IOfflineDownloadTool
         {
             using var content = new StringContent(body, Encoding.UTF8);
             content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
-            using var resp = await _http.PostAsync(_rpcUrl, content, ct);
+            using var request = new HttpRequestMessage(HttpMethod.Post, _rpcUrl) { Content = content };
+            if (_session is not null)
+                request.Headers.Add("X-Transmission-Session-Id", _session);
+            using var resp = await _http.SendAsync(request, ct);
             if (resp.StatusCode == System.Net.HttpStatusCode.Conflict)
             {
                 // 收到 409 Conflict — 重新读取 X-Transmission-Session-Id 并重试。

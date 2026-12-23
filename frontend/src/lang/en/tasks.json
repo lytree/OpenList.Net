@@ -1,4 +1,8 @@
 {
+  "offline_detail": "Download details",
+  "external_id": "External ID",
+  "files": "files",
+  "open_dest": "Open destination",
   "media_title": "Media Tasks",
   "media_hint": "Cancel / retry scanning and scraping here",
   "media_library": "Library",

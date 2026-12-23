@@ -6,6 +6,7 @@ using OpenList.Core.Interfaces;
 using OpenList.Core.Models;
 using OpenList.Infrastructure.Backup;
 using OpenList.Infrastructure.Data;
+using OpenList.Infrastructure.OfflineDownload;
 using OpenList.Infrastructure.Tasks;
 
 namespace OpenList.Infrastructure.Services;
@@ -241,6 +242,15 @@ public sealed class TaskService : ITaskService
             return Resp.Fail("task requires confirmation after server restart; confirm retry or completion first", RespCodes.BadRequest);
         if (rec.Info.Recovery is TaskRecoveryState.RetryLater or TaskRecoveryState.Reconciling)
             return Resp.Fail("task is waiting for reconciliation; use re-check instead", RespCodes.BadRequest);
+        // 离线任务即使没有经历重启，也不能重放已提交的下载或已写入的文件。
+        if (rec.Payload is not null && (OfflineDownloadCatalog.IsDownloadType(type) || OfflineDownloadCatalog.IsTransferType(type)))
+        {
+            var checkedTask = await RecheckAsync(type, tid, ct);
+            if (checkedTask.Data is not { } info) return Resp.Fail(checkedTask.Message, checkedTask.Code);
+            return info.State == TaskState.Errored
+                ? Resp.Fail(info.RecoveryMessage ?? "check task status before retrying", RespCodes.Conflict)
+                : Resp.Ok();
+        }
         if (rec.Work is null)
             rec.Work = rec.RecoveryWork;
         if (rec.Work is null)
@@ -901,7 +911,8 @@ public sealed class TaskService : ITaskService
             if (rec.Removed || !_tasks.ContainsKey(rec.Info.Id)) return;
             if (!manual && rec.Info.Recovery != TaskRecoveryState.Reconciling
                 && rec.Info.Recovery != TaskRecoveryState.RetryLater) return;
-            if (rec.Info.State is TaskState.Running or TaskState.Canceling or TaskState.Succeeded) return;
+            if (rec.Info.State is TaskState.Running or TaskState.Canceling or TaskState.Succeeded
+                || manual && rec.Info.State == TaskState.Pending) return;
             CancelRecoveryTimer(rec);
             var outcome = await InvokeHandlerAsync(rec, handlers, ct).ConfigureAwait(false);
             await ApplyOutcomeAsync(rec, outcome, manual, ct).ConfigureAwait(false);

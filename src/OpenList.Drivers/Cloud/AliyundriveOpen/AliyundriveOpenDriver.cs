@@ -29,7 +29,7 @@ namespace OpenList.Drivers.Cloud.AliyundriveOpen;
 /// </list>
 /// </para>
 /// </summary>
-public sealed class AliyundriveOpenDriver : CloudDriverBase, IFileSystemLinkProvider, IFileSystemUploader
+public sealed class AliyundriveOpenDriver : CloudDriverBase, IStorageCapacityProvider, IFileSystemLinkProvider, IFileSystemUploader
 {
     /// <summary>云盘 API 根地址，对齐 Go <c>API_URL</c>。</summary>
     internal const string ApiUrl = "https://openapi.alipan.com";
@@ -57,6 +57,24 @@ public sealed class AliyundriveOpenDriver : CloudDriverBase, IFileSystemLinkProv
 
     /// <summary>本驱动展示名，与 Go <c>driver.Config.Name</c> 一致（前端翻译键）。</summary>
     public override string DriverName => "AliyundriveOpen";
+
+    public async Task<StorageCapacity?> GetCapacityAsync(CancellationToken ct)
+    {
+        var json = await RequestApiAsync(AliyunLimiterKind.Other, "/adrive/v1.0/user/getSpaceInfo", null, ct);
+        return ParseCapacity(json);
+    }
+
+    internal static StorageCapacity? ParseCapacity(string json)
+    {
+        using var doc = JsonDocument.Parse(json);
+        if (!doc.RootElement.TryGetProperty("personal_space_info", out var space)
+            || !space.TryGetProperty("total_size", out var totalValue)
+            || !space.TryGetProperty("used_size", out var usedValue)) return null;
+        var total = totalValue.GetInt64();
+        var used = usedValue.GetInt64();
+        if (total < 0 || used < 0) return null;
+        return new(total, Math.Max(0, total - used));
+    }
 
     /// <summary>默认根目录 id，对齐 Go <c>Config.DefaultRoot = "root"</c>。</summary>
     public override string DefaultRoot => "root";
@@ -686,7 +704,7 @@ public sealed class AliyundriveOpenDriver : CloudDriverBase, IFileSystemLinkProv
     /// <param name="ct">取消令牌。</param>
     public async Task PutAsync(string path, Stream stream, CancellationToken ct = default)
     {
-        var relative = ToRelative(path);
+        var relative = path;
         var directory = new UPath(relative).GetDirectory().FullName;
         var name = new UPath(relative).GetName();
         await UploadAsync(directory, name, stream, ct).ConfigureAwait(false);

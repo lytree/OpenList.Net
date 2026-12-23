@@ -1,4 +1,12 @@
 {
+  "capacity": {
+    "title": "Available / Total",
+    "unknown": "Unknown",
+    "full": "Full",
+    "failed": "Query failed",
+    "retry": "Retry",
+    "sampled": "Sampled"
+  },
   "common": {
     "export": "Export",
     "export_title": "Export Storage to JSON",
@@ -50,6 +58,7 @@
     "enable_sign": "Enable sign",
     "disable_index": "Disable index",
     "storage_disabled": "Disabled (storage off)",
+    "no_upload": "This driver does not support file uploads.",
     "common_section": "Common",
     "additional_section": "Additional"
   },

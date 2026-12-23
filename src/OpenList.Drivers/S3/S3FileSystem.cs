@@ -27,7 +27,7 @@ internal sealed class S3FileSystem : NetworkFileSystemBase
     // --- 路径辅助 ---
 
     /// <summary>把 VFS 路径转换为 S3 对象键（拼接根前缀）。</summary>
-    private string ToKey(UPath path)
+    internal string ToKey(UPath path)
     {
         var relative = path.FullName.TrimStart('/');
         return string.IsNullOrEmpty(relative) ? _rootPrefix : _rootPrefix + relative;
@@ -41,6 +41,9 @@ internal sealed class S3FileSystem : NetworkFileSystemBase
             : key;
         return UPath.Root / relative;
     }
+
+    internal Task<ObjectStat> StatAsync(UPath path, CancellationToken ct) =>
+        _client.StatObjectAsync(new StatObjectArgs().WithBucket(_bucket).WithObject(ToKey(path)), ct);
 
     // --- 核心覆写 ---
 

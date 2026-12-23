@@ -288,6 +288,9 @@ export default defineComponent({
               <h2 class="ol-manage-h2">{t(editId.value != null ? "global.edit" : "global.add")}</h2>
             </div>
 
+            {info.value?.config.no_upload && (
+              <UiAlert type="warning" title={t("storages.common.no_upload")} closable={false} />
+            )}
             {info.value?.config.alert && (
               <UiAlert
                 type="warning"

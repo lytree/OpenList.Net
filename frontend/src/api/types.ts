@@ -53,6 +53,9 @@ export type FsListData = {
   write_content_bypass: boolean
   provider: string
   direct_upload_tools?: string[]
+  can_upload?: boolean
+  can_multipart?: boolean
+  upload_blocked_reason?: string
 }
 
 export type FsListResp = Resp<FsListData>

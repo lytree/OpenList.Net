@@ -3,20 +3,20 @@ import { useSettingsStore } from "~/stores/settings"
 import type { SetUpload, Upload } from "./types"
 import { calculateHash } from "./util"
 import { StreamUpload } from "./stream"
+import { t } from "~/i18n"
 
 /**
  * 分片上传客户端（对应旧前端 multipart.ts，协议语义保持一致）。
  *
  * 后端：`/api/fs/multipart/*`（init / chunk / status / complete / abort）。
- * 要点（全部镜像旧实现，勿随手“优化”掉）：
- * - init 幂等：同 path+size 的会话可续传，`received` 告知跳过哪些分片。
- * - 流控（429/409）不是失败：服务端窗口满时已替我们泊车等待，重试要有耐心。
- * - 传输层失败（信封外）返回 undefined 交给上层探测，绝不与服务端裁决混淆。
- * - complete 可能被 CDN 掐断：之后轮询 status 到 404（完成后会话即回收）。
+ * 按文件 SHA-256 恢复，received 只包含服务端确认的分片。
+ * 网络中断后仅接受明确的 completed，过期或丢失不能推断成功。
  */
 
 type MultipartState =
   | "receiving"
+  | "backending"
+  | "pending_verification"
   | "completed"
   | "failed_retriable"
   | "failed_permanent"
@@ -58,7 +58,7 @@ const mpRequest = async <T extends SnapResp>(req: Promise<unknown>): Promise<T |
     return undefined
   }
   const r = resp as Partial<Envelope> | undefined
-  if (r && typeof r.code === "number" && "data" in r) {
+  if (r && typeof r.code === "number" && r.code > 0 && ("data" in r || r.code < 500 || r.code === 507)) {
     return r as T
   }
   if (r?.code === -1) {
@@ -93,20 +93,18 @@ export const MultipartUpload: Upload = async (
     Password: password,
     Overwrite: String(overwrite),
   }
+  setUpload("status", "hashing")
+  setUpload("progress", 0)
+  const { md5, sha1, sha256 } = await calculateHash(file, (p) => setUpload("progress", p | 0))
+  initHeaders["X-File-Sha256"] = sha256
   if (rapid) {
-    setUpload("status", "hashing")
-    setUpload("progress", 0)
-    const { md5, sha1, sha256 } = await calculateHash(file, (p) => {
-      setUpload("progress", p | 0)
-    })
     initHeaders["X-File-Md5"] = md5
     initHeaders["X-File-Sha1"] = sha1
-    initHeaders["X-File-Sha256"] = sha256
   }
 
   setUpload("status", "uploading")
   setUpload("progress", 0)
-  // init 透明续传同 path+size 的中断会话；瞬时网络失败安全重试
+  // 同一内容的初始化请求可安全重试。
   let initResp: InitResp | undefined
   for (let i = 0; ; i++) {
     initResp = await mpRequest<InitResp>(
@@ -135,6 +133,16 @@ export const MultipartUpload: Upload = async (
     setUpload("progress", 100)
     return
   }
+  if (session.state === "pending_verification") {
+    setUpload("status", "backending")
+    const checked = await mpRequest<SnapResp>(
+      http.post("/fs/multipart/complete", undefined, { headers: { "X-Upload-Id": uploadId } }),
+    )
+    if (checked?.code !== 200 || checked.data?.state !== "completed")
+      throw new Error(t("home.upload.multipart_pending"))
+    setUpload("progress", 100)
+    return
+  }
   const have = new Set<number>()
   for (const [lo, hi] of session.received ?? []) {
     for (let i = lo; i <= hi; i++) have.add(i)
@@ -145,6 +153,7 @@ export const MultipartUpload: Upload = async (
   }
 
   let ackedBytes = session.received_bytes ?? 0
+  setUpload("progress", Math.floor(100 * ackedBytes / file.size))
   const inflightLoaded: Record<number, number> = {}
   // 被拒分片的在途字节从总和里扣除直到重发；上报高水位让进度只会平台期
   // 不会回跳，速度也永不为负
@@ -194,7 +203,7 @@ export const MultipartUpload: Upload = async (
         report()
         return
       }
-      if (resp && resp.code !== 429 && resp.code !== 409) {
+      if (resp && resp.code !== 429) {
         throw new Error(resp.message || `chunk ${idx} rejected`)
       }
       if (!resp) {
@@ -203,10 +212,8 @@ export const MultipartUpload: Upload = async (
         const st = await mpRequest<SnapResp>(
           http.get(`/fs/multipart/status?upload_id=${encodeURIComponent(uploadId)}`),
         )
-        if (
-          (st?.code === 200 && st.data?.state === "completed") ||
-          st?.code === 404 // 完成的会话在成功后即被回收
-        ) {
+        if (st?.code === 404) throw new Error(t("home.upload.multipart_expired"))
+        if (st?.code === 200 && st.data?.state === "completed") {
           completedEarly = true
           return
         }
@@ -272,32 +279,27 @@ export const MultipartUpload: Upload = async (
     const st = await mpRequest<SnapResp>(
       http.get(`/fs/multipart/status?upload_id=${encodeURIComponent(uploadId)}`),
     )
-    if (st?.code === 200 && st.data?.state === "receiving") {
+    if (st?.code === 200 && st.data?.state === "backending") {
       setUpload("progress", st.data.storage_progress | 0)
     }
   }
   const fin = await completePromise
   if (fin) {
-    if (fin.code !== 200) {
-      throw new Error(fin.message || "multipart complete failed")
+    if (fin.code === 404) throw new Error(t("home.upload.multipart_expired"))
+    if (fin.message === "pending_verification") throw new Error(t("home.upload.multipart_pending"))
+    if (fin.code !== 200) throw new Error(fin.message || "multipart complete failed")
+    if (fin.data?.state === "completed") {
+      setUpload("progress", 100)
+      return
     }
-    setUpload("progress", 100)
-    return
   }
-  // complete 请求没有回来——轮询会话直到终态
-  for (;;) {
+  for (let poll = 0; poll < 60; poll++) {
     await sleep(2000)
     const st = await mpRequest<SnapResp>(
       http.get(`/fs/multipart/status?upload_id=${encodeURIComponent(uploadId)}`),
     )
-    if (!st) {
-      continue // 驱动收尾期间的瞬时抖动——继续轮询
-    }
-    if (st.code === 404) {
-      // 完成的会话在回收后立即移除；分片全部确认时这意味着上传成功
-      setUpload("progress", 100)
-      return
-    }
+    if (!st) continue
+    if (st.code === 404) throw new Error(t("home.upload.multipart_expired"))
     if (st.code !== 200) {
       throw new Error(st.message || "multipart status failed")
     }
@@ -305,11 +307,14 @@ export const MultipartUpload: Upload = async (
       case "completed":
         setUpload("progress", 100)
         return
-      case "receiving":
+      case "pending_verification":
+        throw new Error(t("home.upload.multipart_pending"))
+      case "backending":
         setUpload("progress", st.data.storage_progress | 0)
         continue
       default:
         throw new Error(st.data?.error || `upload failed (${st.data?.state})`)
     }
   }
+  throw new Error(t("home.upload.multipart_pending"))
 }

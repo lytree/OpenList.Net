@@ -294,6 +294,13 @@
     "error": "Error",
     "back": "Back to Upload",
     "clear_done": "Clear Done",
+    "direct_only_new": "New objects only, up to 5 GiB. SHA-256 is calculated before upload.",
+    "direct_conflict": "This object already exists or another upload is in progress. Choose a different name.",
+    "direct_check": "Check again",
+    "multipart_pending": "Commit unconfirmed. Check the destination and reselect the same file to verify.",
+    "multipart_expired": "Upload session expired or unavailable. Check the destination before selecting the file again.",
+    "direct_pending": "Upload could not be confirmed. Check the destination before retrying.",
+    "direct_unavailable": "Direct upload unavailable. Choose a server upload method or check the 5 GiB limit.",
     "retry": "Retry"
   },
   "local_settings": {

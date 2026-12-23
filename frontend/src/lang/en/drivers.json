@@ -1169,6 +1169,8 @@
     "enable_direct_upload": "Enable direct upload",
     "endpoint": "Endpoint",
     "endpoint-tips": "S3 endpoint URL (e.g. https://s3.amazonaws.com)",
+    "direct_upload": "Browser direct upload (experimental)",
+    "direct_upload-tips": "Only enable after verifying HTTPS, path-style access, conditional PUT, SHA-256 and CORS. New objects only, up to 5 GiB. Existing links expire after 5 minutes. No session tokens.",
     "force_path_style": "Force path style",
     "list_object_version": "List object version",
     "list_object_versions": {

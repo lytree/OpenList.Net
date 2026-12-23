@@ -7,7 +7,7 @@ namespace OpenList.Tests;
 
 /// <summary>
 /// 分片上传服务：分片大小解析（multipart_chunk_size 上限 + 1 MB 下限）、
-/// 会话滑动 TTL 回收（GC）与临时目录清理、启动时孤儿临时目录清扫。
+/// 会话滑动 TTL 回收（GC）、分片校验、重启恢复与提交对账。
 /// 对应 Go <c>internal/multipart</c> 的 multipartChunkSize / session GC。
 /// </summary>
 [NotInParallel("MultipartService")]
@@ -57,7 +57,7 @@ public class MultipartUploadServiceTests
         await using var t = new Temp();
         var fs = new FakeFileSystem();
         var time = new FakeTimeProvider(new DateTimeOffset(2026, 8, 28, 12, 0, 0, TimeSpan.Zero));
-        var svc = new MultipartUploadService(fs, time);
+        var svc = new MultipartUploadService(fs, time, root: t.Root);
 
         // 客户端请求 100 MB 分片，上限 10 MB → 10 MB 分片；50 MB 文件共 5 片。
         var r = await svc.InitAsync(new MultipartInitRequest
@@ -81,14 +81,13 @@ public class MultipartUploadServiceTests
     public async Task Gc_Reaps_Expired_Session_And_Cleans_Temp_Dir()
     {
         await using var t = new Temp();
-        MultipartUploadService.TempRoot = t.Root;
         var fs = new FakeFileSystem();
         var time = new FakeTimeProvider(new DateTimeOffset(2026, 8, 28, 12, 0, 0, TimeSpan.Zero));
-        var svc = new MultipartUploadService(fs, time);
+        var svc = new MultipartUploadService(fs, time, root: t.Root);
 
         var init = await svc.InitAsync(new MultipartInitRequest { Path = "/f.bin", Size = 1024 * 1024, ChunkSize = 1024 * 1024 },
             new User { Id = 1, Username = "u" });
-        await svc.UploadChunkAsync(init.Data!.UploadId, 0, new MemoryStream(new byte[16]));
+        await svc.UploadChunkAsync(init.Data!.UploadId, 0, new MemoryStream(new byte[1024 * 1024]));
 
         // 会话临时目录已创建。
         var dirs = Directory.GetDirectories(t.Root);
@@ -109,10 +108,9 @@ public class MultipartUploadServiceTests
     public async Task Gc_Keeps_Active_Session()
     {
         await using var t = new Temp();
-        MultipartUploadService.TempRoot = t.Root;
         var fs = new FakeFileSystem();
         var time = new FakeTimeProvider(new DateTimeOffset(2026, 8, 28, 12, 0, 0, TimeSpan.Zero));
-        var svc = new MultipartUploadService(fs, time);
+        var svc = new MultipartUploadService(fs, time, root: t.Root);
 
         var init = await svc.InitAsync(new MultipartInitRequest { Path = "/f.bin", Size = 1024 * 1024, ChunkSize = 1024 * 1024 },
             new User { Id = 1, Username = "u" });
@@ -128,19 +126,16 @@ public class MultipartUploadServiceTests
     }
 
     [Test]
-    public async Task StartGc_Cleans_Orphan_Temp_Dir_From_Previous_Run()
+    public async Task StartGc_Leaves_Unrelated_Directories_Alone()
     {
         await using var t = new Temp();
-        MultipartUploadService.TempRoot = t.Root;
-        // 模拟上次进程崩溃遗留的孤儿分片目录。
         Directory.CreateDirectory(Path.Combine(t.Root, "orphan-session"));
-
         var fs = new FakeFileSystem();
         var time = new FakeTimeProvider(new DateTimeOffset(2026, 8, 28, 12, 0, 0, TimeSpan.Zero));
-        var svc = new MultipartUploadService(fs, time);
+        var svc = new MultipartUploadService(fs, time, root: t.Root);
         svc.StartGc();
 
-        await Assert.That(Directory.Exists(Path.Combine(t.Root, "orphan-session"))).IsFalse();
+        await Assert.That(Directory.Exists(Path.Combine(t.Root, "orphan-session"))).IsTrue();
 
         svc.Dispose();
     }
@@ -149,10 +144,9 @@ public class MultipartUploadServiceTests
     public async Task Session_LastActive_Refreshes_On_Activity()
     {
         await using var t = new Temp();
-        MultipartUploadService.TempRoot = t.Root;
         var fs = new FakeFileSystem();
         var time = new FakeTimeProvider(new DateTimeOffset(2026, 8, 28, 12, 0, 0, TimeSpan.Zero));
-        var svc = new MultipartUploadService(fs, time);
+        var svc = new MultipartUploadService(fs, time, root: t.Root);
 
         var init = await svc.InitAsync(new MultipartInitRequest { Path = "/f.bin", Size = 1024 * 1024, ChunkSize = 1024 * 1024 },
             new User { Id = 1, Username = "u" });
@@ -167,6 +161,105 @@ public class MultipartUploadServiceTests
         await Assert.That(svc.SessionCount).IsEqualTo(1);
 
         svc.Dispose();
+    }
+
+    private static readonly User Owner = new() { Id = 1 };
+
+    private static MultipartInitRequest Request(byte[] data) => new()
+    {
+        Path = "/disk/target.bin", Size = data.Length, ChunkSize = 1024 * 1024,
+        Sha256 = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(data)),
+    };
+
+    [Test]
+    public async Task RecoveryRechecksMissingAndCorruptParts()
+    {
+        await using var temp = new Temp();
+        var fs = new FakeFileSystem();
+        const int chunk = 1024 * 1024;
+        var req = Request(new byte[10 * chunk]);
+        string id;
+        using (var svc = new MultipartUploadService(fs, root: temp.Root))
+        {
+            id = (await svc.InitAsync(req, Owner)).Data!.UploadId;
+            for (var i = 0; i < 4; i++)
+                await svc.UploadChunkAsync(id, i, new MemoryStream(new byte[chunk]));
+        }
+        using (var restored = new MultipartUploadService(fs, root: temp.Root))
+        {
+            var snapshot = (await restored.InitAsync(req, Owner)).Data!;
+            await Assert.That(snapshot.Resumed).IsTrue();
+            await Assert.That(snapshot.ReceivedBytes).IsEqualTo(4L * chunk);
+        }
+        using (var part = File.OpenWrite(Path.Combine(temp.Root, id, "1.part"))) part.WriteByte(99);
+        using var resumed = new MultipartUploadService(fs, root: temp.Root);
+        var retry = (await resumed.InitAsync(req, Owner)).Data!;
+        await Assert.That(retry.UploadId).IsEqualTo(id);
+        await Assert.That(retry.ReceivedBytes).IsEqualTo(3L * chunk);
+        await Assert.That(retry.Frontier).IsEqualTo(1);
+        await Assert.That((await resumed.CompleteAsync(id, Owner)).Code).IsEqualTo(400);
+        await Assert.That(fs.Writes).IsEmpty();
+    }
+
+    [Test]
+    public async Task RejectsWrongLengthSourceAndOwnerAndReservesSpace()
+    {
+        await using var temp = new Temp();
+        var fs = new FakeFileSystem();
+        using var svc = new MultipartUploadService(fs, root: temp.Root, maxBytes: 6);
+        var req = Request([1, 2, 3]);
+        var id = (await svc.InitAsync(req, Owner)).Data!.UploadId;
+        await Assert.That((await svc.UploadChunkAsync(id, 0, new MemoryStream([1, 2]))).Code).IsEqualTo(400);
+        await Assert.That((await svc.UploadChunkAsync(id, 0, new MemoryStream([1, 2, 3, 4]))).Code).IsEqualTo(400);
+        await svc.UploadChunkAsync(id, 0, new MemoryStream([1, 2, 3]));
+        var other = (await svc.InitAsync(Request([3, 2, 1]), Owner)).Data!;
+        await Assert.That(other.Resumed).IsFalse();
+        await Assert.That(other.ReceivedBytes).IsEqualTo(0L);
+        await Assert.That((await svc.InitAsync(Request([4]), Owner)).Code).IsEqualTo(507);
+        await Assert.That((await svc.CompleteAsync(id, new User { Id = 2 })).Code).IsEqualTo(404);
+        await svc.AbortAsync(other.UploadId);
+        await Assert.That((await svc.InitAsync(Request([4]), Owner)).Code).IsEqualTo(200);
+        await Assert.That((await svc.CompleteAsync(id, Owner)).Code).IsEqualTo(200);
+        await Assert.That((await svc.CompleteAsync(id, Owner)).Code).IsEqualTo(200);
+        await Assert.That(fs.Writes.Count).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task InterruptedCommitOnlyChecksTargetAndRejectsChangedMount()
+    {
+        await using var temp = new Temp();
+        var fs = new FakeFileSystem();
+        using var mounts = new MountService();
+        var target = Directory.CreateDirectory(Path.Combine(temp.Root, "target")).FullName;
+        var storage = new Storage { Id = 1, Driver = "Local", MountPath = "/disk",
+            Addition = System.Text.Json.JsonSerializer.Serialize(new { root_folder_path = target }) };
+        await mounts.LoadAsync(storage);
+        string id;
+        using (var svc = new MultipartUploadService(fs, root: temp.Root, mounts: mounts))
+        {
+            id = (await svc.InitAsync(Request([1, 2]), Owner)).Data!.UploadId;
+            await svc.UploadChunkAsync(id, 0, new MemoryStream([1, 2]));
+        }
+        var path = Path.Combine(temp.Root, id, "session.json");
+        var manifest = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))!;
+        manifest["State"] = "backending";
+        File.WriteAllText(path, manifest.ToJsonString());
+        var file = Path.Combine(target, "target.bin");
+        File.WriteAllBytes(file, [2, 1]);
+        using var restored = new MultipartUploadService(fs, root: temp.Root, mounts: mounts);
+        restored.StartGc();
+        await Assert.That((await restored.CompleteAsync(id, Owner)).Code).IsEqualTo(409);
+        await Assert.That(File.ReadAllBytes(file)[0]).IsEqualTo((byte)2);
+        File.WriteAllBytes(file, [1, 2]);
+        await Assert.That((await restored.CompleteAsync(id, Owner)).Data!.State).IsEqualTo("completed");
+        var next = (await restored.InitAsync(Request([3]), Owner)).Data!.UploadId;
+        await restored.UploadChunkAsync(next, 0, new MemoryStream([3]));
+        await Assert.That((await restored.CompleteAsync(next, Owner)).Code).IsEqualTo(409);
+        storage.Id = 2;
+        await mounts.LoadAsync(storage);
+        await Assert.That((await restored.CompleteAsync(next, Owner)).Code).IsEqualTo(403);
+        await Assert.That((await restored.InitAsync(Request([3]), Owner)).Code).IsEqualTo(409);
+        await Assert.That(fs.Writes).IsEmpty();
     }
 
     // --- 测试辅助 ---
@@ -217,7 +310,7 @@ public class MultipartUploadServiceTests
         public Task<Resp> RemoveEmptyDirectoryAsync(string path, User user, CancellationToken ct = default) => throw new NotSupportedException();
         public Task<Resp> PutFormAsync(string path, Stream stream, string fileName, User user, CancellationToken ct = default) => throw new NotSupportedException();
         public Task<Resp<byte[]>> ReadFileAsync(string path, long maxBytes, User user, CancellationToken ct = default) => throw new NotSupportedException();
-        public Task<Resp<DirectUploadInfo>> GetDirectUploadInfoAsync(string path, long size, User user, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<Resp<DirectUploadInfo>> GetDirectUploadInfoAsync(string path, long size, User user, CancellationToken ct = default, string? sha256 = null) => throw new NotSupportedException();
         public Task<Resp<LinkResp>> LinkAsync(string path, User user, CancellationToken ct = default) => throw new NotSupportedException();
         public Task<Resp> AddOfflineDownloadAsync(OfflineDownloadReq req, User user, CancellationToken ct = default) => throw new NotSupportedException();
         public Task<Resp<ArchiveMetaResp>> ArchiveMetaAsync(string path, User user, CancellationToken ct = default) => throw new NotSupportedException();

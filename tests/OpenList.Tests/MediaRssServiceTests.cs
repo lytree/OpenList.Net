@@ -172,6 +172,15 @@ public class MediaRssServiceTests
         await svc1.ReconcileAsync();
         await Assert.That((await check.MediaRssCandidates.AsNoTracking().SingleAsync()).State)
             .IsEqualTo(MediaRssCandidateStates.Downloading);
+        (await check.BackgroundTasks.SingleAsync()).State = TaskState.Errored;
+        await check.SaveChangesAsync();
+        await svc1.ReconcileAsync();
+        await Assert.That((await check.MediaRssCandidates.AsNoTracking().SingleAsync()).State)
+            .IsEqualTo(MediaRssCandidateStates.Failed);
+        var retried = await svc1.RetryCandidateAsync(candidate.Id, Admin);
+        await Assert.That(retried.Code).IsEqualTo(200);
+        await Assert.That(fed.Tasks.Retries.Single()).IsEqualTo("transfer-1");
+        await Assert.That(fed.Offline.Requests.Count).IsEqualTo(1);
         (await check.BackgroundTasks.SingleAsync()).State = TaskState.Succeeded;
         await check.SaveChangesAsync();
         await svc1.ReconcileAsync();
@@ -313,7 +322,9 @@ public class MediaRssServiceTests
     // ------------------------------------------------------------------
 
     [Test]
-    public async Task Download_Completion_After_Restart_Reconciles_To_Ingested()
+    [Arguments("aria2", TaskType.Aria2Down, TaskType.Aria2Transfer)]
+    [Arguments("Thunder", TaskType.ThunderDown, TaskType.ThunderTransfer)]
+    public async Task Download_Completion_After_Restart_Reconciles_To_Ingested(string tool, TaskType down, TaskType transfer)
     {
         using var db = new TestDb();
         var fed = new TestFeed();
@@ -326,7 +337,7 @@ public class MediaRssServiceTests
             libraryId = await SeedLibraryAsync(ctx1, "/lib");
             var svc1 = fed.NewService(ctx1);
             var created = await svc1.CreateAsync(SubRequest(
-                autoDownload: true, tool: "aria2", staging: "/lib/staging", libraryId: libraryId), Admin);
+                autoDownload: true, tool: tool, staging: "/lib/staging", libraryId: libraryId), Admin);
             await Assert.That(created.Code).IsEqualTo(RespCodes.Ok);
             subId = created.Data!.Id;
 
@@ -342,13 +353,17 @@ public class MediaRssServiceTests
         }
 
         // 重启：全新 DbContext 与服务实例；任务中心与文件系统保留，扫描内存进度归零。
-        fed.Tasks.Set("task-1", TaskState.Succeeded);
+        fed.Tasks.Set("task-1", TaskState.Succeeded, type: down);
         fed.Scans.State = "idle";
         long itemId;
         using (var ctx2 = db.NewContext())
         {
             var svc2 = fed.NewService(ctx2);
-            await SeedTransferAsync(ctx2);
+            await SeedTransferAsync(ctx2, type: transfer);
+            const string delayed = "Show.Name.S01E03.1080p.WEB-DL.mkv";
+            foreach (var name in new[] { "Show.Name.S01E02.1080p.WEB-DL.mkv", delayed })
+                ctx2.TaskItems.Add(new TaskItem { TaskId = "transfer-1", RelativePath = name, Stage = "Completed" });
+            await ctx2.SaveChangesAsync();
             await svc2.ReconcileAsync();
             var downloaded = await CandidateAsync(ctx2, candidateId);
             await Assert.That(downloaded.State).IsEqualTo(MediaRssCandidateStates.Downloaded);
@@ -356,6 +371,10 @@ public class MediaRssServiceTests
 
             // 暂存目录出现视频：需要连续两次相同快照才算稳定。
             fed.Fs.AddFile($"/lib/staging/rss-{candidateId}", "Show.Name.S01E02.1080p.WEB-DL.mkv", 1000, fed.Time.UtcNow);
+            await svc2.ReconcileAsync();
+            await svc2.ReconcileAsync();
+            await Assert.That(fed.Scans.Started.Count).IsEqualTo(0);
+            fed.Fs.AddFile($"/lib/staging/rss-{candidateId}", delayed, 1000, fed.Time.UtcNow);
             await svc2.ReconcileAsync();
             var once = await CandidateAsync(ctx2, candidateId);
             await Assert.That(once.State).IsEqualTo(MediaRssCandidateStates.Downloaded);
@@ -390,6 +409,18 @@ public class MediaRssServiceTests
             fed.Scans.State = "completed";
             await svc3.ReconcileAsync();
 
+            await Assert.That((await CandidateAsync(ctx3, candidateId)).Reason)
+                .IsEqualTo(MediaRssReasons.IngestVerifyFailed);
+            await Assert.That((await svc3.RetryCandidateAsync(candidateId, Admin)).Code).IsEqualTo(200);
+            ctx3.MediaFiles.Add(new MediaFile
+            {
+                ItemId = itemId,
+                Path = $"/lib/staging/rss-{candidateId}/Show.Name.S01E03.1080p.WEB-DL.mkv",
+                Size = 1000, CreatedAt = fed.Time.UtcNow,
+            });
+            await ctx3.SaveChangesAsync();
+            fed.Scans.State = "completed";
+            await svc3.ReconcileAsync();
             var final = await CandidateAsync(ctx3, candidateId);
             await Assert.That(final.State).IsEqualTo(MediaRssCandidateStates.Ingested);
             await Assert.That(final.ItemId).IsEqualTo(itemId);
@@ -397,7 +428,7 @@ public class MediaRssServiceTests
             await Assert.That(final.Reason).IsNull();
             await Assert.That(await ctx3.MediaRssCandidates.CountAsync()).IsEqualTo(1);
             await Assert.That(fed.Offline.Requests.Count).IsEqualTo(1);
-            await Assert.That(fed.Scans.Started.Count).IsEqualTo(2);
+            await Assert.That(fed.Scans.Started.Count).IsEqualTo(3);
         }
     }
 
@@ -937,6 +968,9 @@ public class MediaRssServiceTests
             staging: "/staging", autoDownload: true), Admin);
         await Assert.That(updated.Code).IsEqualTo(RespCodes.Ok);
         await Assert.That(updated.Data!.Enabled).IsFalse();
+        fed.Fetcher.Feed = new RssFetchResult("Paused", [It("Show.S01E03", "paused", Enc("Show.S01E03"))]);
+        await svc.CheckAsync(ok.Data.Id, apply: true, Admin);
+        await Assert.That(fed.Offline.Requests.Count).IsEqualTo(0);
         await Assert.That((await svc.DeleteAsync(ok.Data.Id, Admin)).Code).IsEqualTo(RespCodes.Ok);
         await Assert.That(await ctx.MediaRssSubscriptions.CountAsync()).IsEqualTo(0);
     }
@@ -1065,10 +1099,10 @@ public class MediaRssServiceTests
         await Assert.That(fed.Offline.Requests.Count).IsEqualTo(0);
     }
 
-    private static async Task SeedTransferAsync(OpenListDbContext ctx, TaskState state = TaskState.Succeeded)
+    private static async Task SeedTransferAsync(OpenListDbContext ctx, TaskState state = TaskState.Succeeded, TaskType type = TaskType.Aria2Transfer)
     {
         ctx.BackgroundTasks.Add(new BackgroundTask { Id = "transfer-1", DedupeKey = "transfer:task-1",
-            Type = TaskType.Aria2Transfer, State = state });
+            Type = type, State = state });
         await ctx.SaveChangesAsync();
     }
 
@@ -1228,7 +1262,7 @@ public class MediaRssServiceTests
         public void AddDone(TaskInfo info) => DoneList.Add(info);
 
         public Task<Resp<TaskInfo>> InfoAsync(TaskType type, string tid, CancellationToken ct = default)
-            => Task.FromResult(_tasks.TryGetValue(tid, out var info)
+            => Task.FromResult(_tasks.TryGetValue(tid, out var info) && info.Type == type
                 ? Resp<TaskInfo>.Ok(info)
                 : Resp<TaskInfo>.Fail("task not found", RespCodes.NotFound));
 
@@ -1249,7 +1283,12 @@ public class MediaRssServiceTests
 
         public Task<Resp> ClearAsync(TaskType type, CancellationToken ct = default) => Task.FromResult(Resp.Ok());
         public Task<Resp> ClearSucceededAsync(TaskType type, CancellationToken ct = default) => Task.FromResult(Resp.Ok());
-        public Task<Resp> RetryAsync(TaskType type, string tid, CancellationToken ct = default) => Task.FromResult(Resp.Ok());
+        public List<string> Retries { get; } = [];
+        public Task<Resp> RetryAsync(TaskType type, string tid, CancellationToken ct = default)
+        {
+            Retries.Add(tid);
+            return Task.FromResult(Resp.Ok());
+        }
         public Task<Resp> RetryFailedAsync(TaskType type, CancellationToken ct = default) => Task.FromResult(Resp.Ok());
 
         public Task<Resp<Dictionary<string, string>>> CancelSomeAsync(
@@ -1426,7 +1465,7 @@ public class MediaRssServiceTests
         public Task<Resp> PutStreamAsync(string path, Stream stream, User user, CancellationToken ct = default) => throw new NotSupportedException();
         public Task<Resp> PutFormAsync(string path, Stream stream, string fileName, User user, CancellationToken ct = default) => throw new NotSupportedException();
         public Task<Resp<byte[]>> ReadFileAsync(string path, long maxBytes, User user, CancellationToken ct = default) => throw new NotSupportedException();
-        public Task<Resp<DirectUploadInfo>> GetDirectUploadInfoAsync(string path, long size, User user, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<Resp<DirectUploadInfo>> GetDirectUploadInfoAsync(string path, long size, User user, CancellationToken ct = default, string? sha256 = null) => throw new NotSupportedException();
         public Task<Resp<LinkResp>> LinkAsync(string path, User user, CancellationToken ct = default) => throw new NotSupportedException();
         public Task<Resp> AddOfflineDownloadAsync(OfflineDownloadReq req, User user, CancellationToken ct = default) => throw new NotSupportedException();
         public Task<Resp<ArchiveMetaResp>> ArchiveMetaAsync(string path, User user, CancellationToken ct = default) => throw new NotSupportedException();

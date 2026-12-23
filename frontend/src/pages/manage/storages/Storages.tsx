@@ -12,6 +12,7 @@ import {
 } from "~/api/admin"
 import type { StorageWithDriver } from "~/api/types"
 import { t } from "~/i18n"
+import CapacityCell from "./CapacityCell"
 
 /**
  * 存储管理列表（M2 首个模块）。
@@ -24,6 +25,7 @@ export default defineComponent({
   setup() {
     const router = useRouter()
     const list = ref<StorageWithDriver[]>([])
+    const generation = ref(0)
     const loading = ref(false)
     const error = ref("")
 
@@ -36,6 +38,7 @@ export default defineComponent({
         error.value = resp.message
         return
       }
+      generation.value++
       list.value = resp.data.content
     }
     onMounted(load)
@@ -117,6 +120,15 @@ export default defineComponent({
                 default: ({ row }) => {
                   const r = row as unknown as StorageWithDriver
                   return <UiTag size="small" type="info">{r.driver_name || r.driver}</UiTag>
+                },
+              }}
+            </VexColumn>
+            <VexColumn label={t("storages.capacity.title")} minWidth={245}>
+              {{
+                default: ({ row }) => {
+                  const r = row as unknown as StorageWithDriver
+                  return r.disabled || r.status === "disabled" ? "—" :
+                    <CapacityCell key={`${generation.value}-${r.id}`} id={r.id} />
                 },
               }}
             </VexColumn>

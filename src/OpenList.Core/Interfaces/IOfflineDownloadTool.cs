@@ -12,6 +12,8 @@ public interface IOfflineDownloadTool
     string Name { get; }
     /// <summary>是否启用。</summary>
     bool Enabled { get; }
+    /// <summary>只读连通性检查。没有独立探测接口时返回未知。</summary>
+    Task<bool?> ProbeAsync(CancellationToken ct) => Task.FromResult<bool?>(null);
     /// <summary>
     /// 添加一个下载任务并返回任务 id。
     /// <para>

@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging;
 using OpenList.Core.Interfaces;
 using OpenList.Core.Models;
 using OpenList.Infrastructure.Data;
+using OpenList.Infrastructure.OfflineDownload;
 using OpenList.Infrastructure.Services;
 using OpenList.Media.Domain;
 using OpenList.Media.Domain.Abstractions;
@@ -273,13 +274,9 @@ public sealed class MediaDownloadService : IMediaDownloadService
     }
 
     /// <summary>解析下载器对应的「下载段」任务类型（与 <see cref="IOfflineDownloadService"/> 的映射一致）。</summary>
-    internal static TaskType ResolveDownType(string? tool) => (tool ?? string.Empty).Trim().ToLowerInvariant() switch
-    {
-        "aria2" => TaskType.Aria2Down,
-        "qbit" or "qbittorrent" => TaskType.QbitDown,
-        "transmission" => TaskType.TransmissionDown,
-        _ => TaskType.OfflineDownload,
-    };
+    internal static TaskType ResolveDownType(string? tool)
+        => OfflineDownloadCatalog.TryNormalize(tool, out var key)
+            ? OfflineDownloadCatalog.TypesFor(key).Down : TaskType.OfflineDownload;
 
     /// <summary>终态：失败与取消不再轮询。</summary>
     private static bool IsTerminal(MediaDownloadStatus status)

@@ -30,7 +30,7 @@ public static class MultipartEndpoints
         // POST /api/fs/multipart/init — 初始化上传会话（幂等；相同 path+size 可续传）。
 
         // 头部：File-Path、X-File-Size、X-Chunk-Size，可选 X-File-Md5/Sha1/Sha256
-        g.MapPost("/init", async (HttpContext ctx, IMultipartUploadService svc, ISettingService settings, FileAccessService access, ClaimsPrincipal user) =>
+        g.MapPost("/init", async (HttpContext ctx, IMultipartUploadService svc, ISettingService settings, FileAccessService access, MountService mounts, ClaimsPrincipal user) =>
         {
             // gating：multipart_enabled 关闭 → 403（镜像 Go MultipartInit）。
             var enabled = await GetSettingValueAsync(settings, "multipart_enabled");
@@ -55,11 +55,14 @@ public static class MultipartEndpoints
                 u, Uri.UnescapeDataString(path), FileOperation.ContentWrite, null, ctx.RequestAborted);
             if (!decision.Allowed)
                 return Results.Ok(Resp<MultipartInitResp>.Fail(decision.Message, decision.Code));
+            if (!u.IsAdmin() || !mounts.CanUpload(fullPath))
+                return Results.Ok(Resp<MultipartInitResp>.Fail("upload forbidden", RespCodes.Forbidden));
 
             // 组装初始化请求：对 File-Path 做 URL 解码得到目标虚拟路径
             var req = new MultipartInitRequest
             {
                 Path = fullPath,
+                Overwrite = bool.TryParse(ReadHeader(ctx, "Overwrite"), out var overwrite) && overwrite,
                 Size = size,
                 ChunkSize = chunkSize,
                 Md5 = ReadHeader(ctx, "X-File-Md5"),
@@ -114,7 +117,7 @@ public static class MultipartEndpoints
         });
 
         // POST /api/fs/multipart/complete — header: X-Upload-Id. Flushes chunks to storage.
-        g.MapPost("/complete", async (HttpContext ctx, IMultipartUploadService svc, ClaimsPrincipal user) =>
+        g.MapPost("/complete", async (HttpContext ctx, IMultipartUploadService svc, ISettingService settings, ClaimsPrincipal user) =>
         {
             var uploadId = ReadHeader(ctx, "X-Upload-Id");
             if (string.IsNullOrWhiteSpace(uploadId))
@@ -122,6 +125,8 @@ public static class MultipartEndpoints
             var u = user.ToUser();
             if (!svc.IsOwner(uploadId, u.Id))
                 return Results.Ok(Resp<MultipartSnapshot>.Fail("session not found", RespCodes.NotFound));
+            if (string.Equals(await GetSettingValueAsync(settings, "multipart_enabled"), "false", StringComparison.OrdinalIgnoreCase))
+                return Results.Ok(Resp<MultipartSnapshot>.Fail("multipart upload is disabled", RespCodes.Forbidden));
             // 服务内部在落盘前会再做一次目标目录写权限校验。
             return Results.Ok(await svc.CompleteAsync(uploadId, u, ctx.RequestAborted));
         });

@@ -1,5 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using OpenList.Core.Interfaces;
+using OpenList.Core.Drivers;
+using OpenList.Core.Drivers.Base;
 using OpenList.Core.Models;
 using OpenList.Infrastructure.Services;
 using OpenList.Vfs;
@@ -40,6 +42,54 @@ public class FileSystemListGetFieldsTests
         var svc = new FileSystemService(
             mount, null, null, null, provider.GetRequiredService<IServiceScopeFactory>(), null);
         return (svc, mem);
+    }
+
+    private sealed class UploadDriver : DriverBase, IFileSystemDirectUploader
+    {
+        public UploadDriver() : this(false) { }
+        public UploadDriver(bool blocked, bool readOnly = false)
+        {
+            System = new MemoryFileSystem();
+            NoUpload = blocked;
+            ReadOnly = readOnly;
+        }
+        public override bool ReadOnly { get; }
+        public override bool NoUpload { get; }
+        public override string DriverName => "UploadFixture";
+        public override Task InitAsync(DriverConfig config, CancellationToken ct = default) => Task.CompletedTask;
+        public Task<OpenList.Core.Drivers.DirectUploadInfo> GetDirectUploadInfoAsync(string path, long size, CancellationToken ct = default, string? sha256 = null)
+            => Task.FromResult(new OpenList.Core.Drivers.DirectUploadInfo { Url = path });
+    }
+
+    [Test]
+    public async Task UploadCapabilities_RespectMountAndIdentity()
+    {
+        using var mount = new MountService();
+        foreach (var key in new[] { "/disk", "/disk/sub", "/sealed" })
+        {
+            var driver = new UploadDriver(key == "/disk", key == "/sealed");
+            mount.Root.Mount(key, driver.System!);
+            ((IDictionary<string, DriverBase>)mount.Mounted).Add(key, driver);
+        }
+        var svc = new FileSystemService(mount);
+        var req = new FsListReq { Path = "/disk/sub" };
+        var list = (await svc.ListAsync(req, AdminUser)).Data!;
+        await Assert.That(list.DirectUploadTools!.Single()).IsEqualTo("HttpDirect");
+        await Assert.That(list.CanMultipart).IsTrue();
+        await Assert.That((await svc.ListAsync(req, GuestUser)).Data!.CanUpload).IsFalse();
+        await Assert.That(mount.FindDriverForPath("/disk2/a")).IsNull();
+        await Assert.That((await svc.PutStreamAsync("/sealed/a", Stream.Null, AdminUser)).Code).IsEqualTo(403);
+        var root = new UploadDriver();
+        mount.Root.Mount("/", root.System!);
+        ((IDictionary<string, DriverBase>)mount.Mounted).Add("/", root);
+        await Assert.That((await svc.GetDirectUploadInfoAsync("/a", 1, AdminUser)).Data!.Url).IsEqualTo("/a");
+        var target = "/disk/sub/中文 a.txt";
+        await Assert.That((await svc.GetDirectUploadInfoAsync(target, 1, AdminUser)).Data!.Url).IsEqualTo("/中文 a.txt");
+        await Assert.That((await svc.GetDirectUploadInfoAsync(target, -1, AdminUser)).Code).IsEqualTo(400);
+        await Assert.That((await svc.PutStreamAsync(target, Stream.Null, GuestUser)).Code).IsEqualTo(403);
+        await Assert.That((await svc.PutFormAsync("/disk/a", Stream.Null, "a", AdminUser)).Code).IsEqualTo(403);
+        await Assert.That((await svc.PutStreamAsync(target, Stream.Null, AdminUser)).Code).IsEqualTo(200);
+        await Assert.That((await svc.GetDirectUploadInfoAsync(target, 1, AdminUser)).Code).IsEqualTo(409);
     }
 
     // ---- meta 的子目录开关 ----

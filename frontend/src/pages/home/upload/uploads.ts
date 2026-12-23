@@ -19,18 +19,18 @@ export interface Uploader {
   available: () => boolean
 }
 
-export function useUploaders(getDirectUploadTools: () => string[] | undefined): Uploader[] {
+export function useUploaders(getDirectUploadTools: () => string[] | undefined, canMultipart?: () => boolean | undefined): Uploader[] {
   const settings = useSettingsStore()
   return [
     {
       name: "Multipart",
       upload: MultipartUpload,
-      available: () => settings.getBool("multipart_enabled"),
+      available: () => canMultipart?.() ?? settings.getBool("multipart_enabled"),
     },
     {
       name: "HTTP Direct",
       upload: HttpDirectUpload,
-      available: () => getDirectUploadTools()?.includes("HttpDirect") || false,
+      available: () => getDirectUploadTools()?.some((tool) => tool === "HttpDirect" || tool === "direct") || false,
     },
     {
       name: "Stream",

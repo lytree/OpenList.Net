@@ -10,6 +10,15 @@ public static class OfflineDownloadCatalog
 {
     public const string SimpleHttp = "simplehttp";
 
+    public static bool Accepts(string key, string url) =>
+        // 迅雷链接的 Base64 载荷可能含 +、/ 和 =，不能按普通主机名解析。
+        key == "thunder" && url.StartsWith("thunder://", StringComparison.OrdinalIgnoreCase)
+            ? url.Length > "thunder://".Length && !url.Any(char.IsWhiteSpace)
+            : Uri.TryCreate(url, UriKind.Absolute, out var uri) && (uri.Scheme is "http" or "https"
+            || key != SimpleHttp && uri.Scheme == "magnet"
+            || key == "aria2" && uri.Scheme == "ftp"
+            || key is "115" or "thunder" or "pikpak" && uri.Scheme is "ed2k" or "thunder" or "ftp");
+
     /// <summary>Normalize the tool name from a request; returns false for unknown tools.</summary>
     public static bool TryNormalize(string? tool, out string key)
     {

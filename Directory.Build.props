@@ -4,6 +4,9 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+    <!-- CI already embeds the revision in +Sha.<hash>. Avoid a second SDK suffix. -->
+    <IncludeSourceRevisionInInformationalVersion
+      Condition="'$(SourceRevisionId)' != '' and $(InformationalVersion.EndsWith('+Sha.$(SourceRevisionId)'))">false</IncludeSourceRevisionInInformationalVersion>
   </PropertyGroup>
 
   <!--

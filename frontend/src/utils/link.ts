@@ -26,6 +26,18 @@ export function thunderLink(url: string): string {
   return `thunder://${btoa(`AA${url}ZZ`)}`
 }
 
+/** 外部协议只允许单条下载链接，保留已有迅雷编码。 */
+export function localThunderLink(input: string): string | null {
+  const url = input.trim()
+  if (/^thunder:\/\/[a-z0-9+/_-]+=*$/i.test(url)) return url
+  if (!/^(?:https?:\/\/|ftp:\/\/|magnet:\?|ed2k:\/\/).+/i.test(url) || /[\r\n]/.test(url)) return null
+  try {
+    return thunderLink(new URL(url).href)
+  } catch {
+    return null
+  }
+}
+
 /**
  * 预览用媒体源。
  *

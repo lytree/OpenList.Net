@@ -231,15 +231,26 @@ public sealed class JellyfinCompatService
         {
             var assembly = Assembly.GetEntryAssembly() ?? typeof(JellyfinCompatService).Assembly;
             var info = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
-            if (string.IsNullOrWhiteSpace(info)) return ("0.0.0", "");
-            var raw = info.Trim();
-            var plus = raw.IndexOf('+');
-            return plus < 0 ? (raw, "") : (raw[..plus].Trim(), raw[(plus + 1)..].Trim());
+            return ParseBuild(info);
         }
         catch
         {
             return ("0.0.0", "");
         }
+    }
+
+    internal static (string Version, string Commit) ParseBuild(string? info)
+    {
+        if (string.IsNullOrWhiteSpace(info)) return ("0.0.0", "");
+        var raw = info.Trim();
+        var plus = raw.IndexOf('+');
+        if (plus < 0) return (raw, "");
+
+        var commit = raw[(plus + 1)..].Trim();
+        // 旧构建中 SDK 会在 CI 的 Sha.<hash> 后再次追加同一提交号。
+        if (commit.Split('.') is ["Sha", { Length: 40 } sha, var suffix] && sha == suffix)
+            commit = $"Sha.{sha}";
+        return (raw[..plus].Trim(), commit);
     }
 
     /// <summary>当前服务端版本与提交（与管理台「关于」页同口径：取入口程序集的版本信息）。</summary>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { encodeFsPath, thunderLink, thumbLink } from "./link"
+import { encodeFsPath, localThunderLink, thunderLink, thumbLink } from "./link"
 
 describe("encodeFsPath", () => {
   it("逐段编码并保留 / 分隔符", () => {
@@ -14,6 +14,16 @@ describe("thunderLink", () => {
     const link = thunderLink(url)
     expect(link.startsWith("thunder://")).toBe(true)
     expect(atob(link.slice("thunder://".length))).toBe(`AA${url}ZZ`)
+  })
+})
+
+describe("localThunderLink", () => {
+  it("保留迅雷协议，编码中文直链并拒绝非下载协议和多行输入", () => {
+    const raw = thunderLink("https://example.org/a")
+    expect(localThunderLink(raw)).toBe(raw)
+    expect(localThunderLink("https://example.org/电影")).toBe(thunderLink("https://example.org/%E7%94%B5%E5%BD%B1"))
+    expect(localThunderLink("javascript:alert(1)")).toBeNull()
+    expect(localThunderLink("https://example.org/a\nhttps://example.org/b")).toBeNull()
   })
 })
 

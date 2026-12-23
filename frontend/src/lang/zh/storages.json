@@ -1,4 +1,12 @@
 {
+  "capacity": {
+    "title": "可用 / 总容量",
+    "unknown": "未知",
+    "full": "已满",
+    "failed": "查询失败",
+    "retry": "重试",
+    "sampled": "采样时间"
+  },
   "common": {
     "export": "导出",
     "export_title": "把存储导出为 JSON",
@@ -50,6 +58,7 @@
     "enable_sign": "启用签名",
     "disable_index": "关闭索引",
     "storage_disabled": "禁用存储",
+    "no_upload": "此驱动不支持文件上传。",
     "common_section": "通用配置",
     "additional_section": "额外配置"
   },

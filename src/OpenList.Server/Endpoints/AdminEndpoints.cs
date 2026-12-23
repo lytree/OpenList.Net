@@ -37,6 +37,20 @@ public static class AdminEndpoints
         g.MapGet("/storage/list", async (IStorageService svc) =>
             Results.Ok(await svc.ListAsync()));
 
+        g.MapGet("/storage/capacity", async (long id, bool? refresh, IStorageService svc,
+            MountService mounts, StorageCapacityService capacity, CancellationToken ct) =>
+        {
+            var result = await svc.GetAsync(id, ct);
+            if (result.Data is not { } storage)
+                return Resp<CapacitySnapshot>.Fail(result.Message, result.Code);
+            if (storage.Disabled) return Resp<CapacitySnapshot>.Ok(new("disabled"));
+            if (!mounts.Mounted.TryGetValue(storage.MountPath, out var driver))
+                return Resp<CapacitySnapshot>.Ok(new("failed"));
+            if (driver is not OpenList.Core.Drivers.IStorageCapacityProvider provider)
+                return Resp<CapacitySnapshot>.Ok(new("unknown"));
+            return Resp<CapacitySnapshot>.Ok(await capacity.ReadAsync(provider, refresh == true, ct));
+        });
+
         g.MapGet("/storage/get", async (long id, IStorageService svc) =>
             Results.Ok(await svc.GetAsync(id)));
 

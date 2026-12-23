@@ -20,6 +20,40 @@ public class TaskRecoveryDownloadTests
     // ------------------------------------------------------------------ handler tests
 
     [Test]
+    public async Task ThunderTransfer_ResumesOnlyMissingFile()
+    {
+        using var mount = new MountService();
+        var disk = new OpenList.Vfs.MemoryFileSystem();
+        mount.Root.Mount("/disk", disk);
+        using (var stream = disk.OpenFile("/first", FileMode.Create, FileAccess.Write)) stream.WriteByte(1);
+        var dir = NewTempDir();
+        try
+        {
+            var second = Path.Combine(dir, "second");
+            await File.WriteAllBytesAsync(second, [2]);
+            var support = new FakeSupport();
+            var handler = new TransferRecoveryHandler(mount, support);
+            var context = new TaskRecoveryContext
+            {
+                TaskId = "transfer-1", Type = TaskType.ThunderTransfer,
+                Items = [new TaskItem { RelativePath = "first", Stage = "Completed" }],
+                Payload = TaskRecoveryJson.Serialize(new OfflineTransferPayload
+                {
+                    WorkDir = dir, DestPath = "/disk",
+                    Files = [new() { Relative = "first", Local = Path.Combine(dir, "first"), Size = 1 },
+                             new() { Relative = "second", Local = second, Size = 1 }],
+                }),
+            };
+            await Assert.That((await handler.ReconcileAsync(context)).Action).IsEqualTo(TaskRecoveryAction.Retry);
+            await Assert.That(support.TransferFiles.Single().Relative).IsEqualTo("second");
+            using (var stream = disk.OpenFile("/second", FileMode.Create, FileAccess.Write)) stream.WriteByte(3);
+            await Assert.That((await handler.ReconcileAsync(context)).Action).IsEqualTo(TaskRecoveryAction.NeedsConfirmation);
+            await Assert.That(support.TransferFiles.Single().Relative).IsEqualTo("second");
+        }
+        finally { TryDeleteDir(dir); }
+    }
+
+    [Test]
     public async Task QueuedDownload_WithoutCheckpoint_Restarts_From_Persisted_Payload()
     {
         var tool = new FakeTool();
@@ -586,6 +620,7 @@ public class TaskRecoveryDownloadTests
         public bool FinalizeWorkBuilt;
         public bool TransferWorkBuilt;
         public bool TransferResumeWorkBuilt;
+        public List<TransferFileEntry> TransferFiles = [];
         public bool TransferPayloadBuilt;
         public bool? ResumeAlreadyComplete;
         public string? ResumeExternalId;
@@ -629,6 +664,7 @@ public class TaskRecoveryDownloadTests
             OfflineTransferPayload payload, bool forceOverwrite)
         {
             TransferResumeWorkBuilt = true;
+            TransferFiles = payload.Files;
             ResumeForceOverwrite = forceOverwrite;
             return Noop;
         }

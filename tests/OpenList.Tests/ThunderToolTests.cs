@@ -57,6 +57,22 @@ public class ThunderToolTests
     }
 
     [Test]
+    public async Task ProbeAndCancel_DoNotSubmitOrDeleteCloudFiles()
+    {
+        var handler = Handler((req, _) => req.RequestUri!.AbsolutePath == "/drive/v1/tasks"
+            ? Json("""{"tasks":[]}""") : null);
+        var tool = Tool(handler);
+        await Assert.That(await tool.ProbeAsync(default)).IsEqualTo(true);
+        await Assert.That((await tool.CancelAsync("task1")).Code).IsEqualTo(200);
+        var calls = handler.Calls.Where(c => c.Uri.Contains("/drive/v1/")).ToArray();
+        await Assert.That(calls.Length).IsEqualTo(2);
+        await Assert.That(calls[0].Method).IsEqualTo("GET");
+        await Assert.That(calls[1].Method).IsEqualTo("DELETE");
+        await Assert.That(calls[1].Uri.Contains("delete_files=false")).IsTrue();
+        await Assert.That(OfflineDownloadCatalog.Accepts("thunder", "thunder://QUF0ZXN0Wlo=")).IsTrue();
+    }
+
+    [Test]
     public async Task Enabled_TracksRefreshToken()
     {
         await Assert.That(Tool(Handler((_, _) => null), token: "").Enabled).IsFalse();
@@ -170,6 +186,7 @@ public class ThunderToolTests
     [Test]
     public async Task Fetch_Folder_RecursesAndKeepsFolderName()
     {
+        var retry = false;
         var handler = Handler((req, _) =>
         {
             var path = req.RequestUri!.AbsolutePath;
@@ -194,7 +211,7 @@ public class ThunderToolTests
             if (req.RequestUri.Host == "dl.local")
                 return new HttpResponseMessage(HttpStatusCode.OK)
                 {
-                    Content = new ByteArrayContent(Encoding.UTF8.GetBytes("x")),
+                    Content = new ByteArrayContent(Encoding.UTF8.GetBytes(path == "/a" ? "aa" : retry ? "bbb" : "b")),
                 };
             return null;
         });
@@ -202,7 +219,14 @@ public class ThunderToolTests
         var workDir = Path.Combine(Path.GetTempPath(), "openlist-thunder-test-" + Guid.NewGuid().ToString("N"));
         try
         {
+            var truncated = false;
+            try { await Tool(handler).FetchAsync("t1", workDir, new InlineProgress<TaskProgress>()); }
+            catch (ThunderApiException e) when (e.Message.Contains("size mismatch")) { truncated = true; }
+            await Assert.That(truncated).IsTrue();
+            await Assert.That(File.Exists(Path.Combine(workDir, "Torrent", "sub", "b.bin"))).IsFalse();
+            retry = true;
             var files = await Tool(handler).FetchAsync("t1", workDir, new InlineProgress<TaskProgress>());
+            await Assert.That(handler.Calls.Count(c => c.Uri == "https://dl.local/a")).IsEqualTo(1);
             await Assert.That(files.Count).IsEqualTo(2);
             await Assert.That(files[0]).IsEqualTo(Path.Combine(workDir, "Torrent", "a.bin"));
             await Assert.That(files[1]).IsEqualTo(Path.Combine(workDir, "Torrent", "sub", "b.bin"));

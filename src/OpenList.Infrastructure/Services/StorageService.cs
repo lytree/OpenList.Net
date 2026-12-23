@@ -275,7 +275,7 @@ public sealed class StorageService : IStorageService
                 LocalSort = d.LocalSort,
                 OnlyProxy = d.OnlyProxy,
                 NoCache = d.NoCache,
-                NoUpload = d.NoUpload,
+                NoUpload = d.NoUpload || d.ReadOnly,
                 NeedMs = d.NeedMs,
                 DefaultRoot = d.DefaultRoot,
                 Alert = d.Alert,

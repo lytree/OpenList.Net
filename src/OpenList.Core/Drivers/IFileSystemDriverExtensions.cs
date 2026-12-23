@@ -136,7 +136,13 @@ public interface IFileSystemArchiveDecompress
 public interface IFileSystemDirectUploader
 {
     /// <summary>获取给定路径+大小的直传信息。</summary>
-    Task<DirectUploadInfo> GetDirectUploadInfoAsync(string path, long size, CancellationToken ct = default);
+    Task<DirectUploadInfo> GetDirectUploadInfoAsync(string path, long size, CancellationToken ct = default, string? sha256 = null);
+    bool DirectUploadEnabled => true;
+}
+
+public interface IVerifiedDirectUploader : IFileSystemDirectUploader
+{
+    Task<bool> VerifyAsync(string path, long size, string uploadId, CancellationToken ct);
 }
 
 /// <summary>

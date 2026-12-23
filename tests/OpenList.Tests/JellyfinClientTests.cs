@@ -8,6 +8,7 @@ using OpenList.Core.Configuration;
 using OpenList.Infrastructure.Backup;
 using OpenList.Infrastructure.Data;
 using OpenList.Media.Domain;
+using OpenList.Media.Services;
 
 namespace OpenList.Tests;
 
@@ -347,6 +348,18 @@ public sealed class JellyfinClientTests
     // ------------------------------------------------------------------
     // 管理台：已验证客户端记录 CRUD 与校验
     // ------------------------------------------------------------------
+
+    [Test]
+    public async Task Jellyfin_ServerBuild_Removes_Only_Duplicate_Revision()
+    {
+        var sha = new string('a', 40);
+        var info = $"1.2.3+Sha.{sha}";
+        var build = JellyfinCompatService.ParseBuild($"{info}.{sha}");
+        await Assert.That(build.Version).IsEqualTo("1.2.3");
+        await Assert.That(build.Commit).IsEqualTo($"Sha.{sha}");
+        await Assert.That(JellyfinCompatService.ParseBuild(info).Commit).IsEqualTo(build.Commit);
+        await Assert.That(JellyfinCompatService.ParseBuild($"{info}.other").Commit).IsEqualTo($"Sha.{sha}.other");
+    }
 
     [Test]
     [NotInParallel("WebIntegration")]

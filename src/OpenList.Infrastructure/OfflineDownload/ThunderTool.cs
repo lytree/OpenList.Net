@@ -51,6 +51,13 @@ public sealed class ThunderTool : IOfflineDownloadTool, IOfflineDownloadFetcher
     /// <inheritdoc/>
     public bool Enabled => _api.HasCredentials;
 
+    public async Task<bool?> ProbeAsync(CancellationToken ct)
+    {
+        if (!Enabled) return false;
+        await _api.ProbeAsync(ct);
+        return true;
+    }
+
     /// <inheritdoc/>
     public async Task<Resp<string>> AddDownloadAsync(string url, string downloadDir, CancellationToken ct = default)
     {
@@ -140,6 +147,8 @@ public sealed class ThunderTool : IOfflineDownloadTool, IOfflineDownloadFetcher
         if (items.Count == 0)
             throw new ThunderApiException("thunder offline task produced no files");
 
+        if (items.Select(x => x.Relative).Distinct(StringComparer.OrdinalIgnoreCase).Count() != items.Count)
+            throw new ThunderApiException("duplicate local paths in thunder task");
         Directory.CreateDirectory(targetDir);
         var totalBytes = items.Sum(x => x.File.SizeBytes);
         long done = 0;
@@ -153,6 +162,16 @@ public sealed class ThunderTool : IOfflineDownloadTool, IOfflineDownloadFetcher
             var parent = Path.GetDirectoryName(local);
             if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
 
+            if (File.Exists(local))
+            {
+                if (!long.TryParse(file.Size, out var size) || new FileInfo(local).Length != size)
+                    throw new ThunderApiException("existing thunder file cannot be verified");
+                done += size;
+                localPaths.Add(local);
+                progress.Report(new TaskProgress { Current = done, Total = totalBytes });
+                continue;
+            }
+
             var link = file.WebContentLink;
             if (string.IsNullOrWhiteSpace(link))
             {
@@ -163,13 +182,22 @@ public sealed class ThunderTool : IOfflineDownloadTool, IOfflineDownloadFetcher
                 throw new ThunderApiException($"thunder file has no download link: {file.Name}");
 
             var baseDone = done;
-            await _api.DownloadToAsync(link, local, n =>
-                progress.Report(new TaskProgress
-                {
-                    Current = baseDone + n,
-                    Total = totalBytes,
-                }), ct);
-            done = baseDone + file.SizeBytes;
+            // 仅在流关闭并核对长度后发布到任务目录，恢复时不会把半个文件当作成品。
+            var partial = local + "." + Guid.NewGuid().ToString("N") + ".part";
+            try
+            {
+                await _api.DownloadToAsync(link, partial, n =>
+                    progress.Report(new TaskProgress { Current = baseDone + n, Total = totalBytes }), ct);
+                var length = new FileInfo(partial).Length;
+                if (long.TryParse(file.Size, out var expected) && length != expected)
+                    throw new ThunderApiException("thunder download size mismatch");
+                File.Move(partial, local);
+                done = baseDone + length;
+            }
+            finally
+            {
+                if (File.Exists(partial)) File.Delete(partial);
+            }
             progress.Report(new TaskProgress { Current = done, Total = totalBytes });
             localPaths.Add(local);
         }

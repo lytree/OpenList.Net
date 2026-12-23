@@ -220,7 +220,7 @@ export default defineComponent({
         items.unshift(
           { key: "mkdir", label: t("ops.new_folder"), handler: () => void promptMkdir() },
           { key: "new_file", label: "新建文件", handler: () => openDialog("new-file") },
-          { key: "upload", label: t("home.upload.upload_files"), handler: () => (uploadVisible.value = true) },
+          ...(files.canUpload.value ? [{ key: "upload", label: t("home.upload.upload_files"), handler: () => (uploadVisible.value = true) }] : []),
           { key: "offline_download", label: "离线下载", handler: () => openDialog("offline-download") },
           { key: "remove_empty_dir", label: "删除空目录", handler: () => openDialog("remove-empty-dir") },
         )
@@ -289,6 +289,7 @@ export default defineComponent({
 
     /** 上传面板开关；关面板时若有成功上传则刷新列表。 */
     const uploadVisible = ref(false)
+    watch(files.path, () => { uploadVisible.value = false })
     const uploadedDuringSession = ref(false)
     function onUploadVisibleChange(v: boolean) {
       uploadVisible.value = v
@@ -670,7 +671,7 @@ export default defineComponent({
                   </UiButton>
                 </UiTooltip>
               )}
-              {canManageResults.value && files.state.value === "folder" && (
+              {canManageResults.value && files.canUpload.value && files.state.value === "folder" && (
                 <UiButton size="small" type="primary" onClick={() => (uploadVisible.value = true)}>
                   <UiIcon style={{ marginRight: "4px" }}>
                     <Upload />
@@ -933,12 +934,12 @@ export default defineComponent({
               </div>
               {writable.value && (
                 <div class="ol-files-empty-actions">
-                  <UiButton type="primary" onClick={() => (uploadVisible.value = true)}>
+                  {files.canUpload.value && <UiButton type="primary" onClick={() => (uploadVisible.value = true)}>
                     <UiIcon style={{ marginRight: "4px" }}>
                       <Upload />
                     </UiIcon>
                     {t("home.empty_upload")}
-                  </UiButton>
+                  </UiButton>}
                   <UiButton onClick={promptMkdir}>
                     <UiIcon style={{ marginRight: "4px" }}>
                       <FolderAdd />
@@ -1132,7 +1133,8 @@ export default defineComponent({
         />
 
         <UploadPanel
-          visible={uploadVisible.value}
+          visible={uploadVisible.value && files.canUpload.value}
+          canMultipart={files.canMultipart.value}
           dir={files.path.value}
           password={files.password.value}
           directUploadTools={files.directUploadTools.value}

@@ -170,6 +170,16 @@ public sealed class FileSystemService : IFileSystemService
         var driverWritable = driver?.ReadOnly == false;
         var pathText = path.ToString();
         var write = driverWritable && user.IsAdmin();
+        var reason = !user.IsAdmin() ? "login_required" : driver is null ? "unmounted"
+            : driver.ReadOnly ? "read_only" : driver.NoUpload ? "no_upload" : null;
+        var multipart = reason is null;
+        if (multipart && _scopes is not null)
+        {
+            using var scope = _scopes.CreateScope();
+            if (scope.ServiceProvider.GetService<ISettingService>() is { } settings)
+                multipart = !string.Equals((await settings.GetAsync("multipart_enabled", ct)).Data?.Value,
+                    "false", StringComparison.OrdinalIgnoreCase);
+        }
 
         // readme/header 是「目录标签」：RSub/HeaderSub 决定祖先 meta 的文案是否下传到子目录，
         // 关闭时只有 meta.Path 自身这一层能拿到。此前兜底分支用的是前缀判断，而 nearest 本身
@@ -187,7 +197,10 @@ public sealed class FileSystemService : IFileSystemService
             Content = paged,
             Total = total,
             Provider = driver?.DriverName,
-            DirectUploadTools = driver is IFileSystemDirectUploader ? new List<string> { "direct" } : null,
+            CanUpload = reason is null,
+            CanMultipart = multipart,
+            UploadBlockedReason = reason,
+            DirectUploadTools = reason is null && driver is IFileSystemDirectUploader { DirectUploadEnabled: true } ? ["HttpDirect"] : null,
             Write = write,
             WriteContentBypass = false,
             Readme = readme,
@@ -797,12 +810,14 @@ public sealed class FileSystemService : IFileSystemService
     public async Task<Resp> PutStreamAsync(string path, Stream stream, User user, CancellationToken ct = default)
     {
         var upath = Normalize(path);
+        if (!user.IsAdmin() || !_mount.CanUpload(upath.FullName))
+            return Resp.Fail("upload forbidden", RespCodes.Forbidden);
         var driver = _mount.FindDriverForPath(path);
         try
         {
             if (driver is IFileSystemUploader uploader)
             {
-                await uploader.PutAsync(path, stream, ct);
+                await uploader.PutAsync(_mount.ToDriverRelativePath(path), stream, ct);
             }
             else
             {
@@ -838,44 +853,40 @@ public sealed class FileSystemService : IFileSystemService
     }
 
     /// <summary>
-    /// 表单上传：按 <paramref name="path"/> 定位驱动（若有上传接口则走驱动），否则把流写入
-    /// <paramref name="path"/> 目录下的 <paramref name="fileName"/>。
+    /// 表单与流式上传均以 File-Path 指定的完整路径为准。
     /// </summary>
     public Task<Resp> PutFormAsync(string path, Stream stream, string fileName, User user, CancellationToken ct = default)
-    {
-        var upath = Normalize(path);
-        var driver = _mount.FindDriverForPath(path);
-        if (driver is IFileSystemUploader uploader)
-        {
-            try { uploader.PutFormAsync(path, stream, fileName, ct).GetAwaiter().GetResult(); }
-            catch (Exception ex) { return Task.FromResult(Resp.Fail(ex.Message, RespCodes.InternalError)); }
-            return Task.FromResult(Resp.Ok());
-        }
-        var target = UPath.Combine(upath.GetDirectory(), fileName);
-        return PutStreamAsync(target.FullName, stream, user, ct);
-    }
+        => PutStreamAsync(path, stream, user, ct);
 
     /// <summary>
     /// 获取直传上传信息（适用于支持服务端直传的驱动，如对象存储预签名）。
     /// </summary>
-    public Task<Resp<DirectUploadInfo>> GetDirectUploadInfoAsync(string path, long size, User user, CancellationToken ct = default)
+    public async Task<Resp<DirectUploadInfo>> GetDirectUploadInfoAsync(string path, long size, User user, CancellationToken ct = default, string? sha256 = null)
     {
         var driver = _mount.FindDriverForPath(path);
-        if (driver is IFileSystemDirectUploader direct)
+        if (size < 0) return Resp<DirectUploadInfo>.Fail("invalid size", RespCodes.BadRequest);
+        if (!user.IsAdmin() || driver is not null && !_mount.CanUpload(path))
+            return Resp<DirectUploadInfo>.Fail("upload forbidden", RespCodes.Forbidden);
+        if (driver is not IFileSystemDirectUploader { DirectUploadEnabled: true } direct)
+            return Resp<DirectUploadInfo>.Fail("direct upload unavailable", RespCodes.NotImplemented);
+        try
         {
-            try
+            if (_mount.Root.FileExists(Normalize(path)) || _mount.Root.DirectoryExists(Normalize(path)))
+                return Resp<DirectUploadInfo>.Fail("target exists", 409);
+            var relative = _mount.ToDriverRelativePath(path);
+            var info = await direct.GetDirectUploadInfoAsync(relative, size, ct, sha256);
+            return Resp<DirectUploadInfo>.Ok(new DirectUploadInfo
             {
-                var info = direct.GetDirectUploadInfoAsync(path, size, ct).GetAwaiter().GetResult();
-                return Task.FromResult(Resp<DirectUploadInfo>.Ok(new DirectUploadInfo
-                {
-                    Url = info.Url,
-                    Headers = info.Headers,
-                    Method = info.Method,
-                }));
-            }
-            catch (Exception ex) { return Task.FromResult(Resp<DirectUploadInfo>.Fail(ex.Message, RespCodes.InternalError)); }
+                Url = info.Url,
+                Headers = info.Headers,
+                Method = info.Method,
+            });
         }
-        return Task.FromResult(Resp<DirectUploadInfo>.Fail("driver does not support direct upload", RespCodes.NotImplemented));
+        catch (ArgumentException) { return Resp<DirectUploadInfo>.Fail("invalid upload path, size or checksum", 400); }
+        catch (Exception) when (!ct.IsCancellationRequested)
+        {
+            return Resp<DirectUploadInfo>.Fail("direct upload unavailable", RespCodes.InternalError);
+        }
     }
 
     /// <summary>生成路径的分享链接（仅当驱动的链接提供接口存在时）。</summary>

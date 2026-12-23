@@ -11,6 +11,20 @@ import type { PResp, TaskInfo } from "./types"
  * `{type}` 必须用 snake_case 别名（后端 `TypeAliases` 显式映射），不能传 C# 枚举名。
  */
 
+export interface OfflineDetail {
+  parentId: string
+  externalId?: string
+  downloadState?: number
+  transferId?: string
+  transferState?: number
+  dest: string
+  files: { path: string; stage: string }[]
+  candidates: { id: number; subscriptionId: number; state: string }[]
+}
+
+export const offlineDetail = (tid: string): PResp<OfflineDetail> =>
+  http.get<OfflineDetail>("/task/offline_detail", { params: { tid } })
+
 export const TASK_TYPES = [
   "copy",
   "move",

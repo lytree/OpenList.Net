@@ -73,8 +73,14 @@ public sealed class OfflineDownloadService : IOfflineDownloadService, IOfflineDo
         if (listResp.Code != 200)
             return Resp<OfflineDownloadResp>.Fail("destination path not found", RespCodes.NotFound);
 
+        if (listResp.Data is not { CanUpload: true })
+            return Resp<OfflineDownloadResp>.Fail("destination does not allow uploads", RespCodes.Forbidden);
+
+        var urls = req.Urls.Select(url => url?.Trim()).Where(url => !string.IsNullOrEmpty(url)).Distinct(StringComparer.Ordinal).ToArray();
+        if (urls.Length == 0 || urls.Any(url => !OfflineDownloadCatalog.Accepts(toolKey, url!)))
+            return Resp<OfflineDownloadResp>.Fail("unsupported input for this tool", RespCodes.BadRequest);
         var tids = new List<string>();
-        foreach (var url in req.Urls)
+        foreach (var url in urls)
         {
             var u = url?.Trim();
             if (string.IsNullOrEmpty(u)) continue;
@@ -82,7 +88,9 @@ public sealed class OfflineDownloadService : IOfflineDownloadService, IOfflineDo
             var workDir = isStreaming
                 ? ""
                 : Path.Combine(await ResolveTempRootAsync(), Guid.NewGuid().ToString("N"));
-            if (!isStreaming) Directory.CreateDirectory(workDir);
+            // 目录由实际运行的任务创建，重复提交复用原任务时不产生空目录。
+            var identity = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new
+                { user.Id, toolKey, path = req.Path.TrimEnd('/'), url = u });
 
             var payload = new OfflineDownloadPayload
             {
@@ -97,6 +105,7 @@ public sealed class OfflineDownloadService : IOfflineDownloadService, IOfflineDo
             var options = new TaskCreateOptions
             {
                 Name = u,
+                DedupeKey = "download:" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(identity)),
                 OwnerId = user.Id,
                 Payload = TaskRecoveryJson.Serialize(payload),
             };
@@ -163,7 +172,7 @@ public sealed class OfflineDownloadService : IOfflineDownloadService, IOfflineDo
             var st = await PollUntilDoneAsync(tool, externalId, ctx, cancel).ConfigureAwait(false);
             await CompleteDownloadAndEnsureTransferAsync(ctx, p, tool, externalId, st, cancel).ConfigureAwait(false);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cancel.IsCancellationRequested)
         {
             try { await tool.CancelAsync(externalId, CancellationToken.None).ConfigureAwait(false); }
             catch { }
@@ -227,7 +236,7 @@ public sealed class OfflineDownloadService : IOfflineDownloadService, IOfflineDo
                 {
                     st = await PollUntilDoneAsync(tool, externalId, ctx, token).ConfigureAwait(false);
                 }
-                catch (OperationCanceledException)
+                catch (OperationCanceledException) when (token.IsCancellationRequested)
                 {
                     try { await tool.CancelAsync(externalId, CancellationToken.None).ConfigureAwait(false); }
                     catch { }
@@ -271,6 +280,7 @@ public sealed class OfflineDownloadService : IOfflineDownloadService, IOfflineDo
         {
             var collected = new List<(string Local, string Relative)>();
             CollectFiles(src, p.WorkDir, collected);
+            if (collected.Count == 0) return null; // 共享目录可能尚未同步全部来源。
             foreach (var (local, relative) in collected)
             {
                 long size = 0;
@@ -298,7 +308,7 @@ public sealed class OfflineDownloadService : IOfflineDownloadService, IOfflineDo
     // ---------------------------------------------------------------- polling / streaming
 
     /// <summary>
-    /// Poll tool status until terminal state. Cancellation notifies the tool first.
+    /// Poll until terminal state. The caller owns external cancellation.
     /// </summary>
     private static async Task<OfflineDownloadStatus> PollUntilDoneAsync(
         IOfflineDownloadTool tool, string externalId,
@@ -306,42 +316,33 @@ public sealed class OfflineDownloadService : IOfflineDownloadService, IOfflineDo
     {
         using var period = new PeriodicTimer(PollInterval);
         var sw = Stopwatch.StartNew();
-        try
+        while (await period.WaitForNextTickAsync(cancel))
         {
-            while (await period.WaitForNextTickAsync(cancel))
+            var stResp = await tool.GetStatusAsync(externalId, cancel);
+            if (stResp.Code != 200 || stResp.Data is null)
             {
-                var stResp = await tool.GetStatusAsync(externalId, cancel);
-                if (stResp.Code != 200 || stResp.Data is null)
-                {
-                    if (sw.Elapsed > PollTimeout)
-                        throw new TimeoutException("offline download status polling timed out");
-                    continue;
-                }
-
-                var st = stResp.Data;
-                progress.Report(new TaskProgress { Current = st.Downloaded, Total = st.Total });
-
-                switch (st.State)
-                {
-                    case "complete":
-                        return st;
-                    case "error":
-                        throw new InvalidOperationException(st.Error ?? "offline download failed");
-                    case "canceled":
-                    case "unknown":
-                        throw new InvalidOperationException(
-                            $"offline download {st.State} (external task {externalId})");
-                }
-
                 if (sw.Elapsed > PollTimeout)
                     throw new TimeoutException("offline download status polling timed out");
+                continue;
             }
-        }
-        catch (OperationCanceledException)
-        {
-            try { await tool.CancelAsync(externalId, CancellationToken.None); }
-            catch { }
-            throw;
+
+            var st = stResp.Data;
+            progress.Report(new TaskProgress { Current = st.Downloaded, Total = st.Total });
+
+            switch (st.State)
+            {
+                case "complete":
+                    return st;
+                case "error":
+                    throw new InvalidOperationException(st.Error ?? "offline download failed");
+                case "canceled":
+                case "unknown":
+                    throw new InvalidOperationException(
+                        $"offline download {st.State} (external task {externalId})");
+            }
+
+            if (sw.Elapsed > PollTimeout)
+                throw new TimeoutException("offline download status polling timed out");
         }
         throw new OperationCanceledException(cancel);
     }
@@ -377,6 +378,7 @@ public sealed class OfflineDownloadService : IOfflineDownloadService, IOfflineDo
             progress.Report(new TaskProgress { Current = n, Total = total }));
         var put = await fs.PutStreamAsync(dest, counting, user, cancel);
         if (put.Code != 200) throw new InvalidOperationException(put.Message);
+        await progress.RecordItemAsync(name, ItemCompleted, counting.Total, counting.Total, null, cancel);
         progress.Report(new TaskProgress { Current = total > 0 ? total : counting.Total, Total = total });
     }
 
@@ -409,16 +411,6 @@ public sealed class OfflineDownloadService : IOfflineDownloadService, IOfflineDo
         if (files.Count == 0)
             throw new InvalidOperationException("no downloadable files found in the tool output directory");
 
-        var completed = new HashSet<string>(StringComparer.Ordinal);
-        if (resume)
-        {
-            foreach (var item in await ctx.GetItemsAsync(cancel).ConfigureAwait(false))
-            {
-                if (string.Equals(item.Stage, ItemCompleted, StringComparison.Ordinal))
-                    completed.Add(item.RelativePath);
-            }
-        }
-
         var failed = new List<string>();
         var done = 0;
         ctx.Report(new TaskProgress { Current = 0, Total = files.Count });
@@ -430,16 +422,14 @@ public sealed class OfflineDownloadService : IOfflineDownloadService, IOfflineDo
             var key = string.IsNullOrEmpty(relative) ? Path.GetFileName(entry.Local) : relative;
             var dest = CombineVfsPath(p.DestPath, relative);
 
-            // When the user confirmed overwriting a modified destination, re-upload everything.
-            if (resume && !forceOverwrite && completed.Contains(key))
-            {
-                done++;
-                ctx.Report(new TaskProgress { Current = done, Total = files.Count });
-                continue;
-            }
-
             try
             {
+                if (resume && !forceOverwrite)
+                {
+                    var target = await fs.GetAsync(new FsGetReq { Path = dest }, user, cancel);
+                    if (target.Code != RespCodes.NotFound)
+                        throw new InvalidOperationException("destination changed or unavailable; re-check transfer");
+                }
                 var parent = ParentOf(dest);
                 if (parent != "/" && parent.Length > 0)
                 {

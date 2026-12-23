@@ -1,4 +1,6 @@
 using System.Collections.Concurrent;
+using System.Security.Cryptography;
+using System.Text.Json.Serialization;
 using Microsoft.Extensions.DependencyInjection;
 using OpenList.Core.Interfaces;
 using OpenList.Core.Models;
@@ -7,13 +9,9 @@ using OpenList.Core.Security;
 namespace OpenList.Infrastructure.Services;
 
 /// <summary>
-/// 内存型分片上传会话管理器。分片先缓冲到临时文件
-/// （<c>Path.GetTempPath()/openlist-multipart/{upload_id}</c>），再按顺序经
-/// <see cref="IFileSystemService.PutStreamAsync"/> 冲刷到目标存储。
-/// 以与前端分片上传客户端兼容的层级对应 Go 的 <c>internal/multipart</c>
-/// （8 分片缓冲窗口、断点续传、可重试失败、滑动 TTL 会话回收）。
+/// 暂存分片与会话清单。提交前持久化状态，重启后只核对不重放。
 /// </summary>
-public sealed class MultipartUploadService : IMultipartUploadService, IDisposable
+public sealed partial class MultipartUploadService : IMultipartUploadService, IDisposable
 {
     public const int MinChunkSize = 1024 * 1024;          // 1 MB 最小分片
     public const int DefaultChunkSize = 10 * 1024 * 1024; // 10 MB 默认分片上限（multipart_chunk_size 缺省值）
@@ -24,8 +22,9 @@ public sealed class MultipartUploadService : IMultipartUploadService, IDisposabl
     /// <summary>过期会话回收扫描间隔（镜像 Go gcInterval）。</summary>
     public static readonly TimeSpan DefaultGcInterval = TimeSpan.FromMinutes(1);
 
-    /// <summary>临时文件根目录（测试可重定向）。</summary>
-    internal static string TempRoot = Path.Combine(Path.GetTempPath(), "openlist-multipart");
+    private readonly string _root;
+    private readonly MountService? _mounts;
+    private readonly long _maxBytes;
 
     /// <summary>会话不活动超时；仅测试用，默认 <see cref="DefaultSessionTtl"/>。</summary>
     internal TimeSpan SessionTtl { get; set; } = DefaultSessionTtl;
@@ -52,11 +51,15 @@ public sealed class MultipartUploadService : IMultipartUploadService, IDisposabl
     /// <see cref="FileAccessService"/>。为 null 时跳过该二次校验（仅供单元测试）。
     /// </param>
     public MultipartUploadService(
-        IFileSystemService fs, TimeProvider? time = null, IServiceScopeFactory? scopes = null)
+        IFileSystemService fs, TimeProvider? time = null, IServiceScopeFactory? scopes = null,
+        string? root = null, MountService? mounts = null, long maxBytes = 64L << 30)
     {
         _fs = fs;
         _time = time ?? TimeProvider.System;
         _scopes = scopes;
+        _root = Path.GetFullPath(root ?? Path.Combine(Path.GetTempPath(), "openlist-multipart", Guid.NewGuid().ToString("N")));
+        _mounts = mounts;
+        _maxBytes = maxBytes;
     }
 
     /// <summary>会话是否属于给定用户（Id 相同）。见 <see cref="IMultipartUploadService.IsOwner"/>。</summary>
@@ -64,21 +67,21 @@ public sealed class MultipartUploadService : IMultipartUploadService, IDisposabl
         => _sessions.TryGetValue(uploadId, out var s) && s.OwnerId == userId;
 
     /// <summary>
-    /// 启动会话 GC：清扫上次运行遗留的临时目录并启动周期回收。
+    /// 启动会话 GC：恢复已确认分片并启动周期回收。
     /// 与 <see cref="InitAsync"/> 内部触发的惰性启动共用一次性门闩，可被多次安全调用
     /// （镜像 Go <c>internal/multipart/session.go</c> 的 StartGC/ensureGC）。
     /// </summary>
     public void StartGc() => EnsureGc();
 
-    /// <summary>一次性启动 GC：清扫上次运行遗留的临时目录并启动周期回收（镜像 Go ensureGC）。</summary>
+    /// <summary>恢复会话并启动周期回收。</summary>
     private void EnsureGc()
     {
         lock (_gcGate)
         {
             if (_gcStarted) return;
+            Recover();
+            Gc();
             _gcStarted = true;
-            // 清扫上次进程运行遗留的孤儿分片目录（Go StartGC 里的 os.RemoveAll(m.dir())）。
-            try { if (Directory.Exists(TempRoot)) Directory.Delete(TempRoot, recursive: true); } catch { /* 尽力而为 */ }
             _gcTimer = _time.CreateTimer(
                 _ => { try { Gc(); } catch { /* GC 失败不影响上传 */ } },
                 null, GcInterval, GcInterval);
@@ -94,9 +97,12 @@ public sealed class MultipartUploadService : IMultipartUploadService, IDisposabl
         var deadline = _time.GetUtcNow() - SessionTtl;
         foreach (var kv in _sessions)
         {
-            if (kv.Value.LastActive < deadline && _sessions.TryRemove(kv.Key, out var s))
+            var s = kv.Value;
+            lock (s.Sync)
             {
-                lock (s.Sync) { s.State = "aborted"; }
+                if (s.LastActive >= deadline || s.State is "backending" or "pending_verification"
+                    || s.Writing.Count != 0 || !_sessions.TryRemove(kv.Key, out _)) continue;
+                s.State = "aborted";
                 TryCleanup(s);
             }
         }
@@ -113,7 +119,7 @@ public sealed class MultipartUploadService : IMultipartUploadService, IDisposabl
     }
 
     /// <summary>
-    /// 初始化分片上传会话。若存在相同路径/大小且未完成、未中止的会话，则复用（断点续传）。
+    /// 按所有者、挂载身份、路径、大小和 SHA-256 恢复分片会话。
     /// </summary>
     /// <param name="req">分片上传初始化参数（路径、总大小、分片大小）。</param>
     /// <param name="user">发起上传的用户。</param>
@@ -122,55 +128,67 @@ public sealed class MultipartUploadService : IMultipartUploadService, IDisposabl
     /// <returns>包含上传会话信息的 <c>MultipartInitResp</c>。</returns>
     public Task<Resp<MultipartInitResp>> InitAsync(MultipartInitRequest req, User user, long? chunkSizeCeilingBytes = null, CancellationToken ct = default)
     {
-        // 惰性启动 GC（镜像 Go Manager.Init 里的 m.ensureGC()）。
         EnsureGc();
-
-        if (string.IsNullOrWhiteSpace(req.Path))
-            return Task.FromResult(Resp<MultipartInitResp>.Fail("path is required", RespCodes.BadRequest));
-        if (req.Size < 0)
-            return Task.FromResult(Resp<MultipartInitResp>.Fail("invalid size", RespCodes.BadRequest));
-
-        // 生效分片大小：管理员设置是上限，客户端可请求更小但不得超过（镜像 Go multipartChunkSize）。
+        if (string.IsNullOrWhiteSpace(req.Path) || req.Size < 0)
+            return Task.FromResult(Resp<MultipartInitResp>.Fail("invalid path or size", 400));
+        var hash = string.IsNullOrEmpty(req.Sha256) ? null : req.Sha256.ToUpperInvariant();
+        if (hash is not null && (hash.Length != 64 || !hash.All(Uri.IsHexDigit)))
+            return Task.FromResult(Resp<MultipartInitResp>.Fail("invalid SHA-256", 400));
+        var identity = Identity(req.Path);
+        if (!user.IsAdmin() || identity is null)
+            return Task.FromResult(Resp<MultipartInitResp>.Fail("upload forbidden", 403));
         var chunkSize = ResolveChunkSize(req.ChunkSize, chunkSizeCeilingBytes);
-        var totalChunks = req.Size == 0 ? 1 : (int)Math.Max(1, (req.Size + chunkSize - 1) / chunkSize);
+        var count = req.Size == 0 ? 1 : (req.Size - 1) / chunkSize + 1;
+        if (count > 100_000 || req.Size > _maxBytes)
+            return Task.FromResult(Resp<MultipartInitResp>.Fail("staging limit exceeded", 507));
 
-        // 断点续传：路径+大小相同、且未完成/未中止的会话 → 复用已缓冲的分片。
-        // 必须同时匹配 OwnerId：只按路径+大小匹配会让另一个用户（或另一个受限 BasePath 下的
-        // 同名路径）接管别人的会话，把自己的分片写进对方的文件。
-        var existing = _sessions.Values.FirstOrDefault(s =>
-            s.OwnerId == user.Id && s.Path == req.Path && s.Size == req.Size &&
-            (s.State == "receiving" || s.State == "failed_retriable"));
-        if (existing is not null)
+        lock (_gcGate)
         {
-            lock (existing.Sync)
+            long remaining = _maxBytes;
+            foreach (var s in _sessions.Values)
             {
-                if (existing.State == "failed_retriable")
+                lock (s.Sync)
                 {
-                    existing.Attempt++;
-                    existing.State = "receiving";
-                    existing.Error = null;
+                    if (s.State == "completed") continue;
+                    remaining -= s.Size;
+                    if (s.State == "aborted") continue;
+                    if (s.OwnerId != user.Id || s.Path != req.Path) continue;
+                    if (s.Identity != identity)
+                        return Task.FromResult(Resp<MultipartInitResp>.Fail("mount changed; abort old session or wait for expiry", 409));
+                    if (hash is not null && s.Sha256 == hash && req.Size == s.Size)
+                    {
+                        if (s.State == "backending")
+                            return Task.FromResult(Resp<MultipartInitResp>.Fail("commit in progress", 409));
+                        if (s.State == "receiving") s.Overwrite = req.Overwrite;
+                        s.LastActive = _time.GetUtcNow();
+                        try { Save(s); }
+                        catch (IOException) { return Task.FromResult(Resp<MultipartInitResp>.Fail("staging unavailable", 507)); }
+                        return Task.FromResult(Resp<MultipartInitResp>.Ok(ToInitResp(s, true)));
+                    }
+                    if (s.State is "pending_verification" or "backending")
+                        return Task.FromResult(Resp<MultipartInitResp>.Fail("previous upload needs verification", 409));
                 }
-                existing.StorageProgress = 0;
-                existing.LastActive = _time.GetUtcNow();
             }
-            return Task.FromResult(Resp<MultipartInitResp>.Ok(ToInitResp(existing, resumed: true)));
-        }
+            if (req.Size > remaining || _sessions.Count >= 4096)
+                return Task.FromResult(Resp<MultipartInitResp>.Fail("staging limit exceeded", 507));
 
-        var session = new MultipartSession
-        {
-            UploadId = Guid.NewGuid().ToString("N"),
-            OwnerId = user.Id,
-            Path = req.Path,
-            Size = req.Size,
-            ChunkSize = chunkSize,
-            TotalChunks = totalChunks,
-            Attempt = 1,
-            State = "receiving",
-            LastActive = _time.GetUtcNow(),
-            TempDir = Path.Combine(TempRoot, Guid.NewGuid().ToString("N")),
-        };
-        _sessions[session.UploadId] = session;
-        return Task.FromResult(Resp<MultipartInitResp>.Ok(ToInitResp(session, resumed: false)));
+            var id = Guid.NewGuid().ToString("N");
+            var session = new MultipartSession
+            {
+                UploadId = id, OwnerId = user.Id, Path = req.Path, Size = req.Size,
+                Identity = identity, Sha256 = hash, Overwrite = req.Overwrite,
+                ChunkSize = chunkSize, TotalChunks = (int)count, LastActive = _time.GetUtcNow(),
+                TempDir = Path.Combine(_root, id),
+            };
+            try
+            {
+                Directory.CreateDirectory(session.TempDir);
+                Save(session);
+            }
+            catch (IOException) { return Task.FromResult(Resp<MultipartInitResp>.Fail("staging unavailable", 507)); }
+            _sessions[id] = session;
+            return Task.FromResult(Resp<MultipartInitResp>.Ok(ToInitResp(session, false)));
+        }
     }
 
     /// <summary>
@@ -207,50 +225,61 @@ public sealed class MultipartUploadService : IMultipartUploadService, IDisposabl
         if (!_sessions.TryGetValue(uploadId, out var session))
             return Resp<MultipartSnapshot>.Fail("session not found", RespCodes.NotFound);
 
-        // 第一段（持锁）：前置校验 + 流控。
         lock (session.Sync)
         {
-            if (session.State == "aborted")
-                return Resp<MultipartSnapshot>.Fail("session aborted", RespCodes.Conflict);
-            if (session.State == "completed")
-                return Resp<MultipartSnapshot>.Ok(ToSnapshot(session));
-            if (chunkIndex < 0 || chunkIndex >= session.TotalChunks)
-                return Resp<MultipartSnapshot>.Fail("chunk index out of range", RespCodes.Conflict);
-
-            // 流控：服务端窗口在“连续前沿”之外最多缓冲 WindowSize 个分片 ——
-            // 前端对 429 会耐心重试。
-            if (session.Received.Count - session.Frontier >= WindowSize)
-                return Resp<MultipartSnapshot>.Fail("upload window full, retry later", 429);
+            if (session.State == "completed") return Resp<MultipartSnapshot>.Ok(ToSnapshot(session));
+            if (session.State != "receiving" || chunkIndex < 0 || chunkIndex >= session.TotalChunks)
+                return Resp<MultipartSnapshot>.Fail("invalid chunk or state", 409);
+            if (session.Identity != Identity(session.Path)) return Resp<MultipartSnapshot>.Fail("mount changed", 403);
+            if (session.Received.Contains(chunkIndex)) return Resp<MultipartSnapshot>.Ok(ToSnapshot(session));
+            if ((chunkIndex != session.Frontier && session.Received.Count - session.Frontier >= WindowSize)
+                || session.Writing.Count >= WindowSize || !session.Writing.Add(chunkIndex))
+                return Resp<MultipartSnapshot>.Fail("upload window full", 429);
         }
 
-        // 第二段（不持锁）：异步落临时文件。
-        var partFile = PartFile(session, chunkIndex);
-        Directory.CreateDirectory(session.TempDir);
-        await using (var outStream = new FileStream(
-            partFile, FileMode.Create, FileAccess.Write, FileShare.None, 81920, useAsync: true))
+        var part = PartFile(session, chunkIndex);
+        var temp = part + ".tmp";
+        try
         {
-            await body.CopyToAsync(outStream, 81920, ct).ConfigureAwait(false);
-        }
-
-        // 第三段（持锁）：登记。会话可能在拷贝期间被 abort/完成，重新检查；
-        // 已终结则丢弃刚写的临时分片。
-        lock (session.Sync)
-        {
-            if (session.State is "aborted" or "completed")
+            using var digest = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            var length = LengthOf(session, chunkIndex);
+            await using (var output = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None, 81920, true))
             {
-                TryDeleteQuietly(partFile);
-                return session.State == "aborted"
-                    ? Resp<MultipartSnapshot>.Fail("session aborted", RespCodes.Conflict)
-                    : Resp<MultipartSnapshot>.Ok(ToSnapshot(session));
+                var buffer = new byte[81920];
+                long written = 0;
+                int n;
+                while ((n = await body.ReadAsync(buffer, ct)) != 0)
+                {
+                    if ((written += n) > length) return Resp<MultipartSnapshot>.Fail("chunk too large", 400);
+                    digest.AppendData(buffer, 0, n);
+                    await output.WriteAsync(buffer.AsMemory(0, n), ct);
+                }
+                if (written != length) return Resp<MultipartSnapshot>.Fail("incomplete chunk", 400);
+                output.Flush(true);
             }
-            if (session.Received.Add(chunkIndex))
+            lock (session.Sync)
             {
-                session.ReceivedBytes += new FileInfo(partFile).Length;
+                if (session.State != "receiving") return Resp<MultipartSnapshot>.Fail("session closed", 409);
+                File.Move(temp, part, true);
+                session.Hashes[chunkIndex] = Convert.ToHexString(digest.GetHashAndReset());
+                session.LastActive = _time.GetUtcNow();
+                try { Save(session); }
+                catch { session.Hashes.Remove(chunkIndex); throw; }
+                session.Received.Add(chunkIndex);
+                session.ReceivedBytes += length;
                 session.RecomputeFrontier();
+                return Resp<MultipartSnapshot>.Ok(ToSnapshot(session));
             }
-            session.Error = null;
-            session.LastActive = _time.GetUtcNow();
-            return Resp<MultipartSnapshot>.Ok(ToSnapshot(session));
+        }
+        catch (IOException) { return Resp<MultipartSnapshot>.Fail("staging write failed", 507); }
+        finally
+        {
+            TryDeleteQuietly(temp);
+            lock (session.Sync)
+            {
+                session.Writing.Remove(chunkIndex);
+                if (session.State == "aborted" && session.Writing.Count == 0) TryCleanup(session);
+            }
         }
     }
 
@@ -268,7 +297,10 @@ public sealed class MultipartUploadService : IMultipartUploadService, IDisposabl
             return Task.FromResult(Resp<MultipartSnapshot>.Fail("session not found", RespCodes.NotFound));
         lock (session.Sync)
         {
-            session.LastActive = _time.GetUtcNow();
+            var now = _time.GetUtcNow();
+            var persist = now - session.LastActive >= TimeSpan.FromSeconds(30);
+            session.LastActive = now;
+            if (persist && session.State == "receiving") Save(session);
             return Task.FromResult(Resp<MultipartSnapshot>.Ok(ToSnapshot(session)));
         }
     }
@@ -288,63 +320,92 @@ public sealed class MultipartUploadService : IMultipartUploadService, IDisposabl
         if (session.OwnerId != user.Id)
             return Resp<MultipartSnapshot>.Fail("session not found", RespCodes.NotFound);
 
+        bool reconcile;
+        lock (_gcGate)
         lock (session.Sync)
         {
-            if (session.State == "completed")
-                return Resp<MultipartSnapshot>.Ok(ToSnapshot(session));
-            if (session.State == "aborted")
-                return Resp<MultipartSnapshot>.Fail("session aborted", RespCodes.Conflict);
-
-            if (session.Received.Count < session.TotalChunks)
-                return Resp<MultipartSnapshot>.Fail(
-                    $"incomplete upload: {session.Received.Count}/{session.TotalChunks} chunks", RespCodes.BadRequest);
-
+            if (session.State == "completed") return Resp<MultipartSnapshot>.Ok(ToSnapshot(session));
+            reconcile = session.State == "pending_verification";
+            if (_sessions.Values.Any(other => other != session &&
+                other.Path.Equals(session.Path, StringComparison.OrdinalIgnoreCase) &&
+                other.State is "backending" or "pending_verification"))
+                return Resp<MultipartSnapshot>.Fail("previous upload needs verification", 409);
+            if (!reconcile && (session.State != "receiving" || session.Writing.Count != 0))
+                return Resp<MultipartSnapshot>.Fail("session busy or closed", 409);
+            if (!reconcile && session.Received.Count != session.TotalChunks)
+                return Resp<MultipartSnapshot>.Fail("incomplete upload", 400);
             session.State = "backending";
-            session.StorageProgress = 0;
-            session.Error = null;
             session.LastActive = _time.GetUtcNow();
         }
-
-        // 落盘前重新授权：init 时的检查与真正写入之间可能隔了几十分钟，
-        // 期间目标目录的权限位、meta WriteUsers、BasePath 都可能变化。
-        if (!await CanWriteTargetAsync(user, session.Path, ct))
-        {
-            lock (session.Sync) { session.State = "receiving"; }
-            return Resp<MultipartSnapshot>.Fail("permission denied", RespCodes.Forbidden);
-        }
-
-        // 在锁外按顺序冲刷分片（涉及网络/存储 IO）。
-        var parts = new List<FileStream>();
+        var uncertain = reconcile;
         try
         {
-            for (var i = 0; i < session.TotalChunks; i++)
-                parts.Add(new FileStream(PartFile(session, i), FileMode.Open, FileAccess.Read));
-            using var combined = new MultiStream(parts);
-            var result = await _fs.PutStreamAsync(session.Path, combined, user, ct);
-            if (result.Code != 200)
-                throw new InvalidOperationException(result.Message);
+            if (!user.IsAdmin() || session.Identity != Identity(session.Path)
+                || !await CanWriteTargetAsync(user, session.Path, ct))
+                return Resp<MultipartSnapshot>.Fail("permission or mount changed", 403);
+
+            if (reconcile)
+            {
+                if (!await TargetMatchesAsync(session, ct))
+                    return Resp<MultipartSnapshot>.Fail("pending_verification", 409);
+            }
+            else
+            {
+                var hash = await ValidatePartsAsync(session, ct);
+                if (hash is null) return Resp<MultipartSnapshot>.Fail("chunk checksum mismatch", 409);
+                if (session.Sha256 is not null && session.Sha256 != hash)
+                {
+                    // 每片与落盘时一致，但组合内容与声明不符，不能再沿用这些确认记录。
+                    lock (session.Sync)
+                    {
+                        session.Hashes.Clear();
+                        session.Received.Clear();
+                        session.ReceivedBytes = session.Frontier = 0;
+                    }
+                    return Resp<MultipartSnapshot>.Fail("source checksum mismatch", 409);
+                }
+                if (Identity(session.Path) != session.Identity)
+                    return Resp<MultipartSnapshot>.Fail("mount changed", 403);
+                if (!session.Overwrite && _mounts?.Root.FileExists(new OpenList.Vfs.UPath(session.Path)) == true)
+                    return Resp<MultipartSnapshot>.Fail("target exists", 409);
+                lock (session.Sync)
+                {
+                    session.Sha256 = hash;
+                    Save(session);
+                }
+                uncertain = true;
+                using var combined = new MultiStream(Enumerable.Range(0, session.TotalChunks)
+                    .Select(i => File.OpenRead(PartFile(session, i))));
+                var result = await WriteTargetAsync(session, combined, user, ct);
+                if (result.Code != 200) return Resp<MultipartSnapshot>.Fail("pending_verification", 409);
+            }
 
             lock (session.Sync)
             {
                 session.State = "completed";
                 session.StorageProgress = 100;
                 session.Error = null;
+                session.LastActive = _time.GetUtcNow();
+                Save(session);
+                foreach (var index in session.Received) TryDeleteQuietly(PartFile(session, index));
+                return Resp<MultipartSnapshot>.Ok(ToSnapshot(session));
             }
-            TryCleanup(session);
-            return Resp<MultipartSnapshot>.Ok(ToSnapshot(session));
         }
-        catch (Exception ex)
+        catch (Exception) when (!ct.IsCancellationRequested)
         {
-            lock (session.Sync)
-            {
-                session.State = "failed_retriable";
-                session.Error = ex.Message;
-            }
-            return Resp<MultipartSnapshot>.Fail(ex.Message, RespCodes.InternalError);
+            return Resp<MultipartSnapshot>.Fail(uncertain ? "pending_verification" : "staging read failed", 409);
         }
         finally
         {
-            foreach (var p in parts) p.Dispose();
+            lock (session.Sync)
+            {
+                if (session.State == "backending")
+                {
+                    session.State = uncertain ? "pending_verification" : "receiving";
+                    session.Error = uncertain ? "pending_verification" : null;
+                    Save(session);
+                }
+            }
         }
     }
 
@@ -368,13 +429,15 @@ public sealed class MultipartUploadService : IMultipartUploadService, IDisposabl
     /// </summary>
     public Task<Resp> AbortAsync(string uploadId, CancellationToken ct = default)
     {
-        if (!_sessions.TryRemove(uploadId, out var session))
-            return Task.FromResult(Resp.Fail("session not found", RespCodes.NotFound));
+        if (!_sessions.TryGetValue(uploadId, out var session))
+            return Task.FromResult(Resp.Fail("session not found", 404));
         lock (session.Sync)
         {
+            if (session.State == "backending") return Task.FromResult(Resp.Fail("commit in progress", 409));
+            _sessions.TryRemove(uploadId, out _);
             session.State = "aborted";
+            if (session.Writing.Count == 0) TryCleanup(session);
         }
-        TryCleanup(session);
         return Task.FromResult(Resp.Ok());
     }
 
@@ -456,10 +519,15 @@ public sealed class MultipartUploadService : IMultipartUploadService, IDisposabl
         public long Size { get; init; }
         public long ChunkSize { get; init; }
         public int TotalChunks { get; init; }
-        public string TempDir { get; init; } = "";
+        [JsonIgnore] public string TempDir { get; set; } = "";
+        public string Identity { get; init; } = "";
+        public string? Sha256 { get; set; }
+        public bool Overwrite { get; set; }
+        public Dictionary<int, string> Hashes { get; init; } = new();
+        [JsonIgnore] public HashSet<int> Writing { get; } = new();
         public string State { get; set; } = "receiving";
         public int Attempt { get; set; } = 1;
-        public SortedSet<int> Received { get; } = new();
+        [JsonIgnore] public SortedSet<int> Received { get; } = new();
         public long ReceivedBytes { get; set; }
         public int Frontier { get; set; }
         public int StorageProgress { get; set; }
@@ -469,9 +537,7 @@ public sealed class MultipartUploadService : IMultipartUploadService, IDisposabl
         /// <summary>重算连续前沿（从 0 开始第一个缺失的分片编号）。</summary>
         public void RecomputeFrontier()
         {
-            var f = 0;
-            while (Received.Contains(f)) f++;
-            Frontier = f;
+            while (Received.Contains(Frontier)) Frontier++;
         }
     }
 

@@ -412,7 +412,7 @@ public sealed class MediaRssService : IMediaRssService
 
                 if (entry.Status == "hit")
                 {
-                    if (sub.AutoDownload)
+                    if (sub.Enabled && sub.AutoDownload)
                     {
                         if (await SubmitDownloadAsync(entity, sub, ct)) submitted++;
                     }
@@ -501,7 +501,7 @@ public sealed class MediaRssService : IMediaRssService
             var sub = await _db.MediaRssSubscriptions.FirstOrDefaultAsync(s => s.Id == candidate.SubscriptionId, ct);
             if (sub is null) return Resp<RssCandidateView>.Fail("subscription not found", RespCodes.NotFound);
 
-            if (sub.AutoDownload)
+            if (sub.Enabled && sub.AutoDownload)
             {
                 var submitted = await SubmitDownloadAsync(candidate, sub, ct);
                 if (submitted) return Resp<RssCandidateView>.Ok(ToCandidateView(candidate));
@@ -627,6 +627,27 @@ public sealed class MediaRssService : IMediaRssService
                         or MediaRssReasons.DownloadCancelled or MediaRssReasons.TaskMissing
                         or MediaRssReasons.SubmitUnknown or MediaRssReasons.DownloadEmpty)
                     {
+                        // 已有父任务时只处理失败阶段，不能按 URL 另建下载。
+                        if (!string.IsNullOrEmpty(candidate.DownloadTaskId))
+                        {
+                            var id = candidate.DownloadTaskId;
+                            var type = MediaDownloadService.ResolveDownType(candidate.DownloadTool);
+                            var child = await _db.BackgroundTasks.AsNoTracking()
+                                .SingleOrDefaultAsync(t => t.DedupeKey == "transfer:" + id, ct);
+                            var state = child?.State ?? (await _tasks.InfoAsync(type, id, ct)).Data?.State;
+                            if (state is null || child is null && state == TaskState.Succeeded)
+                                return Resp<RssCandidateView>.Fail("check download and transfer in task center", RespCodes.Conflict);
+                            if (state is TaskState.Errored or TaskState.Canceled)
+                            {
+                                var retry = await _tasks.RetryAsync(child?.Type ?? type, child?.Id ?? id, ct);
+                                if (retry.Code != 200) return Resp<RssCandidateView>.Fail(retry.Message, retry.Code);
+                            }
+                            candidate.State = MediaRssCandidateStates.Downloading;
+                            candidate.Reason = candidate.Error = null;
+                            candidate.UpdatedAt = now;
+                            await _db.SaveChangesAsync(ct);
+                            return Resp<RssCandidateView>.Ok(ToCandidateView(candidate));
+                        }
                         // 先查任务中心是否已有该 URL 的任务，禁止重复投递。
                         var existing = await FindSubmittedTaskAsync(candidate, ct);
                         if (existing is not null)
@@ -978,11 +999,16 @@ public sealed class MediaRssService : IMediaRssService
             }
         }
 
-        var hasVideo = files.Any(f => MediaOrganizeNaming.IsVideoFile(f.Relative));
+        var expectedVideos = await ExpectedVideosAsync(c, ct);
+        var staged = files.Select(f => f.Relative).ToHashSet(StringComparer.Ordinal);
+        var hasVideo = files.Any(f => MediaOrganizeNaming.IsVideoFile(f.Relative))
+            && expectedVideos.All(staged.Contains);
         if (!hasVideo)
         {
             if (c.DownloadedAt is { } done && now - done > DownloadEmptyTimeout)
-                await FailAsync(c, MediaRssReasons.DownloadEmpty, "download finished but no video file was found in staging directory", now, ct);
+                await FailAsync(c, MediaRssReasons.DownloadEmpty, expectedVideos.Length == 0
+                    ? "download finished but no video file was found in staging directory"
+                    : "download finished but expected videos are missing in staging directory", now, ct);
             return;
         }
 
@@ -1302,15 +1328,20 @@ public sealed class MediaRssService : IMediaRssService
         else if (!string.IsNullOrWhiteSpace(c.StageDirectory))
         {
             var prefix = c.StageDirectory.TrimEnd('/') + "/";
-            var stagedFile = await _db.MediaFiles.AsNoTracking()
-                .Where(f => f.Path.StartsWith(prefix))
-                .Select(f => new { f.ItemId })
-                .FirstOrDefaultAsync(ct);
-            if (stagedFile is not null)
+            var expected = await ExpectedVideosAsync(c, ct);
+            if (expected.Length == 0)
             {
-                var belongs = await _db.MediaItems.AsNoTracking().AnyAsync(i => i.Id == stagedFile.ItemId && i.LibraryId == libraryId, ct);
-                if (belongs) itemId = stagedFile.ItemId;
+                // 旧任务没有逐文件记录，沿用稳定快照核验。
+                var files = await ListStagedFilesAsync(c.StageDirectory, ct);
+                expected = files.Select(f => f.Relative).Where(MediaOrganizeNaming.IsVideoFile).ToArray();
             }
+            var indexed = await _db.MediaFiles.AsNoTracking()
+                .Where(f => f.Path.StartsWith(prefix) &&
+                    _db.MediaItems.Any(i => i.Id == f.ItemId && i.LibraryId == libraryId))
+                .Select(f => new { f.Path, f.ItemId }).ToListAsync(ct);
+            var paths = indexed.ToLookup(f => f.Path, StringComparer.Ordinal);
+            if (expected.Length > 0 && expected.All(path => paths.Contains(prefix + path)))
+                itemId = paths[prefix + expected[0]].First().ItemId;
         }
 
         if (itemId is null)
@@ -1326,6 +1357,17 @@ public sealed class MediaRssService : IMediaRssService
         c.CompletedAt = now;
         c.UpdatedAt = now;
         await _db.SaveChangesAsync(ct);
+    }
+
+    private async Task<string[]> ExpectedVideosAsync(MediaRssCandidate c, CancellationToken ct)
+    {
+        if (string.IsNullOrEmpty(c.DownloadTaskId)) return [];
+        var key = "transfer:" + c.DownloadTaskId;
+        var paths = await _db.TaskItems.AsNoTracking()
+            .Where(i => i.TaskId == c.DownloadTaskId ||
+                _db.BackgroundTasks.Any(t => t.DedupeKey == key && t.Id == i.TaskId))
+            .Select(i => i.RelativePath).ToListAsync(ct);
+        return paths.Where(MediaOrganizeNaming.IsVideoFile).ToArray();
     }
 
     private async Task TriggerScanAsync(MediaRssCandidate c, long libraryId, CancellationToken ct)

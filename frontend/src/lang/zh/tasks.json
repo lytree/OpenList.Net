@@ -1,4 +1,8 @@
 {
+  "offline_detail": "下载详情",
+  "external_id": "外部任务 ID",
+  "files": "个文件",
+  "open_dest": "打开目标目录",
   "media_title": "媒体任务",
   "media_hint": "扫描与刮削的取消 / 重试统一在这里操作",
   "media_library": "媒体库",

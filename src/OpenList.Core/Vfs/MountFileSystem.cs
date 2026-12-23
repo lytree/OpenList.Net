@@ -88,8 +88,8 @@ public sealed class MountFileSystem : FileSystem
             }
 
             var slash = current.LastIndexOf('/');
-            if (slash <= 0) break;
-            current = current[..slash];
+            if (slash < 0 || current == "/") break;
+            current = slash == 0 ? "/" : current[..slash];
         }
 
         if (found)

@@ -19,6 +19,10 @@ public sealed class MountService : IDisposable, IAsyncDisposable
 {
     private readonly ConcurrentDictionary<string, DriverBase> _drivers = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, DriverBase> _mounted = new(StringComparer.OrdinalIgnoreCase);
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<DriverBase, string> _uploadIdentities = new();
+
+    internal string? UploadIdentity(string path) =>
+        FindDriverForPath(path) is { } driver && _uploadIdentities.TryGetValue(driver, out var id) ? id : null;
     private readonly MountFileSystem _root = new();
     private readonly IStorageAdditionSink? _additionSink;
     private readonly ILogger<MountService> _logger;
@@ -148,6 +152,10 @@ public sealed class MountService : IDisposable, IAsyncDisposable
         }
 
         var mountPath = NormalizeMountPath(storage.MountPath);
+        // 同名挂载可能已换账号或根目录，清单只保存配置指纹。
+        var identity = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new
+            { storage.Id, storage.MountPath, storage.Driver, storage.Addition });
+        _uploadIdentities.Add(driver, Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(identity)));
         _root.Mount(mountPath, driver.System);
         _mounted[storage.MountPath] = driver;
     }
@@ -178,8 +186,20 @@ public sealed class MountService : IDisposable, IAsyncDisposable
     public DriverBase? FindDriverForPath(string path)
     {
         var norm = NormalizeMountPath(path).FullName;
-        var best = _mounted.FirstOrDefault(kvp => norm.StartsWith(kvp.Key, StringComparison.OrdinalIgnoreCase));
-        return best.Value;
+        return MatchingMount(norm).Value;
+    }
+
+    private KeyValuePair<string, DriverBase> MatchingMount(string path) =>
+        _mounted.Where(p => p.Key == "/" || path.Equals(p.Key, StringComparison.OrdinalIgnoreCase)
+                || path.StartsWith(p.Key + "/", StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(p => p.Key.Length).FirstOrDefault();
+
+    public bool CanUpload(string path)
+    {
+        var target = NormalizeMountPath(path);
+        return Root.TryResolve(target, out var root, out var fs) && target != root
+            && (FindDriverForPath(path) is not { } driver ||
+                (driver.System == fs && !driver.ReadOnly && !driver.NoUpload));
     }
 
     /// <summary>
@@ -190,11 +210,7 @@ public sealed class MountService : IDisposable, IAsyncDisposable
     public string ToDriverRelativePath(string path)
     {
         var norm = NormalizeMountPath(path).FullName;
-        var key = _mounted
-            .Where(kvp => norm.StartsWith(kvp.Key, StringComparison.OrdinalIgnoreCase))
-            .OrderByDescending(kvp => kvp.Key.Length)
-            .Select(kvp => kvp.Key)
-            .FirstOrDefault();
+        var key = MatchingMount(norm).Key;
         if (key is null) return path;
         var rel = norm[key.Length..];
         if (string.IsNullOrEmpty(rel)) return "/";

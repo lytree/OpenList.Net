@@ -16,19 +16,10 @@ import {
   UiSelectOption,
   toast,
 } from "~/ui"
-import { DeletePolicy, fetchOfflineDownloadTools, fsAddOfflineDownload } from "~/api/fs"
+import { localThunderLink } from "~/utils/link"
+import { DeletePolicy, fetchOfflineDownloadTools, fsAddOfflineDownload, checkOfflineDownload, type OfflineCheck } from "~/api/fs"
 
-/**
- * 离线下载（服务端代下）。
- *
- * 后端的可用工具来自 `GET /api/public/offline_download_tools`（由站点设置里启用的
- * aria2 / qbit / transmission 等派生）。**一个都没启用时**这个端点返回空数组，
- * 此时后端 `/fs/add_offline_download` 会直接 501 —— 所以先在前端拦住并给出可行动提示，
- * 而不是让用户填完 URL 才失败。
- *
- * `delete_policy` 是 int 枚举（对齐 Go `model.DeletePolicy`），值为字符串会被绑定成 0。
- * 目前后端只透传给下载器、尚未实现删除动作，UI 仍然展示以对齐上游行为。
- */
+const LOCAL = "local-thunder"
 const POLICIES: { value: DeletePolicy; label: string }[] = [
   { value: DeletePolicy.DeleteOnUploadSucceed, label: "上传成功后删除" },
   { value: DeletePolicy.DeleteOnUploadFailed, label: "上传失败后删除" },
@@ -55,10 +46,29 @@ export default defineComponent({
   setup(props, { emit }) {
     const tools = ref<string[]>([])
     const tool = ref("")
+    const local = computed(() => tool.value === LOCAL)
+    let selected = false
     const policy = ref<DeletePolicy>(DeletePolicy.DeleteOnUploadSucceed)
     const urlsText = ref("")
     const busy = ref(false)
     const loading = ref(false)
+    const check = ref<OfflineCheck>()
+    const checking = ref(false)
+    let sequence = 0
+    async function probe() {
+      const current = ++sequence
+      check.value = undefined
+      checking.value = !local.value && !!tool.value && props.visible
+      if (!checking.value) return
+      try {
+        const resp = await checkOfflineDownload(tool.value, props.dir)
+        if (sequence === current && resp.code === 200) check.value = resp.data
+      } finally {
+        if (current === sequence) checking.value = false
+      }
+    }
+    watch([tool, () => props.dir, () => props.visible], probe)
+    const ready = computed(() => local.value || check.value?.configured && check.value.writable && check.value.connected !== false)
 
     const urls = computed(() =>
       urlsText.value
@@ -67,14 +77,26 @@ export default defineComponent({
         .filter(Boolean),
     )
 
+    let available: string[] = []
+    function chooseTool() {
+      if (selected) return
+      const qbit = available.find(name => /^(qbit|qbittorrent)$/i.test(name))
+      const torrent = urls.value.length > 0 && urls.value.every(url => /^magnet:|\.torrent(?:[?#]|$)/i.test(url))
+      if (urls.value.some(url => /^thunder:\/\//i.test(url))) tool.value = LOCAL
+      else if (torrent) tool.value = qbit ?? available.find(name => name !== "SimpleHttp") ?? LOCAL
+      else tool.value = (!urls.value.length && qbit) || available[0] || LOCAL
+      if (tool.value !== "SimpleHttp") policy.value = DeletePolicy.DeleteOnUploadSucceed
+    }
+    watch(urls, chooseTool)
+
     async function loadTools() {
       loading.value = true
       try {
-        const resp = await fetchOfflineDownloadTools()
-        tools.value = resp.code === 200 ? (resp.data ?? []) : []
-        tool.value = tools.value[0] ?? ""
-        // 只有 SimpleHttp 支持「边下边传」，切到别的工具时把策略换成安全默认值。
-        if (tool.value !== "SimpleHttp") policy.value = DeletePolicy.DeleteOnUploadSucceed
+        const resp = await fetchOfflineDownloadTools().catch(() => null)
+        available = resp?.code === 200 ? (resp.data ?? []) : []
+        tools.value = [...new Set(["qBittorrent", LOCAL, ...available, "aria2", "Transmission", "Thunder"])]
+        chooseTool()
+
       } finally {
         loading.value = false
       }
@@ -84,10 +106,14 @@ export default defineComponent({
       () => props.visible,
       (open) => {
         if (!open) return
+        selected = false
+        available = []
+        tool.value = ""
         urlsText.value = props.initialUrls.join("\n")
         policy.value = DeletePolicy.DeleteOnUploadSucceed
         void loadTools()
       },
+      { immediate: true },
     )
 
     function close() {
@@ -101,6 +127,22 @@ export default defineComponent({
       }
       if (urls.value.length === 0) {
         toast.warning("请至少填写一个链接")
+        return
+      }
+      if (!ready.value || busy.value) return
+      if (local.value) {
+        const link = urls.value.length === 1 && localThunderLink(urls.value[0])
+        if (!link) {
+          toast.warning("请填写一条有效的下载链接")
+          return
+        }
+        window.location.href = link
+        toast.info("已请求打开本机迅雷，请在客户端确认下载")
+        close()
+        return
+      }
+      if (urls.value.some((url) => !check.value?.schemes.includes(url.split(":")[0].toLowerCase()))) {
+        toast.warning("链接类型与所选工具不匹配")
         return
       }
       busy.value = true
@@ -147,17 +189,34 @@ export default defineComponent({
                     disabled={tools.value.length === 0}
                     style={{ width: "220px" }}
                     onUpdate:modelValue={(value: string | number) => {
+                      selected = true
                       tool.value = String(value)
                       if (tool.value !== "SimpleHttp") policy.value = DeletePolicy.DeleteOnUploadSucceed
                     }}
                   >
                     {tools.value.map((name) => (
-                      <UiSelectOption key={name} label={name} value={name} />
+                      <UiSelectOption key={name} label={name === LOCAL ? "本机迅雷" : name === "Thunder" ? "迅雷云离线" : name} value={name} />
                     ))}
                   </UiSelect>
                 </div>
                 <div class="ol-dialog-field">
-                  <span class="ol-dialog-label">链接（每行一个，支持 http / 磁力链接）</span>
+                  {local.value ? <span class="ol-dialog-hint">
+                    仅打开浏览器所在设备的迅雷。保存目录和进度由迅雷管理，不提交到云盘或 OpenList 任务中心。
+                  </span> : <span class="ol-dialog-hint">
+                    {checking.value ? "正在检查…" : !check.value ? "检查失败" :
+                      !check.value.configured ? "未配置，请先在管理台设置下载工具" :
+                      check.value.connected === false ? "连接或认证失败" :
+                      check.value.connected ? "已配置，连接正常" :
+                      tool.value === "SimpleHttp" ? "内置工具，无需配置" : "已配置，连接状态未知"}
+                    <UiButton size="sm" variant="ghost" disabled={checking.value} onClick={probe}>重新检查</UiButton>
+                  </span>}
+                  {!local.value && check.value && <span class="ol-dialog-hint">
+                    支持 {check.value.schemes.join(" / ")}{check.value.torrentOnly ? "（仅种子链接或磁力链接）" : ""}。
+                    {tool.value === "Thunder" && "需在管理台配置迅雷 refresh_token。链接会提交至迅雷云盘，完成后经服务器暂存并转存。"}
+                    {check.value.sharedDirectory && "下载器和服务端须能访问同一路径的暂存目录。"}
+                    {!check.value.writable && "目标目录不存在、只读或不支持上传。"}
+                  </span>}
+                  <span class="ol-dialog-label">{local.value ? "链接（一次一条）" : "链接（每行一个）"}</span>
                   <UiInput
                     modelValue={urlsText.value}
                     type="textarea"
@@ -166,7 +225,7 @@ export default defineComponent({
                     onUpdate:modelValue={(value: string) => (urlsText.value = value)}
                   />
                 </div>
-                <div class="ol-dialog-field">
+                {!local.value && <div class="ol-dialog-field">
                   <span class="ol-dialog-label">下载完成后</span>
                   <UiSelect
                     modelValue={policy.value}
@@ -182,10 +241,10 @@ export default defineComponent({
                       <UiSelectOption key={p.value} label={p.label} value={p.value} />
                     ))}
                   </UiSelect>
-                </div>
-                <span class="ol-dialog-hint">
+                </div>}
+                {!local.value && <span class="ol-dialog-hint">
                   保存目录：{props.dir}。任务在后台执行，可到管理台「任务」查看进度。
-                </span>
+                </span>}
               </div>
             </UiDialogBody>
             <UiDialogFooter>
@@ -195,10 +254,10 @@ export default defineComponent({
               <UiButton
                 variant="default"
                 loading={busy.value}
-                disabled={tools.value.length === 0}
+                disabled={!ready.value || busy.value}
                 onClick={submit}
               >
-                提交任务
+                {local.value ? "打开本机迅雷" : "提交任务"}
               </UiButton>
             </UiDialogFooter>
           </UiDialogPopup>

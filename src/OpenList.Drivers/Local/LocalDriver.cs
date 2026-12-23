@@ -11,10 +11,29 @@ namespace OpenList.Drivers.Local;
 /// 对应 OpenList Go 的 <c>drivers/local</c>。通过 <see cref="SharpCompressArchiveSupport"/>
 /// 实现归档读取/解压接口（zip/rar/7z/tar/gz）。
 /// </summary>
-public sealed class LocalDriver : DriverBase, IFileSystemArchiveReader, IFileSystemArchiveDecompress, IFileSystemLocalPath, IThumbnailSwitch, IVideoTranscodeSwitch
+public sealed class LocalDriver : DriverBase, IStorageCapacityProvider, IFileSystemArchiveReader, IFileSystemArchiveDecompress, IFileSystemLocalPath, IThumbnailSwitch, IVideoTranscodeSwitch
 {
     /// <summary>驱动名称。</summary>
     public override string DriverName => "Local";
+
+    // Windows 的目录可能是卷装入点，不能用盘符代替完整路径。
+    [global::System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = global::System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern bool GetDiskFreeSpaceExW(string directory, out long available, out long total, out long free);
+
+    public Task<StorageCapacity?> GetCapacityAsync(CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var root = Path.GetFullPath(Addition.RootFolderPath);
+        if (!Directory.Exists(root)) throw new DirectoryNotFoundException();
+        if (OperatingSystem.IsWindows())
+        {
+            if (!GetDiskFreeSpaceExW(Path.EndsInDirectorySeparator(root) ? root : root + "\\", out var available, out var total, out _))
+                throw new IOException("Volume capacity unavailable");
+            return Task.FromResult<StorageCapacity?>(new(total, available));
+        }
+        var drive = new DriveInfo(root);
+        return Task.FromResult<StorageCapacity?>(new(drive.TotalSize, drive.AvailableFreeSpace));
+    }
     /// <summary>本地驱动支持写入，非只读。</summary>
     public override bool ReadOnly => false;
     /// <summary>本地驱动不属于云存储驱动器。</summary>

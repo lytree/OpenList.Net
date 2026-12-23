@@ -24,6 +24,13 @@ public sealed class QbitTool : IOfflineDownloadTool
     /// <inheritdoc/>
     public bool Enabled => _enabled;
 
+    public async Task<bool?> ProbeAsync(CancellationToken ct)
+    {
+        await EnsureAuthAsync(ct);
+        var version = await _http.GetStringAsync(_base + "/api/v2/app/version", ct);
+        return Version.TryParse(version.Trim().TrimStart('v').Split('-')[0], out _);
+    }
+
     private readonly HttpClient _http;
     private readonly bool _enabled;
     private readonly string _base;
@@ -197,11 +204,12 @@ public sealed class QbitTool : IOfflineDownloadTool
     private static string MapState(string s) => s switch
     {
         // 完成态：做种 / 已暂停的做种 / 等待做种 / 校验完成
-        "uploading" or "stalledUP" or "queuedUP" or "pausedUP" or "forcedUP" or "checkingUP" => "complete",
+        "uploading" or "stalledUP" or "queuedUP" or "pausedUP" or "stoppedUP" or "forcedUP" => "complete",
         // 进行态
         "downloading" or "stalledDL" or "metaDL" or "forcedDL" or "allocating" or "checkingDL"
             or "checkingResumeData" or "moving" => "running",
-        "pausedDL" or "queuedDL" => "paused",
+        "checkingUP" or "queuedDL" => "running",
+        "pausedDL" or "stoppedDL" => "paused",
         "error" or "missingFiles" => "error",
         _ => "pending",
     };

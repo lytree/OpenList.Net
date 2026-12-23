@@ -17,6 +17,12 @@ public sealed class Aria2Tool : IOfflineDownloadTool
     /// <inheritdoc/>
     public bool Enabled => _enabled;
 
+    public async Task<bool?> ProbeAsync(CancellationToken ct)
+    {
+        var result = await CallAsync("aria2.getVersion", string.IsNullOrEmpty(_secret) ? [] : ["token:" + _secret], ct);
+        return result.Ok && result.Result.TryGetProperty("version", out _);
+    }
+
     private readonly HttpClient _http;
     private readonly bool _enabled;
     private readonly string _rpcUrl;

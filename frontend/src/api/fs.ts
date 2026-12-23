@@ -271,6 +271,18 @@ export const fsAddOfflineDownload = (
 ): PEmptyResp => http.post("/fs/add_offline_download", { path, urls, tool, delete_policy })
 
 /** 站点已启用的离线下载工具名（Public 设置派生，未启用时为空数组）。 */
+export interface OfflineCheck {
+  configured: boolean
+  connected?: boolean | null
+  writable: boolean
+  schemes: string[]
+  sharedDirectory: boolean
+  torrentOnly: boolean
+}
+
+export const checkOfflineDownload = (tool: string, path: string): PResp<OfflineCheck> =>
+  http.get<OfflineCheck>("/fs/offline_download_check", { params: { tool, path } })
+
 export const fetchOfflineDownloadTools = (): PResp<string[]> =>
   http.get<string[]>("/public/offline_download_tools")
 
