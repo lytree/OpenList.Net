@@ -1668,6 +1668,267 @@ namespace OpenList.Migrations.Postgres.Migrations
                     b.ToTable("x_media_playlist_items", (string)null);
                 });
 
+            modelBuilder.Entity("OpenList.Media.Domain.MediaRssCandidate", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<DateTimeOffset?>("CompletedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasJsonPropertyName("completed_at");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasJsonPropertyName("created_at");
+
+                    b.Property<string>("DedupeKey")
+                        .IsRequired()
+                        .HasMaxLength(512)
+                        .HasColumnType("character varying(512)")
+                        .HasJsonPropertyName("dedupe_key");
+
+                    b.Property<string>("DownloadTaskId")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasJsonPropertyName("download_task_id");
+
+                    b.Property<string>("DownloadTool")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasJsonPropertyName("download_tool");
+
+                    b.Property<DateTimeOffset?>("DownloadedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasJsonPropertyName("downloaded_at");
+
+                    b.Property<string>("EnclosureUrl")
+                        .HasMaxLength(2048)
+                        .HasColumnType("character varying(2048)")
+                        .HasJsonPropertyName("enclosure_url");
+
+                    b.Property<string>("EntryGuid")
+                        .HasMaxLength(512)
+                        .HasColumnType("character varying(512)")
+                        .HasJsonPropertyName("entry_guid");
+
+                    b.Property<int?>("Episode")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Error")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<long?>("ItemId")
+                        .HasColumnType("bigint")
+                        .HasJsonPropertyName("item_id");
+
+                    b.Property<long?>("LibraryId")
+                        .HasColumnType("bigint")
+                        .HasJsonPropertyName("library_id");
+
+                    b.Property<string>("Link")
+                        .IsRequired()
+                        .HasMaxLength(1024)
+                        .HasColumnType("character varying(1024)");
+
+                    b.Property<string>("MediaKey")
+                        .HasMaxLength(400)
+                        .HasColumnType("character varying(400)")
+                        .HasJsonPropertyName("media_key");
+
+                    b.Property<string>("MediaTitle")
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)")
+                        .HasJsonPropertyName("media_title");
+
+                    b.Property<long?>("OrganizeBatchId")
+                        .HasColumnType("bigint")
+                        .HasJsonPropertyName("organize_batch_id");
+
+                    b.Property<DateTimeOffset?>("PublishedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasJsonPropertyName("published_at");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("ScanPurpose")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasJsonPropertyName("scan_purpose");
+
+                    b.Property<DateTimeOffset?>("ScanStartedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasJsonPropertyName("scan_started_at");
+
+                    b.Property<int?>("Season")
+                        .HasColumnType("integer");
+
+                    b.Property<long?>("Size")
+                        .HasColumnType("bigint");
+
+                    b.Property<int>("StableChecks")
+                        .HasColumnType("integer")
+                        .HasJsonPropertyName("stable_checks");
+
+                    b.Property<string>("StageDirectory")
+                        .HasMaxLength(1024)
+                        .HasColumnType("character varying(1024)")
+                        .HasJsonPropertyName("stage_directory");
+
+                    b.Property<string>("StageSignature")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasJsonPropertyName("stage_signature");
+
+                    b.Property<string>("StagingDirectory")
+                        .HasMaxLength(1024)
+                        .HasColumnType("character varying(1024)")
+                        .HasJsonPropertyName("staging_directory");
+
+                    b.Property<string>("State")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<long>("SubscriptionId")
+                        .HasColumnType("bigint")
+                        .HasJsonPropertyName("subscription_id");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<string>("TitleKey")
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)")
+                        .HasJsonPropertyName("title_key");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasJsonPropertyName("updated_at");
+
+                    b.Property<string>("Version")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("MediaKey");
+
+                    b.HasIndex("SubscriptionId", "DedupeKey")
+                        .IsUnique();
+
+                    b.HasIndex("SubscriptionId", "State");
+
+                    b.ToTable("x_media_rss_candidates", (string)null);
+                });
+
+            modelBuilder.Entity("OpenList.Media.Domain.MediaRssSubscription", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<bool>("AutoDownload")
+                        .HasColumnType("boolean")
+                        .HasJsonPropertyName("auto_download");
+
+                    b.Property<bool>("AutoOrganize")
+                        .HasColumnType("boolean")
+                        .HasJsonPropertyName("auto_organize");
+
+                    b.Property<int>("CheckIntervalMinutes")
+                        .HasColumnType("integer")
+                        .HasJsonPropertyName("check_interval_minutes");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("CursorKey")
+                        .HasMaxLength(512)
+                        .HasColumnType("character varying(512)")
+                        .HasJsonPropertyName("cursor_key");
+
+                    b.Property<DateTimeOffset?>("CursorPublishedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasJsonPropertyName("cursor_published_at");
+
+                    b.Property<string>("DownloadTool")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasJsonPropertyName("download_tool");
+
+                    b.Property<bool>("Enabled")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("ExcludeKeywords")
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)")
+                        .HasJsonPropertyName("exclude_keywords");
+
+                    b.Property<string>("IncludeKeywords")
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)")
+                        .HasJsonPropertyName("include_keywords");
+
+                    b.Property<DateTimeOffset?>("LastCheckedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasJsonPropertyName("last_checked_at");
+
+                    b.Property<string>("LastError")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasJsonPropertyName("last_error");
+
+                    b.Property<long?>("LibraryId")
+                        .HasColumnType("bigint")
+                        .HasJsonPropertyName("library_id");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<string>("Pattern")
+                        .HasMaxLength(400)
+                        .HasColumnType("character varying(400)");
+
+                    b.Property<string>("Preset")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<string>("StagingDirectory")
+                        .HasMaxLength(1024)
+                        .HasColumnType("character varying(1024)")
+                        .HasJsonPropertyName("staging_directory");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Url")
+                        .IsRequired()
+                        .HasMaxLength(1024)
+                        .HasColumnType("character varying(1024)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Enabled");
+
+                    b.HasIndex("Url")
+                        .IsUnique();
+
+                    b.ToTable("x_media_rss_subscriptions", (string)null);
+                });
+
             modelBuilder.Entity("OpenList.Media.Domain.MediaScanLog", b =>
                 {
                     b.Property<long>("Id")
@@ -2188,6 +2449,15 @@ namespace OpenList.Migrations.Postgres.Migrations
                     b.HasOne("OpenList.Media.Domain.MediaOrganizeGroup", null)
                         .WithMany()
                         .HasForeignKey("GroupId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("OpenList.Media.Domain.MediaRssCandidate", b =>
+                {
+                    b.HasOne("OpenList.Media.Domain.MediaRssSubscription", null)
+                        .WithMany()
+                        .HasForeignKey("SubscriptionId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });

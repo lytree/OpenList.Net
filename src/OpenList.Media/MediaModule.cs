@@ -63,6 +63,18 @@ public static class MediaModule
             client.Timeout = TimeSpan.FromSeconds(12);
             client.DefaultRequestHeaders.UserAgent.ParseAdd("OpenList.Net/1.0");
         }).UseMediaProxy(proxy);
+        // RSS 订阅抓取：关闭自动重定向（由 RssFeedFetcher 逐跳校验目的地址），超时 20s。
+        services.AddHttpClient("rss", client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(25);
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("OpenList.Net/1.0 (RSS)");
+        }).ConfigurePrimaryHttpMessageHandler(() =>
+        {
+            var handler = (SocketsHttpHandler)proxy.CreatePrimaryHandler();
+            handler.AllowAutoRedirect = false;
+            handler.ConnectTimeout = TimeSpan.FromSeconds(8);
+            return handler;
+        });
 
         services.AddScoped<IMediaLibraryService, MediaLibraryService>();
         services.AddScoped<IMediaCatalogService, MediaCatalogService>();
@@ -100,6 +112,10 @@ public static class MediaModule
         // 想看（库外作品清单）与「想看 → 下载」：下载那层只依赖离线下载底座，不认识具体工具。
         services.AddScoped<IMediaWantService, MediaWantService>();
         services.AddScoped<IMediaDownloadService, MediaDownloadService>();
+        // RSS 订阅入库（0.9.4）：安全抓取、候选去重、自动下载 / 整理 / 扫描核对。
+        services.AddSingleton<IRssHostResolver, SystemRssHostResolver>();
+        services.AddScoped<IRssFeedFetcher, RssFeedFetcher>();
+        services.AddScoped<IMediaRssService, MediaRssService>();
         // 找资源：只要配置了索引站就能用，返回结果只用于填充下载 URL，不落库。
         services.AddScoped<IResourceSearchService, ResourceSearchService>();
         // 数据清理：孤儿行 / 重复文件 / 单条删除 / 回收站。文件操作走 IFileSystemService + 内部系统身份。
@@ -135,6 +151,8 @@ public static class MediaModule
         services.AddHostedService<MediaFollowCheckHostedService>();
         // 下载状态轮询：把下载器任务状态映射回 x_media_downloads，并在完成后触发扫描。
         services.AddHostedService<MediaDownloadWatchHostedService>();
+        // RSS 订阅：到期检查 + 候选推进（下载 / 稳定 / 整理 / 扫描核对）。
+        services.AddHostedService<MediaRssHostedService>();
         // 观看会话留存清理：天数取自 media_watch_retention_days，0 表示永久保留。
         services.AddHostedService<WatchSessionRetentionHostedService>();
         services.AddHostedService<MediaTrashRetentionHostedService>();

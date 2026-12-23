@@ -126,6 +126,8 @@ public static class BackupSchema
             ["media_follows"] = 30,
             ["media_follow_entries"] = 31,
             ["media_downloads"] = 32,
+            ["media_rss_subscriptions"] = 16,
+            ["media_rss_candidates"] = 33,
             ["backup_plans"] = 35,
             ["backup_runs"] = 36,
             ["jellyfin_clients"] = 38,

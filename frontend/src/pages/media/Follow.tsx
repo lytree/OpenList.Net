@@ -13,6 +13,7 @@ import {
 } from "~/api/media"
 import PersonAvatar from "~/components/PersonAvatar"
 import FilePager from "~/pages/home/Pager"
+import RssSubscriptions from "~/pages/media/RssSubscriptions"
 import { formatTime } from "~/utils/format"
 import { useUserStore } from "~/stores/user"
 import { t } from "~/i18n"
@@ -37,7 +38,7 @@ export default defineComponent({
     const router = useRouter()
     const user = useUserStore()
 
-    const tab = ref<"feed" | "people">("feed")
+    const tab = ref<"feed" | "people" | "rss">("feed")
     const entries = ref<FollowFeedEntry[]>([])
     const total = ref(0)
     const page = ref(1)
@@ -162,9 +163,11 @@ export default defineComponent({
             </span>
           </div>
           <div class="ol-media-title-actions">
-            <UiButton size="small" loading={checking.value} onClick={() => void check()}>
-              {t("media.follow_check")}
-            </UiButton>
+            {tab.value !== "rss" ? (
+              <UiButton size="small" loading={checking.value} onClick={() => void check()}>
+                {t("media.follow_check")}
+              </UiButton>
+            ) : null}
           </div>
         </div>
 
@@ -183,9 +186,20 @@ export default defineComponent({
           >
             {t("media.follow_list")} ({followed.value.length})
           </button>
+          {user.isLogin ? (
+            <button
+              type="button"
+              class={["ol-media-chip-tag", tab.value === "rss" && "is-on"]}
+              onClick={() => (tab.value = "rss")}
+            >
+              {t("media.rss_tab")}
+            </button>
+          ) : null}
         </div>
 
-        {tab.value === "people" ? (
+        {tab.value === "rss" ? (
+          <RssSubscriptions />
+        ) : tab.value === "people" ? (
           followed.value.length === 0 ? (
             <UiEmpty description={t("media.follow_empty")} />
           ) : (

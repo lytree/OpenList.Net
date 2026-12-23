@@ -59,6 +59,7 @@ public static class MediaEndpoints
         g.MapCatalogEndpoints();   // facets / stats / home / persons / tasks
         g.MapMediaTaskEndpoints(); // 任务中心：取消 / 重试扫描与整库刮削
         g.MapFollowEndpoints();    // 关注更新流 / 想看 / 下载
+        g.MapRssEndpoints();       // RSS 订阅入库（0.9.4）
         g.MapResourceSearchEndpoints(); // 找资源：按关键词搜索引站
         g.MapCleanupEndpoints();   // 孤儿 / 重复 / 单条删除 / 回收站
         g.MapTagEndpoints();       // 自定义标签：列表 / 新建 / 删除 / 合并 / 条目标签

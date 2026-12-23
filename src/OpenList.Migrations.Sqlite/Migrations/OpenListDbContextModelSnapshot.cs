@@ -1609,6 +1609,263 @@ namespace OpenList.Migrations.Sqlite.Migrations
                     b.ToTable("x_media_playlist_items", (string)null);
                 });
 
+            modelBuilder.Entity("OpenList.Media.Domain.MediaRssCandidate", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTimeOffset?>("CompletedAt")
+                        .HasColumnType("TEXT")
+                        .HasJsonPropertyName("completed_at");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("TEXT")
+                        .HasJsonPropertyName("created_at");
+
+                    b.Property<string>("DedupeKey")
+                        .IsRequired()
+                        .HasMaxLength(512)
+                        .HasColumnType("TEXT")
+                        .HasJsonPropertyName("dedupe_key");
+
+                    b.Property<string>("DownloadTaskId")
+                        .HasMaxLength(128)
+                        .HasColumnType("TEXT")
+                        .HasJsonPropertyName("download_task_id");
+
+                    b.Property<string>("DownloadTool")
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT")
+                        .HasJsonPropertyName("download_tool");
+
+                    b.Property<DateTimeOffset?>("DownloadedAt")
+                        .HasColumnType("TEXT")
+                        .HasJsonPropertyName("downloaded_at");
+
+                    b.Property<string>("EnclosureUrl")
+                        .HasMaxLength(2048)
+                        .HasColumnType("TEXT")
+                        .HasJsonPropertyName("enclosure_url");
+
+                    b.Property<string>("EntryGuid")
+                        .HasMaxLength(512)
+                        .HasColumnType("TEXT")
+                        .HasJsonPropertyName("entry_guid");
+
+                    b.Property<int?>("Episode")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Error")
+                        .HasMaxLength(500)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long?>("ItemId")
+                        .HasColumnType("INTEGER")
+                        .HasJsonPropertyName("item_id");
+
+                    b.Property<long?>("LibraryId")
+                        .HasColumnType("INTEGER")
+                        .HasJsonPropertyName("library_id");
+
+                    b.Property<string>("Link")
+                        .IsRequired()
+                        .HasMaxLength(1024)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("MediaKey")
+                        .HasMaxLength(400)
+                        .HasColumnType("TEXT")
+                        .HasJsonPropertyName("media_key");
+
+                    b.Property<string>("MediaTitle")
+                        .HasMaxLength(300)
+                        .HasColumnType("TEXT")
+                        .HasJsonPropertyName("media_title");
+
+                    b.Property<long?>("OrganizeBatchId")
+                        .HasColumnType("INTEGER")
+                        .HasJsonPropertyName("organize_batch_id");
+
+                    b.Property<DateTimeOffset?>("PublishedAt")
+                        .HasColumnType("TEXT")
+                        .HasJsonPropertyName("published_at");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ScanPurpose")
+                        .HasMaxLength(16)
+                        .HasColumnType("TEXT")
+                        .HasJsonPropertyName("scan_purpose");
+
+                    b.Property<DateTimeOffset?>("ScanStartedAt")
+                        .HasColumnType("TEXT")
+                        .HasJsonPropertyName("scan_started_at");
+
+                    b.Property<int?>("Season")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("Size")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("StableChecks")
+                        .HasColumnType("INTEGER")
+                        .HasJsonPropertyName("stable_checks");
+
+                    b.Property<string>("StageDirectory")
+                        .HasMaxLength(1024)
+                        .HasColumnType("TEXT")
+                        .HasJsonPropertyName("stage_directory");
+
+                    b.Property<string>("StageSignature")
+                        .HasMaxLength(128)
+                        .HasColumnType("TEXT")
+                        .HasJsonPropertyName("stage_signature");
+
+                    b.Property<string>("StagingDirectory")
+                        .HasMaxLength(1024)
+                        .HasColumnType("TEXT")
+                        .HasJsonPropertyName("staging_directory");
+
+                    b.Property<string>("State")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("SubscriptionId")
+                        .HasColumnType("INTEGER")
+                        .HasJsonPropertyName("subscription_id");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("TitleKey")
+                        .HasMaxLength(300)
+                        .HasColumnType("TEXT")
+                        .HasJsonPropertyName("title_key");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("TEXT")
+                        .HasJsonPropertyName("updated_at");
+
+                    b.Property<string>("Version")
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("MediaKey");
+
+                    b.HasIndex("SubscriptionId", "DedupeKey")
+                        .IsUnique();
+
+                    b.HasIndex("SubscriptionId", "State");
+
+                    b.ToTable("x_media_rss_candidates", (string)null);
+                });
+
+            modelBuilder.Entity("OpenList.Media.Domain.MediaRssSubscription", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("AutoDownload")
+                        .HasColumnType("INTEGER")
+                        .HasJsonPropertyName("auto_download");
+
+                    b.Property<bool>("AutoOrganize")
+                        .HasColumnType("INTEGER")
+                        .HasJsonPropertyName("auto_organize");
+
+                    b.Property<int>("CheckIntervalMinutes")
+                        .HasColumnType("INTEGER")
+                        .HasJsonPropertyName("check_interval_minutes");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("CursorKey")
+                        .HasMaxLength(512)
+                        .HasColumnType("TEXT")
+                        .HasJsonPropertyName("cursor_key");
+
+                    b.Property<DateTimeOffset?>("CursorPublishedAt")
+                        .HasColumnType("TEXT")
+                        .HasJsonPropertyName("cursor_published_at");
+
+                    b.Property<string>("DownloadTool")
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT")
+                        .HasJsonPropertyName("download_tool");
+
+                    b.Property<bool>("Enabled")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("ExcludeKeywords")
+                        .HasMaxLength(2000)
+                        .HasColumnType("TEXT")
+                        .HasJsonPropertyName("exclude_keywords");
+
+                    b.Property<string>("IncludeKeywords")
+                        .HasMaxLength(2000)
+                        .HasColumnType("TEXT")
+                        .HasJsonPropertyName("include_keywords");
+
+                    b.Property<DateTimeOffset?>("LastCheckedAt")
+                        .HasColumnType("TEXT")
+                        .HasJsonPropertyName("last_checked_at");
+
+                    b.Property<string>("LastError")
+                        .HasMaxLength(500)
+                        .HasColumnType("TEXT")
+                        .HasJsonPropertyName("last_error");
+
+                    b.Property<long?>("LibraryId")
+                        .HasColumnType("INTEGER")
+                        .HasJsonPropertyName("library_id");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Pattern")
+                        .HasMaxLength(400)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Preset")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("StagingDirectory")
+                        .HasMaxLength(1024)
+                        .HasColumnType("TEXT")
+                        .HasJsonPropertyName("staging_directory");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Url")
+                        .IsRequired()
+                        .HasMaxLength(1024)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Enabled");
+
+                    b.HasIndex("Url")
+                        .IsUnique();
+
+                    b.ToTable("x_media_rss_subscriptions", (string)null);
+                });
+
             modelBuilder.Entity("OpenList.Media.Domain.MediaScanLog", b =>
                 {
                     b.Property<long>("Id")
@@ -2113,6 +2370,15 @@ namespace OpenList.Migrations.Sqlite.Migrations
                     b.HasOne("OpenList.Media.Domain.MediaOrganizeGroup", null)
                         .WithMany()
                         .HasForeignKey("GroupId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("OpenList.Media.Domain.MediaRssCandidate", b =>
+                {
+                    b.HasOne("OpenList.Media.Domain.MediaRssSubscription", null)
+                        .WithMany()
+                        .HasForeignKey("SubscriptionId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });

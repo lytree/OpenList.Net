@@ -94,6 +94,12 @@ public sealed class OpenListDbContext : DbContext
     public DbSet<MediaItemTag> MediaItemTags => Set<MediaItemTag>();
     /// <summary>想看条目的资源下载记录表。</summary>
     public DbSet<MediaDownload> MediaDownloads => Set<MediaDownload>();
+
+    /// <summary>RSS 订阅来源表（x_media_rss_subscriptions，0.9.4）。</summary>
+    public DbSet<MediaRssSubscription> MediaRssSubscriptions => Set<MediaRssSubscription>();
+
+    /// <summary>RSS 候选记录表（x_media_rss_candidates，0.9.4）。</summary>
+    public DbSet<MediaRssCandidate> MediaRssCandidates => Set<MediaRssCandidate>();
     /// <summary>库外想看作品表（找资源 → 下载 → 入库的起点）。</summary>
     public DbSet<MediaWant> MediaWants => Set<MediaWant>();
     /// <summary>后台任务持久化记录表。</summary>

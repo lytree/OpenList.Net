@@ -285,6 +285,51 @@ internal static class MediaModelConfiguration
             e.Property(w => w.Title).HasMaxLength(512);
             e.Property(w => w.ReleaseDate).HasMaxLength(32);
         });
+        // RSS 订阅入库（0.9.4）：来源与候选；同订阅内去重键唯一，重复拉取 / 并发检查只落一行。
+        b.Entity<MediaRssSubscription>(e =>
+        {
+            e.ToTable(prefix + "media_rss_subscriptions");
+            e.HasKey(s => s.Id);
+            e.HasIndex(s => s.Url).IsUnique();
+            e.HasIndex(s => s.Enabled);
+            e.Property(s => s.Name).HasMaxLength(200).IsRequired();
+            e.Property(s => s.Url).HasMaxLength(1024).IsRequired();
+            e.Property(s => s.IncludeKeywords).HasMaxLength(2000);
+            e.Property(s => s.ExcludeKeywords).HasMaxLength(2000);
+            e.Property(s => s.DownloadTool).HasMaxLength(32);
+            e.Property(s => s.StagingDirectory).HasMaxLength(1024);
+            e.Property(s => s.Preset).HasMaxLength(16).IsRequired();
+            e.Property(s => s.Pattern).HasMaxLength(400);
+            e.Property(s => s.CursorKey).HasMaxLength(512);
+            e.Property(s => s.LastError).HasMaxLength(500);
+        });
+        b.Entity<MediaRssCandidate>(e =>
+        {
+            e.ToTable(prefix + "media_rss_candidates");
+            e.HasKey(c => c.Id);
+            e.HasIndex(c => new { c.SubscriptionId, c.DedupeKey }).IsUnique();
+            e.HasIndex(c => new { c.SubscriptionId, c.State });
+            e.HasIndex(c => c.MediaKey);
+            e.Property(c => c.EntryGuid).HasMaxLength(512);
+            e.Property(c => c.DedupeKey).HasMaxLength(512).IsRequired();
+            e.Property(c => c.Link).HasMaxLength(1024);
+            e.Property(c => c.Title).HasMaxLength(500).IsRequired();
+            e.Property(c => c.EnclosureUrl).HasMaxLength(2048);
+            e.Property(c => c.TitleKey).HasMaxLength(300);
+            e.Property(c => c.MediaTitle).HasMaxLength(300);
+            e.Property(c => c.Version).HasMaxLength(32);
+            e.Property(c => c.MediaKey).HasMaxLength(400);
+            e.Property(c => c.State).HasMaxLength(32).IsRequired();
+            e.Property(c => c.Reason).HasMaxLength(64);
+            e.Property(c => c.Error).HasMaxLength(500);
+            e.Property(c => c.DownloadTool).HasMaxLength(32);
+            e.Property(c => c.StagingDirectory).HasMaxLength(1024);
+            e.Property(c => c.StageDirectory).HasMaxLength(1024);
+            e.Property(c => c.DownloadTaskId).HasMaxLength(128);
+            e.Property(c => c.StageSignature).HasMaxLength(128);
+            e.Property(c => c.ScanPurpose).HasMaxLength(16);
+            e.HasOne<MediaRssSubscription>().WithMany().HasForeignKey(c => c.SubscriptionId).OnDelete(DeleteBehavior.Cascade);
+        });
         // Jellyfin 客户端验证记录（0.9.3）：只供管理台留档，不参与播放 / 认证决策。
         b.Entity<JellyfinClientRecord>(e =>
         {

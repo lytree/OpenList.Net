@@ -2798,3 +2798,229 @@ html.dark .olm-side {
   .ol-media-card-sub { align-self: start; flex-wrap: wrap; }
   .ol-media-play { display: none; }
 }
+
+/* ============================================================================
+ * RSS 订阅入库（/media/follow → RSS 订阅页签）
+ * 订阅卡片 → 试读 / 检查结果面板 → 候选记录列表；弹层内为订阅配置表单。
+ * ========================================================================== */
+
+.ol-rss {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ol-space-3);
+}
+
+.ol-rss-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ol-space-2);
+  flex-wrap: wrap;
+}
+
+.ol-rss-heading {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ol-text);
+}
+
+.ol-rss-toolbar-actions,
+.ol-rss-sub-actions,
+.ol-rss-candidate-actions,
+.ol-rss-panel-tags,
+.ol-rss-candidate-filters {
+  display: flex;
+  align-items: center;
+  gap: var(--ol-space-2);
+  flex-wrap: wrap;
+}
+
+.ol-rss-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ol-space-2);
+}
+
+.ol-rss-sub {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: var(--ol-space-3);
+  background: var(--ol-bg-surface);
+  border: 1px solid var(--ol-border);
+  border-radius: var(--ol-radius-lg);
+}
+
+.ol-rss-sub.is-selected {
+  border-color: var(--ol-brand);
+}
+
+.ol-rss-sub-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--ol-space-2);
+  flex-wrap: wrap;
+}
+
+.ol-rss-sub-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.ol-rss-sub-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ol-text);
+}
+
+.ol-rss-sub-url {
+  font-size: 12px;
+  color: var(--ol-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ol-rss-sub-meta {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--ol-text-secondary);
+}
+
+.ol-rss-sub-counts {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.ol-rss-error {
+  font-size: 12px;
+  color: var(--ol-danger, #d03050);
+  overflow-wrap: anywhere;
+}
+
+.ol-rss-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: var(--ol-space-3);
+  background: var(--ol-bg-surface);
+  border: 1px solid var(--ol-border-subtle);
+  border-radius: var(--ol-radius-lg);
+}
+
+.ol-rss-panel.is-inline {
+  max-height: 300px;
+  overflow: auto;
+}
+
+.ol-rss-panel-head,
+.ol-rss-candidates-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ol-space-2);
+  flex-wrap: wrap;
+}
+
+.ol-rss-panel-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ol-text);
+}
+
+.ol-rss-panel-hint {
+  font-size: 12px;
+  color: var(--ol-text-secondary);
+}
+
+.ol-rss-entries {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ol-rss-entry {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 0;
+  border-top: 1px solid var(--ol-border-subtle);
+}
+
+.ol-rss-entry-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.ol-rss-entry-title,
+.ol-rss-candidate-title {
+  font-size: 13px;
+  color: var(--ol-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ol-rss-entry-meta,
+.ol-rss-candidate-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--ol-text-secondary);
+}
+
+.ol-rss-reason {
+  color: var(--ol-text-secondary);
+}
+
+.ol-rss-candidates {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: var(--ol-space-3);
+  background: var(--ol-bg-surface);
+  border: 1px solid var(--ol-border-subtle);
+  border-radius: var(--ol-radius-lg);
+}
+
+.ol-rss-candidate-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.ol-rss-candidate {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ol-space-3);
+  padding: 10px 0;
+  border-top: 1px solid var(--ol-border-subtle);
+}
+
+.ol-rss-candidate-main {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+}
+
+.ol-rss-url-row {
+  display: flex;
+  align-items: center;
+  gap: var(--ol-space-2);
+}
