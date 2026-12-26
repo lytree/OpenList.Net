@@ -100,6 +100,8 @@ public partial class DashboardViewModel : ViewModelBase
     private string _coreVersionText = "";
 
     [ObservableProperty] private VersionEntry? _selectedRcloneVersion;
+    [ObservableProperty] private bool _rcloneBusy;
+    [ObservableProperty] private string _rcloneStatusText = "";
 
     public bool HasCoreVersion => !string.IsNullOrEmpty(CoreVersionText);
 
@@ -177,6 +179,8 @@ public partial class DashboardViewModel : ViewModelBase
             // 切回主页时重读一次本机凭据：密码可能是在设置页之外被改掉的
             //（例如网页端改密、核心重启后从日志读到新的初始密码）。
             RefreshCredentials();
+            // rclone 可能刚在设置页完成安装/更新，回到主页时同步版本显示。
+            _ = RefreshRcloneVersionAsync();
             _timer.Start();
         }
         else _timer.Stop();
@@ -575,9 +579,7 @@ public partial class DashboardViewModel : ViewModelBase
     private async Task LoadVersionsAsync()
     {
         CoreVersionText = GetCoreVersion();
-        _rcloneVersion = await GetRcloneVersionAsync();
-        OnPropertyChanged(nameof(RcloneVersionText));
-        OnPropertyChanged(nameof(HasRcloneVersion));
+        await RefreshRcloneVersionAsync();
 
         var rcloneReleases = await _updater.ListReleasesAsync("rclone/rclone");
         RcloneVersions.Clear();
@@ -597,33 +599,46 @@ public partial class DashboardViewModel : ViewModelBase
         catch { return ""; }
     }
 
-    /// <summary>取 rclone 版本首行；不可用时返回空串（显示层渲染为"未安装"）。</summary>
-    private async Task<string> GetRcloneVersionAsync()
+    /// <summary>刷新 rclone 版本显示；不可用时置空（<see cref="RcloneVersionText"/> 渲染为"未安装"）。</summary>
+    private async Task RefreshRcloneVersionAsync()
     {
-        try
-        {
-            var psi = new ProcessStartInfo
-            {
-                FileName = _settings.RclonePath,
-                Arguments = "version",
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                RedirectStandardOutput = true,
-            };
-            using var p = Process.Start(psi)!;
-            var first = await p.StandardOutput.ReadLineAsync();
-            await p.WaitForExitAsync(new CancellationTokenSource(8000).Token);
-            return first?.Trim() ?? "";
-        }
-        catch { return ""; }
+        var version = await _rclone.GetVersionAsync() ?? "";
+        if (version == _rcloneVersion) return;
+        _rcloneVersion = version;
+        OnPropertyChanged(nameof(RcloneVersionText));
+        OnPropertyChanged(nameof(HasRcloneVersion));
     }
 
+    /// <summary>下载安装所选版本（未选则最新版）到桌面端托管目录，完成后刷新区块显示。</summary>
     [RelayCommand]
-    private void UpdateRclone() => OpenSelected(SelectedRcloneVersion);
-
-    private static void OpenSelected(VersionEntry? entry)
+    private async Task UpdateRcloneAsync()
     {
-        if (entry is not null) UpdateChecker.OpenUrl(entry.Url);
+        if (RcloneBusy) return;
+        RcloneBusy = true;
+        RcloneStatusText = Localizer.Get("dash.rcloneInstalling");
+        try
+        {
+            var progress = new Progress<string>(p => RcloneStatusText = p);
+            var result = await _rclone.InstallAsync(SelectedRcloneVersion?.Tag, progress);
+            if (result.Success)
+            {
+                await RefreshRcloneVersionAsync();
+                RcloneStatusText = Localizer.Format("dash.rcloneInstalled", result.Tag);
+                _notify.Notify("dash.rcloneInstalledTitle", "dash.rcloneInstalledBody",
+                    NoticeLevel.Success, result.Tag);
+            }
+            else
+            {
+                var error = result.Error ?? "";
+                RcloneStatusText = Localizer.Format("dash.rcloneInstallFailed", error);
+                _notify.Notify("dash.rcloneInstallFailedTitle", "dash.rcloneInstallFailed",
+                    NoticeLevel.Warning, error);
+            }
+        }
+        finally
+        {
+            RcloneBusy = false;
+        }
     }
 
     // ---------------- 文档链接 ----------------

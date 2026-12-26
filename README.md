@@ -37,7 +37,7 @@
 | 客户端 | 说明 |
 |---|---|
 | **Web SPA**（`frontend/`） | Vue 3 + TSX（`vue-jsx`），三套界面：`/media/**` 媒体门面（公开，默认落地页，游客准入由 `media_guest_access` 控制）、`/files/**` 文件门面（默认需登录，`home_guest_access` 可放开只读）、`/@manage/**` 管理台 |
-| **桌面端**（`src/OpenList.Desktop`） | Avalonia 12：托管核心子进程、托盘图标、rclone WebDAV 挂载管理、实时日志、更新检查；不提供文件管理 UI |
+| **桌面端**（`src/OpenList.Desktop`） | Avalonia 12：托管核心子进程、托盘图标、rclone 安装与 WebDAV 挂载管理、实时日志、更新检查；不提供文件管理 UI |
 | **运维 CLI**（`src/OpenList.Cli`） | `openlist` 命令直连数据库，Web 层不可用时也能改密 / 禁用存储 / 排障 |
 
 ### 认证与安全
@@ -138,6 +138,22 @@ openlist cancel2fa <username>
 openlist doctor                       # 配置 / 数据库 / 迁移 / 管理员 / 存储 / 服务端 / 日志 / 端口体检
 openlist diagnostics [--output <zip>] # 诊断包：report.json + 脱敏配置 + 最近日志
 openlist version
+```
+
+#### Rclone 本地挂载
+
+桌面端负责 rclone 的安装、接入与运行控制：
+
+- **安装**：主页「Rclone 管理」或「设置 → Rclone 存储」可一键安装 / 更新。桌面端从 GitHub Release 下载当前平台与架构的 rclone，解压到用户数据目录下的 `rclone/`（Windows 为 `%APPDATA%\OpenList.Desktop\rclone\`）并自动切换过去；也可以使用 PATH 中的 `rclone`，或在设置中填写自定义可执行文件路径。
+- **接入**：「挂载」页新增远程时自动填入本机核心的 WebDAV 地址（`http://127.0.0.1:<端口>/dav`）与管理员凭据，可用「测试连接」执行 `rclone lsd` 验证。
+- **运行**：每个挂载项对应一个 `rclone mount :webdav,url=...:` 子进程，由桌面端启动 / 卸载；开启自动挂载后，核心就绪时自动挂起，退出桌面端时统一停止。Windows 需要预先安装 [WinFsp](https://github.com/winfsp/winfsp/releases)。
+- **手动命令**（不使用桌面端时）：
+
+```bash
+rclone obscure <password>
+rclone mount :webdav,url=http://127.0.0.1:5244/dav: X: \
+  --webdav-vendor other --vfs-cache-mode full \
+  --webdav-user admin --webdav-pass <obscured>
 ```
 
 ### 发布打包

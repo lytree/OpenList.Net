@@ -273,7 +273,7 @@
               <StackPanel Spacing="10">
                 <StackPanel Spacing="5">
                   <TextBlock Classes="eyebrow" Text="{DynamicResource L.dash.rclone}" />
-                  <Border Classes="tag" HorizontalAlignment="Left" IsVisible="{Binding HasRcloneVersion}">
+                  <Border Classes="tag" HorizontalAlignment="Left">
                     <TextBlock Text="{Binding RcloneVersionText}" FontSize="11"
                                FontFamily="{DynamicResource Font.Mono}"
                                Foreground="{DynamicResource Brush.TextSecondary}" />
@@ -283,12 +283,14 @@
                           PlaceholderText="{DynamicResource L.dash.selectVersion}"
                           HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" FontSize="12" />
                 <Button Classes="btn btn-primary" Command="{Binding UpdateRcloneCommand}"
+                        IsEnabled="{Binding !RcloneBusy}"
                         HorizontalAlignment="Stretch">
                   <StackPanel Orientation="Horizontal" Spacing="6">
                     <Path Classes="icon white" Data="{StaticResource I.Download}" Width="13" Height="13" />
-                    <TextBlock Text="{DynamicResource L.dash.update}" />
+                    <TextBlock Text="{DynamicResource L.dash.installUpdate}" />
                   </StackPanel>
                 </Button>
+                <TextBlock Text="{Binding RcloneStatusText}" Classes="muted" FontSize="11" TextWrapping="Wrap" />
               </StackPanel>
             </Border>
 

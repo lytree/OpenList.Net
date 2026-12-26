@@ -384,6 +384,29 @@
               <TextBlock Classes="card-title" Text="{DynamicResource L.set.rcloneTitle}" FontSize="15" VerticalAlignment="Center" />
             </StackPanel>
             <Border Classes="field">
+              <StackPanel Spacing="10">
+                <TextBlock Text="{Binding RcloneStatusText}" FontSize="12" TextWrapping="Wrap"
+                           Foreground="{DynamicResource Brush.TextMain}" />
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                  <Button Classes="btn btn-secondary" Command="{Binding RefreshRcloneStatusCommand}"
+                          IsEnabled="{Binding !RcloneBusy}">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                      <Path Classes="icon secondary" Data="{StaticResource I.RefreshCw}" Width="13" Height="13" />
+                      <TextBlock Text="{DynamicResource L.set.rcloneCheck}" />
+                    </StackPanel>
+                  </Button>
+                  <Button Classes="btn btn-primary" Command="{Binding InstallRcloneCommand}"
+                          IsEnabled="{Binding !RcloneBusy}">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                      <Path Classes="icon white" Data="{StaticResource I.Download}" Width="13" Height="13" />
+                      <TextBlock Text="{DynamicResource L.set.rcloneInstall}" />
+                    </StackPanel>
+                  </Button>
+                </StackPanel>
+                <TextBlock Text="{Binding RcloneInstallStatus}" Classes="muted" TextWrapping="Wrap" FontSize="12" />
+              </StackPanel>
+            </Border>
+            <Border Classes="field">
               <StackPanel Spacing="8">
                 <TextBlock Text="{DynamicResource L.set.rclonePath}" FontSize="12" FontWeight="SemiBold"
                            Foreground="{DynamicResource Brush.TextMain}" />
@@ -394,7 +417,7 @@
                 </Button>
               </StackPanel>
             </Border>
-            <TextBlock Classes="muted" Text="{DynamicResource L.set.rcloneNote}" />
+            <TextBlock Classes="muted" Text="{DynamicResource L.set.rcloneNote}" TextWrapping="Wrap" />
           </StackPanel>
         </Border>
       </StackPanel>

@@ -65,6 +65,10 @@ public partial class MountsViewModel : ViewModelBase
     [ObservableProperty] private int _statusFilterIndex; // 0=所有状态 1=已挂载 2=未挂载
     [ObservableProperty] private bool _winFspInstalled;
     [ObservableProperty] private bool _winFspTipVisible;
+    [ObservableProperty] private bool _rcloneInstalled;
+    [ObservableProperty] private bool _rcloneMissing;
+    [ObservableProperty] private string _rcloneVersionText = "";
+    [ObservableProperty] private bool _rcloneBusy;
 
     public ObservableCollection<MountItemViewModel> Items { get; } = [];
 
@@ -81,6 +85,7 @@ public partial class MountsViewModel : ViewModelBase
         _log = log;
         _notify = notify;
         _rclone.Changed += () => Dispatcher.UIThread.Post(RefreshStatus);
+        _rclone.Installed += () => Dispatcher.UIThread.Post(() => _ = RefreshRcloneAsync());
         foreach (var m in settings.Mounts)
             Items.Add(new MountItemViewModel(Clone(m)) { IsRunning = _rclone.IsRunning(m.Name) });
         Items.CollectionChanged += (_, _) => ApplyFilter();
@@ -89,6 +94,47 @@ public partial class MountsViewModel : ViewModelBase
         WinFspInstalled = DetectWinFsp();
         WinFspTipVisible = !WinFspInstalled && !settings.WinFspTipDismissed;
         ApplyFilter();
+        _ = RefreshRcloneAsync();
+    }
+
+    /// <summary>检测 rclone 是否可用，缺失时显示自动安装提示条。</summary>
+    private async Task RefreshRcloneAsync()
+    {
+        var version = await _rclone.GetVersionAsync();
+        RcloneInstalled = version is not null;
+        RcloneMissing = version is null;
+        RcloneVersionText = version is null ? "" : Localizer.Format("mount.rcloneVersion", version);
+    }
+
+    [RelayCommand]
+    private async Task InstallRcloneAsync()
+    {
+        if (RcloneBusy) return;
+        RcloneBusy = true;
+        StatusText = Localizer.Get("mount.rcloneInstalling");
+        try
+        {
+            var progress = new Progress<string>(p => StatusText = p);
+            var result = await _rclone.InstallAsync(null, progress);
+            if (result.Success)
+            {
+                await RefreshRcloneAsync();
+                StatusText = Localizer.Format("mount.rcloneInstalled", result.Tag);
+                _notify.Notify("notify.rcloneInstalledTitle", "dash.rcloneInstalledBody",
+                    NoticeLevel.Success, result.Tag);
+            }
+            else
+            {
+                var error = result.Error ?? "";
+                StatusText = Localizer.Format("mount.rcloneInstallFailed", error);
+                _notify.Notify("notify.rcloneInstallFailedTitle", "dash.rcloneInstallFailed",
+                    NoticeLevel.Warning, error);
+            }
+        }
+        finally
+        {
+            RcloneBusy = false;
+        }
     }
 
     private void OnRunningChanged()
@@ -162,10 +208,13 @@ public partial class MountsViewModel : ViewModelBase
     [RelayCommand]
     private void Add()
     {
+        // 默认接入本机 OpenList 核心：端口跟随设置，凭据用桌面端记住的管理员账号。
         var item = new MountItemViewModel
         {
             EditName = $"remote{Items.Count + 1}",
-            EditUrl = "http://127.0.0.1:5244/dav",
+            EditUrl = $"http://127.0.0.1:{_settings.HttpPort}/dav",
+            EditUsername = string.IsNullOrWhiteSpace(_settings.AdminUsername) ? "admin" : _settings.AdminUsername,
+            EditPassword = _settings.AdminPassword ?? "",
             EditMountPoint = OperatingSystem.IsWindows() ? "X:" : "/mnt/openlist",
         };
         Items.Add(item);
@@ -243,7 +292,22 @@ public partial class MountsViewModel : ViewModelBase
         else
         {
             StatusText = Localizer.Format("mount.mountFailed", item.Name);
+            // 失败可能是 rclone 尚未安装：刷新一下，好让安装提示条出现。
+            await RefreshRcloneAsync();
         }
+    }
+
+    [RelayCommand]
+    private async Task TestAsync(MountItemViewModel? item)
+    {
+        if (item is null) return;
+        StatusText = Localizer.Format("mount.testing", item.Name);
+        var result = await _rclone.TestAsync(item.Config);
+        var detail = result.Output.Replace('\r', ' ').Replace('\n', ' ').Trim();
+        if (detail.Length > 200) detail = detail[..200] + "…";
+        StatusText = result.Success
+            ? Localizer.Format("mount.testOk", detail)
+            : Localizer.Format("mount.testFailed", detail);
     }
 
     [RelayCommand]

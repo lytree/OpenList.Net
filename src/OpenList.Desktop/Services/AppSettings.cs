@@ -134,6 +134,9 @@ public sealed class AppSettings
         }
     }
 
+    /// <summary>应用数据目录（设置文件、桌面端托管的 rclone 等都放在这里）。</summary>
+    public static string DataDirectory => DirPath;
+
     private static string FilePath => Path.Combine(DirPath, "settings.json");
 
     /// <summary>

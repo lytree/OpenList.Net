@@ -1,5 +1,6 @@
 using Avalonia.Controls;
 using Avalonia.Platform.Storage;
+using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using OpenList.Desktop.Localization;
@@ -21,6 +22,7 @@ public partial class SettingsViewModel : ViewModelBase
     private readonly LogEventBus _log;
     private readonly OpenListApiClient _api;
     private readonly DatabaseMigrationService _migration;
+    private readonly RcloneService _rclone;
 
     /// <summary>避免失败回滚 / 初始化时给 LaunchOnSystemStartup 赋值反过来再次触发应用逻辑。</summary>
     private bool _syncingAutostart;
@@ -51,6 +53,10 @@ public partial class SettingsViewModel : ViewModelBase
     [ObservableProperty] private bool _launchOnSystemStartup;
     [ObservableProperty] private bool _autoLogin = true;
     [ObservableProperty] private string _rclonePath = "rclone";
+    [ObservableProperty] private bool _rcloneBusy;
+    [ObservableProperty] private string _rcloneInstallStatus = "";
+    private string _rcloneVersion = "";
+    private string _rcloneResolvedPath = "";
     [ObservableProperty] private string _statusText = "";
     [ObservableProperty] private string _settingsPathText;
     [ObservableProperty] private LanguageOption? _selectedLanguage;
@@ -68,11 +74,22 @@ public partial class SettingsViewModel : ViewModelBase
     public bool Tab1Visible => SelectedTabIndex == 1;
     public bool Tab2Visible => SelectedTabIndex == 2;
 
+    /// <summary>rclone 检测结果文案：已安装显示版本与解析到的可执行文件路径，未安装给出安装提示。</summary>
+    public string RcloneStatusText => string.IsNullOrEmpty(_rcloneVersion)
+        ? Localizer.Get("set.rcloneNotInstalled")
+        : Localizer.Format("set.rcloneInstalled", _rcloneVersion, _rcloneResolvedPath);
+
     partial void OnSelectedTabIndexChanged(int value)
     {
         OnPropertyChanged(nameof(Tab0Visible));
         OnPropertyChanged(nameof(Tab1Visible));
         OnPropertyChanged(nameof(Tab2Visible));
+        if (value == 1)
+        {
+            // 主页也可能触发过安装：切回本页时以已保存设置为准并重新检测。
+            RclonePath = _settings.RclonePath;
+            _ = RefreshRcloneStatusAsync();
+        }
     }
 
     /// <summary>语言下拉数据源。</summary>
@@ -93,13 +110,14 @@ public partial class SettingsViewModel : ViewModelBase
 
     public SettingsViewModel(
         AppSettings settings, OpenListCoreService core, LogEventBus log, OpenListApiClient api,
-        DatabaseMigrationService migration)
+        DatabaseMigrationService migration, RcloneService rclone)
     {
         _settings = settings;
         _core = core;
         _log = log;
         _api = api;
         _migration = migration;
+        _rclone = rclone;
         _coreExePath = settings.CoreExePath;
         _dataDir = settings.DataDir;
         _httpPort = settings.HttpPort;
@@ -126,6 +144,21 @@ public partial class SettingsViewModel : ViewModelBase
         _settingsPathText = AppSettings.SettingsFilePath;
         _selectedLanguage = Localizer.Languages.FirstOrDefault(l => l.Code == Localizer.Instance.Language)
                             ?? Localizer.Languages[0];
+        _rclone.Installed += OnRcloneInstalled;
+        _ = RefreshRcloneStatusAsync();
+    }
+
+    /// <summary>其他页面（主页 / 挂载页）安装了 rclone 后，同步本页的路径与状态。</summary>
+    private void OnRcloneInstalled()
+    {
+        void Apply()
+        {
+            RclonePath = _settings.RclonePath;
+            _ = RefreshRcloneStatusCoreAsync(clearInstallStatus: false);
+        }
+
+        if (Dispatcher.UIThread.CheckAccess()) Apply();
+        else Dispatcher.UIThread.Post(Apply);
     }
 
     /// <summary>
@@ -232,7 +265,58 @@ public partial class SettingsViewModel : ViewModelBase
             AllowMultiple = false,
         });
         if (files.Count > 0)
+        {
             RclonePath = files[0].Path.LocalPath;
+            _ = RefreshRcloneStatusAsync();
+        }
+    }
+
+    [RelayCommand]
+    private Task RefreshRcloneStatusAsync() => RefreshRcloneStatusCoreAsync(clearInstallStatus: true);
+
+    private async Task RefreshRcloneStatusCoreAsync(bool clearInstallStatus)
+    {
+        var exe = _rclone.ResolveExecutable(RclonePath);
+        var version = await _rclone.GetVersionAsync(exe);
+        _rcloneVersion = version ?? "";
+        _rcloneResolvedPath = exe;
+        OnPropertyChanged(nameof(RcloneStatusText));
+        if (clearInstallStatus) RcloneInstallStatus = "";
+    }
+
+    /// <summary>下载并安装最新版 rclone 到用户数据目录；完成后自动切换到该可执行文件。</summary>
+    [RelayCommand]
+    private async Task InstallRcloneAsync()
+    {
+        if (RcloneBusy) return;
+        RcloneBusy = true;
+        RcloneInstallStatus = Localizer.Get("set.rcloneInstalling");
+        try
+        {
+            var progress = new Progress<string>(p => RcloneInstallStatus = p);
+            var result = await _rclone.InstallAsync(null, progress);
+            if (result.Success)
+            {
+                RclonePath = _settings.RclonePath;
+                var version = await _rclone.GetVersionAsync(result.Path);
+                _rcloneVersion = version ?? "";
+                _rcloneResolvedPath = result.Path;
+                OnPropertyChanged(nameof(RcloneStatusText));
+                RcloneInstallStatus = Localizer.Format("set.rcloneInstallDone", result.Tag, result.Path);
+                StatusText = RcloneInstallStatus;
+                _log.Info(LogSources.Settings, RcloneInstallStatus);
+            }
+            else
+            {
+                RcloneInstallStatus = Localizer.Format("set.rcloneInstallFailed", result.Error ?? "");
+                StatusText = RcloneInstallStatus;
+                _log.Error(LogSources.Settings, RcloneInstallStatus);
+            }
+        }
+        finally
+        {
+            RcloneBusy = false;
+        }
     }
 
     [RelayCommand]
@@ -282,6 +366,7 @@ public partial class SettingsViewModel : ViewModelBase
         _settings.Language = Localizer.Instance.Language;
         _settings.LaunchOnSystemStartup = LaunchOnSystemStartup;
         _settings.Save();
+        _ = RefreshRcloneStatusAsync();
 
         // 开机自启：幂等再落一次注册表（开关切换时已即时生效，这里兜底修正旧路径 / 被拦截后重试）。
         if (AutostartHelper.IsSupported && !TryApplyAutostart(LaunchOnSystemStartup, out var autostartError))
@@ -315,6 +400,7 @@ public partial class SettingsViewModel : ViewModelBase
         CloseToTray = _settings.CloseToTray;
         AutoLogin = _settings.AutoLogin;
         RclonePath = _settings.RclonePath;
+        _ = RefreshRcloneStatusAsync();
         var db = _settings.Database;
         SelectedDatabaseType = DatabaseTypes.FirstOrDefault(o => o.Value == (db.IsPostgres ? "postgres" : "sqlite"))
                                ?? DatabaseTypes[0];
