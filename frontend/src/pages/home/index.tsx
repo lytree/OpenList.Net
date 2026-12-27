@@ -1066,7 +1066,9 @@ export default defineComponent({
                       <span class="ol-file-name" style={focused(obj) ? {outline:"2px solid var(--ol-primary)"} : undefined} data-result-path={files.objPath(obj)} tabindex={-1} onClick={() => openObj(obj)}>
                         <ThumbIcon obj={obj} size={24} iconSize={16} />
                         <FileName obj={obj} />
-                        <span class="ol-mist-file-type">{obj.is_dir ? t("home.preview.kind.folder") : obj.name.includes(".") ? obj.name.split(".").pop()?.toUpperCase() : t("home.preview.kind.unknown")}</span>
+                        {!obj.is_dir && (
+                          <span class="ol-mist-file-type">{obj.name.includes(".") ? obj.name.split(".").pop()?.toUpperCase() : t("home.preview.kind.unknown")}</span>
+                        )}
                       </span>
                     )
                   },

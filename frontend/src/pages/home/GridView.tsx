@@ -6,7 +6,6 @@ import { downloadLink } from "~/utils/link"
 import { pathJoin } from "~/utils/path"
 import FileName from "./FileName"
 import { VideoPlay } from "~/ui/icons"
-import { t } from "~/i18n"
 import { kindColor, kindIcon, kindOf } from "~/pages/home/kind"
 
 /**
@@ -171,7 +170,7 @@ export default defineComponent({
                   )}
                 </div>
                 <div class="ol-grid-name"><span class="ol-grid-title"><FileName obj={obj} /></span>
-                  <span class="ol-grid-type">{obj.is_dir ? t("home.mist_folder") : humanSize(obj.size)}</span>
+                  {!obj.is_dir && <span class="ol-grid-type">{humanSize(obj.size)}</span>}
                   {props.mediaLabel?.(obj) && <button type="button" class="ol-display-link" title={props.mediaLabel(obj)} onClick={e => {
                     e.stopPropagation()
                     props.openMedia?.(obj)
