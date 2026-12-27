@@ -3,7 +3,7 @@ import { defineComponent, onMounted, onUnmounted, ref } from "vue"
 import { useNavDrawer } from "~/composables/useNavDrawer"
 import { RouterLink, RouterView, useRoute, useRouter } from "vue-router"
 import { UiButton, UiDropdown, UiDropdownItem, UiDropdownMenu, UiIcon, UiTooltip } from "~/ui"
-import { Film, FolderOpened, Fold, Expand, HomeFilled, Menu, Moon, Search, Setting, Sunny, User } from "~/ui/icons"
+import { Film, FolderOpened, Fold, Expand, HomeFilled, List, Menu, Moon, Search, Setting, Sunny, User } from "~/ui/icons"
 import AccountMenu from "~/components/AccountMenu"
 import TaskCenterPopover from "~/components/TaskCenterPopover"
 import { availableLanguages, locale, setLocale, t } from "~/i18n"
@@ -90,56 +90,6 @@ export default defineComponent({
           onClick={() => (navOpen.value = false)}
         />
 
-        <aside id="olm-side-panel" ref={panel} class={["olm-side", navOpen.value && "is-open"]}>
-          <div class="olm-side-head">
-            <RouterLink to="/media" class="olm-brand" title={settings.siteTitle}>
-              {settings.logo ? (
-                <img class="olm-logo" src={settings.logo} alt={settings.siteTitle} />
-              ) : (
-                <>
-                  <span class="olm-logo-mark">{(settings.siteTitle || "O").slice(0, 1)}</span>
-                  <span class="olm-site">{settings.siteTitle}</span>
-                </>
-              )}
-            </RouterLink>
-            <button
-              type="button"
-              class="olm-rail-toggle"
-              title={collapsed.value ? t("global.expand_nav") : t("global.collapse_nav")}
-              aria-label={collapsed.value ? t("global.expand_nav") : t("global.collapse_nav")}
-              onClick={toggleRail}
-            >
-              <UiIcon>{collapsed.value ? <Expand /> : <Fold />}</UiIcon>
-            </button>
-          </div>
-
-          <div class="olm-side-scroll">
-            <MediaNav />
-          </div>
-
-          {(user.isLogin || settings.homeGuestAccess) && (
-            <div class="olm-side-foot">
-              {/* 底部放两条跳转：资源库（`/files`，回磁盘看原貌）在上，管理（`/@manage`，
-                  改配置）在下。它们都不是媒体导航里的「栏目」，所以不和左栏那列内容混排。 */}
-              <RouterLink to="/files" class="olm-side-link" title={t("media.tab_resources")}>
-                <UiIcon class="olm-nav-icon">
-                  <FolderOpened />
-                </UiIcon>
-                <span class="olm-nav-label">{t("media.tab_resources")}</span>
-              </RouterLink>
-              {user.isLogin && (
-                <RouterLink to="/@manage" class="olm-side-link" title={t("global.nav_manage")}>
-                  <UiIcon class="olm-nav-icon">
-                    <Setting />
-                  </UiIcon>
-                  <span class="olm-nav-label">{t("global.nav_manage")}</span>
-                </RouterLink>
-              )}
-            </div>
-          )}
-        </aside>
-
-        <div class="olm-main">
           <header class="olm-header">
             <div class="olm-header-inner">
               <UiButton
@@ -157,7 +107,8 @@ export default defineComponent({
               </UiButton>
 
               {/* 窄屏左栏是抽屉，品牌在这条工具条上补一份（桌面隐藏）。 */}
-              <span class="olm-header-brand">{settings.siteTitle}</span>
+              <RouterLink to="/media" class="olm-header-brand olm-mist-brand" title={settings.siteTitle}>{settings.logo ? <img class="olm-logo" src={settings.logo} alt={settings.siteTitle} /> : <><span class="olm-mist-logo-mark" aria-hidden="true"><UiIcon size={20}><List /></UiIcon></span><span class="olm-mist-site">{settings.siteTitle}</span></>}</RouterLink>
+              <button type="button" class="olm-mist-rail-toggle olm-rail-toggle" title={collapsed.value ? t("global.expand_nav") : t("global.collapse_nav")} aria-label={collapsed.value ? t("global.expand_nav") : t("global.collapse_nav")} aria-expanded={!collapsed.value} onClick={toggleRail}><UiIcon>{collapsed.value ? <Expand /> : <Fold />}</UiIcon></button>
               <span class="olm-mist-library-label">{t("media.tab_libraries")}</span>
 
               {/* 全局搜索的常驻入口：左栏里也有「搜索」，但那条要滚到底部才看得到；
@@ -210,6 +161,58 @@ export default defineComponent({
               </div>
             </div>
           </header>
+
+        <aside id="olm-side-panel" ref={panel} class={["olm-side", navOpen.value && "is-open"]}>
+          <div class="olm-side-head">
+            <RouterLink to="/media" class="olm-brand" title={settings.siteTitle}>
+              {settings.logo ? (
+                <img class="olm-logo" src={settings.logo} alt={settings.siteTitle} />
+              ) : (
+                <>
+                  <span class="olm-logo-mark">{(settings.siteTitle || "O").slice(0, 1)}</span>
+                  <span class="olm-site">{settings.siteTitle}</span>
+                </>
+              )}
+            </RouterLink>
+            <button
+              type="button"
+              class="olm-rail-toggle"
+              title={collapsed.value ? t("global.expand_nav") : t("global.collapse_nav")}
+              aria-label={collapsed.value ? t("global.expand_nav") : t("global.collapse_nav")}
+              onClick={toggleRail}
+            >
+              <UiIcon>{collapsed.value ? <Expand /> : <Fold />}</UiIcon>
+            </button>
+          </div>
+
+          <div class="olm-side-scroll">
+            <MediaNav />
+          </div>
+
+          {(user.isLogin || settings.homeGuestAccess) && (
+            <div class="olm-side-foot">
+              {/* 底部放两条跳转：资源库（`/files`，回磁盘看原貌）在上，管理（`/@manage`，
+                  改配置）在下。它们都不是媒体导航里的「栏目」，所以不和左栏那列内容混排。 */}
+              <RouterLink to="/files" class="olm-side-link" title={t("media.tab_resources")}>
+                <UiIcon class="olm-nav-icon">
+                  <FolderOpened />
+                </UiIcon>
+                <span class="olm-nav-label">{t("media.tab_resources")}</span>
+              </RouterLink>
+              {user.isLogin && (
+                <RouterLink to="/@manage" class="olm-side-link" title={t("global.nav_manage")}>
+                  <UiIcon class="olm-nav-icon">
+                    <Setting />
+                  </UiIcon>
+                  <span class="olm-nav-label">{t("global.nav_manage")}</span>
+                </RouterLink>
+              )}
+            </div>
+          )}
+        </aside>
+
+        <div class="olm-main">
+
 
           <main class="olm-body">
             <RouterView />

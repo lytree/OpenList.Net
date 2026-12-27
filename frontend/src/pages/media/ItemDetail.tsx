@@ -6,6 +6,8 @@ import { UiButton, UiDialog, UiDialogBackdrop, UiDialogBody, UiDialogClose, UiDi
 import {
   ArrowLeft,
   FolderOpened,
+  Download,
+  FullScreen,
   Plus,
   Select,
   Star,
@@ -16,6 +18,7 @@ import {
 } from "~/ui/icons"
 import {
   MediaItemStatus,
+  MediaLibraryType,
   mediaAddToPlaylist,
   mediaApplySubtitle,
   mediaGetItem,
@@ -84,6 +87,12 @@ export default defineComponent({
     const missingFiles = ref<MissingMediaFile[]>([])
     const files = ref<MediaFile[]>([])
     const overviewExpanded = ref(false)
+    const detailOverview = ref<HTMLElement>()
+    const detailFiles = ref<HTMLElement>()
+    const detailMeta = ref<HTMLElement>()
+    const detailSection = ref<"overview" | "files" | "metadata">("overview")
+    watch(() => route.params.id, () => { detailSection.value = "overview" })
+    function jumpDetail(target?: HTMLElement) { target?.scrollIntoView({ block: "start", behavior: "instant" }); target?.focus({ preventScroll: true }) }
     const overview = ref<HTMLElement>()
     const overviewClipped = ref(false)
     watch(overview, (element, _, onCleanup) => {
@@ -897,14 +906,6 @@ export default defineComponent({
 
       return (
         <div class={["ol-media-detail", playing.value && layout.value === "cinema" && "ol-media-immersive", playing.value && "is-playing", "layout-" + layout.value]}>
-          <div class="ol-media-detail-head">
-            {current.backdrop_path || current.poster_path ? (
-              <img
-                class="ol-media-backdrop"
-                src={mediaImageLink(current.id, current.backdrop_path ? "backdrop" : "poster")}
-                alt=""
-              />
-            ) : null}
             <div class="ol-media-detail-top">
               <UiButton size="small" onClick={() => router.back()}>
                 <UiIcon style={{ marginRight: "4px" }}><ArrowLeft /></UiIcon>
@@ -919,15 +920,25 @@ export default defineComponent({
                 </select>
               </div>
             </div>
+          <div class="ol-media-detail-head" ref={detailOverview} tabindex={-1}>
+            {current.backdrop_path || current.poster_path ? (
+              <img
+                class="ol-media-backdrop"
+                src={mediaImageLink(current.id, current.backdrop_path ? "backdrop" : "poster")}
+                alt=""
+              />
+            ) : null}
             <div class="ol-media-detail-info">
               {current.poster_path ? (
                 <img class="ol-media-detail-poster" src={mediaImageLink(current.id)} alt={current.title} />
-              ) : null}
+              ) : <div class="ol-media-detail-poster ol-mist-poster-fallback"><UiIcon><VideoCamera /></UiIcon></div>}
               <div class="ol-media-detail-meta">
+                <div class="ol-mist-detail-breadcrumb">{t("media.tab_libraries")} › {current.title}</div>
                 <h2 class="ol-media-detail-title">
                   {current.title}
                   {current.year ? <span class="ol-media-detail-year"> ({current.year})</span> : null}
                 </h2>
+                <div class="ol-mist-detail-facts">{[files.value[0]?.duration_seconds ? formatDuration(files.value[0].duration_seconds) : "", files.value[0]?.resolution].filter(Boolean).join(" · ")}</div>
                 <div class="ol-media-detail-tags">
                   {current.rating ? <UiTag size="small" type="warning">★ {current.rating.toFixed(1)}</UiTag> : null}
                   {current.original_title ? <UiTag size="small" type="info">{current.original_title}</UiTag> : null}
@@ -939,18 +950,6 @@ export default defineComponent({
                     </UiTag>
                   ))}
                 </div>
-                {files.value.length > 0 && !playing.value && (
-                  <div class="ol-detail-play">
-                    <UiButton type="primary" onClick={() => void play(resumeTarget())}>
-                      <UiIcon><VideoPlay /></UiIcon>
-                      {resumeAtFor(resumeTarget()) > 0 ? t("media.continue_watching") : t("media.play")}
-                    </UiButton>
-                    {resumeAtFor(resumeTarget()) > 0 && (
-                      <span class="ol-detail-resume-time">{formatDuration(resumeAtFor(resumeTarget()))}</span>
-                    )}
-                    {files.value.length > 1 && <span title={resumeTarget().path}>{resumeTarget().path.split("/").pop()}</span>}
-                  </div>
-                )}
                 <p ref={overview} class={["ol-media-detail-overview", !overviewExpanded.value && "is-clamped"]}>
                   {current.overview || t("media.no_overview")}
                 </p>
@@ -960,7 +959,7 @@ export default defineComponent({
                     {t(overviewExpanded.value ? "media.overview_collapse" : "media.overview_expand")}
                   </button>
                 )}
-                <ItemFields key={current.id} id={current.id} library={current.library_id} />
+
                 {/* 标签：所有人可读，登录后可增删（后端整体替换，缺失按名创建） */}
                 <div class="ol-media-detail-tagbar">
                   <span class="ol-media-detail-taglabel">{t("media.tags")}:</span>
@@ -1012,6 +1011,19 @@ export default defineComponent({
                     </details>
                   ) : null}
                 </div>
+                {state.value && state.value.progress_seconds > 0 && <div class="ol-mist-resume"><div>{t("media.state_progress")}: {formatDuration(state.value.progress_seconds)}{state.value.duration_seconds ? " / " + formatDuration(state.value.duration_seconds) : ""}</div>{state.value.duration_seconds && state.value.duration_seconds > 0 ? <progress max={state.value.duration_seconds} value={Math.min(state.value.progress_seconds,state.value.duration_seconds)} /> : null}</div>}
+                {files.value.length > 0 && !playing.value && (
+                  <div class="ol-detail-play">
+                    <UiButton type="primary" onClick={() => void play(resumeTarget())}>
+                      <UiIcon><VideoPlay /></UiIcon>
+                      {resumeAtFor(resumeTarget()) > 0 ? t("media.continue_watching") : t("media.play")}
+                    </UiButton>
+                    {resumeAtFor(resumeTarget()) > 0 && (
+                      <span class="ol-detail-resume-time">{formatDuration(resumeAtFor(resumeTarget()))}</span>
+                    )}
+                    {files.value.length > 1 && <span title={resumeTarget().path}>{resumeTarget().path.split("/").pop()}</span>}
+                  </div>
+                )}
                 {/* 游客既不能收藏、记进度，也不能触发刮削 —— 整条动作区只对登录用户显示 */}
                 {user.isLogin && (
                   <div class="ol-media-detail-action-groups">
@@ -1053,11 +1065,6 @@ export default defineComponent({
                     </div>
                   </div>
                 )}
-                {state.value && state.value.progress_seconds > 0 && (
-                  <div class="ol-media-detail-progress">
-                    {t("media.state_progress")}: {formatDuration(state.value.progress_seconds)}
-                  </div>
-                )}
               </div>
             </div>
           </div>
@@ -1097,9 +1104,11 @@ export default defineComponent({
             />
           )}
 
+          {!playing.value && <nav class="ol-mist-detail-tabs" aria-label={t("media.tab_libraries")}><UiButton size="small" aria-pressed={detailSection.value === "overview"} onClick={() => { detailSection.value = "overview"; jumpDetail(detailOverview.value) }}>{t("media.detail_overview")}</UiButton><UiButton size="small" aria-pressed={detailSection.value === "files"} onClick={() => { detailSection.value = "files"; jumpDetail(detailFiles.value) }}>{t("media.files")} ({files.value.length})</UiButton><UiButton size="small" aria-pressed={detailSection.value === "metadata"} onClick={() => { detailSection.value = "metadata"; jumpDetail(detailMeta.value) }}>{t("media.detail_metadata")}</UiButton>{user.isLogin && <UiButton size="small" onClick={openSubtitleDialog}>{t("media.subtitles")}</UiButton>}</nav>}
+          <div class="ol-mist-detail-split">
           {/* 多文件条目播放中已有选集面板：隐藏底部文件列表，避免重复列表和白占位；单文件条目仍保留操作区 */}
           {!(playing.value && files.value.length > 1) && (
-          <div class="ol-media-detail-files">
+          <div class="ol-media-detail-files" ref={detailFiles} tabindex={-1}>
             <div class="ol-media-section-title">
               {t("media.files")} <span class="ol-media-section-count">{groups.value.length}</span>
             </div>
@@ -1194,9 +1203,9 @@ export default defineComponent({
                   ) : <span class="ol-media-file-name" title={file.path}>
                     {file.path.split("/").pop()}
                   </span>}
-                  {user.isLogin && <UiButton size="small" onClick={() => void router.push({
+                  {user.isLogin && <UiButton size="small" {...{ title: t("media.flow.locate") }} aria-label={t("media.flow.locate")} onClick={() => void router.push({
                     name: "files", query: { path: pathDir(file.path), focus: file.path },
-                  })}>{t("media.flow.locate")}</UiButton>}
+                  })}><UiIcon><FolderOpened /></UiIcon></UiButton>}
                   <span class="ol-media-file-meta">
                     {user.isLogin && <span title="mpv">{current.id}/{file.id} · </span>}
                     {file.resolution || "-"} · {formatDuration(file.duration_seconds)} ·{" "}
@@ -1204,19 +1213,19 @@ export default defineComponent({
                     {fileStates.value[file.id]?.watched ? " · " + t("media.state_watched")
                       : position > 0 ? " · " + t("media.continue_watching") + " " + formatDuration(position) : ""}
                   </span>
-                  {user.isLogin && <UiButton size="small" onClick={async () => {
+                  {user.isLogin && <UiButton size="small" {...{ title: t("media.file_download") }} aria-label={t("media.file_download")} onClick={async () => {
                     const res = await fsGet(file.path)
                     if (res.code === 200) window.location.assign(downloadLink(file.path, res.data.sign))
                     else toast.error(res.message)
-                  }}>{t("media.file_download")}</UiButton>}
+                  }}><UiIcon><Download /></UiIcon></UiButton>}
                   <UiButton size="small" type="primary" plain={true} onClick={() => void play(file)}>
                     {t("media.play")}
                   </UiButton>
                   <UiButton
-                    size="small"
+                    size="small" {...{ title: t("media.immersive_play") }} aria-label={t("media.immersive_play")}
                     onClick={() => void router.push({ name: "media-play", params: { id: itemId.value }, query: { file: file.id } })}
                   >
-                    {t("media.immersive_play")}
+                    <UiIcon><FullScreen /></UiIcon>
                   </UiButton>
                 </div>
                 )
@@ -1225,7 +1234,11 @@ export default defineComponent({
           </div>
           )}
 
-          <div class="ol-media-detail-foot">
+          <aside class="ol-mist-detail-aside" ref={detailMeta} tabindex={-1}>
+            <div class="ol-media-section-title">{t("media.detail_metadata")}</div>
+            <dl class="ol-mist-media-facts"><dt>{t("media.choose_type")}</dt><dd>{t(current.type === MediaLibraryType.Movie ? "media.type_movie" : current.type === MediaLibraryType.TvShow ? "media.type_tv" : "media.type_mixed")}</dd>{current.year && <><dt>{t("media.filter_year")}</dt><dd>{current.year}</dd></>}{current.metadata_provider && <><dt>{t("media.choose_source")}</dt><dd>{current.metadata_provider}</dd></>}<dt>{t("media.files")}</dt><dd>{files.value.length}</dd></dl>
+            <ItemFields key={current.id} id={current.id} library={current.library_id} />
+            <div class="ol-media-detail-foot">
             <span>{t("media.last_scan")}: {formatTime(current.updatedAt)}</span>
             <span class="ol-media-source-path" title={current.directory_path}>
               {current.directory_path}
@@ -1240,6 +1253,9 @@ export default defineComponent({
                 {t("media.show_in_files")}
               </UiButton>
             ) : null}
+          </div>
+
+          </aside>
           </div>
 
           {/* 加入播放列表：选已有列表，或直接填名字让后端新建 */}

@@ -188,3 +188,22 @@ it("上级请求迟到不覆盖根目录列表，失败可重试", async ({ onTe
   expect(wrapper.find(".ol-directory-list button[title=a]").exists()).toBe(true)
   expect(replace).not.toHaveBeenCalled()
 })
+
+it("普通文件上一个、下一个与 PDF 内部翻页独立，目录边界禁用", async ({ onTestFinished }) => {
+  const obj = { name: "b.bin", size: 1, type: ObjType.UNKNOWN } as FsGetData
+  const first = { ...obj, name: "a.bin" }, last = { ...obj, name: "c.bin" }
+  replace.mockClear()
+  list.mockResolvedValue({ code: 200, data: { content: [last, obj, { name: "sub", is_dir: true }, first] } })
+  const wrapper = mount(PreviewHost, { props: { obj, path: "/dir/b.bin" } })
+  onTestFinished(() => { wrapper.unmount(); list.mockClear(); replace.mockClear() })
+  await flushPromises()
+  const prev = () => wrapper.get('[aria-label="' + t("home.preview.prev") + '"]')
+  const next = () => wrapper.get('[aria-label="' + t("home.preview.next") + '"]')
+  expect(wrapper.get(".ol-preview-position").text()).toBe("2 / 3")
+  await prev().trigger("click")
+  expect(replace).toHaveBeenLastCalledWith({ path: "/files", query: { path: "/dir/a.bin", preview: undefined } })
+  await wrapper.setProps({ obj: last, path: "/dir/c.bin" })
+  await flushPromises()
+  expect(next().attributes("disabled")).toBeDefined()
+  expect(prev().attributes("disabled")).toBeUndefined()
+})

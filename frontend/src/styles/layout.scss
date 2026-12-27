@@ -1964,14 +1964,17 @@ html.dark .ol-manage-side {
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
-  padding: 7px;
+  overflow-anchor: none;
+  padding: 0 7px;
   button {
     display: grid;
-    grid-template-columns: 4ch minmax(0, 1fr);
+    grid-template-columns: 34px minmax(0, 1fr);
+    align-items: center;
+    box-sizing: border-box;
     gap: 3px 8px;
     width: 100%;
     min-height: 44px;
-    padding: 7px 8px;
+    padding: 4px 8px;
     border: 0;
     border-radius: 7px;
     background: transparent;
@@ -1981,7 +1984,14 @@ html.dark .ol-manage-side {
     cursor: pointer;
     &:hover { background: var(--ol-bg-hover); }
     &[aria-current] { background: var(--ol-accent-soft); color: var(--ol-brand-text); box-shadow: inset 3px 0 var(--ol-brand); }
-    > span:first-child { grid-row: span 2; align-self: center; text-align: right; font-variant-numeric: tabular-nums; }
+    &:focus-visible { outline: 2px solid var(--ol-brand); outline-offset: -2px; }
+    > span:first-child { grid-row: span 2; text-align: center; font-variant-numeric: tabular-nums; }
+    &.is-folder {
+      grid-template-columns: 24px minmax(0, 1fr) 14px;
+      > span:first-child { grid-row: auto; color: var(--ol-brand-text); font-size: 18px; }
+      .ol-file-label { color: var(--ol-text); }
+      &.is-return { background: var(--ol-accent-soft); }
+    }
   }
 }
 

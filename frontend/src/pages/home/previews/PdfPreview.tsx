@@ -67,8 +67,9 @@ export default defineComponent({
         if (token !== renderToken) return
 
         const base = page.getViewport({ scale: 1 })
-        const available = Math.max(200, wrap.clientWidth - 2)
-        const viewport = page.getViewport({ scale: (available / base.width) * zoom.value })
+        const available = Math.max(200, Math.min(wrap.clientWidth - 24, 840))
+        const fitHeight = Math.max(200, wrap.clientHeight - 24) / base.height
+        const viewport = page.getViewport({ scale: Math.min(available / base.width, fitHeight) * zoom.value })
 
         const dpr = Math.min(window.devicePixelRatio || 1, 2)
         canvas.width = Math.max(1, Math.floor(viewport.width * dpr))

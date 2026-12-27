@@ -1188,7 +1188,7 @@ export default defineComponent({
             />
           )}
 
-          {files.state.value === "folder" && files.pagedObjs.value.pages > 1 && (
+          {files.state.value === "folder" && files.pagedObjs.value.total > 0 && (
             <FilePager
               page={files.page.value}
               pageSize={files.pageSize.value}

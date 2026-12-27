@@ -221,7 +221,7 @@ export default defineComponent({
       const target = closed ? panelToggle.value : panelClose.value
       target?.focus({ preventScroll: true })
     }, { flush: "post" })
-    const panelWidth = ref(Math.max(280, Math.min(380, Number(localStorage.getItem("media.panel.width")) || 310)))
+    const panelWidth = ref(Math.max(232, Math.min(380, Number(localStorage.getItem("media.panel.width")) || 232)))
     const search = ref("")
     const reverse = ref(false)
     const season = ref("")
@@ -541,7 +541,7 @@ export default defineComponent({
                   onInput={e => (search.value = (e.target as HTMLInputElement).value)} />
                 <button type="button" aria-label={t(reverse.value ? "media.sort_asc" : "media.sort_desc")}
                   onClick={() => (reverse.value = !reverse.value)}>{reverse.value ? "↓" : "↑"}</button>
-                <input type="range" min="280" max="380" aria-label={t("media.panel_width")} value={panelWidth.value}
+                <input type="range" min="232" max="380" aria-label={t("media.panel_width")} value={panelWidth.value}
                   onInput={e => {
                     panelWidth.value = Number((e.target as HTMLInputElement).value)
                     localStorage.setItem("media.panel.width", String(panelWidth.value))

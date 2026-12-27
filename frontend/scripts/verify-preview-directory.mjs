@@ -44,11 +44,14 @@ try {
   await server.listen()
   const origin = "http://127.0.0.1:" + server.httpServer.address().port
   browser = await chromium.launch({channel:"msedge",headless:true})
-  const page = await browser.newPage({viewport:{width:1440,height:900},locale:"zh-CN"})
+  const page = await browser.newPage({viewport:{width:1440,height:900},locale:"zh-CN",hasTouch:true})
   const errors = [], calls = []
   page.on("pageerror", e=>errors.push(String(e)))
   const item = (name, dir=false)=>({name,is_dir:dir,type:dir?1:5,size:dir?0:1,thumb:"",modified:"2026-01-01",created:"2026-01-01"})
   const dirs = {"/":[item("qa",true)],"/qa":[item("10",true),item("02",true),item("01",true)],"/qa/02":[item("1.png"),item("2.png")],"/qa/10":[item("10.png"),item("2.png"),item("nested",true)],"/qa/01":[item("9.png")]}
+  dirs["/"].push(item("large",true))
+  dirs["/large"] = [...Array.from({length:1615},(_,i)=>item(i+"_start_20261226_231137",true)),item("_job.json"),item("_summary.json")]
+  dirs["/large/1614_start_20261226_231137"] = [item("test.png")]
   const pixel = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a31sAAAAASUVORK5CYII=","base64")
   await page.route("**/*",async route=>{
     const u=new URL(route.request().url())
@@ -94,6 +97,49 @@ try {
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true)
   const shot=join(shots,"mobile.png")
   await page.screenshot({path:shot})
+  await up.tap(); await waitPath("/qa"); await up.tap(); await waitPath("/")
+  await list.locator('[title="large"]').first().waitFor()
+  const metrics = await page.evaluate(async () => {
+    const list = document.querySelector(".ol-directory-list")
+    const start = performance.now()
+    list.querySelector("button[title=large]").click()
+    while (!list.querySelector("button[title^='0_start']")) {
+      if (performance.now()-start>5000) throw Error("Directory did not render")
+      await new Promise(requestAnimationFrame)
+    }
+    return {rows:list.querySelectorAll("button").length,height:list.scrollHeight,ms:Math.round(performance.now()-start)}
+  })
+  console.log(metrics)
+  assert.ok(metrics.rows < 40)
+  assert.equal(metrics.height,1617*44)
+  await list.evaluate(el=>{el.scrollTop=el.scrollHeight})
+  const tail=list.locator('button[title="_summary.json"]')
+  await tail.waitFor()
+  await list.locator('button[title^="1614_"]').tap()
+  await list.locator('button[title="test.png"]').waitFor()
+  await up.tap()
+  await list.locator("button.is-return").waitFor()
+  assert.equal(await list.locator("button.is-return").getAttribute("data-row"),"1614")
+  const search=panel.locator("input")
+  await search.fill("_job")
+  await list.locator('button[title="_job.json"]').waitFor()
+  assert.equal(await list.locator("button").count(),1)
+  await search.fill("")
+  await page.setViewportSize({width:1440,height:900})
+  await tail.waitFor()
+  await tail.press("Home")
+  await list.locator('button[data-row="0"]:focus').waitFor()
+  await page.keyboard.press("ArrowDown")
+  await list.locator('button[data-row="1"]:focus').waitFor()
+  await page.keyboard.press("End")
+  await list.locator('button[data-row="1616"]:focus').waitFor()
+  await page.keyboard.press("Escape")
+  await panel.waitFor({state:"hidden"})
+  assert.ok(await toggle.evaluate(el=>el===document.activeElement))
+  await toggle.press("Enter")
+  await path.locator("button").first().click()
+  await waitPath("/")
+  assert.equal(previewPath(),"/qa/02/2.png")
   assert.deepEqual(errors,[])
   console.log(JSON.stringify({pass:true,parentAndRoot:true,cancelUnchanged:true,nextFirst:true,previousLast:true,mobileNoOverflow:true,readOnlyCalls:calls,errors,shot}))
 } finally {await browser?.close(); await server.close()}

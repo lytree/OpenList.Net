@@ -925,7 +925,7 @@ export default defineComponent({
                       {t("media.loaded_count", { loaded: items.value.length, total: total.value })}
                     </span>
                   </div>
-                ) : null}
+                ) : <div class="ol-mist-catalog-complete">{t("media.loaded_count", { loaded: items.value.length, total: total.value })}</div>}
               </>
             )}
           </>

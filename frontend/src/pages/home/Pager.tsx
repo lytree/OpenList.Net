@@ -1,6 +1,7 @@
 import { computed, defineComponent } from "vue"
 import { UiButton, UiIcon, UiSelect, UiSelectOption } from "~/ui"
 import { ArrowLeft, ArrowRight } from "~/ui/icons"
+import { t } from "~/i18n"
 import { pageList, PAGE_SIZES } from "~/utils/list"
 
 /**
@@ -37,7 +38,7 @@ export default defineComponent({
       <div class="ol-pager">
         <span class="ol-pager-total">共 {props.total} 项</span>
         <div class="ol-pager-actions">
-          <UiSelect
+          {props.pages > 1 && <UiSelect
             modelValue={props.pageSize}
             size="small"
             style={{ width: "104px" }}
@@ -46,10 +47,12 @@ export default defineComponent({
             {PAGE_SIZES.map((size) => (
               <UiSelectOption key={size} label={`${size} 条/页`} value={size} />
             ))}
-          </UiSelect>
+          </UiSelect>}
+          <span class="ol-pager-range">{(props.page - 1) * props.pageSize + 1}–{Math.min(props.page * props.pageSize, props.total)} / {props.total}</span>
           <UiButton
             size="small"
             text={true}
+            aria-label={t("home.preview.prev")}
             disabled={props.page <= 1}
             onClick={() => goto(props.page - 1)}
           >
@@ -57,7 +60,7 @@ export default defineComponent({
               <ArrowLeft />
             </UiIcon>
           </UiButton>
-          {items.value.map((item, index) =>
+          {props.pages > 1 && items.value.map((item, index) =>
             item === "…" ? (
               <span key={`gap-${index}`} class="ol-pager-gap">
                 …
@@ -78,6 +81,7 @@ export default defineComponent({
           <UiButton
             size="small"
             text={true}
+            aria-label={t("home.preview.next")}
             disabled={props.page >= props.pages}
             onClick={() => goto(props.page + 1)}
           >

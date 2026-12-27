@@ -5,7 +5,9 @@ import { humanSize } from "~/utils/format"
 import { downloadLink } from "~/utils/link"
 import { pathJoin } from "~/utils/path"
 import FileName from "./FileName"
-import { kindColor, kindIcon } from "~/pages/home/kind"
+import { VideoPlay } from "~/ui/icons"
+import { t } from "~/i18n"
+import { kindColor, kindIcon, kindOf } from "~/pages/home/kind"
 
 /**
  * 网格 / 图墙视图。
@@ -129,7 +131,10 @@ export default defineComponent({
               <div
                 key={key}
                 data-result-path={props.fullPath?.(obj) ?? obj.path} style={props.focused?.(obj) ? {outline:"2px solid var(--ol-primary)"} : undefined}
-                tabindex={-1}
+                tabindex={0}
+                role="group"
+                aria-label={obj.name}
+                onKeydown={(ev: KeyboardEvent) => { if (ev.target === ev.currentTarget && ev.key === "Enter") emit("open", obj) }}
                 class={{ "ol-grid-card": true, "is-selected": checked }}
                 title={props.showLocation && directory ? `${obj.name}\n${directory}` : obj.name}
                 onClick={() => emit("open", obj)}
@@ -139,7 +144,7 @@ export default defineComponent({
                   emit("contextmenu", obj, ev)
                 }}
               >
-                <div class="ol-grid-thumb">
+                <div class={["ol-grid-thumb", !src && "is-fallback", "is-kind-" + kindOf(obj)]}>
                   {src ? (
                     <img
                       src={src}
@@ -150,10 +155,9 @@ export default defineComponent({
                       onError={() => onImageError(obj)}
                     />
                   ) : (
-                    <UiIcon size={props.mode === "image" ? 44 : 34} color={kindColor(obj)}>
-                      <Icon />
-                    </UiIcon>
+                    <span class="ol-grid-kind-chip"><UiIcon size={props.mode === "image" ? 34 : 30} color={kindColor(obj)}><Icon /></UiIcon></span>
                   )}
+                  {src && obj.type === ObjType.VIDEO && <span class="ol-grid-play" aria-hidden="true"><UiIcon><VideoPlay /></UiIcon></span>}
                   {props.selectable && (
                     <span class="ol-grid-check" onClick={(ev: MouseEvent) => ev.stopPropagation()}>
                       <UiCheckbox
@@ -166,7 +170,8 @@ export default defineComponent({
                     <span class="ol-grid-badge">{humanSize(obj.size)}</span>
                   )}
                 </div>
-                <div class="ol-grid-name"><FileName obj={obj} />
+                <div class="ol-grid-name"><span class="ol-grid-title"><FileName obj={obj} /></span>
+                  <span class="ol-grid-type">{obj.is_dir ? t("home.mist_folder") : humanSize(obj.size)}</span>
                   {props.mediaLabel?.(obj) && <button type="button" class="ol-display-link" title={props.mediaLabel(obj)} onClick={e => {
                     e.stopPropagation()
                     props.openMedia?.(obj)
