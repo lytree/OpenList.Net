@@ -2,6 +2,7 @@ import { usePlaybackTools } from "./usePlaybackTools"
 import {
   computed,
   defineComponent,
+  nextTick,
   onBeforeUnmount,
   onMounted,
   ref,
@@ -597,6 +598,16 @@ export default defineComponent({
       () => remoteTracks.map(playbackTrack), () => emit("ended"),
       () => props.fileId, diagnostics)
 
+    function showPanel(panel: "tools" | "quality" | "info" | "danmaku" | null) {
+      tools.open.value = panel === "tools"
+      qualityOpen.value = panel === "quality"
+      infoOpen.value = panel === "info"
+      panelOpen.value = panel === "danmaku"
+      if (!panel) void nextTick(() => {
+        mountRef.value?.parentElement?.shadowRoot?.querySelector<HTMLButtonElement>(".video-controls-settings-button")?.focus({ preventScroll: true })
+      })
+    }
+
     const danmakuItems = computed<DanmakuItem[]>(() => {
       const seen = new Set<string>()
       const merged: DanmakuItem[] = []
@@ -690,8 +701,8 @@ export default defineComponent({
       if (!props.rotation) return
       if (props.rotation % 180 !== 0) {
         // 竖转时画面宽高互换，再居中旋转，避免被播放器容器裁掉。
-        const width = root.clientWidth
-        const height = root.clientHeight
+        const width = mountRef.value?.clientWidth ?? root.clientWidth
+        const height = mountRef.value?.clientHeight ?? root.clientHeight
         if (width > 0 && height > 0) {
           video.style.width = `${height}px`
           video.style.height = `${width}px`
@@ -887,16 +898,31 @@ export default defineComponent({
     }
 
     function handleKey(event: KeyboardEvent) {
+      if (event.key === "Escape" && !event.defaultPrevented &&
+          (tools.open.value || qualityOpen.value || infoOpen.value || panelOpen.value)) {
+        event.preventDefault()
+        showPanel(null)
+        return
+      }
       if (!event.defaultPrevented && !(event.composedPath()[0] as HTMLElement)?.closest?.("button,input,select,textarea")) onKeydown(event)
     }
 
     onMounted(() => {
       const skin = mountRef.value!.parentElement!
-      resizeObserver = new ResizeObserver(() => {
-        skin.style.setProperty("--ol-tools-height", (skin.clientHeight - 110) + "px")
-        applyRotation()
-      })
+      for (const panel of ["quality", "tools", "danmaku", "info"] as const) {
+        skin.shadowRoot?.querySelector(`[data-panel="${panel}"]`)?.addEventListener("select", () => showPanel(panel))
+      }
+      // 仅用 CSS 隐藏时，菜单的方向键仍会选中不可用的清晰度项。
+      const qualityItem = skin.shadowRoot?.querySelector<HTMLElement>('[data-panel="quality"]')
+      watch(qualities, options => {
+        // Video.js 10.10 的菜单项还会读取上次渲染留下的 aria-disabled。
+        if (options.length) qualityItem?.removeAttribute("aria-disabled")
+        else qualityItem?.setAttribute("aria-disabled", "true")
+        qualityItem?.toggleAttribute("hidden", !options.length)
+      }, { immediate: true })
+      resizeObserver = new ResizeObserver(applyRotation)
       resizeObserver.observe(skin)
+      resizeObserver.observe(mountRef.value!)
       resizeObserver.observe(hostRef.value!)
       document.addEventListener("fullscreenchange", applyRotation)
       document.addEventListener("keydown", handleKey)
@@ -1017,39 +1043,36 @@ export default defineComponent({
         onMouseenter={() => (hovering.value = true)}
         onMouseleave={() => (hovering.value = false)}
         onPointerdown={(event: PointerEvent) => {
-          if (event.composedPath().some(el => el instanceof HTMLElement && el.matches("button,input,select,.ol-stage-actions,.ol-danmaku-panel,.ol-quality-panel,.ol-playback-info-panel,.ol-playback-info-toggle,.ol-play-tools,media-time-slider"))) return
+          if (event.composedPath().some(el => el instanceof HTMLElement && el.matches("button,input,select,.ol-stage-actions,.ol-danmaku-panel,.ol-quality-panel,.ol-playback-info-panel,.ol-play-tools,media-menu,media-controls-group"))) return
           tools.down(event)
         }}
       >
         <media-i18n lang={locale.value === "zh" ? "zh-CN" : "en"}>
         <video-player>
-        <ol-video-skin class="ol-vjs-fit video-skin">
+        <ol-video-skin class={["ol-vjs-fit", "video-skin", tools.open.value && "has-tools"]}>
           <div ref={mountRef} class="ol-vjs-mount" />
           {qualities.value.length > 0 && (
-            <button slot="ol-quality" class="ol-quality-trigger" role="menuitem" onClick={() => {
-              panelOpen.value = false
-              infoOpen.value = false
-              qualityOpen.value = true
-            }}>
+            <span slot="ol-quality" class="ol-quality-trigger">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="14" rx="2"/><path d="M8 21h8"/></svg>
               <span>{t("media.quality")}</span>
               <span>{qualityLabel()} ›</span>
-            </button>
+            </span>
           )}
+          <span slot="ol-tools" class="ol-settings-item ol-tools-trigger">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h5m4 0h9M3 17h9m4 0h5"/><circle cx="10" cy="7" r="2"/><circle cx="14" cy="17" r="2"/></svg>
+            {t("media.tools_title")}
+          </span>
+          <span slot="ol-danmaku" class="ol-settings-item">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v13h-8l-5 4v-4H4zM8 9h8m-8 4h4"/></svg>
+            {labels.settings}
+          </span>
+          <span slot="ol-info" class="ol-settings-item">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v2m0 2v6"/></svg>
+            {t("media.playback_info")}
+          </span>
+          {tools.render(() => showPanel(null))}
           <div class="ol-stage-toolbar" slot="ol-actions">
             <div class="ol-stage-actions">
-              <button
-                class="ol-playback-info-toggle"
-                title={t("media.playback_info")}
-                aria-label={t("media.playback_info")}
-                aria-pressed={infoOpen.value}
-                onClick={() => {
-                  panelOpen.value = false
-                  qualityOpen.value = false
-                  infoOpen.value = !infoOpen.value
-                }}
-              >
-                i
-              </button>
               <button class="ol-wide" title={wideLabel} aria-label={wideLabel} aria-pressed={props.theater}
                 onClick={() => emit("theaterChange", !props.theater)}>
                 <TheaterIcon style={{ width: "22px", height: "22px" }} />
@@ -1072,7 +1095,7 @@ export default defineComponent({
             open={infoOpen.value}
             info={infoSnapshot()}
             diagnostics={buildPlaybackDiagnosticText(infoSnapshot())}
-            onClose={() => (infoOpen.value = false)}
+            onClose={() => showPanel(null)}
             onAction={runInfoAction}
           />
 
@@ -1081,7 +1104,7 @@ export default defineComponent({
             itemId={props.itemId}
             filePath={props.filePath}
             itemCount={danmakuItems.value.length}
-            onClose={() => (panelOpen.value = false)}
+            onClose={() => showPanel(null)}
             onOnline={(items: DanmakuItem[]) => (onlineDanmaku.value = items)}
             onSaved={(path: string) => emit("danmakuSaved", path)}
           />

@@ -251,70 +251,92 @@ export function usePlaybackTools(video: () => HTMLVideoElement | null, identity:
       audioGraph = null
     }
   })
-  const render = () => <div class="ol-play-tools" onClick={e => e.stopPropagation()} onDblclick={e => e.stopPropagation()}>
-    <button type="button" aria-label={t("media.tools_title")} aria-expanded={open.value}
-      onClick={() => { open.value = !open.value; tick() }}>⚙</button>
-    {open.value && <div class="ol-tool-sheet">
-      <strong>{t("media.tools_title")}</strong>
-      <small style={{ whiteSpace: "pre-line" }}>{stats.value}</small>
-      <div>
-        {(["contain", "fill", "cover"] as const).map((mode, i) => <button aria-pressed={fit.value === mode} onClick={() => fit.value = mode}>
-          {t(["media.tools_fit", "media.tools_fill", "media.tools_crop"][i]!)}</button>)}
-        <button aria-pressed={mirror.value} onClick={() => mirror.value = !mirror.value}>{t("media.tools_mirror")}</button>
+  const sections = ["tools_picture", "tools_playback", "tools_tracks"] as const
+  const section = ref<typeof sections[number]>("tools_picture")
+  const closeButton = ref<HTMLButtonElement>()
+  watch(open, visible => {
+    if (visible) closeButton.value?.focus({ preventScroll: true })
+  }, { flush: "post" })
+  const render = (close: () => void) => open.value && <div class="ol-play-tools"
+    onClick={e => { e.stopPropagation(); if (e.target === e.currentTarget) close() }}
+    onDblclick={e => e.stopPropagation()}>
+    <div class="ol-tool-sheet" role="dialog" aria-label={t("media.tools_title")}>
+      <header>
+        <strong>{t("media.tools_title")}</strong>
+        <button ref={closeButton} aria-label={t("media.settings_close")} onClick={close}>×</button>
+      </header>
+      <div class="ol-tool-sections">
+        {sections.map(key => <button key={key} aria-pressed={section.value === key}
+          onClick={() => section.value = key}>{t("media." + key)}</button>)}
       </div>
-      <label>{t("media.tools_gesture")} <input type="checkbox" checked={gestures.value} onChange={() => {
-        gestures.value = !gestures.value
-        localStorage.setItem("player.gestures", gestures.value ? "on" : "off")
-      }} /></label>
-      <label>{t("media.tools_loop")} <input type="checkbox" checked={loop.value} onChange={() => {
-        const v = video()
-        if (v) v.loop = loop.value = !loop.value
-      }} /></label>
-      <label>{t("media.tools_seek")} <input type="number" min="0" value={jump.value} onChange={e => seek(Number((e.target as HTMLInputElement).value))} /></label>
-      <div>
-        <button onClick={() => { a.value = video()?.currentTime ?? 0; b.value = -1 }}>A {a.value >= 0 ? a.value.toFixed(1) : ""}</button>
-        <button disabled={a.value < 0} onClick={() => b.value = video()?.currentTime ?? 0}>B {b.value >= 0 ? b.value.toFixed(1) : ""}</button>
-        <button onClick={() => a.value = b.value = -1}>×</button>
-        <button onClick={() => {
-          const n = Math.floor(video()?.currentTime ?? 0)
-          if (!marks.value.includes(n)) { marks.value.push(n); save() }
-        }}>+ {t("media.tools_mark")}</button>
-      </div>
-      <div>{marks.value.map((n, i) => <span><button onClick={() => seek(n)}>{n}s</button>
-        <button onClick={() => { marks.value.splice(i, 1); save() }}>×</button></span>)}</div>
-      <label>{t("media.tools_intro")} <input type="number" min="0" value={intro.value} onChange={e => { intro.value = Number((e.target as HTMLInputElement).value); save() }} /></label>
-      <label>{t("media.tools_outro")} <input type="number" min="0" value={outro.value} onChange={e => { outro.value = Number((e.target as HTMLInputElement).value); save() }} /></label>
-      <label>{t("media.tools_offset")} <input type="number" step="0.1" value={offset.value} onChange={e => offset.value = Number((e.target as HTMLInputElement).value)} /></label>
-      <label>{t("media.tools_font")} <input type="range" min="12" max="48" value={font.value} onInput={e => {
-        font.value = Number((e.target as HTMLInputElement).value)
-        localStorage.setItem("player.font", String(font.value))
-      }} /></label>
-      <label>{t("media.tools_subtitle_font")} <select value={subtitleFont.value} onChange={e => {
-        subtitleFont.value = (e.target as HTMLSelectElement).value as SubtitleFont
-        localStorage.setItem("player.subtitle_font", subtitleFont.value)
-      }}>
-        {SUBTITLE_FONTS.map(id => <option value={id}>{t("media.subtitle_font_" + id)}</option>)}
-      </select></label>
-      <label>{t("media.tools_subtitle_bg")} <select value={subtitleBg.value} onChange={e => {
-        subtitleBg.value = (e.target as HTMLSelectElement).value as SubtitleBackground
-        localStorage.setItem("player.subtitle_bg", subtitleBg.value)
-      }}>
-        {SUBTITLE_BACKGROUNDS.map(id => <option value={id}>{t("media.subtitle_bg_" + id)}</option>)}
-      </select></label>
-      <label title={t("media.tools_audio_delay_hint")}>{t("media.tools_audio_delay")}
-        <input type="range" min="0" max={MAX_AUDIO_DELAY} step="0.1" value={audioDelay.value} onInput={e => {
-          audioDelay.value = clampDelay(Number((e.target as HTMLInputElement).value))
-          localStorage.setItem("player.audio_delay", String(audioDelay.value))
-          applyAudioDelay(audioDelay.value)
-        }} /> <small>{audioDelay.value.toFixed(1)}s</small></label>
-      {tracks().length > 1 && <label>{t("media.tools_second")} <select value={second.value} onChange={e => second.value = Number((e.target as HTMLSelectElement).value)}>
-        <option value="-1">—</option>{tracks().map((track, i) => <option value={i}>{track.label}</option>)}
-      </select></label>}
-      <input placeholder={t("media.tools_words")} value={blocked.value} onInput={e => {
-        blocked.value = (e.target as HTMLInputElement).value
-        localStorage.setItem("player.blocked", blocked.value)
-      }} />
-    </div>}
+      {section.value === "tools_picture" && <div key="picture" class="ol-tool-group">
+        <div class="ol-tool-row">
+          {(["contain", "fill", "cover"] as const).map((mode, i) => <button aria-pressed={fit.value === mode} onClick={() => fit.value = mode}>
+            {t(["media.tools_fit", "media.tools_fill", "media.tools_crop"][i]!)}</button>)}
+          <button aria-pressed={mirror.value} onClick={() => mirror.value = !mirror.value}>{t("media.tools_mirror")}</button>
+        </div>
+        <label>{t("media.tools_gesture")} <input type="checkbox" checked={gestures.value} onChange={() => {
+          gestures.value = !gestures.value
+          localStorage.setItem("player.gestures", gestures.value ? "on" : "off")
+        }} /></label>
+        <input aria-label={t("media.tools_words")} placeholder={t("media.tools_words")} value={blocked.value} onInput={e => {
+          blocked.value = (e.target as HTMLInputElement).value
+          localStorage.setItem("player.blocked", blocked.value)
+        }} />
+        {stats.value && <details><summary>{t("media.playback_info")}</summary><small>{stats.value}</small></details>}
+      </div>}
+      {section.value === "tools_playback" && <div key="playback" class="ol-tool-group">
+        <label>{t("media.tools_loop")} <input type="checkbox" checked={loop.value} onChange={() => {
+          const v = video()
+          if (v) v.loop = loop.value = !loop.value
+        }} /></label>
+        <label>{t("media.tools_seek")} <input type="number" min="0" value={jump.value} onChange={e => {
+          jump.value = Math.max(0, Number((e.target as HTMLInputElement).value))
+          seek(jump.value)
+        }} /></label>
+        <div class="ol-tool-row">
+          <button onClick={() => { a.value = video()?.currentTime ?? 0; b.value = -1 }}>A {a.value >= 0 ? a.value.toFixed(1) : ""}</button>
+          <button disabled={a.value < 0} onClick={() => b.value = video()?.currentTime ?? 0}>B {b.value >= 0 ? b.value.toFixed(1) : ""}</button>
+          <button aria-label={t("media.tools_clear_ab")} disabled={a.value < 0} onClick={() => a.value = b.value = -1}>×</button>
+          <button onClick={() => {
+            const n = Math.floor(video()?.currentTime ?? 0)
+            if (!marks.value.includes(n)) { marks.value.push(n); save() }
+          }}>+ {t("media.tools_mark")}</button>
+        </div>
+        {marks.value.length > 0 && <div class="ol-tool-row">{marks.value.map((n, i) => <span key={n}><button onClick={() => seek(n)}>{n}s</button>
+          <button aria-label={t("media.tools_remove_mark") + " " + n + "s"} onClick={() => { marks.value.splice(i, 1); save() }}>×</button></span>)}</div>}
+        <label>{t("media.tools_intro")} <input type="number" min="0" value={intro.value} onChange={e => { intro.value = Number((e.target as HTMLInputElement).value); save() }} /></label>
+        <label>{t("media.tools_outro")} <input type="number" min="0" value={outro.value} onChange={e => { outro.value = Number((e.target as HTMLInputElement).value); save() }} /></label>
+      </div>}
+      {section.value === "tools_tracks" && <div key="tracks" class="ol-tool-group">
+        <label>{t("media.tools_offset")} <input type="number" step="0.1" value={offset.value} onChange={e => offset.value = Number((e.target as HTMLInputElement).value)} /></label>
+        <label>{t("media.tools_font")} <input type="range" min="12" max="48" value={font.value} onInput={e => {
+          font.value = Number((e.target as HTMLInputElement).value)
+          localStorage.setItem("player.font", String(font.value))
+        }} /><small>{font.value}px</small></label>
+        <label>{t("media.tools_subtitle_font")} <select value={subtitleFont.value} onChange={e => {
+          subtitleFont.value = (e.target as HTMLSelectElement).value as SubtitleFont
+          localStorage.setItem("player.subtitle_font", subtitleFont.value)
+        }}>
+          {SUBTITLE_FONTS.map(id => <option value={id}>{t("media.subtitle_font_" + id)}</option>)}
+        </select></label>
+        <label>{t("media.tools_subtitle_bg")} <select value={subtitleBg.value} onChange={e => {
+          subtitleBg.value = (e.target as HTMLSelectElement).value as SubtitleBackground
+          localStorage.setItem("player.subtitle_bg", subtitleBg.value)
+        }}>
+          {SUBTITLE_BACKGROUNDS.map(id => <option value={id}>{t("media.subtitle_bg_" + id)}</option>)}
+        </select></label>
+        <label title={t("media.tools_audio_delay_hint")}>{t("media.tools_audio_delay")}
+          <input type="range" min="0" max={MAX_AUDIO_DELAY} step="0.1" value={audioDelay.value} onInput={e => {
+            audioDelay.value = clampDelay(Number((e.target as HTMLInputElement).value))
+            localStorage.setItem("player.audio_delay", String(audioDelay.value))
+            applyAudioDelay(audioDelay.value)
+          }} /> <small>{audioDelay.value.toFixed(1)}s</small></label>
+        {tracks().length > 1 && <label>{t("media.tools_second")} <select value={second.value} onChange={e => second.value = Number((e.target as HTMLSelectElement).value)}>
+          <option value="-1">—</option>{tracks().map((track, i) => <option value={i}>{track.label}</option>)}
+        </select></label>}
+      </div>}
+    </div>
   </div>
   return {
     tick, down, move, up, blocked, render, open, gestures, mirror, fit, font,

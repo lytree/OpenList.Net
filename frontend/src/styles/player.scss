@@ -13,8 +13,8 @@
  * ========================================================================== */
 
 .ol-vjs-host {
-  --ol-player-accent: var(--ol-brand-light-5);
-  --ol-player-panel: rgba(28, 25, 38, 0.96);
+  --ol-player-accent: #c0b2e5;
+  --ol-player-panel: rgb(33 33 33 / 97%);
   --ol-player-control-height: 46px;
   /* B 站桌面控制栏：常规线性图标约 20px，播放键与 Video.js 字体字形略大。 */
   --ol-player-icon-size: 20px;
@@ -47,44 +47,38 @@
   width: 100%;
   height: 100%;
 }
-.ol-quality-trigger {
+.ol-vjs-fit :is(.ol-quality-trigger, .ol-settings-item) {
   width: 100%;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 18px;
-  padding: 7px 10px;
-  border: none;
-  border-radius: 6px;
-  color: white;
-  background: transparent;
-  cursor: pointer;
-  white-space: nowrap;
-  &:hover, &:focus-visible { background: #ffffff20; }
+  gap: 6px;
+  color: inherit;
+  font-size: 14px;
+  svg { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 1.8; }
+  span + span { margin-left: auto; color: var(--ol-player-accent); }
 }
-.ol-stage-toolbar {
-  flex: none;
-  .ol-stage-actions button { background-color: transparent; }
-}
+.ol-stage-toolbar { flex: none; }
 .ol-stage-actions {
   display: flex;
   min-width: 0;
-  gap: 4px;
-  overflow-x: auto;
-  scrollbar-width: none;
+  gap: 2px;
+  border-inline-start: 1px solid #ffffff38;
+  padding-inline-start: 4px;
   button {
     flex: none;
     border: 0;
-    border-radius: 6px;
-    background: #101218cc;
+    border-radius: 8px;
+    background: transparent;
     color: white;
-    padding: 7px;
-    font-size: 13px;
-    white-space: nowrap;
+    display: grid;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    padding: 0;
     cursor: pointer;
-    &:hover:not(:disabled) { background: #ffffff30; }
-    &:disabled { opacity: .5; cursor: default; }
-    &[aria-pressed=true], &[aria-expanded=true] { background: #2461bb; }
+    &:hover:not([aria-pressed=true]) { background: #ffffff30; }
+    &:focus-visible { outline: 2px solid var(--ol-player-accent); outline-offset: -2px; }
+    &[aria-pressed=true] { background: var(--ol-player-accent); color: #23212b; }
   }
 }
 .ol-vjs-mount video::cue {
@@ -115,14 +109,43 @@
   min-height: 0;
 }
 
-.ol-stage-actions button[aria-label] {
-  display: grid;
-  place-items: center;
-  padding: 4px 6px;
-  &[aria-pressed=true], &[aria-expanded=true] { color: #91ceff; }
-}
-
 body:has(.ol-mediaplayer.is-web-fullscreen) { overflow: hidden; }
+.ol-mediaplayer.is-file-preview.is-theater:not(.is-web-fullscreen) {
+  padding: 0;
+  background: #121212;
+  > .ol-mediaplayer-bar {
+    position: relative;
+    order: -1;
+    inset: auto;
+    box-sizing: border-box;
+    padding: 6px 16px;
+    min-height: 48px;
+    background: #212121;
+    border-radius: 0;
+    .ol-player-action, .ui-button { background: transparent; border: 0; color: #ededed; }
+    .ui-button:hover, .ol-player-action:hover { background: #ffffff1a; }
+    .ol-theater-toggle .ui-button { background: #c0b2e5; color: #23212b; }
+  }
+  .ol-vjs-fit { border-radius: 0; }
+}
+.ol-preview-specific .ol-preview-video-actions {
+  gap: 2px;
+  padding-inline: 4px;
+  border-inline-start: 1px solid var(--ol-border-subtle);
+  .ol-player-action, .ui-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 32px;
+    height: 30px;
+    color: var(--ol-text);
+    background: transparent;
+    border: 0;
+    border-radius: 7px;
+    &:hover, &[aria-pressed=true] { color: var(--ol-brand-text); background: var(--ol-accent-soft); }
+  }
+  .ol-mediaplayer-resume { max-width: 12ch; overflow: hidden; text-overflow: ellipsis; }
+}
 .ol-mediaplayer.is-theater {
   box-sizing: border-box;
   height: 100dvh;
@@ -137,6 +160,58 @@ body:has(.ol-mediaplayer.is-web-fullscreen) { overflow: hidden; }
   }
 }
 
+html.dark .ol-preview:has(.ol-preview-stage.is-video) {
+  --ol-bg-surface: #212121;
+  --ol-bg-page: #121212;
+  --ol-border: #3e3948;
+  --ol-border-subtle: #3e3948;
+  --ol-text: #ededed;
+  --ol-text-secondary: #b8b3c4;
+  --ol-brand: #c0b2e5;
+  --ol-brand-text: #d0c4ed;
+  --ol-bg-hover: #303030;
+  --ol-accent-soft: #3e354e;
+  .ol-preview-stage.is-video, .is-file-preview:not(.is-theater), .ol-directory-panel {
+    background: var(--ol-bg-page);
+  }
+  .ol-preview-quick, .ol-directory-head, .ol-directory-nav, .ol-directory-filter {
+    background: var(--ol-bg-surface);
+    color: var(--ol-text);
+  }
+  .ol-preview-quick .ui-button, .ol-mist-preview-step, .ol-directory-filter :is(input,button), .ol-directory-parent {
+    color: var(--ol-text);
+    background: #191919;
+    border-color: var(--ol-border);
+    &:hover:not(:disabled) { background: var(--ol-bg-hover); color: var(--ol-brand-text); }
+  }
+  .ol-directory-tools button[aria-expanded=true], .ol-directory-list button[aria-current] {
+    color: #23212b;
+    background: var(--ol-brand);
+    box-shadow: none;
+    small { color: inherit; }
+  }
+  .ol-directory-list { padding-top: 8px; }
+  .ol-file-details, .ol-mediaplayer-next, .ol-playback-info-panel {
+    color: var(--ol-text);
+    background: var(--ol-bg-surface);
+    border: 1px solid var(--ol-border);
+  }
+  .ol-playback-info-panel :is(button,select), .ol-quality-list select { background: #191919; }
+}
+.ol-preview-stage.is-video:has(.is-file-preview) { min-height: 0; }
+.is-file-preview:has(.ol-play-tools) .ol-mediaplayer-next { display: none; }
+@media (max-width: 540px) and (orientation: portrait) {
+  .ol-mediaplayer.is-file-preview:not(.is-theater) .ol-vjs-host {
+    min-height: min(260px, 50dvh);
+    &:has(.ol-play-tools) { min-height: min(420px, 68dvh); }
+  }
+}
+@media (max-width: 767px) {
+  .ol-preview-video-actions, .is-file-preview .ol-mediaplayer-bar {
+    .ol-player-external-label { display: none; }
+  }
+  .ol-preview-video-actions .ol-mediaplayer-resume { display: none; }
+}
 .ol-files .ui-card__body:has(.ol-preview-stage.is-video .is-file-preview) {
   --ol-file-card-padding: 0;
   .ol-preview-bar { padding: var(--ol-space-3) var(--ol-space-3) 0; }
@@ -724,7 +799,7 @@ body:has(.ol-mediaplayer.is-web-fullscreen) { overflow: hidden; }
 .ol-danmaku-presets button[aria-pressed="true"] {
   border-color: var(--ol-player-accent);
   background: var(--ol-player-accent);
-  color: #fff;
+  color: #23212b;
 }
 
 .ol-danmaku-row input[type="text"],
@@ -1398,7 +1473,7 @@ body:has(.ol-mediaplayer.is-web-fullscreen) { overflow: hidden; }
 
 @media (max-width: 767px) {
   // 窄屏皮肤把辅助操作移到右上角，会挡住沉浸模式的退出按钮。
-  .ol-mediaplayer:is(.is-immersive, .is-theater):not(.is-web-fullscreen) ol-video-skin::part(secondary-controls) {
+  .ol-mediaplayer:is(.is-immersive, .is-theater):not(.is-web-fullscreen, .is-file-preview) ol-video-skin::part(secondary-controls) {
     top: auto;
     bottom: calc(var(--ol-player-control-height) + var(--ol-space-4) + env(safe-area-inset-bottom));
   }
@@ -1426,18 +1501,68 @@ body:has(.ol-mediaplayer.is-web-fullscreen) { overflow: hidden; }
 }
 
 .ol-play-tools {
-  flex: none; color: white;
-  > button { background: #101218aa; border-radius: 50%; width: 32px; height: 32px; font-size: 20px; }
+  position: absolute;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 12px;
+  background: #0004;
+  pointer-events: auto;
+  color-scheme: dark;
 }
 .ol-tool-sheet {
-  position: absolute; right: 0; bottom: calc(100% + 6px); width: min(335px, 100%);
-  max-height: min(62dvh, 440px, var(--ol-tools-height)); overflow-y: auto; display: grid; gap: 10px;
-  padding: 16px; border: 1px solid #ffffff24; border-radius: 12px;
-  color: white; background: #10151af5; font-size: 13px;
-  button, input, select { border: 1px solid #ffffff36; padding: 5px 8px; color: white; border-radius: 6px; background: #21272d; }
-  input[type=number] { width: 80px; }
-  button[aria-pressed=true] { background: #2461bb; }
-  label { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(368px, 100%);
+  max-height: 100%;
+  padding: 12px 16px 16px;
+  border: 1px solid #ffffff24;
+  border-radius: 14px;
+  color: #ededed;
+  background: var(--ol-player-panel);
+  box-shadow: 0 16px 40px #0005;
+  font-size: 14px;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+  accent-color: var(--ol-player-accent);
+  header, label { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  strong { font-size: 16px; }
+  small { color: #b8b3c4; white-space: pre-line; overflow-wrap: anywhere; }
+  button, input, select {
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+    border: 1px solid #ffffff30;
+    padding: 6px 10px;
+    color: inherit;
+    font: inherit;
+    border-radius: 8px;
+    background: #191919;
+    &:focus-visible { outline: 2px solid var(--ol-player-accent); outline-offset: -2px; }
+  }
+  button, select, input[type=checkbox], input[type=range] { cursor: pointer; }
+  button:hover:not(:disabled) { border-color: var(--ol-player-accent); }
+  button:disabled { opacity: .5; cursor: default; }
+  header button { font-size: 20px; padding: 0; width: 32px; height: 32px; border: 0; background: transparent; }
+  input[type=number] { width: 84px; }
+  input[type=checkbox] { width: 18px; height: 18px; }
+  input[type=range], select { max-width: 46%; padding-inline: 4px; }
+  .ol-tool-sections { display: flex; gap: 4px; padding: 4px; background: #191919; border-radius: 10px; }
+  .ol-tool-sections button { flex: 1 0 auto; border-color: transparent; padding: 6px; font-size: 13px; }
+  button[aria-pressed=true] { background: var(--ol-player-accent); color: #23212b; font-weight: 600; }
+  .ol-tool-group { display: grid; gap: 12px; overflow: auto; overscroll-behavior: contain; }
+  summary { cursor: pointer; color: var(--ol-player-accent); }
+  .ol-tool-row { display: flex; gap: 6px; flex-wrap: wrap; }
+  .ol-tool-row > button { flex: auto; }
+}
+@container playback (max-width: 540px) {
+  .ol-play-tools { padding: 0; align-items: flex-end; }
+  .ol-tool-sheet { width: 100%; border-radius: 12px 12px 0 0; padding: 6px 12px 12px; gap: 6px; }
+  .ol-tool-sheet .ol-tool-sections button { flex: 1 1 auto; padding-inline: 2px; }
 }
 .ol-vjs-fit .video-js .vjs-text-track-display .vjs-text-track-cue {
   font-size: var(--subtitle-size, 20px) !important;

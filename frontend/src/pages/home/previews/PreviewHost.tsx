@@ -405,6 +405,12 @@ export default defineComponent({
     function toggleFullscreen() {
       const el = stageRef.value
       if (!el) return
+      // 视频全屏只展示画面和播放器控件，目录与预览工具条留在页面内。
+      const videoButton = el.querySelector("ol-video-skin")?.shadowRoot?.querySelector<HTMLElement>("media-fullscreen-button")
+      if (videoButton) {
+        videoButton.click()
+        return
+      }
       if (document.fullscreenElement) void document.exitFullscreen()
       else void el.requestFullscreen?.()
     }

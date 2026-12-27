@@ -1,4 +1,33 @@
 <!-- Adapted from @videojs/html 10.10.0, Apache-2.0. See video-skin.LICENSE. -->
+<style>
+  .video-skin.media-container {
+    --media-controls-before-start: visible;
+    --media-primary: var(--ol-player-accent);
+    --media-primary-foreground: #23212b;
+    --media-ring: var(--ol-player-accent);
+    --media-border-radius: 0px;
+    --media-controls-radius: 12px;
+    --media-popover: rgb(25 25 25 / 90%);
+    --media-popover-foreground: #ededed;
+    --media-menu-item-radius: 8px;
+    font-family: inherit;
+  }
+  .video-skin .media-menu-popup {
+    color: #ededed;
+    background: var(--ol-player-panel);
+    border: 1px solid #ffffff24;
+    border-radius: 12px;
+    box-shadow: 0 12px 32px #0005;
+  }
+  .video-skin .media-menu-content { font-size: 14px; }
+  .video-skin .media-menu-resizable-popup { min-width: min(216px, var(--media-menu-available-width)); }
+  .video-skin .media-menu-item[data-panel] { justify-content: flex-start; min-height: 34px; }
+  .video-skin [data-panel="quality"][hidden] { display: none; }
+  .video-skin .media-menu-hint, .video-skin .media-menu-item-indicator { color: var(--ol-player-accent); }
+  .video-skin .media-menu-content [role^="menuitem"][data-highlighted] { background: #c0b2e526; }
+  .video-skin:fullscreen slot[name="ol-actions"] { display: none; }
+  :host(.has-tools) media-controls { display: none; }
+</style>
 <media-container class="media-skin media-container video-skin" data-theme="default" data-preset="video">
 <slot>
 </slot>
@@ -156,9 +185,9 @@
 <media-tooltip trigger="vjs-iSAklLIk-0-4-trigger" side="top" class="media-popup media-popup-safe-area media-popup-transition media-popup-surface media-tooltip">
 <media-text token="menu.settings">Settings</media-text>
 </media-tooltip>
-<media-menu side="top" align="center" class="media-popup media-popup-surface media-menu-popup media-menu-resizable-popup" id="vjs-28BtKs3v-0-popup">
+<media-menu side="top" align="end" class="media-popup media-popup-surface media-menu-popup media-menu-resizable-popup" id="vjs-28BtKs3v-0-popup">
 <media-menu-content class="media-menu-content">
-<slot name="ol-quality"></slot>
+<media-menu-item class="media-menu-item" data-panel="quality"><slot name="ol-quality"></slot></media-menu-item>
 <media-menu-item commandfor="vjs-rPcYSc7i-0-content" class="media-menu-trigger-item">
 <media-icon name="speech" class="media-menu-trigger-item-icon">
 </media-icon>
@@ -257,6 +286,9 @@
 </template>
 </media-captions-radio-group>
 </media-menu-content>
+<media-menu-item class="media-menu-item" data-panel="tools"><slot name="ol-tools"></slot></media-menu-item>
+<media-menu-item class="media-menu-item" data-panel="danmaku"><slot name="ol-danmaku"></slot></media-menu-item>
+<media-menu-item class="media-menu-item" data-panel="info"><slot name="ol-info"></slot></media-menu-item>
 </media-menu-content>
 </media-menu>
 </media-controls-group>

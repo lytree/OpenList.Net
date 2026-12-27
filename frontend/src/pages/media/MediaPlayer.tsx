@@ -6,7 +6,8 @@ import {
   buildExternalPlayerUrl,
   type ExternalPlayer,
 } from "~/utils/externalPlayers"
-import { t } from "~/i18n"
+import { locale, t } from "~/i18n"
+import { stageLabels } from "~/components/player/skin"
 import VideoJsStage from "~/components/player/VideoJsStage"
 import type { DanmakuItem } from "~/components/player/danmaku/types"
 import type { PlayerEpisode, PlayerSubtitleTrack } from "~/components/player/types"
@@ -201,6 +202,10 @@ export default defineComponent({
      */
     const theater = ref(props.theaterOpen)
     const webFullscreen = ref(false)
+    const wideLabel = computed(() => {
+      const labels = stageLabels(locale.value)
+      return theater.value ? labels.exitTheater : labels.theater
+    })
     watch(() => props.theaterOpen, open => theater.value = open)
     /** 只有一集时不渲染右侧空列表，把宽度还给画面。 */
     const hasQueue = computed(() => props.queueItems.length > 1)
@@ -295,7 +300,7 @@ export default defineComponent({
     )
 
     function onKeydown(event: KeyboardEvent) {
-      if (event.key !== "Escape" || document.fullscreenElement) return
+      if (event.defaultPrevented || event.key !== "Escape" || document.fullscreenElement) return
       if (webFullscreen.value) {
         event.preventDefault()
         webFullscreen.value = false
@@ -361,7 +366,7 @@ export default defineComponent({
       duration.value = length
       emit("duration", length)
       // 元数据到位才算真正开播：片头标题卡从这一刻开始计时。
-      flashTitleCard()
+      if (!props.preview) flashTitleCard()
     }
 
     function onProgress(seconds: number, length: number) {
@@ -598,7 +603,7 @@ export default defineComponent({
           <div
             class={[
               props.toolbarTarget ? "ol-preview-video-actions" : "ol-mediaplayer-bar",
-              !barVisible.value && (theater.value || props.immersive) && "is-hidden",
+              !barVisible.value && !props.preview && (theater.value || props.immersive) && "is-hidden",
             ]}
           >
             {(!props.toolbarTarget || props.startAt > 5) && <div class="ol-mediaplayer-info">
@@ -606,7 +611,7 @@ export default defineComponent({
               {props.startAt > 5 && <span class="ol-mediaplayer-resume">{t("media.resume_hint")} · {formatDuration(props.startAt)}</span>}
             </div>}
             <button type="button" class="ol-player-action ol-player-info-toggle" aria-pressed={details.value}
-              aria-label={t("media.file_panel")} onClick={() => details.value = !details.value}><UiIcon><InfoFilled /></UiIcon></button>
+              title={t("media.file_panel")} aria-label={t("media.file_panel")} onClick={() => details.value = !details.value}><UiIcon><InfoFilled /></UiIcon></button>
             {details.value && <div class="ol-file-details">{props.filePath} · {formatDuration(duration.value, "")}</div>}
             {hasEpisodeList.value && <button ref={panelToggle} class="ol-player-action" type="button" aria-expanded={!folded.value}
               onClick={() => foldPanel(!folded.value)}>{t("global.playlist")}</button>}
@@ -642,12 +647,12 @@ export default defineComponent({
               </UiButton>
             </span>
             </Teleport>
-            <span class="ol-theater-toggle" title={theater.value ? t("global.exit_theater") : t("global.theater")}>
+            <span class="ol-theater-toggle" title={wideLabel.value}>
               <UiButton
                 size="small"
                 text={true}
                 type={theater.value ? "primary" : "default"}
-                aria-label={theater.value ? t("global.exit_theater") : t("global.theater")}
+                aria-label={wideLabel.value}
                 onClick={toggleTheater}
               >
                 <UiIcon>
