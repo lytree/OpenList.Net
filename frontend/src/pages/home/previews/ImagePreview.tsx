@@ -28,6 +28,7 @@ export default defineComponent({
     toolbarTarget: Object as PropType<HTMLElement>,
     playlist: { type: Array as PropType<Obj[]>, default: () => [] },
     playlistPlay: { type: Function as PropType<(index: number) => void>, default: undefined },
+    manualStep: { type: Function as PropType<(direction: -1 | 1) => void>, default: undefined },
   },
   emits: { playingChange: (_playing: boolean) => true },
   setup(props, { emit }) {
@@ -89,6 +90,12 @@ export default defineComponent({
 
     /** 列表里能找到当前文件、且不止一张时，键盘切图才有效。 */
     const canNavigate = computed(() => props.playlist.length > 1 && currentIndex.value >= 0)
+    const canManualNavigate = computed(() => canNavigate.value || (!!props.manualStep && currentIndex.value >= 0))
+    function manualNavigate(direction: -1 | 1) {
+      if (props.manualStep) props.manualStep(direction)
+      else if (direction === -1) playPrev()
+      else playNext()
+    }
 
     const intervalKey = "preview.slideSeconds"
     const valid = (seconds: number) => Number.isInteger(seconds) && seconds >= 1 && seconds <= 3600
@@ -125,10 +132,9 @@ export default defineComponent({
       if (event.ctrlKey || event.metaKey || event.altKey) return
       if (isTypingTarget(event.target) || hasBlockingOverlay()) return
 
-      if (canNavigate.value && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
+      if (canManualNavigate.value && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
         event.preventDefault()
-        if (event.key === "ArrowLeft") playPrev()
-        else playNext()
+        manualNavigate(event.key === "ArrowLeft" ? -1 : 1)
         return
       }
 
@@ -214,13 +220,13 @@ export default defineComponent({
             </UiButton>
             <UiButton onClick={reset}>{t("home.preview.reset_zoom")}</UiButton>
           </UiSpace>
-          {!props.toolbarTarget && canNavigate.value && (
+          {!props.toolbarTarget && canManualNavigate.value && (
             <UiSpace size="small">
-              <UiButton onClick={playPrev}>{t("home.preview.prev")}</UiButton>
-              <UiButton onClick={playNext}>{t("home.preview.next")}</UiButton>
+              <UiButton onClick={() => manualNavigate(-1)}>{t("home.preview.prev")}</UiButton>
+              <UiButton onClick={() => manualNavigate(1)}>{t("home.preview.next")}</UiButton>
             </UiSpace>
           )}
-          {!props.toolbarTarget && canNavigate.value && (
+          {!props.toolbarTarget && canManualNavigate.value && (
             <span class="ol-preview-hint">
               {currentIndex.value + 1} / {props.playlist.length}
             </span>

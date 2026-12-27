@@ -10,14 +10,14 @@ import {
   type PropType,
 } from "vue"
 import { useRoute, useRouter } from "vue-router"
-import { UiAlert, UiButton, UiIcon, UiSelect, UiSelectOption, UiTag } from "~/ui"
-import { Download, FullScreen, Link, Refresh } from "~/ui/icons"
+import { UiAlert, UiButton, UiIcon, UiSelect, UiSelectOption, UiTag, confirm, toast } from "~/ui"
+import { ArrowUp, Download, Folder, FullScreen, Link, Refresh } from "~/ui/icons"
 import ThumbIcon from "~/components/ThumbIcon"
 import FileName from "../FileName"
 import { useSettingsStore } from "~/stores/settings"
 import { humanSize, formatTime } from "~/utils/format"
 import { downloadLink, rawLink } from "~/utils/link"
-import { pathDir, pathJoin } from "~/utils/path"
+import { pathBase, pathDir, pathJoin } from "~/utils/path"
 import { fsList } from "~/api/fs"
 import { type FsGetData, type Obj } from "~/api/types"
 import { t } from "~/i18n"
@@ -32,6 +32,7 @@ import {
   type TypeExtMap,
 } from "./registry"
 import type { PreviewEntry, PreviewProps } from "./types"
+import "./preview-directory.scss"
 
 /**
  * 预览器宿主。
@@ -108,8 +109,23 @@ export default defineComponent({
     })
 
     /** 父目录条目：视频的 `related` 只覆盖同前缀兄弟，切集要的是整个目录。 */
-    const siblingObjs = ref<Obj[]>([])
+    const previewDir = computed(() => pathDir(props.path))
+    const siblingEntries = ref<Obj[]>([])
+    const siblingObjs = computed(() => siblingEntries.value.filter(item => !item.is_dir))
+    const siblingLoading = ref(false), siblingFailed = ref(false)
     let siblingSeq = 0
+    const browserDir = ref(previewDir.value), browserEntries = ref<Obj[]>([])
+    const browserLoading = ref(false), browserFailed = ref(false)
+    let browserSeq = 0
+    const browsesPreviewDir = computed(() => browserDir.value === previewDir.value)
+    const directoryEntries = computed(() => browsesPreviewDir.value ? siblingEntries.value : browserEntries.value)
+    const directoryLoading = computed(() => browsesPreviewDir.value ? siblingLoading.value : browserLoading.value)
+    const directoryFailed = computed(() => browsesPreviewDir.value ? siblingFailed.value : browserFailed.value)
+    const canShowDirectory = computed(() => previewDir.value !== "/" || browserDir.value !== "/" || directoryEntries.value.length > 1 || directoryEntries.value.some(item => item.is_dir))
+    const stepBusy = ref(false)
+    let stepSeq = 0
+    const naturalOrder = (a: Obj, b: Obj) => a.name.localeCompare(b.name, "zh-CN", { numeric: true })
+    const validName = (name: string) => !!name && name !== "." && name !== ".." && !name.includes("/") && !name.includes("\\")
 
     const narrow = ref(window.innerWidth <= 1100)
     const foldKey = computed(() => narrow.value ? "files.panel.folded.mobile" : "media.panel.folded")
@@ -125,27 +141,58 @@ export default defineComponent({
       folded.value = !folded.value
       localStorage.setItem(foldKey.value, String(folded.value))
     }
-    watch(
-      [() => pathDir(props.path), () => props.password],
-      async ([dir, password]) => {
-        const seq = ++siblingSeq
-        siblingObjs.value = []
+    async function loadSiblings(dir = previewDir.value, password = props.password) {
+      const seq = ++siblingSeq
+      siblingEntries.value = []; siblingLoading.value = true; siblingFailed.value = false
+      try {
         const resp = await fsList(dir, password, 1, 0)
-        if (seq !== siblingSeq || resp.code !== 200) return
-        siblingObjs.value = (resp.data.content ?? []).filter(item => !item.is_dir)
-      },
-      { immediate: true },
-    )
+        if (seq !== siblingSeq) return
+        if (resp.code !== 200) siblingFailed.value = true
+        else siblingEntries.value = (resp.data.content ?? []).filter(item => validName(item.name))
+      } catch { if (seq === siblingSeq) siblingFailed.value = true }
+      finally { if (seq === siblingSeq) siblingLoading.value = false }
+    }
+    async function loadBrowser(dir = browserDir.value, password = props.password) {
+      const seq = ++browserSeq
+      browserEntries.value = []; browserFailed.value = false; browserLoading.value = false
+      if (dir === previewDir.value) return
+      browserLoading.value = true
+      try {
+        const resp = await fsList(dir, password, 1, 0)
+        if (seq !== browserSeq) return
+        if (resp.code !== 200) browserFailed.value = true
+        else browserEntries.value = (resp.data.content ?? []).filter(item => validName(item.name))
+      } catch { if (seq === browserSeq) browserFailed.value = true }
+      finally { if (seq === browserSeq) browserLoading.value = false }
+    }
+    watch([previewDir, () => props.password], ([dir, password]) => {
+      browserDir.value = dir
+      void loadSiblings(dir, password)
+    }, { immediate: true })
+    watch([browserDir, () => props.password], ([dir, password]) => {
+      void loadBrowser(dir, password)
+    }, { immediate: true })
+    onUnmounted(() => { siblingSeq++; browserSeq++; stepSeq++ })
 
-    function openFile(item: Obj) {
+    function navigateDirectory(dir: string) {
+      if (dir === browserDir.value) return
+      filter.value = ""
+      if (directoryList.value) directoryList.value.scrollTop = 0
+      browserDir.value = dir
+    }
+    function retryDirectory() {
+      if (browsesPreviewDir.value) void loadSiblings()
+      else void loadBrowser()
+    }
+    function openFile(item: Obj, dir = previewDir.value) {
+      if (!validName(item.name)) return
+      const target = pathJoin(dir, item.name)
+      if (item.is_dir) { navigateDirectory(target); return }
       if (narrow.value && !folded.value) toggleList()
-      if (item.name === props.obj.name) return
-      const index = playlist.value.findIndex(row => row.name === item.name)
+      if (target === props.path) return
+      const index = dir === previewDir.value ? playlist.value.findIndex(row => row.name === item.name) : -1
       if (mediaKind.value && index >= 0) return playlistPlay(index)
-      void router.replace({
-        path: route.path,
-        query: { ...route.query, path: pathJoin(pathDir(props.path), item.name), preview: undefined },
-      })
+      void router.replace({ path: route.path, query: { ...route.query, path: target, preview: undefined } })
     }
     const tracks = computed(() => siblingObjs.value.filter(item => isMediaKind(item, "audio", typeExts.value)))
     /** 播放列表：同目录图片 + 视频混排（当前文件保证在内，列表没回来时也能切）。 */
@@ -179,6 +226,46 @@ export default defineComponent({
       })
     }
 
+    // 手动导航才允许提示切换同级目录；自动播放始终保留原目录队列。
+    watch([() => props.path, () => props.password], () => { stepSeq++; stepBusy.value = false })
+    async function manualStep(direction: -1 | 1) {
+      if (stepBusy.value || siblingLoading.value || siblingFailed.value) return
+      const index = playlist.value.findIndex(item => item.name === props.obj.name)
+      if (index < 0) return
+      const next = index + direction
+      if (next >= 0 && next < playlist.value.length) return playlistPlay(next)
+      const dir = previewDir.value
+      if (dir === "/") { toast.info(t("home.preview.no_adjacent_directory")); return }
+      const seq = ++stepSeq, password = props.password, parent = pathDir(dir)
+      stepBusy.value = true
+      try {
+        const response = await fsList(parent, password, 1, 0)
+        if (seq !== stepSeq) return
+        if (response.code !== 200) { toast.warning(t("home.preview.directory_load_failed")); return }
+        const folders = (response.data.content ?? []).filter(item => item.is_dir && validName(item.name)).sort(naturalOrder)
+        const currentIndex = folders.findIndex(item => item.name === pathBase(dir))
+        const adjacent = currentIndex < 0 ? undefined : folders[currentIndex + direction]
+        if (!adjacent) { toast.info(t("home.preview.no_adjacent_directory")); return }
+        const targetDir = pathJoin(parent, adjacent.name)
+        const agree = await confirm({ title: t("home.preview.switch_directory_title"),
+          description: t("home.preview.switch_directory_confirm", { path: targetDir }),
+          confirmText: t("global.yes"), cancelText: t("global.no") })
+        if (!agree || seq !== stepSeq) return
+        const target = await fsList(targetDir, password, 1, 0)
+        if (seq !== stepSeq) return
+        if (target.code !== 200) { toast.warning(t("home.preview.directory_load_failed")); return }
+        const media = (target.data.content ?? []).filter(item => validName(item.name) &&
+          (isMediaKind(item, "image", typeExts.value) || isMediaKind(item, "video", typeExts.value))).sort(naturalOrder)
+        const item = direction === 1 ? media[0] : media[media.length - 1]
+        if (!item) { toast.info(t("home.preview.no_directory_media")); return }
+        const path = pathJoin(targetDir, item.name)
+        const kind = isMediaKind(item, "image", typeExts.value) ? "image" : "video"
+        playingPath.value = playingPath.value === props.path ? path : ""
+        void router.replace({ path: route.path, query: { ...route.query, path, preview: kind === mediaKind.value ? (current.value?.key ?? kind) : kind } })
+      } catch { if (seq === stepSeq) toast.warning(t("home.preview.directory_load_failed")) }
+      finally { if (seq === stepSeq) stepBusy.value = false }
+    }
+
     /**
      * 换预览器（视频 → 图片 / 文本）时剧院模式必须复位：否则离开视频后整页仍被
      * 锁定滚动，而铺满视口的容器已经不存在。换集（只有 `path` 变化）不算，剧院保持不变。
@@ -208,7 +295,7 @@ export default defineComponent({
     const reverse = ref(false)
     const displayed = computed(() => {
       const keyword = filter.value.trim().toLowerCase()
-      const rows = siblingObjs.value.map((item, index) => ({ item, index }))
+      const rows = directoryEntries.value.map((item, index) => ({ item, index }))
         .filter(row => row.item.name.toLowerCase().includes(keyword))
       return reverse.value ? rows.reverse() : rows
     })
@@ -318,7 +405,7 @@ export default defineComponent({
       // 播放列表只注入给认这两个 prop 的图片/视频预览器，
       // 否则会作为普通 attrs 落到其它预览器根节点上
       if (!mediaKind.value) return base
-      const media = { ...base, playlist: playlist.value, playing: playingPath.value === props.path }
+      const media = { ...base, playlist: playlist.value, playing: playingPath.value === props.path, manualStep: (direction: -1 | 1) => void manualStep(direction) }
       if (mediaKind.value === "image") {
         return {
           ...media,
@@ -341,10 +428,10 @@ export default defineComponent({
       const entry = current.value
       const count = playlist.value.length
       const index = playlist.value.findIndex(item => item.name === props.obj.name)
-      const directoryToggle = siblingObjs.value.length > 1 && !theater.value && (
+      const directoryToggle = canShowDirectory.value && !theater.value && (
               <div class="ol-directory-tools">
                 <button type="button" aria-expanded={!folded.value} onClick={toggleList}>
-                  {t(folded.value ? "home.preview.show_files" : "home.preview.hide_files")} ({siblingObjs.value.length})
+                  {t(folded.value ? "home.preview.show_files" : "home.preview.hide_files")} ({directoryEntries.value.length})
                 </button>
               </div>
             )
@@ -366,9 +453,9 @@ export default defineComponent({
             {mediaKind.value === "image" && <div ref={imageTools} class="ol-image-tools" />}
             <div class="ol-preview-actions">
               {mediaKind.value === "video" && <div ref={videoTools} class="ol-video-tools" />}
-              {!isFullscreen.value && count > 1 && index >= 0 && <>
-                <UiButton size="small" onClick={() => playlistPlay((index + count - 1) % count)}>{t("home.preview.prev")}</UiButton>
-                <UiButton size="small" onClick={() => playlistPlay((index + 1) % count)}>{t("home.preview.next")}</UiButton>
+              {!isFullscreen.value && index >= 0 && (count > 1 || previewDir.value !== "/") && <>
+                <UiButton size="small" disabled={stepBusy.value || siblingLoading.value || siblingFailed.value} onClick={() => void manualStep(-1)}>{t("home.preview.prev")}</UiButton>
+                <UiButton size="small" disabled={stepBusy.value || siblingLoading.value || siblingFailed.value} onClick={() => void manualStep(1)}>{t("home.preview.next")}</UiButton>
                 <span class="ol-preview-hint">{index + 1} / {count}</span>
               </>}
               {!isFullscreen.value && directoryToggle}
@@ -439,7 +526,7 @@ export default defineComponent({
 
           <div class={["ol-preview-stage", mediaKind.value === "video" && "is-video"]} ref={stageRef}>
             {isFullscreen.value && directoryToggle}
-            <div class={["ol-directory-body", !folded.value && !theater.value && siblingObjs.value.length > 1 && "is-open"]}>
+            <div class={["ol-directory-body", !folded.value && !theater.value && canShowDirectory.value && "is-open"]}>
             {error.value ? (
               <UiAlert
                 type="error"
@@ -450,12 +537,20 @@ export default defineComponent({
             ) : entry ? (
               h(entry.component, { key: `${entry.key}:${reloadTick.value}:${entry.key === "image" ? "" : props.path}`, ...childProps.value })
             ) : null}
-            {!folded.value && !theater.value && siblingObjs.value.length > 1 && (
-              <aside class="ol-directory-panel" aria-label={t("home.preview.directory_files")}
+            {!folded.value && !theater.value && canShowDirectory.value && (
+              <aside class="ol-directory-panel" aria-label={t("home.preview.directory_contents")}
                 onKeydown={event => { if (event.key === "Escape") toggleList() }}>
                 <div class="ol-directory-head">
-                  <strong>{t("home.preview.directory_files")} ({siblingObjs.value.length})</strong>
+                  <strong>{t(browsesPreviewDir.value && !directoryEntries.value.some(item => item.is_dir) ? "home.preview.directory_files" : "home.preview.directory_contents")} ({directoryEntries.value.length})</strong>
                   <button type="button" aria-label={t("home.preview.hide_files")} onClick={toggleList}>×</button>
+                </div>
+                <div class="ol-directory-nav">
+                  <button class="ol-directory-parent" type="button" disabled={browserDir.value === "/"}
+                    aria-label={t("home.preview.parent_directory")} title={t("home.preview.parent_directory")}
+                    onClick={() => navigateDirectory(pathDir(browserDir.value))}>
+                    <UiIcon><ArrowUp /></UiIcon><span>{t("home.preview.parent_directory")}</span>
+                  </button>
+                  <span class="ol-directory-path" title={browserDir.value}>{browserDir.value}</span>
                 </div>
                 <div class="ol-directory-filter">
                   <input type="search" placeholder={t("home.nav.search")} aria-label={t("home.nav.search")}
@@ -464,14 +559,14 @@ export default defineComponent({
                     onClick={() => { reverse.value = !reverse.value }}>{reverse.value ? "↑" : "↓"}</button>
                 </div>
                 <div ref={directoryList} class="ol-directory-list">
-                {!displayed.value.length && <small>{t("media.filter_results_count", { count: 0 })}</small>}
-                {displayed.value.map(({item, index}) => (
+                {directoryLoading.value ? <small role="status">{t("global.loading")}</small> : directoryFailed.value ? <button type="button" class="ol-directory-retry" onClick={retryDirectory}>{t("home.nav.failed")}</button> : !displayed.value.length ? <small>{t("media.filter_results_count", { count: 0 })}</small> : null}
+                {!directoryLoading.value && !directoryFailed.value && displayed.value.map(({item, index}) => (
                   <button key={item.name} type="button" title={item.name}
-                    aria-current={item.name === props.obj.name ? "true" : undefined}
-                    onClick={() => openFile(item)}>
-                    <span>{item.thumb ? <ThumbIcon obj={item} size={32} /> : String(index + 1).padStart(2, "0")}</span>
+                    aria-current={!item.is_dir && pathJoin(browserDir.value, item.name) === props.path ? "true" : undefined}
+                    onClick={() => openFile(item, browserDir.value)}>
+                    <span>{item.is_dir ? <UiIcon><Folder /></UiIcon> : item.thumb ? <ThumbIcon obj={item} size={32} /> : String(index + 1).padStart(2, "0")}</span>
                     <FileName obj={item} />
-                    <small>{humanSize(item.size)}</small>
+                    <small>{item.is_dir ? t("home.preview.kind.folder") : humanSize(item.size)}</small>
                   </button>
                 ))}
                 </div>

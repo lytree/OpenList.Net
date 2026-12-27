@@ -53,6 +53,7 @@ export default defineComponent({
     playing: Boolean,
     playlist: { type: Array as PropType<Obj[]>, default: () => [] },
     playlistPlay: { type: Function as PropType<(index: number) => void>, default: undefined },
+    manualStep: { type: Function as PropType<(direction: -1 | 1) => void>, default: undefined },
     /** 剧院模式由预览宿主持有。 */
     theater: { type: Boolean, default: false },
   },
@@ -264,8 +265,8 @@ export default defineComponent({
         hasNext={playlist.value.length > 1}
         nextLabel={playlist.value[(currentIndex.value + 1) % playlist.value.length]?.name}
         onEpisode={path => playAt(episodes.value.findIndex(row => row.path === path))}
-        onPrev={playPrev}
-        onNext={playNext}
+        onPrev={() => props.manualStep ? props.manualStep(-1) : playPrev()}
+        onNext={() => props.manualStep ? props.manualStep(1) : playNext()}
         onDuration={onLoaded}
         onProgress={onProgress}
         onPaused={playback.pause}

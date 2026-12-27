@@ -25,6 +25,13 @@
   },
   "preview": {
     "directory_files": "Files in this folder",
+    "directory_contents": "Directory contents",
+    "parent_directory": "Parent folder",
+    "switch_directory_title": "Switch to a sibling folder?",
+    "switch_directory_confirm": "You reached this folder’s boundary. Switch to {{path}}? Choose No to stay here.",
+    "no_adjacent_directory": "There is no adjacent sibling folder.",
+    "directory_load_failed": "Could not load the folder. Staying in the current folder.",
+    "no_directory_media": "No previewable images or videos in the target folder.",
     "hide_files": "Hide list",
     "show_files": "Show list",
     "download": "Download",

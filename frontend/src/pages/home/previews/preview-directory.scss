@@ -1,0 +1,7 @@
+.ol-directory-nav { display: flex; align-items: center; gap: 8px; padding: 8px 8px 0; min-width: 0; }
+.ol-directory-parent { display: inline-flex; align-items: center; justify-content: center; gap: 4px; flex: 0 0 auto; min-height: 34px; border: 1px solid var(--ol-border); border-radius: var(--ol-radius-sm); background: var(--ol-bg-surface); color: var(--ol-brand-text); padding: 4px 9px; cursor: pointer;
+  &:hover:not(:disabled) { background: var(--ol-bg-hover); }
+  &:disabled { opacity: .5; cursor: default; }
+}
+.ol-directory-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ol-text-secondary); font-size: 12px; }
+.ol-directory-list .ol-directory-retry { display: block; color: var(--ol-brand-text); text-align: center; }

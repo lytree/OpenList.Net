@@ -25,6 +25,13 @@
   },
   "preview": {
     "directory_files": "当前目录文件",
+    "directory_contents": "目录列表",
+    "parent_directory": "上一级",
+    "switch_directory_title": "切换同级目录？",
+    "switch_directory_confirm": "已到当前目录边界，是否切换到 {{path}}？选择否将留在当前目录。",
+    "no_adjacent_directory": "没有相邻的同级目录。",
+    "directory_load_failed": "目录加载失败，仍留在当前目录。",
+    "no_directory_media": "目标目录没有可预览的图片或视频。",
     "hide_files": "隐藏列表",
     "show_files": "显示列表",
     "download": "下载",
