@@ -158,6 +158,7 @@ export default defineComponent({
 
               {/* 窄屏左栏是抽屉，品牌在这条工具条上补一份（桌面隐藏）。 */}
               <span class="olm-header-brand">{settings.siteTitle}</span>
+              <span class="olm-mist-library-label">{t("media.tab_libraries")}</span>
 
               {/* 全局搜索的常驻入口：左栏里也有「搜索」，但那条要滚到底部才看得到；
                   这里给一枚带快捷键提示的搜索键，桌面上正好填住工具条左半边的空白。 */}

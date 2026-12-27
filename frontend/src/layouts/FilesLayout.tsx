@@ -2,7 +2,7 @@ import { defineComponent } from "vue"
 import { useNavDrawer } from "~/composables/useNavDrawer"
 import { RouterLink, RouterView, useRoute, useRouter } from "vue-router"
 import { UiButton, UiDropdown, UiDropdownItem, UiDropdownMenu, UiIcon, UiTooltip } from "~/ui"
-import { Menu, Moon, Sunny } from "~/ui/icons"
+import { List, Menu, Moon, Sunny } from "~/ui/icons"
 import { availableLanguages, locale, setLocale, t } from "~/i18n"
 import { useSettingsStore } from "~/stores/settings"
 import { useUserStore } from "~/stores/user"
@@ -32,7 +32,7 @@ export default defineComponent({
     }
 
     return () => (
-      <div class="ol-view">
+      <div class="ol-view ol-mist-resources">
         <header class="ol-view-header">
           <div class="ol-view-header-inner">
             <UiButton
@@ -56,20 +56,20 @@ export default defineComponent({
                 // 没配 logo 时旧前端会渲染一个空的 <img>（页头一片空白）。这里退化成
                 // 「首字母方块 + 站点名」，至少有东西可点、站点身份也一目了然。
                 <>
-                  <span class="ol-view-logo-mark">{(settings.siteTitle || "O").slice(0, 1)}</span>
+                  <span class="ol-view-logo-mark" aria-hidden="true"><UiIcon size={20}><List /></UiIcon></span>
                   <span class="ol-view-site">{settings.siteTitle}</span>
                 </>
               )}
             </RouterLink>
 
-            {(user.isLogin || settings.mediaGuestAccess) && (
-              <RouterLink to="/media" class="ol-view-media-link">
-                <UiIcon><Menu /></UiIcon>
-                <span>{t("global.nav_media")}</span>
-              </RouterLink>
-            )}
+            <span class="ol-mist-library-label">{t("media.tab_resources")}</span>
 
             <div class="ol-view-header-right">
+              {(user.isLogin || settings.mediaGuestAccess) && (
+                <RouterLink to="/media" class="ol-view-media-link" title={t("media.tab_libraries")}>
+                  <span>{t("media.tab_libraries")}</span><span aria-hidden="true">↗</span>
+                </RouterLink>
+              )}
               <UiDropdown
                 trigger="click"
                 onCommand={(code: string) => setLocale(code)}

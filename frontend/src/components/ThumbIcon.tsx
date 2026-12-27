@@ -2,7 +2,7 @@ import { defineComponent, ref, watch, type PropType } from "vue"
 
 import { UiIcon } from "~/ui"
 import type { Obj } from "~/api/types"
-import { kindColor, kindIcon } from "~/pages/home/kind"
+import { kindColor, kindIcon, kindOf } from "~/pages/home/kind"
 
 /**
  * 列表行的缩略图槽位：有 `thumb` 就画 40px 小图，没有（或加载失败）就退回文件类型图标。
@@ -59,7 +59,7 @@ export default defineComponent({
       }
 
       return (
-        <span class="ol-thumb is-icon" style={box}>
+        <span class={["ol-thumb", "is-icon", `is-kind-${kindOf(props.obj)}`]} style={box}>
           <UiIcon size={props.iconSize} color={kindColor(props.obj)}>
             <Icon />
           </UiIcon>

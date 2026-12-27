@@ -676,7 +676,7 @@ export default defineComponent({
 
   return () => (
     <div
-      class="ol-files"
+      class={["ol-files", files.state.value === "folder" && "is-mist-folder"]}
       onContextmenu={openBlankCtx}
       onDragover={(event: DragEvent) => {
         // 必须 preventDefault 才允许 drop；只对「拖动文件」生效，不干扰选中文字
@@ -690,7 +690,7 @@ export default defineComponent({
           <div class={["ol-files-bar", files.state.value === "file" && "is-preview"]}>
             <div class="ol-path-row">
               <div class="ol-bar-left" ref={breadcrumb}>
-                <UiBreadcrumb separator="/">
+                <UiBreadcrumb separator="›">
                   {segments.value.map((seg, index) => (
                     <UiBreadcrumbItem key={seg.path}>
                       {index === segments.value.length - 1 ? (
@@ -718,7 +718,7 @@ export default defineComponent({
                   onClick={() => void files.goUp()}
                 >
                   <UiIcon>
-                    <ArrowLeft />
+                    <ArrowLeft class="ol-mist-up-icon" />
                   </UiIcon>
                 </UiButton>
               </UiTooltip>
@@ -939,7 +939,7 @@ export default defineComponent({
 
         <AnnouncementCard />
 
-        <UiCard
+        <UiCard class="ol-mist-content"
           shadow="never"
           bodyStyle={{
             // 列表/网格自己贴边（表格自带分割线，网格自带 padding）；空态与预览要留白。
@@ -1058,20 +1058,15 @@ export default defineComponent({
               }
             >
               {canManageResults.value && <VexColumn type="selection" width={42} />}
-              {showMedia.value && user.isLogin && <VexColumn label={t("media.flow.links")} width={160}>{{
-                default: ({ row }) => {
-                  const obj = row as unknown as Obj
-                  return mediaLabel(obj) ? <button type="button" class="ol-display-link" title={mediaLabel(obj)} onClick={e => { e.stopPropagation(); openMedia(obj) }}>{mediaLabel(obj)}</button> : null
-                },
-              }}</VexColumn>}
               <VexColumn label={t("global.name")} minWidth={files.filtering.value ? 240 : 280}>
                 {{
                   default: ({ row }) => {
                     const obj = row as unknown as Obj
                     return (
                       <span class="ol-file-name" style={focused(obj) ? {outline:"2px solid var(--ol-primary)"} : undefined} data-result-path={files.objPath(obj)} tabindex={-1} onClick={() => openObj(obj)}>
-                        <ThumbIcon obj={obj} size={22} iconSize={18} />
+                        <ThumbIcon obj={obj} size={24} iconSize={16} />
                         <FileName obj={obj} />
+                        <span class="ol-mist-file-type">{obj.is_dir ? t("home.preview.kind.folder") : obj.name.includes(".") ? obj.name.split(".").pop()?.toUpperCase() : t("home.preview.kind.unknown")}</span>
                       </span>
                     )
                   },
@@ -1099,7 +1094,12 @@ export default defineComponent({
                   }}
                 </VexColumn>
               )}
-              <VexColumn label="大小" width={130}>
+              <VexColumn label={t("home.obj.modified")} width={180}>
+                {{
+                  default: ({ row }) => formatTime((row as unknown as Obj).modified),
+                }}
+              </VexColumn>
+              <VexColumn label={t("home.obj.size")} width={130}>
                 {{
                   default: ({ row }) => {
                     const obj = row as unknown as Obj
@@ -1107,11 +1107,12 @@ export default defineComponent({
                   },
                 }}
               </VexColumn>
-              <VexColumn label="修改时间" width={180}>
-                {{
-                  default: ({ row }) => formatTime((row as unknown as Obj).modified),
-                }}
-              </VexColumn>
+              {showMedia.value && user.isLogin && <VexColumn label={t("media.flow.links")} width={160}>{{
+                default: ({ row }) => {
+                  const obj = row as unknown as Obj
+                  return mediaLabel(obj) ? <button type="button" class="ol-display-link" title={mediaLabel(obj)} onClick={e => { e.stopPropagation(); openMedia(obj) }}>{mediaLabel(obj)}</button> : null
+                },
+              }}</VexColumn>}
               <VexColumn label={t("ops.actions")} width={64} align="center">
                 {{
                   default: ({ row }) => {
