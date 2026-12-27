@@ -59,31 +59,41 @@ function navButtons(wrapper: ReturnType<typeof mountPreview>) {
 }
 
 describe("ImagePreview", () => {
-  it("图片加载后按自定义秒数轮播，暂停后继续剩余时间", async ({ onTestFinished }) => {
+  it("不显示轮播、输入秒数或放大缩小按钮，亦不自动切图", async ({ onTestFinished }) => {
     vi.useFakeTimers()
-    onTestFinished(() => {
-      vi.useRealTimers()
-      localStorage.removeItem("preview.slideSeconds")
-    })
+    onTestFinished(() => { vi.useRealTimers() })
     const playlistPlay = vi.fn()
-    const wrapper = mountPreview({ playing: true, playlistPlay })
-    const input = wrapper.get('input[type="number"]')
-    await input.setValue("3")
-    await input.trigger("change")
-    expect(localStorage.getItem("preview.slideSeconds")).toBe("3")
-    vi.advanceTimersByTime(5000)
-    expect(playlistPlay).not.toHaveBeenCalled()
+    const wrapper = mountPreview({ playlistPlay })
+    expect(wrapper.find('input[type="number"]').exists()).toBe(false)
+    expect(toolbarGroups(wrapper)[0]!.findAll("button")).toHaveLength(2)
     await wrapper.get("img").trigger("load")
-    vi.advanceTimersByTime(1000)
-    await wrapper.setProps({ playing: false })
-    vi.advanceTimersByTime(5000)
-    await wrapper.setProps({ playing: true })
-    vi.advanceTimersByTime(1999)
+    vi.advanceTimersByTime(60_000)
     expect(playlistPlay).not.toHaveBeenCalled()
-    vi.advanceTimersByTime(1)
-    expect(playlistPlay).toHaveBeenCalledWith(2)
   })
 
+  it("滚轮和双指手势可双向缩放、取消后停止，换文件复位", async () => {
+    const wrapper = mountPreview()
+    const stage = wrapper.get(".ol-image-stage")
+    await stage.trigger("wheel", { deltaY: -100 })
+    expect(wrapper.text()).toContain("112%")
+    await stage.trigger("wheel", { deltaY: 100 })
+    expect(wrapper.text()).toContain("100%")
+    async function pointer(type: string, id: number, x: number) {
+      const e = new Event(type, { bubbles: true })
+      Object.defineProperties(e, { pointerId: { value: id }, pointerType: { value: "touch" }, clientX: { value: x }, clientY: { value: 0 } })
+      stage.element.dispatchEvent(e); await nextTick()
+    }
+    await pointer("pointerdown", 1, 0); await pointer("pointerdown", 2, 100)
+    await pointer("pointermove", 2, 200)
+    expect(wrapper.text()).toContain("200%")
+    await pointer("pointermove", 2, 50)
+    expect(wrapper.text()).toContain("50%")
+    await pointer("pointercancel", 2, 50)
+    await pointer("pointermove", 2, 200)
+    expect(wrapper.text()).toContain("50%")
+    await wrapper.setProps({ src: "/other/b.png" })
+    expect(wrapper.text()).toContain("100%")
+  })
   it("下一张按列表下标回调，结尾回卷到第一张", async () => {
     const calls: number[] = []
     const wrapper = mountPreview({ playlistPlay: (index: number) => calls.push(index) })
@@ -138,27 +148,15 @@ describe("ImagePreview 键盘快捷键", () => {
     expect(calls).toEqual([2, 0])
   })
 
-  it("+/- 缩放，0 复位", async () => {
+  it("+/- 不缩放，0 仍可复位视图", async () => {
     const wrapper = mountPreview()
-
-    press("=")
-    await nextTick()
-    expect(wrapper.text()).toContain("120%")
-
-    press("-")
-    await nextTick()
+    press("="); press("+"); press("-"); await nextTick()
     expect(wrapper.text()).toContain("100%")
-
-    press("+")
-    press("+")
-    await nextTick()
-    expect(wrapper.text()).toContain("144%")
-
-    press("0")
-    await nextTick()
+    await wrapper.get(".ol-image-stage").trigger("wheel", { deltaY: -100 })
+    expect(wrapper.text()).toContain("112%")
+    press("0"); await nextTick()
     expect(wrapper.text()).toContain("100%")
   })
-
   it("r 顺时针旋转，R 逆时针转回来", async () => {
     const wrapper = mountPreview()
 

@@ -212,9 +212,10 @@ export default defineComponent({
       const item = playlist.value[index]
       if (!item) return
       const path = pathJoin(pathDir(props.path), item.name)
-      playingPath.value = play ? path : ""
+      // 图片不再自动轮播；视频连续播放意图仅传给视频。
       // 同类型沿用当前预览器（可能选过 360 / 外部播放器）；跨类型则切到对方的默认预览器
       const targetKind: MediaKind = isMediaKind(item, "image", typeExts.value) ? "image" : "video"
+      playingPath.value = play && targetKind === "video" ? path : ""
       const preview = targetKind === mediaKind.value ? (current.value?.key ?? targetKind) : targetKind
       void router.replace({
         path: route.path,
@@ -260,7 +261,7 @@ export default defineComponent({
         if (!item) { toast.info(t("home.preview.no_directory_media")); return }
         const path = pathJoin(targetDir, item.name)
         const kind = isMediaKind(item, "image", typeExts.value) ? "image" : "video"
-        playingPath.value = playingPath.value === props.path ? path : ""
+        playingPath.value = kind === "video" && playingPath.value === props.path ? path : ""
         void router.replace({ path: route.path, query: { ...route.query, path, preview: kind === mediaKind.value ? (current.value?.key ?? kind) : kind } })
       } catch { if (seq === stepSeq) toast.warning(t("home.preview.directory_load_failed")) }
       finally { if (seq === stepSeq) stepBusy.value = false }
@@ -317,8 +318,8 @@ export default defineComponent({
     }, { flush: "post" })
 
     const stageRef = ref<HTMLElement | null>(null)
-    const imageTools = ref<HTMLElement>()
-    const videoTools = ref<HTMLElement>()
+    const mediaTools = ref<HTMLElement>()
+    const rotateTools = ref<HTMLElement>()
     // 异步预览器挂载后再定位，避免目录加载和列表滚动反复抢走页面位置。
     watch([stageRef, mediaKind, () => props.path], ([stage, kind], _, onCleanup) => {
       if (!stage || !kind || typeof ResizeObserver === "undefined") return
@@ -405,20 +406,22 @@ export default defineComponent({
       // 播放列表只注入给认这两个 prop 的图片/视频预览器，
       // 否则会作为普通 attrs 落到其它预览器根节点上
       if (!mediaKind.value) return base
-      const media = { ...base, playlist: playlist.value, playing: playingPath.value === props.path, manualStep: (direction: -1 | 1) => void manualStep(direction) }
+      const media = { ...base, playlist: playlist.value, manualStep: (direction: -1 | 1) => void manualStep(direction) }
       if (mediaKind.value === "image") {
         return {
           ...media,
           playlistPlay,
-          onPlayingChange: (play: boolean) => { playingPath.value = play ? props.path : "" },
-          toolbarTarget: isFullscreen.value ? undefined : imageTools.value,
+          toolbarTarget: isFullscreen.value ? undefined : mediaTools.value,
+          rotateTarget: isFullscreen.value ? undefined : rotateTools.value,
         }
       }
       return {
         ...media,
         playlistPlay: (index: number) => playlistPlay(index, true),
         hostList: true,
-        toolbarTarget: isFullscreen.value || theater.value ? undefined : videoTools.value,
+        playing: playingPath.value === props.path,
+        toolbarTarget: isFullscreen.value || theater.value ? undefined : mediaTools.value,
+        rotateTarget: isFullscreen.value || theater.value ? undefined : rotateTools.value,
         theater: theater.value,
         onTheaterChange: (open: boolean) => (theater.value = open),
       }
@@ -430,14 +433,15 @@ export default defineComponent({
       const index = playlist.value.findIndex(item => item.name === props.obj.name)
       const directoryToggle = canShowDirectory.value && !theater.value && (
               <div class="ol-directory-tools">
-                <button type="button" aria-expanded={!folded.value} onClick={toggleList}>
+                <button type="button" aria-expanded={!folded.value && canShowDirectory.value} disabled={!canShowDirectory.value} onClick={toggleList}>
                   {t(folded.value ? "home.preview.show_files" : "home.preview.hide_files")} ({directoryEntries.value.length})
                 </button>
               </div>
             )
       return (
         <div class="ol-preview">
-          <div class="ol-preview-bar">
+          <div class={["ol-preview-bar", mediaKind.value && "is-media"]}>
+            <div class="ol-preview-leading">
             <div class="ol-preview-meta">
               <span class="ol-preview-name" title={props.obj.name}><FileName obj={props.obj} /></span>
               <span class="ol-preview-sub">
@@ -450,20 +454,21 @@ export default defineComponent({
               )}
             </div>
 
-            {mediaKind.value === "image" && <div ref={imageTools} class="ol-image-tools" />}
-            <div class="ol-preview-actions">
-              {mediaKind.value === "video" && <div ref={videoTools} class="ol-video-tools" />}
-              {!isFullscreen.value && index >= 0 && (count > 1 || previewDir.value !== "/") && <>
-                <UiButton size="small" disabled={stepBusy.value || siblingLoading.value || siblingFailed.value} onClick={() => void manualStep(-1)}>{t("home.preview.prev")}</UiButton>
-                <UiButton size="small" disabled={stepBusy.value || siblingLoading.value || siblingFailed.value} onClick={() => void manualStep(1)}>{t("home.preview.next")}</UiButton>
-                <span class="ol-preview-hint">{index + 1} / {count}</span>
+            {mediaKind.value && <div ref={mediaTools} class="ol-preview-specific" />}
+            </div>
+            <div class={["ol-preview-actions", mediaKind.value && "is-media"]}>
+              {!isFullscreen.value && mediaKind.value && <>
+                <UiButton size="small" disabled={index < 0 || (count <= 1 && previewDir.value === "/") || stepBusy.value || siblingLoading.value || siblingFailed.value} onClick={() => void manualStep(-1)}>{t("home.preview.prev")}</UiButton>
+                <UiButton size="small" disabled={index < 0 || (count <= 1 && previewDir.value === "/") || stepBusy.value || siblingLoading.value || siblingFailed.value} onClick={() => void manualStep(1)}>{t("home.preview.next")}</UiButton>
+                <span class="ol-preview-hint ol-preview-position">{index >= 0 ? index + 1 : 0} / {count}</span>
               </>}
-              {!isFullscreen.value && directoryToggle}
-              {entries.value.length > 1 && (
+              {!isFullscreen.value && (directoryToggle || (mediaKind.value && <span aria-hidden="true" class="ol-preview-slot-empty" />))}
+              {(entries.value.length > 1 || !!mediaKind.value) && (
                 <UiSelect
                   modelValue={entry?.key ?? ""}
                   size="xs"
-                  style={{ width: "clamp(112px, 10vw, 150px)" }}
+                  disabled={entries.value.length <= 1}
+                  style={{ width: mediaKind.value ? "100%" : "clamp(112px, 10vw, 150px)" }}
                   onUpdate:modelValue={(value: string | number | boolean) => select(String(value))}
                 >
                   {entries.value.map((item) => (
@@ -472,20 +477,21 @@ export default defineComponent({
                 </UiSelect>
               )}
               <div class="ol-preview-quick">
-              {mediaKind.value !== "video" && <span title={t("global.refresh")}>
+              {mediaKind.value && <div ref={rotateTools} class="ol-preview-rotate" />}
+              <span title={t("global.refresh")}>
               <UiButton size="small" aria-label={t("global.refresh")} onClick={reload}>
                 <UiIcon>
                   <Refresh />
                 </UiIcon>
               </UiButton>
-              </span>}
-              {mediaKind.value !== "video" && <span title={t("home.preview.open_in_new_window")}>
+              </span>
+              <span title={t("home.preview.open_in_new_window")}>
               <UiButton size="small" aria-label={t("home.preview.open_in_new_window")} onClick={() => window.open(mediaUrl.value, "_blank", "noopener")}>
                 <UiIcon>
                   <Link />
                 </UiIcon>
               </UiButton>
-              </span>}
+              </span>
               <span title={t("home.toolbar.download")}>
               <UiButton
                 aria-label={t("home.toolbar.download")}
@@ -506,7 +512,7 @@ export default defineComponent({
                 </UiIcon>
               </UiButton>
               </span>
-              {mediaKind.value !== "video" && <span
+              <span
                 title={isFullscreen.value ? t("home.preview.exit_fullscreen") : t("home.preview.fullscreen")}
               >
                 <UiButton
@@ -519,7 +525,7 @@ export default defineComponent({
                     <FullScreen />
                   </UiIcon>
                 </UiButton>
-              </span>}
+              </span>
               </div>
             </div>
           </div>

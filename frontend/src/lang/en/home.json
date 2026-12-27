@@ -80,10 +80,7 @@
     "fullview": "Full view",
     "exit_fullview": "Exit Full view",
     "auto_fit": "Auto fit",
-    "slideshow": "Start slideshow",
-    "slide_seconds": "Image duration (seconds)",
-    "reset_zoom": "Reset zoom",
-    "keyboard_hint": "Keyboard: ←/→ switch, +/- zoom, 0 reset, r/R rotate",
+    "rotate_left": "Rotate counterclockwise",
     "names": {
       "download": "Direct Download",
       "html": "HTML Render",

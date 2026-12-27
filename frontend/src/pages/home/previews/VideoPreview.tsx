@@ -50,6 +50,7 @@ export default defineComponent({
     path: { type: String, required: true },
     hostList: Boolean,
     toolbarTarget: Object as PropType<HTMLElement>,
+    rotateTarget: Object as PropType<HTMLElement>,
     playing: Boolean,
     playlist: { type: Array as PropType<Obj[]>, default: () => [] },
     playlistPlay: { type: Function as PropType<(index: number) => void>, default: undefined },
@@ -248,6 +249,7 @@ export default defineComponent({
       <MediaPlayer
         preview={true}
         toolbarTarget={props.toolbarTarget}
+        rotateTarget={props.rotateTarget}
         theaterOpen={theater.value}
         onTheaterChange={open => { theater.value = open; emit("theaterChange", open) }}
         title={props.obj.name}

@@ -23,6 +23,7 @@ export default defineComponent({
     preview: Boolean,
     refreshSource: Function as PropType<(seconds: number) => Promise<boolean | void>>,
     toolbarTarget: Object as PropType<HTMLElement>,
+    rotateTarget: Object as PropType<HTMLElement>,
     theaterOpen: Boolean,
     src: { type: String, required: true },
     /** 起播位置（秒），来自条目的 `progress_seconds`。 */
@@ -661,13 +662,15 @@ export default defineComponent({
                 }}
               />
             ) : null}
+            <Teleport to={props.rotateTarget ?? "body"} disabled={!props.rotateTarget}>
             <span title={t("media.rotate")}>
-              <UiButton size="small" text={true} aria-label={t("media.rotate")} onClick={rotate}>
+              <UiButton size="small" text={!props.rotateTarget} aria-label={t("media.rotate")} onClick={rotate}>
                 <UiIcon style={{ transform: `rotate(${rotation.value}deg)` }}>
                   <RefreshRight />
                 </UiIcon>
               </UiButton>
             </span>
+            </Teleport>
             <span class="ol-theater-toggle" title={theater.value ? t("global.exit_theater") : t("global.theater")}>
               <UiButton
                 size="small"

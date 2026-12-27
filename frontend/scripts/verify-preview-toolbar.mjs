@@ -1,0 +1,119 @@
+// Real Edge acceptance with synthetic image and silent video. No production API or media.
+import assert from "node:assert/strict"
+import { createServer } from "vite"
+import { chromium } from "playwright"
+import { mkdtempSync, readFileSync } from "node:fs"
+import { spawnSync } from "node:child_process"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+
+process.env.DEV_PROXY_TARGET = "http://127.0.0.1:1"
+const qaPath = "/__preview_toolbar_qa.html", entry = "virtual:ol-preview-toolbar-qa"
+const code = [
+'import {createApp,h} from "vue"',
+'import {createPinia} from "pinia"',
+'import {createRouter,createWebHistory,useRoute} from "vue-router"',
+'import PreviewHost from "~/pages/home/previews/PreviewHost.tsx"',
+'import {ObjType} from "~/api/types"',
+'import "~/styles/tokens.scss"',
+'import "~/ui/styles/index.scss"',
+'import "~/styles/layout.scss"',
+'import "~/styles/player.scss"',
+'import "~/styles/preview-extra.scss"',
+'import "~/styles/responsive.scss"',
+'const router=createRouter({history:createWebHistory(),routes:[{path:"'+qaPath+'",component:{render:()=>null}}]})',
+'const App={setup(){const route=useRoute();return ()=>{const path=String(route.query.path||"/qa/1.png"),video=path.endsWith(".webm");return h("div",{class:"ol-home-main"},[h("div",{class:"ui-card"},[h(PreviewHost,{path,obj:{name:path.split("/").pop(),size:1,type:video?ObjType.VIDEO:ObjType.IMAGE,is_dir:false,modified:"2026-01-01",raw_url:location.origin+(video?"/__qa_video.webm":"/__qa_image.png")},password:"qa-only"})])])}}}',
+'createApp(App).use(createPinia()).use(router).mount("#app")',
+].join("\n")
+const plugin = {
+ name:"openlist-isolated-preview-toolbar-qa",
+ resolveId(id){if(id===entry)return "\0"+entry},
+ load(id){if(id==="\0"+entry)return code},
+ configureServer(server){server.middlewares.use(async(req,res,next)=>{
+  if(req.url?.split("?")[0]!==qaPath)return next()
+  const html='<!doctype html><html lang="zh"><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><div id="app"></div><script>window.OPENLIST_CONFIG={api:location.origin};localStorage.setItem("lang","zh");document.documentElement.classList.add("dark");localStorage.setItem("media.panel.folded","false");localStorage.setItem("media.autoNext","false")</script><script type="module" src="/@id/__x00__'+entry+'"></script></html>'
+  res.setHeader("Content-Type","text/html; charset=utf-8");res.end(await server.transformIndexHtml(qaPath,html))
+ })}
+}
+const server=await createServer({plugins:[plugin],server:{host:"127.0.0.1",port:0,strictPort:false},logLevel:"error"})
+let browser
+try {
+ await server.listen()
+ const origin="http://127.0.0.1:"+server.httpServer.address().port
+ browser=await chromium.launch({channel:"msedge",headless:true})
+ const page=await browser.newPage({viewport:{width:1440,height:900},locale:"zh-CN",hasTouch:true})
+ const shots=mkdtempSync(join(tmpdir(),"OpenListToolbarQA-"))
+ const videoPath=join(shots,"synthetic.webm")
+ const generated=spawnSync(process.env.FFMPEG||"ffmpeg",["-hide_banner","-loglevel","error","-f","lavfi","-i","testsrc2=size=320x180:rate=12","-t","2","-an","-c:v","libvpx-vp9",videoPath],{windowsHide:true})
+ assert.equal(generated.status,0,String(generated.stderr))
+ const png=await page.evaluate(()=>{
+  const c=document.createElement("canvas");c.width=320;c.height=180
+  const ctx=c.getContext("2d");ctx.fillStyle="#7664a0";ctx.fillRect(0,0,320,180)
+  ctx.fillStyle="#f6f5f8";ctx.fillRect(40,30,240,120)
+  ctx.fillStyle="#23212b";ctx.font="24px Arial";ctx.fillText("Synthetic image",65,95)
+  return c.toDataURL("image/png").split(",")[1]
+ })
+ const video=readFileSync(videoPath),pixel=Buffer.from(png,"base64")
+ const errors=[],calls=[]
+ page.on("pageerror",e=>errors.push(String(e)))
+ const item=(name,type)=>({name,is_dir:false,type,size:1,thumb:"",modified:"2026-01-01",created:"2026-01-01"})
+ // Use actual ObjType values from the application enum: 5=image, 2=video.
+ const content=[item("1.png",5),item("2.webm",2),item("3.png",5)]
+ await page.route("**/*",async route=>{
+  const u=new URL(route.request().url());if(u.origin!==origin)return route.abort()
+  if(u.pathname==="/api/fs/list"){const body=route.request().postDataJSON();assert.equal(body.path,"/qa");assert.equal(body.password,"qa-only");calls.push(body.path);return route.fulfill({json:{code:200,data:{content}}})}
+  if(u.pathname==="/__qa_image.png")return route.fulfill({contentType:"image/png",body:pixel})
+  if(u.pathname==="/__qa_video.webm"){
+    const range=route.request().headers()["range"]?.match(/^bytes=(\d+)-(\d*)$/)
+    if(range){const start=Number(range[1]),end=range[2]?Math.min(Number(range[2]),video.length-1):video.length-1;return route.fulfill({status:206,contentType:"video/webm",headers:{"Content-Range":"bytes "+start+"-"+end+"/"+video.length,"Accept-Ranges":"bytes"},body:video.subarray(start,end+1)})}
+    return route.fulfill({contentType:"video/webm",headers:{"Accept-Ranges":"bytes"},body:video})
+  }
+  if(u.pathname.startsWith("/api/")&&!/\.(?:ts|tsx|js)$/.test(u.pathname))return route.fulfill({json:{code:200,data:{}}})
+  return route.continue()
+ })
+ await page.goto(origin+qaPath+"?path="+encodeURIComponent("/qa/1.png")+"&preview=image")
+ const common=page.locator(".ol-preview-actions.is-media"),quick=page.locator(".ol-preview-quick")
+ const waitKind=async(kind)=>{await page.locator(kind==="image"?".ol-image-stage":".ol-mediaplayer-stage").waitFor();await page.waitForFunction(()=>document.querySelectorAll(".ol-preview-quick button").length===5)}
+ const geometry=async()=>common.evaluate(el=>[...el.children].map(n=>{const r=n.getBoundingClientRect();return [Math.round(r.x),Math.round(r.y),Math.round(r.width)]}).concat([...el.querySelectorAll(".ol-preview-quick button")].map(n=>{const r=n.getBoundingClientRect();return [Math.round(r.x),Math.round(r.y),Math.round(r.width)]})))
+ const next=()=>common.getByRole("button",{name:"下一个",exact:true})
+ const prev=()=>common.getByRole("button",{name:"上一个",exact:true})
+ const assertStable=(a,b)=>{assert.equal(a.length,b.length);for(let i=0;i<a.length;i++)for(let j=0;j<3;j++)assert(Math.abs(a[i][j]-b[i][j])<=1, "Toolbar slot shifted: "+JSON.stringify({i,a:a[i],b:b[i]}))}
+ await waitKind("image")
+ assert.equal(await page.locator(".ol-preview-specific input[type=number]").count(),0)
+ const positions=await geometry()
+ await page.locator(".ol-image-stage").hover();await page.mouse.wheel(0,-100)
+ await page.waitForFunction(()=>document.querySelector(".ol-image-scale")?.textContent==="112%")
+ await page.mouse.wheel(0,100);await page.waitForFunction(()=>document.querySelector(".ol-image-scale")?.textContent==="100%")
+ await page.screenshot({path:join(shots,"desktop-image.png")})
+ await next().click();await waitKind("video")
+ await page.locator("video").first().waitFor({state:"attached"})
+ await page.locator("video").first().evaluate(v=>{v.muted=true;void v.play().catch(()=>{})})
+ await page.waitForFunction(()=>document.querySelector("video")?.readyState>=2)
+ assertStable(positions,await geometry())
+ await quick.locator(".ol-preview-rotate button").click()
+ await page.screenshot({path:join(shots,"desktop-video.png")})
+ await next().click();await waitKind("image");assertStable(positions,await geometry())
+ await prev().click();await waitKind("video");assertStable(positions,await geometry())
+ await page.setViewportSize({width:390,height:844});await page.waitForTimeout(150)
+ const narrowVideo=await geometry()
+ await prev().click();await waitKind("image");assertStable(narrowVideo,await geometry())
+ assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
+ assert(await common.evaluate(el=>el.scrollWidth<=el.clientWidth+1),"All shared tools must fit mobile without horizontal scrolling")
+ await page.evaluate(()=>window.scrollTo(0,0))
+ await page.screenshot({path:join(shots,"mobile-toolbar.png")})
+ const viewportBefore=await page.evaluate(()=>({scale:visualViewport?.scale??1,width:innerWidth,scroll:document.documentElement.scrollWidth}))
+ // Dispatch real touch input through Edge CDP, starting with two contact points.
+ const cdp=await page.context().newCDPSession(page)
+ const box=await page.locator(".ol-image-stage").boundingBox()
+ const x=box.x+box.width/2,y=box.y+Math.min(box.height/2,130)
+ await cdp.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[{x:x-35,y,id:1},{x:x+35,y,id:2}]})
+ await cdp.send("Input.dispatchTouchEvent",{type:"touchMove",touchPoints:[{x:x-70,y,id:1},{x:x+70,y,id:2}]})
+ await cdp.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]})
+ await page.waitForFunction(()=>Number(document.querySelector(".ol-image-scale")?.textContent?.replace("%",""))>150)
+ const viewportAfter=await page.evaluate(()=>({scale:visualViewport?.scale??1,width:innerWidth,scroll:document.documentElement.scrollWidth}))
+ assert.deepEqual(viewportAfter,viewportBefore,"Pinch must zoom only the image, not the browser viewport")
+ await page.evaluate(()=>window.scrollTo(0,0))
+ await page.screenshot({path:join(shots,"mobile-pinch.png")})
+ assert.deepEqual(errors,[])
+ console.log(JSON.stringify({pass:true,desktopCommonSlots:positions.length,mobileCommonSlots:narrowVideo.length,realVideo:true,wheel:true,pinch:true,narrowNoOverflow:true,calls,errors,shots}))
+}finally{await browser?.close();await server.close()}

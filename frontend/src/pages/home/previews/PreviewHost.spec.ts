@@ -14,36 +14,37 @@ vi.mock("~/components/player/VideoJsStage", () => ({
   default: { name: "VideoJsStage", props: ["autoplay", "hasNext"], render: () => null },
 }))
 
-it("图片轮播进入视频后自动起播，视频结束回到图片继续轮播", async ({ onTestFinished }) => {
+it("图片与视频共用固定按钮和旋转插槽；图片不轮播", async ({ onTestFinished }) => {
   await Promise.all([import("./ImagePreview"), import("./VideoPreview")])
   replace.mockClear()
   const obj = { name: "a.png", size: 1, type: ObjType.IMAGE } as FsGetData
   const video = { ...obj, name: "b.mp4", type: ObjType.VIDEO }
   list.mockResolvedValue({ code: 200, data: { content: [video, obj] } })
   const wrapper = mount(PreviewHost, { props: { obj, path: "/dir/a.png" } })
-  onTestFinished(() => {
-    wrapper.unmount()
-    vi.useRealTimers()
-    list.mockClear()
-  })
+  onTestFinished(() => { wrapper.unmount(); vi.useRealTimers(); list.mockClear() })
   await flushPromises()
+  const quick = wrapper.get(".ol-preview-quick").element
+  const nav = wrapper.get(".ol-preview-actions").element
+  const labels = () => wrapper.findAll(".ol-preview-quick button").map(b => b.attributes("aria-label"))
+  const common = [t("media.rotate"), t("global.refresh"), t("home.preview.open_in_new_window"), t("home.toolbar.download"), t("home.preview.fullscreen")]
+  expect(labels()).toEqual(common)
+  expect(wrapper.find('input[type="number"]').exists()).toBe(false)
   vi.useFakeTimers()
-  await wrapper.get(".ol-image-tools [aria-pressed=false]").trigger("click")
   await wrapper.get(".ol-image-canvas").trigger("load")
-  vi.advanceTimersByTime(5000)
-  expect(replace).toHaveBeenCalledWith({ path: "/files", query: { path: "/dir/b.mp4", preview: "video" } })
-  await wrapper.setProps({ obj: video, path: "/dir/b.mp4" })
-  await flushPromises()
+  vi.advanceTimersByTime(60_000)
+  expect(replace).not.toHaveBeenCalled()
+  await wrapper.setProps({ obj: video, path: "/dir/b.mp4" }); await flushPromises()
+  expect(wrapper.get(".ol-preview-quick").element).toBe(quick)
+  expect(wrapper.get(".ol-preview-actions").element).toBe(nav)
+  expect(labels()).toEqual(common)
   const stage = wrapper.getComponent({ name: "VideoJsStage" })
-  expect(stage.props("autoplay")).toBe(true)
-  stage.vm.$emit("ended")
-  vi.advanceTimersByTime(8000)
-  expect(replace).toHaveBeenLastCalledWith({ path: "/files", query: { path: "/dir/a.png", preview: "image" } })
-  await wrapper.setProps({ obj, path: "/dir/a.png" })
-  await flushPromises()
-  expect(wrapper.find(".ol-image-tools [aria-pressed=true]").exists()).toBe(true)
+  expect(stage.props("autoplay")).toBe(false)
+  await wrapper.get(".ol-preview-rotate button").trigger("click")
+  await wrapper.setProps({ obj, path: "/dir/a.png" }); await flushPromises()
+  expect(labels()).toEqual(common)
+  await wrapper.get(".ol-preview-rotate button").trigger("click")
+  expect(wrapper.get(".ol-image-canvas").attributes("style")).toContain("rotate(90deg)")
 })
-
 it("根目录仅单文件不显示目录切换面板", async () => {
   const obj = { name: "a.png", size: 1, type: ObjType.IMAGE } as FsGetData
   list.mockResolvedValue({ code: 200, data: { content: [obj] } })
