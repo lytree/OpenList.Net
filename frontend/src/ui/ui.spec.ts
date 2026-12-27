@@ -452,7 +452,7 @@ describe("UiDropdown", () => {
     wrapper.unmount()
   })
 
-  it("点菜单项抛 command 并自动收起", async () => {
+  it("点菜单项抛 command，收起后焦点回到触发器", async () => {
     const wrapper = mountMenu()
     await wrapper.get("button.trigger").trigger("click")
     await nextTick()
@@ -461,6 +461,7 @@ describe("UiDropdown", () => {
     await nextTick()
     expect(wrapper.emitted("command")?.[0]).toEqual(["remove-empty-dir"])
     expect(document.querySelector('[role="menu"]')).toBeNull()
+    expect(document.activeElement).toBe(wrapper.get("button.trigger").element)
     clean()
     wrapper.unmount()
   })

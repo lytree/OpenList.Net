@@ -6,6 +6,7 @@ import {
   UiBreadcrumbItem,
   UiButton,
   UiCard,
+  UiCheckbox,
   UiDropdown,
   UiDropdownItem,
   UiDropdownMenu,
@@ -634,39 +635,64 @@ export default defineComponent({
       <div class="ol-home-main">
       <div class="ol-home-nav">
           <div class={["ol-files-bar", files.state.value === "file" && "is-preview"]}>
-            <div class="ol-bar-left" ref={breadcrumb}>
-              <UiBreadcrumb separator="/">
-                {segments.value.map((seg, index) => (
-                  <UiBreadcrumbItem key={seg.path}>
-                    {index === segments.value.length - 1 ? (
-                      <span class="ol-crumb ol-crumb-current" title={seg.name} aria-current="page">{seg.name}</span>
-                    ) : (
-                      <button type="button" class="ol-crumb" title={seg.name} onClick={() => void files.go(seg.path)}>
-                        {seg.name}
-                      </button>
-                    )}
-                  </UiBreadcrumbItem>
-                ))}
-              </UiBreadcrumb>
+            <div class="ol-path-row">
+              <div class="ol-bar-left" ref={breadcrumb}>
+                <UiBreadcrumb separator="/">
+                  {segments.value.map((seg, index) => (
+                    <UiBreadcrumbItem key={seg.path}>
+                      {index === segments.value.length - 1 ? (
+                        <span class="ol-crumb ol-crumb-current" title={seg.name} aria-current="page">{seg.name}</span>
+                      ) : (
+                        <button type="button" class="ol-crumb" title={seg.name} onClick={() => void files.go(seg.path)}>
+                          {seg.name}
+                        </button>
+                      )}
+                    </UiBreadcrumbItem>
+                  ))}
+                </UiBreadcrumb>
+              </div>
+              {files.state.value === "folder" && <DirectoryDrawer directory={files.path.value}
+                password={files.password.value} onNavigate={path => void files.go(path)} />}
+              <UiTooltip content={t("home.copy_path")} placement="bottom">
+                <UiButton size="small" aria-label={t("home.copy_path")}
+                  onClick={() => void copyRawUrl(files.path.value)}>
+                  <UiIcon><DocumentCopy /></UiIcon>
+                </UiButton>
+              </UiTooltip>
+              <UiTooltip content={t("home.up")} placement="bottom">
+                <UiButton
+                  size="small"
+                  aria-label={t("home.up")}
+                  disabled={files.path.value === "/"}
+                  onClick={() => void files.goUp()}
+                >
+                  <UiIcon>
+                    <ArrowLeft />
+                  </UiIcon>
+                </UiButton>
+              </UiTooltip>
+              <UiTooltip content={t("home.toolbar.refresh")} placement="bottom">
+                <UiButton size="small" aria-label={t("home.toolbar.refresh")} onClick={() => void files.refresh()}>
+                  <UiIcon>
+                    <Refresh />
+                  </UiIcon>
+                </UiButton>
+              </UiTooltip>
             </div>
 
-            {/* 右半区按「找 → 建 → 看」分三段，段间一条 1px 竖线：
-                原来十个控件平铺成一行，视觉上没有主次（上传和「排序方向」一样重）。
-                分组之后主按钮只剩一个（上传），其余是图标或菜单。 */}
             <div class="ol-bar-right">
               {files.state.value === "file" && fromSearch() && (
                 <UiButton size="small" class="ol-return-results" onClick={() => router.back()}>
                   {t("home.nav.results")}
                 </UiButton>
               )}
-              {files.state.value === "folder" && <DirectoryDrawer directory={files.path.value}
-                password={files.password.value} onNavigate={path => void files.go(path)} />}
               {files.state.value === "folder" && (
                 <div class="ol-files-search-group">
                   <UiInput
                     v-model={files.keyword.value}
                     class="ol-files-search"
                     size="small"
+                    aria-label={t("home.search.placeholder")}
                     placeholder={t("home.search.placeholder")}
                     clearable={true}
                     v-slots={{ prefix: () => <UiIcon><Search /></UiIcon> }}
@@ -716,78 +742,6 @@ export default defineComponent({
                 </UiToggleGroup>
               )}
 
-              {canManageResults.value && files.state.value === "folder" && <span class="ol-bar-sep" />}
-
-              {canManageResults.value && files.state.value === "folder" && (
-                <UiTooltip content={t("ops.new_folder")} placement="bottom">
-                  <UiButton size="small" onClick={promptMkdir}>
-                    <UiIcon>
-                      <FolderAdd />
-                    </UiIcon>
-                  </UiButton>
-                </UiTooltip>
-              )}
-              {canManageResults.value && files.canUpload.value && files.state.value === "folder" && (
-                <UiButton size="small" type="primary" onClick={() => (uploadVisible.value = true)}>
-                  <UiIcon style={{ marginRight: "4px" }}>
-                    <Upload />
-                  </UiIcon>
-                  {t("home.upload.upload_files")}
-                </UiButton>
-              )}
-              {canManageResults.value && files.state.value === "folder" && (
-                <UiDropdown
-                  trigger="click"
-                  onCommand={(cmd: string) => openDialog(cmd as DialogKey)}
-                  v-slots={{
-                    default: () => (
-                      <UiButton size="small">
-                        {t("home.toolbar.more")}
-                        <UiIcon class="ui-icon--right">
-                          <ArrowDown />
-                        </UiIcon>
-                      </UiButton>
-                    ),
-                    dropdown: () => (
-                      <UiDropdownMenu>
-                        <UiDropdownItem command="new-file">新建文件</UiDropdownItem>
-                        <UiDropdownItem command="offline-download">离线下载</UiDropdownItem>
-                        <UiDropdownItem command="remove-empty-dir" divided={true}>
-                          删除空目录
-                        </UiDropdownItem>
-                      </UiDropdownMenu>
-                    ),
-                  }}
-                />
-              )}
-
-              <UiTooltip content={t("home.copy_path")} placement="bottom">
-                <UiButton size="small" aria-label={t("home.copy_path")}
-                  onClick={() => void copyRawUrl(files.path.value)}>
-                  <UiIcon><DocumentCopy /></UiIcon>
-                </UiButton>
-              </UiTooltip>
-              <UiTooltip content={t("home.up")} placement="bottom">
-                <UiButton
-                  size="small"
-                  disabled={files.path.value === "/"}
-                  onClick={() => void files.goUp()}
-                >
-                  <UiIcon>
-                    <ArrowLeft />
-                  </UiIcon>
-                </UiButton>
-              </UiTooltip>
-              <UiTooltip content={t("home.toolbar.refresh")} placement="bottom">
-                <UiButton size="small" onClick={() => void files.refresh()}>
-                  <UiIcon>
-                    <Refresh />
-                  </UiIcon>
-                </UiButton>
-              </UiTooltip>
-
-              {files.state.value === "folder" && <span class="ol-bar-sep" />}
-
               {/* 排序：字段 + 方向合成一个下拉（原来是「下拉 + 一个箭头按钮」两件套，
                   两个控件的状态互相依赖，却长得像两件不相干的事）。 */}
               {files.state.value === "folder" && (
@@ -835,6 +789,49 @@ export default defineComponent({
                 />
               )}
 
+              {canManageResults.value && (
+                <div class="ol-files-create">
+                  <UiTooltip content={t("ops.new_folder")} placement="bottom">
+                    <UiButton size="small" aria-label={t("ops.new_folder")} onClick={promptMkdir}>
+                      <UiIcon>
+                        <FolderAdd />
+                      </UiIcon>
+                    </UiButton>
+                  </UiTooltip>
+                  {files.canUpload.value && (
+                    <UiButton size="small" type="primary" onClick={() => (uploadVisible.value = true)}>
+                      <UiIcon style={{ marginRight: "4px" }}>
+                        <Upload />
+                      </UiIcon>
+                      {t("home.upload.upload_files")}
+                    </UiButton>
+                  )}
+                  <UiDropdown
+                    trigger="click"
+                    onCommand={(cmd: string) => openDialog(cmd as DialogKey)}
+                    v-slots={{
+                      default: () => (
+                        <UiButton size="small">
+                          {t("home.toolbar.more")}
+                          <UiIcon class="ui-icon--right">
+                            <ArrowDown />
+                          </UiIcon>
+                        </UiButton>
+                      ),
+                      dropdown: () => (
+                        <UiDropdownMenu>
+                          <UiDropdownItem command="new-file">新建文件</UiDropdownItem>
+                          <UiDropdownItem command="offline-download">离线下载</UiDropdownItem>
+                          <UiDropdownItem command="remove-empty-dir" divided={true}>
+                            删除空目录
+                          </UiDropdownItem>
+                        </UiDropdownMenu>
+                      ),
+                    }}
+                  />
+                </div>
+              )}
+
               {/* 挂载点驱动信息（Local/S3/…）不再单列一个标签：参考前端这一行只有
                   面包屑 + 计数，多一个标签就会把控件挤到第二行。 */}
               {files.state.value === "folder" && (
@@ -846,6 +843,15 @@ export default defineComponent({
                       : `显示 ${files.pagedObjs.value.total} / ${files.total.value} 项`}
                 </UiTag>
               )}
+              {user.isLogin && files.state.value === "folder" && (
+                <UiCheckbox class="ol-files-links" modelValue={showMedia.value} label={t("media.flow.links")}
+                  onChange={(value: boolean) => {
+                    showMedia.value = value
+                    localStorage.setItem("files.showMedia", value ? "1" : "0")
+                  }} />
+              )}
+              {linkFailed.value && user.isLogin && files.state.value === "folder" &&
+                <UiButton size="small" onClick={links}>{t("media.flow.retry")}</UiButton>}
               {clipboard.value && (
                 <UiTag
                   size="small"
@@ -859,13 +865,6 @@ export default defineComponent({
             </div>
           </div>
 
-          {user.isLogin && files.state.value === "folder" && <div class="ol-field-help">
-            <label><input type="checkbox" checked={showMedia.value} onChange={() => {
-              showMedia.value = !showMedia.value
-              localStorage.setItem("files.showMedia", showMedia.value ? "1" : "0")
-            }} /> {t("media.flow.links")}</label>
-            {linkFailed.value && <UiButton size="small" onClick={links}>{t("media.flow.retry")}</UiButton>}
-          </div>}
           {ops.selected.value.length > 0 && canManageResults.value && (
             <div class="ol-batch-bar">
               {user.isLogin && <UiButton size="small" onClick={() => void addSelection()}>{t("media.flow.add")}</UiButton>}

@@ -102,7 +102,7 @@ export const UiDropdown = defineComponent({
 
     function select(command?: string | number | object) {
       emit("command", command)
-      if (props.hideOnClick) close()
+      if (props.hideOnClick) close(true)
     }
 
     provide(DROPDOWN_KEY, { close: () => close(true), select })

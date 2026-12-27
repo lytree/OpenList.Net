@@ -608,7 +608,8 @@ export default defineComponent({
             <UiSelect
               modelValue={sort.value}
               size="xs"
-              style={{ width: "130px" }}
+              class="ol-catalog-sort"
+              aria-label={t("media.filter_sort")}
               onUpdate:modelValue={(value: string) => {
                 if (fieldSort.value && value === sort.value) {
                   fieldSort.value = ""
@@ -660,23 +661,23 @@ export default defineComponent({
                   }} />
               </label>}
             </details>
+            {canPersonalize.value && <details class="ol-catalog-presets">
+              <summary>{t("media.catalog_presets")} ({presets.value.length})</summary>
+              <form onSubmit={e => { e.preventDefault(); savePreset() }}>
+                <input maxlength={40} value={presetName.value} placeholder={t("media.preset_name")}
+                  aria-label={t("media.preset_name")} onInput={e => { presetName.value = (e.target as HTMLInputElement).value }} />
+                <button type="submit" disabled={!presetName.value.trim() || presets.value.some(row => row.name === presetName.value.trim())}>
+                  {t("media.save_preset")}
+                </button>
+                {storageError.value && <span role="alert">{t("media.preset_error")}</span>}
+                {presets.value.map(row => <span key={row.name}>
+                  <a href={route.path + "?" + row.search}>{row.name}</a>
+                  <button type="button" aria-label={t("media.remove_preset") + " " + row.name}
+                    onClick={() => storePresets(presets.value.filter(entry => entry !== row))}>×</button>
+                </span>)}
+              </form>
+            </details>}
           </div>
-          {canPersonalize.value && <details class="ol-catalog-presets">
-            <summary>{t("media.catalog_presets")} ({presets.value.length})</summary>
-            <form onSubmit={e => { e.preventDefault(); savePreset() }}>
-              <input maxlength={40} value={presetName.value} placeholder={t("media.preset_name")}
-                aria-label={t("media.preset_name")} onInput={e => { presetName.value = (e.target as HTMLInputElement).value }} />
-              <button type="submit" disabled={!presetName.value.trim() || presets.value.some(row => row.name === presetName.value.trim())}>
-                {t("media.save_preset")}
-              </button>
-              {storageError.value && <span role="alert">{t("media.preset_error")}</span>}
-              {presets.value.map(row => <span key={row.name}>
-                <a href={route.path + "?" + row.search}>{row.name}</a>
-                <button type="button" aria-label={t("media.remove_preset") + " " + row.name}
-                  onClick={() => storePresets(presets.value.filter(entry => entry !== row))}>×</button>
-              </span>)}
-            </form>
-          </details>}
         </div>
 
         {/* 筛选条：状态行来自首页「查看全部」的入口，题材/年份行来自 /media/facets */}
@@ -722,7 +723,7 @@ export default defineComponent({
         {canPersonalize.value || filtersExpanded.value ? (
           <div class="ol-media-facets">
             {canPersonalize.value ? (
-              <div class="ol-media-facet-row">
+              <div class="ol-media-facet-row ol-catalog-states">
                 <span class="ol-media-facet-label">{t("media.filter_state")}</span>
                 {STATES.map((item) => (
                   <button

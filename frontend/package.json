@@ -26,6 +26,7 @@
     "@codemirror/search": "^6.7.3",
     "@codemirror/state": "^6.7.6",
     "@codemirror/view": "^6.44.2",
+    "@floating-ui/dom": "^1.8.1",
     "@ruffle-rs/ruffle": "0.7.1",
     "@tanstack/vue-query": "^5.108.4",
     "@videojs/dash-video": "10.10.0",

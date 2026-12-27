@@ -314,6 +314,22 @@ export default defineComponent({
       )
     }
 
+    function renderReel(caption = t("media.home_reel_caption")) {
+      return (
+        <div class="ol-home-reel" aria-hidden="true">
+          <div class="ol-home-reel-halo" />
+          <div class="ol-home-reel-card is-back"><UiIcon><Film /></UiIcon></div>
+          <div class="ol-home-reel-card is-front">
+            <span class="ol-home-reel-index">01</span>
+            <UiIcon><VideoPlay /></UiIcon>
+            <span class="ol-home-reel-caption">{caption}</span>
+          </div>
+          <span class="ol-home-reel-dot is-one" />
+          <span class="ol-home-reel-dot is-two" />
+        </div>
+      )
+    }
+
     function renderEmptyHome() {
       return (
         <div class="ol-home-empty">
@@ -345,17 +361,7 @@ export default defineComponent({
                 </UiButton>
               </div>
             </div>
-            <div class="ol-home-reel" aria-hidden="true">
-              <div class="ol-home-reel-halo" />
-              <div class="ol-home-reel-card is-back"><UiIcon><Film /></UiIcon></div>
-              <div class="ol-home-reel-card is-front">
-                <span class="ol-home-reel-index">01</span>
-                <UiIcon><VideoPlay /></UiIcon>
-                <span class="ol-home-reel-caption">{t("media.home_reel_caption")}</span>
-              </div>
-              <span class="ol-home-reel-dot is-one" />
-              <span class="ol-home-reel-dot is-two" />
-            </div>
+            {renderReel()}
           </section>
 
           <section class="ol-home-shortcuts" aria-label={t("media.home_shortcuts")}>
@@ -426,7 +432,7 @@ export default defineComponent({
                       ? t("media.continue_watching")
                       : t("media.home_hero_kicker")}
                   </div>
-                  <div class="ol-media-hero-title">{heroItem.value.title}</div>
+                  <h1 class="ol-media-hero-title">{heroItem.value.title}</h1>
                   <div class="ol-media-hero-meta">
                     {heroItem.value.year ? <span>{heroItem.value.year}</span> : null}
                     {heroGenres.value.map((genre) => (
@@ -463,6 +469,7 @@ export default defineComponent({
                         if (heroItem.value) void router.push({ name: "media-play", params: { id: heroItem.value.id } })
                       }}
                     >
+                      <UiIcon><VideoPlay /></UiIcon>
                       {heroProgressSeconds.value > 0
                         ? t("media.continue_watching")
                         : t("media.play")}
@@ -483,11 +490,11 @@ export default defineComponent({
                       loading="lazy"
                     />
                   </div>
-                ) : null}
+                ) : !heroBackdrop.value ? renderReel(heroItem.value.title) : null}
               </section>
             ) : null}
             <details class="ol-home-sections">
-              <summary>{t("media.home_sections")}</summary>
+              <summary><UiIcon><Setting /></UiIcon>{t("media.home_sections")}</summary>
               <div class="ol-custom-fields">{sections.value.map((key, index) => (
                 <div key={key} class="ol-home-section-setting">
                   <label><input type="checkbox" checked={!hidden.value.includes(key)} onChange={() => toggleSection(key)} /> {t("media." + key)}</label>

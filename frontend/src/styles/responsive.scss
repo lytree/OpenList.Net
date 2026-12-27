@@ -102,7 +102,21 @@
 
   .ol-files-bar > .ol-bar-right {
     flex: 1 1 auto;
-    justify-content: flex-start;
+    justify-content: space-between;
+    gap: var(--ol-space-2);
+  }
+
+  .ol-path-row {
+    gap: var(--ol-space-1);
+    flex: auto;
+    .ui-button { width: 36px; padding-inline: 0; }
+    .ol-dir-trigger { max-width: 34%; }
+  }
+
+  .ol-files-bar {
+    .ui-button, .ol-dir-trigger, .ol-files-links,
+    .ui-select__trigger, .ol-files-search { min-height: 38px; }
+    .ol-files-search input { font-size: 16px; }
   }
 
   .ol-files-bar .ol-files-search-group {
@@ -117,13 +131,15 @@
     min-width: 0;
   }
 
-  .ol-files-bar .ol-bar-sep { display: none; }
+  .ol-files-create {
+    flex: 1 1 100%;
+    padding: 0;
+    border: none;
+    > .ui-button { flex: 1; }
+  }
   .ol-files-bar button.ol-crumb { min-height: 40px; }
 
-  /* 计数在窄屏是纯噪声：一行只有 4 个格子，它会被挤到单独一行占掉整行高度 */
-  .ol-count-tag {
-    display: none;
-  }
+  .ol-files-bar .ol-count-tag { max-width: 100%; }
 
   /* 面包屑在窄屏可横向滚动，避免深路径把工具条撑破 */
   .ol-bar-left {

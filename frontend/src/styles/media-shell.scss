@@ -690,8 +690,17 @@
   background: var(--ol-danger);
 }
 
+.ui-dropdown__menu:has(> .olm-task-panel) {
+  max-width: min(370px, var(--ui-floating-width, 100vw));
+
+  > * {
+    flex: none;
+  }
+}
+
 .olm-task-panel {
   width: min(360px, calc(100vw - 24px));
+  max-width: 100%;
   padding: 8px;
   box-sizing: border-box;
 }
@@ -1064,7 +1073,7 @@
 
   /* 手机端搜索条只剩一枚图标键，文字与 Ctrl K 提示都收起来 */
   .olm-search-trigger {
-    width: 36px;
+    flex: 0 0 36px;
     padding: 0;
     justify-content: center;
   }
@@ -1104,4 +1113,8 @@
   .olm-task-times {
     display: none;
   }
+}
+
+@media (max-width: 359px) {
+  .olm-header-brand { display: none; }
 }

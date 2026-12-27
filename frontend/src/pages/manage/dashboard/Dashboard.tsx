@@ -216,7 +216,7 @@ export default defineComponent({
       ]
 
       return (
-        <div class="ol-manage-page">
+        <div class="ol-manage-page ol-dashboard">
           <div class="ol-manage-toolbar">
             <h2 class="ol-manage-h2">{t("manage.dashboard.title")}</h2>
             <div class="ol-manage-actions">
@@ -261,13 +261,13 @@ export default defineComponent({
                 {cards.map((card) => {
                   const Icon = card.icon as typeof Refresh
                   return (
-                    <div class="ol-dash-card" key={card.key}>
-                      <span class="ol-dash-card-icon">
-                        <UiIcon>
-                          <Icon />
-                        </UiIcon>
-                      </span>
-                      <span class="ol-dash-card-label">{card.label}</span>
+                    <div class={["ol-dash-card", card.key === "failed" && Number(card.value) > 0 && "has-errors"]} key={card.key}>
+                      <div class="ol-dash-card-head">
+                        <span class="ol-dash-card-icon">
+                          <UiIcon><Icon /></UiIcon>
+                        </span>
+                        <span class="ol-dash-card-label">{card.label}</span>
+                      </div>
                       <span class="ol-dash-card-value">{card.value}</span>
                       <span class="ol-dash-card-sub">{card.sub}</span>
                       {(card.key === "failed" || card.key === "running") && counts.map(c => {
@@ -288,9 +288,12 @@ export default defineComponent({
               </div>
 
               {tasks.value && <section class="ol-dash-panel">
-                <h3 class="ol-dash-panel-title">{t("manage.dashboard.recent")}</h3>
-                {tasks.value.recent.length === 0 && t("manage.dashboard.no_data")}
-                {tasks.value.recent.map(row => <div style={{ overflowWrap: "anywhere" }}>
+                <div class="ol-dash-panel-head">
+                  <h3 class="ol-dash-panel-title">{t("manage.dashboard.recent")}</h3>
+                  <RouterLink class="ol-text-link" to="/@manage/tasks">{t("manage.sidemenu.tasks")}</RouterLink>
+                </div>
+                {tasks.value.recent.length === 0 && <span class="ol-dash-panel-note">{t("manage.dashboard.no_data")}</span>}
+                {tasks.value.recent.map(row => <div class="ol-dash-task">
                   <RouterLink to={{ path: "/@manage/tasks", query: { type: row.type, done: [2, 3, 5].includes(row.state) ? "1" : "0" } }}>
                     {row.name} · {row.recovery === 2 ? t("tasks.needs_confirmation") : t("tasks.state." + row.state)}
                   </RouterLink>

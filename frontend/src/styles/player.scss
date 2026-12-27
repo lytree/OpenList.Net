@@ -862,13 +862,6 @@ body:has(.ol-mediaplayer.is-web-fullscreen) { overflow: hidden; }
   flex-direction: column;
 }
 
-.ol-mediaplayer.is-theater .ol-vjs-fit,
-.ol-media-immersive .ol-vjs-fit {
-  flex: 1 1 auto;
-  min-height: 0;
-  height: auto;
-}
-
 .ol-video-preview.is-theater .ol-vjs-fit {
   height: 100%;
 }
@@ -1351,13 +1344,39 @@ body:has(.ol-mediaplayer.is-web-fullscreen) { overflow: hidden; }
   button:last-child { flex-shrink: 0; }
 }
 .ol-player-action { white-space: nowrap; font-size: 12px; cursor: pointer; }
+.ol-mediaplayer-bar .ol-player-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--ol-space-1);
+  box-sizing: border-box;
+  accent-color: var(--ol-brand);
+  &[aria-expanded="true"], &[aria-pressed="true"] {
+    border-color: var(--ol-brand);
+    background: var(--ol-accent-soft);
+  }
+}
+.ol-mediaplayer-bar .ol-player-info-toggle { font-size: var(--ol-fs-body); }
+.ol-player-episode-list { overscroll-behavior: contain; }
 @media (max-width: 1100px) {
   .ol-episode-tools input[type="range"] { display: none; }
   .ol-mediaplayer.is-theater .ol-player-episodes,
   .ol-media-immersive .ol-player-episodes {
     position: fixed; inset: auto 0 0; z-index: 100; box-sizing: border-box; max-width: 100%;
-    display: flex; max-height: 56dvh; color: white; background: #15171dfc;
-    border-radius: 18px 18px 0 0;
+    display: flex;
+    height: min(62dvh, 520px);
+    max-height: 100dvh;
+    padding-bottom: env(safe-area-inset-bottom);
+    color: var(--ol-text-on-deep);
+    background: var(--ol-deep-2);
+    border-radius: var(--ol-radius-lg) var(--ol-radius-lg) 0 0;
+    @media (orientation: landscape) {
+      inset: 0 0 0 auto;
+      width: min(48vw, 380px);
+      height: 100dvh;
+      border-radius: 0;
+      padding-right: env(safe-area-inset-right);
+    }
   }
   .ol-preview-stage:fullscreen .ol-player-episodes {
     position: fixed;
@@ -1368,6 +1387,50 @@ body:has(.ol-mediaplayer.is-web-fullscreen) { overflow: hidden; }
   .ol-mediaplayer-bar { flex-wrap: wrap; }
   .ol-player-action, .ol-episode-tools button { min-height: 44px; }
   .ol-list-close, .ol-player-list-tabs button { min-height: 40px; }
+  .ol-player-episodes {
+    .ol-player-episodes-head { padding: var(--ol-space-1) var(--ol-space-3); }
+    .ol-list-close, .ol-episode-tools button { min-width: var(--ol-touch-target); }
+    .ol-episode-tools input[type="search"] { font-size: 16px; min-height: var(--ol-touch-target); }
+  }
+  .ol-mediaplayer .ol-mediaplayer-titlecard { display: none; }
+  .ol-mediaplayer:not(.is-file-preview) .ol-mediaplayer-bar {
+    gap: var(--ol-space-1);
+    .ol-player-action, .ui-button {
+      min-height: var(--ol-touch-target);
+      min-width: 40px;
+      padding-inline: var(--ol-space-2);
+    }
+    .ol-player-external-label, .ol-mediaplayer-close-label { display: none; }
+  }
+}
+
+@media (max-width: 767px) {
+  // 窄屏皮肤把辅助操作移到右上角，会挡住沉浸模式的退出按钮。
+  .ol-mediaplayer:is(.is-immersive, .is-theater):not(.is-web-fullscreen) ol-video-skin::part(secondary-controls) {
+    top: auto;
+    bottom: calc(var(--ol-player-control-height) + var(--ol-space-4) + env(safe-area-inset-bottom));
+  }
+  .ol-media-immersive, .ol-mediaplayer.is-theater {
+    padding: 0;
+    .ol-mediaplayer:not(.is-file-preview) > .ol-mediaplayer-bar, &.ol-mediaplayer > .ol-mediaplayer-bar {
+      inset: 0 0 auto;
+      padding: max(var(--ol-space-1), env(safe-area-inset-top)) max(var(--ol-space-2), env(safe-area-inset-right)) var(--ol-space-4) max(var(--ol-space-2), env(safe-area-inset-left));
+    }
+  }
+  .ol-mediaplayer:not(.is-file-preview) .ol-mediaplayer-bar {
+    justify-content: space-between;
+    .ol-mediaplayer-info { flex: 1 1 calc(100% - 52px); order: -2; }
+    .ol-mediaplayer-close { order: -1; margin: 0; }
+    .ol-player-action { padding-inline: var(--ol-space-1); }
+    @media (max-width: 359px) {
+      // 画面内的宽屏键仍可切换剧院模式。
+      .ol-theater-toggle { display: none; }
+    }
+    @media (orientation: landscape) and (min-width: 600px) {
+      .ol-mediaplayer-info { flex-basis: 120px; }
+      .ol-mediaplayer-close { order: 1; }
+    }
+  }
 }
 
 .ol-play-tools {

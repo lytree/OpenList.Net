@@ -1,6 +1,6 @@
 import { computed, defineComponent, onMounted, onUnmounted, ref, Teleport, watch, type PropType } from "vue"
 import { UiButton, UiDropdown, UiDropdownItem, UiDropdownMenu, UiIcon } from "~/ui"
-import { Close, RefreshRight } from "~/ui/icons"
+import { Close, InfoFilled, Link, RefreshRight } from "~/ui/icons"
 import TheaterIcon from "~/components/player/TheaterIcon"
 import {
   buildExternalPlayerUrl,
@@ -209,10 +209,17 @@ export default defineComponent({
     const showingQueue = computed(() => hasQueue.value && !showFiles.value)
     const hasEpisodeList = computed(() => hasQueue.value || props.episodes.length > 1)
     const folded = ref(window.innerWidth <= 1100 || localStorage.getItem("media.panel.folded") === "true")
+    const panelToggle = ref<HTMLButtonElement>()
+    const panelClose = ref<HTMLButtonElement>()
     function foldPanel(value: boolean) {
       folded.value = value
       if (window.innerWidth > 1100) localStorage.setItem("media.panel.folded", String(value))
     }
+    watch(folded, closed => {
+      if (window.innerWidth > 1100) return
+      const target = closed ? panelToggle.value : panelClose.value
+      target?.focus({ preventScroll: true })
+    }, { flush: "post" })
     const panelWidth = ref(Math.max(280, Math.min(380, Number(localStorage.getItem("media.panel.width")) || 310)))
     const search = ref("")
     const reverse = ref(false)
@@ -504,7 +511,13 @@ export default defineComponent({
 
           {/* B 站式选集侧栏：常驻右侧；窄屏由 CSS 折到播放器下方，剧院/沉浸模式固定满高。 */}
           {hasEpisodeList.value && !folded.value ? (
-            <aside class="ol-player-episodes">
+            <aside class="ol-player-episodes" aria-label={t("global.playlist")}
+              onKeydown={event => {
+                if (event.key !== "Escape" || window.innerWidth > 1100) return
+                event.stopPropagation()
+                event.preventDefault()
+                foldPanel(true)
+              }}>
               <div class="ol-player-episodes-head">
                 {hasQueue.value && props.episodes.length > 1 ? (
                   <div class="ol-player-list-tabs">
@@ -515,7 +528,7 @@ export default defineComponent({
                 <span class="ol-player-episodes-count">
                   {episodeNumber.value ? `${episodeNumber.value} / ` : ""}{rows.value.length}
                 </span>
-                <button type="button" class="ol-list-close" aria-label={t("global.close")} onClick={() => foldPanel(true)}>×</button>
+                <button ref={panelClose} type="button" class="ol-list-close" aria-label={t("global.close")} onClick={() => foldPanel(true)}><UiIcon><Close /></UiIcon></button>
               </div>
               <div class="ol-episode-tools">
                 {seasons.value.length > 0 && <select aria-label={t("media.season_name")} value={season.value} onChange={e => season.value = (e.target as HTMLSelectElement).value}>
@@ -614,9 +627,10 @@ export default defineComponent({
               {!props.toolbarTarget && <span class="ol-mediaplayer-title" title={props.title}>{props.title}</span>}
               {props.startAt > 5 && <span class="ol-mediaplayer-resume">{t("media.resume_hint")} · {formatDuration(props.startAt)}</span>}
             </div>}
-            <button type="button" class="ol-player-action" aria-label={t("media.file_panel")} onClick={() => details.value = !details.value}>ⓘ</button>
+            <button type="button" class="ol-player-action ol-player-info-toggle" aria-pressed={details.value}
+              aria-label={t("media.file_panel")} onClick={() => details.value = !details.value}><UiIcon><InfoFilled /></UiIcon></button>
             {details.value && <div class="ol-file-details">{props.filePath} · {formatDuration(duration.value, "")}</div>}
-            {hasEpisodeList.value && <button class="ol-player-action" type="button" aria-expanded={!folded.value}
+            {hasEpisodeList.value && <button ref={panelToggle} class="ol-player-action" type="button" aria-expanded={!folded.value}
               onClick={() => foldPanel(!folded.value)}>{t("global.playlist")}</button>}
             {props.hasNext && <label class="ol-player-action"><input type="checkbox" checked={autoNext.value}
               onChange={() => {
@@ -630,8 +644,9 @@ export default defineComponent({
                 onCommand={(id: string) => openExternal(id)}
                 v-slots={{
                   default: () => (
-                    <UiButton size="small" text={true}>
-                      {t("media.external_player")}
+                    <UiButton size="small" text={true} class="ol-player-external" aria-label={t("media.external_player")}>
+                      <UiIcon><Link /></UiIcon>
+                      <span class="ol-player-external-label">{t("media.external_player")}</span>
                     </UiButton>
                   ),
                   dropdown: () => (

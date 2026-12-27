@@ -18,6 +18,8 @@
 
 .ui-dropdown__content {
   position: fixed;
+  width: max-content;
+  max-width: var(--ui-floating-width, 100vw);
   z-index: var(--ui-z-popover);
   animation: ui-dropdown-in 120ms var(--ui-ease);
 
@@ -28,8 +30,11 @@
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  min-width: 160px;
-  max-width: 280px;
+  min-width: min(160px, var(--ui-floating-width, 100vw));
+  max-width: min(280px, var(--ui-floating-width, 100vw));
+  max-height: var(--ui-floating-height, 100vh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 4px;
   border: 1px solid var(--ui-border);
   border-radius: var(--ui-radius);
@@ -55,8 +60,14 @@
   font-weight: 400;
   line-height: 1.4;
   text-align: left;
-  white-space: nowrap;
+  flex: none;
+  white-space: normal;
+  overflow-wrap: anywhere;
   cursor: pointer;
+
+  @media (pointer: coarse) {
+    min-height: var(--ol-touch-target);
+  }
 
   @include color-transition;
 

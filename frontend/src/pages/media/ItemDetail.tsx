@@ -11,6 +11,7 @@ import {
   Star,
   StarFilled,
   VideoCamera,
+  VideoPlay,
   View,
 } from "~/ui/icons"
 import {
@@ -941,6 +942,7 @@ export default defineComponent({
                 {files.value.length > 0 && !playing.value && (
                   <div class="ol-detail-play">
                     <UiButton type="primary" onClick={() => void play(resumeTarget())}>
+                      <UiIcon><VideoPlay /></UiIcon>
                       {resumeAtFor(resumeTarget()) > 0 ? t("media.continue_watching") : t("media.play")}
                     </UiButton>
                     {resumeAtFor(resumeTarget()) > 0 && (
@@ -982,30 +984,32 @@ export default defineComponent({
                     <span class="ol-dialog-hint">{t("media.no_tags")}</span>
                   ) : null}
                   {user.isLogin ? (
-                    <span
-                      class="ol-media-detail-tagadd"
-                      onKeydown={(event: KeyboardEvent) => {
-                        if (event.key === "Enter" && !event.isComposing) void addTag()
-                      }}
-                    >
-                      <UiInput
-                        modelValue={newTag.value}
-                        size="sm"
-                        placeholder={t("media.add_tag_placeholder")}
-                        onUpdate:modelValue={(value: string) => (newTag.value = value)}
-                      />
-                      <UiButton size="small" onClick={suggest}>{t("media.flow.suggest")}</UiButton>
-                      {suggestions.value.map(name => <UiButton size="small" disabled={tagSaving.value} onClick={async () => {
-                        await applySuggestion(name)
-                      }}>+ {name}</UiButton>)}
-                      {!!suggestions.value.length && <UiButton size="small" onClick={() => suggestions.value = []}>{t("global.cancel")}</UiButton>}
-                      {!!applied.value && <UiButton size="small" disabled={tagSaving.value} onClick={async () => {
-                        if (applied.value) await applySuggestion(applied.value.name, applied.value.evidenceId)
-                      }}>{t("media.flow.undo")}</UiButton>}
-                      <UiButton size="small" loading={tagSaving.value} onClick={addTag}>
-                        {t("media.add_tag")}
-                      </UiButton>
-                    </span>
+                    <details class="ol-tag-editor" key={current.id}>
+                      <summary>{t("media.add_tag")}</summary>
+                      <span class="ol-media-detail-tagadd">
+                        <UiInput
+                          aria-label={t("media.add_tag")}
+                          onKeydown={(event: KeyboardEvent) => {
+                            if (event.key === "Enter" && !event.isComposing) void addTag()
+                          }}
+                          modelValue={newTag.value}
+                          size="sm"
+                          placeholder={t("media.add_tag_placeholder")}
+                          onUpdate:modelValue={(value: string) => (newTag.value = value)}
+                        />
+                        <UiButton size="small" onClick={suggest}>{t("media.flow.suggest")}</UiButton>
+                        {suggestions.value.map(name => <UiButton size="small" disabled={tagSaving.value} onClick={async () => {
+                          await applySuggestion(name)
+                        }}>+ {name}</UiButton>)}
+                        {!!suggestions.value.length && <UiButton size="small" onClick={() => suggestions.value = []}>{t("global.cancel")}</UiButton>}
+                        {!!applied.value && <UiButton size="small" disabled={tagSaving.value} onClick={async () => {
+                          if (applied.value) await applySuggestion(applied.value.name, applied.value.evidenceId)
+                        }}>{t("media.flow.undo")}</UiButton>}
+                        <UiButton size="small" loading={tagSaving.value} onClick={addTag}>
+                          {t("media.add_tag")}
+                        </UiButton>
+                      </span>
+                    </details>
                   ) : null}
                 </div>
                 {/* 游客既不能收藏、记进度，也不能触发刮削 —— 整条动作区只对登录用户显示 */}
@@ -1122,8 +1126,8 @@ export default defineComponent({
                 ))}
               </div>
             )}
-            {user.isLogin && <>
-              <input type="number" min={0} style={{width:"5em"}} placeholder="S…" aria-label={t("media.flow.season")}
+            {user.isLogin && <div class="ol-gap-tools">
+              <input type="number" min={0} placeholder={t("media.season_name")} aria-label={t("media.flow.season")}
                 value={gapSeason.value} onInput={e => gapSeason.value = (e.target as HTMLInputElement).value}/>
               <UiButton size="small" onClick={() => void checkGaps()}>{t("media.flow.gaps")}</UiButton>
               {(gapPage.value > 1 || hasNextGap.value) && <>
@@ -1131,7 +1135,7 @@ export default defineComponent({
                 {gapPage.value}
                 <UiButton disabled={!hasNextGap.value} onClick={() => void checkGaps(gapPage.value + 1)}>›</UiButton>
               </>}
-            </>}
+            </div>}
             {jobs.value.map(job => <div key={job.id} style={{overflowWrap:"anywhere"}}>
               S{job.season}E{job.episode} · {t("media.flow." + job.stage)} · {job.tool} · {job.version} · {job.targetPath} · {job.transferId ?? job.taskId}
               {job.stage.endsWith("_failed") && <UiButton size="small" onClick={() => void submitJob(job)}>{t("media.flow.retry")}</UiButton>}

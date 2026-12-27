@@ -44,6 +44,17 @@ describe("共享播放器侧栏", () => {
     expect(player.get('[aria-current="true"]').text()).toContain("Bravo")
   })
 
+  it("手机选集打开后焦点进入面板，Esc 收起并恢复焦点", async () => {
+    vi.stubGlobal("innerWidth", 390)
+    const player = mount(MediaPlayer, { props, attachTo: document.body })
+    const toggle = player.get("button.ol-player-action[aria-expanded]")
+    await toggle.trigger("click")
+    expect(document.activeElement).toBe(player.get(".ol-list-close").element)
+    await player.get(".ol-list-close").trigger("keydown", { key: "Escape" })
+    expect(player.find(".ol-player-episodes").exists()).toBe(false)
+    expect(document.activeElement).toBe(toggle.element)
+  })
+
   it("窄屏默认折叠，选中后收起，不改变桌面偏好", async () => {
     vi.stubGlobal("innerWidth", 390)
     const player = mount(MediaPlayer, { props })

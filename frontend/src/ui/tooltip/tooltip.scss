@@ -20,7 +20,8 @@
   position: fixed;
   z-index: var(--ui-z-popover);
   box-sizing: border-box;
-  max-width: 280px;
+  width: max-content;
+  max-width: min(280px, var(--ui-floating-width, 100vw));
   padding: 6px 12px;
   border: 1px solid var(--ol-feedback-border);
   border-radius: var(--ui-radius-sm);
