@@ -61,6 +61,7 @@ public static class MediaEndpoints
         g.MapFollowEndpoints();    // 关注更新流 / 想看 / 下载
         g.MapRssEndpoints();       // RSS 订阅入库（0.9.4）
         g.MapResourceSearchEndpoints(); // 找资源：按关键词搜索引站
+        g.MapMediaBridge();
         g.MapCleanupEndpoints();   // 孤儿 / 重复 / 单条删除 / 回收站
         g.MapTagEndpoints();       // 自定义标签：列表 / 新建 / 删除 / 合并 / 条目标签
         g.MapReviewEndpoints();    // 元数据复核：低置信度列表 / 人工修正

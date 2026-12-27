@@ -70,11 +70,14 @@ public sealed class FullBackupTests
                 CreatedAt = FixedTime,
                 UpdatedAt = FixedTime,
             });
+            seed.Add(new MediaMaintenanceEvidence { ItemId = 11, Kind = "manual_review", RecordedAt = FixedTime });
             seed.MediaFiles.Add(new MediaFile
             {
                 Id = 13,
                 ItemId = 11,
                 Path = "/movies/Example/example.mkv",
+                Availability = MediaAvailability.Missing,
+                MissingSince = FixedTime,
                 Size = 123456789,
                 DurationSeconds = 5432,
                 CreatedAt = FixedTime,
@@ -137,6 +140,9 @@ public sealed class FullBackupTests
                 await Assert.That(item.CreatedAt).IsEqualTo(FixedTime);
                 var file = await verify.MediaFiles.AsNoTracking().SingleAsync(f => f.Id == 13);
                 await Assert.That(file.Size).IsEqualTo(123456789);
+                await Assert.That(file.Availability).IsEqualTo(MediaAvailability.Missing);
+                await Assert.That(file.MissingSince).IsEqualTo(FixedTime);
+                await Assert.That((await verify.Set<MediaMaintenanceEvidence>().SingleAsync()).Kind).IsEqualTo("manual_review");
                 await Assert.That(file.Path).IsEqualTo("/movies/Example/example.mkv");
                 var library = await verify.MediaLibraries.AsNoTracking().SingleAsync(l => l.Id == 3);
                 await Assert.That(library.Private).IsTrue();

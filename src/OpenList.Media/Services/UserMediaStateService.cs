@@ -127,7 +127,9 @@ public sealed class UserMediaStateService : IUserMediaStateService
 
     /// <inheritdoc />
     public async Task<Resp<PageResp<MediaItem>>> ListInProgressAsync(int page, int perPage, User user, CancellationToken ct = default)
-        => await ListByStateAsync(user, s => s.ProgressSeconds > 0 && !s.Watched, page, perPage, ct);
+        => await ListByStateAsync(user, s => s.ProgressSeconds > 0 && !s.Watched &&
+            (!_db.MediaFiles.Any(f => f.ItemId == s.ItemId) ||
+                _db.MediaFiles.Any(f => f.ItemId == s.ItemId && f.Availability != MediaAvailability.Missing)), page, perPage, ct);
 
     /// <inheritdoc />
     public async Task<Resp<PageResp<MediaItem>>> ListWatchLaterAsync(int page, int perPage, User user, CancellationToken ct = default)

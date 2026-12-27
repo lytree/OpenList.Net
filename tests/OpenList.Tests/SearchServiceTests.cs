@@ -499,7 +499,7 @@ public class SearchServiceTests
         public void InitIndex()
         {
             SaveSetting("index_progress",
-                """{"obj_count":0,"is_done":true,"last_done_time":"2026-08-28T00:00:00+00:00","error":""}""")
+                """{"obj_count":0,"is_done":true,"covered_roots":["/"],"last_done_time":"2026-08-28T00:00:00+00:00","error":""}""")
                 .GetAwaiter().GetResult();
             Search.InitIndexAsync().GetAwaiter().GetResult();
         }

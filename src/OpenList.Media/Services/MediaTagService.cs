@@ -165,6 +165,8 @@ public sealed class MediaTagService : IMediaTagService
         var current = await _db.MediaItemTags.Where(r => r.ItemId == itemId).ToListAsync(ct);
         var currentIds = current.Select(r => r.TagId).ToHashSet();
 
+        if (!currentIds.SetEquals(targetIds))
+            _db.Add(new MediaMaintenanceEvidence { ItemId = itemId, Kind = MediaRetentionReasons.ManualTags });
         _db.MediaItemTags.RemoveRange(current.Where(r => !targetIds.Contains(r.TagId)));
         foreach (var tagId in targetIds.Where(id => !currentIds.Contains(id)))
             _db.MediaItemTags.Add(new MediaItemTag { ItemId = itemId, TagId = tagId });

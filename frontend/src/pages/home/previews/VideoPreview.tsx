@@ -170,6 +170,9 @@ export default defineComponent({
         // 舞台切源会从 0 开始读 startAt：把重试前看到的秒数交回去，别让「重试」变成「从头看」。
         if (observedSeconds.value > 5) startAt.value = observedSeconds.value
         currentSrc.value = next
+        return true
+      } catch {
+        toast.error(t("media.play_failed"))
       } finally {
         retrying.value = false
       }
@@ -269,7 +272,7 @@ export default defineComponent({
         onSeek={playback.seek}
         onCompleted={playback.complete}
         onEnded={playNext}
-        onRetry={() => void retryPlayback()}
+        refreshSource={retryPlayback}
         onDanmakuSaved={() => { if (location.value) void loadDanmaku({ path: props.path } as MediaFile) }}
       />
     )

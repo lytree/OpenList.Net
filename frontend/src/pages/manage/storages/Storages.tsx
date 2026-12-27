@@ -7,10 +7,12 @@ import {
   deleteStorage,
   disableStorage,
   enableStorage,
+  listStorageRuntime,
   listStorages,
   loadAllStorages,
 } from "~/api/admin"
-import type { StorageWithDriver } from "~/api/types"
+import type { StorageRuntimeSnapshot, StorageWithDriver } from "~/api/types"
+import { formatTime } from "~/utils/format"
 import { t } from "~/i18n"
 import CapacityCell from "./CapacityCell"
 
@@ -25,6 +27,7 @@ export default defineComponent({
   setup() {
     const router = useRouter()
     const list = ref<StorageWithDriver[]>([])
+    const runtime = ref<Record<number, StorageRuntimeSnapshot>>({})
     const generation = ref(0)
     const loading = ref(false)
     const error = ref("")
@@ -32,16 +35,49 @@ export default defineComponent({
     async function load() {
       loading.value = true
       error.value = ""
-      const resp = await listStorages()
+      const [resp, runtimeResp] = await Promise.all([listStorages(), listStorageRuntime()])
       loading.value = false
       if (resp.code !== 200) {
         error.value = resp.message
         return
       }
+      if (runtimeResp.code !== 200) {
+        error.value = runtimeResp.message
+        runtime.value = {}
+      } else {
+        runtime.value = Object.fromEntries(
+          (runtimeResp.data ?? []).map((item) => [item.storageId, item]),
+        )
+      }
       generation.value++
       list.value = resp.data.content
     }
     onMounted(load)
+
+    function reasonText(code?: string | null): string {
+      if (!code) return ""
+      const key = `storages.runtime.reason_codes.${code}`
+      const text = t(key)
+      return text === key ? code : text
+    }
+
+    function mountTagType(state: string): "success" | "info" | "danger" | "warning" {
+      if (state === "mounted") return "success"
+      if (state === "pending") return "info"
+      if (state === "failed") return "danger"
+      return "warning"
+    }
+
+    function runtimeReason(snapshot?: StorageRuntimeSnapshot): string {
+      if (!snapshot) return ""
+      if (snapshot.mountState === "failed" && snapshot.mountReasonCode) {
+        return reasonText(snapshot.mountReasonCode)
+      }
+      if (snapshot.lastAccessState === "failed" && snapshot.reasonCode) {
+        return reasonText(snapshot.reasonCode)
+      }
+      return ""
+    }
 
     async function onDelete(row: StorageWithDriver) {
       if (
@@ -133,15 +169,68 @@ export default defineComponent({
               }}
             </VexColumn>
             <VexColumn label={t("storages.common.order")} prop="order" width={80} />
-            <VexColumn label={t("storages.common.status")} width={120}>
+            <VexColumn label={t("storages.runtime.config")} width={90}>
               {{
                 default: ({ row }) => {
                   const r = row as unknown as StorageWithDriver
-                  const off = r.disabled || r.status === "disabled"
+                  const rt = runtime.value[r.id]
+                  const enabled = rt ? rt.enabled : !r.disabled
                   return (
-                    <UiTag size="small" type={off ? "info" : "success"}>
-                      {t(`storages.table_fields.status.${off ? "disabled" : "work"}`)}
+                    <UiTag size="small" type={enabled ? "success" : "info"}>
+                      {t(`storages.runtime.${enabled ? "enabled" : "disabled"}`)}
                     </UiTag>
+                  )
+                },
+              }}
+            </VexColumn>
+            <VexColumn label={t("storages.runtime.mount")} width={130}>
+              {{
+                default: ({ row }) => {
+                  const r = row as unknown as StorageWithDriver
+                  const rt = runtime.value[r.id]
+                  if (!rt) return <span class="ol-muted">-</span>
+                  return (
+                    <UiTag size="small" type={mountTagType(rt.mountState)}>
+                      {t(`storages.runtime.mount_state.${rt.mountState}`)}
+                    </UiTag>
+                  )
+                },
+              }}
+            </VexColumn>
+            <VexColumn label={t("storages.runtime.access")} width={150}>
+              {{
+                default: ({ row }) => {
+                  const r = row as unknown as StorageWithDriver
+                  const rt = runtime.value[r.id]
+                  if (!rt) return <span class="ol-muted">-</span>
+                  const state = rt.lastAccessState
+                  return (
+                    <div class="ol-media-manage-state">
+                      <UiTag
+                        size="small"
+                        type={state === "ok" ? "success" : state === "failed" ? "danger" : "info"}
+                      >
+                        {t(`storages.runtime.access_state.${state}`)}
+                      </UiTag>
+                      {rt.checkedAt && (
+                        <span class="ol-field-help" title={rt.checkedAt}>
+                          {formatTime(rt.checkedAt)}
+                        </span>
+                      )}
+                    </div>
+                  )
+                },
+              }}
+            </VexColumn>
+            <VexColumn label={t("storages.runtime.reason")} minWidth={130}>
+              {{
+                default: ({ row }) => {
+                  const r = row as unknown as StorageWithDriver
+                  const text = runtimeReason(runtime.value[r.id])
+                  return text ? (
+                    <span class="ol-field-help">{text}</span>
+                  ) : (
+                    <span class="ol-muted">-</span>
                   )
                 },
               }}

@@ -41,6 +41,7 @@ import {
 } from "~/api/media"
 import { humanSize } from "~/utils/format"
 import { t } from "~/i18n"
+import MissingReview from "./MissingReview"
 import OrganizePreviewDialog from "./OrganizePreviewDialog"
 
 /**
@@ -440,6 +441,7 @@ export default defineComponent({
 
           {error.value && <UiAlert type="error" showIcon={true} closable={false} title={error.value} />}
 
+          {libraryId.value > 0 && <MissingReview library={libraryId.value} onChanged={() => void load()} />}
           {/* ---------- 孤儿条目 ---------- */}
           <h3 class="ol-manage-h3">
             {t("media.cleanup.orphans")}

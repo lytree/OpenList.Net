@@ -49,10 +49,16 @@ public sealed class MediaLibraryScanner
     private const int PageSize = 500;
 
     private readonly IFileSystemService _fs;
+    private readonly OpenList.Infrastructure.Services.MountService? _mounts;
 
     /// <summary>创建扫描执行器。</summary>
     /// <param name="fs">文件系统服务，用于遍历目录与读取 sidecar 内容。</param>
-    public MediaLibraryScanner(IFileSystemService fs) => _fs = fs;
+    /// <param name="mounts">可选挂载服务：用于记录各挂载点的最近访问结果（失败不吞，只做诊断）。</param>
+    public MediaLibraryScanner(IFileSystemService fs, OpenList.Infrastructure.Services.MountService? mounts = null)
+    {
+        _fs = fs;
+        _mounts = mounts;
+    }
 
     /// <summary>分批落库的默认批次大小：每积累这么多视频文件就写一次库。</summary>
     public const int DefaultBatchSize = 2000;
@@ -78,32 +84,119 @@ public sealed class MediaLibraryScanner
     /// <param name="onBatch">批次回调；为 null 表示一次性收集。</param>
     /// <param name="batchSize">批次大小（仅在传入 <paramref name="onBatch"/> 时生效）。</param>
     /// <param name="filter">库级白/黑名单过滤；null 表示不做过滤。</param>
-    public async Task WalkAsync(
+    /// <returns>遍历覆盖证据；仅当每个目录都完整读完时返回。</returns>
+    /// <exception cref="MediaScanIncompleteException">
+    /// 任一目录返回非 200 / 空载荷、分页缺页、重复页、总数漂移或条目数与总数不一致时抛出。
+    /// 失败会沿递归向根传播，调用方不得据此认定任何旧记录已消失。
+    /// </exception>
+    public async Task<WalkCoverage> WalkAsync(
         string path, List<MediaFileCandidate> sink, MediaScanProgress progress,
         CancellationToken ct, List<MediaSidecarCandidate>? sidecars = null,
         Func<IReadOnlyList<MediaFileCandidate>, CancellationToken, Task>? onBatch = null,
         int batchSize = DefaultBatchSize, MediaLibraryFilter? filter = null)
     {
+        var evidence = new WalkEvidence();
+        await WalkDirectoryAsync(path, sink, progress, ct, sidecars, onBatch, batchSize, filter, evidence);
+        return evidence.ToCoverage();
+    }
+
+    /// <summary>把一次目录读取失败的响应码/异常映射为脱敏的访问原因码。</summary>
+    private static string ClassifyAccessFailure(int code) => code switch
+    {
+        404 => StorageRuntimeReasonCodes.NotFound,
+        401 or 403 => StorageRuntimeReasonCodes.AccessDenied,
+        _ => StorageRuntimeReasonCodes.AccessFailed,
+    };
+
+    private static string ClassifyAccessFailure(Exception ex) => ex switch
+    {
+        TimeoutException => StorageRuntimeReasonCodes.Timeout,
+        UnauthorizedAccessException => StorageRuntimeReasonCodes.AccessDenied,
+        HttpRequestException => StorageRuntimeReasonCodes.NetworkError,
+        _ => StorageRuntimeReasonCodes.AccessFailed,
+    };
+
+    private async Task WalkDirectoryAsync(
+        string path, List<MediaFileCandidate> sink, MediaScanProgress progress,
+        CancellationToken ct, List<MediaSidecarCandidate>? sidecars,
+        Func<IReadOnlyList<MediaFileCandidate>, CancellationToken, Task>? onBatch,
+        int batchSize, MediaLibraryFilter? filter, WalkEvidence evidence)
+    {
         ct.ThrowIfCancellationRequested();
         progress.CurrentPath = path;
 
+        // 目录完整性校验：一页页读，同时核对总数、去重后数量与分页连续性。
+        // 任何一项对不上都说明「这一轮没有看完整个目录」，必须让失败向根传播，
+        // 否则外层收尾会把没读到的路径当成已消失文件。
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        int? total = null;
         var page = 1;
         while (true)
         {
-            var resp = await _fs.ListAsync(new FsListReq { Path = path, PerPage = PageSize, Page = page }, ScannerUser, ct);
-            if (resp.Code != 200 || resp.Data is null) return;
+            ct.ThrowIfCancellationRequested();
+            Resp<FsListResp> resp;
+            try
+            {
+                resp = await _fs.ListForScanAsync(new FsListReq { Path = path, PerPage = PageSize, Page = page }, ScannerUser, ct);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _mounts?.RecordAccess(path, false, ClassifyAccessFailure(ex));
+                throw;
+            }
+            if (resp.Code != 200 || resp.Data is null)
+            {
+                _mounts?.RecordAccess(path, false, ClassifyAccessFailure(resp.Code));
+                throw new MediaScanIncompleteException(MediaScanFailureCodes.ReadFailed, path, $"status={resp.Code}");
+            }
+            _mounts?.RecordAccess(path, true);
 
-            foreach (var entry in resp.Data.Content)
+            var data = resp.Data;
+            var entries = data.Content ?? [];
+            if (data.Total < 0)
+                throw new MediaScanIncompleteException(MediaScanFailureCodes.CountDrift, path, $"total={data.Total}");
+            if (total is null) total = data.Total;
+            else if (total != data.Total)
+                throw new MediaScanIncompleteException(MediaScanFailureCodes.CountDrift, path,
+                    $"total {total} -> {data.Total} on page {page}");
+
+            if (entries.Count == 0)
+            {
+                // 提前结束：还有条目没读到（缺页）。总数为零的空目录是合法的完整结果。
+                if (names.Count < total)
+                    throw new MediaScanIncompleteException(MediaScanFailureCodes.MissingPage, path,
+                        $"page {page} empty at {names.Count}/{total}");
+                break;
+            }
+            if (names.Count + entries.Count > total)
+                throw new MediaScanIncompleteException(MediaScanFailureCodes.CountDrift, path,
+                    $"page {page} overflows total {total}");
+
+            foreach (var entry in entries)
             {
                 ct.ThrowIfCancellationRequested();
+                if (string.IsNullOrWhiteSpace(entry.Name) || !names.Add(entry.Name))
+                    throw new MediaScanIncompleteException(MediaScanFailureCodes.DuplicatePage, path, $"page {page}");
+                evidence.Entries++;
+
                 var childPath = path == "/" ? "/" + entry.Name : path.TrimEnd('/') + "/" + entry.Name;
                 if (entry.IsDir)
                 {
-                    await WalkAsync(childPath, sink, progress, ct, sidecars, onBatch, batchSize, filter);
+                    await WalkDirectoryAsync(childPath, sink, progress, ct, sidecars, onBatch, batchSize, filter, evidence);
                     continue;
                 }
-                if (MediaNaming.IsVideoFile(entry.Name) && (filter is null || filter.IsIncluded(childPath)))
+                if (MediaNaming.IsVideoFile(entry.Name))
                 {
+                    // 被库规则排除的视频仍真实存在于来源：单独记录，不得因规则变化按缺失处理。
+                    if (filter is not null && !filter.IsIncluded(childPath))
+                    {
+                        evidence.Excluded.Add(childPath);
+                        continue;
+                    }
                     sink.Add(new MediaFileCandidate(childPath, entry.Size, entry.Modified));
                     progress.Found++;
                     // 攒满一批就落库。异常不吞：写库失败要中止整轮扫描并标记失败，
@@ -126,9 +219,19 @@ public sealed class MediaLibraryScanner
                 }
             }
 
-            if (resp.Data.Content.Count == 0 || page * PageSize >= resp.Data.Total) break;
+            if (names.Count == total) break;
             page++;
         }
+        evidence.Directories++;
+    }
+
+    /// <summary>遍历期间累计的覆盖证据（只在本次扫描内存里存在）。</summary>
+    private sealed class WalkEvidence
+    {
+        public int Directories;
+        public int Entries;
+        public HashSet<string> Excluded { get; } = new(StringComparer.Ordinal);
+        public WalkCoverage ToCoverage() => new(Directories, Entries, Excluded);
     }
 
     /// <summary>
@@ -136,6 +239,10 @@ public sealed class MediaLibraryScanner
     /// <para>
     /// 增量扫描请直接用 <see cref="MediaScanSession"/>（<see cref="WalkAsync"/> 的批次回调
     /// 就是拿它当写入端），本方法保留给"结果全量在手"的调用方与既有测试。
+    /// </para>
+    /// <para>
+    /// 只有候选数组、没有遍历覆盖证据，属于局部范围（<see cref="ScanScope.Selection"/>）：
+    /// 写入新条目与文件，但不对未列出的记录作任何缺失或清理判定。
     /// </para>
     /// </summary>
     public async Task<ScanChanges> PersistAsync(
@@ -271,13 +378,13 @@ public sealed class MediaLibraryScanner
 /// <para>
 /// 生命周期：<see cref="CreateAsync"/> 一次性读出该库现有条目与文件、建立内存索引 →
 /// 遍历过程中反复 <see cref="FlushAsync"/> 写入新条目/新文件（**不做删除清理**）→
-/// 遍历完整结束后 <see cref="FinalizeAsync"/> 应用 sidecar 并清理已消失的文件与空条目。
+/// 遍历完整结束后 <see cref="FinalizeAsync"/> 应用 sidecar 并记录覆盖证据（**不删除任何记录**；
+/// 失联判定与确认清理由审查流程负责，见开发手册 A3/A4）。
 /// </para>
 /// <para>
-/// **为什么清理必须留到最后一步**：增量模式只写入了"已经遍历到"的文件；若每批都执行
-/// "删除不在本次结果里的文件"，会把**还没遍历到**的文件整批误删 —— 这是断点续跑相对
-/// 旧全量扫描最容易踩的分界点。中断时不做清理是正确的：少删几个已消失文件，
-/// 下次完整扫描会把它们清掉；误删现存文件则是不可恢复的数据事故。
+/// **为什么清理必须留到最后一步且不得在扫描中执行**：增量模式只写入了"已经遍历到"的文件；若按
+/// "删除不在本次结果里的文件"处理，会把**还没遍历到**的文件整批误删，也会在来源离线/分页失败时
+/// 把已建索引当成已消失 —— 这是断点续跑相对旧全量扫描最容易踩的分界点。误删现存文件是不可恢复的数据事故。
 /// </para>
 /// <para>
 /// 会话必须与单个 <see cref="OpenListDbContext"/> 实例配套使用（它依赖 EF 的变更跟踪：
@@ -305,9 +412,14 @@ public sealed class MediaScanSession
     private readonly HashSet<string> _seenPaths = new(StringComparer.Ordinal);
     /// <summary>本轮新建的条目目录。</summary>
     private readonly HashSet<string> _addedDirs = new(StringComparer.Ordinal);
+    /// <summary>库规则排除但仍存在于来源的视频路径（不得按缺失处理）。</summary>
+    private readonly HashSet<string> _excludedPaths = new(StringComparer.Ordinal);
 
     private int _added;
     private int _updated;
+
+    /// <summary>扫描开始时库里是否已有记录（用于识别「看似成功的空盘」）。</summary>
+    public bool HasExistingRecords => _existingItemIds.Count > 0;
 
     private MediaScanSession(
         OpenListDbContext db, IFileSystemService fs, long libraryId, string rootPath,
@@ -379,6 +491,7 @@ public sealed class MediaScanSession
                 // 番号域：目录名/文件名里能解析出番号就直接落库（不影响状态与 provider）。
                 Code = MediaNaming.ExtractCode(group.Key),
                 Status = MediaItemStatus.Pending,
+                Provenance = MediaProvenance.Automatic,
                 DirectoryPath = group.Key,
                 CreatedAt = now,
                 UpdatedAt = now,
@@ -402,6 +515,7 @@ public sealed class MediaScanSession
                 _seenPaths.Add(file.Path);
                 if (_filesByPath.TryGetValue(file.Path, out var existing))
                 {
+                    if (existing.Availability == MediaAvailability.Missing) continue;
                     if (existing.Size != file.Size)
                     {
                         existing.Size = file.Size;
@@ -426,16 +540,32 @@ public sealed class MediaScanSession
     }
 
     /// <summary>
-    /// 收尾：应用 sidecar 元数据，清理源目录中已消失的文件与失去全部文件的空条目。
-    /// 只在**完整遍历结束后**调用；中断时跳过它（见类型注释）。
+    /// 收尾：应用 sidecar 元数据，并纳入本轮覆盖证据。
+    /// <para>
+    /// **不再自动移除任何文件或条目**：失联差集、保护判定与确认清理已收敛到审查/确认流程
+    /// （开发手册 A3/A4）。完整遍历只用于积累证据；本阶段无论覆盖是否完整都不删行，
+    /// 因此不完整扫描、空盘或规则变化都不会再造成数据丢失。
+    /// </para>
     /// </summary>
     /// <param name="sidecars">遍历期间收集到的 sidecar（NFO / 海报 / 背景图）。</param>
     /// <param name="now">时间戳。</param>
     /// <param name="ct">取消令牌。</param>
+    /// <param name="video">可选的转码服务（供自定义字段探测使用）。</param>
+    /// <param name="scope">本次写入声明的覆盖范围；默认 <see cref="ScanScope.Selection"/>（局部、无全库证明）。</param>
+    /// <param name="coverage">成功遍历的覆盖证据；局部写入或失败时为 null。</param>
     public async Task<ScanChanges> FinalizeAsync(
         IReadOnlyList<MediaSidecarCandidate>? sidecars, DateTimeOffset now, CancellationToken ct = default,
-        OpenList.Infrastructure.Transcode.VideoTranscodeService? video = null)
+        OpenList.Infrastructure.Transcode.VideoTranscodeService? video = null,
+        ScanScope scope = ScanScope.Selection, WalkCoverage? coverage = null)
     {
+        // 只有全库范围 + 完整覆盖证据才构成缺失判定基础；本轮仍只记录证据，不移除记录。
+        if (scope == ScanScope.Full && coverage is not null)
+        {
+            // 被规则排除的路径同样真实存在：并入已读集合，避免后续被当作失联。
+            _excludedPaths.UnionWith(coverage.ExcludedPaths);
+            _seenPaths.UnionWith(_excludedPaths);
+        }
+
         // NFO 双向化：对新增条目、以及仍处于待刮削且无元数据来源的存量条目，
         // 用目录里的 NFO/图片建立初始元数据。local 条目状态直接 Matched，
         // 批量 TMDB 刮削（只挑 Pending）会自动跳过它们。
@@ -453,35 +583,7 @@ public sealed class MediaScanSession
             await _db.SaveChangesAsync(ct);
         }
 
-        // 清理：源目录中已消失的文件 + 失去全部文件的空条目（连同个人状态与演职员关联）。
         var removed = 0;
-        var staleFiles = await _db.MediaFiles.Where(f => _existingItemIds.Contains(f.ItemId)).ToListAsync(ct);
-        foreach (var stale in staleFiles.Where(f => !_seenPaths.Contains(f.Path)))
-        {
-            _db.MediaFiles.Remove(stale);
-            _filesByPath.Remove(stale.Path);
-            removed++;
-        }
-        await _db.SaveChangesAsync(ct);
-
-        var remainingItemIds = await _db.MediaFiles
-            .Where(f => _existingItemIds.Contains(f.ItemId))
-            .Select(f => f.ItemId)
-            .Distinct()
-            .ToListAsync(ct);
-        var orphans = _itemsByDir.Values
-            .Where(i => _existingItemIds.Contains(i.Id) && !remainingItemIds.Contains(i.Id))
-            .ToList();
-        if (orphans.Count > 0)
-        {
-            var orphanIds = orphans.Select(o => o.Id).ToList();
-            _db.UserMediaStates.RemoveRange(await _db.UserMediaStates.Where(s => orphanIds.Contains(s.ItemId)).ToListAsync(ct));
-            _db.MediaItemPersons.RemoveRange(await _db.MediaItemPersons.Where(r => orphanIds.Contains(r.ItemId)).ToListAsync(ct));
-            _db.MediaItems.RemoveRange(orphans);
-            foreach (var orphan in orphans) _itemsByDir.Remove(orphan.DirectoryPath);
-            removed += orphans.Count;
-        }
-        await _db.SaveChangesAsync(ct);
         var profile = await _db.Set<LibraryProfile>().AsNoTracking().FirstOrDefaultAsync(p => p.LibraryId == _libraryId, ct);
         if (profile is not null && LibraryExtraction.Fields(profile) is { Length: > 0 } fields)
         {
@@ -495,5 +597,30 @@ public sealed class MediaScanSession
             }
         }
         return new ScanChanges(_added, _updated, removed);
+    }
+
+    // 保留变更交由调用方与成功日志、LastScanAt 一起提交。
+    internal async Task ClassifyAsync(MediaScanLog log, DateTimeOffset now, MediaLibraryFilter filter, CancellationToken ct)
+    {
+        var verdicts = new Dictionary<long, MediaRetentionVerdict>();
+        await MediaRetentionPolicy.EvaluateAsync(_db, _itemsByDir.Values.ToList(), _seenPaths.Contains,
+            ct: ct, fileVerdicts: verdicts);
+        foreach (var file in _filesByPath.Values)
+        {
+            if (_excludedPaths.Contains(file.Path) || !filter.IsIncluded(file.Path)) continue;
+            // 同路径重新出现不能证明是原文件，等待显式重联。
+            if (_seenPaths.Contains(file.Path) && file.Availability == MediaAvailability.Missing) continue;
+            var verdict = verdicts[file.Id];
+            var missing = verdict.Disposition != MediaRetentionDisposition.Available;
+            file.Availability = missing ? MediaAvailability.Missing : MediaAvailability.Available;
+            file.MissingSince = missing ? file.MissingSince ?? now : null;
+            file.LastVerifiedRunId = log.RunId;
+            file.Revision++;
+            file.Disposition = verdict.Disposition;
+            file.RetentionReasons = missing ? string.Join(",", verdict.Reasons) : null;
+            if (missing) log.MissingCount++;
+            if (verdict.Disposition == MediaRetentionDisposition.Protected) log.ProtectedCount++;
+            if (verdict.Disposition == MediaRetentionDisposition.Review) log.ReviewCount++;
+        }
     }
 }

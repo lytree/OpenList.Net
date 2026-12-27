@@ -66,6 +66,10 @@ import { PreviewHost } from "~/pages/home/previews"
 import { humanSize, formatTime } from "~/utils/format"
 import { downloadLink, thunderLink } from "~/utils/link"
 import { pathDir, pathSegments } from "~/utils/path"
+import { useUserStore } from "~/stores/user"
+import { mediaListLibraries } from "~/api/media"
+import { useMediaSelection } from "~/components/MediaSelection"
+import { writeMedia, type Link } from "~/api/media/workflow"
 import { mediaSearchLocation } from "~/utils/mediaLinks"
 import { t } from "~/i18n"
 import type { Obj } from "~/api/types"
@@ -83,6 +87,46 @@ export default defineComponent({
     const files = useFileList()
     const ops = useFileOps(files)
     const settings = useSettingsStore()
+    const user = useUserStore()
+    const showMedia = ref(localStorage.getItem("files.showMedia") === "1")
+    const associations = ref(new Map<string, Link>())
+    const selection = useMediaSelection(links)
+    const linkFailed = ref(false)
+    function mediaLabel(obj:Obj) {
+      const hit = associations.value.get(files.objPath(obj))
+      return hit ? (hit.missing ? t("media.missing_file") : hit.title) : ""
+    }
+    function openMedia(obj:Obj) {
+      const hit = associations.value.get(files.objPath(obj))
+      if (!hit) return
+      rememberRow(obj)
+      void router.push({name:"media-item", params:{id:hit.itemId}, query:{focus:hit.fileId}})
+    }
+    function focused(obj:Obj) { return router.currentRoute.value.query.focus === files.objPath(obj) }
+    let linkTicket = 0
+    async function links() {
+      const ticket = ++linkTicket
+      linkFailed.value = false
+      associations.value = new Map()
+      if (!showMedia.value || !user.isLogin) return
+      const paths = files.viewObjs.value.filter(o => !o.is_dir).map(o => files.objPath(o))
+      for (let i = 0; i < paths.length; i += 100) {
+        const result = await writeMedia<Link[]>("files/links", { paths: paths.slice(i, i + 100) }).catch(() => null)
+        if (ticket !== linkTicket) return
+        if (!result || result.code !== 200) { linkFailed.value = true; continue }
+        for (const link of result.data ?? []) associations.value.set(link.path, link)
+      }
+    }
+    watch([showMedia, files.viewObjs, () => user.isLogin], () => void links(), { immediate: true })
+    async function addSelection() {
+      const paths = ops.selected.value.map(o => files.objPath(o))
+      if (!paths.length || paths.length > 100) return toast.warning(t("media.flow.limit"))
+      const response = await mediaListLibraries()
+      const choices = (response.data ?? []).filter(lib => paths.some(p => p === lib.path || p.startsWith(lib.path.replace(/\/$/, "") + "/")))
+      if (!choices.length) return toast.warning(t("media.flow.no_library"))
+      const id = choices.length === 1 ? choices[0].id : Number(window.prompt(choices.map(l => l.id + " · " + l.name).join("\n")))
+      if (choices.some(l => l.id === id)) await selection.preview(id, paths)
+    }
 
     /**
      * 打包下载总开关（设置项 `package_download`，种子默认开启 —— 接线前入口恒在，
@@ -138,8 +182,7 @@ export default defineComponent({
     let previewOrigin: (ReturnType<typeof files.rememberOrigin> & {
       y: number; names: Set<string>; target: string
     }) | undefined
-    function openObj(obj: Obj) {
-      if (!obj.is_dir || files.filtering.value) {
+    function rememberRow(obj: Obj) {
         previewOrigin = { ...files.rememberOrigin(), y: window.scrollY, target: files.objPath(obj),
           names: new Set(files.filtering.value ? [] : ops.selected.value.map(row => row.name)) }
         // 预览期间刷新也能通过浏览器后退恢复，记录只属于当前目录的历史条目。
@@ -148,7 +191,9 @@ export default defineComponent({
         } catch {
           // 浏览器限制历史记录大小时，仍保留本页内存中的快照。
         }
-      }
+    }
+    function openObj(obj: Obj) {
+      if (!obj.is_dir || files.filtering.value) rememberRow(obj)
       // 目录进列表，文件进预览页（`?path=/a/b.txt` 由 useFileList 判定为文件态）。
       // 不再 window.open 直链：「打开」应该停在应用内，下载另有入口。
       void files.open(obj)
@@ -419,6 +464,16 @@ export default defineComponent({
     watch(files.path, () => { ops.selected.value = [] }, { flush: "sync" })
     watch([files.state, files.searchDone], async ([state, done]) => {
       if (state !== "folder" || (files.filtering.value && !done)) return
+      const focus = router.currentRoute.value.query.focus
+      if (typeof focus === "string") {
+        await nextTick()
+        requestAnimationFrame(() => {
+          const target = Array.from(document.querySelectorAll<HTMLElement>(".ol-files [data-result-path]"))
+            .find(el => el.dataset.resultPath === focus)
+          target?.focus({ preventScroll:true })
+          target?.scrollIntoView({block:"center"})
+        })
+      }
       const snapshot = history.state?.fileOrigin ?? previewOrigin
       previewOrigin = undefined
       if (history.state?.fileOrigin) {
@@ -575,6 +630,7 @@ export default defineComponent({
       }}
       onDrop={(event: DragEvent) => void onDropFiles(event)}
     >
+      {selection.dialog()}
       <div class="ol-home-main">
       <div class="ol-home-nav">
           <div class={["ol-files-bar", files.state.value === "file" && "is-preview"]}>
@@ -803,8 +859,16 @@ export default defineComponent({
             </div>
           </div>
 
+          {user.isLogin && files.state.value === "folder" && <div class="ol-field-help">
+            <label><input type="checkbox" checked={showMedia.value} onChange={() => {
+              showMedia.value = !showMedia.value
+              localStorage.setItem("files.showMedia", showMedia.value ? "1" : "0")
+            }} /> {t("media.flow.links")}</label>
+            {linkFailed.value && <UiButton size="small" onClick={links}>{t("media.flow.retry")}</UiButton>}
+          </div>}
           {ops.selected.value.length > 0 && canManageResults.value && (
             <div class="ol-batch-bar">
+              {user.isLogin && <UiButton size="small" onClick={() => void addSelection()}>{t("media.flow.add")}</UiButton>}
               <span class="ol-batch-count">
                 {t("ops.selected_count", { count: ops.selected.value.length })}
               </span>
@@ -985,12 +1049,18 @@ export default defineComponent({
               }
             >
               {canManageResults.value && <VexColumn type="selection" width={42} />}
+              {showMedia.value && user.isLogin && <VexColumn label={t("media.flow.links")} width={160}>{{
+                default: ({ row }) => {
+                  const obj = row as unknown as Obj
+                  return mediaLabel(obj) ? <button onClick={e => { e.stopPropagation(); openMedia(obj) }}>{mediaLabel(obj)}</button> : null
+                },
+              }}</VexColumn>}
               <VexColumn label={t("global.name")} minWidth={files.filtering.value ? 240 : 280}>
                 {{
                   default: ({ row }) => {
                     const obj = row as unknown as Obj
                     return (
-                      <span class="ol-file-name" data-result-path={obj.path} tabindex={-1} onClick={() => openObj(obj)}>
+                      <span class="ol-file-name" style={focused(obj) ? {outline:"2px solid var(--ol-primary)"} : undefined} data-result-path={files.objPath(obj)} tabindex={-1} onClick={() => openObj(obj)}>
                         <ThumbIcon obj={obj} size={40} iconSize={18} />
                         <FileName obj={obj} />
                       </span>
@@ -1075,6 +1145,10 @@ export default defineComponent({
           {files.state.value === "folder" && !isEmpty.value && !noMatch.value && mode.value === "list" && isPhone.value && (
             <FileListRows
               objs={files.viewObjs.value}
+              fullPath={files.objPath}
+              mediaLabel={mediaLabel}
+              openMedia={openMedia}
+              focused={focused}
               selected={selectedNames.value}
               selectable={canManageResults.value}
               showLocation={files.filtering.value}
@@ -1089,6 +1163,10 @@ export default defineComponent({
           {files.state.value === "folder" && !isEmpty.value && !noMatch.value && !files.searchError.value && mode.value !== "list" && (
             <FileGridView
               objs={files.viewObjs.value}
+              fullPath={files.objPath}
+              mediaLabel={mediaLabel}
+              openMedia={openMedia}
+              focused={focused}
               mode={mode.value === "image" ? "image" : "grid"}
               selected={selectedNames.value}
               path={files.path.value}

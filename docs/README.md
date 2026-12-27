@@ -42,6 +42,8 @@
 
 | 文档 | 状态 | 最后更新 | 内容 |
 |---|---|---|---|
+| [project-development-spec-2026-12.md](project-development-spec-2026-12.md) | 部分实施 | 2026-12-27 | 文件与媒体协同开发手册，含任务依赖、接口契约、数据模型、迁移回退与 19 组验收场景。A1 扫描保护已落地（不完整扫描不删记录、旧孤儿清理入口按保留判定拒绝未复核移除）；A2 挂载状态已落地（运行时快照 `GET /api/admin/storage/runtime`、挂载代次与脱敏原因、扫描/清理挂载范围核对、存储页与媒体库失败行展示）；A3–E1 待实施，见 §11.4 |
+| [project-audit-and-roadmap-2026-12.md](project-audit-and-roadmap-2026-12.md) | 规划 | 2026-12-26 | 对照 OpenList 与 Peach 的项目审计，含 14 项改进建议、5 项产品决定及 P0 数据保护验收清单 |
 | [v0.10.x-development-plan.md](v0.10.x-development-plan.md) | 部分实施 | 2026-12-23 | 存储与下载，覆盖上传能力、挂载容量、S3 直传、跨重启续传及下载转存验收 |
 | [v0.9.x-development-plan.md](v0.9.x-development-plan.md) | 已实施 | 2026-12-23 | 0.9.0–0.9.4 实施记录见 §9–§13，含 RSS 订阅入库。Jellyfin 保持实验性，真机与外部环境验证待补 |
 | [ui-development-plan.md](ui-development-plan.md) | 部分实施 | 2026-12-23 | 界面优化与后续开发计划：v0.8.0–v0.8.5 已发布，§6–§15 记录各轮实施与验证边界；E1 / E3 任务恢复已落地，0.9.0 批量整理、0.9.1 定时备份已落地 |

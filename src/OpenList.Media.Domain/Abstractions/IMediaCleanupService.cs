@@ -18,14 +18,16 @@ namespace OpenList.Media.Domain.Abstractions;
 public interface IMediaCleanupService
 {
     /// <summary>
-    /// 列出孤儿条目（条目下全部 <c>MediaFile.Path</c> 在 VFS 上都已不存在）。
+    /// 列出旧版孤儿清理条目：只返回**整条目可清理**的记录（全部文件确认缺失、无个人数据与人工维护证据、
+    /// 资料可证明为自动来源）。受保护或来源不明的失联记录不在此列表出现。
     /// <paramref name="libraryId"/> 为 0 时扫描调用者可见的全部库；指定了不可见 / 不存在的库返回 404。
     /// </summary>
     Task<Resp<List<OrphanItem>>> ListOrphansAsync(long libraryId, User user, CancellationToken ct = default);
 
     /// <summary>
     /// 删除孤儿条目的数据库行（<see cref="MediaItem"/> / <see cref="MediaFile"/> / 关联 / 个人状态 / 观看会话 /
-    /// 播放列表成员），**不碰任何文件**。不可见库里的条目 id 直接跳过。
+    /// 播放列表成员），**不碰任何文件**。提交前逐项重查保留判定：只要有一条已不再可清理
+    /// （文件恢复、新增个人数据或人工资料、来源不明等）就整批拒绝（409）且不写入，提示刷新后重试。
     /// </summary>
     Task<Resp> DeleteOrphansAsync(IReadOnlyList<long> itemIds, User user, CancellationToken ct = default);
 

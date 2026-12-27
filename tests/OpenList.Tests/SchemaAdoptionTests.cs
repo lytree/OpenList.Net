@@ -1,8 +1,13 @@
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
+using OpenList.Media.Domain;
+using OpenList.Media.Domain.Abstractions;
 using OpenList.Core.Configuration;
 using OpenList.Core.Models;
 using OpenList.Infrastructure.Data;
+using OpenList.Infrastructure.Backup;
 
 namespace OpenList.Tests;
 
@@ -24,6 +29,77 @@ namespace OpenList.Tests;
 /// </summary>
 public class SchemaAdoptionTests
 {
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Protection_Upgrade_Allows_First_Write_And_Preserves_Evidence(bool legacy)
+    {
+        var path = NewDbPath();
+        var pg = Environment.GetEnvironmentVariable("OPENLIST_TEST_EMPTY_POSTGRES");
+        var schema = "a3_" + Guid.NewGuid().ToString("N");
+        if (pg != null)
+        {
+            await using var connection = new Npgsql.NpgsqlConnection(pg);
+            await connection.OpenAsync();
+            await using var create = new Npgsql.NpgsqlCommand($"CREATE SCHEMA {schema}", connection);
+            await create.ExecuteNonQueryAsync();
+            pg = new Npgsql.NpgsqlConnectionStringBuilder(pg) { SearchPath = schema }.ConnectionString;
+        }
+
+        OpenListDbContext Open(bool previous = false)
+        {
+            var history = previous && legacy ? "old_history" : "__EFMigrationsHistory";
+            var builder = new DbContextOptionsBuilder<OpenListDbContext>();
+            if (pg == null)
+                builder.UseSqlite($"Data Source={path}", o => o.MigrationsAssembly(SqliteMigrationsAssembly).MigrationsHistoryTable(history));
+            else
+                builder.UseNpgsql(pg, o => o.MigrationsAssembly("OpenList.Migrations.Postgres").MigrationsHistoryTable(history));
+            return new OpenListDbContext(builder.Options, new DatabaseConfig { Type = pg == null ? "sqlite" : "postgres" });
+        }
+
+        await using (var before = Open(true))
+        {
+            var previous = before.Database.GetMigrations().TakeWhile(m => !m.EndsWith("_MediaProtection")).Last();
+            await before.GetService<IMigrator>().MigrateAsync(previous);
+        }
+        await using var db = Open();
+        if (legacy)
+            await Assert.That(await LegacySchemaAdopter.TryAdoptAsync(db, pg != null, null)).IsTrue();
+        await db.Database.MigrateAsync();
+        // 旧版 WebDAV 等列由启动时的兼容步骤补齐，恢复演练必须与实际启动顺序一致。
+        await DbInitializer.MigrateSchemaAsync(db, pg != null, default);
+        var item = new MediaItem { DirectoryPath = "/sample", Title = "Sample" };
+        db.MediaItems.Add(item);
+        await db.SaveChangesAsync();
+        db.Add(new MediaMaintenanceEvidence { ItemId = item.Id, Kind = "manual_review" });
+        db.MediaFiles.Add(new MediaFile { ItemId = item.Id, Path = "/sample/01.mp4", LastVerifiedRunId = schema, Availability = MediaAvailability.Missing });
+        db.MediaScanLogs.Add(new MediaScanLog { RunId = schema, Scope = "full", Coverage = "complete", MissingCount = 1 });
+        await db.SaveChangesAsync();
+        await using var reopened = Open();
+        var saved = await reopened.MediaItems.SingleAsync();
+        await Assert.That(saved.Provenance).IsEqualTo(MediaProvenance.Unknown);
+        var verdict = await OpenList.Media.Services.MediaRetentionPolicy.EvaluateAsync(reopened, [saved], _ => false);
+        await Assert.That(verdict[item.Id].Disposition).IsEqualTo(MediaRetentionDisposition.Protected);
+        await Assert.That((await reopened.MediaScanLogs.SingleAsync()).MissingCount).IsEqualTo(1);
+        reopened.Users.Add(new User { Username = "restore-test" });
+        reopened.Add(new MediaDecision { UserId = 1, RequestId = "saved", Input = "{}", Result = "{}" });
+        await reopened.SaveChangesAsync();
+        var config = new DatabaseConfig { Type = pg == null ? "sqlite" : "postgres" };
+        var backup = new FullBackupService(reopened, config, new BackupMaintenanceGate());
+        using var archive = new MemoryStream();
+        await backup.ExportAsync(archive, null);
+        await reopened.Set<MediaDecision>().ExecuteDeleteAsync();
+        archive.Position = 0;
+        var safety = Path.Combine(Path.GetTempPath(), schema);
+        await backup.RestoreAsync(archive, null, safety);
+        await using var restored = Open();
+        await Assert.That((await restored.Set<MediaDecision>().SingleAsync()).RequestId).IsEqualTo("saved");
+        await Assert.That((await restored.Set<MediaMaintenanceEvidence>().SingleAsync()).ItemId).IsEqualTo(item.Id);
+        restored.Add(new MediaDecision { UserId = 1, RequestId = "after", Input = "{}", Result = "{}" });
+        await restored.SaveChangesAsync();
+        await Assert.That(await restored.Set<MediaDecision>().CountAsync()).IsEqualTo(2);
+    }
+
     private const string SqliteMigrationsAssembly = "OpenList.Migrations.Sqlite";
 
     // ------------------------------------------------------------------

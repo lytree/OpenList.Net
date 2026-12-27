@@ -279,6 +279,8 @@ public sealed class MediaRssCandidate
     /// <summary>本次扫描开始时间（用于超时判断）。</summary>
     [JsonPropertyName("scan_started_at")]
     public DateTimeOffset? ScanStartedAt { get; set; }
+    public DateTimeOffset? ReadyAt { get; set; }
+    public string? VerifiedRunId { get; set; }
 
     [JsonPropertyName("downloaded_at")]
     public DateTimeOffset? DownloadedAt { get; set; }

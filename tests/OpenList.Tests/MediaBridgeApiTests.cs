@@ -1,0 +1,146 @@
+using System.Net.Http.Json;
+using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.EntityFrameworkCore;
+using OpenList.Infrastructure.Data;
+using OpenList.Media.Domain;
+
+namespace OpenList.Tests;
+
+[NotInParallel("WebIntegration")]
+public class MediaBridgeApiTests
+{
+    [Test]
+    public async Task Selection_Relink_And_Tag_Undo_Keep_Identity()
+    {
+        await using var factory = new TestWebAppFactory();
+        using var client = factory.CreateClient();
+        await factory.SeedStorageAsync();
+        var password = Guid.NewGuid().ToString("N");
+        await factory.SeedUserAsync("profileTester", password);
+
+        async Task<JsonElement> Api(string path, object? body = null)
+        {
+            using var response = body is null ? await client.GetAsync("/api/" + path)
+                : await client.PostAsJsonAsync("/api/" + path, body);
+            response.EnsureSuccessStatusCode();
+            var result = await response.Content.ReadFromJsonAsync<JsonElement>();
+            if (result.GetProperty("code").GetInt32() != 200)
+                throw new InvalidOperationException(path + " " + result.GetProperty("message"));
+            return result.TryGetProperty("data", out var data) ? data : default;
+        }
+
+        var login = await Api("auth/login", new { username = "profileTester", password });
+        client.DefaultRequestHeaders.TryAddWithoutValidation("Authorization", login.GetProperty("token").GetString());
+        var library = await Api("media/libraries", new { name = "Test", path = "/test", type = 2, auto_scan = false });
+        var id = library.GetProperty("id").GetInt64();
+        var path = $"media/libraries/{id}";
+        const string source = "/test/Show/Show.S01E01.mp4";
+        await factory.WriteFileAsync("Show/Show.S01E01.mp4", [1,2,3]);
+        var plan = await Api(path + "/selection/preview", new { paths = new[] { source, "/test/Show", "/elsewhere/x.mp4" } });
+        await Assert.That(plan.GetProperty("rows")[1].GetProperty("reason").GetString()).IsEqualTo("outside_or_filtered");
+        var request = new { previewId = plan.GetProperty("previewId").GetString(), requestId = "add-1", paths = new[] { source } };
+        await Api(path + "/selection/confirm", request);
+        await Api(path + "/selection/confirm", request);
+        var links = await Api("media/files/links", new { paths = new[] { source } });
+        var item = links[0].GetProperty("itemId").GetInt64();
+        var file = links[0].GetProperty("fileId").GetInt64();
+        var itemPath = $"media/items/{item}";
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            await Assert.That((await db.MediaLibraries.SingleAsync()).LastScanAt).IsNull();
+            var entry = await db.MediaFiles.SingleAsync();
+            entry.Availability = MediaAvailability.Missing;
+            (await db.MediaItems.SingleAsync()).SetGenres(["Drama"]);
+            await db.SaveChangesAsync();
+        }
+        var tag = await Api(itemPath + "/suggested-tag", new { name = "Drama" });
+        var undo = await Api(itemPath + "/suggested-tag", new { name = "Drama", undoEvidenceId = tag.GetProperty("evidenceId").GetInt64() });
+        await Assert.That(undo.GetProperty("tags").GetArrayLength()).IsEqualTo(0);
+        var candidates = await Api($"media/files/{file}/relink/candidates");
+        await Assert.That(candidates.GetProperty("choices")[0].GetProperty("path").GetString()).IsEqualTo(source);
+        var relink = await Api(path + "/selection/preview", new { paths = new[] { source }, fileId = file });
+        await Api(path + "/selection/confirm", new { previewId = relink.GetProperty("previewId").GetString(), requestId = "link-1", paths = new[] { source } });
+        await Assert.That((await Api(itemPath + "/files"))[0].GetProperty("id").GetInt64()).IsEqualTo(file);
+        await using var isolated = factory.Services.CreateAsyncScope();
+        var context = isolated.ServiceProvider.GetRequiredService<OpenListDbContext>();
+        context.MediaFiles.Add(new MediaFile { ItemId = item, Path = "/test/Show/Show.S01E03.mp4", Size = 3 });
+        await context.SaveChangesAsync();
+        context.MediaFiles.Add(new MediaFile { ItemId = item, Path = "/test/Show/Show.S02E35.mp4", Size = 3 });
+        await context.SaveChangesAsync();
+        var second = await Api(itemPath + "/gaps?season=2&page=2&perPage=25");
+        await Assert.That(second.GetArrayLength()).IsEqualTo(9);
+        await Assert.That(second[0].GetProperty("episode").GetInt32()).IsEqualTo(26);
+        var gap = (await Api(itemPath + "/gaps"))[0];
+        await Assert.That(gap.GetProperty("episode").GetInt32()).IsEqualTo(2);
+        await Assert.That(gap.GetProperty("state").GetString()).IsEqualTo("no_source");
+        var job = new EpisodeDownload { LibraryId = id, ItemId = item, Season = 1, Episode = 2,
+            RequestId = Guid.NewGuid().ToString("N"), UserId = (await context.Users.SingleAsync(u => u.Username == "profileTester")).Id,
+            Stage = "scan_failed", TaskId = "existing", TransferId = "uploaded" };
+        context.Set<EpisodeDownload>().Add(job);
+        await context.SaveChangesAsync();
+        await Assert.That((await Api(itemPath + "/gaps"))[0].GetProperty("state").GetString()).IsEqualTo("in_flight");
+        var issue = (await Api(path + "/issues?page=1"))[0];
+        await Assert.That(issue.GetProperty("kind").GetString()).IsEqualTo("episode");
+        var single = await Api($"media/episode-downloads/{job.Id}");
+        await Assert.That(single.GetProperty("reason").GetString()).IsEqualTo("scan_failed");
+        var retry = new { stage = job.Stage, requestId = Guid.NewGuid().ToString("N") };
+        await Api($"media/episode-downloads/{job.Id}/retry", retry);
+        await Api($"media/episode-downloads/{job.Id}/retry", retry);
+        using var changed = await client.PostAsJsonAsync($"/api/media/episode-downloads/{job.Id}/retry",
+            new { stage = "transfer_failed", retry.requestId });
+        await Assert.That((await changed.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("code").GetInt32()).IsEqualTo(409);
+        var status = (await Api(itemPath + "/episode-downloads"))[0];
+        await Assert.That(status.GetProperty("stage").GetString()).IsEqualTo("verifying");
+        await Assert.That(status.GetProperty("taskId").GetString()).IsEqualTo("existing");
+
+        await context.Entry(job).ReloadAsync();
+        job.TargetPath = "/test/Show";
+        job.ReadyAt = DateTimeOffset.UtcNow.AddMinutes(-2);
+        var payload = new OpenList.Infrastructure.TaskRecovery.OfflineTransferPayload
+        {
+            DestPath = job.TargetPath, Files = [new() { Relative = "Show.S01E02.mp4", Size = 3 }]
+        };
+        context.BackgroundTasks.Add(new OpenList.Core.Models.BackgroundTask
+        {
+            OwnerId = job.UserId, Id = "uploaded", DedupeKey = "transfer:existing",
+            State = OpenList.Core.Interfaces.TaskState.Succeeded,
+            Payload = OpenList.Infrastructure.TaskRecovery.TaskRecoveryJson.Serialize(payload)
+        });
+        context.MediaScanLogs.Add(new MediaScanLog { LibraryId = id, RunId = "verified", Scope = "full",
+            Coverage = "complete", StartedAt = DateTimeOffset.UtcNow.AddMinutes(-1), FinishedAt = DateTimeOffset.UtcNow });
+        var target = new MediaFile { ItemId = item, Path = "/test/Show/Show.S01E02.mp4", Size = 3,
+            Availability = MediaAvailability.Available, LastVerifiedRunId = "older" };
+        context.MediaFiles.Add(target);
+        await context.SaveChangesAsync();
+        var watcher = isolated.ServiceProvider.GetRequiredService<OpenList.Media.Services.EpisodeDownloadService>();
+        await watcher.RefreshAsync(default);
+        await Assert.That(job.Stage).IsEqualTo("scan_failed");
+        target.LastVerifiedRunId = "verified";
+        job.Stage = "verifying";
+        await context.SaveChangesAsync();
+        await watcher.RefreshAsync(default);
+        await Assert.That(job.Stage).IsEqualTo("completed");
+
+        // Simulate exit after the downloader accepted the task, before TaskId was written.
+        var lost = new EpisodeDownload { UserId = job.UserId, LibraryId = id, ItemId = item, Season = 2, Episode = 1,
+            ResourceRef = "fixture-reservation", RequestId = Guid.NewGuid().ToString("N") };
+        context.Set<EpisodeDownload>().Add(lost);
+        await context.SaveChangesAsync();
+        await watcher.RefreshAsync(default);
+        await Assert.That(lost.Stage).IsEqualTo("review_task");
+        context.BackgroundTasks.Add(new OpenList.Core.Models.BackgroundTask
+        {
+            OwnerId = job.UserId, Id = "recovered", DedupeKey = lost.ResourceRef,
+            State = OpenList.Core.Interfaces.TaskState.Running
+        });
+        await context.SaveChangesAsync();
+        await using var restarted = factory.Services.CreateAsyncScope();
+        await restarted.ServiceProvider.GetRequiredService<OpenList.Media.Services.EpisodeDownloadService>().RefreshAsync(default);
+        await context.Entry(lost).ReloadAsync();
+        await Assert.That(lost.Stage).IsEqualTo("downloading");
+        await Assert.That(lost.TaskId).IsEqualTo("recovered");
+        await Assert.That(await context.BackgroundTasks.CountAsync(t => t.DedupeKey == lost.ResourceRef)).IsEqualTo(1);
+    }
+}

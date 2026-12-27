@@ -106,7 +106,13 @@ public sealed class FileSystemService : IFileSystemService
     /// <summary>
     /// 列出目录下的条目，目录优先、名称字典序，并应用分页。
     /// </summary>
-    public async Task<Resp<FsListResp>> ListAsync(FsListReq req, User user, CancellationToken ct = default)
+    public Task<Resp<FsListResp>> ListAsync(FsListReq req, User user, CancellationToken ct = default)
+        => ReadDirectoryAsync(req, user, false, ct);
+
+    public Task<Resp<FsListResp>> ListForScanAsync(FsListReq req, User user, CancellationToken ct = default)
+        => ReadDirectoryAsync(req, user, true, ct);
+
+    private async Task<Resp<FsListResp>> ReadDirectoryAsync(FsListReq req, User user, bool scan, CancellationToken ct)
     {
         var path = Normalize(req.Path);
         if (!_mount.Root.DirectoryExists(path))
@@ -118,7 +124,7 @@ public sealed class FileSystemService : IFileSystemService
             return Resp<FsListResp>.Fail("refresh without permission", RespCodes.Forbidden);
 
         // 签名策略与 Go 的 isEncrypt(meta, reqPath) 一样，每个请求只算一次，条目共用。
-        var signCtx = await ResolveSignContextAsync(path.ToString(), ct);
+        var signCtx = scan ? SignContext.NotNeeded : await ResolveSignContextAsync(path.ToString(), ct);
         // 驱动只查一次：既要给响应填 provider，也要给缩略图判定「该挂载参不参与」。
         var driver = _mount.FindDriverForPath(req.Path);
         var driverAllowsThumb = driver is not IThumbnailSwitch thumbSwitch || thumbSwitch.ThumbnailEnabled;
@@ -126,7 +132,7 @@ public sealed class FileSystemService : IFileSystemService
             .Select(p => _mount.Root.FileExists(p)
                 ? (FileSystemEntry)_mount.Root.GetFileEntry(p)
                 : _mount.Root.GetDirectoryEntry(p))
-            .Select(e => ToObj(e, signCtx, driverAllowsThumb))
+            .Select(e => ToObj(e, signCtx, !scan && driverAllowsThumb))
             .OrderBy(e => !e.IsDir)
             .ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase)
             .ToList();
@@ -141,6 +147,7 @@ public sealed class FileSystemService : IFileSystemService
         if (_hooks is not null)
             _ = _hooks.PublishDirectoryUpdateAsync(path.ToString(), entries, CancellationToken.None);
 
+        if (scan) return Resp<FsListResp>.Ok(new FsListResp { Content = entries, Total = entries.Count });
         var total = entries.Count;
         // 镜像 Go 的 PageReq.Validate()：page<1 → 1；per_page<1 → int.MaxValue（返回全部）。
         // 前端可能省略 per_page（默认 0），此时应返回全部条目。
@@ -1107,7 +1114,7 @@ public sealed class FileSystemService : IFileSystemService
     private static List<(Obj Obj, UPath Parent)> SortSearchResults(
         List<(Obj Obj, UPath Parent)> results, string? sort, string? order)
     {
-        if (string.IsNullOrWhiteSpace(sort)) return results;
+        if (string.IsNullOrWhiteSpace(sort)) sort = "name";
         var desc = string.Equals(order, "desc", StringComparison.OrdinalIgnoreCase);
         // 目录分组键始终升序（false 在前），只有选定字段受方向影响。
         var ordered = results.OrderBy(r => !r.Obj.IsDir);

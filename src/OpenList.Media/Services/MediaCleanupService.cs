@@ -27,7 +27,7 @@ namespace OpenList.Media.Services;
 /// <see cref="MediaLibrary.TrashDirectory"/> 决定「移进回收站」还是「直接删」。
 /// </para>
 /// </summary>
-public sealed class MediaCleanupService : IMediaCleanupService
+public sealed partial class MediaCleanupService : IMediaCleanupService
 {
     /// <summary>文件操作使用的内部身份（<see cref="User.IsAdmin"/> 对负数 id 为真，可绕过路径过滤）。</summary>
     private static readonly User CleanerUser = User.System("media-cleanup");
@@ -82,24 +82,28 @@ public sealed class MediaCleanupService : IMediaCleanupService
         var libNames = libs.ToDictionary(l => l.Id, l => l.Name);
         var items = await _db.MediaItems.AsNoTracking()
             .Where(i => libIds.Contains(i.LibraryId))
-            .Select(i => new { i.Id, i.Title, i.DirectoryPath, i.LibraryId })
             .ToListAsync(ct);
         if (items.Count == 0) return Resp<List<OrphanItem>>.Ok([]);
 
+        // 旧清理入口只返回「整条目可清理」（文件确认缺失、无个人/人工数据、来源可证明为自动）。
+        // 受保护与来源不明的记录不在此列出，改由待确认/确认流程处理。
+        // 库根不可访问（离线/未挂载）时无法确认缺失，按来源不可读保守处理，不进入清理清单。
+        var libById = libs.ToDictionary(l => l.Id);
+        var verdicts = await MediaRetentionPolicy.EvaluateAsync(_db, items, FileExists,
+            item => libById.TryGetValue(item.LibraryId, out var lib) && SourceRootExists(lib.Path), ct);
         var itemIds = items.Select(i => i.Id).ToList();
         var files = await _db.MediaFiles.AsNoTracking()
             .Where(f => itemIds.Contains(f.ItemId))
-            .Select(f => new { f.ItemId, f.Path })
+            .Select(f => new { f.ItemId })
             .ToListAsync(ct);
-        var filesByItem = files.GroupBy(f => f.ItemId).ToDictionary(g => g.Key, g => g.Select(x => x.Path).ToList());
+        var filesByItem = files.GroupBy(f => f.ItemId).ToDictionary(g => g.Key, g => g.Count());
 
         var orphans = new List<OrphanItem>();
         foreach (var item in items)
         {
             ct.ThrowIfCancellationRequested();
-            var paths = filesByItem.TryGetValue(item.Id, out var list) ? list : [];
-            // 短路：只要还有一个文件在，这条就不是孤儿。逐项 stat 全部文件在云驱动上太贵。
-            if (paths.Count > 0 && paths.Any(FileExists)) continue;
+            if (!verdicts.TryGetValue(item.Id, out var verdict)
+                || verdict.Disposition != MediaRetentionDisposition.Eligible) continue;
 
             orphans.Add(new OrphanItem
             {
@@ -108,7 +112,7 @@ public sealed class MediaCleanupService : IMediaCleanupService
                 DirectoryPath = item.DirectoryPath,
                 LibraryId = item.LibraryId,
                 LibraryName = libNames.GetValueOrDefault(item.LibraryId, string.Empty),
-                MissingFiles = paths.Count,
+                MissingFiles = filesByItem.GetValueOrDefault(item.Id),
             });
         }
 
@@ -120,8 +124,61 @@ public sealed class MediaCleanupService : IMediaCleanupService
     }
 
     /// <inheritdoc />
-    public Task<Resp> DeleteOrphansAsync(IReadOnlyList<long> itemIds, User user, CancellationToken ct = default)
-        => DeleteItemsCoreAsync(itemIds, deleteFiles: false, user, ct);
+    public async Task<Resp> DeleteOrphansAsync(IReadOnlyList<long> itemIds, User user, CancellationToken ct = default)
+    {
+        if (!user.IsAdmin()) return Resp.Fail("permission denied", RespCodes.Forbidden);
+
+        // 幂等入口：去重、丢弃非法 id，空集合直接成功（预览页可能一个都没勾）。
+        var ids = itemIds.Where(id => id > 0).Distinct().ToList();
+        if (ids.Count == 0) return Resp.Ok();
+
+        var libs = await _db.MediaLibraries.AsNoTracking().ToListAsync(ct);
+        var byLib = libs.ToDictionary(l => l.Id);
+        var items = await _db.MediaItems.Where(i => ids.Contains(i.Id)).ToListAsync(ct);
+        var visible = items
+            .Where(i => byLib.TryGetValue(i.LibraryId, out var lib) && _libraries.CanSeeLibrary(user, lib))
+            .ToList();
+        if (visible.Count == 0) return Resp.Ok();
+
+        // 旧接口的响应无法表达逐项跳过：提交前逐项重查，只要任一条不再符合
+        // 「整条目可清理」（文件恢复、新增收藏/人工资料、来源不明或来源不可读等），就整批拒绝且不写入，
+        // 提示刷新后重试 —— 避免按过期列表误删刚刚受保护的记录。
+        var verdicts = await MediaRetentionPolicy.EvaluateAsync(_db, visible, FileExists,
+            item => byLib.TryGetValue(item.LibraryId, out var lib) && SourceRootExists(lib.Path), ct);
+        var rejected = visible
+            .Where(i => verdicts[i.Id].Disposition != MediaRetentionDisposition.Eligible)
+            .ToList();
+        if (rejected.Count > 0)
+        {
+            var detail = string.Join("; ", rejected.Select(i =>
+            {
+                var verdict = verdicts[i.Id];
+                return $"item {i.Id}: {verdict.Disposition.ToString().ToLowerInvariant()} ({string.Join(",", verdict.Reasons)})";
+            }));
+            return Resp.Fail($"orphan cleanup rejected: {detail}; refresh and retry", RespCodes.Conflict);
+        }
+
+        // 清理确认时再次核对来源挂载：库根范围内任一已启用配置挂载未处于有效挂载状态时，
+        // 无法证明「文件确实不存在」，整批拒绝且不写入。
+        var configuredRows = await _db.Storages.AsNoTracking()
+            .Where(s => !s.Disabled)
+            .Select(s => new { s.Id, s.MountPath })
+            .ToListAsync(ct);
+        var configured = configuredRows.Select(s => new ConfiguredMount(s.Id, s.MountPath)).ToList();
+        foreach (var root in visible.Select(i => byLib[i.LibraryId].Path).Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            var scope = _mount.CaptureScope(root, configured);
+            if (scope.State != MountScopeStates.Ok)
+            {
+                return Resp.Fail(
+                    $"orphan cleanup rejected: source_unavailable ({scope.State}: {scope.FailurePath}); refresh and retry",
+                    RespCodes.Conflict);
+            }
+        }
+
+        await DeleteItemRowsAsync(visible, ct);
+        return Resp.Ok();
+    }
 
     // ------------------------------------------------------------------
     // 重复文件
@@ -431,27 +488,7 @@ public sealed class MediaCleanupService : IMediaCleanupService
         }
 
         if (doomed.Count > 0)
-        {
-            var delIds = doomed.Select(i => i.Id).ToList();
-
-            _db.MediaFiles.RemoveRange(await _db.MediaFiles.Where(f => delIds.Contains(f.ItemId)).ToListAsync(ct));
-            _db.MediaItemPersons.RemoveRange(await _db.MediaItemPersons.Where(r => delIds.Contains(r.ItemId)).ToListAsync(ct));
-            _db.UserMediaStates.RemoveRange(await _db.UserMediaStates.Where(s => delIds.Contains(s.ItemId)).ToListAsync(ct));
-            _db.MediaWatchSessions.RemoveRange(await _db.MediaWatchSessions.Where(s => delIds.Contains(s.ItemId)).ToListAsync(ct));
-            _db.MediaPlaylistItems.RemoveRange(await _db.MediaPlaylistItems.Where(p => delIds.Contains(p.ItemId)).ToListAsync(ct));
-
-            // 想看 / 下载记录保留（它们记的是「曾经想要」这件事），只把指向已删条目的回填写空，
-            // 否则想看页会显示一条「已入库」但点进去 404 的记录。
-            foreach (var want in await _db.MediaWants
-                         .Where(w => w.ItemId != null && delIds.Contains(w.ItemId.Value)).ToListAsync(ct))
-                want.ItemId = null;
-            foreach (var download in await _db.MediaDownloads
-                         .Where(d => d.ItemId != null && delIds.Contains(d.ItemId.Value)).ToListAsync(ct))
-                download.ItemId = null;
-
-            _db.MediaItems.RemoveRange(doomed);
-            await _db.SaveChangesAsync(ct);
-        }
+            await DeleteItemRowsAsync(doomed, ct);
 
         if (failures.Count > 0)
         {
@@ -462,6 +499,33 @@ public sealed class MediaCleanupService : IMediaCleanupService
                 RespCodes.InternalError);
         }
         return Resp.Ok();
+    }
+
+    /// <summary>
+    /// 移除条目及其从属行（文件、演职员关联、个人状态、观看会话、播放列表成员），
+    /// 并保留独立记录（想看/下载只把失效关联置空）。**不碰任何源文件。**
+    /// </summary>
+    private async Task DeleteItemRowsAsync(List<MediaItem> doomed, CancellationToken ct)
+    {
+        var delIds = doomed.Select(i => i.Id).ToList();
+
+        _db.MediaFiles.RemoveRange(await _db.MediaFiles.Where(f => delIds.Contains(f.ItemId)).ToListAsync(ct));
+        _db.MediaItemPersons.RemoveRange(await _db.MediaItemPersons.Where(r => delIds.Contains(r.ItemId)).ToListAsync(ct));
+        _db.UserMediaStates.RemoveRange(await _db.UserMediaStates.Where(s => delIds.Contains(s.ItemId)).ToListAsync(ct));
+        _db.MediaWatchSessions.RemoveRange(await _db.MediaWatchSessions.Where(s => delIds.Contains(s.ItemId)).ToListAsync(ct));
+        _db.MediaPlaylistItems.RemoveRange(await _db.MediaPlaylistItems.Where(p => delIds.Contains(p.ItemId)).ToListAsync(ct));
+
+        // 想看 / 下载记录保留（它们记的是「曾经想要」这件事），只把指向已删条目的回填写空，
+        // 否则想看页会显示一条「已入库」但点进去 404 的记录。
+        foreach (var want in await _db.MediaWants
+                     .Where(w => w.ItemId != null && delIds.Contains(w.ItemId.Value)).ToListAsync(ct))
+            want.ItemId = null;
+        foreach (var download in await _db.MediaDownloads
+                     .Where(d => d.ItemId != null && delIds.Contains(d.ItemId.Value)).ToListAsync(ct))
+            download.ItemId = null;
+
+        _db.MediaItems.RemoveRange(doomed);
+        await _db.SaveChangesAsync(ct);
     }
 
     /// <summary>
@@ -522,6 +586,24 @@ public sealed class MediaCleanupService : IMediaCleanupService
         {
             _logger.LogWarning(ex, "media cleanup: stat {Path} failed, treating it as existing", path);
             return true;
+        }
+    }
+
+    /// <summary>
+    /// 库根目录当前是否可访问。目录不存在或探测异常都按「来源不可读」处理：
+    /// 此时不能把「查不到文件」当成文件已消失，否则一次离线/卸载就会把整库记录判成孤儿。
+    /// </summary>
+    private bool SourceRootExists(string libraryPath)
+    {
+        if (string.IsNullOrWhiteSpace(libraryPath)) return false;
+        try
+        {
+            return _mount.Root.DirectoryExists(new UPath(MediaLibraryService.NormalizePath(libraryPath)));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "media cleanup: probe library root failed, treating source as unavailable");
+            return false;
         }
     }
 

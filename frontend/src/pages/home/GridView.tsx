@@ -29,6 +29,10 @@ export default defineComponent({
   name: "FileGridView",
   props: {
     objs: { type: Array as PropType<Obj[]>, default: () => [] },
+    fullPath: Function as PropType<(obj: Obj) => string>,
+    mediaLabel: Function as PropType<(obj: Obj) => string>,
+    focused: Function as PropType<(obj: Obj) => boolean>,
+    openMedia: Function as PropType<(obj: Obj) => void>,
     mode: { type: String as PropType<"grid" | "image">, default: "grid" },
     /** 已选中的行标识（普通目录为文件名，搜索结果为完整路径）。 */
     selected: { type: Array as PropType<string[]>, default: () => [] },
@@ -124,7 +128,7 @@ export default defineComponent({
             return (
               <div
                 key={key}
-                data-result-path={obj.path}
+                data-result-path={props.fullPath?.(obj) ?? obj.path} style={props.focused?.(obj) ? {outline:"2px solid var(--ol-primary)"} : undefined}
                 tabindex={-1}
                 class={{ "ol-grid-card": true, "is-selected": checked }}
                 title={props.showLocation && directory ? `${obj.name}\n${directory}` : obj.name}
@@ -162,7 +166,11 @@ export default defineComponent({
                     <span class="ol-grid-badge">{humanSize(obj.size)}</span>
                   )}
                 </div>
-                <div class="ol-grid-name"><FileName obj={obj} /></div>
+                <div class="ol-grid-name"><FileName obj={obj} />
+                  {props.mediaLabel?.(obj) && <button type="button" onClick={e => {
+                    e.stopPropagation()
+                    props.openMedia?.(obj)
+                  }}>{props.mediaLabel(obj)}</button>}</div>
                 {props.showLocation && directory && (
                   <div class="ol-grid-location" title={directory}>{directory}</div>
                 )}

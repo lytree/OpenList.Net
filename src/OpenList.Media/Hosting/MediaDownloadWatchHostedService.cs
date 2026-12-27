@@ -63,6 +63,7 @@ public sealed class MediaDownloadWatchHostedService : BackgroundService
                 using var scope = _scopeFactory.CreateScope();
                 var downloads = scope.ServiceProvider.GetRequiredService<IMediaDownloadService>();
                 var changed = await downloads.RefreshAsync(stoppingToken);
+                await scope.ServiceProvider.GetRequiredService<Services.EpisodeDownloadService>().RefreshAsync(stoppingToken);
                 if (changed > 0) _logger.LogInformation("media download states updated: {Count}", changed);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)

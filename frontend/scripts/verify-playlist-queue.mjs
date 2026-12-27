@@ -214,6 +214,7 @@ check("播前没有「已看」角标", (await page.locator(".ol-media-queue-bad
 await playAll.click()
 await page.waitForSelector(".ol-mediaplayer", { timeout: 10000 })
 check("点击后播放器出现", (await page.locator(".ol-mediaplayer").count()) === 1)
+await page.waitForFunction(() => document.querySelector(".ol-mediaplayer video")?.readyState >= 2)
 check("播放器里有 video 元素（装置可解码）", (await page.locator(".ol-mediaplayer video").count()) === 1)
 
 const posText = () => page.locator(".ol-media-queue-pos").innerText()
@@ -260,13 +261,13 @@ check(
 // 装置是真能解码的 webm，但**不靠自然播完**：1.2 秒的片子要 play() + 等 ended，
 // 在 headless 里对自动播放策略和计时都敏感。这里直接派发 ended（它就是这个分支的触发源），
 // 断言只关心「队列有没有往前推」。
-const fireEnded = () =>
-  page.evaluate(() => {
-    const element = document.querySelector(".ol-mediaplayer video")
-    if (!element) throw new Error("no video element")
+const fireEnded = async () => {
+  await page.waitForFunction(() => document.querySelector(".ol-mediaplayer video")?.readyState >= 2)
+  await page.locator(".ol-mediaplayer video").evaluate(element => {
     element.pause()
     element.dispatchEvent(new Event("ended"))
   })
+}
 await fireEnded()
 await page.locator(".ol-next-countdown").waitFor({ timeout: 2500 })
 check("连播倒计时出现", await page.locator(".ol-next-countdown").isVisible())

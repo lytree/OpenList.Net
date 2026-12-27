@@ -193,8 +193,10 @@ public static class BackupSchema
     private static DateTimeOffset ParseDateTimeOffset(JsonElement value, BackupColumn column)
     {
         if (value.ValueKind == JsonValueKind.String &&
+            // PostgreSQL 的 timestamptz 边界值可能以无时区的 DateTime.MinValue 返回。
+            // 按本机时区解析会在正偏移地区下溢。
             DateTimeOffset.TryParse(value.GetString(), System.Globalization.CultureInfo.InvariantCulture,
-                System.Globalization.DateTimeStyles.RoundtripKind, out var parsed))
+                System.Globalization.DateTimeStyles.AssumeUniversal, out var parsed))
             return parsed;
         throw Invalid(column);
     }
@@ -208,7 +210,8 @@ public static class BackupSchema
         if (column?.TypeMapping is not null)
         {
             // 由 EF provider 完成 CLR→provider 值转换及 NpgsqlDbType/SqliteType 配置。
-            parameter = column.TypeMapping.CreateParameter(command, name, value ?? DBNull.Value, nullable: value is null);
+            // EF 在值转换后才写入 DBNull，提前传入会让可空枚举转换器尝试解析 DBNull。
+            parameter = column.TypeMapping.CreateParameter(command, name, value is DBNull ? null : value, nullable: value is null or DBNull);
         }
         else
         {

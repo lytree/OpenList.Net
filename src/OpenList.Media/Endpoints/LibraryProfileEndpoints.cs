@@ -259,6 +259,7 @@ internal static class LibraryProfileEndpoints
                 try { entry.Value = LibraryExtraction.Normalize(value, field); entry.PersonId = await LibraryExtraction.PersonAsync(db, field, entry.Value, ct); entry.Fingerprint = null; }
                 catch (FormatException) { return Resp.Fail($"Invalid {itemId} / {key}", 400); }
                 entry.Source = "import";
+                db.Add(new MediaMaintenanceEvidence { ItemId = itemId, Kind = "manual_import", FieldKey = key });
                 entry.Locked = true;
                 LibraryExtraction.Configure(entry, field, profile.Revision);
             }
@@ -289,6 +290,10 @@ internal static class LibraryProfileEndpoints
         catch (FormatException) { return Resp.Fail("Invalid " + field.Type, 400); }
         row.Locked = input.Locked;
         row.Source = "manual";
+        db.Add(new MediaMaintenanceEvidence { ItemId = id, FieldKey = input.Key,
+            Kind = input.Value.Length == 0 ? "manual_clear" : MediaRetentionReasons.ManualFields });
+        if (input.Locked)
+            db.Add(new MediaMaintenanceEvidence { ItemId = id, FieldKey = input.Key, Kind = MediaRetentionReasons.LockedFields });
         LibraryExtraction.Configure(row, field, profile.Revision);
         await db.SaveChangesAsync(ct);
         return Resp.Ok();

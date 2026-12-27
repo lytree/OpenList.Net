@@ -179,7 +179,8 @@ public sealed class MediaLibraryService : IMediaLibraryService
                     s.UserId == uid && s.ItemId == i.Id && s.WatchLater)),
                 "favorite" => q.Where(i => _db.UserMediaStates.Any(s =>
                     s.UserId == uid && s.ItemId == i.Id && s.Favorite)),
-                "in-progress" => q.Where(i => _db.UserMediaStates.Any(s =>
+                "in-progress" => q.Where(i => _db.MediaFiles.Any(f => f.ItemId == i.Id && f.Availability != MediaAvailability.Missing)
+                    && _db.UserMediaStates.Any(s =>
                     s.UserId == uid && s.ItemId == i.Id && s.ProgressSeconds > 0 && !s.Watched)),
                 _ => q,
             };
@@ -464,7 +465,7 @@ public sealed class MediaLibraryService : IMediaLibraryService
             return Resp<List<MediaFile>>.Fail("item not found", RespCodes.NotFound);
 
         var files = await _db.MediaFiles.AsNoTracking()
-            .Where(f => f.ItemId == itemId)
+            .Where(f => f.ItemId == itemId && f.Availability != MediaAvailability.Missing)
             .OrderBy(f => f.Path)
             .ToListAsync(ct);
         return Resp<List<MediaFile>>.Ok(files);

@@ -441,6 +441,21 @@ export default defineComponent({
                           {task.error}
                         </span>
                       )}
+                      {task?.state === "failed" && user.isLogin && (
+                        <div class="ol-manage-row-ops">
+                          <UiButton
+                            size="small"
+                            text={true}
+                            type="primary"
+                            onClick={() => router.push("/@manage/storages")}
+                          >
+                            {t("media.manage.view_storage")}
+                          </UiButton>
+                          <UiButton size="small" text={true} onClick={() => onScan(r)}>
+                            {t("media.manage.rescan")}
+                          </UiButton>
+                        </div>
+                      )}
                     </div>
                   )
                 },
@@ -755,7 +770,11 @@ export default defineComponent({
                       {{
                         default: ({ row }) => {
                           const r = row as MediaScanLog
-                          return <span class="ol-mono">{scanLogSummary(r)}</span>
+                          return <span class="ol-mono">{scanLogSummary(r)}
+                            {!!r.missingCount && <div>{t("media.missing_summary", {
+                              missing: r.missingCount, protected: r.protectedCount, review: r.reviewCount,
+                            })}</div>}
+                          </span>
                         },
                       }}
                     </VexColumn>

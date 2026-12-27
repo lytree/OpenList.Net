@@ -118,6 +118,24 @@ internal static class MediaModelConfiguration
             e.ToTable(prefix + "media_scan_logs");
             e.HasKey(s => s.Id);
             e.HasIndex(s => s.LibraryId);
+            e.HasIndex(s => new { s.LibraryId, s.RunId });
+        });
+        b.Entity<EpisodeDownload>(e =>
+        {
+            e.ToTable(prefix + "episode_downloads");
+            e.HasIndex(x => new { x.UserId, x.RequestId }).IsUnique();
+            e.HasIndex(x => new { x.LibraryId, x.ItemId, x.Season, x.Episode, x.Stage });
+            e.HasIndex(x => new { x.ItemId, x.Season, x.Episode }).IsUnique().HasFilter("\"Stage\" <> 'completed'");
+        });
+        b.Entity<MediaDecision>(e =>
+        {
+            e.ToTable(prefix + "media_decisions");
+            e.HasIndex(x => new { x.UserId, x.RequestId }).IsUnique();
+        });
+        b.Entity<MediaMaintenanceEvidence>(e =>
+        {
+            e.ToTable(prefix + "media_maintenance_evidence");
+            e.HasOne<MediaItem>().WithMany().HasForeignKey(x => x.ItemId).OnDelete(DeleteBehavior.Cascade);
         });
         b.Entity<MediaItem>(e =>
         {
@@ -143,6 +161,7 @@ internal static class MediaModelConfiguration
             e.ToTable(prefix + "media_files");
             e.HasKey(f => f.Id);
             e.HasIndex(f => f.ItemId);
+            e.HasIndex(f => new { f.ItemId, f.Availability });
             e.HasIndex(f => f.Path).IsUnique();
             // 存量行在迁移时必须默认「参与刮削」，否则升级后所有文件都会被当成已关闭。
             e.Property(f => f.ScrapeEnabled).HasDefaultValue(true);

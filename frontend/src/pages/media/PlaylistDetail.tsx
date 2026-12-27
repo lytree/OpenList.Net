@@ -18,9 +18,9 @@ import {
   type MediaPlaylistDetail,
   type UserMediaState,
 } from "~/api/media"
-import { fsGet } from "~/api/fs"
+import { adjacent, resolvePlayback } from "~/utils/mediaPlayback"
 import { moveIdBy, nextQueuePos, prevQueuePos } from "~/utils/mediaCatalog"
-import { rawLink, thumbLink } from "~/utils/link"
+import { thumbLink } from "~/utils/link"
 import { resumeIndex, resumeSeconds } from "~/utils/mediaResume"
 import { usePlaybackController } from "~/components/player/usePlaybackController"
 import { useUserStore } from "~/stores/user"
@@ -120,13 +120,20 @@ export default defineComponent({
       return `${t("media.playing")}: ${playingItem.value?.title ?? ""}${suffix}`
     })
     const pos = computed(() => ({ item: playingIndex.value, file: filePos.value }))
+    function step(direction: 1 | -1) {
+      const file = adjacent(playingFiles.value, filePos.value, direction)
+      if (file >= 0) return { item: playingIndex.value, file }
+      return direction === 1
+        ? nextQueuePos({ ...pos.value, file: playingFiles.value.length - 1 }, playingFiles.value.length, items.value.length)
+        : prevQueuePos({ ...pos.value, file: 0 }, items.value.length)
+    }
     const nextPos = computed(() =>
       playingItem.value
-        ? nextQueuePos(pos.value, playingFiles.value.length, items.value.length)
+        ? step(1)
         : null,
     )
     const prevPos = computed(() =>
-      playingItem.value ? prevQueuePos(pos.value, items.value.length) : null,
+      playingItem.value ? step(-1) : null,
     )
     const nextLabel = computed(() => {
       const step = nextPos.value
@@ -201,15 +208,26 @@ export default defineComponent({
      *
      * 每次都重新拉文件清单与个人状态：文件清单可能因为重扫而变，续播位置也只能现取。
      */
-    async function playAt(itemIndex: number, fileIndex?: number) {
-      const target = items.value[itemIndex]
+    async function playAt(itemIndex: number, fileIndex?: number, direction = 1) {
+      let target = items.value[itemIndex]
       if (!target || opening.value) return
       const ticket = ++generation
       opening.value = true
       switching.value = true
       try {
-        const [filesResp, stateResp, progress] = await Promise.all([
-          mediaListItemFiles(target.id),
+        let filesResp = await mediaListItemFiles(target.id)
+        while (generation === ticket && filesResp.code === 200 && !filesResp.data?.length) {
+          itemIndex += direction
+          target = items.value[itemIndex]
+          if (!target) {
+            if (direction > 0) closePlayer()
+            toast.warning(t("media.no_files"))
+            return
+          }
+          filesResp = await mediaListItemFiles(target.id)
+        }
+        if (generation !== ticket) return
+        const [stateResp, progress] = await Promise.all([
           mediaGetState(target.id),
           mediaListItemFileStates(target.id),
         ])
@@ -225,7 +243,7 @@ export default defineComponent({
         const file = files[safeFile]
         if (!file) return
         // 直链要现签（签名代理 /p/...）；拿不到 raw_url 时 rawLink 会退回 /d。
-        const link = await fsGet(file.path)
+        const link = await resolvePlayback(file.path)
         if (generation !== ticket) return
         if (link.code !== 200 || !link.data) {
           toast.error(link.message || t("media.play_failed"))
@@ -241,7 +259,7 @@ export default defineComponent({
         void loadDanmaku(file)
         playingFiles.value = files
         filePos.value = safeFile
-        playerSrc.value = rawLink(file.path, link.data.raw_url, link.data.sign)
+        playerSrc.value = link.data.url
         // 缩略图占位图复用同一份签名（签名与路径绑定，无需再打一次 fs/get）
         playerSign.value = link.data.sign ?? ""
         startAt.value = resumeSeconds(file.id, safeFile === 0, byFile, state?.progress_seconds ?? 0)
@@ -296,7 +314,7 @@ export default defineComponent({
     }
     const previous = () => {
       const step = prevPos.value
-      if (step) void playAt(step.item, step.file)
+      if (step) void playAt(step.item, step.file, -1)
     }
 
     onUnmounted(() => {
@@ -476,6 +494,17 @@ export default defineComponent({
               onDuration={playback.setDuration}
               onSeek={playback.seek}
               onCompleted={onCompleted}
+              refreshSource={async (seconds: number) => {
+                if (!activeFile || opening.value) return
+                const ticket = ++generation
+                const link = await resolvePlayback(activeFile.path).catch(() => null)
+                if (ticket !== generation) return
+                if (!link?.data) { toast.error(t("media.play_failed")); return false }
+                startAt.value = Math.max(0, seconds)
+                playerSign.value = link.data.sign ?? ""
+                playerSrc.value = link.data.url
+                return true
+              }}
               onEnded={() => void onEnded()}
               onClose={closePlayer}
             />

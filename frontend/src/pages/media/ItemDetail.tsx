@@ -23,6 +23,8 @@ import {
   mediaImageLink,
   mediaItemStreamLink,
   mediaListItemFiles,
+  mediaMissingFiles,
+  type MissingMediaFile,
   mediaListItemFileStates,
   mediaListPlaylists,
   mediaListTaxonomyItems,
@@ -39,8 +41,13 @@ import {
   type UserMediaFileState,
 } from "~/api/media"
 import { fsGet } from "~/api/fs"
-import { downloadLink, rawLink, thumbLink } from "~/utils/link"
+import { adjacent, resolvePlayback } from "~/utils/mediaPlayback"
+import { downloadLink, thumbLink } from "~/utils/link"
 import { formatDuration, formatTime, humanSize } from "~/utils/format"
+import { useMediaSelection } from "~/components/MediaSelection"
+import { fetchOfflineDownloadTools } from "~/api/fs"
+import { readMedia, writeMedia, requestKey, type Gap } from "~/api/media/workflow"
+import { pathDir } from "~/utils/path"
 import { sourceDirectoryLocation } from "~/utils/mediaLinks"
 import { resumeIndex, resumeSeconds } from "~/utils/mediaResume"
 import { episodeGroups, episodeNumbers } from "~/utils/mediaCatalog"
@@ -73,6 +80,7 @@ export default defineComponent({
     const settings = useSettingsStore()
 
     const item = ref<MediaItem | null>(null)
+    const missingFiles = ref<MissingMediaFile[]>([])
     const files = ref<MediaFile[]>([])
     const overviewExpanded = ref(false)
     const overview = ref<HTMLElement>()
@@ -186,22 +194,122 @@ export default defineComponent({
       }
     })
 
+    const selection = useMediaSelection(load)
+    const suggestions = ref<string[]>([])
+    const applied = ref<{ name:string; evidenceId:number } | null>(null)
+    async function applySuggestion(name:string, undoEvidenceId?:number) {
+      const id = itemId.value
+      tagSaving.value = true
+      try {
+        const resp = await writeMedia<{ tags:MediaTag[]; evidenceId:number }>(`items/${id}/suggested-tag`, {name, undoEvidenceId})
+        if (itemId.value !== id) return
+        if (resp.code !== 200 || !resp.data) return toast.error(resp.message)
+        itemTags.value = resp.data.tags
+        applied.value = undoEvidenceId ? null : {name, evidenceId:resp.data.evidenceId}
+        suggestions.value = suggestions.value.filter(x => x !== name)
+      } finally { tagSaving.value = false }
+    }
+    type Job = { id: number; stage: string; season: number; episode: number; version: string; targetPath: string; tool: string; taskId?: string; transferId?: string }
+    type Resource = { resourceRef: string; source: string; title: string; target: string; version: string }
+    const gaps = ref<Gap[]>([])
+    const jobs = ref<Job[]>([])
+    const resources = ref<Resource[]>([])
+    const tools = ref<string[]>([])
+    const tool = ref("")
+    const searching = ref(false)
+    async function searchEpisode(g: Gap) {
+      const id = itemId.value
+      const query = window.prompt(t("media.flow.search_episode"), item.value?.title + " S" + String(g.season).padStart(2,"0") + "E" + String(g.episode).padStart(2,"0"))
+      if (!query?.trim() || searching.value) return
+      searching.value = true
+      resources.value = []
+      try {
+        const [res, available] = await Promise.all([
+          readMedia<Resource[]>(`items/${id}/episode-resources?season=${g.season}&episode=${g.episode}&q=${encodeURIComponent(query.trim())}`),
+          fetchOfflineDownloadTools(),
+        ])
+        if (itemId.value !== id) return
+        if (res.code !== 200 || available.code !== 200) return toast.error(res.code !== 200 ? res.message : available.message)
+        resources.value = res.data ?? []
+        tools.value = available.data ?? []
+        tool.value = tools.value[0] ?? ""
+        if (!resources.value.length || !tool.value) toast.info(t("media.flow.no_source"))
+      } finally { searching.value = false }
+    }
+    async function submitJob(entry: Resource | Job) {
+      const id = itemId.value
+      const retry = "stage" in entry
+      const details = retry ? "S" + entry.season + "E" + entry.episode + " · " + t("media.flow." + entry.stage) + " · " + entry.targetPath
+        : [entry.source, entry.title, entry.version, tool.value, entry.target].join(" · ")
+      if (!window.confirm(t(retry ? "media.flow.retry" : "media.flow.download") + "\n" + details)) return
+      const result = await writeMedia(retry ? `episode-downloads/${entry.id}/retry` : `items/${id}/episode-downloads`,
+        retry ? { stage: entry.stage, requestId: requestKey() } : { resourceRef: entry.resourceRef, tool: tool.value, requestId: requestKey() })
+      if (itemId.value !== id) return
+      if (result.code !== 200) toast.error(result.message)
+      await checkGaps()
+    }
+    function suggest() {
+      const existing = new Set(itemTags.value.map(tag => tag.name.toLowerCase()))
+      suggestions.value = [...new Set(genres.value.filter(name => typeof name === "string" && !existing.has(name.toLowerCase())))]
+      if (!suggestions.value.length) toast.info(t("media.flow.no_suggestions"))
+    }
+    const gapPage = ref(1), gapSeason = ref(""), hasNextGap = ref(false)
+    let gapGeneration = 0
+    async function checkGaps(page = 1) {
+      const generation = ++gapGeneration
+      const id = itemId.value
+      resources.value = []
+      const [resp, status] = await Promise.all([readMedia<Gap[]>(`items/${id}/gaps?page=${page}&perPage=25${gapSeason.value ? "&season=" + encodeURIComponent(gapSeason.value) : ""}`), readMedia<Job[]>(`items/${id}/episode-downloads`)])
+      if (generation !== gapGeneration) return
+      if (itemId.value === id) {
+        if (status.code === 200) jobs.value = status.data ?? []
+        else toast.error(status.message)
+      }
+      if (itemId.value !== id) return
+      if (resp.code !== 200) return toast.error(resp.message)
+      gapPage.value = page
+      hasNextGap.value = resp.data?.length === 25
+      gaps.value = resp.data ?? []
+      if (!gaps.value.length) toast.info(t("media.flow.no_gaps"))
+    }
+    async function fill(gap: Gap) {
+      const id = gap.candidateId
+      if (!id || !window.confirm(t("media.flow." + gap.state) + " · S" + gap.season + "E" + gap.episode + "\n" + gap.title)) return
+      const resp = await writeMedia(`items/${itemId.value}/gaps`, gap)
+      if (resp.code !== 200) toast.error(resp.message)
+      await checkGaps()
+    }
     async function load() {
+      selection.close()
+      suggestions.value = []
+      applied.value = null
+      gapGeneration++
+      gapPage.value = 1
+      hasNextGap.value = false
+      gapSeason.value = ""
+      gaps.value = []
+      jobs.value = []
+      resources.value = []
       const ticket = ++generation
       loading.value = true
       try {
         // 游客没有个人状态：`/media/items/{id}/state` 需要登录，跟着发只会拿到 401、
         // 被全局 401 处理踢回登录页 —— 所以游客只取公开的两份数据。
-        const [itemResp, filesResp, stateResp, tagsResp, fileStatesResp] = await Promise.all([
+        const [itemResp, filesResp, stateResp, tagsResp, fileStatesResp, missingResp] = await Promise.all([
           mediaGetItem(itemId.value),
           mediaListItemFiles(itemId.value),
           user.isLogin ? mediaGetState(itemId.value) : Promise.resolve(null),
           mediaGetItemTags(itemId.value),
           user.isLogin ? mediaListItemFileStates(itemId.value) : Promise.resolve(null),
+          mediaMissingFiles(itemId.value),
         ])
         if (ticket !== generation) return
         item.value = itemResp.code === 200 ? itemResp.data : null
+        missingFiles.value = missingResp.code === 200 ? missingResp.data ?? [] : []
         files.value = filesResp.code === 200 ? (filesResp.data ?? []) : []
+        const focus = Number(route.query.focus)
+        for (const [key, entries] of episodeGroups(files.value))
+          if (entries.some(f => f.id === focus)) versions.value[key] = focus
         state.value = stateResp && stateResp.code === 200 ? stateResp.data : null
         itemTags.value = tagsResp.code === 200 ? (tagsResp.data ?? []) : []
         const byFile: Record<number, UserMediaFileState> = {}
@@ -308,14 +416,14 @@ export default defineComponent({
       }
       // 直链要靠 fs/get 拿 raw_url（签名代理 /p/...）；没有 raw_url 就退回 /d。
       const ticket = ++generation
-      const resp = await fsGet(file.path)
+      const resp = await resolvePlayback(file.path)
       if (ticket !== generation) return
       if (resp.code !== 200 || !resp.data) {
         toast.error(resp.message || t("media.play_failed"))
         return
       }
       playing.value = file
-      playerSrc.value = rawLink(file.path, resp.data.raw_url, resp.data.sign)
+      playerSrc.value = resp.data.url
       // 缩略图占位图复用同一份签名（签名与路径绑定，无需再打一次 fs/get）
       playingSign.value = resp.data.sign ?? ""
       // 续播位置按文件取：多集条目每一集各记各的，单文件条目退回条目级进度；
@@ -374,7 +482,7 @@ export default defineComponent({
     function onEnded() {
       // 自动连播下一集（按后端返回的文件顺序）
       const index = files.value.findIndex((file) => file.id === playing.value?.id)
-      const next = files.value[index + 1]
+      const next = files.value[adjacent(files.value, index, 1)]
       if (next) void play(next)
       else if (hasNext.value) onNext()
       else closePlayer()
@@ -408,9 +516,22 @@ export default defineComponent({
      * 地址过期是最常见的不可恢复错误，而播放器自己无法重新签名 ——
      * 这里把位置带上重新走一遍 `play()`，签名与源地址都换成新的。
      */
-    function onRetry(seconds: number) {
+    async function onRetry(seconds: number) {
       if (!playing.value) return
-      void play(playing.value, Math.max(0, Math.floor(seconds)))
+      const file = playing.value
+      const ticket = ++generation
+      if (!user.isLogin) {
+        startAt.value = Math.max(0, Math.floor(seconds))
+        return true
+      }
+      return resolvePlayback(file.path).then(resp => {
+        if (ticket !== generation || playing.value?.id !== file.id) return
+        if (!resp.data) { toast.error(t("media.play_failed")); return false }
+        startAt.value = Math.max(0, Math.floor(seconds))
+        playerSrc.value = resp.data.url
+        playingSign.value = resp.data.sign ?? ""
+        return true
+      }).catch(() => { if (ticket === generation) toast.error(t("media.play_failed")) })
     }
 
     /** 当前文件在同一清单里的相邻集（多文件条目 = 多集）。 */
@@ -437,11 +558,11 @@ export default defineComponent({
     }
     const nextFile = computed<MediaFile | null>(() => {
       const index = currentFileIndex.value
-      return index >= 0 ? (files.value[index + 1] ?? null) : null
+      return index >= 0 ? (files.value[adjacent(files.value, index, 1)] ?? null) : null
     })
     const prevFile = computed<MediaFile | null>(() => {
       const index = currentFileIndex.value
-      return index > 0 ? (files.value[index - 1] ?? null) : null
+      return index > 0 ? (files.value[adjacent(files.value, index, -1)] ?? null) : null
     })
 
     /**
@@ -740,7 +861,7 @@ export default defineComponent({
             episodes={episodes.value}
             onEpisode={onEpisode}
             onDanmakuSaved={onDanmakuSaved}
-            onRetry={onRetry}
+            refreshSource={onRetry}
             onProgress={onProgress}
             onPaused={onPaused}
             onDuration={onDuration}
@@ -873,6 +994,14 @@ export default defineComponent({
                         placeholder={t("media.add_tag_placeholder")}
                         onUpdate:modelValue={(value: string) => (newTag.value = value)}
                       />
+                      <UiButton size="small" onClick={suggest}>{t("media.flow.suggest")}</UiButton>
+                      {suggestions.value.map(name => <UiButton size="small" disabled={tagSaving.value} onClick={async () => {
+                        await applySuggestion(name)
+                      }}>+ {name}</UiButton>)}
+                      {!!suggestions.value.length && <UiButton size="small" onClick={() => suggestions.value = []}>{t("global.cancel")}</UiButton>}
+                      {!!applied.value && <UiButton size="small" disabled={tagSaving.value} onClick={async () => {
+                        if (applied.value) await applySuggestion(applied.value.name, applied.value.evidenceId)
+                      }}>{t("media.flow.undo")}</UiButton>}
                       <UiButton size="small" loading={tagSaving.value} onClick={addTag}>
                         {t("media.add_tag")}
                       </UiButton>
@@ -950,7 +1079,7 @@ export default defineComponent({
               episodes={episodes.value}
               onEpisode={onEpisode}
               onDanmakuSaved={onDanmakuSaved}
-              onRetry={onRetry}
+              refreshSource={onRetry}
               onProgress={onProgress}
               onPaused={onPaused}
               onDuration={onDuration}
@@ -993,6 +1122,44 @@ export default defineComponent({
                 ))}
               </div>
             )}
+            {user.isLogin && <>
+              <input type="number" min={0} style={{width:"5em"}} placeholder="S…" aria-label={t("media.flow.season")}
+                value={gapSeason.value} onInput={e => gapSeason.value = (e.target as HTMLInputElement).value}/>
+              <UiButton size="small" onClick={() => void checkGaps()}>{t("media.flow.gaps")}</UiButton>
+              {(gapPage.value > 1 || hasNextGap.value) && <>
+                <UiButton disabled={gapPage.value <= 1} onClick={() => void checkGaps(gapPage.value - 1)}>‹</UiButton>
+                {gapPage.value}
+                <UiButton disabled={!hasNextGap.value} onClick={() => void checkGaps(gapPage.value + 1)}>›</UiButton>
+              </>}
+            </>}
+            {jobs.value.map(job => <div key={job.id} style={{overflowWrap:"anywhere"}}>
+              S{job.season}E{job.episode} · {t("media.flow." + job.stage)} · {job.tool} · {job.version} · {job.targetPath} · {job.transferId ?? job.taskId}
+              {job.stage.endsWith("_failed") && <UiButton size="small" onClick={() => void submitJob(job)}>{t("media.flow.retry")}</UiButton>}
+            </div>)}
+            {resources.value.length > 0 && <div>
+              <select value={tool.value} onChange={e => tool.value = (e.target as HTMLSelectElement).value}>
+                {tools.value.map(name => <option value={name}>{name}</option>)}
+              </select>
+              {resources.value.map(row => <div key={row.resourceRef}>{row.title} · {row.version} · {row.source} · {row.target}
+                <UiButton size="small" disabled={!tool.value} onClick={() => void submitJob(row)}>{t("media.flow.download")}</UiButton>
+              </div>)}
+            </div>}
+            {gaps.value.map(gap => <div>S{gap.season}E{gap.episode} · {t("media.flow." + gap.state)} · {gap.title} {gap.reason && t("media.flow." + gap.reason)} {gap.taskId}
+              {gap.state === "no_source" && <UiButton size="small" disabled={searching.value} onClick={() => void searchEpisode(gap)}>{t("media.flow.search_episode")}</UiButton>}
+              {["download","retry"].includes(gap.state) && <UiButton size="small" onClick={() => void fill(gap)}>{t("media.flow." + gap.state)}</UiButton>}
+            </div>)}
+            {selection.dialog()}
+            {missingFiles.value.map(file => (
+              <div class="ol-dialog-hint">
+                {t("media.missing_file")} · {file.name}
+                {user.isLogin && file.fileId && <UiButton size="small" onClick={async () => {
+                  if (file.fileId) await selection.relink(current.library_id, file.fileId)
+                }}>{t("media.flow.relink")}</UiButton>}
+                {file.disposition && <span> · {t(`media.retention.${file.disposition}`)}
+                  {file.reasons?.map(reason => <span> · {t(`media.retention.${reason}`)}</span>)}
+                </span>}
+              </div>
+            ))}
             {files.value.length === 0 ? (
               <div class="ol-dialog-hint">{t("media.no_files")}</div>
             ) : (
@@ -1004,7 +1171,7 @@ export default defineComponent({
                 <div
                   key={key}
                   class={
-                    playing.value?.id === file.id
+                    playing.value?.id === file.id || Number(route.query.focus) === file.id
                       ? "ol-media-file is-active"
                       : "ol-media-file"
                   }
@@ -1023,7 +1190,11 @@ export default defineComponent({
                   ) : <span class="ol-media-file-name" title={file.path}>
                     {file.path.split("/").pop()}
                   </span>}
+                  {user.isLogin && <UiButton size="small" onClick={() => void router.push({
+                    name: "files", query: { path: pathDir(file.path), focus: file.path },
+                  })}>{t("media.flow.locate")}</UiButton>}
                   <span class="ol-media-file-meta">
+                    {user.isLogin && <span title="mpv">{current.id}/{file.id} · </span>}
                     {file.resolution || "-"} · {formatDuration(file.duration_seconds)} ·{" "}
                     {humanSize(file.size)}
                     {fileStates.value[file.id]?.watched ? " · " + t("media.state_watched")

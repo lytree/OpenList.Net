@@ -16,6 +16,16 @@ export const mediaListItems = (query: MediaItemQuery): Promise<Resp<Page<MediaIt
 export const mediaGetItem = (id: number): Promise<Resp<MediaItem>> =>
   http.get<MediaItem>(`/media/items/${id}`) as Promise<Resp<MediaItem>>
 
+export interface MissingMediaFile {
+  fileId?: number
+  name: string
+  disposition?: "Protected" | "Review" | "Eligible" | null
+  reasons?: string[] | null
+}
+
+export const mediaMissingFiles = (id: number): Promise<Resp<MissingMediaFile[]>> =>
+  http.get<MissingMediaFile[]>(`/media/items/${id}/missing`) as Promise<Resp<MissingMediaFile[]>>
+
 export const mediaListItemFiles = (id: number): Promise<Resp<MediaFile[]>> =>
   http.get<MediaFile[]>(`/media/items/${id}/files`) as Promise<Resp<MediaFile[]>>
 

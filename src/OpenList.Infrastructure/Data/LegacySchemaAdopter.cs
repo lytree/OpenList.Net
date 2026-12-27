@@ -95,6 +95,28 @@ internal static class LegacySchemaAdopter
             missing.Add(op);
         }
 
+        // 无历史的存量媒体表也需要 A3 列。复用对应 provider 的迁移默认值，
+        // 避免在接管时给已经存在的列重复应用迁移。
+        var assembly = db.GetService<IMigrationsAssembly>();
+        foreach (var protection in assembly.Migrations.Where(m => m.Key.EndsWith("_MediaProtection", StringComparison.Ordinal)
+            || m.Key.EndsWith("_MediaWorkflow", StringComparison.Ordinal)
+            || m.Key.EndsWith("_EpisodeDownloads", StringComparison.Ordinal)))
+        {
+            var migration = assembly.CreateMigration(protection.Value, db.Database.ProviderName!);
+            foreach (var column in migration.UpOperations.OfType<AddColumnOperation>())
+            {
+                if (missing.OfType<CreateTableOperation>().Any(t => t.Name == column.Table)) continue;
+                if (!await DbInitializer.ColumnExistsAsync(db, column.Table, column.Name, isPostgres, ct))
+                    missing.Add(column);
+            }
+            foreach (var index in migration.UpOperations.OfType<CreateIndexOperation>())
+            {
+                if (missing.OfType<CreateTableOperation>().Any(t => t.Name == index.Table)
+                    || missing.OfType<AddColumnOperation>().Any(c => c.Table == index.Table && index.Columns.Contains(c.Name)))
+                    missing.Add(index);
+            }
+        }
+
         if (missing.Count > 0)
         {
             var generator = db.GetService<IMigrationsSqlGenerator>();

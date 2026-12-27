@@ -21,6 +21,7 @@ export default defineComponent({
   name: "MediaPlayer",
   props: {
     preview: Boolean,
+    refreshSource: Function as PropType<(seconds: number) => Promise<boolean | void>>,
     toolbarTarget: Object as PropType<HTMLElement>,
     theaterOpen: Boolean,
     src: { type: String, required: true },
@@ -171,10 +172,18 @@ export default defineComponent({
       }
     }
 
-    function retryPlayback() {
-      clearProblem()
-      reloadKey.value += 1
-      emit("retry", currentSeconds.value, duration.value)
+    const refreshing = ref(false)
+    async function retryPlayback() {
+      if (refreshing.value) return
+      refreshing.value = true
+      try {
+        const source = props.src
+        if (props.refreshSource) {
+          if (!await props.refreshSource(currentSeconds.value)) return
+        } else emit("retry", currentSeconds.value, duration.value)
+        clearProblem()
+        if (source === props.src) reloadKey.value += 1
+      } finally { refreshing.value = false }
     }
 
     const currentSeconds = ref(0)
@@ -564,7 +573,7 @@ export default defineComponent({
             <span class="ol-mediaplayer-problem-text">{problem.value.text}</span>
             {problem.value.fatal ? (
               <div class="ol-mediaplayer-problem-actions">
-                <UiButton size="small" onClick={retryPlayback}>
+                <UiButton size="small" disabled={refreshing.value} onClick={retryPlayback}>
                   {t("media.retry")}
                 </UiButton>
                 {(problem.value.alternatives ?? []).map((id) => (

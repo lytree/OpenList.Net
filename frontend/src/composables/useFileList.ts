@@ -228,6 +228,11 @@ export function useFileList() {
     } else page.value = 1
     await nextTick()
     if (seq !== loadSeq) return
+    const focus = route.query.focus
+    if (typeof focus === "string" && paged.value && pageSize.value > 0) {
+      const index = filteredObjs.value.findIndex(row => objPath(row) === focus)
+      if (index >= 0) page.value = Math.floor(index / pageSize.value) + 1
+    }
     state.value = "folder"
     if (filtering.value) void runSearch()
   }

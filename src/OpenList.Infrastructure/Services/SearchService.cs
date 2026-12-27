@@ -25,6 +25,7 @@ public sealed class SearchService : ISearchService
     private readonly TimeProvider _time;
     private readonly IObjsUpdateHooks _hooks;
     private readonly object _lock = new();
+    private volatile string[] _coveredRoots = [];
     private IndexProgress _progress = new();
     private CancellationTokenSource? _cts;
     private DateTimeOffset? _lastDoneTime;
@@ -106,6 +107,7 @@ public sealed class SearchService : ISearchService
         lock (_lock)
         {
             _cts?.Cancel();
+            _coveredRoots = [];
             _progress = new IndexProgress { State = "idle", LastDoneTime = _lastDoneTime };
         }
         using var scope = _scopes.CreateScope();
@@ -144,6 +146,11 @@ public sealed class SearchService : ISearchService
                     && done.ValueKind == JsonValueKind.False;
                 lock (_lock)
                 {
+                    _coveredRoots = !wasRunning && lastDone != null &&
+                        root.TryGetProperty("covered_roots", out var covered) && covered.ValueKind == JsonValueKind.Array
+                        ? covered.EnumerateArray().Where(r => r.ValueKind == JsonValueKind.String)
+                            .Select(r => r.GetString()!).Where(path => path.StartsWith('/')).ToArray()
+                        : [];
                     if (lastDone is not null)
                         _lastDoneTime = lastDone;
                     // 崩溃遗留的 running 状态恢复为 idle，否则 ShouldAutoUpdateAsync 会因
@@ -197,6 +204,11 @@ public sealed class SearchService : ISearchService
             return await _fs.SearchAsync(req, user, ct);
         }
 
+        if (user.Disabled) return Resp<SearchResp>.Fail("user disabled", RespCodes.Unauthorized);
+        var parent = NormalizeParent(req.Parent);
+        if (!_coveredRoots.Any(root => root == "/" || parent == root ||
+                parent.StartsWith(root + "/", StringComparison.Ordinal)))
+            return await _fs.SearchAsync(req, user, ct);
         return await SearchDatabaseAsync(req, user, ct);
     }
 
@@ -212,9 +224,9 @@ public sealed class SearchService : ISearchService
 
         var parent = NormalizeParent(req.Parent);
         // SQLite 的 LIKE 默认对 ASCII 不区分大小写，这与 Go 的数据库搜索常见场景一致。
-        var kw = $"%{EscapeLike(req.Keywords)}%";
+        var kw = $"%{EscapeLike(req.Keywords.ToLowerInvariant())}%";
         var q = db.SearchIndex.AsNoTracking()
-            .Where(e => EF.Functions.Like(e.Name, kw, "\\"));
+            .Where(e => EF.Functions.Like(e.Name.ToLower(), kw, "\\"));
         if (req.Recursive)
         {
             // 必须带目录分隔符做前缀：直接 StartsWith("/Movies") 会把
@@ -245,7 +257,7 @@ public sealed class SearchService : ISearchService
         var filtered = rows.Where(node => CanAccessNode(node, req, user, metasByPath)).ToList();
         if (req.ImageOnly)
             filtered = filtered.Where(node => node.IsDir || node.Type == 5).ToList();
-        if (!string.IsNullOrWhiteSpace(req.Sort))
+        // 默认排序同实时搜索，避免重建索引后翻页漂移。
         {
             var desc = string.Equals(req.Order, "desc", StringComparison.OrdinalIgnoreCase);
             IOrderedEnumerable<SearchNode> ordered = filtered.OrderBy(node => !node.IsDir);
@@ -258,7 +270,7 @@ public sealed class SearchService : ISearchService
                     ? ordered.ThenByDescending(node => node.Name, StringComparer.OrdinalIgnoreCase)
                     : ordered.ThenBy(node => node.Name, StringComparer.OrdinalIgnoreCase),
             };
-            filtered = ordered.ThenBy(node => node.Path, StringComparer.Ordinal).ToList();
+            filtered = ordered.ThenBy(node => node.Name, StringComparer.OrdinalIgnoreCase).ThenBy(node => node.Path, StringComparer.Ordinal).ToList();
         }
         var total = filtered.Count;
         var page = Math.Max(1, req.Page);
@@ -527,6 +539,8 @@ public sealed class SearchService : ISearchService
             using var scope = _scopes.CreateScope();
             var db = scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
 
+            _coveredRoots = [];
+            await WriteProgressAsync(ct);
             // 全量构建先清空整表；增量更新只删除遍历根节点下的旧行再重插。
             if (!isUpdate)
             {
@@ -537,7 +551,7 @@ public sealed class SearchService : ISearchService
                 foreach (var root in paths)
                 {
                     var normalized = NormalizeParent(root);
-                    db.SearchIndex.RemoveRange(db.SearchIndex.Where(e => e.Parent == "/" || e.Parent.StartsWith(normalized)));
+                    db.SearchIndex.RemoveRange(db.SearchIndex.Where(e => normalized == "/" || e.Parent == normalized || e.Parent.StartsWith(normalized + "/")));
                 }
                 await db.SaveChangesAsync(ct);
             }
@@ -550,6 +564,8 @@ public sealed class SearchService : ISearchService
 
             lock (_lock)
             {
+                ct.ThrowIfCancellationRequested();
+                if (maxDepth < 0) _coveredRoots = paths.Select(NormalizeParent).ToArray();
                 _progress.State = "completed";
                 _progress.FinishedAt = _time.GetUtcNow();
                 _lastDoneTime = _progress.FinishedAt;
@@ -583,8 +599,9 @@ public sealed class SearchService : ISearchService
     /// </summary>
     private async Task WalkAsync(string path, int depth, int maxDepth, User user, OpenListDbContext db, CancellationToken ct)
     {
-        var resp = await _fs.ListAsync(new FsListReq { Path = path, PerPage = 1000 }, user, ct);
-        if (resp.Code != 200 || resp.Data is null) return;
+        var resp = await _fs.ListAsync(new FsListReq { Path = path, PerPage = 0 }, user, ct);
+        if (resp.Code != 200 || resp.Data is null || resp.Data.Content.Count != resp.Data.Total)
+            throw new InvalidOperationException("Incomplete index directory");
 
         lock (_lock) { _progress.Total += resp.Data.Total; }
 
@@ -651,6 +668,7 @@ public sealed class SearchService : ISearchService
             var json = JsonSerializer.Serialize(new
             {
                 obj_count = snapshot.Indexed,
+                covered_roots = _coveredRoots,
                 is_done = !string.Equals(snapshot.State, "running", StringComparison.Ordinal),
                 last_done_time = snapshot.LastDoneTime?.UtcDateTime.ToString("O") ?? "",
                 error = snapshot.Error ?? "",

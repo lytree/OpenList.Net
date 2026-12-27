@@ -45,6 +45,8 @@ export default defineComponent({
     const result = ref<MediaSearchResult | null>(null)
     const fileResults = ref<SearchNode[]>([])
     const fileSearchFailed = ref(false)
+    const mediaFailed = ref(false)
+    const fileLoading = ref(false)
     let searchGeneration = 0
     const loading = ref(false)
     /** 是否已经搜过一次：区分「还没搜」与「搜了没结果」两种空态。 */
@@ -54,7 +56,8 @@ export default defineComponent({
     async function searchFiles(q: string, generation: number) {
       fileResults.value = []
       fileSearchFailed.value = false
-      if (!user.isLogin && !settings.homeGuestAccess) return
+      fileLoading.value = user.isLogin || settings.homeGuestAccess
+      if (!fileLoading.value) return
       try {
         const resp = await fsSearch("/", q, "", 0, 1, LIMIT)
         if (generation !== searchGeneration) return
@@ -62,12 +65,16 @@ export default defineComponent({
         else fileSearchFailed.value = true
       } catch {
         if (generation === searchGeneration) fileSearchFailed.value = true
+      } finally {
+        if (generation === searchGeneration) fileLoading.value = false
       }
     }
 
     async function search() {
       const q = keyword.value.trim()
       const generation = ++searchGeneration
+      mediaFailed.value = false
+      loading.value = fileLoading.value = false
       if (!q) {
         result.value = null
         fileResults.value = []
@@ -75,28 +82,39 @@ export default defineComponent({
         favoriteIds.value = new Set()
         return
       }
+      result.value = null
+      favoriteIds.value = new Set()
       loading.value = true
       void searchFiles(q, generation)
+      await searchMedia(q, generation)
+    }
+
+    async function searchMedia(q: string, generation: number) {
+      mediaFailed.value = false
+      loading.value = true
       try {
         const resp = await mediaSearch(q, LIMIT)
         if (generation !== searchGeneration) return
         searched.value = true
         if (resp.code !== 200) {
+          mediaFailed.value = true
           result.value = null
           return
         }
         result.value = resp.data
-        await loadFavoriteStates(resp.data?.items ?? [])
+        await loadFavoriteStates(resp.data?.items ?? [], generation)
+      } catch {
+        if (generation === searchGeneration) mediaFailed.value = true
       } finally {
         if (generation === searchGeneration) loading.value = false
       }
     }
 
     /** 收藏星标只在登录态有意义；只问当前命中条目的状态（一次批量请求）。 */
-    async function loadFavoriteStates(items: MediaItem[]) {
+    async function loadFavoriteStates(items: MediaItem[], generation: number) {
       if (!user.isLogin || items.length === 0) return
       const resp = await mediaBatchStates(items.map((item) => item.id))
-      if (resp.code !== 200) return
+      if (generation !== searchGeneration || resp.code !== 200) return
       favoriteIds.value = new Set(
         (resp.data ?? []).filter((state) => state.favorite).map((state) => state.item_id),
       )
@@ -202,7 +220,9 @@ export default defineComponent({
             </div>
           </div>
 
-          {!searched.value ? (
+          {mediaFailed.value && <button onClick={() => void searchMedia(String(route.query.q ?? keyword.value), searchGeneration)}>{t("media.retry_media")}</button>}
+          {(loading.value || fileLoading.value) && <div role="status">{t("global.loading")}</div>}
+          {(loading.value || fileLoading.value || mediaFailed.value) && !hasAny() ? null : !searched.value && !hasAny() ? (
             <UiEmpty description={t("media.search_prompt")} />
           ) : !hasAny() ? (
             <UiEmpty description={t("media.search_no_results", { q: keyword.value.trim() })} />
@@ -362,7 +382,7 @@ export default defineComponent({
                 : null}
 
               {fileSearchFailed.value ? (
-                <div class="ol-file-search-note">{t("media.search_files_failed")}</div>
+                <button class="ol-file-search-note" onClick={() => void searchFiles(String(route.query.q ?? keyword.value), searchGeneration)}>{t("media.search_files_failed")} · {t("media.retry_files")}</button>
               ) : null}
             </>
           )}

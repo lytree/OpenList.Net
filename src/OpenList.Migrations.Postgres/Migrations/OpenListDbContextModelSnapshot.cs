@@ -627,6 +627,85 @@ namespace OpenList.Migrations.Postgres.Migrations
                     b.ToTable("x_authn_credentials", (string)null);
                 });
 
+            modelBuilder.Entity("OpenList.Media.Domain.EpisodeDownload", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<int>("Episode")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("ExpectedRunId")
+                        .HasColumnType("text");
+
+                    b.Property<long>("ItemId")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("LibraryId")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTimeOffset?>("ReadyAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("RequestId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("ResourceRef")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("RetryRequestId")
+                        .HasColumnType("text");
+
+                    b.Property<int>("Season")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Stage")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("TargetPath")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("TaskId")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Tool")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("TransferId")
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<long>("UserId")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("Version")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId", "RequestId")
+                        .IsUnique();
+
+                    b.HasIndex("ItemId", "Season", "Episode")
+                        .IsUnique()
+                        .HasFilter("\"Stage\" <> 'completed'");
+
+                    b.HasIndex("LibraryId", "ItemId", "Season", "Episode", "Stage");
+
+                    b.ToTable("x_episode_downloads", (string)null);
+                });
+
             modelBuilder.Entity("OpenList.Media.Domain.ExtractionIssue", b =>
                 {
                     b.Property<long>("Id")
@@ -891,6 +970,40 @@ namespace OpenList.Migrations.Postgres.Migrations
                     b.ToTable("x_media_library_profiles", (string)null);
                 });
 
+            modelBuilder.Entity("OpenList.Media.Domain.MediaDecision", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Input")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("RequestId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Result")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<long>("UserId")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId", "RequestId")
+                        .IsUnique();
+
+                    b.ToTable("x_media_decisions", (string)null);
+                });
+
             modelBuilder.Entity("OpenList.Media.Domain.MediaDownload", b =>
                 {
                     b.Property<long>("Id")
@@ -979,8 +1092,14 @@ namespace OpenList.Migrations.Postgres.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
 
+                    b.Property<int>("Availability")
+                        .HasColumnType("integer");
+
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<int?>("Disposition")
+                        .HasColumnType("integer");
 
                     b.Property<int?>("DurationSeconds")
                         .HasColumnType("integer")
@@ -990,12 +1109,24 @@ namespace OpenList.Migrations.Postgres.Migrations
                         .HasColumnType("bigint")
                         .HasJsonPropertyName("item_id");
 
+                    b.Property<string>("LastVerifiedRunId")
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset?>("MissingSince")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("Path")
                         .IsRequired()
                         .HasColumnType("text");
 
                     b.Property<string>("Resolution")
                         .HasColumnType("text");
+
+                    b.Property<string>("RetentionReasons")
+                        .HasColumnType("text");
+
+                    b.Property<long>("Revision")
+                        .HasColumnType("bigint");
 
                     b.Property<bool>("ScrapeEnabled")
                         .ValueGeneratedOnAdd()
@@ -1012,6 +1143,8 @@ namespace OpenList.Migrations.Postgres.Migrations
 
                     b.HasIndex("Path")
                         .IsUnique();
+
+                    b.HasIndex("ItemId", "Availability");
 
                     b.ToTable("x_media_files", (string)null);
                 });
@@ -1166,8 +1299,17 @@ namespace OpenList.Migrations.Postgres.Migrations
                         .HasColumnType("text")
                         .HasJsonPropertyName("poster_path");
 
+                    b.Property<int>("Provenance")
+                        .HasColumnType("integer");
+
                     b.Property<double?>("Rating")
                         .HasColumnType("double precision");
+
+                    b.Property<long>("Revision")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("ScrapeIssue")
+                        .HasColumnType("text");
 
                     b.Property<long?>("SeriesId")
                         .HasColumnType("bigint")
@@ -1342,6 +1484,34 @@ namespace OpenList.Migrations.Postgres.Migrations
                         .IsUnique();
 
                     b.ToTable("x_media_libraries", (string)null);
+                });
+
+            modelBuilder.Entity("OpenList.Media.Domain.MediaMaintenanceEvidence", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<string>("FieldKey")
+                        .HasColumnType("text");
+
+                    b.Property<long>("ItemId")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset>("RecordedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ItemId");
+
+                    b.ToTable("x_media_maintenance_evidence", (string)null);
                 });
 
             modelBuilder.Entity("OpenList.Media.Domain.MediaOperation", b =>
@@ -1752,6 +1922,9 @@ namespace OpenList.Migrations.Postgres.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasJsonPropertyName("published_at");
 
+                    b.Property<DateTimeOffset?>("ReadyAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("Reason")
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)");
@@ -1812,6 +1985,9 @@ namespace OpenList.Migrations.Postgres.Migrations
                     b.Property<DateTimeOffset>("UpdatedAt")
                         .HasColumnType("timestamp with time zone")
                         .HasJsonPropertyName("updated_at");
+
+                    b.Property<string>("VerifiedRunId")
+                        .HasColumnType("text");
 
                     b.Property<string>("Version")
                         .HasMaxLength(32)
@@ -1940,7 +2116,16 @@ namespace OpenList.Migrations.Postgres.Migrations
                     b.Property<int>("Added")
                         .HasColumnType("integer");
 
+                    b.Property<string>("Coverage")
+                        .HasColumnType("text");
+
                     b.Property<string>("Error")
+                        .HasColumnType("text");
+
+                    b.Property<string>("FailureCode")
+                        .HasColumnType("text");
+
+                    b.Property<string>("FailurePath")
                         .HasColumnType("text");
 
                     b.Property<DateTimeOffset?>("FinishedAt")
@@ -1951,8 +2136,23 @@ namespace OpenList.Migrations.Postgres.Migrations
                         .HasColumnType("bigint")
                         .HasJsonPropertyName("library_id");
 
+                    b.Property<int>("MissingCount")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("ProtectedCount")
+                        .HasColumnType("integer");
+
                     b.Property<int>("Removed")
                         .HasColumnType("integer");
+
+                    b.Property<int>("ReviewCount")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("RunId")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Scope")
+                        .HasColumnType("text");
 
                     b.Property<DateTimeOffset>("StartedAt")
                         .HasColumnType("timestamp with time zone")
@@ -1968,6 +2168,8 @@ namespace OpenList.Migrations.Postgres.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("LibraryId");
+
+                    b.HasIndex("LibraryId", "RunId");
 
                     b.ToTable("x_media_scan_logs", (string)null);
                 });
@@ -2413,6 +2615,15 @@ namespace OpenList.Migrations.Postgres.Migrations
                     b.HasOne("OpenList.Media.Domain.MediaLibrary", null)
                         .WithOne()
                         .HasForeignKey("OpenList.Media.Domain.LibraryProfile", "LibraryId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("OpenList.Media.Domain.MediaMaintenanceEvidence", b =>
+                {
+                    b.HasOne("OpenList.Media.Domain.MediaItem", null)
+                        .WithMany()
+                        .HasForeignKey("ItemId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });

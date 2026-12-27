@@ -1,4 +1,6 @@
 using System.Security.Claims;
+using OpenList.Media.Services;
+using OpenList.Core.Interfaces;
 using OpenList.Core.Security;
 using OpenList.Media.Domain.Abstractions;
 
@@ -20,6 +22,15 @@ internal static class CleanupEndpoints
     /// <summary>挂载 <c>/cleanup</c> 下的清理接口。</summary>
     internal static RouteGroupBuilder MapCleanupEndpoints(this RouteGroupBuilder g)
     {
+        g.MapGet("/cleanup/missing", (long libraryId, string? disposition, int? page, int? perPage,
+            MediaCleanupService svc, CancellationToken ct) =>
+            svc.MissingAsync(libraryId, disposition, page ?? 1, perPage ?? 30, ct));
+        g.MapPost("/cleanup/missing/preview", (MissingRequest req, ClaimsPrincipal principal,
+            MediaCleanupService svc, CancellationToken ct) => svc.PreviewAsync(req, principal.ToUser().Id, ct));
+        g.MapPost("/cleanup/missing/confirm", (MissingRequest req, ClaimsPrincipal principal,
+            MediaCleanupService svc, IOperationMaintenanceGate gate, CancellationToken ct) =>
+            svc.ConfirmAsync(req, principal.ToUser().Id, gate, ct));
+
         // ---------- 孤儿条目 ----------
 
         // GET /api/media/cleanup/orphans?library_id=0 — 文件已全部消失的条目（0 = 全部可见库）

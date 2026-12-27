@@ -25,6 +25,7 @@ public sealed class MediaScanService : IMediaScanService
     private readonly MediaLibraryScanner _scanner;
     private readonly TimeProvider _time;
     private readonly IOperationMaintenanceGate? _maintenance;
+    private readonly OpenList.Infrastructure.Services.MountService? _mounts;
 
     private readonly ConcurrentDictionary<long, MediaScanProgress> _progress = new();
     private readonly ConcurrentDictionary<long, CancellationTokenSource> _running = new();
@@ -34,16 +35,20 @@ public sealed class MediaScanService : IMediaScanService
     /// <param name="scopeFactory">作用域工厂：后台任务需要独立创建 DbContext。</param>
     /// <param name="scanner">扫描执行器（transient，只依赖单例的文件系统服务）。</param>
     /// <param name="time">时间源（可选，默认系统时钟）。</param>
+    /// <param name="maintenance">维护租约门（可选）。</param>
+    /// <param name="mounts">挂载服务（可选）：提供扫描前后的挂载范围核对。</param>
     public MediaScanService(
         IServiceScopeFactory scopeFactory,
         MediaLibraryScanner scanner,
         TimeProvider? time = null,
-        IOperationMaintenanceGate? maintenance = null)
+        IOperationMaintenanceGate? maintenance = null,
+        OpenList.Infrastructure.Services.MountService? mounts = null)
     {
         _scopeFactory = scopeFactory;
         _scanner = scanner;
         _time = time ?? TimeProvider.System;
         _maintenance = maintenance;
+        _mounts = mounts;
     }
 
     /// <inheritdoc />
@@ -56,6 +61,7 @@ public sealed class MediaScanService : IMediaScanService
         var lib = await db.MediaLibraries.AsNoTracking().FirstOrDefaultAsync(l => l.Id == libraryId, ct);
         if (lib is null) return Resp.Fail("library not found", RespCodes.NotFound);
 
+        MediaLibraryLease? libraryLease;
         IDisposable? lease;
         CancellationTokenSource cts;
         lock (_gate)
@@ -64,9 +70,15 @@ public sealed class MediaScanService : IMediaScanService
             lease = _maintenance?.TryEnterBackgroundOperation();
             if (_maintenance is not null && lease is null)
                 return Resp.Fail("database restore is in progress", RespCodes.Conflict);
+            libraryLease = MediaLibraryLease.TryAcquire(db, libraryId);
+            if (libraryLease == null)
+            {
+                lease?.Dispose();
+                return Resp.Fail("library busy", 409);
+            }
             cts = new CancellationTokenSource();
             _running[libraryId] = cts;
-            _progress[libraryId] = new MediaScanProgress { State = "running", StartedAt = _time.GetUtcNow() };
+            _progress[libraryId] = new MediaScanProgress { RunId = Guid.NewGuid().ToString("N"), State = "running", StartedAt = _time.GetUtcNow() };
         }
         try
         {
@@ -74,13 +86,14 @@ public sealed class MediaScanService : IMediaScanService
             // 名单在启动时编译一次：旧库里即使残留非法正则也会退化为「不过滤」，
             // 真正的校验发生在库的创建/更新入口。
             var filter = MediaLibraryFilter.Create(lib.IncludeRegexes, lib.ExcludeRegexes, lib.Path);
-            _ = Task.Run(() => RunAsync(libraryId, lib.Path, lib.Type, filter, cts.Token, lease, job), CancellationToken.None);
+            _ = Task.Run(() => RunAsync(libraryId, lib.Path, lib.Type, filter, lib.IncludeRegexes, lib.ExcludeRegexes, cts.Token, lease, libraryLease, job), CancellationToken.None);
         }
         catch
         {
             _running.TryRemove(libraryId, out _);
             _progress[libraryId].State = "failed";
             cts.Dispose();
+            libraryLease.Dispose();
             lease?.Dispose();
             throw;
         }
@@ -106,7 +119,9 @@ public sealed class MediaScanService : IMediaScanService
         var snapshot = _progress.TryGetValue(libraryId, out var p)
             ? new MediaScanProgress
             {
-                State = p.State,
+                RunId = p.RunId, Coverage = p.Coverage, FailureCode = p.FailureCode,
+                MissingCount = p.MissingCount, ProtectedCount = p.ProtectedCount, ReviewCount = p.ReviewCount,
+                State = _running.ContainsKey(libraryId) ? "running" : p.State,
                 CurrentPath = p.CurrentPath,
                 Found = p.Found,
                 Added = p.Added,
@@ -202,14 +217,14 @@ public sealed class MediaScanService : IMediaScanService
         long libraryId,
         string rootPath,
         MediaLibraryType libraryType,
-        MediaLibraryFilter filter,
+        MediaLibraryFilter filter, string? include, string? exclude,
         CancellationToken ct,
-        IDisposable? maintenanceLease, long job)
+        IDisposable? maintenanceLease, MediaLibraryLease libraryLease, long job)
     {
         var progress = _progress[libraryId];
         var pending = new List<MediaFileCandidate>();
         var sidecars = new List<MediaSidecarCandidate>();
-        var log = new MediaScanLog { LibraryId = libraryId, StartedAt = _time.GetUtcNow() };
+        var log = new MediaScanLog { RunId = progress.RunId, Scope = "full", LibraryId = libraryId, StartedAt = _time.GetUtcNow() };
 
         try
         {
@@ -217,9 +232,24 @@ public sealed class MediaScanService : IMediaScanService
             using var scope = _scopeFactory.CreateScope();
             var db = scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
             var fs = scope.ServiceProvider.GetRequiredService<IFileSystemService>();
+
+            // 扫描前核对挂载范围：范围内所有已启用的配置挂载（尤其是虚拟根下的子挂载）
+            // 必须处于有效挂载状态，否则本轮扫描不成立。抓取代次快照供收尾前复核。
+            MountScopeSnapshot? mountScope = null;
+            if (_mounts is not null)
+            {
+                mountScope = _mounts.CaptureScope(rootPath, await LoadConfiguredMountsAsync(db, ct));
+                if (mountScope.State != MountScopeStates.Ok)
+                    throw new MediaScanIncompleteException(
+                        MediaScanFailureCodes.SubmountMissing, mountScope.FailurePath ?? rootPath);
+            }
+
             var session = await MediaScanSession.CreateAsync(db, fs, libraryId, rootPath, libraryType, ct);
 
-            await _scanner.WalkAsync(rootPath, pending, progress, ct, sidecars, async (batch, token) =>
+            // 遍历失败（非 200 / 空载荷 / 缺页 / 重复页 / 总数漂移）会抛出
+            // MediaScanIncompleteException 并在此中止：已落库的新增批次保留，
+            // 但不会执行收尾、不会移除旧记录，也不会推进 LastScanAt。
+            var coverage = await _scanner.WalkAsync(rootPath, pending, progress, ct, sidecars, async (batch, token) =>
             {
                 var (added, updated) = await session.FlushAsync(batch, _time.GetUtcNow(), token);
                 // 实时刷新进度，让管理台看到"边遍历边落库"的推进。
@@ -235,9 +265,43 @@ public sealed class MediaScanService : IMediaScanService
                 progress.Updated = updated;
             }
 
-            // 只有完整遍历结束才做收尾（sidecar + 清理已消失文件/空条目）。
-            var changes = await session.FinalizeAsync(sidecars, _time.GetUtcNow(), ct, scope.ServiceProvider.GetService<OpenList.Infrastructure.Transcode.VideoTranscodeService>());
+            // 收尾前复核挂载范围：遍历期间出现重载/卸载/路径归属变化或子挂载丢失时，
+            // 本轮不得进入收尾，保留旧记录且不推进 LastScanAt。
+            if (_mounts is not null && mountScope is not null)
+            {
+                var validation = _mounts.ValidateScope(mountScope, await LoadConfiguredMountsAsync(db, ct));
+                if (validation.State != MountScopeStates.Ok)
+                {
+                    var code = validation.State == MountScopeStates.SubmountMissing
+                        ? MediaScanFailureCodes.SubmountMissing
+                        : MediaScanFailureCodes.SourceChanged;
+                    throw new MediaScanIncompleteException(code, validation.Path ?? rootPath);
+                }
+            }
 
+            // 目录读取成功但整棵树一个条目都没有：驱动可能把离线折算成了空列表。
+            // 无法区分「真的空目录」与「伪成功空盘」时记录 unverified_empty，禁止据此清理。
+            if (coverage.IsEmpty && session.HasExistingRecords)
+                throw new MediaScanIncompleteException(MediaScanFailureCodes.UnverifiedEmpty, rootPath);
+
+            // 只有完整遍历结束才做收尾（sidecar + 覆盖证据；当前阶段不再自动移除记录）。
+            var changes = await session.FinalizeAsync(
+                sidecars, _time.GetUtcNow(), ct,
+                scope.ServiceProvider.GetService<OpenList.Infrastructure.Transcode.VideoTranscodeService>(),
+                ScanScope.Full, coverage);
+
+            await session.ClassifyAsync(log, _time.GetUtcNow(), filter, ct);
+            if (_mounts is not null && mountScope is not null)
+            {
+                var latest = _mounts.ValidateScope(mountScope, await LoadConfiguredMountsAsync(db, ct));
+                if (latest.State != MountScopeStates.Ok)
+                    throw new MediaScanIncompleteException(MediaScanFailureCodes.SourceChanged, latest.Path ?? rootPath);
+            }
+            var current = await db.MediaLibraries.AsNoTracking().SingleOrDefaultAsync(l => l.Id == libraryId, ct);
+            if (current is null || current.Path != rootPath || current.Type != libraryType
+                || current.IncludeRegexes != include || current.ExcludeRegexes != exclude)
+                throw new MediaScanIncompleteException(MediaScanFailureCodes.SourceChanged, rootPath);
+            log.Coverage = "complete";
             log.Added = changes.Added;
             log.Updated = changes.Updated;
             log.Removed = changes.Removed;
@@ -255,6 +319,10 @@ public sealed class MediaScanService : IMediaScanService
             progress.Added = changes.Added;
             progress.Updated = changes.Updated;
             progress.Removed = changes.Removed;
+            progress.Coverage = log.Coverage;
+            progress.MissingCount = log.MissingCount;
+            progress.ProtectedCount = log.ProtectedCount;
+            progress.ReviewCount = log.ReviewCount;
             progress.State = "completed";
             progress.FinishedAt = log.FinishedAt;
         }
@@ -262,11 +330,31 @@ public sealed class MediaScanService : IMediaScanService
         {
             progress.State = "cancelled";
             progress.FinishedAt = _time.GetUtcNow();
+            log.FailureCode = "cancelled";
             log.Error = "cancelled";
             // 中断前的增量已经落库，把已处理条数带进历史，用户才知道"这次扫到哪儿了"。
             log.Added = progress.Added;
             log.Updated = progress.Updated;
             log.FinishedAt = progress.FinishedAt;
+            progress.Coverage = "incomplete";
+            progress.FailureCode = log.FailureCode ?? "scan_failed";
+            await TryWriteLogAsync(log);
+        }
+        catch (MediaScanIncompleteException ex)
+        {
+            log.FailureCode = ex.Code;
+            log.FailurePath = ex.Path;
+            // 扫描未完成：保留旧记录与 LastScanAt，错误信息带稳定原因码与失败目录便于定位。
+            progress.State = "failed";
+            progress.Removed = 0;
+            progress.FinishedAt = _time.GetUtcNow();
+            log.Error = ex.Message;
+            log.Added = progress.Added;
+            log.Updated = progress.Updated;
+            log.Removed = 0;
+            log.FinishedAt = progress.FinishedAt;
+            progress.Coverage = "incomplete";
+            progress.FailureCode = log.FailureCode ?? "scan_failed";
             await TryWriteLogAsync(log);
         }
         catch (Exception ex)
@@ -277,19 +365,38 @@ public sealed class MediaScanService : IMediaScanService
             log.Added = progress.Added;
             log.Updated = progress.Updated;
             log.FinishedAt = progress.FinishedAt;
+            progress.Coverage = "incomplete";
+            progress.FailureCode = log.FailureCode ?? "scan_failed";
             await TryWriteLogAsync(log);
         }
         finally
         {
-            await MediaOperationRecovery.FinishAsync(_scopeFactory, job, progress.State, log.Error);
-            if (_running.TryRemove(libraryId, out var cts)) cts.Dispose();
-            maintenanceLease?.Dispose();
+            try { await MediaOperationRecovery.FinishAsync(_scopeFactory, job, progress.State, log.Error); }
+            finally
+            {
+                libraryLease.Dispose();
+                maintenanceLease?.Dispose();
+                if (_running.TryRemove(libraryId, out var cts)) cts.Dispose();
+            }
         }
+    }
+
+    /// <summary>读取当前已启用的存储挂载配置（用于挂载范围核对）。</summary>
+    private static async Task<List<ConfiguredMount>> LoadConfiguredMountsAsync(OpenListDbContext db, CancellationToken ct)
+    {
+        var rows = await db.Storages.AsNoTracking()
+            .Where(s => !s.Disabled)
+            .Select(s => new { s.Id, s.MountPath })
+            .ToListAsync(ct);
+        return rows.Select(r => new ConfiguredMount(r.Id, r.MountPath)).ToList();
     }
 
     /// <summary>失败/取消时尽力写入扫描历史（独立作用域，避免影响主流程异常）。</summary>
     private async Task TryWriteLogAsync(MediaScanLog log)
     {
+        log.Coverage = "incomplete";
+        log.FailureCode ??= "scan_failed";
+        log.MissingCount = log.ProtectedCount = log.ReviewCount = 0;
         try
         {
             using var scope = _scopeFactory.CreateScope();

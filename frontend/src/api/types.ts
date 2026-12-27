@@ -179,6 +179,29 @@ export interface StorageWithDriver {
   modified: string
 }
 
+/** 存储运行时快照（`GET /admin/storage/runtime`，只读内存状态）。 */
+export type StorageMountState =
+  | "pending"
+  | "mounted"
+  | "unknown_driver"
+  | "no_filesystem"
+  | "failed"
+
+export type StorageAccessState = "unknown" | "ok" | "failed"
+
+export interface StorageRuntimeSnapshot {
+  storageId: number
+  mountPath: string
+  enabled: boolean
+  mountState: StorageMountState
+  generation: number
+  changedAt?: string | null
+  mountReasonCode?: string | null
+  lastAccessState: StorageAccessState
+  checkedAt?: string | null
+  reasonCode?: string | null
+}
+
 export interface CreateStorageReq {
   id?: number
   mount_path: string

@@ -201,6 +201,23 @@ public class AliyundriveOpenApiTests
     }
 
     [Test]
+    public async Task List_SecondPageDisconnected_DoesNotReturnPartialDirectory()
+    {
+        var page = 0;
+        using var handler = Handler(
+            ("user/getDriveInfo", _ => Json(DriveInfoJson)),
+            ("openFile/list", _ => Json(page++ == 0
+                ? """{"items":[{"file_id":"f1","name":"a","type":"file","size":1}],"next_marker":"m2"}"""
+                : throw new HttpRequestException("offline fixture"))));
+        using var driver = await InitAsync(handler);
+        Exception? failure = null;
+        try { _ = driver.System!.EnumeratePaths(UPath.Root, "*", SearchDepth.TopDirectoryOnly, SearchTarget.Both).ToArray(); }
+        catch (Exception ex) { failure = ex; }
+        await Assert.That(page).IsGreaterThan(1);
+        await Assert.That(failure).IsNotNull();
+    }
+
+    [Test]
     public async Task List_FollowsNextMarker_UntilExhausted()
     {
         var page = 0;

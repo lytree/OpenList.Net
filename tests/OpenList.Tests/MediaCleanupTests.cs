@@ -5,6 +5,7 @@ using OpenList.Core.Models;
 using OpenList.Infrastructure.Data;
 using OpenList.Infrastructure.Services;
 using OpenList.Media.Domain;
+using OpenList.Media.Domain.Abstractions;
 using OpenList.Media.Services;
 using OpenList.Vfs;
 
@@ -32,6 +33,59 @@ public class MediaCleanupTests
     // ------------------------------------------------------------------
 
     [Test]
+    public async Task Review_Isolates_Row_Write_Failure()
+    {
+        using var h = new Harness();
+        var lib = await SeedLibraryAsync(h.Db);
+        var a = await SeedItemAsync(h.Db, lib.Id, "a", "lib/a", ("a.mkv", 1, 0));
+        var b = await SeedItemAsync(h.Db, lib.Id, "b", "lib/b", ("b.mkv", 1, 0));
+        a.Provenance = b.Provenance = MediaProvenance.Unknown;
+        await h.Db.SaveChangesAsync();
+        await h.Db.Database.ExecuteSqlRawAsync("""
+            CREATE TRIGGER refuse_first BEFORE DELETE ON x_media_items
+            WHEN OLD.Id = (SELECT min(Id) FROM x_media_items)
+            BEGIN SELECT RAISE(ABORT, 'isolated conflict'); END;
+            """);
+        var request = new MissingRequest(lib.Id, "remove", [new("item", a.Id, 0), new("item", b.Id, 0)]);
+        var preview = await h.Service.PreviewAsync(request, Admin.Id, default);
+        var key = System.Text.Json.JsonSerializer.SerializeToElement(preview.Data).GetProperty("previewId").GetString();
+        var result = await h.Service.ConfirmAsync(request with { PreviewId = key, RequestId = "partial" }, Admin.Id,
+            new OpenList.Infrastructure.Backup.BackupMaintenanceGate(), default);
+        await Assert.That(result.Code).IsEqualTo(200);
+        await Assert.That((await h.Db.MediaItems.SingleAsync()).Id).IsEqualTo(a.Id);
+        await Assert.That((await h.Db.MediaFiles.SingleAsync()).ItemId).IsEqualTo(a.Id);
+        await Assert.That((await h.Db.Set<MediaDecision>().SingleAsync()).Result.Contains("write_conflict")).IsTrue();
+    }
+
+    [Test]
+    public async Task Review_Rechecks_Each_Row_And_Replays_Result()
+    {
+        using var h = new Harness();
+        var lib = await SeedLibraryAsync(h.Db);
+        var a = await SeedItemAsync(h.Db, lib.Id, "a", "lib/a", ("a.mkv", 1, 0));
+        var b = await SeedItemAsync(h.Db, lib.Id, "b", "lib/b", ("b.mkv", 1, 0));
+        var c = await SeedItemAsync(h.Db, lib.Id, "c", "lib/c", ("c.mkv", 1, 0));
+        a.Provenance = b.Provenance = c.Provenance = MediaProvenance.Unknown;
+        await h.Db.SaveChangesAsync();
+        var request = new MissingRequest(lib.Id, "remove", [new("item", a.Id, 0), new("item", b.Id, 0), new("item", c.Id, 0)]);
+        var preview = await h.Service.PreviewAsync(request, Admin.Id, default);
+        var key = System.Text.Json.JsonSerializer.SerializeToElement(preview.Data).GetProperty("previewId").GetString();
+        h.Memory.CreateDirectory(new UPath("/lib/a"));
+        h.Write("/test/lib/a/a.mkv", [1]);
+        h.Db.UserMediaStates.Add(new UserMediaState { UserId = Admin.Id, ItemId = b.Id, Favorite = true });
+        await h.Db.SaveChangesAsync();
+        var gate = new OpenList.Infrastructure.Backup.BackupMaintenanceGate();
+        var confirm = request with { PreviewId = key, RequestId = "confirm" };
+        var result = await h.Service.ConfirmAsync(confirm, Admin.Id, gate, default);
+        await Assert.That(result.Code).IsEqualTo(200);
+        await Assert.That((await h.Service.ConfirmAsync(confirm, Admin.Id, gate, default)).Code).IsEqualTo(200);
+        await Assert.That(await h.Db.MediaItems.CountAsync()).IsEqualTo(2);
+        await Assert.That(await h.Db.MediaItems.AnyAsync(i => i.Id == c.Id)).IsFalse();
+        await Assert.That(await h.Db.Set<MediaDecision>().CountAsync()).IsEqualTo(1);
+        await Assert.That(h.Mount.Root.FileExists(new UPath("/test/lib/a/a.mkv"))).IsTrue();
+    }
+
+    [Test]
     public async Task Orphans_Are_Items_Whose_Files_Are_All_Gone()
     {
         using var h = new Harness();
@@ -48,11 +102,10 @@ public class MediaCleanupTests
         var ids = resp.Data!.Select(o => o.ItemId).ToList();
         await Assert.That(ids).DoesNotContain(alive.Id);
         await Assert.That(ids).Contains(gone.Id);
-        await Assert.That(ids).Contains(empty.Id);
+        await Assert.That(ids).DoesNotContain(empty.Id);
 
-        // MissingFiles 记录「这条原来有几个文件行」：两条文件的报 2，本来没有文件的报 0。
+        // MissingFiles 记录「这条原来有几个文件行」：没有文件关联的条目缺乏扫描证明。
         await Assert.That(resp.Data!.First(o => o.ItemId == gone.Id).MissingFiles).IsEqualTo(2);
-        await Assert.That(resp.Data!.First(o => o.ItemId == empty.Id).MissingFiles).IsEqualTo(0);
         // 跨库扫描时前端要靠库名标出来源。
         await Assert.That(resp.Data!.First(o => o.ItemId == gone.Id).LibraryName).IsEqualTo(lib.Name);
     }
@@ -63,8 +116,8 @@ public class MediaCleanupTests
         using var h = new Harness();
         var pub = await SeedLibraryAsync(h.Db, name: "公开库");
         var priv = await SeedLibraryAsync(h.Db, path: "/test/priv", name: "私有库", @private: true);
-        var pubItem = await SeedItemAsync(h.Db, pub.Id, "公开的", "lib/x");
-        var privItem = await SeedItemAsync(h.Db, priv.Id, "私有的", "priv/x");
+        var pubItem = await SeedItemAsync(h.Db, pub.Id, "公开的", "lib/x", ("gone.mkv", 10, 0));
+        var privItem = await SeedItemAsync(h.Db, priv.Id, "私有的", "priv/x", ("gone.mkv", 10, 0));
 
         // 指定库：不存在与不可见都按 404 处理（不泄露私有库的存在性）。
         var missing = await h.Service.ListOrphansAsync(9999, Admin);
@@ -87,25 +140,300 @@ public class MediaCleanupTests
     }
 
     [Test]
-    public async Task Delete_Orphans_Removes_Rows_But_Never_Touches_Files()
+    public async Task Delete_Orphans_Removes_Eligible_Rows_But_Never_Touches_Files()
     {
         using var h = new Harness();
         var lib = await SeedLibraryAsync(h.Db);
         var item = await SeedItemAsync(h.Db, lib.Id, "孤儿", "lib/orphan", ("a.mkv", 10, 0));
-        // 文件行在，但磁盘上还有同名文件（模拟：扫描还没跑到）。孤儿删除按约定只删行。
-        h.Write("/test/lib/orphan/a.mkv", [1, 2, 3]);
-        var state = new UserMediaState { UserId = Admin.Id, ItemId = item.Id, Favorite = true };
-        h.Db.UserMediaStates.Add(state);
-        await h.Db.SaveChangesAsync();
+        // 源文件确实缺失（未写入内存盘），同目录留有无关文件：清理只删库内行，不碰任何文件。
+        h.Write("/test/lib/orphan/unrelated.txt", [1, 2, 3]);
 
         var resp = await h.Service.DeleteOrphansAsync([item.Id], Admin);
 
         await Assert.That(resp.Code).IsEqualTo(200);
         await Assert.That(await h.Db.MediaItems.CountAsync()).IsEqualTo(0);
         await Assert.That(await h.Db.MediaFiles.CountAsync()).IsEqualTo(0);
-        await Assert.That(await h.Db.UserMediaStates.CountAsync()).IsEqualTo(0);
-        // 关键：文件本身还在 —— 孤儿清理的语义是「文件早没了，只剩行」。
-        await Assert.That(h.Exists("/test/lib/orphan/a.mkv")).IsTrue();
+        await Assert.That(h.Exists("/test/lib/orphan/unrelated.txt")).IsTrue();
+    }
+
+    [Test]
+    public async Task Delete_Orphans_Rejects_When_File_Is_Restored()
+    {
+        using var h = new Harness();
+        var lib = await SeedLibraryAsync(h.Db);
+        var item = await SeedItemAsync(h.Db, lib.Id, "恢复了", "lib/back", ("a.mkv", 10, 0));
+        // 列清单之后文件重新出现：提交必须整批拒绝，不能按过期列表删行。
+        h.Write("/test/lib/back/a.mkv", [1, 2, 3]);
+
+        var list = await h.Service.ListOrphansAsync(lib.Id, Admin);
+        await Assert.That(list.Data!.Select(o => o.ItemId)).DoesNotContain(item.Id);
+
+        var resp = await h.Service.DeleteOrphansAsync([item.Id], Admin);
+
+        await Assert.That(resp.Code).IsEqualTo(RespCodes.Conflict);
+        await Assert.That(resp.Message).Contains("file_available");
+        await Assert.That(await h.Db.MediaItems.CountAsync()).IsEqualTo(1);
+        await Assert.That(await h.Db.MediaFiles.CountAsync()).IsEqualTo(1);
+        await Assert.That(h.Exists("/test/lib/back/a.mkv")).IsTrue();
+    }
+
+    [Test]
+    public async Task Delete_Orphans_Rejects_When_Source_Mount_Unavailable()
+    {
+        using var h = new Harness();
+        var lib = await SeedLibraryAsync(h.Db);
+        var item = await SeedItemAsync(h.Db, lib.Id, "孤儿", "lib/orphan", ("a.mkv", 10, 0));
+        // 库根范围内存在已启用的配置挂载，但运行时并未成功挂上：
+        // 无法证明「文件确实不存在」，清理确认必须整批拒绝。
+        h.Db.Storages.Add(new Storage
+        {
+            MountPath = "/test/lib",
+            Driver = "Local",
+            Addition = "{}",
+            Order = 0,
+            Status = "work",
+            Modified = Now,
+            CreatedAt = Now,
+            UpdatedAt = Now,
+        });
+        await h.Db.SaveChangesAsync();
+
+        var resp = await h.Service.DeleteOrphansAsync([item.Id], Admin);
+
+        await Assert.That(resp.Code).IsEqualTo(RespCodes.Conflict);
+        await Assert.That(resp.Message).Contains("source_unavailable");
+        await Assert.That(resp.Message).Contains("submount_missing");
+        await Assert.That(await h.Db.MediaItems.CountAsync()).IsEqualTo(1);
+        await Assert.That(await h.Db.MediaFiles.CountAsync()).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task Delete_Orphans_Rejects_When_Personal_Data_Is_Added()
+    {
+        using var h = new Harness();
+        var lib = await SeedLibraryAsync(h.Db);
+        var item = await SeedItemAsync(h.Db, lib.Id, "刚被收藏", "lib/fav", ("a.mkv", 10, 0));
+        h.Db.UserMediaStates.Add(new UserMediaState { UserId = Admin.Id, ItemId = item.Id, Favorite = true });
+        await h.Db.SaveChangesAsync();
+
+        var list = await h.Service.ListOrphansAsync(lib.Id, Admin);
+        await Assert.That(list.Data!.Select(o => o.ItemId)).DoesNotContain(item.Id);
+
+        var resp = await h.Service.DeleteOrphansAsync([item.Id], Admin);
+
+        await Assert.That(resp.Code).IsEqualTo(RespCodes.Conflict);
+        await Assert.That(resp.Message).Contains("favorite");
+        await Assert.That(await h.Db.MediaItems.CountAsync()).IsEqualTo(1);
+        await Assert.That(await h.Db.UserMediaStates.CountAsync()).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task Delete_Orphans_Rejects_Whole_Batch_When_Any_Item_Is_Not_Eligible()
+    {
+        using var h = new Harness();
+        var lib = await SeedLibraryAsync(h.Db);
+        var eligible = await SeedItemAsync(h.Db, lib.Id, "可清理", "lib/ok", ("a.mkv", 10, 0));
+        var protectedItem = await SeedItemAsync(h.Db, lib.Id, "稍后看", "lib/later", ("b.mkv", 10, 0));
+        h.Db.UserMediaStates.Add(new UserMediaState { UserId = Admin.Id, ItemId = protectedItem.Id, WatchLater = true });
+        await h.Db.SaveChangesAsync();
+
+        // 旧客户端全选提交：只要混入一条不可清理，整批拒绝且不写入（避免部分删除造成误解）。
+        var resp = await h.Service.DeleteOrphansAsync([eligible.Id, protectedItem.Id], Admin);
+
+        await Assert.That(resp.Code).IsEqualTo(RespCodes.Conflict);
+        await Assert.That(resp.Message).Contains("watch_later");
+        await Assert.That(await h.Db.MediaItems.CountAsync()).IsEqualTo(2);
+    }
+
+    [Test]
+    public async Task Orphans_List_Omits_Protected_Manual_And_Unknown_Provenance_Items()
+    {
+        using var h = new Harness();
+        var lib = await SeedLibraryAsync(h.Db);
+
+        var eligible = await SeedItemAsync(h.Db, lib.Id, "可清理", "lib/auto", ("a.mkv", 10, 0));
+        var manualMeta = await SeedItemAsync(h.Db, lib.Id, "手改过", "lib/manual", ("a.mkv", 10, 0));
+        manualMeta.FieldOwnersJson = """{"title":"manual"}""";
+        var unknown = await SeedItemAsync(h.Db, lib.Id, "来源不明", "lib/unknown", ("a.mkv", 10, 0));
+        unknown.Status = MediaItemStatus.Matched;
+        unknown.Provenance = MediaProvenance.Unknown;
+        unknown.MetadataProvider = "tmdb";
+        unknown.MatchConfidence = 1.0;
+        var tagged = await SeedItemAsync(h.Db, lib.Id, "自建标签", "lib/tag", ("a.mkv", 10, 0));
+        var tag = new MediaTag { Name = "收藏夹" };
+        h.Db.MediaTags.Add(tag);
+        await h.Db.SaveChangesAsync();
+        h.Db.MediaItemTags.Add(new MediaItemTag { ItemId = tagged.Id, TagId = tag.Id });
+        h.Db.Set<LibraryFieldValue>().Add(new LibraryFieldValue
+        {
+            ItemId = unknown.Id, Key = "note", Value = "手填", Source = "manual", Locked = true,
+        });
+        await h.Db.SaveChangesAsync();
+
+        var list = await h.Service.ListOrphansAsync(lib.Id, Admin);
+
+        await Assert.That(list.Code).IsEqualTo(200);
+        var ids = list.Data!.Select(o => o.ItemId).ToList();
+        await Assert.That(ids).Contains(eligible.Id);
+        await Assert.That(ids).DoesNotContain(manualMeta.Id).And.DoesNotContain(unknown.Id).And.DoesNotContain(tagged.Id);
+    }
+
+    [Test]
+    public async Task Retention_Protects_Each_Single_Personal_Or_Manual_Evidence()
+    {
+        using var h = new Harness();
+        var lib = await SeedLibraryAsync(h.Db);
+        var cases = new List<(MediaItem Item, string Reason)>();
+
+        async Task<MediaItem> Seed(string dir, Action<MediaItem>? configure = null)
+        {
+            var item = await SeedItemAsync(h.Db, lib.Id, dir, "lib/" + dir, ("a.mkv", 10, 0));
+            configure?.Invoke(item);
+            await h.Db.SaveChangesAsync();
+            return item;
+        }
+
+        var favorite = await Seed("favorite");
+        h.Db.UserMediaStates.Add(new UserMediaState { UserId = Admin.Id, ItemId = favorite.Id, Favorite = true });
+        var watched = await Seed("watched");
+        h.Db.UserMediaStates.Add(new UserMediaState { UserId = Admin.Id, ItemId = watched.Id, Watched = true });
+        var later = await Seed("later");
+        h.Db.UserMediaStates.Add(new UserMediaState { UserId = Admin.Id, ItemId = later.Id, WatchLater = true });
+        var flagged = await Seed("flagged");
+        h.Db.UserMediaStates.Add(new UserMediaState { UserId = Admin.Id, ItemId = flagged.Id, Flagged = true });
+        var note = await Seed("note");
+        h.Db.UserMediaStates.Add(new UserMediaState { UserId = Admin.Id, ItemId = note.Id, FlagNote = "留一留" });
+        var rating = await Seed("rating");
+        h.Db.UserMediaStates.Add(new UserMediaState { UserId = Admin.Id, ItemId = rating.Id, UserRating = 8 });
+        var progress = await Seed("progress");
+        h.Db.UserMediaStates.Add(new UserMediaState { UserId = Admin.Id, ItemId = progress.Id, ProgressSeconds = 42 });
+        var history = await Seed("history");
+        h.Db.MediaWatchSessions.Add(new MediaWatchSession
+        {
+            UserId = Admin.Id, ItemId = history.Id, Token = "t", StartedAt = Now, LastAt = Now,
+        });
+        var playlist = await Seed("playlist");
+        var list = new MediaPlaylist { UserId = Admin.Id, Name = "p", CreatedAt = Now, UpdatedAt = Now };
+        h.Db.MediaPlaylists.Add(list);
+        await h.Db.SaveChangesAsync();
+        h.Db.MediaPlaylistItems.Add(new MediaPlaylistItem { PlaylistId = list.Id, ItemId = playlist.Id, Position = 0, AddedAt = Now });
+
+        var fileProgress = await Seed("file-progress");
+        var fp = await h.Db.MediaFiles.SingleAsync(f => f.ItemId == fileProgress.Id);
+        h.Db.UserMediaFileStates.Add(new UserMediaFileState
+        {
+            UserId = Admin.Id, ItemId = fileProgress.Id, FileId = fp.Id, PositionSeconds = 30, UpdatedAt = Now,
+        });
+        var track = await Seed("track");
+        var tf = await h.Db.MediaFiles.SingleAsync(f => f.ItemId == track.Id);
+        h.Db.UserMediaFileStates.Add(new UserMediaFileState
+        {
+            UserId = Admin.Id, ItemId = track.Id, FileId = tf.Id, AudioTrack = "ja", UpdatedAt = Now,
+        });
+        var bookmarks = await Seed("bookmarks");
+        var bf = await h.Db.MediaFiles.SingleAsync(f => f.ItemId == bookmarks.Id);
+        h.Db.Set<PlaybackMarks>().Add(new PlaybackMarks { UserId = Admin.Id, FileId = bf.Id, Marks = "[12.5]" });
+        var intro = await Seed("intro");
+        var inf = await h.Db.MediaFiles.SingleAsync(f => f.ItemId == intro.Id);
+        h.Db.Set<PlaybackMarks>().Add(new PlaybackMarks { UserId = Admin.Id, FileId = inf.Id, Intro = 15 });
+
+        var manualOwner = await Seed("manual-owner", i => i.FieldOwnersJson = """{"title":"manual"}""");
+        var manualField = await Seed("manual-field");
+        h.Db.Set<LibraryFieldValue>().Add(new LibraryFieldValue
+        {
+            ItemId = manualField.Id, Key = "note", Value = "x", Source = "manual",
+        });
+        var lockedField = await Seed("locked-field");
+        h.Db.Set<LibraryFieldValue>().Add(new LibraryFieldValue
+        {
+            ItemId = lockedField.Id, Key = "note2", Value = "y", Source = "filename", Locked = true,
+        });
+        var tagged = await Seed("tagged");
+        var tag = new MediaTag { Name = "t" };
+        h.Db.MediaTags.Add(tag);
+        await h.Db.SaveChangesAsync();
+        h.Db.MediaItemTags.Add(new MediaItemTag { ItemId = tagged.Id, TagId = tag.Id });
+        await h.Db.SaveChangesAsync();
+
+        cases.Add((favorite, MediaRetentionReasons.Favorite));
+        cases.Add((watched, MediaRetentionReasons.Watched));
+        cases.Add((later, MediaRetentionReasons.WatchLater));
+        cases.Add((flagged, MediaRetentionReasons.Flagged));
+        cases.Add((note, MediaRetentionReasons.FlagNote));
+        cases.Add((rating, MediaRetentionReasons.UserRating));
+        cases.Add((progress, MediaRetentionReasons.Progress));
+        cases.Add((history, MediaRetentionReasons.PlayHistory));
+        cases.Add((playlist, MediaRetentionReasons.Playlist));
+        cases.Add((fileProgress, MediaRetentionReasons.FileProgress));
+        cases.Add((track, MediaRetentionReasons.TrackPreference));
+        cases.Add((bookmarks, MediaRetentionReasons.Bookmarks));
+        cases.Add((intro, MediaRetentionReasons.IntroOutro));
+        cases.Add((manualOwner, MediaRetentionReasons.ManualMetadata));
+        cases.Add((manualField, MediaRetentionReasons.ManualFields));
+        cases.Add((lockedField, MediaRetentionReasons.LockedFields));
+        cases.Add((tagged, MediaRetentionReasons.ManualTags));
+
+        var listed = (await h.Service.ListOrphansAsync(lib.Id, Admin)).Data!.Select(o => o.ItemId).ToHashSet();
+        foreach (var (item, reason) in cases)
+        {
+            // 每种依据单独触发保护：不进入旧清理清单，提交也被拒绝并点名原因。
+            await Assert.That(listed).DoesNotContain(item.Id);
+            var resp = await h.Service.DeleteOrphansAsync([item.Id], Admin);
+            await Assert.That(resp.Code).IsEqualTo(RespCodes.Conflict);
+            await Assert.That(resp.Message).Contains(reason);
+        }
+        await Assert.That(await h.Db.MediaItems.CountAsync()).IsEqualTo(cases.Count);
+    }
+
+    [Test]
+    public async Task Offline_Library_Root_Is_Treated_As_Unknown_Availability_And_Blocks_Cleanup()
+    {
+        using var h = new Harness();
+        // 库根 /test/offline 在挂载上不存在（模拟来源离线/未挂载），条目下的文件自然 stat 不到。
+        var lib = await SeedLibraryAsync(h.Db, path: "/test/offline", name: "离线库");
+        var item = await SeedItemAsync(h.Db, lib.Id, "离线条目", "offline/x", ("a.mkv", 10, 0));
+
+        var list = await h.Service.ListOrphansAsync(lib.Id, Admin);
+        await Assert.That(list.Code).IsEqualTo(200);
+        await Assert.That(list.Data!).IsEmpty();
+
+        var resp = await h.Service.DeleteOrphansAsync([item.Id], Admin);
+        await Assert.That(resp.Code).IsEqualTo(RespCodes.Conflict);
+        await Assert.That(resp.Message).Contains(MediaRetentionReasons.AvailabilityUnknown);
+        await Assert.That(await h.Db.MediaItems.CountAsync()).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task Empty_State_Rows_And_Manual_Match_Provenance()
+    {
+        using var h = new Harness();
+        var lib = await SeedLibraryAsync(h.Db);
+
+        // 空状态行（取消收藏后的全默认行）本身不触发保留，仍可进入旧清理清单。
+        var canceled = await SeedItemAsync(h.Db, lib.Id, "取消收藏后", "lib/canceled", ("a.mkv", 10, 0));
+        h.Db.UserMediaStates.Add(new UserMediaState { UserId = Admin.Id, ItemId = canceled.Id });
+        // 人工指定匹配（旧字段上表现为 provider + 置信度 1）无法证明为纯自动 → 来源不明，拒绝清理。
+        var manualMatch = await SeedItemAsync(h.Db, lib.Id, "人工匹配", "lib/manual-match", ("a.mkv", 10, 0));
+        manualMatch.Status = MediaItemStatus.Matched;
+        manualMatch.Provenance = MediaProvenance.Unknown;
+        manualMatch.MetadataProvider = "tmdb";
+        manualMatch.MatchConfidence = 1.0;
+        // 扫描创建并记录自动来源且无个人数据：可清理。
+        var autoMatch = await SeedItemAsync(h.Db, lib.Id, "自动匹配", "lib/auto-match", ("a.mkv", 10, 0));
+        autoMatch.Status = MediaItemStatus.Matched;
+        autoMatch.MetadataProvider = "tmdb";
+        autoMatch.MatchConfidence = 1.0;
+        await h.Db.SaveChangesAsync();
+
+        var listed = (await h.Service.ListOrphansAsync(lib.Id, Admin)).Data!.Select(o => o.ItemId).ToList();
+        await Assert.That(listed).Contains(canceled.Id).And.Contains(autoMatch.Id).And.DoesNotContain(manualMatch.Id);
+
+        var rejected = await h.Service.DeleteOrphansAsync([manualMatch.Id], Admin);
+        await Assert.That(rejected.Code).IsEqualTo(RespCodes.Conflict);
+        await Assert.That(rejected.Message).Contains(MediaRetentionReasons.ProvenanceUnknown);
+
+        await Assert.That((await h.Service.DeleteOrphansAsync([canceled.Id, autoMatch.Id], Admin)).Code).IsEqualTo(200);
+        await Assert.That(await h.Db.MediaItems.CountAsync()).IsEqualTo(1);
     }
 
     [Test]
@@ -113,7 +441,7 @@ public class MediaCleanupTests
     {
         using var h = new Harness();
         var lib = await SeedLibraryAsync(h.Db);
-        var item = await SeedItemAsync(h.Db, lib.Id, "孤儿", "lib/orphan");
+        var item = await SeedItemAsync(h.Db, lib.Id, "孤儿", "lib/orphan", ("gone.mkv", 10, 0));
 
         await Assert.That((await h.Service.DeleteOrphansAsync([item.Id], Guest)).Code).IsEqualTo(403);
 
@@ -129,33 +457,20 @@ public class MediaCleanupTests
     {
         using var h = new Harness();
         var lib = await SeedLibraryAsync(h.Db);
-        var item = await SeedItemAsync(h.Db, lib.Id, "孤儿", "lib/orphan");
+        var item = await SeedItemAsync(h.Db, lib.Id, "孤儿", "lib/orphan", ("gone.mkv", 10, 0));
         var person = new MediaPerson { Name = "演员", TmdbId = "42" };
         h.Db.MediaPersons.Add(person);
         await h.Db.SaveChangesAsync();
 
         h.Db.MediaItemPersons.Add(new MediaItemPerson { ItemId = item.Id, PersonId = person.Id, Role = "actor" });
-        h.Db.MediaWatchSessions.Add(new MediaWatchSession
-        {
-            UserId = Admin.Id,
-            ItemId = item.Id,
-            Token = "t1",
-            StartedAt = Now,
-            LastAt = Now,
-        });
-        var playlist = new MediaPlaylist { UserId = Admin.Id, Name = "我的", CreatedAt = Now, UpdatedAt = Now };
-        h.Db.MediaPlaylists.Add(playlist);
-        await h.Db.SaveChangesAsync();
-        h.Db.MediaPlaylistItems.Add(new MediaPlaylistItem { PlaylistId = playlist.Id, ItemId = item.Id, Position = 0, AddedAt = Now });
         var want = new MediaWant { ExternalId = "550", MediaType = "movie", Title = "孤儿", ItemId = item.Id, CreatedAt = Now };
         h.Db.MediaWants.Add(want);
         await h.Db.SaveChangesAsync();
 
-        await h.Service.DeleteOrphansAsync([item.Id], Admin);
+        var resp = await h.Service.DeleteOrphansAsync([item.Id], Admin);
 
+        await Assert.That(resp.Code).IsEqualTo(200);
         await Assert.That(await h.Db.MediaItemPersons.CountAsync()).IsEqualTo(0);
-        await Assert.That(await h.Db.MediaWatchSessions.CountAsync()).IsEqualTo(0);
-        await Assert.That(await h.Db.MediaPlaylistItems.CountAsync()).IsEqualTo(0);
         // 想看记录保留，只把指向已删条目的回填写空，否则会显示一条点进去 404 的「已入库」。
         await Assert.That(await h.Db.MediaWants.CountAsync()).IsEqualTo(1);
         await Assert.That((await h.Db.MediaWants.SingleAsync()).ItemId).IsNull();
@@ -393,6 +708,8 @@ public class MediaCleanupTests
         };
         db.MediaLibraries.Add(lib);
         await db.SaveChangesAsync();
+        db.MediaScanLogs.Add(new MediaScanLog { LibraryId = lib.Id, Scope = "full", Coverage = "complete", RunId = "seed" });
+        await db.SaveChangesAsync();
         return lib;
     }
 
@@ -409,6 +726,7 @@ public class MediaCleanupTests
             LibraryId = libraryId,
             Type = MediaLibraryType.Movie,
             Title = title,
+            Provenance = MediaProvenance.Automatic,
             DirectoryPath = "/test/" + dir.Trim('/'),
             CreatedAt = Now,
             UpdatedAt = Now,
@@ -423,6 +741,8 @@ public class MediaCleanupTests
                 ItemId = item.Id,
                 Path = $"/test/{dir.Trim('/')}/{fileName}",
                 Size = size,
+                LastVerifiedRunId = "seed",
+                Availability = MediaAvailability.Missing,
                 DurationSeconds = duration,
                 CreatedAt = Now,
             });
@@ -447,6 +767,10 @@ public class MediaCleanupTests
             Memory = new MemoryFileSystem();
             Mount = new MountService();
             Mount.Root.Mount(new UPath("/test"), Memory);
+            // 库根目录存在（清理只应在来源可访问时判定「文件缺失」）。
+            Memory.CreateDirectory(new UPath("/lib"));
+            Memory.CreateDirectory(new UPath("/priv"));
+            Memory.CreateDirectory(new UPath("/root"));
 
             var fs = new FileSystemService(Mount);
             var libraries = new MediaLibraryService(Db);

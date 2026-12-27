@@ -153,7 +153,7 @@ public static class FsEndpoints
             return Results.Ok(await svc.DirsAsync(path, u));
         }).AllowAnonymous();
 
-        g.MapMethods("/search", ["GET", "POST"], async (HttpContext ctx, IFileSystemService svc, IMetaService metaSvc, ClaimsPrincipal user, CancellationToken ct) =>
+        g.MapMethods("/search", ["GET", "POST"], async (HttpContext ctx, ISearchService svc, IMetaService metaSvc, ClaimsPrincipal user, CancellationToken ct) =>
         {
             var req = await RequestBinder.BodyOrQueryAsync<SearchReq>(ctx, ctx.RequestAborted);
             var u = user.ToUser();

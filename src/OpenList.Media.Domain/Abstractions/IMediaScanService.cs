@@ -64,6 +64,12 @@ public sealed class MediaScanTask
 /// <summary>媒体库扫描进度快照。</summary>
 public sealed class MediaScanProgress
 {
+    public string? RunId { get; set; }
+    public string? Coverage { get; set; }
+    public string? FailureCode { get; set; }
+    public int MissingCount { get; set; }
+    public int ProtectedCount { get; set; }
+    public int ReviewCount { get; set; }
     /// <summary>扫描状态（idle / running / completed / failed / cancelled）。</summary>
     public string State { get; set; } = "idle";
     /// <summary>当前正在处理的路径。</summary>

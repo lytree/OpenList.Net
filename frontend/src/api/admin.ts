@@ -12,6 +12,7 @@ import type {
   ScanProgress,
   ScanStartReq,
   SettingItem,
+  StorageRuntimeSnapshot,
   StorageWithDriver,
   UpdateUserReq,
 } from "./types"
@@ -34,6 +35,10 @@ export const getDriverInfo = (driver: string): PResp<DriverInfo> =>
 /** `GET /admin/storage/list` → Resp<PageResp<StorageWithDriver>> = { content, total }。 */
 export const listStorages = (): PResp<PageResp<StorageWithDriver>> =>
   http.get<PageResp<StorageWithDriver>>("/admin/storage/list")
+
+/** `GET /admin/storage/runtime` → Resp<StorageRuntimeSnapshot[]>（批量只读运行时快照）。 */
+export const listStorageRuntime = (): PResp<StorageRuntimeSnapshot[]> =>
+  http.get<StorageRuntimeSnapshot[]>("/admin/storage/runtime")
 
 export interface StorageCapacity {
   status: "ok" | "full" | "unknown" | "failed" | "disabled"

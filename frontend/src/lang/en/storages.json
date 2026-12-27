@@ -68,6 +68,37 @@
       "disabled": "Disabled"
     }
   },
+  "runtime": {
+    "config": "Config",
+    "mount": "Mount",
+    "access": "Last access",
+    "reason": "Reason",
+    "enabled": "Enabled",
+    "disabled": "Disabled",
+    "generation": "Generation",
+    "mount_state": {
+      "pending": "Pending",
+      "mounted": "Mounted",
+      "unknown_driver": "Unknown driver",
+      "no_filesystem": "No filesystem",
+      "failed": "Mount failed"
+    },
+    "access_state": {
+      "unknown": "Unverified",
+      "ok": "OK",
+      "failed": "Last access failed"
+    },
+    "reason_codes": {
+      "init_failed": "Initialization failed",
+      "invalid_config": "Invalid configuration",
+      "timeout": "Timeout",
+      "access_denied": "Access denied",
+      "network_error": "Network error",
+      "cancelled": "Cancelled",
+      "not_found": "Path not found",
+      "access_failed": "Access failed"
+    }
+  },
   "other": {
     "start_load_success": "Start loading",
     "load_all": "Reload All",

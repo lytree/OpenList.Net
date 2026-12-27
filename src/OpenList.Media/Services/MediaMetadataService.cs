@@ -182,6 +182,15 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
                     {
                         var outcome = await ScrapeOneAsync(
                             db, fs, providers, settings, _time, item, name, null, language, overwrite: true, token);
+                        item.ScrapeIssue = outcome.Kind switch
+                        {
+                            ScrapeOutcomeKind.Success => null,
+                            ScrapeOutcomeKind.Unmatched => "unmatched",
+                            ScrapeOutcomeKind.NoCode => "no_code",
+                            ScrapeOutcomeKind.NotConfigured => "not_configured",
+                            _ => "provider_error",
+                        };
+                        await db.SaveChangesAsync(token);
                         switch (outcome.Kind)
                         {
                             case ScrapeOutcomeKind.Success:
@@ -201,6 +210,11 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
                     catch (Exception ex) when (ex is not OperationCanceledException)
                     {
                         // 单条失败不影响整批，条目保持原状态以便再选再刮。
+                        var reason = ex is HttpRequestException { StatusCode: System.Net.HttpStatusCode.TooManyRequests }
+                            ? "rate_limited" : "provider_error";
+                        db.ChangeTracker.Clear();
+                        await db.MediaItems.Where(i => i.Id == item.Id)
+                            .ExecuteUpdateAsync(u => u.SetProperty(i => i.ScrapeIssue, reason), token);
                         run?.RecordFailure(ex.Message);
                     }
                     run?.RecordDone();
@@ -488,6 +502,8 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
         // 人工指定匹配属于明确的覆盖意图：即使条目已有 local 元数据也全量写入。
         // 人工匹配的置信度记 1（是用户确认过的），但字段所有权仍记为 provider ——
         // 之后若再做人工字段修正，会以 manual 覆盖它。
+        _db.Add(new MediaMaintenanceEvidence { ItemId = item.Id, Kind = "manual_match" });
+        item.Provenance = MediaProvenance.Manual;
         await ApplyCoreAsync(_db, _fs, _provider, _time, item, meta, overwrite: true, 1.0, ct);
         return Resp<MediaItem>.Ok(item);
     }
@@ -545,12 +561,39 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
                 var providers = sp.GetServices<IMetadataProvider>().ToArray();
                 var settings = sp.GetRequiredService<ISettingService>();
 
-                var pending = await db.MediaItems
+                var candidates = db.MediaItems
                     .Where(i => i.LibraryId == libraryId && i.Status == MediaItemStatus.Pending)
                     .Where(i => db.MediaFiles.Any(f => f.ItemId == i.Id && f.ScrapeEnabled))
-                    .OrderBy(i => i.Id)
-                    .Take(MediaScrapeCoordinator.MaxBatch)
-                    .ToListAsync(token);
+                    .Where(i => db.MediaFiles.Any(f => f.ItemId == i.Id && f.ScrapeEnabled &&
+                        f.Availability != MediaAvailability.Missing));
+                async IAsyncEnumerable<MediaItem> Pending()
+                {
+                    long cursor = 0;
+                    var remaining = MediaScrapeCoordinator.MaxBatch;
+                    var end = await candidates.MaxAsync(i => (long?)i.Id, token) ?? 0;
+                    while (cursor < end && remaining > 0)
+                    {
+                        var batch = await candidates.Where(i => i.Id > cursor && i.Id <= end)
+                            .OrderBy(i => i.Id).Take(100).ToListAsync(token);
+                        if (batch.Count == 0) yield break;
+                        foreach (var candidate in batch)
+                        {
+                            token.ThrowIfCancellationRequested();
+                            cursor = candidate.Id;
+                            if (!tmdbReady && string.IsNullOrWhiteSpace(CodeForSearch(candidate, null)))
+                            {
+                                candidate.ScrapeIssue = "not_configured";
+                                run?.RecordNote("not_configured");
+                                continue;
+                            }
+                            if (db.Entry(candidate).State == EntityState.Detached) db.Attach(candidate);
+                            yield return candidate;
+                            if (--remaining == 0) yield break;
+                        }
+                        await db.SaveChangesAsync(token);
+                        db.ChangeTracker.Clear();
+                    }
+                }
 
                 var language = library.MetadataLanguage;
                 if (string.IsNullOrWhiteSpace(language))
@@ -559,7 +602,7 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
                     language = langResp.Code == 200 && !string.IsNullOrWhiteSpace(langResp.Data?.Value) ? langResp.Data!.Value : "zh-CN";
                 }
 
-                foreach (var item in pending)
+                await foreach (var item in Pending())
                 {
                     // 连续失败达到阈值就收工：API key 失效时每条都会抛，不熔断的话整批
                     // 会在 8 分钟里静默跑完，什么都没写，界面还以为在正常推进。
@@ -574,6 +617,15 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
                         var outcome = await ScrapeOneAsync(
                             db, fs, providers, settings, _time, item, null, null, language,
                             overwrite: true, token);
+                        item.ScrapeIssue = outcome.Kind switch
+                        {
+                            ScrapeOutcomeKind.Success => null,
+                            ScrapeOutcomeKind.Unmatched => "unmatched",
+                            ScrapeOutcomeKind.NoCode => "no_code",
+                            ScrapeOutcomeKind.NotConfigured => "not_configured",
+                            _ => "provider_error",
+                        };
+                        await db.SaveChangesAsync(token);
                         switch (outcome.Kind)
                         {
                             case ScrapeOutcomeKind.Success:
@@ -595,6 +647,11 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
                     catch (Exception ex) when (ex is not OperationCanceledException)
                     {
                         // 单条失败不影响整批；条目保持 Pending 以便下次重试。
+                        var reason = ex is HttpRequestException { StatusCode: System.Net.HttpStatusCode.TooManyRequests }
+                            ? "rate_limited" : "provider_error";
+                        db.ChangeTracker.Clear();
+                        await db.MediaItems.Where(i => i.Id == item.Id)
+                            .ExecuteUpdateAsync(u => u.SetProperty(i => i.ScrapeIssue, reason), token);
                         run?.RecordFailure(ex.Message);
                     }
                     await Task.Delay(250, token);
@@ -827,6 +884,7 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
             Mark("tmdb_id");
         }
 
+        item.ScrapeIssue = null;
         item.Status = MediaItemStatus.Matched;
         if (overwrite) item.MetadataProvider = source;
         if (confidence is not null) item.MatchConfidence = Math.Clamp(confidence.Value, 0, 1);

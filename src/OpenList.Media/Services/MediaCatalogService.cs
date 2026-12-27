@@ -233,7 +233,11 @@ public sealed class MediaCatalogService : IMediaCatalogService
             .Where(s => s.UserId == user.Id)
             .ToListAsync(ct);
 
-        var continueWatching = states
+        var progressIds = states.Where(s => s.ProgressSeconds > 0 && !s.Watched).Select(s => s.ItemId).ToList();
+        var unavailable = (await _db.MediaFiles.AsNoTracking().Where(f => progressIds.Contains(f.ItemId))
+            .GroupBy(f => f.ItemId).Where(group => !group.Any(f => f.Availability != MediaAvailability.Missing))
+            .Select(group => group.Key).ToListAsync(ct)).ToHashSet();
+        var continueWatching = states.Where(s => !unavailable.Contains(s.ItemId))
             .Where(s => s.ProgressSeconds > 0 && !s.Watched && byId.ContainsKey(s.ItemId))
             .OrderByDescending(s => s.LastPlayedAt ?? s.UpdatedAt)
             .Take(take)

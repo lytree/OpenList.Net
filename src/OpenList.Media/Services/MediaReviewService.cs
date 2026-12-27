@@ -106,6 +106,10 @@ public sealed class MediaReviewService : IMediaReviewService
         }
 
         item.FieldOwnersJson = MediaFieldOwners.Serialize(owners);
+        item.Provenance = MediaProvenance.Manual;
+        _db.Add(new MediaMaintenanceEvidence { ItemId = item.Id, Kind = "manual_review" });
+        if (req.Overview is not null && item.Overview?.Length == 0)
+            _db.Add(new MediaMaintenanceEvidence { ItemId = item.Id, Kind = "manual_clear", FieldKey = "overview" });
         item.MatchConfidence = 1;
         item.Status = MediaItemStatus.Matched;
         item.UpdatedAt = _time.GetUtcNow();

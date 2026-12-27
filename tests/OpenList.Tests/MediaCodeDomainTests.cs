@@ -315,7 +315,7 @@ public class MediaCodeDomainTests
         await Assert.That(await ctx.MediaFiles.CountAsync()).IsEqualTo(3);
         await Assert.That(await ctx.MediaItems.CountAsync()).IsEqualTo(3);
 
-        // 续跑：新一轮把 A/B 遍历完（C 已在源目录消失），收尾时才清理 C。
+        // 续跑：新一轮把 A/B 遍历完（C 已不在源目录）。
         var resumed = await MediaScanSession.CreateAsync(ctx, fs: null!, 1, root, MediaLibraryType.Mixed);
         await resumed.FlushAsync(
         [
@@ -324,10 +324,11 @@ public class MediaCodeDomainTests
         ], now);
         var changes = await resumed.FinalizeAsync(sidecars: null, now);
 
-        // C 消失 = 1 个文件记录 + 1 个空条目，两处都计入 Removed。
-        await Assert.That(changes.Removed).IsEqualTo(2);
-        await Assert.That(await ctx.MediaFiles.CountAsync()).IsEqualTo(2);
-        await Assert.That(await ctx.MediaItems.CountAsync()).IsEqualTo(2);
+        // 扫描收尾不再自动移除任何文件或条目（失联判定与确认清理走审查流程）：
+        // C 的记录连同未来可能的个人数据原样保留，Removed 恒为 0。
+        await Assert.That(changes.Removed).IsEqualTo(0);
+        await Assert.That(await ctx.MediaFiles.CountAsync()).IsEqualTo(3);
+        await Assert.That(await ctx.MediaItems.CountAsync()).IsEqualTo(3);
     }
 
     [Test]

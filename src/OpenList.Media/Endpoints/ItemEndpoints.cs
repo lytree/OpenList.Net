@@ -53,13 +53,13 @@ internal static class ItemEndpoints
             static PlaybackLocation Empty() => new() { FileStates = [] };
             if (string.IsNullOrWhiteSpace(request.Path)) return Results.Ok(Resp<PlaybackLocation>.Ok(Empty()));
             var path = MediaLibraryService.NormalizePath(request.Path);
-            var file = await db.MediaFiles.AsNoTracking().FirstOrDefaultAsync(f => f.Path == path, ct);
+            var file = await db.MediaFiles.AsNoTracking().Where(f => f.Availability != MediaAvailability.Missing).FirstOrDefaultAsync(f => f.Path == path, ct);
             if (file is null) return Results.Ok(Resp<PlaybackLocation>.Ok(Empty()));
             var item = await db.MediaItems.AsNoTracking().FirstOrDefaultAsync(i => i.Id == file.ItemId, ct);
             var user = principal.ToUser();
             if (item is null || !await libraries.CanSeeItemAsync(user, item, ct))
                 return Results.Ok(Resp<PlaybackLocation>.Ok(Empty()));
-            var firstFileId = await db.MediaFiles.AsNoTracking().Where(f => f.ItemId == item.Id)
+            var firstFileId = await db.MediaFiles.AsNoTracking().Where(f => f.Availability != MediaAvailability.Missing).Where(f => f.ItemId == item.Id)
                 .OrderBy(f => f.Path).Select(f => f.Id).FirstOrDefaultAsync(ct);
             long progress = 0;
             List<UserMediaFileState> rows = [];
@@ -127,6 +127,27 @@ internal static class ItemEndpoints
         // GET /api/media/items/{id}
         g.MapGet("/items/{id:long}", async (long id, ClaimsPrincipal principal, IMediaLibraryService libraries) =>
             Results.Ok(await libraries.GetItemAsync(id, principal.ToUser()))).AllowAnonymous();
+
+        g.MapGet("/items/{id:long}/missing", async (long id, ClaimsPrincipal principal,
+            IMediaLibraryService libraries, OpenListDbContext db, CancellationToken ct) =>
+        {
+            var user = principal.ToUser();
+            var item = await libraries.GetItemAsync(id, user, ct);
+            if (item.Code != 200 || item.Data is null) return Results.Ok(Resp.Fail("item not found", 404));
+            var files = await db.MediaFiles.AsNoTracking()
+                .Where(f => f.ItemId == id && f.Availability == MediaAvailability.Missing)
+                .OrderBy(f => f.Path).ToListAsync(ct);
+            var verdicts = new Dictionary<long, MediaRetentionVerdict>();
+            if (files.Count > 0 && user.IsAdmin())
+                await MediaRetentionPolicy.EvaluateAsync(db, [item.Data], _ => false, ct: ct, fileVerdicts: verdicts);
+            return Results.Ok(Resp<object>.Ok(files.Select(file => new
+            {
+                fileId = user.IsAdmin() ? (long?)file.Id : null,
+                name = System.IO.Path.GetFileName(file.Path),
+                disposition = verdicts.GetValueOrDefault(file.Id)?.Disposition.ToString(),
+                reasons = verdicts.GetValueOrDefault(file.Id)?.Reasons,
+            })));
+        }).AllowAnonymous();
 
         // GET /api/media/items/{id}/files
         g.MapGet("/items/{id:long}/files", async (long id, ClaimsPrincipal principal, IMediaLibraryService libraries) =>

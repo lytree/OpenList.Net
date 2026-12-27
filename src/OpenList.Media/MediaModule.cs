@@ -111,6 +111,7 @@ public static class MediaModule
         services.AddScoped<IMediaFollowService, MediaFollowService>();
         // 想看（库外作品清单）与「想看 → 下载」：下载那层只依赖离线下载底座，不认识具体工具。
         services.AddScoped<IMediaWantService, MediaWantService>();
+        services.AddScoped<EpisodeDownloadService>();
         services.AddScoped<IMediaDownloadService, MediaDownloadService>();
         // RSS 订阅入库（0.9.4）：安全抓取、候选去重、自动下载 / 整理 / 扫描核对。
         services.AddSingleton<IRssHostResolver, SystemRssHostResolver>();
@@ -119,7 +120,8 @@ public static class MediaModule
         // 找资源：只要配置了索引站就能用，返回结果只用于填充下载 URL，不落库。
         services.AddScoped<IResourceSearchService, ResourceSearchService>();
         // 数据清理：孤儿行 / 重复文件 / 单条删除 / 回收站。文件操作走 IFileSystemService + 内部系统身份。
-        services.AddScoped<IMediaCleanupService, MediaCleanupService>();
+        services.AddScoped<MediaCleanupService>();
+        services.AddScoped<IMediaCleanupService>(sp => sp.GetRequiredService<MediaCleanupService>());
         // 批量整理：模板预览、分组确认、执行与撤销（按批次 / 分组 / 明细持久化）。
         services.AddScoped<IMediaOrganizeService, MediaOrganizeService>();
         // 用户自定义标签：建 / 删 / 合并 / 条目标签，读取按可见条目统计。

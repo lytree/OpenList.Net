@@ -604,6 +604,83 @@ namespace OpenList.Migrations.Sqlite.Migrations
                     b.ToTable("x_authn_credentials", (string)null);
                 });
 
+            modelBuilder.Entity("OpenList.Media.Domain.EpisodeDownload", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Episode")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("ExpectedRunId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("ItemId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("LibraryId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTimeOffset?>("ReadyAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("RequestId")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ResourceRef")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("RetryRequestId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Season")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Stage")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("TargetPath")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("TaskId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Tool")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("TransferId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("UserId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Version")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId", "RequestId")
+                        .IsUnique();
+
+                    b.HasIndex("ItemId", "Season", "Episode")
+                        .IsUnique()
+                        .HasFilter("\"Stage\" <> 'completed'");
+
+                    b.HasIndex("LibraryId", "ItemId", "Season", "Episode", "Stage");
+
+                    b.ToTable("x_episode_downloads", (string)null);
+                });
+
             modelBuilder.Entity("OpenList.Media.Domain.ExtractionIssue", b =>
                 {
                     b.Property<long>("Id")
@@ -862,6 +939,38 @@ namespace OpenList.Migrations.Sqlite.Migrations
                     b.ToTable("x_media_library_profiles", (string)null);
                 });
 
+            modelBuilder.Entity("OpenList.Media.Domain.MediaDecision", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Input")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("RequestId")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Result")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("UserId")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId", "RequestId")
+                        .IsUnique();
+
+                    b.ToTable("x_media_decisions", (string)null);
+                });
+
             modelBuilder.Entity("OpenList.Media.Domain.MediaDownload", b =>
                 {
                     b.Property<long>("Id")
@@ -946,8 +1055,14 @@ namespace OpenList.Migrations.Sqlite.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER");
 
+                    b.Property<int>("Availability")
+                        .HasColumnType("INTEGER");
+
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("TEXT");
+
+                    b.Property<int?>("Disposition")
+                        .HasColumnType("INTEGER");
 
                     b.Property<int?>("DurationSeconds")
                         .HasColumnType("INTEGER")
@@ -957,12 +1072,24 @@ namespace OpenList.Migrations.Sqlite.Migrations
                         .HasColumnType("INTEGER")
                         .HasJsonPropertyName("item_id");
 
+                    b.Property<string>("LastVerifiedRunId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset?>("MissingSince")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("Path")
                         .IsRequired()
                         .HasColumnType("TEXT");
 
                     b.Property<string>("Resolution")
                         .HasColumnType("TEXT");
+
+                    b.Property<string>("RetentionReasons")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("Revision")
+                        .HasColumnType("INTEGER");
 
                     b.Property<bool>("ScrapeEnabled")
                         .ValueGeneratedOnAdd()
@@ -979,6 +1106,8 @@ namespace OpenList.Migrations.Sqlite.Migrations
 
                     b.HasIndex("Path")
                         .IsUnique();
+
+                    b.HasIndex("ItemId", "Availability");
 
                     b.ToTable("x_media_files", (string)null);
                 });
@@ -1127,8 +1256,17 @@ namespace OpenList.Migrations.Sqlite.Migrations
                         .HasColumnType("TEXT")
                         .HasJsonPropertyName("poster_path");
 
+                    b.Property<int>("Provenance")
+                        .HasColumnType("INTEGER");
+
                     b.Property<double?>("Rating")
                         .HasColumnType("REAL");
+
+                    b.Property<long>("Revision")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("ScrapeIssue")
+                        .HasColumnType("TEXT");
 
                     b.Property<long?>("SeriesId")
                         .HasColumnType("INTEGER")
@@ -1297,6 +1435,32 @@ namespace OpenList.Migrations.Sqlite.Migrations
                         .IsUnique();
 
                     b.ToTable("x_media_libraries", (string)null);
+                });
+
+            modelBuilder.Entity("OpenList.Media.Domain.MediaMaintenanceEvidence", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("FieldKey")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("ItemId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("RecordedAt")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ItemId");
+
+                    b.ToTable("x_media_maintenance_evidence", (string)null);
                 });
 
             modelBuilder.Entity("OpenList.Media.Domain.MediaOperation", b =>
@@ -1691,6 +1855,9 @@ namespace OpenList.Migrations.Sqlite.Migrations
                         .HasColumnType("TEXT")
                         .HasJsonPropertyName("published_at");
 
+                    b.Property<DateTimeOffset?>("ReadyAt")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("Reason")
                         .HasMaxLength(64)
                         .HasColumnType("TEXT");
@@ -1751,6 +1918,9 @@ namespace OpenList.Migrations.Sqlite.Migrations
                     b.Property<DateTimeOffset>("UpdatedAt")
                         .HasColumnType("TEXT")
                         .HasJsonPropertyName("updated_at");
+
+                    b.Property<string>("VerifiedRunId")
+                        .HasColumnType("TEXT");
 
                     b.Property<string>("Version")
                         .HasMaxLength(32)
@@ -1875,7 +2045,16 @@ namespace OpenList.Migrations.Sqlite.Migrations
                     b.Property<int>("Added")
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("Coverage")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("Error")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("FailureCode")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("FailurePath")
                         .HasColumnType("TEXT");
 
                     b.Property<DateTimeOffset?>("FinishedAt")
@@ -1886,8 +2065,23 @@ namespace OpenList.Migrations.Sqlite.Migrations
                         .HasColumnType("INTEGER")
                         .HasJsonPropertyName("library_id");
 
+                    b.Property<int>("MissingCount")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("ProtectedCount")
+                        .HasColumnType("INTEGER");
+
                     b.Property<int>("Removed")
                         .HasColumnType("INTEGER");
+
+                    b.Property<int>("ReviewCount")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("RunId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Scope")
+                        .HasColumnType("TEXT");
 
                     b.Property<DateTimeOffset>("StartedAt")
                         .HasColumnType("TEXT")
@@ -1903,6 +2097,8 @@ namespace OpenList.Migrations.Sqlite.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("LibraryId");
+
+                    b.HasIndex("LibraryId", "RunId");
 
                     b.ToTable("x_media_scan_logs", (string)null);
                 });
@@ -2334,6 +2530,15 @@ namespace OpenList.Migrations.Sqlite.Migrations
                     b.HasOne("OpenList.Media.Domain.MediaLibrary", null)
                         .WithOne()
                         .HasForeignKey("OpenList.Media.Domain.LibraryProfile", "LibraryId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("OpenList.Media.Domain.MediaMaintenanceEvidence", b =>
+                {
+                    b.HasOne("OpenList.Media.Domain.MediaItem", null)
+                        .WithMany()
+                        .HasForeignKey("ItemId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });

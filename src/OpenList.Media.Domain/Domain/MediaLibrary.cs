@@ -86,6 +86,14 @@ public sealed class MediaLibrary
 /// </summary>
 public sealed class MediaScanLog
 {
+    public string? RunId { get; set; }
+    public string? Scope { get; set; }
+    public string? Coverage { get; set; }
+    public string? FailureCode { get; set; }
+    public string? FailurePath { get; set; }
+    public int MissingCount { get; set; }
+    public int ProtectedCount { get; set; }
+    public int ReviewCount { get; set; }
     /// <summary>扫描记录主键。</summary>
     public long Id { get; set; }
     /// <summary>所属媒体库 id。</summary>

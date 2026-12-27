@@ -31,7 +31,8 @@ export function episodeGroups<T extends { id: number; path: string }>(files: T[]
   const groups = new Map<string, T[]>()
   for (const file of files) {
     const parts = episodeNumbers(file.path.split("/").pop() ?? "")
-    const key = parts ? `S${parts.season}E${parts.episode}` : `file-${file.id}`
+    const independent = /(?:^|[ ._-])(?:part|cd|disc|pt)[ ._-]*\d+|trailer|extra|花絮|预告/i.test(file.path.split("/").pop() ?? "")
+    const key = parts && !independent ? `S${parts.season}E${parts.episode}` : `file-${file.id}`
     const group = groups.get(key)
     if (group) group.push(file)
     else groups.set(key, [file])

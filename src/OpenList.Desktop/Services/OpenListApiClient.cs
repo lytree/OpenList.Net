@@ -31,7 +31,7 @@ public sealed class InitStatusDto
 /// OpenList HTTP API 客户端：登录/登出。
 /// 鉴权用裸 token（服务端约定不带 Bearer 前缀）。
 /// </summary>
-public sealed class OpenListApiClient : IDisposable
+public sealed partial class OpenListApiClient : IDisposable
 {
     private readonly HttpClient _http;
     private string? _token;

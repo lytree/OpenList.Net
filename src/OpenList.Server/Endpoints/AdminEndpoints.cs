@@ -37,6 +37,11 @@ public static class AdminEndpoints
         g.MapGet("/storage/list", async (IStorageService svc) =>
             Results.Ok(await svc.ListAsync()));
 
+        // GET /admin/storage/runtime -> Resp<List<StorageRuntimeSnapshot>>（批量运行时快照）。
+        // 只读进程内状态：不主动加载挂载、不访问远程盘、不包含驱动 Addition 或原始异常。
+        g.MapGet("/storage/runtime", async (IStorageService svc, CancellationToken ct) =>
+            Results.Ok(await svc.ListRuntimeAsync(ct)));
+
         g.MapGet("/storage/capacity", async (long id, bool? refresh, IStorageService svc,
             MountService mounts, StorageCapacityService capacity, CancellationToken ct) =>
         {
@@ -44,7 +49,7 @@ public static class AdminEndpoints
             if (result.Data is not { } storage)
                 return Resp<CapacitySnapshot>.Fail(result.Message, result.Code);
             if (storage.Disabled) return Resp<CapacitySnapshot>.Ok(new("disabled"));
-            if (!mounts.Mounted.TryGetValue(storage.MountPath, out var driver))
+            if (mounts.FindMountedDriver(storage.MountPath) is not { } driver)
                 return Resp<CapacitySnapshot>.Ok(new("failed"));
             if (driver is not OpenList.Core.Drivers.IStorageCapacityProvider provider)
                 return Resp<CapacitySnapshot>.Ok(new("unknown"));

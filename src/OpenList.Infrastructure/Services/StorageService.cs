@@ -63,6 +63,17 @@ public sealed class StorageService : IStorageService
     }
 
     /// <summary>
+    /// 批量读取全部存储的挂载运行时快照（配置 + 挂载 + 最近访问），不触发任何挂载/访问动作。
+    /// </summary>
+    public async Task<Resp<List<StorageRuntimeSnapshot>>> ListRuntimeAsync(CancellationToken ct = default)
+    {
+        var list = await _db.Storages.AsNoTracking()
+            .OrderBy(s => s.Order).ThenBy(s => s.Id)
+            .ToListAsync(ct);
+        return Resp<List<StorageRuntimeSnapshot>>.Ok(list.Select(_mount.GetSnapshot).ToList());
+    }
+
+    /// <summary>
     /// 按 Id 获取单个存储（含驱动名称）。
     /// </summary>
     public async Task<Resp<StorageWithDriver>> GetAsync(long id, CancellationToken ct = default)

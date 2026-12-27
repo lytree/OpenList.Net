@@ -68,6 +68,37 @@
       "disabled": "已禁用"
     }
   },
+  "runtime": {
+    "config": "配置",
+    "mount": "挂载",
+    "access": "最近访问",
+    "reason": "脱敏原因",
+    "enabled": "已启用",
+    "disabled": "已禁用",
+    "generation": "代次",
+    "mount_state": {
+      "pending": "待加载",
+      "mounted": "已挂载",
+      "unknown_driver": "未知驱动",
+      "no_filesystem": "无文件系统",
+      "failed": "挂载失败"
+    },
+    "access_state": {
+      "unknown": "未验证",
+      "ok": "正常",
+      "failed": "最近访问失败"
+    },
+    "reason_codes": {
+      "init_failed": "初始化失败",
+      "invalid_config": "配置无效",
+      "timeout": "超时",
+      "access_denied": "权限被拒",
+      "network_error": "网络错误",
+      "cancelled": "已取消",
+      "not_found": "路径不存在",
+      "access_failed": "访问失败"
+    }
+  },
   "other": {
     "start_load_success": "已开始加载",
     "load_all": "全部重新加载",

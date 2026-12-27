@@ -11,6 +11,9 @@ public interface IFileSystemService
 {
     /// <summary>列出目录内容。</summary>
     Task<Resp<FsListResp>> ListAsync(FsListReq req, User user, CancellationToken ct = default);
+
+    Task<Resp<FsListResp>> ListForScanAsync(FsListReq req, User user, CancellationToken ct = default)
+        => ListAsync(req, user, ct);
     /// <summary>获取单个文件/目录的详细信息（含下载直链）。</summary>
     Task<Resp<FsGetResp>> GetAsync(FsGetReq req, User user, CancellationToken ct = default);
     /// <summary>创建目录。</summary>
@@ -192,6 +195,7 @@ public sealed class LinkResp
 /// </summary>
 public sealed class OfflineDownloadReq
 {
+    [JsonIgnore] public string? DisplayName { get; set; }
     /// <summary>要下载的 URL 列表。</summary>
     [JsonPropertyName("urls")]
     public List<string> Urls { get; set; } = [];

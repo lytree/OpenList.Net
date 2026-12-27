@@ -1087,6 +1087,23 @@ public sealed class MediaRssService : IMediaRssService
     {
         var progressResp = await _scans.GetProgressAsync(libraryId, ct);
         var state = progressResp.Data?.State ?? "idle";
+        if (c.ReadyAt is { } ready && state != "running")
+        {
+            var latest = await _db.MediaScanLogs.AsNoTracking().Where(l => l.LibraryId == libraryId)
+                .OrderByDescending(l => l.Id).FirstOrDefaultAsync(ct);
+            if (latest is { Coverage: "complete", Scope: "full", RunId: not null } && latest.StartedAt >= ready)
+            {
+                c.VerifiedRunId = latest.RunId;
+                await _db.SaveChangesAsync(ct);
+                return "completed";
+            }
+            if (progressResp.Data?.StartedAt is { } started && started < ready)
+            {
+                await TriggerScanAsync(c, libraryId, ct);
+                return "running";
+            }
+            if (state == "completed" && progressResp.Data?.RunId != null) return "running";
+        }
 
         if (state == "idle")
         {
@@ -1135,7 +1152,9 @@ public sealed class MediaRssService : IMediaRssService
         var stageDir = c.StageDirectory ?? string.Empty;
         var prefix = stageDir.TrimEnd('/') + "/";
         var fileIds = await _db.MediaFiles.AsNoTracking()
-            .Where(f => f.Path.StartsWith(prefix))
+            .Where(f => f.Path.StartsWith(prefix) && f.Availability != MediaAvailability.Missing &&
+                (c.VerifiedRunId == null || f.LastVerifiedRunId == c.VerifiedRunId) &&
+                _db.MediaItems.Any(i => i.Id == f.ItemId && i.LibraryId == libraryId))
             .Select(f => f.Id)
             .ToListAsync(ct);
         if (fileIds.Count == 0)
@@ -1319,7 +1338,9 @@ public sealed class MediaRssService : IMediaRssService
             var ids = expected.Select(i => i.FileId ?? 0).ToArray();
             var actual = await (from file in _db.MediaFiles.AsNoTracking()
                                 join item in _db.MediaItems on file.ItemId equals item.Id
-                                where ids.Contains(file.Id) && item.LibraryId == libraryId
+                                where ids.Contains(file.Id) && item.LibraryId == libraryId &&
+                                    file.Availability != MediaAvailability.Missing &&
+                                    (c.VerifiedRunId == null || file.LastVerifiedRunId == c.VerifiedRunId)
                                 select new { file.Id, file.Path, file.ItemId }).ToDictionaryAsync(f => f.Id, ct);
             if (expected.Count > 0 && expected.All(i => i.FileId is long id &&
                     actual.TryGetValue(id, out var file) && file.Path == i.Target))
@@ -1336,7 +1357,8 @@ public sealed class MediaRssService : IMediaRssService
                 expected = files.Select(f => f.Relative).Where(MediaOrganizeNaming.IsVideoFile).ToArray();
             }
             var indexed = await _db.MediaFiles.AsNoTracking()
-                .Where(f => f.Path.StartsWith(prefix) &&
+                .Where(f => f.Availability != MediaAvailability.Missing &&
+                    (c.VerifiedRunId == null || f.LastVerifiedRunId == c.VerifiedRunId) && f.Path.StartsWith(prefix) &&
                     _db.MediaItems.Any(i => i.Id == f.ItemId && i.LibraryId == libraryId))
                 .Select(f => new { f.Path, f.ItemId }).ToListAsync(ct);
             var paths = indexed.ToLookup(f => f.Path, StringComparer.Ordinal);
@@ -1373,6 +1395,8 @@ public sealed class MediaRssService : IMediaRssService
     private async Task TriggerScanAsync(MediaRssCandidate c, long libraryId, CancellationToken ct)
     {
         var now = _time.GetUtcNow();
+        if (c.ScanStartedAt == null || c.ReadyAt == null) c.ReadyAt = now;
+        c.VerifiedRunId = null;
         var resp = await _scans.StartAsync(libraryId, SystemActor, ct);
         if (resp.Code == RespCodes.Ok || resp.Code == RespCodes.Conflict)
         {

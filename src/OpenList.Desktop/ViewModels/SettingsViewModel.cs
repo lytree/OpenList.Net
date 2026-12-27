@@ -21,6 +21,22 @@ public partial class SettingsViewModel : ViewModelBase
     private readonly OpenListCoreService _core;
     private readonly LogEventBus _log;
     private readonly OpenListApiClient _api;
+    [ObservableProperty] private string _mpvTarget = "";
+
+    [RelayCommand(IncludeCancelCommand = true)]
+    private async Task PlayMpvAsync(CancellationToken ct)
+    {
+        try
+        {
+            var parts = MpvTarget.Split('/');
+            if (parts.Length != 2) throw new FormatException();
+            await _api.PlayWithMpvAsync(long.Parse(parts[0]), long.Parse(parts[1]), ct);
+            StatusText = Localizer.Get("set.mpvSaved");
+        }
+        catch (OperationCanceledException) { }
+        catch (ApiException ex) { StatusText = ex.Message; }
+        catch (Exception) { StatusText = Localizer.Get("set.mpvFailed"); }
+    }
     private readonly DatabaseMigrationService _migration;
     private readonly RcloneService _rclone;
 

@@ -896,7 +896,7 @@ internal static class ClientMediaEndpoints
         if (fileId == 0) fileId = Parse(id, 'd');
         if (fileId > 0)
         {
-            var file = await db.MediaFiles.AsNoTracking().FirstOrDefaultAsync(f => f.Id == fileId, ct);
+            var file = await db.MediaFiles.AsNoTracking().Where(f => f.Availability != MediaAvailability.Missing).FirstOrDefaultAsync(f => f.Id == fileId, ct);
             if (file is null) return (null, null);
             var owner = (await libs.GetItemAsync(file.ItemId, user, ct)).Data;
             return owner is null ? (null, null) : (owner, file);

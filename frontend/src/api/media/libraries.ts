@@ -56,6 +56,9 @@ export type MediaScanProgress = MediaScanStats & {
 
 /** 扫描历史行（映射 x_media_scan_logs）。 */
 export interface MediaScanLog extends MediaScanStats {
+  missingCount?: number
+  protectedCount?: number
+  reviewCount?: number
   id: number
   library_id: number
   task_id?: string | null

@@ -24,6 +24,10 @@ export default defineComponent({
   name: "FileListRows",
   props: {
     objs: { type: Array as PropType<Obj[]>, default: () => [] },
+    fullPath: Function as PropType<(obj: Obj) => string>,
+    mediaLabel: Function as PropType<(obj: Obj) => string>,
+    focused: Function as PropType<(obj: Obj) => boolean>,
+    openMedia: Function as PropType<(obj: Obj) => void>,
     /** 已选中的行标识（普通目录为文件名，搜索结果为完整路径）。 */
     selected: { type: Array as PropType<string[]>, default: () => [] },
     selectable: { type: Boolean, default: true },
@@ -48,7 +52,7 @@ export default defineComponent({
           return (
             <div
               key={rowKey}
-              data-result-path={obj.path}
+              data-result-path={props.fullPath?.(obj) ?? obj.path} style={props.focused?.(obj) ? {outline:"2px solid var(--ol-primary)"} : undefined}
               tabindex={-1}
               class={{ "ol-row": true, "is-selected": checked }}
               onClick={() => emit("open", obj)}
@@ -68,7 +72,11 @@ export default defineComponent({
               )}
               <ThumbIcon class="ol-row-icon" obj={obj} size={36} iconSize={20} />
               <div class="ol-row-main">
-                <div class="ol-row-name"><FileName obj={obj} /></div>
+                <div class="ol-row-name"><FileName obj={obj} />
+                  {props.mediaLabel?.(obj) && <button type="button" onClick={e => {
+                    e.stopPropagation()
+                    props.openMedia?.(obj)
+                  }}>{props.mediaLabel(obj)}</button>}</div>
                 {props.showLocation && directory && (
                   <div class="ol-row-location" title={directory}>{directory}</div>
                 )}

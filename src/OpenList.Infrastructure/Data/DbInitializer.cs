@@ -345,7 +345,7 @@ public static class DbInitializer
         await using var cmd = conn.CreateCommand();
         // SQLite: query sqlite_master; PostgreSQL: query information_schema.
         cmd.CommandText = isPostgres
-            ? "SELECT 1 FROM information_schema.tables WHERE table_name = @t LIMIT 1;"
+            ? "SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = @t LIMIT 1;"
             : "SELECT name FROM sqlite_master WHERE type='table' AND name=@t;";
         var p = cmd.CreateParameter();
         p.ParameterName = "@t";
@@ -364,7 +364,7 @@ public static class DbInitializer
     /// 判断指定列是否已存在。PostgreSQL 查询 information_schema.columns；SQLite 使用
     /// PRAGMA table_info 读取列名。
     /// </summary>
-    private static async Task<bool> ColumnExistsAsync(
+    internal static async Task<bool> ColumnExistsAsync(
         OpenListDbContext db, string table, string column, bool isPostgres, CancellationToken ct)
     {
         var conn = db.Database.GetDbConnection();
@@ -372,7 +372,7 @@ public static class DbInitializer
         if (isPostgres)
         {
             // PostgreSQL: query information_schema.columns.
-            cmd.CommandText = "SELECT 1 FROM information_schema.columns WHERE table_name = @t AND column_name = @c LIMIT 1;";
+            cmd.CommandText = "SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = @t AND column_name = @c LIMIT 1;";
             var pt = cmd.CreateParameter();
             pt.ParameterName = "@t";
             pt.Value = table;

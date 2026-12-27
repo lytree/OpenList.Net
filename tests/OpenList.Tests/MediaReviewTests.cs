@@ -47,11 +47,14 @@ public class MediaReviewTests
         });
         await h.Db.SaveChangesAsync();
 
-        var resp = await h.Service.CorrectAsync(item.Id, new MediaCorrectReq { Title = "对的标题", Year = 2024 }, Admin);
+        var resp = await h.Service.CorrectAsync(item.Id, new MediaCorrectReq { Title = "对的标题", Year = 2024, Overview = "" }, Admin);
 
         await Assert.That(resp.Code).IsEqualTo(200);
         var saved = await h.Db.MediaItems.FirstAsync(i => i.Id == item.Id);
         await Assert.That(saved.Title).IsEqualTo("对的标题");
+        await Assert.That(saved.Provenance).IsEqualTo(MediaProvenance.Manual);
+        await Assert.That(await h.Db.Set<MediaMaintenanceEvidence>()
+            .AnyAsync(e => e.ItemId == item.Id && e.Kind == "manual_clear" && e.FieldKey == "overview")).IsTrue();
         await Assert.That(saved.Year).IsEqualTo(2024);
         await Assert.That(saved.MatchConfidence).IsEqualTo(1d);
         var owners = MediaFieldOwners.Parse(saved.FieldOwnersJson);

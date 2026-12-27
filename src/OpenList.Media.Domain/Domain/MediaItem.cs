@@ -3,6 +3,17 @@ using System.Text.Json.Serialization;
 
 namespace OpenList.Media.Domain;
 
+public enum MediaAvailability { Unverified, Available, Missing }
+
+public sealed class MediaMaintenanceEvidence
+{
+    public long Id { get; set; }
+    public long ItemId { get; set; }
+    public string Kind { get; set; } = "";
+    public string? FieldKey { get; set; }
+    public DateTimeOffset RecordedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
 /// <summary>
 /// 媒体条目的刮削匹配状态。
 /// </summary>
@@ -25,6 +36,9 @@ public enum MediaItemStatus : int
 /// </summary>
 public sealed class MediaItem
 {
+    [JsonIgnore] public string? ScrapeIssue { get; set; }
+    [JsonIgnore] public Abstractions.MediaProvenance Provenance { get; set; }
+    [JsonIgnore] public long Revision { get; set; }
     [System.ComponentModel.DataAnnotations.Schema.NotMapped]
     [JsonPropertyName("card_title")]
     public string? CardTitle { get; set; }
@@ -122,6 +136,12 @@ public sealed class MediaItem
 /// </summary>
 public sealed class MediaFile
 {
+    public MediaAvailability Availability { get; set; }
+    public DateTimeOffset? MissingSince { get; set; }
+    [JsonIgnore] public string? LastVerifiedRunId { get; set; }
+    [JsonIgnore] public long Revision { get; set; }
+    [JsonIgnore] public Abstractions.MediaRetentionDisposition? Disposition { get; set; }
+    [JsonIgnore] public string? RetentionReasons { get; set; }
     /// <summary>媒体文件主键。</summary>
     public long Id { get; set; }
     /// <summary>所属媒体条目 id。</summary>

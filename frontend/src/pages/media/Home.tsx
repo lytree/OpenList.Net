@@ -273,7 +273,7 @@ export default defineComponent({
       sections.value = order
       localStorage.setItem("media.home.order", order.join(","))
     }
-    const hidden = ref(localStorage.getItem("media.home.hidden")?.split(",").filter(Boolean) ?? [])
+    const hidden = ref([...new Set((localStorage.getItem("media.home.hidden")?.split(",") ?? []).filter(key => defaults.includes(key)))])
     function toggleSection(key: string) {
       hidden.value = hidden.value.includes(key) ? hidden.value.filter(k => k !== key) : [...hidden.value, key]
       localStorage.setItem("media.home.hidden", hidden.value.join(","))

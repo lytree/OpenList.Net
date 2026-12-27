@@ -10,6 +10,8 @@ public interface IStorageService
 {
     /// <summary>分页获取存储列表。</summary>
     Task<Resp<PageResp<StorageWithDriver>>> ListAsync(CancellationToken ct = default);
+    /// <summary>批量读取全部存储的挂载运行时快照（只读内存，不触发重载或远程访问）。</summary>
+    Task<Resp<List<StorageRuntimeSnapshot>>> ListRuntimeAsync(CancellationToken ct = default);
     /// <summary>按 id 获取单个存储。</summary>
     Task<Resp<StorageWithDriver>> GetAsync(long id, CancellationToken ct = default);
     /// <summary>创建新存储挂载。</summary>

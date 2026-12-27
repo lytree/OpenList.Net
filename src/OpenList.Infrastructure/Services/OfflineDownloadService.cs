@@ -51,6 +51,16 @@ public sealed class OfflineDownloadService : IOfflineDownloadService, IOfflineDo
     }
 
     /// <summary>
+    /// Stable key for reconciling a submitted task without storing its URL in the caller's journal.
+    /// </summary>
+    public static string DownloadKey(long userId, string toolKey, string target, string url)
+    {
+        var identity = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new
+            { Id = userId, toolKey, path = target.TrimEnd('/'), url = url.Trim() });
+        return "download:" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(identity));
+    }
+
+    /// <summary>
     /// Create one download task per URL and return their ids.
     /// </summary>
     public async Task<Resp<OfflineDownloadResp>> AddAsync(OfflineDownloadReq req, User user, CancellationToken ct = default)
@@ -89,8 +99,7 @@ public sealed class OfflineDownloadService : IOfflineDownloadService, IOfflineDo
                 ? ""
                 : Path.Combine(await ResolveTempRootAsync(), Guid.NewGuid().ToString("N"));
             // 目录由实际运行的任务创建，重复提交复用原任务时不产生空目录。
-            var identity = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new
-                { user.Id, toolKey, path = req.Path.TrimEnd('/'), url = u });
+
 
             var payload = new OfflineDownloadPayload
             {
@@ -104,8 +113,8 @@ public sealed class OfflineDownloadService : IOfflineDownloadService, IOfflineDo
             };
             var options = new TaskCreateOptions
             {
-                Name = u,
-                DedupeKey = "download:" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(identity)),
+                Name = req.DisplayName ?? u,
+                DedupeKey = DownloadKey(user.Id, toolKey, req.Path, u),
                 OwnerId = user.Id,
                 Payload = TaskRecoveryJson.Serialize(payload),
             };
