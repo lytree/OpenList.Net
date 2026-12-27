@@ -132,3 +132,35 @@ describe("播放失败横幅与换版本", () => {
     expect(player.emitted("retry")).toHaveLength(1)
   })
 })
+
+describe("移除自动联播", () => {
+  it.each([true, false])("文件结束只记完成、不跳转或关闭（hasNext=%s）", async (hasNext) => {
+    localStorage.setItem("media.autoNext", "true")
+    localStorage.setItem("preview_video_auto_next", "true")
+    vi.useFakeTimers()
+    try {
+      const player = mount(MediaPlayer, { props: { ...props, hasNext, hasPrev: true } })
+      const stage = player.findComponent({ name: "VideoJsStage" })
+      expect(player.find(".ol-player-action input[type=checkbox]").exists()).toBe(false)
+      stage.vm.$emit("ended")
+      await nextTick()
+      vi.advanceTimersByTime(15000)
+      await nextTick()
+      expect(player.emitted("completed")).toEqual([[]])
+      expect(player.emitted("ended")).toBeUndefined()
+      expect(player.emitted("next")).toBeUndefined()
+      expect(player.emitted("close")).toBeUndefined()
+      expect(player.find(".ol-next-countdown").exists()).toBe(false)
+      stage.vm.$emit("ended")
+      expect(player.emitted("completed")).toHaveLength(1)
+      stage.vm.$emit("next")
+      stage.vm.$emit("prev")
+      expect(player.emitted("next")).toEqual([[]])
+      expect(player.emitted("prev")).toEqual([[]])
+    } finally {
+      vi.useRealTimers()
+      localStorage.removeItem("media.autoNext")
+      localStorage.removeItem("preview_video_auto_next")
+    }
+  })
+})

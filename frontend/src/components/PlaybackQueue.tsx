@@ -8,7 +8,6 @@ import { moveInArray } from "~/utils/mediaCatalog"
 
 type Entry = Pick<MediaItem, "id" | "title">
 export const queue = ref<Entry[]>([])
-export const repeatQueue = ref(false)
 const showQueue = ref(false)
 export const queueCurrent = ref(0)
 export function clearQueue() {
@@ -81,7 +80,6 @@ export default defineComponent({
               onClick={() => queue.value = moveInArray(queue.value, i, i + 1)}>↓</UiButton>
             <UiButton size="small" onClick={() => queue.value.splice(i, 1)}>{t("media.q_remove")}</UiButton>
           </footer>)}
-          <label><input type="checkbox" checked={repeatQueue.value} onChange={() => repeatQueue.value = !repeatQueue.value} /> {t("media.q_repeat")}</label>
           <footer>
             <UiButton onClick={clearQueue}>{t("media.q_clear")}</UiButton>
             {user.isLogin && <>

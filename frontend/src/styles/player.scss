@@ -1313,13 +1313,13 @@ body:has(.ol-mediaplayer.is-web-fullscreen) { overflow: hidden; }
   bottom: 56px;
 }
 
-.ol-play-layout, .ol-episode-tools, .ol-next-countdown {
+.ol-play-layout, .ol-episode-tools {
   display: flex;
   align-items: center;
   gap: 8px;
 }
 .ol-play-layout { color: white; min-width: 0; }
-.ol-play-layout select, .ol-player-action, .ol-episode-tools input, .ol-episode-tools button, .ol-next-countdown button {
+.ol-play-layout select, .ol-player-action, .ol-episode-tools input, .ol-episode-tools button {
   color: inherit;
   background: transparent;
   border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
@@ -1335,14 +1335,6 @@ body:has(.ol-mediaplayer.is-web-fullscreen) { overflow: hidden; }
 .ol-episode-tools { padding: 8px; flex-wrap: wrap; }
 .ol-episode-tools input[type="search"] { flex: 1; }
 .ol-episode-tools input[type="range"] { width: 100%; }
-.ol-next-countdown {
-  position: absolute; inset: auto 16px 88px auto; z-index: 12;
-  background: #15171dec; color: white; padding: 10px; border-radius: 12px;
-  display: flex; align-items: center; gap: 12px; max-width: calc(100% - 32px); box-sizing: border-box;
-  button { color: inherit; cursor: pointer; white-space: nowrap; }
-  button:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-  button:last-child { flex-shrink: 0; }
-}
 .ol-player-action { white-space: nowrap; font-size: 12px; cursor: pointer; }
 .ol-mediaplayer-bar .ol-player-action {
   display: inline-flex;

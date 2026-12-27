@@ -163,3 +163,13 @@ describe("VideoPreview 剧院模式", () => {
     expect(second.emitted("theaterChange")).toEqual([[false]])
   })
 })
+
+it("视频结束不自动访问同目录下一文件，手动下一项仍可用", async () => {
+  const calls: number[] = []
+  const preview = mountPreview({ playlistPlay: (index: number) => calls.push(index) })
+  const stage = preview.getComponent({ name: "VideoJsStage" })
+  stage.vm.$emit("ended")
+  expect(calls).toEqual([])
+  stage.vm.$emit("next")
+  expect(calls).toEqual([2])
+})

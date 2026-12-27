@@ -8,7 +8,7 @@ import type { DanmakuSettings } from "./types"
  * 应该共用同一份设置（在详情页调小了字号，回文件预览不该又变大）。做成单例
  * 比给两个播放器各传一份 props 更省事，也不会出现两份状态打架。
  *
- * 键名与 `preview_video_auto_next` / `video_autoplay` 一样用 snake_case 平铺存。
+ * 键名与 `video_autoplay` 一样用 snake_case 平铺存。
  */
 const STORAGE_KEY = "player_danmaku"
 

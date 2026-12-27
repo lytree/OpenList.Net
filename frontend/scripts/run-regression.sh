@@ -389,7 +389,7 @@ round_phone() {
 }
 
 round_playlist_queue() {
-  say "round: playlist-queue (F 播放列表整单连播)"
+  say "round: playlist-queue (F 播放列表逐项手动切换)"
   local dir root
   dir="$(round_dir playlist-queue)"; mkdir -p "$dir"
   browser_round_preflight "F/playlist-queue" || return 1

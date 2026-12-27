@@ -33,15 +33,15 @@ import MediaPlayer from "./MediaPlayer"
  * 播放列表详情页 —— `/media/playlists/:id`。
  *
  * 三个职责：排序（走 `POST /items/reorder`，传**完整新顺序**，后端对未列出的成员做
- * 「保持相对顺序追加到末尾」的兜底）、移出、以及**整单连播**。
+ * 「保持相对顺序追加到末尾」的兜底）、移出、以及**从首项播放及手动切换**。
  *
- * 连播的队列是两层的（条目 → 文件）：一个条目可能由多个分片文件组成，
+ * 播放队列是两层的（条目 → 文件）：一个条目可能由多个分片文件组成，
  * 「下一集」在同一项内是下一片、在项边界上是下一条。这个推进规则抽在
  * `utils/mediaCatalog` 的 `nextQueuePos` / `prevQueuePos` 里，被单测钉住。
  *
- * 为什么在本页播而不再跳详情页：队列语义（上一集/下一集/自动连播）只有持有
+ * 为什么在本页播而不再跳详情页：队列语义（上一集/下一集/手动切换）只有持有
  * **完整条目顺序**的地方才能实现，详情页只知道自己那一条。进度写回与详情页同一套
- * 口径（10 秒节流 + 关播放器/离开页面兜底），条目标看过仍然交给 `ended`。
+ * 口径（10 秒节流 + 关播放器/离开页面兜底），条目标看过仍然交给 `completed`。
  */
 
 export default defineComponent({
@@ -292,20 +292,10 @@ export default defineComponent({
       if (current && playingFiles.value.every(entry => watchedFiles.has(entry.id))) {
         // 看完：标记 watched 且进度清零，避免「看完了还从 47 分钟续播」
         void mediaUpdateState(current, { watched: true, progress_seconds: 0 }).then((resp) => {
-          // 角标当场生效：否则要等下次进页面才变成「已看」，连播的成就感就断了
+          // 角标当场生效：否则要等下次进页面才变成「已看」，观看状态会滞后
           if (resp.code === 200 && resp.data) states.value = { ...states.value, [current]: resp.data }
         })
       }
-    }
-
-    async function onEnded() {
-      const step = nextPos.value
-      if (step) {
-        await playAt(step.item, step.file)
-        return
-      }
-      closePlayer()
-      if (items.value.length > 0) toast.success(t("media.playlist_finished"))
     }
 
     const next = () => {
@@ -505,7 +495,6 @@ export default defineComponent({
                 playerSrc.value = link.data.url
                 return true
               }}
-              onEnded={() => void onEnded()}
               onClose={closePlayer}
             />
           ) : null}
@@ -538,7 +527,7 @@ export default defineComponent({
                     <div class="ol-media-queue-sub">
                       {item.year ? <span>{item.year}</span> : null}
                       {item.code ? <span class="ol-media-code">{item.code}</span> : null}
-                      {/* 已看角标：状态按页批量取一次，播完当场翻转（见 onEnded） */}
+                      {/* 已看角标：状态按页批量取一次，播完当场翻转（见 onCompleted） */}
                       {stateOf(item.id)?.watched ? (
                         <span class="ol-media-queue-badge is-watched">{t("media.watched_count")}</span>
                       ) : null}

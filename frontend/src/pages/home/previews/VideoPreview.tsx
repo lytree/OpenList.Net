@@ -274,7 +274,6 @@ export default defineComponent({
         onPaused={playback.pause}
         onSeek={playback.seek}
         onCompleted={playback.complete}
-        onEnded={playNext}
         refreshSource={retryPlayback}
         onDanmakuSaved={() => { if (location.value) void loadDanmaku({ path: props.path } as MediaFile) }}
       />

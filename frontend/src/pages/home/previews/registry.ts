@@ -323,7 +323,7 @@ export function guessObjType(name: string, typeExts: TypeExtMap = {}): ObjType {
   return ObjType.UNKNOWN
 }
 
-/** 可连播的媒体类型：图片与视频（音频没有「上一张/下一张」语义，不进队列）。 */
+/** 可手动切换的媒体类型：图片与视频（音频没有「上一张/下一张」语义，不进队列）。 */
 export type MediaKind = "image" | "video"
 
 /** 媒体队列条目所需的最小字段：列表里的 `Obj` 与 `fs/get` 的 `FsGetData` 都满足。 */
@@ -333,7 +333,7 @@ export interface MediaPlaylistItem {
   is_dir?: boolean
 }
 
-/** 判定条目是否属于某类可连播媒体：后端类型与可配置扩展名任一命中即可。 */
+/** 判定条目是否属于某类可手动切换媒体：后端类型与可配置扩展名任一命中即可。 */
 export function isMediaKind(
   obj: MediaPlaylistItem,
   kind: MediaKind | "audio",

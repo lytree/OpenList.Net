@@ -81,6 +81,7 @@ export interface LibraryPreferences {
   subtitle: string
   fit: FitMode
   card: string
+  /** Legacy import/API compatibility only; automatic continuation is disabled. */
   autoNext: boolean
 }
 
@@ -120,7 +121,7 @@ export function makeField(overrides: Partial<LibraryFieldConfig> = {}): LibraryF
 }
 
 export function defaultPreferences(): LibraryPreferences {
-  return { audio: "", subtitle: "", fit: "contain", card: "{title}", autoNext: true }
+  return { audio: "", subtitle: "", fit: "contain", card: "{title}", autoNext: false }
 }
 
 /** 兼容后端旧数据 / 导入文件的宽松输入形态。 */
@@ -137,7 +138,7 @@ export function normalizeProfile(data: LibraryProfileInput): LibraryProfile {
     revision: Number(data.revision) || 0,
     offline: data.offline ?? true,
     fields: Array.isArray(data.fields) ? data.fields.map((field) => makeField(field)) : [],
-    preferences: { ...defaultPreferences(), ...(data.preferences ?? {}) },
+    preferences: { ...defaultPreferences(), ...(data.preferences ?? {}), autoNext: false },
   }
 }
 

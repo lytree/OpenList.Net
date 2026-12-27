@@ -14,7 +14,7 @@ import { formatDuration, humanSize } from "~/utils/format"
 import { episodeGaps, episodeNumbers as numbers } from "~/utils/mediaCatalog"
 import { failureMessageKey } from "~/components/player/playbackInfo"
 
-/** 三个视频入口共用布局与连播控制，父页面负责资源定位和导航。 */
+/** 三个视频入口共用布局和手动切换，播放完成仅记录当前文件。 */
 export type { PlayerSubtitleTrack }
 
 export default defineComponent({
@@ -30,8 +30,7 @@ export default defineComponent({
     startAt: { type: Number, default: 0 },
     /**
      * 进播放器是否自动播放。
-     * 列表连播/切集时由父组件传 `true`：用户的点击已经提供了激活上下文，
-     * 下一集（以及手动切集）落地就开始播，而不是停在首帧等用户再点一次。
+     * 用户手动打开或切集时由父组件传 `true`：本文件起播，不会自动切到下一文件。
      */
     autoplay: { type: Boolean, default: false },
     poster: { type: String, default: "" },
@@ -93,7 +92,6 @@ export default defineComponent({
     seek: () => true,
     paused: (_seconds: number) => true,
     completed: () => true,
-    ended: () => true,
     /** 用户点了「下一集」浮层或控制条按钮（父组件决定跳文件还是跳条目）。 */
     next: () => true,
     /** 控制条里的上一集。 */
@@ -252,28 +250,13 @@ export default defineComponent({
         .filter(({ episode }) => episode.name.toLowerCase().includes(search.value.trim().toLowerCase()))
       return reverse.value ? list.reverse() : list
     })
-    const autoNext = ref((localStorage.getItem("media.autoNext") ?? localStorage.getItem("preview_video_auto_next")) !== "false")
-    const countdown = ref(0)
-    let timer: number | undefined
-    function cancelNext() {
-      window.clearInterval(timer)
-      countdown.value = 0
-    }
+    const finished = ref(false)
     function ended() {
-      cancelNext()
+      if (finished.value) return
+      finished.value = true
       emit("completed")
-      if (!props.hasNext) return emit("ended")
-      if (!autoNext.value) return
-      countdown.value = 8
-      timer = window.setInterval(() => {
-        if (--countdown.value <= 0) {
-          cancelNext()
-          emit("ended")
-        }
-      }, 1000)
     }
-    watch([() => props.src, () => props.filePath, () => props.nextLabel, () => props.hasNext], cancelNext)
-    onUnmounted(cancelNext)
+    watch([() => props.src, () => props.filePath], () => { finished.value = false })
     const episodeNumber = computed(() =>
       rows.value.findIndex(episode => episode.active) + 1,
     )
@@ -282,7 +265,7 @@ export default defineComponent({
       const list = episodeList.value
       const current = list?.querySelector<HTMLElement>(".is-active")
       if (!list?.clientHeight || !current) return
-      // 只滚动列表，避免连播时把详情页一起卷走。
+      // 只滚动列表，避免手动切换时把详情页一起卷走。
       const offset = current.getBoundingClientRect().top - list.getBoundingClientRect().top
       if (offset < 0 || offset + current.offsetHeight > list.clientHeight) {
         list.scrollTop += offset - (list.clientHeight - current.offsetHeight) / 2
@@ -473,26 +456,20 @@ export default defineComponent({
                 webFullscreen.value = false
                 theater.value = open
               }}
-              onPrev={() => { cancelNext(); emit("prev") }}
-              onNext={() => { cancelNext(); emit("next") }}
+              onPrev={() => emit("prev")}
+              onNext={() => emit("next")}
               onDanmakuSaved={(path: string) => emit("danmakuSaved", path)}
               onLoaded={onLoaded}
               onProgress={onProgress}
               onSeek={() => emit("seek")}
               onEnded={ended}
               onPaused={(seconds: number) => emit("paused", seconds)}
-              onProgressResume={cancelNext}
+              onProgressResume={() => { finished.value = false }}
               onError={(code: string, alternatives?: string[]) =>
                 showProblem(t("media.play_failed_reason", { reason: t(failureMessageKey(code)) }), true, { code, alternatives })
               }
               onQualityFallback={() => showProblem(t("media.quality_fallback"), false)}
             />
-            {countdown.value > 0 && <div class="ol-next-countdown">
-              <button type="button" onClick={() => { cancelNext(); emit("ended") }}>
-                {props.nextLabel || t("media.next_episode")} · {countdown.value}s
-              </button>
-              <button type="button" onClick={cancelNext}>{t("global.cancel")}</button>
-            </div>}
             {/* 片头 5 秒标题卡：覆盖在画面上方，CSS 动画自己淡出。 */}
             {showTitleCard.value ? (
               <div class="ol-mediaplayer-titlecard">
@@ -500,8 +477,8 @@ export default defineComponent({
               </div>
             ) : null}
             {/* 结束前 10 秒的「下一集」：点了立即切（不等播完）。 */}
-            {showNextOverlay.value && !countdown.value ? (
-              <button type="button" class="ol-mediaplayer-next" onClick={() => { cancelNext(); emit("next") }}>
+            {showNextOverlay.value && !finished.value ? (
+              <button type="button" class="ol-mediaplayer-next" onClick={() => emit("next")}>
                 <span class="ol-mediaplayer-next-kicker">{t("media.next_episode")}</span>
                 {props.nextLabel ? (
                   <span class="ol-mediaplayer-next-name">{props.nextLabel}</span>
@@ -561,7 +538,7 @@ export default defineComponent({
                         .join(" ")}
                       title={episode.name}
                       aria-current={episode.active ? "true" : undefined}
-                      onClick={() => { cancelNext(); if (window.innerWidth <= 1100) foldPanel(true); episode.select() }}
+                      onClick={() => { if (window.innerWidth <= 1100) foldPanel(true); episode.select() }}
                     >
                       <span class="ol-player-episode-index">
                         {String(index + 1).padStart(2, "0")}
@@ -633,12 +610,6 @@ export default defineComponent({
             {details.value && <div class="ol-file-details">{props.filePath} · {formatDuration(duration.value, "")}</div>}
             {hasEpisodeList.value && <button ref={panelToggle} class="ol-player-action" type="button" aria-expanded={!folded.value}
               onClick={() => foldPanel(!folded.value)}>{t("global.playlist")}</button>}
-            {props.hasNext && <label class="ol-player-action"><input type="checkbox" checked={autoNext.value}
-              onChange={() => {
-                autoNext.value = !autoNext.value
-                localStorage.setItem("media.autoNext", String(autoNext.value))
-                if (!autoNext.value) cancelNext()
-              }} /> {t("media.auto_continue")}</label>}
             {props.externalPlayers.length > 0 ? (
               <UiDropdown
                 trigger="click"

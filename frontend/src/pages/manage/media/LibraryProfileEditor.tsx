@@ -182,7 +182,7 @@ export default defineComponent({
       }
       return {
         fields: fields as Partial<LibraryFieldConfig>[],
-        preferences: prefs === undefined ? undefined : { ...defaultPreferences(), ...(prefs as Partial<LibraryPreferences>) },
+        preferences: prefs === undefined ? undefined : { ...defaultPreferences(), ...(prefs as Partial<LibraryPreferences>), autoNext: false },
         offline: typeof raw.offline === "boolean" ? raw.offline : undefined,
       }
     }
@@ -233,8 +233,6 @@ export default defineComponent({
             <label>{t("media.pref_card")} <input value={p.preferences.card} maxlength={256}
               placeholder="{title}"
               onInput={e => p.preferences.card = (e.target as HTMLInputElement).value} /></label>
-            <label><input type="checkbox" checked={p.preferences.autoNext}
-              onChange={() => p.preferences.autoNext = !p.preferences.autoNext} /> {t("media.pref_auto_next")}</label>
             <p class="ol-field-help">{t("media.pref_card_hint")}</p>
           </fieldset>
 

@@ -1,4 +1,4 @@
-import { queue, repeatQueue, queueCurrent } from "~/components/PlaybackQueue"
+import { queue, queueCurrent } from "~/components/PlaybackQueue"
 import ItemFields from "./ItemFields"
 import { computed, defineComponent, onMounted, onUnmounted, ref, watch } from "vue"
 import { useRoute, useRouter } from "vue-router"
@@ -171,7 +171,7 @@ export default defineComponent({
 
     /**
      * 统一播放控制器（与资源库视频预览共用）：观看会话、节流进度写回与片长/拖动计数。
-     * 详情页只保留「哪个文件在播、播完切到哪一集」的业务编排和本地状态的乐观更新。
+     * 详情页只保留「哪个文件在播、手动切到哪一集」的业务编排和本地状态的乐观更新。
      */
     const playback = usePlaybackController({
       loggedIn: () => user.isLogin,
@@ -489,15 +489,6 @@ export default defineComponent({
       }
     }
 
-    function onEnded() {
-      // 自动连播下一集（按后端返回的文件顺序）
-      const index = files.value.findIndex((file) => file.id === playing.value?.id)
-      const next = files.value[adjacent(files.value, index, 1)]
-      if (next) void play(next)
-      else if (hasNext.value) onNext()
-      else closePlayer()
-    }
-
     onUnmounted(() => {
       generation++
       playback.finish()
@@ -592,13 +583,13 @@ export default defineComponent({
     const previousItem = computed(() => {
       if (route.query.start !== "queue") return seriesNeighbor(-1)
       const i = queue.value.findIndex(row => row.id === itemId.value)
-      return i < 0 ? null : queue.value[i - 1] ?? (repeatQueue.value ? queue.value.at(-1) : null)
+      return i < 0 ? null : queue.value[i - 1] ?? null
     })
 
     const queued = computed(() => {
       if (route.query.start !== "queue") return null
       const i = queue.value.findIndex(x => x.id === itemId.value)
-      return i < 0 ? null : queue.value[i + 1] ?? (repeatQueue.value ? queue.value[0] : null)
+      return i < 0 ? null : queue.value[i + 1] ?? null
     })
     const hasNext = computed(() => Boolean(nextFile.value || queued.value || (route.query.start !== "queue" && nextSeriesItem.value)))
     const hasPrev = computed(() => Boolean(prevFile.value || previousItem.value))
@@ -876,7 +867,7 @@ export default defineComponent({
             onPaused={onPaused}
             onDuration={onDuration}
             onSeek={onSeek}
-            onCompleted={onCompleted} onEnded={onEnded}
+            onCompleted={onCompleted}
             onPrev={onPrev}
             onNext={onNext}
             versions={playingVersions.value}
@@ -1095,7 +1086,7 @@ export default defineComponent({
               onPaused={onPaused}
               onDuration={onDuration}
               onSeek={onSeek}
-              onCompleted={onCompleted} onEnded={onEnded}
+              onCompleted={onCompleted}
               onPrev={onPrev}
               onNext={onNext}
               versions={playingVersions.value}

@@ -87,7 +87,9 @@ try {
   await page.locator(".ol-mediaplayer video").waitFor()
   await page.waitForFunction(()=>document.querySelector(".ol-mediaplayer video")?.currentTime>0)
   await page.locator(".ol-mediaplayer video").evaluate(v=>{v.pause(); v.dispatchEvent(new Event("ended"))})
-  await page.locator(".ol-next-countdown button").last().click()
+  await page.waitForTimeout(9000)
+  assert.equal(await page.locator(".ol-next-countdown").count(),0)
+  assert.ok(await page.locator(".ol-mediaplayer video").count())
   await until(async()=> (await api(endpoint+"/file-states")).some(f=>f.file_id===files[0].id && f.watched))
   assert.equal((await api(endpoint+"/state")).watched,false)
   for (const width of [390,768,1366,1920]) {

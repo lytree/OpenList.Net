@@ -31,7 +31,7 @@ const plugin = {
  load(id){if(id==="\0"+entry)return code},
  configureServer(server){server.middlewares.use(async(req,res,next)=>{
   if(req.url?.split("?")[0]!==qaPath)return next()
-  const html='<!doctype html><html lang="zh"><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><div id="app"></div><script>window.OPENLIST_CONFIG={api:location.origin};localStorage.setItem("lang","zh");document.documentElement.classList.add("dark");localStorage.setItem("media.panel.folded","false");localStorage.setItem("media.autoNext","false")</script><script type="module" src="/@id/__x00__'+entry+'"></script></html>'
+  const html='<!doctype html><html lang="zh"><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><div id="app"></div><script>window.OPENLIST_CONFIG={api:location.origin};localStorage.setItem("lang","zh");document.documentElement.classList.add("dark");localStorage.setItem("media.panel.folded","false");localStorage.setItem("media.autoNext","true")</script><script type="module" src="/@id/__x00__'+entry+'"></script></html>'
   res.setHeader("Content-Type","text/html; charset=utf-8");res.end(await server.transformIndexHtml(qaPath,html))
  })}
 }

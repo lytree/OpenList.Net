@@ -4,7 +4,7 @@ import { join } from "node:path"
 import { tmpdir } from "node:os"
 
 /**
- * 播放列表「整单连播」的真机验收（docs §39）。
+ * 播放列表「逐项手动播放」的真机验收（docs §39）。
  *
  * 用法（前置：隔离后端 + DistDir 指向 $PWD + /ping 可用）：
  *   BASE=http://127.0.0.1:5011 ADMIN_PASS=e2e12345 node scripts/verify-playlist-queue.mjs
@@ -12,11 +12,11 @@ import { tmpdir } from "node:os"
  * 装置自带（临时目录里两个目录各一个 mp4 + NFO），不依赖 gen_fixtures.py ——
  * 这条链路只关心「队列推进」，不需要 TMDB 或复杂的维度数据。
  *
- * 覆盖：播放全部 → 队列位置/高亮 → 下一集/上一集 → ended 自动连播 → 播完收尾 →
+ * 覆盖：从首项播放 → 队列位置/高亮 → 下一集/上一集 → ended 停留当前项 → 播完收尾 →
  * 中文界面下的同一套控件（顺带验 zh 字典真的被加载、Element Plus 也跟着换语言）。
  *
  * 为什么要手动 dispatch `ended`：装置里的 mp4 是占位文件，浏览器永远播不到结尾，
- * 而「自动连播」是本功能的核心分支，只能靠事件驱动来验证。
+ * 结束不切换的分支用事件驱动来验证。
  */
 
 const BASE = process.env.BASE || "http://127.0.0.1:5011"
@@ -39,7 +39,7 @@ const browser = await chromium.launch({ channel: "msedge", headless: true })
  * 装置里的「视频」必须是**真能解码**的文件。
  *
  * 第一版用了 2 KB 的占位 `.mp4`：`MediaPlayer` 的 `onError` 会把 `<video>` 换成错误占位，
- * 于是页面上根本没有 video 元素 —— 「自动连播」那条断言连事件都发不出去（表现为超时，
+ * 于是页面上根本没有 video 元素 —— 结束停留那条断言连事件都发不出去（表现为超时，
  * 而不是断言失败，很容易被误读成功能坏了）。这里用 canvas + MediaRecorder 现录一段
  * 1.2 秒的 webm，扫出来的条目就有可播放的源。
  *
@@ -203,12 +203,12 @@ check(
   JSON.stringify((detail.data?.items ?? []).map((it) => it.title)),
 )
 
-// ---------- 3. UI：播放全部 → 队列位置 ----------
+// ---------- 3. UI：从首项播放 → 队列位置 ----------
 await page.goto(`${BASE}/media/playlists/${playlistId}`, { waitUntil: "networkidle" })
 await page.waitForSelector(".ol-media-queue-row", { timeout: 10000 })
 
-const playAll = page.locator(".ol-media-title-row button", { hasText: "Play all" })
-check("工具栏有「播放全部」", (await playAll.count()) === 1)
+const playAll = page.locator(".ol-media-title-row button", { hasText: "Play from first" })
+check("工具栏有「从首项播放」", (await playAll.count()) === 1)
 // 播之前一条都没看过：角标是"真状态"，不是无条件渲染的装饰
 check("播前没有「已看」角标", (await page.locator(".ol-media-queue-badge").count()) === 0)
 await playAll.click()
@@ -257,10 +257,7 @@ check(
   await page.locator(".ol-media-queue-nav span[title='Previous'] button").isDisabled(),
 )
 
-// ---------- 5. ended 自动连播 + 播完收尾 ----------
-// 装置是真能解码的 webm，但**不靠自然播完**：1.2 秒的片子要 play() + 等 ended，
-// 在 headless 里对自动播放策略和计时都敏感。这里直接派发 ended（它就是这个分支的触发源），
-// 断言只关心「队列有没有往前推」。
+// ---------- 5. 播完停留当前项，手动下一项仍可用 ----------
 const fireEnded = async () => {
   await page.waitForFunction(() => document.querySelector(".ol-mediaplayer video")?.readyState >= 2)
   await page.locator(".ol-mediaplayer video").evaluate(element => {
@@ -268,24 +265,19 @@ const fireEnded = async () => {
     element.dispatchEvent(new Event("ended"))
   })
 }
-await fireEnded()
-await page.locator(".ol-next-countdown").waitFor({ timeout: 2500 })
-check("连播倒计时出现", await page.locator(".ol-next-countdown").isVisible())
-await page.waitForFunction(
-  () => document.querySelector(".ol-media-queue-pos")?.textContent?.trim() === "2 / 2",
-  null,
-  { timeout: 10000 },
-)
-check("播完自动进下一条", (await posText()) === "2 / 2", await posText())
 
 await fireEnded()
-await page.waitForSelector(".ol-mediaplayer", { state: "detached", timeout: 10000 })
-check("最后一条播完关闭播放器", (await page.locator(".ol-mediaplayer").count()) === 0)
-const finishMsg = await page.getByText("Reached the end of the playlist", { exact: true }).last().innerText({ timeout: 3500 }).catch(() => "")
-check("给出「播完了」提示", finishMsg.includes("Reached the end of the playlist"), finishMsg)
-check("播完后没有残留高亮", (await page.locator(".ol-media-queue-row.is-playing").count()) === 0)
-
-// 两条都播完了：角标要当场出现（不等刷新页面）—— 状态是 onEnded 里回写的
+await page.waitForTimeout(9000)
+check("第一项播完仍停在当前文件", (await posText()) === "1 / 2", await posText())
+check("无自动连播倒计时", (await page.locator(".ol-next-countdown").count()) === 0)
+await page.locator(".ol-media-queue-nav span[title='Next'] button").click()
+await page.waitForFunction(() => document.querySelector(".ol-media-queue-pos")?.textContent?.trim() === "2 / 2")
+check("手动下一项 → 2 / 2", (await posText()) === "2 / 2", await posText())
+await fireEnded()
+await page.waitForTimeout(9000)
+check("最后一项播完也保留播放器", (await page.locator(".ol-mediaplayer").count()) === 1)
+check("最后一项播完保持高亮", (await page.locator(".ol-media-queue-row.is-playing").count()) === 1)
+// 两条都播完了：角标要当场出现（不等刷新页面）—— 状态是 onCompleted 里回写的
 await page
   .waitForFunction(() => document.querySelectorAll(".ol-media-queue-badge").length === 2, null, {
     timeout: 10000,
@@ -345,19 +337,19 @@ await page.waitForSelector(".ol-media-queue-row", { timeout: 10000 })
 
 // ---------- 6. 中文界面下的同一套控件 ----------
 // 直接写 localStorage 再刷新：语言切换器本身在 BasicLayout 里，属于 M0 的既有能力，
-// 这里要验的是「zh 字典被加载 + 连播控件有中文」。
+// 这里要验的是「zh 字典被加载 + 手动切换控件有中文」。
 await page.evaluate(() => localStorage.setItem("lang", "zh"))
 await page.reload({ waitUntil: "networkidle" })
 await page.waitForSelector(".ol-media-queue-row", { timeout: 10000 })
 check("html lang = zh", (await page.evaluate(() => document.documentElement.lang)) === "zh")
 check(
-  "按钮变成「播放全部」",
-  (await page.locator(".ol-media-title-row button", { hasText: "播放全部" }).count()) === 1,
+  "按钮变成「从首项播放」",
+  (await page.locator(".ol-media-title-row button", { hasText: "从首项播放" }).count()) === 1,
 )
 check("没有裸 key 上屏", !(await page.locator(".ol-media-title-row").innerText()).includes("media."))
-await page.locator(".ol-media-title-row button", { hasText: "播放全部" }).click()
+await page.locator(".ol-media-title-row button", { hasText: "从首项播放" }).click()
 await page.waitForSelector(".ol-mediaplayer", { timeout: 10000 })
-check("中文态也能连播", (await posText()) === "1 / 2", await posText())
+check("中文态也能从首项播放", (await posText()) === "1 / 2", await posText())
 const stopText = await page.locator(".ol-mediaplayer-close-label").last().innerText()
 check("播放器按钮已中文化", stopText.includes("关闭播放器"), stopText)
 

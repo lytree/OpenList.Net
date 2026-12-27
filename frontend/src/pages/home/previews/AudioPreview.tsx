@@ -69,10 +69,6 @@ export default defineComponent({
             src={props.src}
             controls={true}
             autoplay={autoplay}
-            onEnded={() => {
-              if (autoplay && !loop.value && props.trackIndex >= 0 && props.trackIndex + 1 < props.trackCount)
-                emit("trackChange", props.trackIndex + 1)
-            }}
             onLoadedmetadata={() => {
               if (audioRef.value) audioRef.value.playbackRate = rate.value
             }}

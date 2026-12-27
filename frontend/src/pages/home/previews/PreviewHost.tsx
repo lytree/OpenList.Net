@@ -212,7 +212,7 @@ export default defineComponent({
     }
 
     /** 播放列表导航：改 URL 的 `path`，与视频播放器原来的切集方式一致。 */
-    // 只将连播意图传给目标文件，普通打开图片时保持静止。
+    // 只将手动起播意图传给目标文件，普通打开图片时保持静止。
     const playingPath = ref("")
     watch(() => props.path, path => {
       if (path !== playingPath.value) playingPath.value = ""
