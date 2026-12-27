@@ -1,5 +1,6 @@
 import MediaActions from "./MediaActions"
 import { defineComponent, nextTick, onMounted, onUnmounted, ref, watch, type PropType } from "vue"
+import { formatDuration } from "~/utils/format"
 import { useRoute } from "vue-router"
 import { Star, StarFilled, VideoCamera, VideoPlay } from "~/ui/icons"
 import { UiCheckbox, UiEmpty, UiIcon, UiTag } from "~/ui"
@@ -35,6 +36,7 @@ export default defineComponent({
      * 每条目的已看秒数（`UserMediaState.progress_seconds`）。
      * 只有「继续观看」这类上下文才有值；有值时卡片左下角显示「已看 N 分钟」。
      */
+    durationSeconds: { type: Object as PropType<Record<number, number>>, default: () => ({}) },
     progressSeconds: {
       type: Object as PropType<Record<number, number>>,
       default: () => ({}),
@@ -174,6 +176,7 @@ export default defineComponent({
           {props.items.map((item) => {
             const fav = favoriteSet.has(item.id)
             const selected = selectedSet.has(item.id)
+            const duration = props.durationSeconds[item.id] ?? 0
             const progress = show("progress") ? props.progressSeconds[item.id] ?? 0 : 0
             const year = show("year") && item.year
             const code = show("code") && item.code
@@ -259,6 +262,8 @@ export default defineComponent({
                   {!props.selectable && <button type="button" class="ol-card-actions" aria-label={t("media.q_options")}
                     onClick={e => { e.stopPropagation(); stopPreview(); actions.value = item }}>•••</button>}
                   {show("rating") && item.rating && !props.removeLabel && !props.selectable ? <span class="ol-media-rating">★ {item.rating.toFixed(1)}</span> : null}
+                  {duration > 0 && progress > 0 && <progress class="ol-watch-progress"
+                    aria-label={t("media.state_progress")} max={duration} value={Math.min(duration, progress)} />}
                   {progress > 0 ? (
                     <span class="ol-media-progress">
                       {t("media.minutes_value", { minutes: Math.max(1, Math.round(progress / 60)) })}
@@ -289,7 +294,11 @@ export default defineComponent({
                 <div class="ol-media-card-sub">
                   <span class="ol-media-card-meta-line">
                     {year ? <span>{year}</span> : null}
-                    {year && code ? <span class="ol-media-dot">·</span> : null}
+                    {duration > 0 && <>
+                      {year && <span class="ol-media-dot">·</span>}
+                      <span>{formatDuration(duration)}</span>
+                    </>}
+                    {(year || duration > 0) && code ? <span class="ol-media-dot">·</span> : null}
                     {code ? <span class="ol-media-code">{code}</span> : null}
                   </span>
                   {show("status") && statusTag(item) ? (

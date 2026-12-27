@@ -1,4 +1,11 @@
 {
+  "displayed": "已展示",
+  "hide_display": "取消媒体库展示",
+  "restore_display": "恢复媒体库展示",
+  "display_hint": "仅改变媒体库展示，保留原文件和观看进度。",
+  "clear_selection": "清除选择",
+  "package": "打包下载",
+  "files_only": "请仅选择文件，目录不会递归入库。",
   "new_folder": "新建文件夹",
   "folder_name": "文件夹名",
   "rename": "重命名",

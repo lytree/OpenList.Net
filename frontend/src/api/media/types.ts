@@ -90,6 +90,7 @@ export interface UserMediaState {
   flagged: boolean
   flag_note?: string | null
   user_rating?: number | null
+  duration_seconds?: number | null
   /** 播放进度（秒）。 */
   progress_seconds: number
   last_played_at?: string | null

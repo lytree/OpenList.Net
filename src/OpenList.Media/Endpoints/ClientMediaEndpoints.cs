@@ -239,6 +239,12 @@ internal static class ClientMediaEndpoints
         // ---- 需要设备令牌 ----
         var g = root.MapGroup("");
         g.AddEndpointFilter(AuthenticateRequest);
+        g.AddEndpointFilter(async (context, next) =>
+        {
+            var db = context.HttpContext.RequestServices.GetService<OpenListDbContext>();
+            if (db != null) db.FilterMediaDisplay = true;
+            return await next(context);
+        });
 
         g.MapGet("/System/Info", () => Json(ServerInfo()));
         g.MapGet("/Users/Me", (HttpContext ctx) => Json(Account(Viewer(ctx))));

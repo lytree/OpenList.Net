@@ -48,13 +48,13 @@ const LIGHT_STEPS = [3, 5, 7, 8, 9] as const
 const DARK_TINTS: Record<number, number> = { 7: 0.26, 8: 0.16, 9: 0.12 }
 
 /** 站点没配 `main_color` 时的兜底：烟霞紫 #9D8EC7（配暮霭深紫字，5.52:1）。 */
-export const DEFAULT_BRAND = "#9d8ec7"
+export const DEFAULT_BRAND = "#7664a0"
 
 /**
  * 历史默认值（antd purple-6 / 上一版长春花紫 / 上一版靛蓝紫 / 上一版紫罗兰）：
  * 老库里存的是它们，仍映射到内置调色板，「雾白紫」升级后不会留一批亮紫站点。
  */
-const LEGACY_BRANDS = ["#722ed1", "#7d61ca", "#6564df", "#7c4dff", "#8b5cf6"]
+const LEGACY_BRANDS = ["#9d8ec7", "#722ed1", "#7d61ca", "#6564df", "#7c4dff", "#8b5cf6"]
 
 /**
  * 内置品牌色的浅/深两套阶梯（与 tokens.scss 的兜底值一一对应）。
@@ -73,13 +73,13 @@ interface BrandPalette {
 }
 
 const BUILTIN_LIGHT: BrandPalette = {
-  primary: "#9d8ec7",
+  primary: "#7664a0",
   dark2: "#8776b5",
-  steps: { 3: "#b3a4db", 5: "#c4b7de", 7: "#dcd7e8", 8: "#ede9f3", 9: "#f6f5f8" },
+  steps: { 3: "#68558f", 5: "#c4b7de", 7: "#dcd7e8", 8: "#ede9f3", 9: "#f6f5f8" },
 }
 
 const BUILTIN_DARK: BrandPalette = {
-  primary: "#b3a4db",
+  primary: "#c0b2e5",
   dark2: "#9d8ec7",
   steps: {
     3: "#c4b7e6",

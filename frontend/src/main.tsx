@@ -13,6 +13,7 @@ import "./styles/media-shell.scss"
 import "./styles/media-extra.scss"
 import "./styles/preview-extra.scss"
 import "./styles/responsive.scss"
+import "./styles/mist.scss"
 
 import App from "./App"
 import router from "./router"

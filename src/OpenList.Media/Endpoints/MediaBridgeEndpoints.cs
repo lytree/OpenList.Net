@@ -16,22 +16,64 @@ namespace OpenList.Media.Endpoints;
 
 internal static class MediaBridgeEndpoints
 {
-    internal record Selection(string[] Paths, long? FileId = null);
+    internal record Selection(string[] Paths, long? FileId = null, bool FilesOnly = false);
     internal record Confirmation(string PreviewId, string RequestId, string[] Paths);
     private record Candidate(string Path, long Size, long Stamp, string? Reason);
     private record Plan(long Owner, long LibraryId, string Root, long? FileId, long? Revision,
         string? Original, Candidate[] Rows, MountScopeSnapshot Scope);
     private static readonly MemoryCache Plans = new(new MemoryCacheOptions { SizeLimit = 128 });
 
+    internal record DisplayChange(long LibraryId, long ItemId, string Path, long Revision, bool Hidden, string RequestId);
+
+    private static async Task<Resp<object>> SetDisplayAsync(long fileId, DisplayChange input,
+        ClaimsPrincipal principal, OpenListDbContext db, IOperationMaintenanceGate gate, CancellationToken ct)
+    {
+        if (!principal.IsAdmin()) return Resp<object>.Fail("permission denied", 403);
+        if (input.RequestId is not { Length: > 0 and <= 100 } || string.IsNullOrEmpty(input.Path))
+            return Resp<object>.Fail("invalid request", 400);
+        using var maintenance = gate.TryEnterBackgroundOperation();
+        if (maintenance == null) return Resp<object>.Fail("maintenance", 409);
+        using var lease = MediaLibraryLease.TryAcquire(db, input.LibraryId);
+        if (lease == null) return Resp<object>.Fail("library busy", 409);
+
+        var owner = principal.ToUser().Id;
+        var encoded = JsonSerializer.Serialize(new { fileId, input });
+        var saved = await db.Set<MediaDecision>().AsNoTracking()
+            .SingleOrDefaultAsync(d => d.UserId == owner && d.RequestId == input.RequestId, ct);
+        if (saved != null) return saved.Input == encoded
+            ? Resp<object>.Ok(JsonSerializer.Deserialize<JsonElement>(saved.Result))
+            : Resp<object>.Fail("request conflict", 409);
+
+        var file = await db.MediaFiles.SingleOrDefaultAsync(f => f.Id == fileId && f.ItemId == input.ItemId &&
+            f.Path == input.Path && db.MediaItems.Any(i => i.Id == f.ItemId && i.LibraryId == input.LibraryId), ct);
+        if (file == null || file.Revision != input.Revision) return Resp<object>.Fail("selection changed", 409);
+        var row = await db.MediaSuppressions.SingleOrDefaultAsync(s => s.FileId == fileId, ct);
+        if (row != null && (row.ItemId != file.ItemId || row.LibraryId != input.LibraryId))
+            return Resp<object>.Fail("association changed", 409);
+        if (input.Hidden && row == null)
+            db.MediaSuppressions.Add(new() { FileId = fileId, ItemId = file.ItemId, LibraryId = input.LibraryId });
+        if (!input.Hidden && row != null) db.MediaSuppressions.Remove(row);
+        if (input.Hidden != (row != null)) file.Revision++;
+        var result = new { fileId, input.Hidden };
+        db.Add(new MediaDecision { UserId = owner, RequestId = input.RequestId, Input = encoded,
+            Result = JsonSerializer.Serialize(result) });
+        try { await db.SaveChangesAsync(ct); }
+        catch (DbUpdateConcurrencyException) { return Resp<object>.Fail("selection changed", 409); }
+        return Resp<object>.Ok(result);
+    }
+
     internal static void MapMediaBridge(this RouteGroupBuilder g)
     {
+        g.MapPost("/files/{fileId:long}/display", SetDisplayAsync);
         g.MapPost("/files/links", async (Selection input, OpenListDbContext db, CancellationToken ct) =>
         {
             if (input.Paths is not { Length: > 0 and <= 500 }) return Resp<object>.Fail("invalid selection", 400);
             var links = await (from f in db.MediaFiles.AsNoTracking()
                 join i in db.MediaItems on f.ItemId equals i.Id
                 where input.Paths.Contains(f.Path)
-                select new { f.Path, f.ItemId, fileId = f.Id, i.Title, i.LibraryId, missing = f.Availability == MediaAvailability.Missing })
+                select new { f.Path, f.ItemId, fileId = f.Id, i.Title, i.LibraryId, f.Revision,
+                    hidden = db.MediaSuppressions.Any(s => s.FileId == f.Id && s.ItemId == i.Id && s.LibraryId == i.LibraryId),
+                    missing = f.Availability == MediaAvailability.Missing })
                 .ToListAsync(ct);
             return Resp<object>.Ok(links);
         });
@@ -182,7 +224,7 @@ internal static class MediaBridgeEndpoints
         var scope = mount.CaptureScope(lib.Path, await Mounts(db, ct));
         if (scope.State != MountScopeStates.Ok) return Resp<object>.Fail("source unavailable", 409);
         Candidate[] rows;
-        if (old == null)
+        if (old == null && !input.FilesOnly)
         {
             try
             {

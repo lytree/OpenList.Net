@@ -184,6 +184,7 @@ export default defineComponent({
     /** 收藏态缓存：网格卡片上直接点星切换，不用进详情页。 */
     const favorites = ref<Set<number>>(new Set())
     /** 已看秒数（用于「继续观看」卡片左下角的提示）。 */
+    const durationMap = ref<Record<number, number>>({})
     const progressMap = ref<Record<number, number>>({})
 
     // 批量/选中刮削已迁到管理台 `/@manage/media-items`。客户访问界面只做浏览与播放：
@@ -287,6 +288,7 @@ export default defineComponent({
       loading.value = true
       firstPage.value = page.value
       favorites.value = new Set()
+      durationMap.value = {}
       progressMap.value = {}
       // 每次重置加载前记下筛选桶，返回本页时按同一桶恢复滚动位置
       scrollBucket.value = JSON.stringify({
@@ -379,6 +381,7 @@ export default defineComponent({
       if (current !== requestId || resp.code !== 200) return
       for (const row of resp.data ?? []) {
         if (row.favorite) favorites.value.add(row.item_id)
+        if (row.duration_seconds) durationMap.value[row.item_id] = row.duration_seconds
         if (row.progress_seconds > 0) progressMap.value[row.item_id] = row.progress_seconds
       }
     }
@@ -896,6 +899,7 @@ export default defineComponent({
                   hiddenFields={hiddenFields.value}
                   onChanged={stateChanged}
                   favoriteIds={canPersonalize.value ? [...favorites.value] : []}
+                  durationSeconds={durationMap.value}
                   progressSeconds={progressMap.value}
                   showFavorite={canPersonalize.value}
                   onOpen={openItem}

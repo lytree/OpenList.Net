@@ -19,7 +19,7 @@ export function useMediaSelection(refresh: () => Promise<void>) {
     const generation = ++ticket
     busy.value = true
     try {
-      const result = await writeMedia<Plan>(`libraries/${id}/selection/preview`, {paths,fileId:file})
+      const result = await writeMedia<Plan>(`libraries/${id}/selection/preview`, { paths, fileId: file, filesOnly: true })
       if (generation !== ticket) return
       if (result.code !== 200 || !result.data) return toast.error(result.message)
       plan.value = result.data
@@ -104,5 +104,5 @@ export function useMediaSelection(refresh: () => Promise<void>) {
       </UiDialogPopup></UiDialogPortal>
     </UiDialog>
   }
-  return {preview,relink,dialog,close}
+  return {preview,relink,dialog,close,busy}
 }

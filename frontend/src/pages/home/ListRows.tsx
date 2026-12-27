@@ -73,7 +73,7 @@ export default defineComponent({
               <ThumbIcon class="ol-row-icon" obj={obj} size={36} iconSize={20} />
               <div class="ol-row-main">
                 <div class="ol-row-name"><FileName obj={obj} />
-                  {props.mediaLabel?.(obj) && <button type="button" onClick={e => {
+                  {props.mediaLabel?.(obj) && <button type="button" class="ol-display-link" title={props.mediaLabel(obj)} onClick={e => {
                     e.stopPropagation()
                     props.openMedia?.(obj)
                   }}>{props.mediaLabel(obj)}</button>}</div>

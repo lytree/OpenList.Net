@@ -167,7 +167,7 @@ export default defineComponent({
                   )}
                 </div>
                 <div class="ol-grid-name"><FileName obj={obj} />
-                  {props.mediaLabel?.(obj) && <button type="button" onClick={e => {
+                  {props.mediaLabel?.(obj) && <button type="button" class="ol-display-link" title={props.mediaLabel(obj)} onClick={e => {
                     e.stopPropagation()
                     props.openMedia?.(obj)
                   }}>{props.mediaLabel(obj)}</button>}</div>

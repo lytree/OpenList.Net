@@ -1,4 +1,11 @@
 {
+  "displayed": "Shown",
+  "hide_display": "Hide in media library",
+  "restore_display": "Show in media library",
+  "display_hint": "Only visibility changes. The file and watch progress are preserved.",
+  "clear_selection": "Clear selection",
+  "package": "Download as archive",
+  "files_only": "Select files only. Folders are not expanded.",
   "new_folder": "New folder",
   "folder_name": "Folder name",
   "rename": "Rename",

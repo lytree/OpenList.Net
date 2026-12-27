@@ -26,9 +26,16 @@ import {
 } from "~/ui"
 import { VexTable, VexColumn } from "~/components/table"
 import {
-  ArrowDown,
   ArrowLeft,
   ArrowRight,
+  Close,
+  Delete,
+  Download,
+  Edit,
+  Plus,
+  Menu,
+  Picture,
+  List,
   DocumentCopy,
   Folder,
   FolderAdd,
@@ -46,7 +53,7 @@ import { useFileOps } from "~/composables/useFileOps"
 import { useShortcuts } from "~/composables/useShortcuts"
 import { useViewLayout, VIEW_MODES, type ViewMode } from "~/composables/useViewLayout"
 import FolderPickerDialog from "~/components/FolderPickerDialog"
-import DirectoryDrawer from "./DirectoryDrawer"
+
 import FileName from "./FileName"
 import FileContextMenu, { type ContextMenuItem } from "~/components/FileContextMenu"
 import FileGridView from "~/pages/home/GridView"
@@ -70,7 +77,7 @@ import { pathDir, pathSegments } from "~/utils/path"
 import { useUserStore } from "~/stores/user"
 import { mediaListLibraries } from "~/api/media"
 import { useMediaSelection } from "~/components/MediaSelection"
-import { writeMedia, type Link } from "~/api/media/workflow"
+import { requestKey, writeMedia, type Link } from "~/api/media/workflow"
 import { mediaSearchLocation } from "~/utils/mediaLinks"
 import { t } from "~/i18n"
 import type { Obj } from "~/api/types"
@@ -91,15 +98,45 @@ export default defineComponent({
     const user = useUserStore()
     const showMedia = ref(localStorage.getItem("files.showMedia") === "1")
     const associations = ref(new Map<string, Link>())
-    const selection = useMediaSelection(links)
+    const selection = useMediaSelection(async () => {
+      if (!showMedia.value) showMedia.value = true
+      else await links()
+    })
     const linkFailed = ref(false)
     function mediaLabel(obj:Obj) {
       const hit = associations.value.get(files.objPath(obj))
-      return hit ? (hit.missing ? t("media.missing_file") : hit.title) : ""
+      if (!hit) return ""
+      if (hit.hidden) return t("ops.restore_display")
+      return hit.missing ? t("media.missing_file") : t("ops.displayed") + " · " + hit.title
+    }
+    const displayPending = new Set<number>()
+    function displayAction(obj: Obj) {
+      const hit = associations.value.get(files.objPath(obj))
+      if (!hit || obj.is_dir || !user.isLogin || !writable.value) return
+      return t(hit.hidden ? "ops.restore_display" : "ops.hide_display")
+    }
+    async function toggleDisplay(obj: Obj) {
+      const hit = associations.value.get(files.objPath(obj))
+      const label = displayAction(obj)
+      if (!hit || !label || displayPending.has(hit.fileId)) return
+      displayPending.add(hit.fileId)
+      try {
+        if (!await confirm({
+          title: label, description: hit.path + " · " + t("ops.display_hint"),
+          confirmText: label, cancelText: t("global.cancel"),
+        })) return
+        const result = await writeMedia(`files/${hit.fileId}/display`, {
+          libraryId: hit.libraryId, itemId: hit.itemId, revision: hit.revision,
+          path: hit.path, hidden: !hit.hidden, requestId: requestKey(),
+        })
+        if (result.code !== 200) toast.error(result.message)
+        await links()
+      } finally { displayPending.delete(hit.fileId) }
     }
     function openMedia(obj:Obj) {
       const hit = associations.value.get(files.objPath(obj))
       if (!hit) return
+      if (hit.hidden) return void toggleDisplay(obj)
       rememberRow(obj)
       void router.push({name:"media-item", params:{id:hit.itemId}, query:{focus:hit.fileId}})
     }
@@ -119,7 +156,17 @@ export default defineComponent({
       }
     }
     watch([showMedia, files.viewObjs, () => user.isLogin], () => void links(), { immediate: true })
+    function batchAction(label: string, Icon: typeof Plus, run: () => void, disabled = false, danger = false) {
+      return <UiTooltip content={label} placement="top">
+        <button type="button" class={["ol-batch-action", danger && "is-danger"]}
+          aria-label={label} disabled={disabled} onClick={run}>
+          <UiIcon><Icon /></UiIcon>
+        </button>
+      </UiTooltip>
+    }
+
     async function addSelection() {
+      if (ops.selected.value.some(o => o.is_dir)) return toast.warning(t("ops.files_only"))
       const paths = ops.selected.value.map(o => files.objPath(o))
       if (!paths.length || paths.length > 100) return toast.warning(t("media.flow.limit"))
       const response = await mediaListLibraries()
@@ -210,6 +257,8 @@ export default defineComponent({
           handler: () => void router.push(mediaSearchLocation(obj.name)),
         },
       ]
+      const label = displayAction(obj)
+      if (label) items.push({ key: "display", label, handler: () => void toggleDisplay(obj) })
       if (!obj.is_dir) {
         items.push(
           {
@@ -583,10 +632,14 @@ export default defineComponent({
      * `onRowCommand`。规则本身在 `rowActionsFor`（纯函数，可单测）。
      */
     function rowActions(obj: Obj): RowAction[] {
-      return rowActionsFor(obj, { writable: writable.value })
+      const actions = rowActionsFor(obj, { writable: writable.value })
+      const label = displayAction(obj)
+      if (label) actions.splice(1, 0, { command: "display", label })
+      return actions
     }
 
     async function onRowCommand(command: string, obj: Obj) {
+      if (command === "display") return toggleDisplay(obj)
       switch (command) {
         case "open":
           openObj(obj)
@@ -651,10 +704,8 @@ export default defineComponent({
                   ))}
                 </UiBreadcrumb>
               </div>
-              {files.state.value === "folder" && <DirectoryDrawer directory={files.path.value}
-                password={files.password.value} onNavigate={path => void files.go(path)} />}
-              <UiTooltip content={t("home.copy_path")} placement="bottom">
-                <UiButton size="small" aria-label={t("home.copy_path")}
+              <UiTooltip content={t("home.toolbar.copy_path")} placement="bottom">
+                <UiButton size="small" aria-label={t("home.toolbar.copy_path")}
                   onClick={() => void copyRawUrl(files.path.value)}>
                   <UiIcon><DocumentCopy /></UiIcon>
                 </UiButton>
@@ -735,8 +786,8 @@ export default defineComponent({
                   }}
                 >
                   {VIEW_MODES.map((item) => (
-                    <UiToggleGroupItem key={item.value} value={item.value}>
-                      {item.label}
+                    <UiToggleGroupItem key={item.value} value={item.value} aria-label={item.label}>
+                      <UiIcon>{item.value === "list" ? <List/> : item.value === "grid" ? <Menu/> : <Picture/>}</UiIcon>
                     </UiToggleGroupItem>
                   ))}
                 </UiToggleGroup>
@@ -799,11 +850,11 @@ export default defineComponent({
                     </UiButton>
                   </UiTooltip>
                   {files.canUpload.value && (
-                    <UiButton size="small" type="primary" onClick={() => (uploadVisible.value = true)}>
+                    <UiButton size="small" type="primary" aria-label={t("home.upload.upload_files")} onClick={() => (uploadVisible.value = true)}>
                       <UiIcon style={{ marginRight: "4px" }}>
                         <Upload />
                       </UiIcon>
-                      {t("home.upload.upload_files")}
+
                     </UiButton>
                   )}
                   <UiDropdown
@@ -811,11 +862,8 @@ export default defineComponent({
                     onCommand={(cmd: string) => openDialog(cmd as DialogKey)}
                     v-slots={{
                       default: () => (
-                        <UiButton size="small">
-                          {t("home.toolbar.more")}
-                          <UiIcon class="ui-icon--right">
-                            <ArrowDown />
-                          </UiIcon>
+                        <UiButton size="small" aria-label={t("home.toolbar.more")}>
+                          <UiIcon><MoreFilled /></UiIcon>
                         </UiButton>
                       ),
                       dropdown: () => (
@@ -866,63 +914,25 @@ export default defineComponent({
           </div>
 
           {ops.selected.value.length > 0 && canManageResults.value && (
-            <div class="ol-batch-bar">
-              {user.isLogin && <UiButton size="small" onClick={() => void addSelection()}>{t("media.flow.add")}</UiButton>}
-              <span class="ol-batch-count">
+            <div class="ol-batch-bar" role="group" aria-label={t("ops.actions")}>
+              {user.isLogin && batchAction(t("media.flow.add"), Plus, () => void addSelection(), selection.busy.value)}
+              <span class="ol-batch-count" aria-live="polite">
                 {t("ops.selected_count", { count: ops.selected.value.length })}
               </span>
-              <button type="button" class="ol-batch-clear" aria-label={t("global.cancel")}
-                onClick={() => { tableRef.value?.clearSelection(); ops.selected.value = [] }}>×</button>
-              <UiSpace size={8}>
-                {packageDownloadEnabled.value && (
-                  <UiButton
-                    size="small"
-                    onClick={() => openDialog("package-download", ops.selected.value)}
-                  >
-                    打包下载
-                  </UiButton>
-                )}
-                {writable.value && (
-                <>
-                <UiButton
-                  size="small"
-                  disabled={ops.busy.value}
-                  onClick={() => openPicker("move", ops.selected.value)}
-                >
-                  <UiIcon style={{ marginRight: "4px" }}>
-                    <ArrowRight />
-                  </UiIcon>
-                  {t("ops.move_to")}
-                </UiButton>
-                <UiButton
-                  size="small"
-                  disabled={ops.busy.value}
-                  onClick={() => openDialog("batch-rename", ops.selected.value)}
-                >
-                  重命名
-                </UiButton>
-                <UiButton
-                  size="small"
-                  disabled={ops.busy.value}
-                  onClick={() => openPicker("copy", ops.selected.value)}
-                >
-                  <UiIcon style={{ marginRight: "4px" }}>
-                    <DocumentCopy />
-                  </UiIcon>
-                  {t("ops.copy_to")}
-                </UiButton>
-                <UiButton
-                  size="small"
-                  type="danger"
-                  plain={true}
-                  disabled={ops.busy.value}
-                  onClick={() => void confirmRemove(ops.selected.value)}
-                >
-                  {t("ops.delete")}
-                </UiButton>
-                </>
-                )}
-              </UiSpace>
+              {batchAction(t("ops.clear_selection"), Close, () => {
+                tableRef.value?.clearSelection()
+                ops.selected.value = []
+              })}
+              <span class="ol-batch-divider" aria-hidden="true" />
+              {packageDownloadEnabled.value && batchAction(t("ops.package"), Download,
+                () => openDialog("package-download", ops.selected.value))}
+              {writable.value && <>
+                {batchAction(t("ops.move_to"), ArrowRight, () => openPicker("move", ops.selected.value), ops.busy.value)}
+                {batchAction(t("ops.rename"), Edit, () => openDialog("batch-rename", ops.selected.value), ops.busy.value)}
+                {batchAction(t("ops.copy_to"), DocumentCopy, () => openPicker("copy", ops.selected.value), ops.busy.value)}
+                <span class="ol-batch-divider" aria-hidden="true" />
+                {batchAction(t("ops.delete"), Delete, () => void confirmRemove(ops.selected.value), ops.busy.value, true)}
+              </>}
             </div>
           )}
         </div>
@@ -1051,7 +1061,7 @@ export default defineComponent({
               {showMedia.value && user.isLogin && <VexColumn label={t("media.flow.links")} width={160}>{{
                 default: ({ row }) => {
                   const obj = row as unknown as Obj
-                  return mediaLabel(obj) ? <button onClick={e => { e.stopPropagation(); openMedia(obj) }}>{mediaLabel(obj)}</button> : null
+                  return mediaLabel(obj) ? <button type="button" class="ol-display-link" title={mediaLabel(obj)} onClick={e => { e.stopPropagation(); openMedia(obj) }}>{mediaLabel(obj)}</button> : null
                 },
               }}</VexColumn>}
               <VexColumn label={t("global.name")} minWidth={files.filtering.value ? 240 : 280}>
@@ -1060,7 +1070,7 @@ export default defineComponent({
                     const obj = row as unknown as Obj
                     return (
                       <span class="ol-file-name" style={focused(obj) ? {outline:"2px solid var(--ol-primary)"} : undefined} data-result-path={files.objPath(obj)} tabindex={-1} onClick={() => openObj(obj)}>
-                        <ThumbIcon obj={obj} size={40} iconSize={18} />
+                        <ThumbIcon obj={obj} size={22} iconSize={18} />
                         <FileName obj={obj} />
                       </span>
                     )
@@ -1112,7 +1122,7 @@ export default defineComponent({
                         onCommand={(command: string) => void onRowCommand(command, obj)}
                         v-slots={{
                           default: () => (
-                            <UiButton text={true} size="small" onClick={(e: MouseEvent) => e.stopPropagation()}>
+                            <UiButton aria-label={t("ops.actions")} text={true} size="small" onClick={(e: MouseEvent) => e.stopPropagation()}>
                               <UiIcon>
                                 <MoreFilled />
                               </UiIcon>

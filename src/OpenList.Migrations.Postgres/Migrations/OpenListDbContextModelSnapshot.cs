@@ -1004,6 +1004,24 @@ namespace OpenList.Migrations.Postgres.Migrations
                     b.ToTable("x_media_decisions", (string)null);
                 });
 
+            modelBuilder.Entity("OpenList.Media.Domain.MediaDisplaySuppression", b =>
+                {
+                    b.Property<long>("FileId")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("ItemId")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("LibraryId")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("FileId");
+
+                    b.HasIndex("ItemId", "LibraryId");
+
+                    b.ToTable("x_media_display_suppressions", (string)null);
+                });
+
             modelBuilder.Entity("OpenList.Media.Domain.MediaDownload", b =>
                 {
                     b.Property<long>("Id")
@@ -2615,6 +2633,15 @@ namespace OpenList.Migrations.Postgres.Migrations
                     b.HasOne("OpenList.Media.Domain.MediaLibrary", null)
                         .WithOne()
                         .HasForeignKey("OpenList.Media.Domain.LibraryProfile", "LibraryId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("OpenList.Media.Domain.MediaDisplaySuppression", b =>
+                {
+                    b.HasOne("OpenList.Media.Domain.MediaFile", null)
+                        .WithOne()
+                        .HasForeignKey("OpenList.Media.Domain.MediaDisplaySuppression", "FileId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });

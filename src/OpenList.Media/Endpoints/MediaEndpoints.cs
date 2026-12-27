@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
+using OpenList.Infrastructure.Data;
 using OpenList.Core.Interfaces;
 using OpenList.Core.Models;
 
@@ -37,6 +38,16 @@ public static class MediaEndpoints
         g.AddEndpointFilter(async (context, next) =>
         {
             var http = context.HttpContext;
+            // Keep the scan, repair and association endpoints on the full index.
+            var path = http.Request.Path;
+            if ((HttpMethods.IsGet(http.Request.Method) && !path.StartsWithSegments("/api/media/libraries")
+                && !path.StartsWithSegments("/api/media/cleanup") && !path.StartsWithSegments("/api/media/tasks"))
+                || path.StartsWithSegments("/api/media/items/query")
+                || path.StartsWithSegments("/api/media/playback"))
+            {
+                var db = http.RequestServices.GetService<OpenListDbContext>();
+                if (db != null) db.FilterMediaDisplay = true;
+            }
             if (http.User.Identity?.IsAuthenticated == true) return await next(context);
 
             var access = http.RequestServices.GetService<IGuestAccessService>();

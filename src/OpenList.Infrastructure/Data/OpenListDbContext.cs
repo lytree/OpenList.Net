@@ -65,6 +65,9 @@ public sealed class OpenListDbContext : DbContext
     /// <summary>媒体条目表。</summary>
     public DbSet<MediaItem> MediaItems => Set<MediaItem>();
     /// <summary>媒体文件表。</summary>
+    // Scoped to presentation queries. Background maintenance must retain all identities.
+    public bool FilterMediaDisplay { get; set; }
+    public DbSet<MediaDisplaySuppression> MediaSuppressions => Set<MediaDisplaySuppression>();
     public DbSet<MediaFile> MediaFiles => Set<MediaFile>();
     /// <summary>创作者表。</summary>
     public DbSet<MediaPerson> MediaPersons => Set<MediaPerson>();
@@ -120,6 +123,20 @@ public sealed class OpenListDbContext : DbContext
     protected override void OnModelCreating(ModelBuilder b)
     {
         var prefix = _config.TablePrefix;
+        b.Entity<MediaDisplaySuppression>(e =>
+        {
+            e.ToTable(prefix + "media_display_suppressions");
+            e.HasKey(x => x.FileId);
+            e.Property(x => x.FileId).ValueGeneratedNever();
+            e.HasIndex(x => new { x.ItemId, x.LibraryId });
+            e.HasOne<MediaFile>().WithOne().HasForeignKey<MediaDisplaySuppression>(x => x.FileId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+        b.Entity<MediaFile>().HasQueryFilter(f => !FilterMediaDisplay ||
+            !MediaSuppressions.Any(s => s.FileId == f.Id && s.ItemId == f.ItemId));
+        b.Entity<MediaItem>().HasQueryFilter(i => !FilterMediaDisplay ||
+            !MediaSuppressions.Any(s => s.ItemId == i.Id && s.LibraryId == i.LibraryId) ||
+            MediaFiles.Any(f => f.ItemId == i.Id));
         b.Entity<User>(e =>
         {
             e.ToTable(prefix + "users");
