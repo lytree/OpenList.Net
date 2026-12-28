@@ -6,7 +6,9 @@ import { hasBlockingOverlay, isTypingTarget } from "~/composables/useShortcuts"
 import type { Obj } from "~/api/types"
 import type { PreviewChildProps } from "./types"
 
-/** 图片视图：滚轮/双指缩放、拖动、双击复位、旋转；导航由宿主管理。 */
+type Neighbor = { direction: -1 | 1; name: string; src: string }
+
+/** 图片视图：缩放、拖动、滑动切图、双击复位、旋转；导航由宿主管理。 */
 export default defineComponent({
   name: "ImagePreview",
   props: {
@@ -17,6 +19,8 @@ export default defineComponent({
     playlist: { type: Array as PropType<Obj[]>, default: () => [] },
     playlistPlay: { type: Function as PropType<(index: number) => void>, default: undefined },
     manualStep: { type: Function as PropType<(direction: -1 | 1) => void>, default: undefined },
+    neighbors: { type: Array as PropType<Neighbor[]>, default: () => [] },
+    swipeStep: Function as PropType<(direction: -1 | 1) => void>,
   },
   setup(props) {
     const scale = ref(1), rotate = ref(0), tx = ref(0), ty = ref(0)
@@ -24,12 +28,22 @@ export default defineComponent({
     const pointers = new Map<number, { x: number; y: number }>()
     let startX = 0, startY = 0, originX = 0, originY = 0
     let pinchDistance = 0, pinchScale = 1
+    const offset = ref(0), sliding = ref(false)
+    let swipe: { x: number; y: number } | undefined
+    let fallback: ReturnType<typeof setTimeout> | undefined
+    function endSwipe() {
+      clearTimeout(fallback)
+      swipe = undefined
+      sliding.value = false
+      offset.value = 0
+    }
 
     const clamp = (value: number) => Math.min(8, Math.max(0.1, value))
     function zoomBy(factor: number) {
       scale.value = clamp(Number((scale.value * factor).toFixed(3)))
     }
     function reset() {
+      endSwipe()
       scale.value = 1; rotate.value = 0; tx.value = 0; ty.value = 0
       dragging.value = false; pinchDistance = 0; pointers.clear()
     }
@@ -58,10 +72,11 @@ export default defineComponent({
       else if (event.key === "R") rotate.value -= 90
     }
     onMounted(() => window.addEventListener("keydown", onKeydown))
-    onBeforeUnmount(() => { window.removeEventListener("keydown", onKeydown); pointers.clear() })
+    onBeforeUnmount(() => { window.removeEventListener("keydown", onKeydown); clearTimeout(fallback); pointers.clear() })
 
     function onWheel(e: WheelEvent) {
       e.preventDefault()
+      endSwipe()
       if (e.deltaY) zoomBy(e.deltaY < 0 ? 1.12 : 1 / 1.12)
     }
     function beginGesture() {
@@ -81,6 +96,10 @@ export default defineComponent({
     }
     function onPointerDown(e: PointerEvent) {
       if (e.pointerType === "mouse" && (e.button !== 0 || scale.value <= 1)) return
+      endSwipe()
+      if (!pointers.size && e.pointerType === "touch" && scale.value <= 1 && canManualNavigate.value) {
+        swipe = { x: e.clientX, y: e.clientY }
+      }
       pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
       ;(e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId)
       beginGesture()
@@ -92,6 +111,14 @@ export default defineComponent({
       if (points.length >= 2 && pinchDistance > 0) {
         const distance = Math.hypot(points[0]!.x - points[1]!.x, points[0]!.y - points[1]!.y)
         scale.value = clamp(Number((pinchScale * distance / pinchDistance).toFixed(3)))
+      } else if (swipe) {
+        const dx = e.clientX - swipe.x, dy = e.clientY - swipe.y
+        if (Math.max(Math.abs(dx), Math.abs(dy)) < 8 && !sliding.value) return
+        if (!sliding.value && Math.abs(dx) < Math.abs(dy) * 1.5) return endSwipe()
+        sliding.value = true
+        const width = (e.currentTarget as HTMLElement).clientWidth
+        const adjacent = props.neighbors.some(item => item.direction === -Math.sign(dx))
+        offset.value = adjacent ? Math.sign(dx) * Math.min(Math.abs(dx), width) : dx * 0.25
       } else if (dragging.value) {
         tx.value = originX + e.clientX - startX
         ty.value = originY + e.clientY - startY
@@ -102,7 +129,23 @@ export default defineComponent({
       beginGesture()
       const stage = e.currentTarget as HTMLElement
       if (stage.hasPointerCapture?.(e.pointerId)) stage.releasePointerCapture(e.pointerId)
+      if (!swipe) return
+      const dx = e.clientX - swipe.x, dy = e.clientY - swipe.y
+      if (e.type !== "pointerup" || !sliding.value || Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.5) {
+        return endSwipe()
+      }
+      const direction = dx < 0 ? 1 : -1
+      swipe = undefined
+      if (props.neighbors.some(item => item.direction === direction)) {
+        // 详情请求结束前先显示预加载图，导航被拦截时仍可回弹。
+        sliding.value = false
+        offset.value = -direction * stage.clientWidth
+        fallback = setTimeout(endSwipe, 2000)
+      } else endSwipe()
+      ;(props.swipeStep ?? manualNavigate)(direction)
     }
+
+    const slides = computed(() => [{ name: props.obj.name, src: props.src, direction: 0 }, ...props.neighbors])
 
     return () => (
       <div class="ol-image-preview">
@@ -131,14 +174,20 @@ export default defineComponent({
         <div class={dragging.value ? "ol-image-stage is-dragging" : "ol-image-stage"}
           onWheel={onWheel} onPointerdown={onPointerDown} onPointermove={onPointerMove}
           onPointerup={onPointerUp} onPointercancel={onPointerUp} {...{ onLostpointercapture: onPointerUp }}
-          onDblclick={() => (scale.value === 1 ? (scale.value = 2) : reset())}>
-          {failed.value ? <div class="ol-preview-empty">{t("home.preview.failed_load_img")}</div> : (
-            <img key={props.src} class="ol-image-canvas" src={props.src} alt={props.obj.name} draggable={false}
-              style={{
-                transform: `translate(${tx.value}px, ${ty.value}px) scale(${scale.value}) rotate(${rotate.value}deg)`,
-                cursor: scale.value > 1 ? (dragging.value ? "grabbing" : "grab") : "default",
-              }} onError={() => { failed.value = true }} />
-          )}
+          onDblclick={reset}>
+          {slides.value.map(item => (
+            <div key={item.name} class={["ol-image-slide", item.direction && "is-neighbor", sliding.value && "is-sliding"]}
+              style={{ transform: `translateX(calc(${item.direction * 100}% + ${offset.value}px))` }}>
+              {!item.direction && failed.value ? <div class="ol-preview-empty">{t("home.preview.failed_load_img")}</div> : (
+                <img class="ol-image-canvas" src={item.src} alt={item.direction ? "" : item.name} draggable={false}
+                  fetchPriority={item.direction ? "low" : "auto"}
+                  style={item.direction ? undefined : {
+                    transform: `translate(${tx.value}px, ${ty.value}px) scale(${scale.value}) rotate(${rotate.value}deg)`,
+                    cursor: scale.value > 1 ? (dragging.value ? "grabbing" : "grab") : "default",
+                  }} onError={() => { if (!item.direction) failed.value = true }} />
+              )}
+            </div>
+          ))}
         </div>
       </div>
     )

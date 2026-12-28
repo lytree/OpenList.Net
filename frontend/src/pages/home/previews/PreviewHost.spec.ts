@@ -68,7 +68,7 @@ it("同目录混合文件不分页，显示文件夹，可切换与折叠", asyn
   if (toggle.attributes("aria-expanded") === "false") await toggle.trigger("click")
   expect(wrapper.findAll(".ol-directory-list button")).toHaveLength(4)
   await wrapper.get(".ol-directory-filter button").trigger("click")
-  expect(wrapper.findAll(".ol-directory-list button")[0]!.attributes("title")).toBe("sub")
+  expect(wrapper.findAll(".ol-directory-list button").map(button => button.attributes("title"))).toEqual(["sub", "c.txt", "b.mp4", "a.png"])
   await wrapper.get(".ol-directory-filter input").setValue("MP4")
   expect(wrapper.findAll(".ol-directory-list button")).toHaveLength(1)
   expect(wrapper.get(".ol-directory-list button").attributes("title")).toBe("b.mp4")

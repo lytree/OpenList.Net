@@ -1,4 +1,5 @@
 import type { Obj } from "~/api/types"
+import { compareNatural } from "./naturalName"
 
 /**
  * 列表侧纯函数：关键字过滤 + 分页切片。
@@ -10,6 +11,22 @@ import type { Obj } from "~/api/types"
 
 /** 每页条数候选。与旧前端 `default_page_size` 的取值域对齐。 */
 export const PAGE_SIZES = [30, 50, 100, 200] as const
+
+export { compareNatural }
+
+export function naturalOrder(a: { name: string }, b: { name: string }) {
+  return compareNatural(a.name, b.name)
+}
+
+export function sortFiles(files: readonly Obj[], key: "name" | "size" | "modified" = "name", order: "asc" | "desc" = "asc") {
+  const factor = order === "asc" ? 1 : -1
+  return [...files].sort((a, b) => {
+    if (!!a.is_dir !== !!b.is_dir) return a.is_dir ? -1 : 1
+    const diff = key === "size" ? a.size - b.size
+      : key === "modified" ? Date.parse(a.modified) - Date.parse(b.modified) : 0
+    return (diff || naturalOrder(a, b)) * factor
+  })
+}
 
 /**
  * 文件名过滤（大小写不敏感的子串匹配）。

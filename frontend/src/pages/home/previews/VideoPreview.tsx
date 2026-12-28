@@ -9,6 +9,7 @@ import {
 import { useRoute, useRouter } from "vue-router"
 import { toast } from "~/ui"
 import { pathDir, pathJoin } from "~/utils/path"
+import { compareNatural } from "~/utils/list"
 import { parseExternalPlayers } from "~/utils/externalPlayers"
 import { useSettingsStore } from "~/stores/settings"
 import { t } from "~/i18n"
@@ -188,7 +189,7 @@ export default defineComponent({
       }
       const related = props.obj.related ?? []
       return [...new Set([props.obj.name, ...related.map((item) => item.name)])]
-        .sort((a, b) => a.localeCompare(b, "zh-CN", { numeric: true }))
+        .sort(compareNatural)
         .map((name) => ({
           name,
           size:

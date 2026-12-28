@@ -3,6 +3,7 @@ import { ObjType } from "~/api/types"
 import { t } from "~/i18n"
 import { ARCHIVE_EXTS } from "~/utils/archive"
 import { ext } from "~/utils/path"
+import { naturalOrder } from "~/utils/list"
 import type { PreviewContext, PreviewDef, PreviewEntry, TypeExtKey } from "./types"
 
 /**
@@ -361,7 +362,7 @@ export function buildMediaPlaylist<T extends MediaPlaylistItem>(
   if (!isMedia(current)) return []
   const items = objs.filter(isMedia)
   if (!items.some((item) => item.name === current.name)) items.push(current)
-  return items.sort((a, b) => a.name.localeCompare(b.name, "zh-CN", { numeric: true }))
+  return items.sort(naturalOrder)
 }
 
 export interface ResolveOptions {

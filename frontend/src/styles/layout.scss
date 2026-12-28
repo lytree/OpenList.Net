@@ -2025,8 +2025,26 @@ html.dark .ol-manage-side {
   background: var(--ol-bg-tint-light);
 }
 
-.ol-image-stage.is-dragging {
+.ol-image-slide {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  align-self: stretch;
+  min-width: 0;
   user-select: none;
+
+  &.is-neighbor {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    &:not(.is-sliding) {
+      transition: transform 180ms ease-out;
+    }
+  }
 }
 
 .ol-image-canvas {

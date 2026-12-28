@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { ObjType, type Obj } from "~/api/types"
-import { filterObjs, pageList, paginate } from "./list"
+import { filterObjs, naturalOrder, pageList, paginate, sortFiles } from "./list"
 
 function obj(name: string, isDir = false, type = ObjType.UNKNOWN): Obj {
   return {
@@ -13,6 +13,37 @@ function obj(name: string, isDir = false, type = ObjType.UNKNOWN): Obj {
     type,
   }
 }
+
+describe("自然排序", () => {
+  const files = [11, 1, 10, 3, 2].map(n => obj(`${n}.jpg`))
+  it("目录置顶，文件名升降序按数字比较，同大小和时间按名称排序", () => {
+    const rows = [...files, obj("第10章", true), obj("第2章", true)]
+    for (const key of ["name", "size", "modified"] as const) {
+      expect(sortFiles(rows, key).map(row => row.name)).toEqual(["第2章", "第10章", "1.jpg", "2.jpg", "3.jpg", "10.jpg", "11.jpg"])
+    }
+    expect(sortFiles(rows, "name", "desc").map(row => row.name)).toEqual(["第10章", "第2章", "11.jpg", "10.jpg", "3.jpg", "2.jpg", "1.jpg"])
+  })
+  it("播放列表名称包含多段数字", () => {
+    const rows = ["第10季第1集", "第2季第10集", "第2季第3集"].map(name => ({ name }))
+    expect(rows.sort(naturalOrder).map(row => row.name)).toEqual(["第2季第3集", "第2季第10集", "第10季第1集"])
+  })
+  it("中文数字和阿拉伯数字混排，保留原名", () => {
+    const expected = ["第一章.jpg", "第2章.jpg", "第十章.jpg", "第十一章.jpg", "第一百零二章.jpg", "第两百章.jpg", "第二〇二四章.jpg", "第一万章.jpg"]
+    const rows = [...expected].reverse().map(name => obj(name))
+    expect(sortFiles(rows).map(row => row.name)).toEqual(expected)
+    expect(sortFiles(rows, "name", "desc")).toEqual(rows)
+  })
+  it("纯数字文件、中文季集和同值编号排序稳定", () => {
+    for (const expected of [
+      ["一.png", "二.png", "九.png", "十.png", "二十.png", "一百.png"],
+      ["第二季第3集", "第二季第十集", "第十季第一集"],
+      ["列表02", "列表2", "列表二", "列表十一"],
+      ["不惑", "三体", "十面埋伏", "一生"],
+    ]) {
+      expect([...expected].reverse().map(name => ({ name })).sort(naturalOrder).map(row => row.name)).toEqual(expected)
+    }
+  })
+})
 
 describe("filterObjs", () => {
   const objs = [obj("Pic", true), obj("README.md"), obj("readme.txt"), obj("a.MP4")]

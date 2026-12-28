@@ -3,7 +3,7 @@ import { useRoute, useRouter } from "vue-router"
 import { fsGet, fsList, fsSearch, type SearchNode } from "~/api/fs"
 import { ObjType, type FsGetData, type Obj } from "~/api/types"
 import { useSettingsStore } from "~/stores/settings"
-import { filterObjs, paginate, PAGE_SIZES } from "~/utils/list"
+import { filterObjs, paginate, PAGE_SIZES, sortFiles } from "~/utils/list"
 import { pathDir, pathJoin, standardizePath } from "~/utils/path"
 
 export type SortKey = "name" | "size" | "modified"
@@ -93,16 +93,7 @@ export function useFileList() {
   /** 普通目录在前端排序；搜索结果已由后端对完整命中集排序并分页。 */
   const sortedObjs = computed(() => {
     if (filtering.value) return searchResults.value
-    const factor = sortOrder.value === "asc" ? 1 : -1
-    return [...objs.value].sort((a, b) => {
-      if (a.is_dir !== b.is_dir) return a.is_dir ? -1 : 1
-      let diff = 0
-      if (sortKey.value === "name") diff = a.name.localeCompare(b.name, "zh-CN")
-      else if (sortKey.value === "size") diff = a.size - b.size
-      else diff = Date.parse(a.modified) - Date.parse(b.modified)
-      if (diff === 0) diff = a.name.localeCompare(b.name, "zh-CN")
-      return diff * factor
-    })
+    return sortFiles(objs.value, sortKey.value, sortOrder.value)
   })
 
   /**

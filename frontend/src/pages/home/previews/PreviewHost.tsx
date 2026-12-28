@@ -19,7 +19,8 @@ import ThumbIcon from "~/components/ThumbIcon"
 import FileName from "../FileName"
 import { useSettingsStore } from "~/stores/settings"
 import { humanSize, formatTime } from "~/utils/format"
-import { downloadLink, rawLink } from "~/utils/link"
+import { naturalOrder, sortFiles } from "~/utils/list"
+import { downloadLink, encodeFsPath, rawLink } from "~/utils/link"
 import { pathBase, pathDir, pathJoin } from "~/utils/path"
 import { fsList } from "~/api/fs"
 import { type FsGetData, type Obj } from "~/api/types"
@@ -127,7 +128,6 @@ export default defineComponent({
     const canShowDirectory = computed(() => previewDir.value !== "/" || browserDir.value !== "/" || directoryEntries.value.length > 1 || directoryEntries.value.some(item => item.is_dir))
     const stepBusy = ref(false)
     let stepSeq = 0
-    const naturalOrder = (a: Obj, b: Obj) => a.name.localeCompare(b.name, "zh-CN", { numeric: true })
     const validName = (name: string) => !!name && name !== "." && name !== ".." && !name.includes("/") && !name.includes("\\")
 
     const narrow = ref(window.innerWidth <= 1100)
@@ -195,7 +195,7 @@ export default defineComponent({
       if (mediaKind.value && index >= 0) return playlistPlay(index)
       void router.replace({ path: route.path, query: { ...route.query, path: target, preview: undefined } })
     }
-    const tracks = computed(() => siblingObjs.value.filter(item => isMediaKind(item, "audio", typeExts.value)))
+    const tracks = computed(() => siblingObjs.value.filter(item => isMediaKind(item, "audio", typeExts.value)).sort(naturalOrder))
     /** 播放列表：同目录图片 + 视频混排（当前文件保证在内，列表没回来时也能切）。 */
     const playlist = computed<Obj[]>(() =>
       mediaKind.value
@@ -203,6 +203,22 @@ export default defineComponent({
         : [],
     )
 
+    const imageNeighbors = computed(() => {
+      const index = playlist.value.findIndex(item => item.name === props.obj.name)
+      if (index < 0) return []
+      return ([-1, 1] as const).flatMap(direction => {
+        let target = index + direction
+        while (playlist.value[target] && !isMediaKind(playlist.value[target]!, "image", typeExts.value)) target += direction
+        const item = playlist.value[target]
+        if (!item) return []
+        // 同目录列表已有各自的签名，不能复用当前图片的签名。
+        const path = pathJoin(previewDir.value, item.name)
+        const src = props.obj.raw_url
+          ? `/p${encodeFsPath(path)}${item.sign ? "?sign=" + encodeURIComponent(item.sign) : ""}`
+          : downloadLink(path, item.sign)
+        return [{ direction, name: item.name, src, target }]
+      })
+    })
     const documentFiles = computed(() => siblingObjs.value.filter(item => !item.is_dir && validName(item.name)).sort(naturalOrder))
     const navigationFiles = computed(() => mediaKind.value ? playlist.value : documentFiles.value)
     function stepDocument(direction: -1 | 1) {
@@ -238,11 +254,11 @@ export default defineComponent({
 
     // 手动导航才允许提示切换同级目录；自动播放始终保留原目录队列。
     watch([() => props.path, () => props.password], () => { stepSeq++; stepBusy.value = false })
-    async function manualStep(direction: -1 | 1) {
+    async function manualStep(direction: -1 | 1, imagesOnly = false) {
       if (stepBusy.value || siblingLoading.value || siblingFailed.value) return
       const index = playlist.value.findIndex(item => item.name === props.obj.name)
       if (index < 0) return
-      const next = index + direction
+      const next = imagesOnly ? imageNeighbors.value.find(item => item.direction === direction)?.target ?? -1 : index + direction
       if (next >= 0 && next < playlist.value.length) return playlistPlay(next)
       const dir = previewDir.value
       if (dir === "/") { toast.info(t("home.preview.no_adjacent_directory")); return }
@@ -265,7 +281,7 @@ export default defineComponent({
         if (seq !== stepSeq) return
         if (target.code !== 200) { toast.warning(t("home.preview.directory_load_failed")); return }
         const media = (target.data.content ?? []).filter(item => validName(item.name) &&
-          (isMediaKind(item, "image", typeExts.value) || isMediaKind(item, "video", typeExts.value))).sort(naturalOrder)
+          (isMediaKind(item, "image", typeExts.value) || (!imagesOnly && isMediaKind(item, "video", typeExts.value)))).sort(naturalOrder)
         const item = direction === 1 ? media[0] : media[media.length - 1]
         if (!item) { toast.info(t("home.preview.no_directory_media")); return }
         const path = pathJoin(targetDir, item.name)
@@ -317,10 +333,11 @@ export default defineComponent({
     watch([pathBar, browserDir], ([bar]) => {
       if (bar) bar.scrollLeft = bar.scrollWidth
     }, { flush: "post" })
+    const orderedRows = computed(() => sortFiles(directoryEntries.value, "name", reverse.value ? "desc" : "asc")
+      .map((item, index) => ({ item, index })))
     const displayed = computed(() => {
       const keyword = filter.value.trim().toLowerCase()
-      const rows = directoryEntries.value.map((item, index) => ({ item, index }))
-      if (reverse.value) rows.reverse()
+      const rows = orderedRows.value
       return keyword ? rows.filter(row => row.item.name.toLowerCase().includes(keyword)) : rows
     })
     const rowHeight = 44
@@ -452,6 +469,8 @@ export default defineComponent({
         return {
           ...media,
           playlistPlay,
+          neighbors: imageNeighbors.value,
+          swipeStep: (direction: -1 | 1) => void manualStep(direction, true),
           toolbarTarget: isFullscreen.value ? undefined : mediaTools.value,
           rotateTarget: isFullscreen.value ? undefined : rotateTools.value,
         }

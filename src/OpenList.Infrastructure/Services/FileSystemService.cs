@@ -134,7 +134,7 @@ public sealed class FileSystemService : IFileSystemService
                 : _mount.Root.GetDirectoryEntry(p))
             .Select(e => ToObj(e, signCtx, !scan && driverAllowsThumb))
             .OrderBy(e => !e.IsDir)
-            .ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(e => new NaturalName(e.Name))
             .ToList();
 
         // hide_files / ignore_system_files：过滤发生在「发布索引」与「分页」之前，
@@ -1126,12 +1126,12 @@ public sealed class FileSystemService : IFileSystemService
             "modified" => desc
                 ? ordered.ThenByDescending(r => r.Obj.Modified)
                 : ordered.ThenBy(r => r.Obj.Modified),
-            _ => desc
-                ? ordered.ThenByDescending(r => r.Obj.Name, StringComparer.OrdinalIgnoreCase)
-                : ordered.ThenBy(r => r.Obj.Name, StringComparer.OrdinalIgnoreCase),
+            _ => ordered,
         };
+        ordered = desc && sort is not ("size" or "modified")
+            ? ordered.ThenByDescending(r => new NaturalName(r.Obj.Name))
+            : ordered.ThenBy(r => new NaturalName(r.Obj.Name));
         return ordered
-            .ThenBy(r => r.Obj.Name, StringComparer.OrdinalIgnoreCase)
             .ThenBy(r => UPath.Combine(r.Parent, r.Obj.Name).ToString(), StringComparer.Ordinal)
             .ToList();
     }

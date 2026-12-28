@@ -62,7 +62,7 @@ try {
  await page.route("**/*",async route=>{
   const u=new URL(route.request().url());if(u.origin!==origin)return route.abort()
   if(u.pathname==="/api/fs/list"){const body=route.request().postDataJSON();assert.equal(body.path,"/qa");assert.equal(body.password,"qa-only");calls.push(body.path);return route.fulfill({json:{code:200,data:{content}}})}
-  if(u.pathname==="/__qa_image.png")return route.fulfill({contentType:"image/png",body:pixel})
+  if(["/__qa_image.png","/p/qa/1.png","/p/qa/3.png"].includes(u.pathname))return route.fulfill({contentType:"image/png",body:pixel})
   if(u.pathname==="/__qa_video.webm"){
     const range=route.request().headers()["range"]?.match(/^bytes=(\d+)-(\d*)$/)
     if(range){const start=Number(range[1]),end=range[2]?Math.min(Number(range[2]),video.length-1):video.length-1;return route.fulfill({status:206,contentType:"video/webm",headers:{"Content-Range":"bytes "+start+"-"+end+"/"+video.length,"Accept-Ranges":"bytes"},body:video.subarray(start,end+1)})}
@@ -166,12 +166,30 @@ try {
  const cdp=await page.context().newCDPSession(page)
  const box=await page.locator(".ol-image-stage").boundingBox()
  const x=box.x+box.width/2,y=box.y+Math.min(box.height/2,130)
+ const swipe=async(dx,dy=0)=>{
+  await cdp.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[{x,y,id:1}]})
+  await cdp.send("Input.dispatchTouchEvent",{type:"touchMove",touchPoints:[{x:x+dx,y:y+dy,id:1}]})
+  await cdp.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]})
+ }
+ const current=()=>new URL(page.url()).searchParams.get("path")
+ const waitImage=name=>page.waitForFunction(name=>document.querySelector(".ol-image-slide:not(.is-neighbor) img")?.alt===name,name,{timeout:4000})
+ await page.waitForFunction(()=>document.querySelector(".ol-image-slide.is-neighbor img")?.naturalWidth>0)
+ await swipe(-28);await swipe(-65,100)
+ assert.equal(current(),"/qa/1.png")
+ await swipe(-110);await waitImage("3.png")
+ await quick.locator("button").last().click()
+ await page.waitForFunction(()=>!!document.fullscreenElement)
+ await swipe(110);await waitImage("1.png")
+ await page.evaluate(()=>document.exitFullscreen())
+ await page.evaluate(()=>window.scrollTo(0,0))
  await cdp.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[{x:x-35,y,id:1},{x:x+35,y,id:2}]})
  await cdp.send("Input.dispatchTouchEvent",{type:"touchMove",touchPoints:[{x:x-70,y,id:1},{x:x+70,y,id:2}]})
  await cdp.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]})
  await page.waitForFunction(()=>Number(document.querySelector(".ol-image-scale")?.textContent?.replace("%",""))>150)
  const viewportAfter=await page.evaluate(()=>({scale:visualViewport?.scale??1,width:innerWidth,scroll:document.documentElement.scrollWidth}))
  assert.deepEqual(viewportAfter,viewportBefore,"Pinch must zoom only the image, not the browser viewport")
+ await swipe(-110)
+ assert.equal(current(),"/qa/1.png")
  await page.evaluate(()=>window.scrollTo(0,0))
  await page.screenshot({path:join(shots,"mobile-pinch.png")})
  assert.deepEqual(errors,[])

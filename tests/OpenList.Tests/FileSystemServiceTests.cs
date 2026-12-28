@@ -315,6 +315,41 @@ public class FileSystemServiceTests
     }
 
     [Test]
+    public async Task ChineseNumerals_Sort_Consistently_In_List_And_Search()
+    {
+        var (mount, svc, _) = Setup();
+        string[] names = ["第一章.jpg", "第2章.jpg", "第十章.jpg", "第十一章.jpg", "第一百零二章.jpg", "第两百章.jpg", "第二〇二四章.jpg", "第一万章.jpg"];
+        foreach (var name in names.Reverse())
+            await WriteFileAsync(mount, "/test/" + name, new byte[] { 1 });
+
+        var list = await svc.ListAsync(new FsListReq { Path = "/test" }, TestUser);
+        await Assert.That(list.Data!.Content.Select(row => row.Name).SequenceEqual(names)).IsTrue();
+        var search = await svc.SearchAsync(new SearchReq
+        {
+            Parent = "/test", Keywords = "章", Sort = "name", Order = "desc", Page = 2, PerPage = 2,
+        }, TestUser);
+        await Assert.That(search.Data!.Content[0].Name).IsEqualTo("第两百章.jpg");
+        await Assert.That(search.Data.Content[1].Name).IsEqualTo("第一百零二章.jpg");
+    }
+
+    [Test]
+    public async Task SearchAsync_NaturalNameOrder_Before_Pagination()
+    {
+        var (mount, svc, _) = Setup();
+        foreach (var n in new[] { 11, 1, 10, 3, 2 })
+            await WriteFileAsync(mount, $"/test/{n}.jpg", new byte[] { 1 });
+
+        foreach (var (order, expected) in new[] { ("asc", "2.jpg"), ("desc", "10.jpg") })
+        {
+            var result = await svc.SearchAsync(new SearchReq
+            {
+                Parent = "/test", Keywords = "jpg", Sort = "name", Order = order, Page = 2, PerPage = 1,
+            }, TestUser);
+            await Assert.That(result.Data!.Content.Single().Name).IsEqualTo(expected);
+        }
+    }
+
+    [Test]
     public async Task SearchAsync_ImageFilter_And_Sort_Apply_Before_Pagination()
     {
         var (mount, svc, _) = Setup();

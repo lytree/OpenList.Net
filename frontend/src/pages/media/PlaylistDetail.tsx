@@ -21,6 +21,7 @@ import {
 import { adjacent, resolvePlayback } from "~/utils/mediaPlayback"
 import { moveIdBy, nextQueuePos, prevQueuePos } from "~/utils/mediaCatalog"
 import { thumbLink } from "~/utils/link"
+import { compareNatural } from "~/utils/list"
 import { resumeIndex, resumeSeconds } from "~/utils/mediaResume"
 import { usePlaybackController } from "~/components/player/usePlaybackController"
 import { useUserStore } from "~/stores/user"
@@ -57,7 +58,11 @@ export default defineComponent({
     const busy = ref(false)
 
     const playlistId = computed(() => Number(route.params.id))
-    const items = computed<MediaItem[]>(() => playlist.value?.items ?? [])
+    const byTitle = ref(true)
+    const items = computed<MediaItem[]>(() => {
+      const saved = playlist.value?.items ?? []
+      return byTitle.value ? [...saved].sort((a, b) => compareNatural(a.title, b.title)) : saved
+    })
 
     /**
      * 队列里每一条的个人状态（`item_id → state`），只为打「已看」角标。
@@ -199,6 +204,7 @@ export default defineComponent({
 
     onMounted(() => void load())
     watch(playlistId, () => {
+      byTitle.value = true
       closePlayer()
       void load()
     })
@@ -232,7 +238,8 @@ export default defineComponent({
           mediaListItemFileStates(target.id),
         ])
         if (generation !== ticket) return
-        const files = filesResp.code === 200 ? (filesResp.data ?? []) : []
+        const files = filesResp.code === 200
+          ? [...(filesResp.data ?? [])].sort((a, b) => compareNatural(a.path, b.path)) : []
         if (files.length === 0) {
           toast.warning(t("media.no_files"))
           return
@@ -407,6 +414,12 @@ export default defineComponent({
                 </UiIcon>
                 {t("media.play_all")}
               </UiButton>
+              {items.value.length > 1 && (
+                <UiButton size="small" disabled={opening.value || busy.value}
+                  onClick={() => { byTitle.value = !byTitle.value }}>
+                  {t(byTitle.value ? "media.playlist_saved_order" : "media.playlist_sort_title")}
+                </UiButton>
+              )}
             </div>
           </div>
 
@@ -540,7 +553,7 @@ export default defineComponent({
                         aria-label={t("media.move_up")}
                         size="small"
                         text={true}
-                        disabled={index === 0 || busy.value}
+                        disabled={byTitle.value || index === 0 || busy.value}
                         onClick={() => void move(item, -1)}
                       >
                         <UiIcon>
@@ -553,7 +566,7 @@ export default defineComponent({
                         aria-label={t("media.move_down")}
                         size="small"
                         text={true}
-                        disabled={index === items.value.length - 1 || busy.value}
+                        disabled={byTitle.value || index === items.value.length - 1 || busy.value}
                         onClick={() => void move(item, 1)}
                       >
                         <UiIcon>

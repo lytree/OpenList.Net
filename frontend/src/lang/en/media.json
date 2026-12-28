@@ -486,6 +486,8 @@
   "filter_rating": "Rating ≥",
   "filter_sort": "Sort",
   "sort_title": "Title",
+  "playlist_sort_title": "Sort by title",
+  "playlist_saved_order": "Restore manual order",
   "sort_year": "Year",
   "sort_rating": "Rating",
   "sort_added": "Added",

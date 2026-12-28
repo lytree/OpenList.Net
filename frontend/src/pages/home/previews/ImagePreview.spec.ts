@@ -59,6 +59,30 @@ function navButtons(wrapper: ReturnType<typeof mountPreview>) {
 }
 
 describe("ImagePreview", () => {
+  it("单指横滑跟手，短滑、取消和双指缩放后松手不切图", async () => {
+    const swipeStep = vi.fn()
+    const wrapper = mountPreview({ swipeStep, neighbors: [{ direction: 1, name: "c.png", src: "/p/c.png" }] })
+    const stage = wrapper.get(".ol-image-stage")
+    Object.defineProperty(stage.element, "clientWidth", { value: 390 })
+    const touch = async (type: string, x: number, id = 1) => {
+      const event = Object.assign(new Event("pointer" + type), { pointerId: id, pointerType: "touch", clientX: x, clientY: 0 })
+      stage.element.dispatchEvent(event)
+      await nextTick()
+    }
+    const transform = () => wrapper.get(".ol-image-slide").attributes("style")?.replaceAll(" ", "")
+    const initial = transform()
+    await touch("down", 200); await touch("move", 165)
+    expect(transform()).toContain("-35px")
+    await touch("up", 165)
+    expect(transform()).toBe(initial)
+    await touch("down", 200); await touch("move", 100); await touch("cancel", 100)
+    await touch("down", 200); await touch("move", 100); await touch("down", 240, 2)
+    await touch("up", 240, 2); await touch("move", 10); await touch("up", 10)
+    expect(swipeStep).not.toHaveBeenCalled()
+    await touch("down", 200); await touch("move", 110); await touch("up", 110)
+    expect(swipeStep).toHaveBeenCalledExactlyOnceWith(1)
+  })
+
   it("不显示轮播、输入秒数或放大缩小按钮，亦不自动切图", async ({ onTestFinished }) => {
     vi.useFakeTimers()
     onTestFinished(() => { vi.useRealTimers() })

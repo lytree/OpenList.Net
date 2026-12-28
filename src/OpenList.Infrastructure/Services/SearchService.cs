@@ -261,16 +261,12 @@ public sealed class SearchService : ISearchService
         {
             var desc = string.Equals(req.Order, "desc", StringComparison.OrdinalIgnoreCase);
             IOrderedEnumerable<SearchNode> ordered = filtered.OrderBy(node => !node.IsDir);
-            ordered = req.Sort switch
-            {
-                "size" => desc
-                    ? ordered.ThenByDescending(node => node.Size)
-                    : ordered.ThenBy(node => node.Size),
-                _ => desc
-                    ? ordered.ThenByDescending(node => node.Name, StringComparer.OrdinalIgnoreCase)
-                    : ordered.ThenBy(node => node.Name, StringComparer.OrdinalIgnoreCase),
-            };
-            filtered = ordered.ThenBy(node => node.Name, StringComparer.OrdinalIgnoreCase).ThenBy(node => node.Path, StringComparer.Ordinal).ToList();
+            if (req.Sort == "size")
+                ordered = desc ? ordered.ThenByDescending(node => node.Size) : ordered.ThenBy(node => node.Size);
+            ordered = desc && req.Sort != "size"
+                ? ordered.ThenByDescending(node => new NaturalName(node.Name))
+                : ordered.ThenBy(node => new NaturalName(node.Name));
+            filtered = ordered.ThenBy(node => node.Path, StringComparer.Ordinal).ToList();
         }
         var total = filtered.Count;
         var page = Math.Max(1, req.Page);

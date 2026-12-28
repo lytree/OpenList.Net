@@ -486,6 +486,8 @@
   "filter_rating": "评分 ≥",
   "filter_sort": "排序",
   "sort_title": "标题",
+  "playlist_sort_title": "按标题排序",
+  "playlist_saved_order": "恢复手动顺序",
   "sort_year": "年份",
   "sort_rating": "评分",
   "sort_added": "入库时间",

@@ -11,6 +11,7 @@ import {
   type MediaPlaylistSummary,
 } from "~/api/media"
 import { formatTime } from "~/utils/format"
+import { naturalOrder } from "~/utils/list"
 import { t } from "~/i18n"
 
 /**
@@ -41,7 +42,7 @@ export default defineComponent({
       loading.value = true
       try {
         const resp = await mediaListPlaylists()
-        playlists.value = resp.code === 200 ? (resp.data ?? []) : []
+        playlists.value = resp.code === 200 ? [...(resp.data ?? [])].sort(naturalOrder) : []
         if (resp.code !== 200) toast.error(resp.message)
       } finally {
         loading.value = false
