@@ -1,4 +1,3 @@
-import LibraryTabs from "~/components/LibraryTabs"
 import { defineComponent } from "vue"
 import { useNavDrawer } from "~/composables/useNavDrawer"
 import { RouterLink, RouterView, useRoute, useRouter } from "vue-router"
@@ -62,8 +61,6 @@ export default defineComponent({
                 </>
               )}
             </RouterLink>
-
-            <LibraryTabs />
 
             <div class="ol-view-header-right">
               <UiDropdown

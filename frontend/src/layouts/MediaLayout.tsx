@@ -1,4 +1,3 @@
-import LibraryTabs from "~/components/LibraryTabs"
 import PlaybackQueue, { clearQueue } from "~/components/PlaybackQueue"
 import { defineComponent, onMounted, onUnmounted, ref } from "vue"
 import { useNavDrawer } from "~/composables/useNavDrawer"
@@ -110,7 +109,6 @@ export default defineComponent({
               {/* 窄屏左栏是抽屉，品牌在这条工具条上补一份（桌面隐藏）。 */}
               <RouterLink to="/media" class="olm-header-brand olm-mist-brand" title={settings.siteTitle}>{settings.logo ? <img class="olm-logo" src={settings.logo} alt={settings.siteTitle} /> : <><span class="olm-mist-logo-mark" aria-hidden="true"><UiIcon size={20}><List /></UiIcon></span><span class="olm-mist-site">{settings.siteTitle}</span></>}</RouterLink>
               <button type="button" class="olm-mist-rail-toggle olm-rail-toggle" title={collapsed.value ? t("global.expand_nav") : t("global.collapse_nav")} aria-label={collapsed.value ? t("global.expand_nav") : t("global.collapse_nav")} aria-expanded={!collapsed.value} onClick={toggleRail}><UiIcon>{collapsed.value ? <Expand /> : <Fold />}</UiIcon></button>
-              <LibraryTabs />
 
               {/* 全局搜索的常驻入口：左栏里也有「搜索」，但那条要滚到底部才看得到；
                   这里给一枚带快捷键提示的搜索键，桌面上正好填住工具条左半边的空白。 */}

@@ -198,34 +198,8 @@ html.dark .ol-batch-bar { color: #1c1c1e; background: #f2f2f7; --danger-ink: #a4
 }
 .ol-mist-resources .ol-view-brand { gap: 8px; }
 .ol-mist-resources .ol-view-logo-mark { border-radius: 9px; }
-.ol-library-tabs {
-  display: flex;
-  gap: 6px;
-  padding-inline-start: 10px;
-  border-inline-start: 1px solid var(--ol-border);
-  a {
-    display: inline-flex;
-    align-items: center;
-    padding: 0 9px;
-    min-height: 30px;
-    border-radius: 7px;
-    font-size: 13px;
-    font-weight: 600;
-    color: var(--ol-text);
-    white-space: nowrap;
-    text-decoration: none;
-    &:hover { background: var(--ol-bg-hover); }
-    &[aria-current] { color: var(--ol-brand-text); background: var(--ol-bg-tint); }
-  }
-}
-@media (max-width: 900px) {
-  .olm-header .ol-library-tabs, .ol-manage-header .ol-library-tabs { display: none; }
-}
 @media (max-width: 767px) {
-  .ol-library-tabs, .ol-mist-resources .ol-view-header-right { display: none; }
-}
-@media (min-width: 901px) and (pointer: coarse) {
-  .ol-library-tabs a { min-height: 44px; }
+  .ol-mist-resources .ol-view-header-right { display: none; }
 }
 .ol-mist-resources .ol-view-inner { padding: 16px 16px 0; }
 .is-mist-folder .ol-home-main { gap: 12px; }

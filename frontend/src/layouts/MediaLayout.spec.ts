@@ -74,9 +74,8 @@ describe("媒体外壳移动抽屉", () => {
     expect(wrapper.find(".olm-dock button").exists()).toBe(false)
     useSettingsStore().settings.home_guest_access = "true"
     await flushPromises()
-    expect(wrapper.find('.ol-library-tabs a[href="/files"]').exists()).toBe(true)
-    expect(wrapper.get('.ol-library-tabs a[href="/media"]').attributes("aria-current")).toBe("location")
-    expect(wrapper.findAll('a[href="/files"]')).toHaveLength(3)
+    expect(wrapper.find(".ol-library-tabs").exists()).toBe(false)
+    expect(wrapper.findAll('a[href="/files"]')).toHaveLength(2)
     wrapper.unmount()
   })
 

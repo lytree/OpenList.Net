@@ -1,4 +1,3 @@
-import LibraryTabs from "~/components/LibraryTabs"
 import { computed, defineComponent } from "vue"
 import { useNavDrawer } from "~/composables/useNavDrawer"
 import { RouterLink, RouterView, useRoute, useRouter } from "vue-router"
@@ -155,7 +154,6 @@ export default defineComponent({
               <RouterLink to="/@manage">{t("manage.title")}</RouterLink>
             </h1>
             <span class="ol-manage-site">{settings.siteTitle}</span>
-            <LibraryTabs />
           </div>
 
           <div class="ol-manage-header-right">
