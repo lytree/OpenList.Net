@@ -1,3 +1,6 @@
+import { siblingSubtitle } from "~/utils/siblingSubtitle"
+import { subtitleToVtt } from "~/utils/subtitles"
+import type { PlayerSubtitleTrack } from "~/components/player/types"
 import { localResume } from "~/utils/localResume"
 import { getActivePinia } from "pinia"
 import { useUserStore } from "~/stores/user"
@@ -53,6 +56,8 @@ export default defineComponent({
     src: { type: String, required: true },
     path: { type: String, required: true },
     hostList: Boolean,
+    siblings: { type: Array as PropType<Obj[]>, default: () => [] },
+    directoryPassword: { type:String, default:"" },
     toolbarTarget: Object as PropType<HTMLElement>,
     rotateTarget: Object as PropType<HTMLElement>,
     playing: Boolean,
@@ -111,6 +116,33 @@ export default defineComponent({
     const mediaItemId = computed(() => location.value?.item_id ?? 0)
     const { loadSubtitles, loadDanmaku, subtitleTracks, danmakuItems, clearTracks } =
       useMediaTracks(mediaItemId)
+    const sidecars = ref<PlayerSubtitleTrack[]>([])
+    watch([() => props.path, () => props.siblings, () => props.directoryPassword, location], async (_,__,cleanup) => {
+      const controller = new AbortController()
+      const urls:string[] = []
+      sidecars.value = []
+      cleanup(() => { controller.abort(); urls.forEach(url => URL.revokeObjectURL(url)) })
+      if (location.value) return
+      const path = props.path
+      for (const sub of props.siblings.filter(s => !s.is_dir && s.size > 0 && s.size <= 2_000_000 &&
+        siblingSubtitle(props.obj.name,s.name)).slice(0,12)) {
+        if (controller.signal.aborted) return
+        try {
+          const target = pathJoin(pathDir(path),sub.name)
+          const reply = await fsGet(target,props.directoryPassword,controller.signal)
+          if (controller.signal.aborted || reply.code !== 200 || !reply.data) continue
+          const url = new URL(rawLink(target,reply.data.raw_url,reply.data.sign),document.baseURI)
+          if (url.origin !== window.location.origin) continue
+          const raw = await fetch(url,{signal:controller.signal,redirect:"error"})
+          if (!raw.ok) continue
+          const text = subtitleToVtt(await raw.text(),sub.name.split(".").pop()!)
+          if (controller.signal.aborted || !text || path !== props.path) continue
+          const src = URL.createObjectURL(new Blob([text],{type:"text/vtt"}))
+          urls.push(src)
+          sidecars.value = [...sidecars.value,{src,label:sub.name,lang:"und"}]
+        } catch { /* Optional sidecar */ }
+      }
+    },{immediate:true})
     const playback = usePlaybackController({ loggedIn: () => Boolean(getToken()) })
 
     /**
@@ -188,11 +220,11 @@ export default defineComponent({
       retrying.value = true
       try {
         const path = props.path
-        const resp = await fsGet(path)
+        const resp = await fsGet(path,props.directoryPassword)
         if (request !== locateToken || path !== props.path) return
         if (resp.code !== 200 || !resp.data) {
           toast.error(resp.message || t("media.play_failed"))
-          return
+          return [401,403,404].includes(resp.code) ? false : undefined
         }
         const next = rawLink(props.path, resp.data.raw_url, resp.data.sign)
         // 舞台切源会从 0 开始读 startAt：把重试前看到的秒数交回去，别让「重试」变成「从头看」。
@@ -295,7 +327,7 @@ export default defineComponent({
         itemId={mediaItemId.value}
         filePath={props.path}
         externalPlayers={external.value}
-        tracks={subtitleTracks.value}
+        tracks={location.value ? subtitleTracks.value : sidecars.value}
         danmaku={danmakuItems.value}
         episodes={props.hostList ? [] : episodes.value}
         hasPrev={playlist.value.length > 1}

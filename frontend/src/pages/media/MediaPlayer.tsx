@@ -411,8 +411,9 @@ export default defineComponent({
     }
 
     watch(
-      () => props.src,
-      () => {
+      [() => props.src, () => props.filePath],
+      ([,path], [,old]) => {
+        if (path && old === path) { clearProblem(); return }
         // 换源（切集）重置：新文件从 0 开始（续播位置由父组件传新的 startAt）
         clearProblem()
         currentSeconds.value = 0
@@ -463,6 +464,7 @@ export default defineComponent({
           <div ref={stageHost} class="ol-mediaplayer-stage">
             <VideoJsStage
               src={props.src}
+              refreshSource={props.refreshSource}
               startAt={props.startAt}
               autoplay={props.autoplay}
               poster={props.poster}

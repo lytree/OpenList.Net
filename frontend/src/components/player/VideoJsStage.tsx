@@ -88,6 +88,7 @@ export default defineComponent({
      * 外部触发的一次重新加载（点「重试」时递增）。
      * 用计数器而不是布尔：同一次换源可能连续重试多次，每次都要生效。
      */
+    refreshSource: Function as PropType<(seconds: number) => Promise<boolean | void>>,
     reloadKey: { type: Number, default: 0 },
     /** 外部要求执行一次播放信息里的操作（换用备用方案等），`seq` 变化即触发。 */
     command: {
@@ -158,6 +159,8 @@ export default defineComponent({
       /** 换源前是否在播；恢复后据此决定要不要自动播。 */
       wasPlaying: boolean
       /** 换源前的倍速：Video.js 换 src 不会保留它。 */
+      volume?: number
+      muted?: boolean
       rate: number
       /** 已重试次数。 */
       attempt: number
@@ -386,13 +389,15 @@ export default defineComponent({
     ) {
       const p = player
       const seq = ++switchSeq
-      const restore = options.time ?? p?.currentTime ?? 0
+      const restore = options.time ?? p?.currentTime ?? active.restore
       active = {
         seq,
         qualityId: id,
         restore: restore > 0 ? restore : 0,
         wasPlaying: options.play ?? !(p?.paused ?? true),
-        rate: p?.playbackRate ?? 1,
+        rate: p?.playbackRate ?? active.rate,
+        volume: p?.volume ?? active.volume,
+        muted: p?.muted ?? active.muted,
         attempt: 0,
       }
       if (options.consumeStart) startAtConsumed = true
@@ -454,13 +459,23 @@ export default defineComponent({
       const context = active
       const code = classifyPlaybackFailure(timedOut ? null : p?.error ?? null, timedOut)
 
-      if (context.attempt < SWITCH_RETRY_DELAYS.length) {
+      if (context.attempt < SWITCH_RETRY_DELAYS.length && code !== "decode" && code !== "aborted") {
         const delay = SWITCH_RETRY_DELAYS[context.attempt] ?? 0
         context.attempt += 1
         attemptUsed.value = context.attempt
         // 出错后 tech 可能已经把当前位置重置为 0：保留出错前更靠后的那个位置
-        context.restore = Math.max(context.restore, p?.currentTime || 0)
-        window.setTimeout(() => {
+        context.restore = p?.currentTime || context.restore
+        window.setTimeout(async () => {
+          if (seq !== switchSeq) return
+          if (context.attempt === 1 && context.qualityId === "original" && props.refreshSource) {
+            const refreshed = await props.refreshSource(context.restore).catch(() => undefined)
+            if (seq !== switchSeq) return
+            if (refreshed === false) {
+              failure.value = { code, qualityId: context.qualityId }
+              emit("error", code, fallbackActions(context.qualityId))
+              return
+            }
+          }
           if (seq === switchSeq) loadSource(context)
         }, delay)
         return
@@ -473,17 +488,19 @@ export default defineComponent({
         qualityOpen.value = false
 
         emit("qualityFallback", failed)
-        switchSource("original", {
-          time: context.restore,
-          play: context.wasPlaying,
-        })
+        suggested.value = "original"
+        active = { ...context, seq: ++switchSeq, qualityId: "original", attempt: SWITCH_RETRY_DELAYS.length }
+        loadSource(active)
         return
       }
 
       if (context.qualityId === "original" && suggested.value !== "original" && qualities.value.length) {
         const mode = suggested.value
         suggested.value = "original"
-        applyQuality(mode)
+        qualityId.value = mode
+        hadTranscode = true
+        active = { ...context, seq: ++switchSeq, qualityId: mode, attempt: SWITCH_RETRY_DELAYS.length }
+        loadSource(active)
         return
       }
       // 重试预算已用完，所有自动降级都失败：记录明确原因与仍可手动换用的备选方式。
@@ -517,8 +534,8 @@ export default defineComponent({
       switchSource(qualityId.value, {
         // 出错后 tech 的 currentTime 可能已经是 0：退回父组件给的续播位置，
         // 免得「点重试」变成「从头再看一遍」。
-        time: p?.currentTime || props.startAt || 0,
-        play: !p?.paused,
+        time: p?.currentTime || active.restore || props.startAt || 0,
+        play: active.wasPlaying,
         consumeStart: true,
       })
     }
@@ -854,15 +871,25 @@ export default defineComponent({
       })
       const volume = preferences.getItem("media.volume")
       if (volume != null && Number(volume) >= 0 && Number(volume) <= 1) p.volume = Number(volume)
-      on("volumechange", () => preferences.setItem("media.volume", String(p.volume ?? 1)))
+      if (context.volume != null) p.volume = context.volume
+      if (context.muted != null) p.muted = context.muted
+      on("volumechange", () => {
+        context.volume = p.volume
+        context.muted = p.muted
+        preferences.setItem("media.volume", String(p.volume ?? 1))
+      })
       on("ratechange", () => {
-        if (player === p && !p.error) preferences.setItem("ol.playback.rate", String(p.playbackRate))
+        if (player === p && !p.error) {
+          context.rate = p.playbackRate
+          preferences.setItem("ol.playback.rate", String(p.playbackRate))
+        }
       })
       on("timeupdate", () => {
         if (player !== p || waitingForSource) return
         tools.tick()
         const seconds = p?.currentTime ?? 0
         if (!seconds) return
+        context.restore = seconds
         emit("progress", seconds, durationOf())
       })
 
@@ -873,6 +900,9 @@ export default defineComponent({
       })
       on("seeked", () => {
         if (player !== p || waitingForSource || seekStartedAt <= 0) return
+        context.restore = p.currentTime
+        emit("progress", p.currentTime, durationOf())
+        if (p.paused) emit("paused", p.currentTime)
         const startedAt = seekStartedAt
         seekStartedAt = 0
         onFrame(() => {
@@ -881,12 +911,14 @@ export default defineComponent({
         })
       })
       on("pause", () => {
+        if (player === p && !waitingForSource && !p.error) context.wasPlaying = false
         if (player === p && !waitingForSource && !p.ended && (p?.currentTime || 0) > 0) emit("paused", p?.currentTime || 0)
       })
       on("loadeddata", () => {
         if (player === p) noteFirstFrame()
       })
       on("playing", () => {
+        context.wasPlaying = true
         noteFirstFrame()
         if (failure.value) failure.value = null
         emit("progressResume")
@@ -932,7 +964,13 @@ export default defineComponent({
 
     watch(
       [() => props.src, () => props.filePath],
-      () => {
+      ([, path], [, oldPath]) => {
+        if (path && path === oldPath && active.qualityId === "original" && active.seq === switchSeq) {
+          active = { ...active, seq: ++switchSeq }
+          hlsSource = props.src
+          loadSource(active)
+          return
+        }
         startAtConsumed = false
         const video = techVideo()
         if (video) video.loop = false

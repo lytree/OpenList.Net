@@ -29,3 +29,6 @@ EF 双迁移 IndexedModificationTime，旧行缺时间时回退实时检索。�
 
 ## B04 补验
 相同用户、文件和 PlaySessionId 的已结束会话在进程内缓存六小时，最多 4096 条。测试对 119 秒结束后补发 40 秒 Progress 与 Stopped，确认保持已看及零进度。JellyfinClientTests 5/5。无会话 ID、驱逐或重启后不承诺去重。Linux dotnet build src/OpenList.Desktop 编译成功，未运行 Windows IPC。
+
+## A01、A05、A06 补验
+Linux Chromium 156，QA_BROWSER=/usr/bin/chromium QA_RESUME=1 node scripts/verify-preview-toolbar.mjs。真实 PreviewHost 播放合成 1200 秒 VP9，空定位、接口拦截。暂停拖至 1122 秒，重载点击继续，实测 1122 秒，偏差 0。再注入媒体 error，fs/get 刷新一次，保持暂停、音量 0.4 与 1.5 倍，重载从头播放，观看请求及页面错误均为 0。未模拟实际 CDN 过期、限流或多端计时。明暗两主题、两宽度调色板通过。工具栏窄屏按钮一次在并行构建期间超时，单独复跑通过。最新 PreviewHost、VideoPreview、MediaPlayer、localResume、siblingSubtitle 27/27。外挂字幕仅取授权目录同名同源小文件。

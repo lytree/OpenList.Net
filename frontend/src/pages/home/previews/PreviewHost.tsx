@@ -1,3 +1,4 @@
+import { preferences } from "~/utils/playerStorage"
 import {
   computed,
   defineComponent,
@@ -132,7 +133,7 @@ export default defineComponent({
 
     const narrow = ref(window.innerWidth <= 1100)
     const foldKey = computed(() => narrow.value ? "files.panel.folded.mobile" : "media.panel.folded")
-    const readFolded = () => (localStorage.getItem(foldKey.value) ?? String(narrow.value)) === "true"
+    const readFolded = () => (preferences.getItem(foldKey.value) ?? String(narrow.value)) === "true"
     const folded = ref(readFolded())
     function updateLayout() {
       narrow.value = window.innerWidth <= 1100
@@ -142,7 +143,7 @@ export default defineComponent({
     watch(narrow, () => { folded.value = readFolded() })
     function toggleList() {
       folded.value = !folded.value
-      localStorage.setItem(foldKey.value, String(folded.value))
+      preferences.setItem(foldKey.value, String(folded.value))
     }
     async function loadSiblings(dir = previewDir.value, password = props.password) {
       const seq = ++siblingSeq
@@ -479,6 +480,8 @@ export default defineComponent({
         ...media,
         playlistPlay: (index: number) => playlistPlay(index, true),
         hostList: true,
+        siblings: siblingEntries.value,
+        directoryPassword: props.password,
         playing: playingPath.value === props.path,
         toolbarTarget: isFullscreen.value || theater.value ? undefined : mediaTools.value,
         rotateTarget: isFullscreen.value || theater.value ? undefined : rotateTools.value,
