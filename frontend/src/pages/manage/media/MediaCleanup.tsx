@@ -1,3 +1,4 @@
+import { writeMedia } from "~/api/media/workflow"
 import { computed, defineComponent, onMounted, ref, watch } from "vue"
 import { useRouter } from "vue-router"
 import {
@@ -68,6 +69,30 @@ export default defineComponent({
     const orphans = ref<OrphanItem[]>([])
     const duplicates = ref<DuplicateGroup[]>([])
     const loading = ref(false)
+    const keep = ref(0)
+    type Review = {token:string; permanent:boolean; keep:{title:string; path:string}; remove:{title:string; path:string; size:number; trash?:string}; unaffected:string[]}
+    async function reviewCopy(remove:number) {
+      if (busy.value || !keep.value || keep.value === remove) return
+      const pair = { keep:keep.value, remove }
+      busy.value = true
+      try {
+        const route = "cleanup/duplicates/review"
+        const result = await writeMedia<Review>(route,pair)
+        if (result.code !== 200 || !result.data) return toast.error(result.message)
+        const p = result.data
+        const action = p.permanent ? "永久删除，无法恢复" : "移入回收站 "+p.remove.trash
+        const text = ["两份本地文件已全文核验一致","保留 "+p.keep.title+" "+p.keep.path,
+          action+"（1 个文件，"+humanSize(p.remove.size)+"）",p.remove.title+" "+p.remove.path,
+          "其余文件保持不变",...p.unaffected].join("\n")
+        if (!window.confirm(text)) return
+        if (p.permanent && !window.confirm("再次确认永久删除，无法恢复："+p.remove.path)) return
+        const done = await writeMedia(route,{...pair,token:p.token,confirmPermanent:p.permanent})
+        if (done.code !== 200) return toast.error(done.message+" "+p.token)
+        toast.success(action)
+        keep.value = 0
+        await load()
+      } finally { busy.value = false }
+    }
     const busy = ref(false)
     const error = ref("")
 
@@ -494,7 +519,7 @@ export default defineComponent({
                         count: group.count,
                       })}
                     </span>
-                    <span>仅供复核 · 大小与时长相同，尚未核验内容</span>
+                    <span>大小与时长相同，尚未核验内容。仅 Windows 本机独立 NTFS 副本可复核。</span>
                   </div>
                   <VexTable data={group.items} size="small" style={{ width: "100%" }}>
                     <VexColumn label={t("media.cleanup.col_title")} minWidth={140} showOverflowTooltip={true}>
@@ -506,6 +531,18 @@ export default defineComponent({
                       {{
                         default: ({ row }) => <span class="ol-mono">{(row as DuplicateItemLike).file_path}</span>,
                       }}
+                    </VexColumn>
+                    <VexColumn label="本地复核" width={200}>
+                      {{default:({row}) => {
+                        const file = row as DuplicateGroup["items"][number]
+                        const candidates = group.items.filter(x => x.local_candidate)
+                        if (!file.local_candidate || candidates.length < 2) return <span>仅展示</span>
+                        return <div>
+                          <label><input type="radio" name="keep-copy" disabled={busy.value} checked={keep.value === file.file_id} onChange={() => keep.value = file.file_id}/>保留</label>
+                          {candidates.some(x => x.file_id === keep.value) && keep.value !== file.file_id &&
+                            <UiButton disabled={busy.value} onClick={() => reviewCopy(file.file_id)}>核验此副本</UiButton>}
+                        </div>
+                      }}}
                     </VexColumn>
                     <VexColumn label={t("media.cleanup.col_quality")} width={140}>
                       {{

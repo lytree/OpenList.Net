@@ -195,6 +195,7 @@ public sealed partial class MediaCleanupService : IMediaCleanupService
             where libIds.Contains(i.LibraryId) && f.Size > 0
             select new CandidateRow
             {
+                FileId = f.Id,
                 ItemId = i.Id,
                 LibraryId = i.LibraryId,
                 Title = i.Title,
@@ -228,6 +229,8 @@ public sealed partial class MediaCleanupService : IMediaCleanupService
                     {
                         return new DuplicateItem
                         {
+                            FileId = first.FileId,
+                            LocalCandidate = LocalCandidate(first.FilePath),
                             ItemId = first.ItemId,
                             Title = first.Title,
                             DirectoryPath = first.DirectoryPath,
@@ -652,6 +655,7 @@ public sealed partial class MediaCleanupService : IMediaCleanupService
     /// </summary>
     private sealed class CandidateRow
     {
+        public long FileId { get; init; }
         public long ItemId { get; init; }
         public long LibraryId { get; init; }
         public string Title { get; init; } = string.Empty;

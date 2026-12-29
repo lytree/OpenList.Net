@@ -33,6 +33,24 @@ public class MediaCleanupTests
     // ------------------------------------------------------------------
 
     [Test]
+    public async Task Unverified_Mount_And_Forged_Tickets_Cannot_Remove_Episodes()
+    {
+        using var h = new Harness();
+        var lib = await SeedLibraryAsync(h.Db);
+        await SeedItemAsync(h.Db, lib.Id, "A", "lib/a", ("1.mkv", 32, 120));
+        await SeedItemAsync(h.Db, lib.Id, "B", "lib/b", ("1.mkv", 32, 120), ("2.mkv", 64, 120));
+        var list = await h.Service.ListDuplicatesAsync(lib.Id, Admin);
+        var pair = list.Data!.Single().Items;
+        await Assert.That(pair.Any(x => x.LocalCandidate)).IsFalse();
+        var gate = new OpenList.Infrastructure.Backup.BackupMaintenanceGate();
+        var input = new DuplicateReview(pair[0].FileId,pair[1].FileId);
+        await Assert.That((await h.Service.ReviewCopies(input,Admin,gate,default)).Code).IsEqualTo(409);
+        await Assert.That((await h.Service.ReviewCopies(input,Guest,gate,default)).Code).IsEqualTo(403);
+        await Assert.That((await h.Service.ReviewCopies(input with {Token=Guid.NewGuid().ToString("N"), ConfirmPermanent=true},Admin,gate,default)).Code).IsEqualTo(409);
+        await Assert.That(await h.Db.MediaFiles.CountAsync()).IsEqualTo(3);
+    }
+
+    [Test]
     public async Task Review_Isolates_Row_Write_Failure()
     {
         using var h = new Harness();

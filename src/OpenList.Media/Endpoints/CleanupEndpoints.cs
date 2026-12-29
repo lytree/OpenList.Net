@@ -45,6 +45,8 @@ internal static class CleanupEndpoints
             Results.Ok(await cleanup.DeleteOrphansAsync(req.ItemIds, principal.ToUser())));
 
         // ---------- 重复文件 ----------
+        g.MapPost("/cleanup/duplicates/review", (DuplicateReview req, ClaimsPrincipal principal, MediaCleanupService svc, IOperationMaintenanceGate gate, CancellationToken ct) =>
+            svc.ReviewCopies(req, principal.ToUser(), gate, ct));
 
         // GET /api/media/cleanup/duplicates?library_id=0 — 仅按库内已有大小及时长列出疑似项
         g.MapGet("/cleanup/duplicates", async (HttpContext ctx, ClaimsPrincipal principal, IMediaCleanupService cleanup) =>
