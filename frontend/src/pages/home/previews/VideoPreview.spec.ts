@@ -173,3 +173,34 @@ it("视频结束不自动访问同目录下一文件，手动下一项仍可用"
   stage.vm.$emit("next")
   expect(calls).toEqual([2])
 })
+
+vi.mock("~/api/media", async importOriginal => ({
+  ...await importOriginal<typeof import("~/api/media")>(),
+  mediaLocatePlayback: vi.fn(async () => ({ code: 200, data: null })),
+  mediaReportWatch: vi.fn(),
+  mediaUpdateState: vi.fn(),
+}))
+
+it("未定位文件只在本机恢复，播完清除，不上报", async () => {
+  const api = await import("~/api/media")
+  const { flushPromises } = await import("@vue/test-utils")
+  localStorage.clear()
+  const first = mountPreview()
+  await flushPromises()
+  const player = first.findComponent({ name: "MediaPlayer" })
+  player.vm.$emit("progress",1122,2000)
+  player.vm.$emit("paused",1122)
+  expect(api.mediaLocatePlayback).toHaveBeenCalled()
+  expect(JSON.stringify(localStorage)).toContain("1122")
+  first.unmount()
+  const next = mountPreview()
+  await flushPromises()
+  await vi.waitFor(() => expect(next.text()).toContain("18:42"))
+  next.findComponent({ name: "MediaPlayer" }).vm.$emit("completed")
+  next.unmount()
+  const end = mountPreview()
+  await flushPromises()
+  expect(end.html()).not.toContain("18:42")
+  expect(api.mediaReportWatch).not.toHaveBeenCalled()
+  expect(api.mediaUpdateState).not.toHaveBeenCalled()
+})

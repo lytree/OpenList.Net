@@ -41,11 +41,11 @@ let browser
 try {
  await server.listen()
  const origin="http://127.0.0.1:"+server.httpServer.address().port
- browser=await chromium.launch({channel:"msedge",headless:true})
+ browser=await chromium.launch({...(process.env.QA_BROWSER ? {executablePath: process.env.QA_BROWSER} : {channel:"msedge"}),headless:true})
  const page=await browser.newPage({viewport:{width:1440,height:900},locale:"zh-CN",hasTouch:true})
  const shots=mkdtempSync(join(tmpdir(),"OpenListToolbarQA-"))
  const videoPath=join(shots,"synthetic.webm")
- const generated=spawnSync(process.env.FFMPEG||"ffmpeg",["-hide_banner","-loglevel","error","-f","lavfi","-i","testsrc2=size=320x180:rate=12","-t","2","-an","-c:v","libvpx-vp9",videoPath],{windowsHide:true})
+ const generated=spawnSync(process.env.FFMPEG||"ffmpeg",["-hide_banner","-loglevel","error","-f","lavfi","-i",process.env.QA_RESUME ? "color=c=navy:size=160x90:rate=2" : "testsrc2=size=320x180:rate=12","-t",process.env.QA_RESUME?"1200":"2","-an","-c:v","libvpx-vp9",videoPath],{windowsHide:true})
  assert.equal(generated.status,0,String(generated.stderr))
  const png=await page.evaluate(()=>{
   const c=document.createElement("canvas");c.width=320;c.height=180
@@ -55,13 +55,18 @@ try {
   return c.toDataURL("image/png").split(",")[1]
  })
  const video=readFileSync(videoPath),pixel=Buffer.from(png,"base64")
- const errors=[],calls=[]
+ const errors=[],calls=[],writes=[],refreshes=[]
  page.on("pageerror",e=>errors.push(String(e)))
  const item=(name,type)=>({name,is_dir:false,type,size:1,thumb:"",modified:"2026-01-01",created:"2026-01-01"})
  // Use actual ObjType values from the application enum: 5=image, 2=video.
  const content=[item("1.png",5),item("2.webm",2),item("3.png",5)]
  await page.route("**/*",async route=>{
   const u=new URL(route.request().url());if(u.origin!==origin)return route.abort()
+  if(u.pathname.includes("/media/watch/") || u.pathname.endsWith("/state"))writes.push(u.pathname)
+  if(process.env.QA_RESUME && u.pathname==="/api/fs/get"){
+    refreshes.push(route.request().postDataJSON().path)
+    return route.fulfill({json:{code:200,data:{raw_url:origin+"/__qa_video.webm?new=1"}}})
+  }
   if(u.pathname==="/api/fs/list"){const body=route.request().postDataJSON();assert.equal(body.path,"/qa");assert.equal(body.password,"qa-only");calls.push(body.path);return route.fulfill({json:{code:200,data:{content}}})}
   if(["/__qa_image.png","/p/qa/1.png","/p/qa/3.png"].includes(u.pathname))return route.fulfill({contentType:"image/png",body:pixel})
   if(u.pathname==="/__qa_video.webm"){
@@ -72,6 +77,38 @@ try {
   if(u.pathname.startsWith("/api/")&&!/\.(?:ts|tsx|js)$/.test(u.pathname))return route.fulfill({json:{code:200,data:{}}})
   return route.continue()
  })
+ if (process.env.QA_RESUME) {
+   await page.goto(origin+qaPath+"?path="+encodeURIComponent("/qa/2.webm")+"&preview=video")
+   const ready=()=>page.waitForFunction(()=>document.querySelector("video")?.duration>=1199)
+   await ready()
+   await page.evaluate(()=>{ const v=document.querySelector("video"); v.pause();v.currentTime=1122 })
+   await page.waitForFunction(()=>Object.keys(localStorage).some(k=>k.startsWith("ol.resume.")&&JSON.parse(localStorage[k]).seconds===1122))
+   await page.reload()
+   await ready()
+   await page.getByRole("button",{name:/继续播放.*18:42/}).click()
+   await page.waitForFunction(()=>Math.abs(document.querySelector("video").currentTime-1122)<2)
+   const actual=await page.evaluate(()=>document.querySelector("video").currentTime)
+   await page.evaluate(()=>{
+     const v=document.querySelector("video")
+     v.pause()
+     v.volume=0.4
+     v.playbackRate=1.5
+     v.dispatchEvent(new Event("error"))
+   })
+   await page.waitForFunction(()=>{
+     const v=document.querySelector("video")
+     return v?.currentSrc.includes("new=1") && Math.abs(v.currentTime-1122)<2 && v.paused && Math.abs(v.volume-0.4)<0.01 && v.playbackRate===1.5
+   })
+   assert.deepEqual(refreshes,["/qa/2.webm"])
+   await page.reload()
+   await ready()
+   await page.getByRole("button",{name:"从头播放",exact:true}).click()
+   await ready()
+   assert((await page.evaluate(()=>document.querySelector("video").currentTime))<2)
+   assert.deepEqual(writes,[])
+   assert.deepEqual(errors,[])
+   console.log(JSON.stringify({actual,writes,errors,refreshes}))
+ } else {
  await page.goto(origin+qaPath+"?path="+encodeURIComponent("/qa/1.png")+"&preview=image")
  const common=page.locator(".ol-preview-actions.is-media"),quick=page.locator(".ol-preview-quick")
  const waitKind=async(kind)=>{await page.locator(kind==="image"?".ol-image-stage":".ol-mediaplayer-stage").waitFor();await page.waitForFunction(()=>document.querySelectorAll(".ol-preview-quick button").length===5)}
@@ -224,5 +261,6 @@ try {
  await page.screenshot({path:join(shots,"mobile-pinch.png")})
  assert.deepEqual(errors,[])
  console.log(JSON.stringify({pass:true,desktopCommonSlots:positions.length,mobileCommonSlots:narrowVideo.length,realVideo:true,wheel:true,pinch:true,narrowNoOverflow:true,calls,errors,shots}))
+ }
  }
 }finally{await browser?.close();await server.close()}

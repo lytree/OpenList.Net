@@ -1,3 +1,4 @@
+using OpenList.Media.Endpoints;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using OpenList.Core.Configuration;
@@ -21,6 +22,76 @@ public class MediaSearchTests
     private static readonly User Admin = new() { Id = 1, Username = "admin" };
     private static readonly User Guest = new() { Id = 0 };
     private static readonly DateTimeOffset Now = new(2026, 11, 30, 9, 0, 0, TimeSpan.Zero);
+
+    [Test]
+    public async Task Han_Index_Tracks_Edit_Rebuild_And_Delete()
+    {
+        using var h = new Harness();
+        var lib = await SeedLibraryAsync(h.Db);
+        var movie = await SeedItemAsync(h.Db, lib.Id, "深海纪录片");
+        var terms = h.Db.Set<MediaTextIndex>();
+        await Assert.That(await terms.AnyAsync(t => t.ItemId == movie.Id && t.Term == "深海")).IsTrue();
+        movie.Title = "星空";
+        await h.Db.SaveChangesAsync();
+        await Assert.That(await terms.AnyAsync(t => t.Term == "深海")).IsFalse();
+        await terms.ExecuteDeleteAsync();
+        h.Db.ChangeTracker.Clear();
+        var result = await h.Catalog.SearchAsync("星空", 12, Guest);
+        await Assert.That(result.Data!.Items.Count).IsEqualTo(1);
+        await Assert.That(await MediaTextIndex.Rebuild(h.Db,default)).IsEqualTo(1);
+        await Assert.That(await terms.AnyAsync(t => t.Term == "星空")).IsTrue();
+        h.Db.MediaItems.Remove(movie);
+        await h.Db.SaveChangesAsync();
+        await Assert.That(await terms.CountAsync()).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task Catalog_Batch_Preview_Idempotence_And_Undo()
+    {
+        foreach (var field in new[] { "studio", "series", "persons" })
+        {
+            using var h = new Harness();
+            var lib = await SeedLibraryAsync(h.Db);
+            var item = await SeedItemAsync(h.Db, lib.Id, "蓝色");
+            var preview = await CatalogBatch.Preview(new([item.Id],field,"档案",true),Admin,h.Db,default);
+            var token = System.Text.Json.JsonSerializer.SerializeToElement(preview.Data).GetProperty("token").GetGuid();
+            await Assert.That(item.FieldOwners.ContainsKey(field)).IsFalse();
+            for (int n = 0; n < 2; n++)
+            {
+                var applied = await CatalogBatch.Apply(token,"confirm",Admin,h.Db,default);
+                await Assert.That(applied.Code).IsEqualTo(200);
+            }
+            var match = await h.Catalog.SearchAsync("档案",10,Admin);
+            await Assert.That(match.Data!.Items.Count).IsEqualTo(1);
+            var undone = await CatalogBatch.Apply(token,"undo",Admin,h.Db,default);
+            await Assert.That(undone.Code).IsEqualTo(200);
+            var after = await h.Catalog.SearchAsync("档案",10,Admin);
+            await Assert.That(after.Data!.Items.Count).IsEqualTo(0);
+        }
+    }
+
+    [Test]
+    public async Task Cross_Field_Terms_Stay_On_One_Item_And_Reflect_Removal()
+    {
+        using var h = new Harness();
+        var lib = await SeedLibraryAsync(h.Db);
+        var movie = await SeedItemAsync(h.Db, lib.Id, "深海 Blue");
+        await SeedItemAsync(h.Db, lib.Id, "深海");
+        var tag = new MediaTag { Name = "纪录片", CreatedAt = Now, UpdatedAt = Now };
+        h.Db.MediaTags.Add(tag);
+        await h.Db.SaveChangesAsync();
+        var link = new MediaItemTag { ItemId = movie.Id, TagId = tag.Id };
+        h.Db.MediaItemTags.Add(link);
+        await h.Db.SaveChangesAsync();
+        var global = await h.Catalog.SearchAsync("深海 纪录片", 12, Guest);
+        await Assert.That(global.Data!.Items.Single().Id).IsEqualTo(movie.Id);
+        var list = await h.Libs.ListItemsAsync(new MediaItemQuery { Keyword = "BLUE 纪录片", PerPage = 50 }, Admin);
+        await Assert.That(list.Data!.Content.Single().Id).IsEqualTo(movie.Id);
+        h.Db.MediaItemTags.Remove(link);
+        await h.Db.SaveChangesAsync();
+        var after = await h.Catalog.SearchAsync("深海 纪录片", 12, Guest);
+        await Assert.That(after.Data!.Items.Count).IsEqualTo(0);
+    }
 
     [Test]
     public async Task Search_With_Blank_Keyword_Returns_Empty_Groups()

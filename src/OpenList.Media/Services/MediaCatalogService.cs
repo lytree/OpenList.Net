@@ -272,20 +272,15 @@ public sealed class MediaCatalogService : IMediaCatalogService
         var items = await LoadVisibleItemsAsync(null, user, ct);
         var visibleIds = items.Select(i => i.Id).ToHashSet();
         // 源文件路径只用于“哪些条目命中”，不能把私有库文件路径直接放进搜索响应。
-        var needle = term.ToLowerInvariant();
-        var pathMatchedIds = visibleIds.Count == 0
-            ? new HashSet<long>()
-            : (await _db.MediaFiles.AsNoTracking()
-                .Where(f => visibleIds.Contains(f.ItemId) && f.Path.ToLower().Contains(needle))
-                .Select(f => f.ItemId)
-                .Distinct()
-                .ToListAsync(ct)).ToHashSet();
+        var matchedIds = (await _db.MediaItems.AsNoTracking()
+            .Where(i => visibleIds.Contains(i.Id)).Match(_db, term, user.Id == 0)
+            .Select(i => i.Id).ToListAsync(ct)).ToHashSet();
 
-        var matchedItems = items
-            .Where(i => Contains(i.Title, term) || Contains(i.OriginalTitle, term) || Contains(i.Code, term)
-                || Contains(i.DirectoryPath, term) || pathMatchedIds.Contains(i.Id))
+        var matchedItems = items.Where(i => matchedIds.Contains(i.Id))
+            .OrderByDescending(i => string.Equals(i.Title, term, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(i.Code, term, StringComparison.OrdinalIgnoreCase))
             // 标题命中的排在只有番号/原名命中的前面；同组内新片在前。
-            .OrderByDescending(i => Contains(i.Title, term))
+            .ThenByDescending(i => Contains(i.Title, term))
             .ThenByDescending(i => i.Year ?? 0)
             .ThenBy(i => i.Title, StringComparer.CurrentCulture)
             .Take(take)

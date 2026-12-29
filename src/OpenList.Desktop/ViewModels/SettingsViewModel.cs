@@ -28,6 +28,13 @@ public partial class SettingsViewModel : ViewModelBase
     {
         try
         {
+            if (Guid.TryParseExact(MpvTarget.Trim(), "N", out var code))
+            {
+                MpvTarget = "";
+                await _api.RedeemMpvAsync(code, ct);
+                StatusText = Localizer.Get("set.mpvSaved");
+                return;
+            }
             var parts = MpvTarget.Split('/');
             if (parts.Length != 2) throw new FormatException();
             await _api.PlayWithMpvAsync(long.Parse(parts[0]), long.Parse(parts[1]), ct);

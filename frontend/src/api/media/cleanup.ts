@@ -18,6 +18,8 @@ export interface OrphanItem {
 
 /** 重复组里的一个条目。 */
 export interface DuplicateItem {
+  file_id: number
+  local_candidate: boolean
   item_id: number
   title: string
   directory_path: string
@@ -28,7 +30,7 @@ export interface DuplicateItem {
   resolution?: string | null
 }
 
-/** 一组经哈希确认的重复文件（同库、同大小、同时长、同前 1 MB）。 */
+/** 按大小和时长分组的疑似重复文件。 */
 export interface DuplicateGroup {
   size_bytes: number
   /** 组内文件数（同一条目的多版本各算一个）。 */

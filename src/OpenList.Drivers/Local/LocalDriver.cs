@@ -59,6 +59,13 @@ public sealed class LocalDriver : DriverBase, IStorageCapacityProvider, IFileSys
     /// <returns>映射成功且文件存在时为 <c>true</c>。</returns>
     public bool TryGetLocalPath(string path, out string physicalPath)
     {
+        if (TryMapLocalPath(path, out physicalPath) && File.Exists(physicalPath)) return true;
+        physicalPath = "";
+        return false;
+    }
+
+    public bool TryMapLocalPath(string path, out string physicalPath)
+    {
         physicalPath = string.Empty;
         if (string.IsNullOrWhiteSpace(Addition.RootFolderPath)) return false;
         try
@@ -75,7 +82,6 @@ public sealed class LocalDriver : DriverBase, IStorageCapacityProvider, IFileSys
                 !string.Equals(full, root, StringComparison.OrdinalIgnoreCase))
                 return false;
 
-            if (!File.Exists(full)) return false;
             physicalPath = full;
             return true;
         }

@@ -1,3 +1,5 @@
+import { http, getToken } from "~/api/client"
+import { preferences } from "~/utils/playerStorage"
 import { computed, defineComponent, onMounted, onUnmounted, ref, Teleport, watch, type PropType } from "vue"
 import { UiButton, UiDropdown, UiDropdownItem, UiDropdownMenu, UiIcon } from "~/ui"
 import { Close, InfoFilled, Link, RefreshRight } from "~/ui/icons"
@@ -212,19 +214,19 @@ export default defineComponent({
     const showFiles = ref(false)
     const showingQueue = computed(() => hasQueue.value && !showFiles.value)
     const hasEpisodeList = computed(() => hasQueue.value || props.episodes.length > 1)
-    const folded = ref(window.innerWidth <= 1100 || localStorage.getItem("media.panel.folded") === "true")
+    const folded = ref(window.innerWidth <= 1100 || preferences.getItem("media.panel.folded") === "true")
     const panelToggle = ref<HTMLButtonElement>()
     const panelClose = ref<HTMLButtonElement>()
     function foldPanel(value: boolean) {
       folded.value = value
-      if (window.innerWidth > 1100) localStorage.setItem("media.panel.folded", String(value))
+      if (window.innerWidth > 1100) preferences.setItem("media.panel.folded", String(value))
     }
     watch(folded, closed => {
       if (window.innerWidth > 1100) return
       const target = closed ? panelToggle.value : panelClose.value
       target?.focus({ preventScroll: true })
     }, { flush: "post" })
-    const panelWidth = ref(Math.max(232, Math.min(380, Number(localStorage.getItem("media.panel.width")) || 232)))
+    const panelWidth = ref(Math.max(232, Math.min(380, Number(preferences.getItem("media.panel.width")) || 232)))
     const search = ref("")
     const reverse = ref(false)
     const season = ref("")
@@ -380,7 +382,28 @@ export default defineComponent({
      * 自定义协议被浏览器拦截时 `window.open` 返回 null —— 这里不弹窗，保持静默失败，
      * 与首页外置预览的策略一致（无法可靠区分「没装」和「被拦」）。
      */
+    const stageHost = ref<HTMLElement>()
+    let requesting = false
+    async function managedMpv() {
+      if (requesting) return
+      if (!getToken() || !["localhost","127.0.0.1","[::1]"].includes(location.hostname)) {
+        window.alert("请在 Windows 本机通过回环地址登录后使用 mpv。仍可网页播放。")
+        return
+      }
+      const {itemId,fileId} = props
+      requesting = true
+      try {
+        const result = await http.post<string>("/media/playback/mpv/request",{itemId,fileId})
+        if (!stageHost.value || props.itemId !== itemId || props.fileId !== fileId) return
+        if (result.code !== 200 || !result.data) throw new Error()
+        stageHost.value.querySelector("video")?.pause()
+        window.prompt("请在 60 秒内将一次性码粘贴到已登录的 Windows 桌面端设置页，点击 mpv。需已安装 mpv。取消后可继续网页播放。",result.data)
+      } catch { window.alert("无法交接，请继续网页播放。") }
+      finally { requesting = false }
+    }
+
     function openExternal(playerId: string) {
+      if (playerId === "@managed-mpv") return void managedMpv()
       const player = props.externalPlayers.find((p) => p.id === playerId)
       if (!player) return
       const absolute = new URL(props.src, location.origin).toString()
@@ -388,8 +411,9 @@ export default defineComponent({
     }
 
     watch(
-      () => props.src,
-      () => {
+      [() => props.src, () => props.filePath],
+      ([,path], [,old]) => {
+        if (path && old === path) { clearProblem(); return }
         // 换源（切集）重置：新文件从 0 开始（续播位置由父组件传新的 startAt）
         clearProblem()
         currentSeconds.value = 0
@@ -437,9 +461,10 @@ export default defineComponent({
         onMouseleave={leaveBar}
       >
         <div class={["ol-mediaplayer-body", !folded.value && hasEpisodeList.value && "has-aside"]}>
-          <div class="ol-mediaplayer-stage">
+          <div ref={stageHost} class="ol-mediaplayer-stage">
             <VideoJsStage
               src={props.src}
+              refreshSource={props.refreshSource}
               startAt={props.startAt}
               autoplay={props.autoplay}
               poster={props.poster}
@@ -526,7 +551,7 @@ export default defineComponent({
                 <input type="range" min="232" max="380" aria-label={t("media.panel_width")} value={panelWidth.value}
                   onInput={e => {
                     panelWidth.value = Number((e.target as HTMLInputElement).value)
-                    localStorage.setItem("media.panel.width", String(panelWidth.value))
+                    preferences.setItem("media.panel.width", String(panelWidth.value))
                   }} />
               </div>
               <ul ref={episodeList} class="ol-player-episode-list">
@@ -615,7 +640,7 @@ export default defineComponent({
             {details.value && <div class="ol-file-details">{props.filePath} · {formatDuration(duration.value, "")}</div>}
             {hasEpisodeList.value && <button ref={panelToggle} class="ol-player-action" type="button" aria-expanded={!folded.value}
               onClick={() => foldPanel(!folded.value)}>{t("global.playlist")}</button>}
-            {props.externalPlayers.length > 0 ? (
+            {props.externalPlayers.length > 0 || (props.fileId > 0 && props.itemId > 0) ? (
               <UiDropdown
                 trigger="click"
                 onCommand={(id: string) => openExternal(id)}
@@ -628,6 +653,7 @@ export default defineComponent({
                   ),
                   dropdown: () => (
                     <UiDropdownMenu>
+                      {props.fileId > 0 && props.itemId > 0 && <UiDropdownItem command="@managed-mpv">本机 mpv · 可同步进度</UiDropdownItem>}
                       {props.externalPlayers.map((player) => (
                         <UiDropdownItem key={player.id} command={player.id}>
                           {player.name}

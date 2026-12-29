@@ -352,7 +352,7 @@ public sealed class MediaLibraryScanner
                 Mark("series");
             }
 
-            if (nfo.Persons.Count > 0)
+            if (nfo.Persons.Count > 0 && CanWrite("persons"))
             {
                 await MediaPersonSync.ReplaceAsync(db, TimeProvider.System, item.Id,
                     nfo.Persons.Select(p => new MediaPersonSync.Entry(

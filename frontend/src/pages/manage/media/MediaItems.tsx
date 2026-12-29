@@ -1,3 +1,4 @@
+import { writeMedia } from "~/api/media/workflow"
 import { computed, defineComponent, onMounted, ref } from "vue"
 import { useRouter } from "vue-router"
 import {
@@ -169,6 +170,37 @@ export default defineComponent({
     }
 
     // ---- 批量标签 --------------------------------------------------------
+    const catalogField = ref("persons")
+    const catalogName = ref("")
+    const catalogCreate = ref(false)
+    const undoToken = ref("")
+    const catalogBusy = ref(false)
+    async function archive(undo = false) {
+      if (catalogBusy.value) return
+      catalogBusy.value = true
+      try {
+        let token = undoToken.value
+        if (!undo) {
+          const name = catalogName.value.trim()
+          if (!name) return toast.error("请输入实体名称")
+          const plan = await writeMedia<{token:string; rows:{title:string; action:string}[]}>("catalog/batch/preview",{
+            ids:[...selectedIds.value],field:catalogField.value,name,create:catalogCreate.value,
+          })
+          if (plan.code !== 200 || !plan.data) return toast.error(plan.message)
+          const rows = plan.data.rows
+          const names: Record<string,string> = {add:"新增",replace:"替换",skip:"跳过"}
+          const counts = Object.keys(names).map(k => names[k]+" "+rows.filter(r => r.action === k).length)
+          if (!window.confirm([name,counts.join(" · "),...rows.map(r => names[r.action]+" "+r.title)].join("\n"))) return
+          token = plan.data.token
+        }
+        const result = await writeMedia<{rows:{action:string}[]}>("catalog/batch/"+token+(undo?"/undo":"/confirm"),{})
+        if (result.code !== 200) return toast.error(result.message)
+        undoToken.value = undo ? "" : token
+        toast.success("已处理，跳过 "+result.data.rows.filter(r => r.action === "skip").length+" 项")
+        await load()
+      } finally { catalogBusy.value = false }
+    }
+
     const batchTagOpen = ref(false)
     const batchAddTags = ref("")
     const batchRemoveTags = ref("")
@@ -638,6 +670,7 @@ export default defineComponent({
           </div>
 
           {/* 批量操作条：勾选条目后出现 */}
+          {!!undoToken.value && <UiButton disabled={catalogBusy.value} onClick={() => archive(true)}>撤销上次归档</UiButton>}
           {selectedCount.value > 0 && (
             <div
               class="ol-media-items-batch"
@@ -646,6 +679,12 @@ export default defineComponent({
               <span class="ol-field-help">
                 {t("media.items.selected_count", { count: selectedCount.value })}
               </span>
+              <select aria-label="归档字段" value={catalogField.value} onChange={e => catalogField.value = (e.target as HTMLSelectElement).value}>
+                <option value="persons">追加演员</option><option value="studio">片商</option><option value="series">系列</option>
+              </select>
+              <input aria-label="归档名称" placeholder="名称或人物别名" value={catalogName.value} onInput={e => catalogName.value = (e.target as HTMLInputElement).value}/>
+              <label><input type="checkbox" checked={catalogCreate.value} onChange={e => catalogCreate.value = (e.target as HTMLInputElement).checked}/>新建</label>
+              <UiButton size="small" disabled={catalogBusy.value} onClick={() => archive()}>预览归档</UiButton>
               <UiButton size="small" onClick={openBatchTags}>
                 {t("media.items.batch_tags")}
               </UiButton>

@@ -193,6 +193,9 @@ public interface IFileSystemLocalPath
     /// <param name="physicalPath">映射成功时为宿主机绝对路径，否则为空串。</param>
     /// <returns>映射成功且文件存在时返回 <c>true</c>。</returns>
     bool TryGetLocalPath(string path, out string physicalPath);
+
+    /// <summary>只做路径映射，不访问文件系统。未明确支持的驱动拒绝。</summary>
+    bool TryMapLocalPath(string path, out string physicalPath) { physicalPath = ""; return false; }
 }
 
 /// <summary>

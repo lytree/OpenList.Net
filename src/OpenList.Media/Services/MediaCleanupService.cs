@@ -1,4 +1,3 @@
-using System.Security.Cryptography;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -32,14 +31,11 @@ public sealed partial class MediaCleanupService : IMediaCleanupService
     /// <summary>文件操作使用的内部身份（<see cref="User.IsAdmin"/> 对负数 id 为真，可绕过路径过滤）。</summary>
     private static readonly User CleanerUser = User.System("media-cleanup");
 
-    /// <summary>重复确认只比对前 1 MB：同尺寸 + 同首段 + 同时长已足够，也不必把整部片子读一遍。</summary>
-    private const int HashPrefixBytes = 1024 * 1024;
-
     /// <summary>一次请求最多确认多少组候选（按体积倒序取）。防止几十万文件时把请求拖住。</summary>
     private const int MaxDuplicateGroups = 200;
 
     /// <summary>一次请求最多算多少个文件的哈希。</summary>
-    private const int MaxHashedFiles = 2000;
+    private const int MaxCandidateFiles = 2000;
 
     private readonly OpenListDbContext _db;
     private readonly IMediaLibraryService _libraries;
@@ -192,14 +188,14 @@ public sealed partial class MediaCleanupService : IMediaCleanupService
         if (libs.Count == 0) return Resp<List<DuplicateGroup>>.Ok([]);
 
         var libIds = libs.Select(l => l.Id).ToList();
-        // 初筛在内存里做：SQLite 对 (Size, DurationSeconds) 的分组能算，但接下来要按组读文件算哈希，
-        // 中间无论如何要落一份候选清单。文件行本身只取必要字段，避免把整张表拉成实体。
+        // 疑似重复只查数据库，不打开挂载上的任何文件。
         var rows = await (
             from f in _db.MediaFiles.AsNoTracking()
             join i in _db.MediaItems.AsNoTracking() on f.ItemId equals i.Id
             where libIds.Contains(i.LibraryId) && f.Size > 0
             select new CandidateRow
             {
+                FileId = f.Id,
                 ItemId = i.Id,
                 LibraryId = i.LibraryId,
                 Title = i.Title,
@@ -211,7 +207,7 @@ public sealed partial class MediaCleanupService : IMediaCleanupService
             }).ToListAsync(ct);
         if (rows.Count < 2) return Resp<List<DuplicateGroup>>.Ok([]);
 
-        var hashed = 0;
+        var reviewed = 0;
         var groups = new List<DuplicateGroup>();
         var candidates = rows
             .GroupBy(r => (r.Size, r.DurationSeconds))
@@ -222,29 +218,19 @@ public sealed partial class MediaCleanupService : IMediaCleanupService
         foreach (var candidate in candidates)
         {
             ct.ThrowIfCancellationRequested();
-            if (hashed >= MaxHashedFiles) break;
+            if (reviewed >= MaxCandidateFiles) break;
 
-            var byHash = new Dictionary<string, List<CandidateRow>>(StringComparer.Ordinal);
-            foreach (var row in candidate)
+            var bucket = candidate.Take(MaxCandidateFiles - reviewed).ToList();
+            reviewed += bucket.Count;
+            if (bucket.Count > 1)
             {
-                if (hashed >= MaxHashedFiles) break;
-                hashed++;
-                var hash = TryHashPrefix(row.FilePath);
-                if (hash is null) continue;
-                if (!byHash.TryGetValue(hash, out var bucket)) byHash[hash] = bucket = [];
-                bucket.Add(row);
-            }
-
-            foreach (var (_, bucket) in byHash)
-            {
-                if (bucket.Count < 2) continue;
                 var items = bucket
-                    .GroupBy(r => r.ItemId)
-                    .Select(g =>
+                    .Select(first =>
                     {
-                        var first = g.First();
                         return new DuplicateItem
                         {
+                            FileId = first.FileId,
+                            LocalCandidate = LocalCandidate(first.FilePath),
                             ItemId = first.ItemId,
                             Title = first.Title,
                             DirectoryPath = first.DirectoryPath,
@@ -275,7 +261,9 @@ public sealed partial class MediaCleanupService : IMediaCleanupService
 
     /// <inheritdoc />
     public Task<Resp> DeleteDuplicatesAsync(IReadOnlyList<long> itemIds, User user, CancellationToken ct = default)
-        => DeleteItemsCoreAsync(itemIds, deleteFiles: true, user, ct);
+        => Task.FromResult(user.IsAdmin()
+            ? Resp.Fail("File-level verification required. Item deletion is disabled.", RespCodes.Conflict)
+            : Resp.Fail("permission denied", RespCodes.Forbidden));
 
     // ------------------------------------------------------------------
     // 单条删除 / 回收站
@@ -655,30 +643,6 @@ public sealed partial class MediaCleanupService : IMediaCleanupService
         catch { return false; }
     }
 
-    /// <summary>算文件前 1 MB 的 SHA-256；读不到（文件刚被删、驱动报错）返回 null，该文件不参与判定。</summary>
-    private string? TryHashPrefix(string path)
-    {
-        try
-        {
-            var upath = new UPath(MediaLibraryService.NormalizePath(path));
-            using var stream = _mount.Root.OpenFile(upath, FileMode.Open, FileAccess.Read, FileShare.Read);
-            var buffer = new byte[HashPrefixBytes];
-            var read = 0;
-            while (read < buffer.Length)
-            {
-                var n = stream.Read(buffer, read, buffer.Length - read);
-                if (n <= 0) break;
-                read += n;
-            }
-            return Convert.ToHexString(SHA256.HashData(buffer.AsSpan(0, read)));
-        }
-        catch (Exception ex)
-        {
-            _logger.LogDebug(ex, "media cleanup: hash {Path} failed, skipped", path);
-            return null;
-        }
-    }
-
     /// <summary>路径是否等于 <paramref name="basePath"/> 或位于其下（与库路径判定同一口径）。</summary>
     private static bool IsUnder(string path, string basePath)
         => basePath == "/"
@@ -691,6 +655,7 @@ public sealed partial class MediaCleanupService : IMediaCleanupService
     /// </summary>
     private sealed class CandidateRow
     {
+        public long FileId { get; init; }
         public long ItemId { get; init; }
         public long LibraryId { get; init; }
         public string Title { get; init; } = string.Empty;

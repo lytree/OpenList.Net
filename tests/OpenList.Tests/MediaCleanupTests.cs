@@ -33,6 +33,24 @@ public class MediaCleanupTests
     // ------------------------------------------------------------------
 
     [Test]
+    public async Task Unverified_Mount_And_Forged_Tickets_Cannot_Remove_Episodes()
+    {
+        using var h = new Harness();
+        var lib = await SeedLibraryAsync(h.Db);
+        await SeedItemAsync(h.Db, lib.Id, "A", "lib/a", ("1.mkv", 32, 120));
+        await SeedItemAsync(h.Db, lib.Id, "B", "lib/b", ("1.mkv", 32, 120), ("2.mkv", 64, 120));
+        var list = await h.Service.ListDuplicatesAsync(lib.Id, Admin);
+        var pair = list.Data!.Single().Items;
+        await Assert.That(pair.Any(x => x.LocalCandidate)).IsFalse();
+        var gate = new OpenList.Infrastructure.Backup.BackupMaintenanceGate();
+        var input = new DuplicateReview(pair[0].FileId,pair[1].FileId);
+        await Assert.That((await h.Service.ReviewCopies(input,Admin,gate,default)).Code).IsEqualTo(409);
+        await Assert.That((await h.Service.ReviewCopies(input,Guest,gate,default)).Code).IsEqualTo(403);
+        await Assert.That((await h.Service.ReviewCopies(input with {Token=Guid.NewGuid().ToString("N"), ConfirmPermanent=true},Admin,gate,default)).Code).IsEqualTo(409);
+        await Assert.That(await h.Db.MediaFiles.CountAsync()).IsEqualTo(3);
+    }
+
+    [Test]
     public async Task Review_Isolates_Row_Write_Failure()
     {
         using var h = new Harness();
@@ -481,7 +499,7 @@ public class MediaCleanupTests
     // ------------------------------------------------------------------
 
     [Test]
-    public async Task Duplicates_Require_Same_Size_Duration_And_Prefix_Hash()
+    public async Task Metadata_Candidates_Include_Unverified_Content()
     {
         using var h = new Harness();
         var lib = await SeedLibraryAsync(h.Db);
@@ -491,7 +509,7 @@ public class MediaCleanupTests
         h.Write("/test/lib/a/movie.mkv", Filler(1024, 7));
         h.Write("/test/lib/b/movie.mkv", Filler(1024, 7));
 
-        // 同尺寸不同内容 → 哈希不同，不算重复。
+        // 同尺寸不同内容也只显示为候选。
         var c = await SeedItemAsync(h.Db, lib.Id, "丙", "lib/c", ("movie.mkv", 1024, 5400));
         h.Write("/test/lib/c/movie.mkv", Filler(1024, 9));
 
@@ -501,10 +519,8 @@ public class MediaCleanupTests
         await Assert.That(resp.Data!.Count).IsEqualTo(1);
         var group = resp.Data![0];
         await Assert.That(group.SizeBytes).IsEqualTo(1024);
-        await Assert.That(group.Count).IsEqualTo(2);
-        await Assert.That(group.Items.Select(i => i.ItemId).OrderBy(x => x))
-            .IsEquivalentTo(new List<long> { a.Id, b.Id });
-        await Assert.That(group.Items.Select(i => i.ItemId)).DoesNotContain(c.Id);
+        await Assert.That(group.Count).IsEqualTo(3);
+        await Assert.That(group.Items.Select(i => i.ItemId)).IsEquivalentTo(new List<long> { a.Id, b.Id, c.Id });
     }
 
     [Test]
@@ -525,7 +541,7 @@ public class MediaCleanupTests
     }
 
     [Test]
-    public async Task Delete_Duplicates_Moves_Files_Into_Trash_And_Removes_Rows()
+    public async Task Reject_Legacy_Duplicate_Delete_With_Trash()
     {
         using var h = new Harness();
         var lib = await SeedLibraryAsync(h.Db, trash: "/test/trash");
@@ -536,16 +552,13 @@ public class MediaCleanupTests
 
         var resp = await h.Service.DeleteDuplicatesAsync([dup.Id], Admin);
 
-        await Assert.That(resp.Code).IsEqualTo(200);
-        await Assert.That(await h.Db.MediaItems.CountAsync()).IsEqualTo(1);
-        await Assert.That((await h.Db.MediaItems.SingleAsync()).Id).IsEqualTo(keep.Id);
-        // 配了回收站：文件被移走而不是删掉，并按原路径镜像过去。
-        await Assert.That(h.Exists("/test/lib/dup/m.mkv")).IsFalse();
-        await Assert.That(h.Exists("/test/trash/test/lib/dup/m.mkv")).IsTrue();
+        await Assert.That(resp.Code).IsEqualTo(409);
+        await Assert.That(await h.Db.MediaItems.CountAsync()).IsEqualTo(2);
+        await Assert.That(h.Exists("/test/lib/dup/m.mkv")).IsTrue();
     }
 
     [Test]
-    public async Task Delete_Duplicates_Deletes_Files_When_No_Trash_Is_Configured()
+    public async Task Reject_Legacy_Duplicate_Delete_Without_Trash()
     {
         using var h = new Harness();
         var lib = await SeedLibraryAsync(h.Db);
@@ -554,9 +567,9 @@ public class MediaCleanupTests
 
         var resp = await h.Service.DeleteDuplicatesAsync([dup.Id], Admin);
 
-        await Assert.That(resp.Code).IsEqualTo(200);
-        await Assert.That(await h.Db.MediaItems.CountAsync()).IsEqualTo(0);
-        await Assert.That(h.Exists("/test/lib/dup/m.mkv")).IsFalse();
+        await Assert.That(resp.Code).IsEqualTo(409);
+        await Assert.That(await h.Db.MediaItems.CountAsync()).IsEqualTo(1);
+        await Assert.That(h.Exists("/test/lib/dup/m.mkv")).IsTrue();
     }
 
     // ------------------------------------------------------------------

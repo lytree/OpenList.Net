@@ -312,6 +312,9 @@ namespace OpenList.Migrations.Postgres.Migrations
                         .HasColumnType("boolean")
                         .HasJsonPropertyName("is_dir");
 
+                    b.Property<long?>("ModifiedTicks")
+                        .HasColumnType("bigint");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasColumnType("text");
@@ -625,6 +628,22 @@ namespace OpenList.Migrations.Postgres.Migrations
                         .IsUnique();
 
                     b.ToTable("x_authn_credentials", (string)null);
+                });
+
+            modelBuilder.Entity("OpenList.Infrastructure.Data.MediaTextIndex", b =>
+                {
+                    b.Property<long>("ItemId")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("Term")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.HasKey("ItemId", "Term");
+
+                    b.HasIndex("Term", "ItemId");
+
+                    b.ToTable("x_media_text_terms", (string)null);
                 });
 
             modelBuilder.Entity("OpenList.Media.Domain.EpisodeDownload", b =>
@@ -2594,6 +2613,17 @@ namespace OpenList.Migrations.Postgres.Migrations
                         .HasForeignKey("PlanId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("OpenList.Infrastructure.Data.MediaTextIndex", b =>
+                {
+                    b.HasOne("OpenList.Media.Domain.MediaItem", "Item")
+                        .WithMany()
+                        .HasForeignKey("ItemId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Item");
                 });
 
             modelBuilder.Entity("OpenList.Media.Domain.ExtractionIssue", b =>

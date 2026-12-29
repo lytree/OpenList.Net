@@ -21,6 +21,7 @@ internal static class MediaModelConfiguration
     /// <summary>把媒体域的九个实体映射进模型。<paramref name="prefix"/> 为全局表前缀。</summary>
     public static void Apply(ModelBuilder b, string prefix)
     {
+        MediaTextIndex.Configure(b,prefix);
         b.Entity<MediaLibrary>(e =>
         {
             e.ToTable(prefix + "media_libraries");

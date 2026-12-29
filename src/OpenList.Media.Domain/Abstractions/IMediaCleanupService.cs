@@ -32,13 +32,13 @@ public interface IMediaCleanupService
     Task<Resp> DeleteOrphansAsync(IReadOnlyList<long> itemIds, User user, CancellationToken ct = default);
 
     /// <summary>
-    /// 列出重复文件组：同库内先按 <c>(Size, DurationSeconds)</c> 初筛，再对每个文件的前 1 MB 算 SHA-256 确认。
+    /// 列出重复文件组：同库内先按 <c>(Size, DurationSeconds)</c> 初筛，不读取文件内容。
     /// 只返回确认后仍有 ≥ 2 个文件的组，按 <see cref="DuplicateGroup.SizeBytes"/> 倒序。
     /// </summary>
     Task<Resp<List<DuplicateGroup>>> ListDuplicatesAsync(long libraryId, User user, CancellationToken ct = default);
 
     /// <summary>
-    /// 删除重复条目：先按回收站规则处理文件，再删数据库行。库配了 <c>TrashDirectory</c> 就移进去，否则直接删。
+    /// 旧的条目删除请求始终拒绝。
     /// </summary>
     Task<Resp> DeleteDuplicatesAsync(IReadOnlyList<long> itemIds, User user, CancellationToken ct = default);
 
@@ -100,6 +100,8 @@ public sealed class DuplicateGroup
 /// <summary>重复组里的一个条目。</summary>
 public sealed class DuplicateItem
 {
+    [JsonPropertyName("file_id")] public long FileId { get; set; }
+    [JsonPropertyName("local_candidate")] public bool LocalCandidate { get; set; }
     /// <summary>条目 id。</summary>
     [JsonPropertyName("item_id")]
     public long ItemId { get; set; }

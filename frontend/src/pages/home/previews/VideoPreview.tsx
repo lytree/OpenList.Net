@@ -1,3 +1,9 @@
+import { siblingSubtitle } from "~/utils/siblingSubtitle"
+import { subtitleToVtt } from "~/utils/subtitles"
+import type { PlayerSubtitleTrack } from "~/components/player/types"
+import { localResume } from "~/utils/localResume"
+import { getActivePinia } from "pinia"
+import { useUserStore } from "~/stores/user"
 import {
   computed,
   defineComponent,
@@ -50,6 +56,8 @@ export default defineComponent({
     src: { type: String, required: true },
     path: { type: String, required: true },
     hostList: Boolean,
+    siblings: { type: Array as PropType<Obj[]>, default: () => [] },
+    directoryPassword: { type:String, default:"" },
     toolbarTarget: Object as PropType<HTMLElement>,
     rotateTarget: Object as PropType<HTMLElement>,
     playing: Boolean,
@@ -94,10 +102,47 @@ export default defineComponent({
     const observedSeconds = ref(0)
     const retrying = ref(false)
     let locateToken = 0
+    let local: ReturnType<typeof localResume> | undefined
+    let changed = false
+    let last = 0
+    let duration = 0
+    const offer = ref(0)
+    const restart = ref(0)
+    function flush() {
+      if (changed && !offer.value) local?.save(observedSeconds.value, duration)
+    }
+    window.addEventListener("pagehide", flush)
 
     const mediaItemId = computed(() => location.value?.item_id ?? 0)
     const { loadSubtitles, loadDanmaku, subtitleTracks, danmakuItems, clearTracks } =
       useMediaTracks(mediaItemId)
+    const sidecars = ref<PlayerSubtitleTrack[]>([])
+    watch([() => props.path, () => props.siblings, () => props.directoryPassword, location], async (_,__,cleanup) => {
+      const controller = new AbortController()
+      const urls:string[] = []
+      sidecars.value = []
+      cleanup(() => { controller.abort(); urls.forEach(url => URL.revokeObjectURL(url)) })
+      if (location.value) return
+      const path = props.path
+      for (const sub of props.siblings.filter(s => !s.is_dir && s.size > 0 && s.size <= 2_000_000 &&
+        siblingSubtitle(props.obj.name,s.name)).slice(0,12)) {
+        if (controller.signal.aborted) return
+        try {
+          const target = pathJoin(pathDir(path),sub.name)
+          const reply = await fsGet(target,props.directoryPassword,controller.signal)
+          if (controller.signal.aborted || reply.code !== 200 || !reply.data) continue
+          const url = new URL(rawLink(target,reply.data.raw_url,reply.data.sign),document.baseURI)
+          if (url.origin !== window.location.origin) continue
+          const raw = await fetch(url,{signal:controller.signal,redirect:"error"})
+          if (!raw.ok) continue
+          const text = subtitleToVtt(await raw.text(),sub.name.split(".").pop()!)
+          if (controller.signal.aborted || !text || path !== props.path) continue
+          const src = URL.createObjectURL(new Blob([text],{type:"text/vtt"}))
+          urls.push(src)
+          sidecars.value = [...sidecars.value,{src,label:sub.name,lang:"und"}]
+        } catch { /* Optional sidecar */ }
+      }
+    },{immediate:true})
     const playback = usePlaybackController({ loggedIn: () => Boolean(getToken()) })
 
     /**
@@ -109,11 +154,18 @@ export default defineComponent({
     async function loadLocation() {
       const path = props.path
       const token = ++locateToken
-      const resp = await mediaLocatePlayback(path)
+      const resp = await mediaLocatePlayback(path).catch(() => null)
       if (token !== locateToken || path !== props.path) return
+      if (!resp) return
       const data = resp.code === 200 ? (resp.data ?? null) : null
       if (!data || !data.item_id || !data.file_id) {
         location.value = null
+        if (resp.code === 200) {
+          const name = getActivePinia() ? useUserStore().username : ""
+          if (getToken() && !name) return
+          local = localResume(getToken() ? "user:"+name : "guest",path,props.obj)
+          if (!changed) offer.value = local.read()
+        }
         return
       }
       location.value = data
@@ -122,12 +174,12 @@ export default defineComponent({
       void loadDanmaku(file)
       // 用户若已经先看了一段，别再把人拉回续播点；会话从当前位置起算。
       const watched = observedSeconds.value
-      const resume = watched > 5 ? 0 : resumeFromLocation(data, data.file_states)
+      const resume = changed || watched > 5 ? 0 : resumeFromLocation(data, data.file_states)
       startAt.value = resume
       playback.start({
         itemId: data.item_id,
         fileId: data.file_id,
-        startAt: watched > 5 ? watched : resume,
+        startAt: changed || watched > 5 ? watched : resume,
         title: data.title,
         path,
       })
@@ -138,6 +190,10 @@ export default defineComponent({
       () => props.path,
       () => {
         locateToken++
+        flush()
+        local = undefined
+        changed = retrying.value = false
+        last = duration = offer.value = 0
         playback.finish()
         location.value = null
         startAt.value = 0
@@ -160,14 +216,15 @@ export default defineComponent({
     /** 播放器已发起重试，这里补签过期的地址。 */
     async function retryPlayback() {
       if (retrying.value) return
+      const request = locateToken
       retrying.value = true
       try {
         const path = props.path
-        const resp = await fsGet(path)
-        if (path !== props.path) return
+        const resp = await fsGet(path,props.directoryPassword)
+        if (request !== locateToken || path !== props.path) return
         if (resp.code !== 200 || !resp.data) {
           toast.error(resp.message || t("media.play_failed"))
-          return
+          return [401,403,404].includes(resp.code) ? false : undefined
         }
         const next = rawLink(props.path, resp.data.raw_url, resp.data.sign)
         // 舞台切源会从 0 开始读 startAt：把重试前看到的秒数交回去，别让「重试」变成「从头看」。
@@ -177,7 +234,7 @@ export default defineComponent({
       } catch {
         toast.error(t("media.play_failed"))
       } finally {
-        retrying.value = false
+        if (request === locateToken) retrying.value = false
       }
     }
 
@@ -233,21 +290,30 @@ export default defineComponent({
     }
 
     function onLoaded(length: number) {
+      duration = length
       playback.setDuration(length)
     }
 
     function onProgress(seconds: number, length: number) {
       observedSeconds.value = seconds
+      if (length > 0) duration = length
+      if (seconds > 5) changed = true
+      if (!offer.value && Math.abs(seconds-last) >= 10) { last = seconds; flush() }
       playback.progress(seconds, length)
     }
 
     const episodes = computed(() => playlist.value.map(row => ({
       name: row.name, path: pathJoin(pathDir(props.path), row.name), size: row.size ?? 0,
     })))
-    onUnmounted(() => { locateToken++ })
+    onUnmounted(() => { locateToken++; flush(); window.removeEventListener("pagehide", flush) })
 
     return () => (
-      <MediaPlayer
+      <div style="display:contents">
+      {offer.value > 0 && <div style="position:absolute;z-index:100;top:15%;left:10%;background:#fff;color:#111;padding:10px">
+        <button onClick={() => { startAt.value = offer.value; offer.value = 0 }}>继续播放 {Math.floor(offer.value/60)}:{String(Math.floor(offer.value%60)).padStart(2,"0")}</button>
+        <button onClick={() => { local?.clear(); changed = true; observedSeconds.value = last = offer.value = 0; restart.value++ }}>从头播放</button>
+      </div>}
+      <MediaPlayer key={JSON.stringify([props.path, restart.value])}
         preview={true}
         toolbarTarget={props.toolbarTarget}
         rotateTarget={props.rotateTarget}
@@ -261,7 +327,7 @@ export default defineComponent({
         itemId={mediaItemId.value}
         filePath={props.path}
         externalPlayers={external.value}
-        tracks={subtitleTracks.value}
+        tracks={location.value ? subtitleTracks.value : sidecars.value}
         danmaku={danmakuItems.value}
         episodes={props.hostList ? [] : episodes.value}
         hasPrev={playlist.value.length > 1}
@@ -272,12 +338,12 @@ export default defineComponent({
         onNext={() => props.manualStep ? props.manualStep(1) : playNext()}
         onDuration={onLoaded}
         onProgress={onProgress}
-        onPaused={playback.pause}
-        onSeek={playback.seek}
-        onCompleted={playback.complete}
+        onPaused={s => { observedSeconds.value = s; if (!offer.value) flush(); playback.pause(s) }}
+        onSeek={() => { changed = true; offer.value = 0; playback.seek() }}
+        onCompleted={() => { local?.clear(); local = undefined; offer.value = 0; playback.complete() }}
         refreshSource={retryPlayback}
         onDanmakuSaved={() => { if (location.value) void loadDanmaku({ path: props.path } as MediaFile) }}
-      />
+      /></div>
     )
   },
 })

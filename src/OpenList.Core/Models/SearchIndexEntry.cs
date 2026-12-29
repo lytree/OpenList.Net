@@ -21,6 +21,7 @@ public sealed class SearchIndexEntry
     public bool IsDir { get; set; }
     /// <summary>文件大小（字节）。</summary>
     public long Size { get; set; }
+    public long? ModifiedTicks { get; set; }
     /// <summary>完整路径 = Parent + "/" + Name。用于精确查找。</summary>
     public string Path { get; set; } = string.Empty;
     /// <summary>文件类型编码（未知=0、文件夹=1、视频=2、音频=3、文本=4、图片=5）。</summary>
