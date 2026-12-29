@@ -160,43 +160,15 @@ body:has(.ol-mediaplayer.is-web-fullscreen) { overflow: hidden; }
   }
 }
 
-html.dark .ol-preview:has(.ol-preview-stage.is-video) {
-  --ol-bg-surface: #212121;
-  --ol-bg-page: #121212;
-  --ol-border: #3e3948;
-  --ol-border-subtle: #3e3948;
-  --ol-text: #ededed;
-  --ol-text-secondary: #b8b3c4;
-  --ol-brand: #8fc4ff;
-  --ol-brand-text: #d0c4ed;
-  --ol-bg-hover: #303030;
-  --ol-accent-soft: #3e354e;
-  .ol-preview-stage.is-video, .is-file-preview:not(.is-theater), .ol-directory-panel {
-    background: var(--ol-bg-page);
-  }
-  .ol-preview-quick, .ol-directory-head, .ol-directory-nav, .ol-directory-filter {
-    background: var(--ol-bg-surface);
-    color: var(--ol-text);
-  }
-  .ol-preview-quick .ui-button, .ol-mist-preview-step, .ol-directory-filter :is(input,button), .ol-directory-parent {
-    color: var(--ol-text);
-    background: #191919;
-    border-color: var(--ol-border);
-    &:hover:not(:disabled) { background: var(--ol-bg-hover); color: var(--ol-brand-text); }
-  }
-  .ol-directory-tools button[aria-expanded=true], .ol-directory-list button[aria-current] {
-    color: #15202b;
-    background: var(--ol-brand);
-    box-shadow: none;
-    small { color: inherit; }
-  }
-  .ol-directory-list { padding-top: 8px; }
-  .ol-file-details, .ol-mediaplayer-next, .ol-playback-info-panel {
-    color: var(--ol-text);
-    background: var(--ol-bg-surface);
-    border: 1px solid var(--ol-border);
-  }
-  .ol-playback-info-panel :is(button,select), .ol-quality-list select { background: #191919; }
+// File-preview chrome is owned by PreviewHost; never override shared theme tokens by media kind.
+// Keep only video-specific information surfaces, using the same semantic palette.
+.ol-preview .ol-file-details, .ol-preview .ol-mediaplayer-next, .ol-preview .ol-playback-info-panel {
+  color: var(--ol-text);
+  background: var(--ol-bg-surface);
+  border: 1px solid var(--ol-border);
+}
+.ol-preview .ol-playback-info-panel :is(button,select), .ol-preview .ol-quality-list select {
+  background: var(--ol-bg-page);
 }
 .ol-preview-stage.is-video:has(.is-file-preview) { min-height: 0; }
 .is-file-preview:has(.ol-play-tools) .ol-mediaplayer-next { display: none; }
