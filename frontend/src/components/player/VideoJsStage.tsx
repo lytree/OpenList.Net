@@ -1,3 +1,4 @@
+import { preferences } from "~/utils/playerStorage"
 import { usePlaybackTools } from "./usePlaybackTools"
 import {
   computed,
@@ -291,7 +292,7 @@ export default defineComponent({
       qualityMode.value = resp.data.mode ?? "original"
       qualityReason.value = resp.data.reason ?? null
       suggested.value = resp.data.mode ?? "original"
-      const preferred = localStorage.getItem("media.audioLanguage")
+      const preferred = preferences.getItem("media.audioLanguage")
       audioIndex.value = probe.value?.audio.find(a => preferred && a.language === preferred)?.index ?? 0
       qualities.value = resp.data.enabled ? (resp.data.qualities ?? []) : []
 
@@ -844,18 +845,18 @@ export default defineComponent({
         }
         void sprite.load()
         applyRotation()
-        const rate = Number(localStorage.getItem("ol.playback.rate"))
+        const rate = Number(preferences.getItem("ol.playback.rate"))
         if (context.restore > 0) {
           p.currentTime = context.restore
           p.playbackRate = context.rate
         } else if (props.rates.includes(rate)) p.playbackRate = rate
         if (context.wasPlaying) requestPlay(p)
       })
-      const volume = localStorage.getItem("media.volume")
+      const volume = preferences.getItem("media.volume")
       if (volume != null && Number(volume) >= 0 && Number(volume) <= 1) p.volume = Number(volume)
-      on("volumechange", () => localStorage.setItem("media.volume", String(p.volume ?? 1)))
+      on("volumechange", () => preferences.setItem("media.volume", String(p.volume ?? 1)))
       on("ratechange", () => {
-        if (player === p && !p.error) localStorage.setItem("ol.playback.rate", String(p.playbackRate))
+        if (player === p && !p.error) preferences.setItem("ol.playback.rate", String(p.playbackRate))
       })
       on("timeupdate", () => {
         if (player !== p || waitingForSource) return
@@ -1121,7 +1122,7 @@ export default defineComponent({
             onAudio={(index: number) => {
               audioIndex.value = index
               const lang = probe.value?.audio[audioIndex.value]?.language
-              localStorage.setItem("media.audioLanguage", lang ?? "")
+              preferences.setItem("media.audioLanguage", lang ?? "")
               if (qualityId.value === "original" || plannedStream?.id === qualityId.value) applyQuality("auto")
               else switchSource(qualityId.value, { consumeStart: true })
             }}

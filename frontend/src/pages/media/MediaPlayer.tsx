@@ -1,3 +1,4 @@
+import { preferences } from "~/utils/playerStorage"
 import { computed, defineComponent, onMounted, onUnmounted, ref, Teleport, watch, type PropType } from "vue"
 import { UiButton, UiDropdown, UiDropdownItem, UiDropdownMenu, UiIcon } from "~/ui"
 import { Close, InfoFilled, Link, RefreshRight } from "~/ui/icons"
@@ -212,19 +213,19 @@ export default defineComponent({
     const showFiles = ref(false)
     const showingQueue = computed(() => hasQueue.value && !showFiles.value)
     const hasEpisodeList = computed(() => hasQueue.value || props.episodes.length > 1)
-    const folded = ref(window.innerWidth <= 1100 || localStorage.getItem("media.panel.folded") === "true")
+    const folded = ref(window.innerWidth <= 1100 || preferences.getItem("media.panel.folded") === "true")
     const panelToggle = ref<HTMLButtonElement>()
     const panelClose = ref<HTMLButtonElement>()
     function foldPanel(value: boolean) {
       folded.value = value
-      if (window.innerWidth > 1100) localStorage.setItem("media.panel.folded", String(value))
+      if (window.innerWidth > 1100) preferences.setItem("media.panel.folded", String(value))
     }
     watch(folded, closed => {
       if (window.innerWidth > 1100) return
       const target = closed ? panelToggle.value : panelClose.value
       target?.focus({ preventScroll: true })
     }, { flush: "post" })
-    const panelWidth = ref(Math.max(232, Math.min(380, Number(localStorage.getItem("media.panel.width")) || 232)))
+    const panelWidth = ref(Math.max(232, Math.min(380, Number(preferences.getItem("media.panel.width")) || 232)))
     const search = ref("")
     const reverse = ref(false)
     const season = ref("")
@@ -526,7 +527,7 @@ export default defineComponent({
                 <input type="range" min="232" max="380" aria-label={t("media.panel_width")} value={panelWidth.value}
                   onInput={e => {
                     panelWidth.value = Number((e.target as HTMLInputElement).value)
-                    localStorage.setItem("media.panel.width", String(panelWidth.value))
+                    preferences.setItem("media.panel.width", String(panelWidth.value))
                   }} />
               </div>
               <ul ref={episodeList} class="ol-player-episode-list">
