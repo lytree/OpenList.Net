@@ -26,6 +26,7 @@ describe("detectPlaybackCapabilities", () => {
     expect(caps.containers).toEqual(["mp4"])
     expect(caps.video_codecs).toEqual(["h264"])
     expect(caps.audio_codecs).toEqual(["mp3"])
+    expect(caps.requires_progressive_video).toBe(true)
     // 没有任何探测结果时省略该字段，让服务端回退默认能力
     expect(detectPlaybackCapabilities(null)).toEqual({})
   })

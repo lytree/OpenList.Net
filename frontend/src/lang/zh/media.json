@@ -581,6 +581,7 @@
   "play_reason_audio_codec_unsupported": "音频编码不兼容",
   "play_reason_audio_channels_unsupported": "音频声道数不支持",
   "play_reason_video_hdr_unsupported": "HDR 视频不支持",
+  "play_reason_video_interlaced": "交错扫描视频，网页需要反交错转码（未开启转码时回退原画）",
   "play_reason_video_resolution_too_high": "分辨率过高",
   "play_reason_bitrate_too_high": "码率过高",
   "play_reason_remux_container_unsupported": "转封装容器不支持",

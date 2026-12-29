@@ -78,6 +78,10 @@ public sealed record VideoProbe(
     public List<AudioStreamInfo> Audio { get; init; } = [];
     public List<ChapterInfo> Chapters { get; init; } = [];
     public string Codec { get; init; } = "";
+    public string? FieldOrder { get; init; }
+    public bool IsInterlaced => MediaNaming.IsInterlacedFieldOrder(FieldOrder);
+    // 双场反交错保留 50/59.94Hz 运动采样；按实际输出帧率吸附 HLS 切点。
+    public double OutputFps => IsInterlaced ? Fps * 2 : Fps;
     /// <summary>整体容器码率（bit/s，来自 ffprobe format.bit_rate；探测不到时为 0）。</summary>
     public long Bitrate { get; init; }
 
@@ -118,7 +122,7 @@ public sealed class VideoTranscodeService : IDisposable
     /// v3：从「每片一个 ffmpeg」改为「一个窗口一个 ffmpeg 连续出片」（segment muxer + 强制关键帧），
     /// 分片边界与时间戳口径都变了，必须换目录。
     /// </remarks>
-    private const int GeneratorVersion = 3;
+    private const int GeneratorVersion = 4; // v4: 已确认交错源使用逐场反交错，老分片不可混用。
 
     /// <summary>会话 staging 的目录名（放在缓存根下，清理时整目录跳过）。</summary>
     private const string StagingFolder = ".staging";
@@ -236,7 +240,7 @@ public sealed class VideoTranscodeService : IDisposable
         if (qualities.Count == 0) return new VideoTranscodeStatus(false, "source-too-small", []) { Probe = resolved.Probe };
         var ext = Path.GetExtension(fullPath).ToLowerInvariant();
         var probe = resolved.Probe;
-        var mode = probe.Codec switch
+        var mode = probe.IsInterlaced ? "auto" : probe.Codec switch
         {
             "h264" when probe.Audio.FirstOrDefault()?.Codec is not (null or "aac" or "mp3") => "audio",
             "h264" when ext is not (".mp4" or ".m4v" or ".mov") => "remux",
@@ -266,7 +270,7 @@ public sealed class VideoTranscodeService : IDisposable
         if (quality.Height > probe.ShortEdge) return (null, "quality-not-applicable");
 
         // 分片周期按帧率吸附到整帧，清单与切点共用同一个值（见 HlsLayout.SegmentSecondsFor）。
-        var segmentSeconds = HlsLayout.SegmentSecondsFor(probe.Fps);
+        var segmentSeconds = HlsLayout.SegmentSecondsFor(probe.OutputFps);
         var encoder = await ChooseEncoderAsync(ffmpeg.Executable, ct);
         var key = BuildCacheKey(
             fullPath, entry.Length, entry.LastWriteTime.ToUniversalTime().Ticks, quality, segmentSeconds, audioIndex);
@@ -517,7 +521,7 @@ public sealed class VideoTranscodeService : IDisposable
                     // 宽高 + 像素宽高比（显示比例）在 stream；旋转在 side_data（显示矩阵）或 tag（老式 rotate）；
                     // 帧率用于把分片周期吸附到整帧；片长在 format 段。四处一次取全，避免为一个字段多跑一次 ffprobe。
                     "-show_entries",
-                    "stream=codec_type,codec_name,width,height,sample_aspect_ratio,avg_frame_rate,r_frame_rate:stream_side_data=rotation:stream_tags=rotate,language,title:chapter=start_time:chapter_tags=title:format=duration",
+                    "stream=codec_type,codec_name,width,height,sample_aspect_ratio,avg_frame_rate,r_frame_rate,field_order:stream_side_data=rotation:stream_tags=rotate,language,title:chapter=start_time:chapter_tags=title:format=duration,bit_rate",
                     "-of", "json",
                     physical,
                 ],
@@ -559,6 +563,7 @@ public sealed class VideoTranscodeService : IDisposable
             var subtitles = new List<AudioStreamInfo>();
             var chapters = new List<ChapterInfo>();
             var codec = "";
+            string? fieldOrder = null;
             static string Text(JsonElement e, string key) =>
                 e.ValueKind == JsonValueKind.Object && e.TryGetProperty(key, out var node) && node.ValueKind == JsonValueKind.String ? node.GetString() ?? "" : "";
             if (root.TryGetProperty("chapters", out var list) && list.ValueKind == JsonValueKind.Array)
@@ -587,6 +592,7 @@ public sealed class VideoTranscodeService : IDisposable
                     }
                     if (type is not ("" or "video") || width > 0 && height > 0) continue;
                     codec = Text(stream, "codec_name");
+                    fieldOrder = Text(stream, "field_order");
                     if (stream.TryGetProperty("width", out var w) && w.TryGetInt32(out var wv) && wv > 0) width = wv;
                     if (stream.TryGetProperty("height", out var h) && h.TryGetInt32(out var hv) && hv > 0) height = hv;
                     if (stream.TryGetProperty("sample_aspect_ratio", out var sar) && sar.ValueKind == JsonValueKind.String)
@@ -601,7 +607,7 @@ public sealed class VideoTranscodeService : IDisposable
 
             if (duration <= 0 || width <= 0 || height <= 0) return false;
             probe = new VideoProbe(duration, width, height, VideoGeometry.Normalize(rotation), sampleAspect, fps)
-            { Audio = audio, Subtitles = subtitles, Chapters = chapters, Codec = codec, Bitrate = bitrate };
+            { Audio = audio, Subtitles = subtitles, Chapters = chapters, Codec = codec, Bitrate = bitrate, FieldOrder = fieldOrder };
             return true;
         }
         catch (JsonException)
@@ -700,7 +706,9 @@ public sealed class VideoTranscodeService : IDisposable
             double.TryParse(fpsMatch.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsedFps))
             fps = parsedFps;
 
-        return new VideoProbe(duration, width, height, VideoGeometry.Normalize(rotation), sampleAspect, fps);
+        var field = Regex.Match(stderr, @"(?im)^[^\r\n]*Video:[^\r\n]*\b(top|bottom) first\b");
+        return new VideoProbe(duration, width, height, VideoGeometry.Normalize(rotation), sampleAspect, fps)
+        { FieldOrder = field.Success ? (field.Groups[1].Value.Equals("top", StringComparison.OrdinalIgnoreCase) ? "tt" : "bb") : null };
     }
 
     // ---- 编码 ----
@@ -743,6 +751,9 @@ public sealed class VideoTranscodeService : IDisposable
         var start = firstIndex * period;
         var epsilon = 0.001;
         var size = plan.FrameSize;
+        const string deinterlace = "bwdif=mode=send_field:parity=auto:deint=interlaced";
+        var scale = VideoGeometry.BuildScaleFilter(size);
+        var videoFilter = plan.Probe.IsInterlaced ? $"{deinterlace},{scale}" : scale;
 
         var arguments = new List<string>
         {
@@ -762,7 +773,7 @@ public sealed class VideoTranscodeService : IDisposable
             "-map", "0:v:0",
             "-map", $"0:a:{plan.AudioIndex}?",
             "-sn", "-dn",
-            "-vf", VideoGeometry.BuildScaleFilter(size),
+            "-vf", videoFilter,
             "-c:v", plan.Encoder,
             "-pix_fmt", "yuv420p",
             "-b:v", $"{quality.VideoBitrateKbps}k",
@@ -790,7 +801,9 @@ public sealed class VideoTranscodeService : IDisposable
         {
             var filter = arguments.IndexOf("-vf");
             arguments[filter] = "-filter_complex";
-            arguments[filter + 1] = $"[0:v:0][0:s:{plan.SubtitleIndex}]overlay,{VideoGeometry.BuildScaleFilter(size)}[out]";
+            arguments[filter + 1] = plan.Probe.IsInterlaced
+                ? $"[0:v:0]{deinterlace}[deint];[deint][0:s:{plan.SubtitleIndex}]overlay,{scale}[out]"
+                : $"[0:v:0][0:s:{plan.SubtitleIndex}]overlay,{scale}[out]";
             arguments[arguments.IndexOf("-map") + 1] = "[out]";
         }
         if (plan.Encoder == "libx264") arguments.InsertRange(arguments.IndexOf("-pix_fmt"), ["-preset", "veryfast"]);
