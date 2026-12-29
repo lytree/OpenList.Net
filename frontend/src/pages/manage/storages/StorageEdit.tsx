@@ -276,31 +276,35 @@ export default defineComponent({
         return <UiAlert type="error" showIcon={true} title={loadError.value} closable={false} />
       }
       return (
-        <div class="ol-manage-page">
+        <div class="ol-manage-page ol-storage-editor">
+          <div class="ol-manage-toolbar">
+            <UiButton text={true} onClick={() => router.push("/@manage/storages")}>
+              <UiIcon>
+                <ArrowLeft />
+              </UiIcon>
+              {t("global.back")}
+            </UiButton>
+            <h2 class="ol-manage-h2">{t(editId.value != null ? "global.edit" : "global.add")}</h2>
+            <UiButton type="primary" loading={saving.value} onClick={onSave}>
+              {t(editId.value != null ? "global.update" : "global.save")}
+            </UiButton>
+          </div>
+
+          {info.value?.config.no_upload && (
+            <UiAlert type="warning" title={t("storages.common.no_upload")} closable={false} />
+          )}
+          {info.value?.config.alert && (
+            <UiAlert
+              type="warning"
+              showIcon={true}
+              title={driverAlert()}
+              closable={false}
+            />
+          )}
+
           <UiCard shadow="never">
-            <div class="ol-manage-toolbar">
-              <UiButton text={true} onClick={() => router.push("/@manage/storages")}>
-                <UiIcon>
-                  <ArrowLeft />
-                </UiIcon>
-                {t("global.back")}
-              </UiButton>
-              <h2 class="ol-manage-h2">{t(editId.value != null ? "global.edit" : "global.add")}</h2>
-            </div>
-
-            {info.value?.config.no_upload && (
-              <UiAlert type="warning" title={t("storages.common.no_upload")} closable={false} />
-            )}
-            {info.value?.config.alert && (
-              <UiAlert
-                type="warning"
-                showIcon={true}
-                title={driverAlert()}
-                closable={false}
-              />
-            )}
-
-            <UiForm labelWidth="220px" labelPosition="right">
+            <h3 class="ol-manage-section">{t("storages.common.basic_section")}</h3>
+            <UiForm labelPosition="top">
               <UiFormField label={t("storages.common.driver")}>
                 <UiSelect
                   modelValue={driver.value}
@@ -340,35 +344,30 @@ export default defineComponent({
                 />
               </UiFormField>
             </UiForm>
-
-            {info.value && (
-              <>
-                <h3 class="ol-manage-section">{t("storages.common.common_section")}</h3>
-                <DriverForm
-                  driver={driver.value}
-                  items={commonForForm.value}
-                  model={formModel}
-                  onChange={(name: string, value: unknown) => (formModel[name] = value)}
-                />
-                <h3 class="ol-manage-section">{t("storages.common.additional_section")}</h3>
-                <DriverForm
-                  driver={driver.value}
-                  items={info.value.additional}
-                  model={formModel}
-                  onChange={(name: string, value: unknown) => (formModel[name] = value)}
-                />
-              </>
-            )}
-
-            <div class="ol-manage-form-actions">
-              <UiButton onClick={() => router.push("/@manage/storages")}>
-                {t("global.cancel")}
-              </UiButton>
-              <UiButton type="primary" loading={saving.value} onClick={onSave}>
-                {t(editId.value != null ? "global.update" : "global.save")}
-              </UiButton>
-            </div>
           </UiCard>
+
+          {info.value && info.value.additional.length > 0 && (
+            <UiCard shadow="never">
+              <h3 class="ol-manage-section">{t("storages.common.additional_section")}</h3>
+              <DriverForm
+                driver={driver.value}
+                items={info.value.additional}
+                model={formModel}
+                onChange={(name: string, value: unknown) => (formModel[name] = value)}
+              />
+            </UiCard>
+          )}
+          {commonForForm.value.length > 0 && (
+            <UiCard shadow="never">
+              <h3 class="ol-manage-section">{t("storages.common.common_section")}</h3>
+              <DriverForm
+                driver={driver.value}
+                items={commonForForm.value}
+                model={formModel}
+                onChange={(name: string, value: unknown) => (formModel[name] = value)}
+              />
+            </UiCard>
+          )}
         </div>
       )
     }

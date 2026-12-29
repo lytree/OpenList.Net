@@ -51,18 +51,10 @@
   --ui-input: var(--ol-border);
 
   /* ---- 主色：跟随站点品牌色（useBrandColor 写的就是 --ol-brand） ---- */
-  --ui-primary: var(--ol-brand, #9d8ec7);
-  /* 烟霞紫底上必须配暮霭深紫字（5.52:1）；纯白只有 2.95:1，低 AA 大字门槛。
-     具体色值由 useBrandColor 按主色亮度算出，这里接它的结果。 */
-  --ui-primary-foreground: var(--ol-text-on-brand, #221d33);
-  /* 亮色主按钮的按下 / 悬停是**逐级提亮**（深紫字能配的最深填充约 #8E7EBB），
-     压暗会让文字对比度跌到 4.09:1 而不达标。 */
+  --ui-primary: var(--ol-brand);
+  --ui-primary-foreground: var(--ol-text-on-brand);
   --ui-primary-hover: var(--ol-brand-light-3);
-  /* 「主色文字」：烟霞紫在浅底上只有 2.71:1，小字必须降到 violet-700（5.06:1）。
-     填充 / 边框仍用 --ui-primary。 */
-  --ui-primary-text: var(--ol-brand-text, var(--ol-violet-700));
-  /* 主色渐变：只在「品牌时刻」用 —— 主按钮、logo 方块、选中块。
-     引用 --ol-brand-gradient，所以站点换主色后自动跟随。 */
+  --ui-primary-text: var(--ol-brand-text);
   --ui-primary-gradient: var(--ol-brand-gradient);
 
   /* ---- 语义色：shadcn 只有 destructive，项目还需要 success / warning ----
@@ -77,24 +69,18 @@
   --ui-warning: var(--ol-warning-text);
   --ui-warning-foreground: #ffffff;
 
-  /* ---- 阴影：与页面层同一套暮霭深紫投影（见 tokens.scss 的说明）。 ---- */
-  --ui-shadow-sm: 0 1px 2px -1px rgba(59, 51, 85, 0.05);
-  --ui-shadow-md: 0 2px 8px rgba(59, 51, 85, 0.05), 0 8px 24px rgba(59, 51, 85, 0.08);
-  --ui-shadow-lg: 0 8px 24px rgba(59, 51, 85, 0.08), 0 16px 40px rgba(59, 51, 85, 0.14);
+  --ui-shadow-sm: var(--ol-shadow-card);
+  --ui-shadow-md: var(--ol-shadow-md);
+  --ui-shadow-lg: var(--ol-shadow-lg);
   --ui-shadow-brand: var(--ol-shadow-brand);
 
   /* ---- 动效：shadcn 用 150ms，比旧 antd 的 200ms 更跟手 ---- */
   --ui-dur: 150ms;
   --ui-ease: cubic-bezier(0.4, 0, 0.2, 1);
 
-  /* ---- 尺寸：shadcn 的 h-8 / h-9 / h-10 ----
-     xs=24 不属 shadcn 的量表，是「迁移期共存档」：管理页与预览条里还有一批
-     Element Plus 的 size="small" 控件（按钮/输入框都是 24px）。组件逐个换的过程中，
-     新控件用 xs 与它们同高，整行才不会一高一矮；等那批 EP 控件全换完，
-     这些调用点会统一回到 sm(32)，届时 xs 可以直接删掉。 */
-  --ui-control-xs: 24px;
+  --ui-control-xs: 30px;
   --ui-control-sm: 32px;
-  --ui-control-md: 36px;
+  --ui-control-md: 32px;
   --ui-control-lg: 40px;
   /* shadcn 的 text-sm 就是 14px；sm/md 保留两个别名方便组件按语义取用 */
   --ui-font-sm: 14px;
@@ -116,26 +102,10 @@
   --ui-ring-offset: 2px;
 }
 
-// 深色下只有「语义色本身」需要重算 —— 主色与描边已经由 --ol-* 覆盖。
 html.dark {
-  --ui-primary: var(--ol-brand, #b3a4db);
-  /* 晴岚紫是高明度色，文字回到极夜黑（8.98:1） */
-  --ui-primary-foreground: var(--ol-text-on-brand, #050505);
-
-  /* 暗色语义主色已达 5.28:1 以上，填充也够亮，文字同样回到极夜黑 */
-  --ui-destructive: var(--ol-danger-text);
-  --ui-destructive-foreground: #050505;
-
-  --ui-success: var(--ol-success-text);
-  --ui-success-foreground: #050505;
-  --ui-warning: var(--ol-warning-text);
-  --ui-warning-foreground: #050505;
-
-  // 与页面层同一套紫黑投影：纯黑投在紫调海拔上会显出一圈冷灰
-  --ui-shadow-sm: 0 2px 8px rgba(6, 5, 11, 0.35);
-  --ui-shadow-md: 0 8px 24px rgba(6, 5, 11, 0.5);
-  --ui-shadow-lg: 0 16px 40px rgba(6, 5, 11, 0.7);
-  --ui-shadow-brand: var(--ol-shadow-brand);
+  --ui-destructive-foreground: var(--ol-bg-page);
+  --ui-success-foreground: var(--ol-bg-page);
+  --ui-warning-foreground: var(--ol-bg-page);
 }
 
 // 不支持 color-mix 的老引擎（Safari < 16.2）兜底：hove 色退回主色本身。

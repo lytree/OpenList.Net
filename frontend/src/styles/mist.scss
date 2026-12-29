@@ -1,4 +1,4 @@
-// MIST 2.7 foregrounds and 2.8 selection controls
+// OpenList 案例布局，配色由 tokens.scss 提供。
 body:has(.ol-files, .olm-shell) { background-image: none; }
 :is(.ol-files, .olm-shell) :is(button, a, [tabindex]):focus-visible {
   outline: 2px solid var(--ol-brand);
@@ -7,8 +7,9 @@ body:has(.ol-files, .olm-shell) { background-image: none; }
 .olm-shell .ol-media-grid .ol-media-card {
   background: var(--ol-bg-surface);
   border-radius: var(--ol-radius-md);
-  padding: 6px;
-  box-shadow: 0 1px 3px rgb(0 0 0 / 8%);
+  padding: 10px;
+  border: 1px solid var(--ol-border);
+  box-shadow: none;
 }
 .olm-shell .ol-media-grid .ol-media-card:hover { background: var(--ol-bg-tint); }
 .olm-shell .ol-media-card-title { color: var(--ol-text); font-weight: 600; }
@@ -16,17 +17,12 @@ body:has(.ol-files, .olm-shell) { background-image: none; }
 @media (min-width: 769px) and (pointer: fine) {
   .ol-files-bar .ui-toggle-group { height: auto; }
   .ol-files-table {
-    --vxe-table-row-height-small: 28px;
-    --vxe-table-row-height-mini: 28px;
-    .vxe-body--row { height: 28px !important; }
-    --vxe-table-column-padding-small: 0;
-    .vxe-body--column { height: 28px !important; padding-block: 0; }
-    .vxe-cell { line-height: 22px; }
+    .vxe-body--column { padding-block: 0; }
     .ol-file-name { vertical-align: middle; }
   }
   .ol-files-table .ui-button, .ol-files-bar :is(.ui-button, [role=radio]) {
-    min-height: 24px;
-    height: 24px;
+    min-height: 30px;
+    height: 30px;
     padding: 0 5px;
   }
 }
@@ -37,7 +33,7 @@ body:has(.ol-files, .olm-shell) { background-image: none; }
   height: 36px;
   padding: 4px 8px;
   color: white;
-  background: #282432;
+  background: #1c1c1e;
   border: none;
   --danger-ink: #ffaaa8;
   .ol-batch-count { color: inherit; padding-inline: 4px; }
@@ -60,7 +56,7 @@ body:has(.ol-files, .olm-shell) { background-image: none; }
     &:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
   }
 }
-html.dark .ol-batch-bar { color: #201c28; background: #f6f5f8; --danger-ink: #a42032; }
+html.dark .ol-batch-bar { color: #1c1c1e; background: #f2f2f7; --danger-ink: #a42032; }
 @media (max-width: 768px), (pointer: coarse) {
   .ol-files-bar .ui-toggle-group { height: auto; min-height: 50px; }
   .ol-files-bar :is(.ui-button, [role=radio], button.ol-crumb) { min-width: 44px; min-height: 44px; }
@@ -103,9 +99,9 @@ html.dark .ol-batch-bar { color: #201c28; background: #f6f5f8; --danger-ink: #a4
 }
 // Catalog card-size preference and alternate views keep their own column rules.
 .olm-shell .ol-media-grid {
-  gap: 7px;
-  .ol-media-card { min-width: 0; padding: 4px; border-radius: 8px; }
-  .ol-media-poster { border-radius: 6px; aspect-ratio: 2 / 3; }
+  gap: 10px;
+  .ol-media-card { min-width: 0; gap: 2px; }
+  .ol-media-poster { border-radius: 7px; aspect-ratio: 3 / 4; }
   .ol-media-card-title { margin-top: 5px; line-height: 1.4; font-size: 13px; }
   .ol-media-card-sub { font-size: 12px; margin-top: 2px; }
 }
@@ -147,7 +143,7 @@ html.dark .ol-batch-bar { color: #201c28; background: #f6f5f8; --danger-ink: #a4
   .ol-mediaplayer > .ol-mediaplayer-bar { min-height: 44px; background: #212121; border-radius: 7px; }
   .ol-mediaplayer-stage { background: #090909; border-radius: 7px; }
   .ol-player-episodes { background: #212121; border: 1px solid #3e3948; border-radius: 7px; }
-  .ol-player-episode.is-active { color: #c0b2e5; background: #3e354e; }
+  .ol-player-episode.is-active { color: #8fc4ff; background: #263b51; }
   @media (min-width: 1101px) {
     .ol-mediaplayer.has-episodes { --episode-width: 232px; --episode-gap: 7px; }
   }
@@ -159,10 +155,10 @@ html.dark .ol-batch-bar { color: #201c28; background: #f6f5f8; --danger-ink: #a4
   width: 100%;
   height: 4px;
   border: none;
-  accent-color: #c0b2e5;
+  accent-color: #8fc4ff;
   pointer-events: none;
-  &::-webkit-progress-bar { background: #282432; }
-  &::-webkit-progress-value { background: #c0b2e5; }
+  &::-webkit-progress-bar { background: #1c1c1e; }
+  &::-webkit-progress-value { background: #8fc4ff; }
 }
 
 // A file link is a navigation or restore action, never a delete action.
@@ -190,8 +186,7 @@ html.dark .ol-batch-bar { color: #201c28; background: #f6f5f8; --danger-ink: #a4
   .ol-files .ol-display-link { min-height: 44px; }
 }
 
-// MIST layout fidelity: canvas breadcrumb, one work surface, file kind chips.
-// Keep the preview route, drawer, storage operations and player unchanged.
+// 面包屑与工具栏独立分组，预览沿用自己的导航。
 .ol-mist-resources .ol-view-header, .olm-shell .olm-header {
   background: var(--ol-bg-surface);
   backdrop-filter: none;
@@ -203,95 +198,94 @@ html.dark .ol-batch-bar { color: #201c28; background: #f6f5f8; --danger-ink: #a4
 }
 .ol-mist-resources .ol-view-brand { gap: 8px; }
 .ol-mist-resources .ol-view-logo-mark { border-radius: 9px; }
-.ol-mist-library-label {
-  flex: none;
-  align-self: center;
-  color: var(--ol-text-secondary);
-  font-size: 13px;
-  font-weight: 500;
-  border-left: 1px solid var(--ol-border-subtle);
+.ol-library-tabs {
+  display: flex;
+  gap: 6px;
   padding-inline-start: 10px;
-  white-space: nowrap;
+  border-inline-start: 1px solid var(--ol-border);
+  a {
+    display: inline-flex;
+    align-items: center;
+    padding: 0 9px;
+    min-height: 30px;
+    border-radius: 7px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--ol-text);
+    white-space: nowrap;
+    text-decoration: none;
+    &:hover { background: var(--ol-bg-hover); }
+    &[aria-current] { color: var(--ol-brand-text); background: var(--ol-bg-tint); }
+  }
 }
-.ol-mist-resources .ol-view-media-link {
-  color: var(--ol-brand-text, var(--ol-brand));
-  font-size: 13px;
-  font-weight: 500;
-  text-decoration: none;
-  white-space: nowrap;
-  padding: 5px 8px;
-  border-radius: var(--ol-radius-sm);
-  &:hover { background: var(--ol-bg-tint); color: var(--ol-text); }
+@media (max-width: 900px) {
+  .olm-header .ol-library-tabs, .ol-manage-header .ol-library-tabs { display: none; }
 }
-.ol-mist-resources .ol-view-inner { padding: 10px clamp(10px, 1.5vw, 24px) 0; }
-.is-mist-folder .ol-home-main { gap: 0; }
-.is-mist-folder .ol-home-main > :not(.ol-home-nav):not(.ol-mist-content) { margin-block-start: 10px; }
+@media (max-width: 767px) {
+  .ol-library-tabs, .ol-mist-resources .ol-view-header-right { display: none; }
+}
+@media (min-width: 901px) and (pointer: coarse) {
+  .ol-library-tabs a { min-height: 44px; }
+}
+.ol-mist-resources .ol-view-inner { padding: 16px 16px 0; }
+.is-mist-folder .ol-home-main { gap: 12px; }
 .is-mist-folder .ol-files-bar:not(.is-preview) {
   padding: 0;
-  gap: 7px;
+  gap: 12px;
   border: 0;
   border-radius: 0;
   background: transparent;
-  .ol-path-row { padding-inline: 2px; min-height: 29px; }
+  .ol-path-row {
+    box-sizing: border-box;
+    padding: 4px 8px;
+    min-height: 40px;
+    background: var(--ol-bg-surface);
+    border: 1px solid var(--ol-border);
+    border-radius: 10px;
+  }
   .ol-crumb { font-size: 13px; }
   .ol-crumb-current { font-size: 14px; color: var(--ol-text); font-weight: 650; }
   .ol-mist-up-icon { transform: rotate(90deg); }
   > .ol-bar-right:not(:empty) {
+    box-sizing: border-box;
     padding: 5px 7px;
     border: 1px solid var(--ol-border-subtle);
-    border-radius: var(--ol-radius-sm) var(--ol-radius-sm) 0 0;
+    border-radius: 10px;
     background: var(--ol-bg-surface);
     gap: 5px;
-    min-height: 34px;
+    min-height: 44px;
   }
 }
 .is-mist-folder .ol-mist-content {
-  border-top: 0;
-  border-radius: 0 0 var(--ol-radius-sm) var(--ol-radius-sm);
+  border: 1px solid var(--ol-border);
+  border-radius: 10px;
   overflow: hidden;
 }
 .is-mist-folder .ol-file-name { gap: 7px; }
-.is-mist-folder .ol-file-label { font-size: 14px; font-weight: 600; color: var(--ol-text); }
+.is-mist-folder .ol-file-label { font-size: 13px; font-weight: 600; color: var(--ol-text); }
 .is-mist-folder .ol-file-name:hover > .ol-file-label { color: var(--ol-brand-text); text-decoration: underline; }
 .is-mist-folder .ol-file-name:hover > .ol-mist-file-type { color: var(--ol-text-secondary); text-decoration: none; }
 .ol-mist-file-type { font-size: 11px; color: var(--ol-text-secondary); font-weight: 400; flex: none; max-width: 12ch; }
 .ol-files .ol-thumb.is-icon {
   background: var(--ol-bg-tint);
   .ui-icon { color: var(--ol-brand-text, var(--ol-brand)) !important; }
-  &.is-kind-image, &.is-kind-audio {
-    background: color-mix(in srgb, #2f967b 15%, var(--ol-bg-surface));
-    .ui-icon { color: #287b67 !important; }
-  }
-  &.is-kind-text, &.is-kind-other {
-    background: color-mix(in srgb, #4b81c3 15%, var(--ol-bg-surface));
-    .ui-icon { color: #376ba8 !important; }
-  }
-}
-html.dark .ol-files .ol-thumb.is-icon {
-  &.is-kind-image, &.is-kind-audio { .ui-icon { color: #83d6ba !important; } }
-  &.is-kind-text, &.is-kind-other { .ui-icon { color: #a4c8f5 !important; } }
 }
 @media (min-width: 769px) and (pointer: fine) {
   .is-mist-folder .ol-files-table {
     font-size: 13px;
-    --vxe-table-row-height-small: 32px;
-    --vxe-table-row-height-mini: 32px;
-    .vxe-body--row, .vxe-body--column { height: 32px !important; }
-    .vxe-header--column { height: 28px; }
-    .vxe-header--row { background: var(--ol-bg-page); }
+    --vxe-table-row-height-small: 39px;
+    --vxe-table-row-height-mini: 39px;
+    .vxe-body--row, .vxe-body--column { height: 39px !important; }
+    .vxe-header--column { height: 32px; }
+    .vxe-header--row { background: var(--ol-bg-subtle); }
     .vxe-body--row.row--checked, .vxe-body--row.row--selected { background: var(--ol-bg-tint); }
     .vxe-cell { line-height: 24px; }
   }
   .is-mist-folder .ol-files-bar .ol-files-search { width: clamp(180px, 23vw, 340px); flex-basis: clamp(180px, 23vw, 340px); }
 }
-@media (max-width: 900px) {
-  .olm-header .olm-mist-library-label { display: none; }
-}
 @media (max-width: 768px), (pointer: coarse) {
   .is-mist-folder .ol-files-bar:not(.is-preview) > .ol-bar-right:not(:empty) { padding: 6px; }
   .ol-mist-resources .ol-view-header-inner { gap: 6px; }
-  .ol-mist-resources .ol-mist-library-label { font-size: 12px; padding-inline-start: 6px; }
-  .ol-mist-resources .ol-view-header-right { display: none; }
   .is-mist-folder .ol-mist-content { overflow: clip; }
 }
 // Desktop has no directory-drawer button; keep the mobile account drawer.
@@ -304,7 +298,7 @@ html.dark .ol-files .ol-thumb.is-icon {
 }
 // Catalog follows the showcase's compact heading and single filter surface.
 .olm-shell .ol-media-library-head { margin-bottom: 8px; gap: 8px; }
-.olm-shell .ol-media-library-head .ol-media-page-title { font-size: 22px; }
+.olm-shell .ol-media-library-head .ol-media-page-title { font-size: clamp(22px, 2.5vw, 30px); }
 .olm-shell .ol-media-library-head .ol-media-page-sub { margin-top: 3px; font-size: 12px; }
 .olm-shell .ol-media-library-toolbar {
   background: var(--ol-bg-surface);
@@ -324,8 +318,9 @@ html.dark .ol-files .ol-thumb.is-icon {
   .ol-media-facet-row { gap: 4px; }
 }
 @media (min-width: 1150px) and (pointer: fine) {
-  .olm-shell .ol-media-library-toolbar { grid-template-columns: minmax(0, 1fr) minmax(0, 2.6fr); align-items: center; }
+  .olm-shell .ol-media-library-toolbar { grid-template-columns: fit-content(28%) minmax(0, 1fr); align-items: center; }
   .olm-shell .ol-media-tools { justify-content: flex-end; }
+  .olm-shell .ol-media-libs { min-width: 0; }
 }
 @media (max-width: 768px), (pointer: coarse) {
   .is-mist-folder .ol-files-create {
@@ -381,7 +376,6 @@ html.dark .ol-files .ol-thumb.is-icon {
 .olm-shell .olm-mist-brand { display:flex; align-items:center; gap:8px; text-decoration:none; flex:none; }
 .olm-mist-logo-mark { width:32px; height:32px; display:grid; place-items:center; background:var(--ol-brand); color:var(--ol-text-on-brand); border-radius:9px; }
 .olm-mist-site { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-weight:650; }
-.olm-mist-library-label { color:var(--ol-text-secondary); border-left:1px solid var(--ol-border-subtle); padding-inline-start:9px; white-space:nowrap; }
 .olm-shell .olm-search-trigger { border-radius:6px; height:31px; }
 .olm-shell .olm-body { padding:12px clamp(10px,1.5vw,18px) 20px; max-width:none; width:100%; }
 .olm-shell .olm-footer { padding:8px 18px; font-size:11px; }
@@ -391,9 +385,21 @@ html.dark .ol-files .ol-thumb.is-icon {
   .olm-shell .olm-side { grid-area:side; top:var(--mist-header-height); height:calc(100dvh - var(--mist-header-height)); z-index:120; padding-top:9px; }
   .olm-shell .olm-side-head { display:none; }
   .olm-shell .olm-main { grid-area:main; min-width:0; }
-  .olm-shell .olm-nav-link { min-height:32px; }
+  .olm-shell .olm-nav-link { height: 32px; min-height: 32px; }
   .olm-shell .olm-nav-caption { margin-top:4px; }
   .olm-shell .olm-mist-rail-toggle { display:inline-flex; }
+  .olm-shell .olm-search-trigger { margin-inline-start: auto; }
+  .olm-shell .olm-actions { margin-inline-start: 0; }
+  .ol-manage-header .ol-manage-burger { display: none; }
+  .ol-manage-header { padding-inline: 16px; }
+  .ol-manage-site { max-width: 16vw; }
+  .ol-files-bar .ol-files-search-scope { width: 182px; flex-basis: 182px; }
+}
+@media (pointer: coarse) {
+  .olm-shell .olm-nav-link, .olm-shell .olm-search-trigger,
+  .olm-shell .olm-actions .ui-button, .ol-auth .ui-button,
+  .ol-storage-editor .ui-button { min-height: var(--ol-touch-target); }
+  .olm-shell .olm-search-trigger, .olm-shell .olm-icon-btn { min-width: var(--ol-touch-target); }
 }
 @media (max-width:900px) {
   .olm-shell { display:flex; flex-direction:column; }
@@ -408,8 +414,6 @@ html.dark .ol-files .ol-thumb.is-icon {
 .olm-shell .ol-media-library-toolbar { margin-bottom:5px; }
 .olm-shell .ol-media-facets { margin:0 0 8px; padding:5px 8px; background:var(--ol-bg-surface); border:1px solid var(--ol-border-subtle); }
 .olm-shell .ol-media-grid {
-  gap:9px;
-  .ol-media-card { padding:0; background:transparent; border:0; box-shadow:none; border-radius:7px; }
   .ol-media-card-title { font-weight:600; }
   .ol-media-card-sub { color:var(--ol-text-secondary); }
   .ol-media-poster { box-shadow:none; }

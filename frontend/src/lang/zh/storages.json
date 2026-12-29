@@ -59,6 +59,7 @@
     "disable_index": "关闭索引",
     "storage_disabled": "禁用存储",
     "no_upload": "此驱动不支持文件上传。",
+    "basic_section": "基础配置",
     "common_section": "通用配置",
     "additional_section": "额外配置"
   },

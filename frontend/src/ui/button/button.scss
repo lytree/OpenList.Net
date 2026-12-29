@@ -72,32 +72,16 @@
 
   /* ---- 形态 ---- */
 
-  // 主色实心（shadcn 的 default）—— 全站唯一长期使用渐变的位置：
-  // 主按钮是「品牌时刻」，渐变 + 主色发光 + 顶部 1px 高光，比一块平涂色更有质感。
-  // 其余变体保持纯色，避免整页都在发光。
   &--default {
     --ui-button-bg: var(--ui-primary);
-    --ui-button-bg-image: var(--ui-primary-gradient);
     --ui-button-fg: var(--ui-primary-foreground);
     --ui-button-border: transparent;
-    --ui-button-hover-bg: var(--ui-primary);
+    --ui-button-hover-bg: var(--ui-primary-hover);
     --ui-button-hover-fg: var(--ui-primary-foreground);
     --ui-button-hover-border: transparent;
 
-    box-shadow:
-      var(--ol-shadow-brand),
-      inset 0 1px 0 rgba(255, 255, 255, 0.18);
-
-    &:hover:not(:disabled):not([data-disabled="true"]) {
-      box-shadow:
-        var(--ol-shadow-brand-strong),
-        inset 0 1px 0 rgba(255, 255, 255, 0.24);
-    }
-
-    &:active:not(:disabled):not([data-disabled="true"]) {
-      box-shadow:
-        var(--ol-shadow-brand),
-        inset 0 1px 2px rgba(0, 0, 0, 0.14);
+    &:active:not(:disabled):not([data-disabled="true"]):not([data-plain="true"]) {
+      background-color: var(--ol-brand-dark);
     }
 
     &[data-plain="true"] {

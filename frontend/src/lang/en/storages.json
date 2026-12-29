@@ -59,6 +59,7 @@
     "disable_index": "Disable index",
     "storage_disabled": "Disabled (storage off)",
     "no_upload": "This driver does not support file uploads.",
+    "basic_section": "Basic configuration",
     "common_section": "Common",
     "additional_section": "Additional"
   },

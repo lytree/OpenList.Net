@@ -1,3 +1,4 @@
+import LibraryTabs from "~/components/LibraryTabs"
 import { defineComponent } from "vue"
 import { useNavDrawer } from "~/composables/useNavDrawer"
 import { RouterLink, RouterView, useRoute, useRouter } from "vue-router"
@@ -62,14 +63,9 @@ export default defineComponent({
               )}
             </RouterLink>
 
-            <span class="ol-mist-library-label">{t("media.tab_resources")}</span>
+            <LibraryTabs />
 
             <div class="ol-view-header-right">
-              {(user.isLogin || settings.mediaGuestAccess) && (
-                <RouterLink to="/media" class="ol-view-media-link" title={t("media.tab_libraries")}>
-                  <span>{t("media.tab_libraries")}</span><span aria-hidden="true">↗</span>
-                </RouterLink>
-              )}
               <UiDropdown
                 trigger="click"
                 onCommand={(code: string) => setLocale(code)}

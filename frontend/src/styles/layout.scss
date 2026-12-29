@@ -5,7 +5,7 @@
  *
  * 两套外壳都对齐 OpenList-Frontend：
  * - 浏览侧（`.ol-view*`）：顶栏和文件内容共享左右边距，单列铺满可用宽度。
- * - 管理侧（`.ol-manage*`）：整页独立，56px 标题栏 + 248px 图标侧栏 + 内容区。
+ * - 管理侧（`.ol-manage*`）：整页独立，48px 标题栏 + 216px 图标侧栏 + 内容区。
  */
 
 /* ---------- 浏览侧 ---------- */
@@ -23,9 +23,7 @@
   position: sticky;
   top: 0;
   z-index: 100;
-  /* 毛玻璃导航：亮色 78% 雾白、暗色 82% 紫调近黑（v2.2 海拔，不再比画布更亮） */
-  background: var(--ol-bg-glass);
-  backdrop-filter: saturate(160%) blur(16px);
+  background: var(--ol-bg-surface);
   border-bottom: 1px solid var(--ol-border-subtle);
 }
 
@@ -269,57 +267,22 @@
   inset: 0;
   display: grid;
   place-items: center;
-  overflow: hidden;
+  overflow: auto;
   padding: var(--ol-space-4);
-  /* 与全站一致：一层顶部极淡光，色块装饰只做很弱的氛围 */
-  background-color: var(--ol-bg-page);
-  background-image: radial-gradient(
-    1000px 560px at 50% -12%,
-    var(--ol-bg-glow-1),
-    transparent 62%
-  );
+  background: var(--ol-bg-page);
 }
 
-.ol-auth-bg {
-  position: absolute;
-  inset: 0;
-  overflow: hidden;
-  pointer-events: none;
-  z-index: 0;
-}
-
-.ol-auth-blob {
-  position: absolute;
-  display: block;
-  /* 装饰色块是低饱和雾紫，只靠透明度融进浅紫底，不抢表单注意力 */
-  opacity: 0.28;
-}
-
-html.dark .ol-auth-blob {
-  opacity: 0.1;
-}
-
-/* 位置取自旧前端的 `@sm` 断点：右上压一块、左下压一块，卡片正好落在中间的空隙里 */
-.ol-auth-blob-top {
-  right: -300px;
-  top: -900px;
-}
-
-.ol-auth-blob-bottom {
-  left: -200px;
-  bottom: -400px;
-}
+.ol-auth-bg { display: none; }
 
 .ol-auth-card {
   position: relative;
   z-index: 1;
   box-sizing: border-box;
   width: min(90vw, 416px);
-  padding: 36px 34px 26px;
-  border-radius: 20px;
+  padding: 24px;
+  border-radius: var(--ol-radius-md);
   border: 1px solid var(--ol-border-subtle);
-  background-color: color-mix(in srgb, var(--ol-bg-surface) 96%, transparent);
-  box-shadow: var(--ol-shadow-lg);
+  background-color: var(--ol-bg-surface);
   display: flex;
   flex-direction: column;
   gap: 18px;
@@ -1167,9 +1130,7 @@ html.dark .ol-ctx-menu {
   gap: var(--ol-space-3);
   padding: 0 var(--ol-gutter);
   position: relative;
-  /* 毛玻璃导航：亮色 78% 雾白、暗色 82% 紫调近黑（v2.2 海拔，不再比画布更亮） */
-  background: var(--ol-bg-glass);
-  backdrop-filter: saturate(160%) blur(16px);
+  background: var(--ol-bg-surface);
   border-bottom: 1px solid var(--ol-border-subtle);
   z-index: 30;
 }
@@ -1262,9 +1223,9 @@ html.dark .ol-manage-side {
   display: flex;
   align-items: center;
   gap: 10px;
-  height: 38px;
-  padding: 0 12px;
-  border-radius: 10px;
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
   font-size: var(--ol-fs-sm);
   color: var(--ol-text-secondary);
   text-decoration: none;
@@ -1286,16 +1247,8 @@ html.dark .ol-manage-side {
   font-weight: 600;
 }
 
-.ol-manage-item.is-active::before {
-  content: "";
-  position: absolute;
-  left: 2px;
-  top: 50%;
-  width: 2px;
-  height: 18px;
-  border-radius: var(--ol-radius-pill);
-  background: var(--ol-brand);
-  transform: translateY(-50%);
+@media (pointer: coarse) {
+  .ol-manage-item { min-height: var(--ol-touch-target); }
 }
 
 .ol-manage-item.is-active:hover {
@@ -1323,7 +1276,7 @@ html.dark .ol-manage-side {
   flex: 1;
   min-width: 0;
   overflow-y: auto;
-  padding: var(--ol-space-6) var(--ol-space-8) var(--ol-space-8);
+  padding: 16px 16px 32px;
 }
 
 .ol-manage-page {
@@ -1490,6 +1443,49 @@ html.dark .ol-manage-side {
   justify-content: flex-end;
   gap: var(--ol-space-3);
   margin-top: var(--ol-space-6);
+}
+
+.ol-storage-editor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  .ol-manage-toolbar {
+    justify-content: flex-start;
+    margin: 0;
+    padding: 5px;
+    gap: 8px;
+    background: var(--ol-bg-surface);
+    border: 1px solid var(--ol-border);
+    border-radius: 10px;
+  }
+  .ol-manage-h2 { margin-inline-end: auto; font-size: 14px; }
+  .ol-manage-section { margin-top: 0; }
+  .ui-card__body { padding: 16px; }
+  .ui-form {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr));
+    gap: 16px;
+    align-items: start;
+  }
+  .ui-form-field { grid-template-columns: minmax(0, 1fr); row-gap: 5px; }
+  .ui-form-field__label {
+    min-height: 0;
+    justify-content: flex-start;
+    text-align: start;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--ol-text);
+  }
+  .ui-form-field:has(textarea) { grid-column: 1 / -1; }
+  .ol-field-help { overflow-wrap: anywhere; }
+  :is(.ui-input, .ui-input-number, .ui-select__trigger):not([data-disabled="true"]) {
+    background-color: var(--ol-bg-page);
+  }
+  @media (min-width: 1200px) {
+    .ui-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
 }
 
 /* 驱动动态表单字段 */

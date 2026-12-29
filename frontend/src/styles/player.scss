@@ -13,7 +13,7 @@
  * ========================================================================== */
 
 .ol-vjs-host {
-  --ol-player-accent: #c0b2e5;
+  --ol-player-accent: #8fc4ff;
   --ol-player-panel: rgb(33 33 33 / 97%);
   --ol-player-control-height: 46px;
   /* B 站桌面控制栏：常规线性图标约 20px，播放键与 Video.js 字体字形略大。 */
@@ -78,7 +78,7 @@
     cursor: pointer;
     &:hover:not([aria-pressed=true]) { background: #ffffff30; }
     &:focus-visible { outline: 2px solid var(--ol-player-accent); outline-offset: -2px; }
-    &[aria-pressed=true] { background: var(--ol-player-accent); color: #23212b; }
+    &[aria-pressed=true] { background: var(--ol-player-accent); color: #15202b; }
   }
 }
 .ol-vjs-mount video::cue {
@@ -124,7 +124,7 @@ body:has(.ol-mediaplayer.is-web-fullscreen) { overflow: hidden; }
     border-radius: 0;
     .ol-player-action, .ui-button { background: transparent; border: 0; color: #ededed; }
     .ui-button:hover, .ol-player-action:hover { background: #ffffff1a; }
-    .ol-theater-toggle .ui-button { background: #c0b2e5; color: #23212b; }
+    .ol-theater-toggle .ui-button { background: #8fc4ff; color: #15202b; }
   }
   .ol-vjs-fit { border-radius: 0; }
 }
@@ -167,7 +167,7 @@ html.dark .ol-preview:has(.ol-preview-stage.is-video) {
   --ol-border-subtle: #3e3948;
   --ol-text: #ededed;
   --ol-text-secondary: #b8b3c4;
-  --ol-brand: #c0b2e5;
+  --ol-brand: #8fc4ff;
   --ol-brand-text: #d0c4ed;
   --ol-bg-hover: #303030;
   --ol-accent-soft: #3e354e;
@@ -185,7 +185,7 @@ html.dark .ol-preview:has(.ol-preview-stage.is-video) {
     &:hover:not(:disabled) { background: var(--ol-bg-hover); color: var(--ol-brand-text); }
   }
   .ol-directory-tools button[aria-expanded=true], .ol-directory-list button[aria-current] {
-    color: #23212b;
+    color: #15202b;
     background: var(--ol-brand);
     box-shadow: none;
     small { color: inherit; }
@@ -799,7 +799,7 @@ html.dark .ol-preview:has(.ol-preview-stage.is-video) {
 .ol-danmaku-presets button[aria-pressed="true"] {
   border-color: var(--ol-player-accent);
   background: var(--ol-player-accent);
-  color: #23212b;
+  color: #15202b;
 }
 
 .ol-danmaku-row input[type="text"],
@@ -1104,8 +1104,8 @@ html.dark .ol-preview:has(.ol-preview-stage.is-video) {
 .ol-mediaplayer.is-theater .ol-player-episodes,
 .ol-media-immersive .ol-player-episodes {
   border-color: rgba(255, 255, 255, 0.08);
-  background: #1b1923;
-  --ol-brand-text: var(--ol-brand-light-5);
+  background: #242426;
+  --ol-brand-text: #8fc4ff;
   color: rgba(255, 255, 255, 0.86);
 }
 
@@ -1553,7 +1553,7 @@ html.dark .ol-preview:has(.ol-preview-stage.is-video) {
   input[type=range], select { max-width: 46%; padding-inline: 4px; }
   .ol-tool-sections { display: flex; gap: 4px; padding: 4px; background: #191919; border-radius: 10px; }
   .ol-tool-sections button { flex: 1 0 auto; border-color: transparent; padding: 6px; font-size: 13px; }
-  button[aria-pressed=true] { background: var(--ol-player-accent); color: #23212b; font-weight: 600; }
+  button[aria-pressed=true] { background: var(--ol-player-accent); color: #15202b; font-weight: 600; }
   .ol-tool-group { display: grid; gap: 12px; overflow: auto; overscroll-behavior: contain; }
   summary { cursor: pointer; color: var(--ol-player-accent); }
   .ol-tool-row { display: flex; gap: 6px; flex-wrap: wrap; }
