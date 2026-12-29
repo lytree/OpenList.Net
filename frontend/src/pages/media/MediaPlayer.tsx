@@ -393,7 +393,7 @@ export default defineComponent({
       const {itemId,fileId} = props
       requesting = true
       try {
-        const result = await http.post<string>("/media/playback/mpv/request",{item_id:itemId,file_id:fileId})
+        const result = await http.post<string>("/media/playback/mpv/request",{itemId,fileId})
         if (!stageHost.value || props.itemId !== itemId || props.fileId !== fileId) return
         if (result.code !== 200 || !result.data) throw new Error()
         stageHost.value.querySelector("video")?.pause()
