@@ -1246,6 +1246,9 @@ namespace OpenList.Migrations.Sqlite.Migrations
                         .HasColumnType("TEXT")
                         .HasJsonPropertyName("field_owners");
 
+                    b.Property<bool>("Folded")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("GenresJson")
                         .HasColumnType("TEXT")
                         .HasJsonPropertyName("genres");
@@ -1306,6 +1309,9 @@ namespace OpenList.Migrations.Sqlite.Migrations
                         .HasJsonPropertyName("tmdb_id");
 
                     b.Property<int>("Type")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("TypeBeforeGrouping")
                         .HasColumnType("INTEGER");
 
                     b.Property<DateTimeOffset>("UpdatedAt")
@@ -1436,6 +1442,9 @@ namespace OpenList.Migrations.Sqlite.Migrations
                     b.Property<bool>("Private")
                         .HasColumnType("INTEGER")
                         .HasJsonPropertyName("private");
+
+                    b.Property<string>("SeriesFoldersJson")
+                        .HasColumnType("TEXT");
 
                     b.Property<string>("TrashDirectory")
                         .HasColumnType("TEXT")

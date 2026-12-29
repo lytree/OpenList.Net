@@ -22,6 +22,7 @@ public enum MediaLibraryType : int
 /// </summary>
 public sealed class MediaLibrary
 {
+    [JsonIgnore] public string? SeriesFoldersJson { get; set; }
     /// <summary>媒体库主键。</summary>
     public long Id { get; set; }
     /// <summary>媒体库名称（展示用）。</summary>

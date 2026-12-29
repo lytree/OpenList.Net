@@ -399,6 +399,7 @@ public sealed class MediaScanSession
     private readonly long _libraryId;
     private readonly string _rootPath;
     private readonly MediaLibraryType _libraryType;
+    private readonly SeriesFolders _series;
 
     /// <summary>库内条目索引（目录路径 → 条目），本轮新增的也实时并入。</summary>
     private readonly Dictionary<string, MediaItem> _itemsByDir;
@@ -424,18 +425,19 @@ public sealed class MediaScanSession
     private MediaScanSession(
         OpenListDbContext db, IFileSystemService fs, long libraryId, string rootPath,
         MediaLibraryType libraryType,
-        List<MediaItem> existingItems, List<MediaFile> existingFiles)
+        List<MediaItem> existingItems, List<MediaFile> existingFiles, SeriesFolders series)
     {
         _db = db;
         _fs = fs;
         _libraryId = libraryId;
         _rootPath = rootPath;
         _libraryType = libraryType;
+        _series = series;
         _itemsByDir = existingItems.ToDictionary(i => i.DirectoryPath, StringComparer.Ordinal);
         _filesByPath = existingFiles.ToDictionary(f => f.Path, StringComparer.Ordinal);
         _existingItemIds = existingItems.Select(i => i.Id).ToList();
         _pendingAtStart = existingItems
-            .Where(i => i.Status == MediaItemStatus.Pending && i.MetadataProvider is null)
+            .Where(i => !i.Folded && i.Status == MediaItemStatus.Pending && i.MetadataProvider is null)
             .Select(i => i.DirectoryPath)
             .ToHashSet(StringComparer.Ordinal);
     }
@@ -451,12 +453,14 @@ public sealed class MediaScanSession
         OpenListDbContext db, IFileSystemService fs, long libraryId, string rootPath,
         MediaLibraryType libraryType, CancellationToken ct = default)
     {
-        var existingItems = await db.MediaItems.Where(i => i.LibraryId == libraryId).ToListAsync(ct);
+        var rules = await db.MediaLibraries.Where(l => l.Id == libraryId).Select(l => l.SeriesFoldersJson).SingleOrDefaultAsync(ct);
+        var existingItems = await db.MediaItems.IgnoreQueryFilters().Where(i => i.LibraryId == libraryId).ToListAsync(ct);
         var existingItemIds = existingItems.Select(i => i.Id).ToList();
         var existingFiles = existingItemIds.Count == 0
             ? new List<MediaFile>()
             : await db.MediaFiles.Where(f => existingItemIds.Contains(f.ItemId)).ToListAsync(ct);
-        return new MediaScanSession(db, fs, libraryId, rootPath, libraryType, existingItems, existingFiles);
+        return new MediaScanSession(db, fs, libraryId, rootPath, libraryType, existingItems, existingFiles,
+            new SeriesFolders(rootPath, rules));
     }
 
     /// <summary>
@@ -472,30 +476,21 @@ public sealed class MediaScanSession
         if (batch.Count == 0) return (_added, _updated);
 
         var groups = batch
-            .GroupBy(f => MediaNaming.ResolveItemDirectory(f.Path, _rootPath), StringComparer.Ordinal)
+            .GroupBy(f => _series.Resolve(f.Path), StringComparer.Ordinal)
             .ToList();
 
         // 第一段：建立缺失条目并保存，让新增条目拿到自增主键（下一段写文件外键要用）。
         foreach (var group in groups)
         {
             ct.ThrowIfCancellationRequested();
-            if (_itemsByDir.ContainsKey(group.Key)) continue;
-
-            var (title, year) = MediaNaming.ParseTitle(group.Key, _rootPath);
-            var item = new MediaItem
+            if (_itemsByDir.TryGetValue(group.Key, out var prior))
             {
-                LibraryId = _libraryId,
-                Type = MediaNaming.ResolveItemType(_libraryType, _rootPath, group.Key),
-                Title = title,
-                Year = year,
-                // 番号域：目录名/文件名里能解析出番号就直接落库（不影响状态与 provider）。
-                Code = MediaNaming.ExtractCode(group.Key),
-                Status = MediaItemStatus.Pending,
-                Provenance = MediaProvenance.Automatic,
-                DirectoryPath = group.Key,
-                CreatedAt = now,
-                UpdatedAt = now,
-            };
+                prior.Folded = false;
+                _series.ApplyType(prior);
+                continue;
+            }
+
+            var item = _series.NewItem(_libraryId, _libraryType, group.Key, now);
             _db.MediaItems.Add(item);
             _itemsByDir[group.Key] = item;
             _addedDirs.Add(group.Key);

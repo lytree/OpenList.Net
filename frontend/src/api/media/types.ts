@@ -68,6 +68,8 @@ export interface MediaItem {
 }
 
 export interface MediaFile {
+  season?: number
+  episode?: number
   id: number
   item_id: number
   path: string

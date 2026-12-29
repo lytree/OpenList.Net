@@ -36,6 +36,9 @@ public enum MediaItemStatus : int
 /// </summary>
 public sealed class MediaItem
 {
+    // 撤销归类时恢复原类型和原条目，保留手工资料、收藏及播放列表关联。
+    [JsonIgnore] public MediaLibraryType? TypeBeforeGrouping { get; set; }
+    [JsonIgnore] public bool Folded { get; set; }
     [JsonIgnore] public string? ScrapeIssue { get; set; }
     [JsonIgnore] public Abstractions.MediaProvenance Provenance { get; set; }
     [JsonIgnore] public long Revision { get; set; }
@@ -136,6 +139,10 @@ public sealed class MediaItem
 /// </summary>
 public sealed class MediaFile
 {
+    [NotMapped, JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? Season { get; set; }
+    [NotMapped, JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? Episode { get; set; }
     public MediaAvailability Availability { get; set; }
     public DateTimeOffset? MissingSince { get; set; }
     [JsonIgnore] public string? LastVerifiedRunId { get; set; }

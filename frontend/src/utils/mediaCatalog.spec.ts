@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 import {
   hoursOf,
   episodeGroups,
+  episodeLabel,
   minutesOf,
   moveIdBy,
   moveInArray,
@@ -11,6 +12,17 @@ import {
   prevQueuePos,
   topBuckets,
 } from "./mediaCatalog"
+
+it("目录规则提供的季集号用于展示和合并版本，未知集号独立保留", () => {
+  const files = [
+    { id: 1, path: "/剧/Season 2/01.mp4", season: 2, episode: 1 },
+    { id: 2, path: "/剧/第二季/EP01.mkv", season: 2, episode: 1 },
+    { id: 3, path: "/剧/花絮.mp4", season: 1 },
+    { id: 4, path: "/剧/S01E02.mp4", season: 1, episode: 2 },
+  ]
+  expect(files.map(episodeLabel)).toEqual(["S2E1 · 01.mp4", "S2E1 · EP01.mkv", "S1E? · 花絮.mp4", "S01E02.mp4"])
+  expect(episodeGroups(files).map(([key]) => key)).toEqual(["S2E1", "file-3", "S1E2"])
+})
 
 it("同季同集版本归组，跨季与未识别文件独立保留", () => {
   const files = ["S01E02.720p", "S02E02", "第1季第2集.1080p", "Trailer", "Extra"]

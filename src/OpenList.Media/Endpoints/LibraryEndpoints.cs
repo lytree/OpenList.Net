@@ -1,4 +1,8 @@
 using System.Security.Claims;
+using Microsoft.EntityFrameworkCore;
+using OpenList.Core.Interfaces;
+using OpenList.Infrastructure.Data;
+using OpenList.Media.Services;
 using OpenList.Core.Models;
 using OpenList.Core.Security;
 using OpenList.Media.Domain;
@@ -34,6 +38,23 @@ internal static class LibraryEndpoints
         // POST /api/media/libraries/{id}/delete
         g.MapPost("/libraries/{id:long}/delete", async (long id, ClaimsPrincipal principal, IMediaLibraryService libraries) =>
             Results.Ok(await libraries.DeleteAsync(id, principal.ToUser())));
+
+        g.MapGet("/libraries/{id:long}/series-folders", async (long id, ClaimsPrincipal principal, OpenListDbContext db, CancellationToken ct) =>
+        {
+            if (!principal.IsAdmin()) return Resp<string[]>.Fail("permission denied", 403);
+            var lib = await db.MediaLibraries.AsNoTracking().SingleOrDefaultAsync(l => l.Id == id, ct);
+            return lib is null ? Resp<string[]>.Fail("library not found", 404)
+                : Resp<string[]>.Ok(new SeriesFolders(lib.Path, lib.SeriesFoldersJson).Paths.Order(StringComparer.Ordinal).ToArray());
+        });
+
+        g.MapPost("/libraries/{id:long}/series-folders", async (long id, SeriesFolderRules.Change input,
+            ClaimsPrincipal principal, OpenListDbContext db, IOperationMaintenanceGate gate, CancellationToken ct) =>
+        {
+            if (!principal.IsAdmin()) return Resp<SeriesFolderRules.Preview>.Fail("permission denied", 403);
+            using var maintenance = gate.TryEnterBackgroundOperation();
+            if (maintenance == null) return Resp<SeriesFolderRules.Preview>.Fail("maintenance", 409);
+            return await SeriesFolderRules.ChangeAsync(db, id, input, ct);
+        });
 
         // ---------- 扫描 ----------
 

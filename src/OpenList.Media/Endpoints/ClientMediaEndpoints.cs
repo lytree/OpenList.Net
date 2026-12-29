@@ -1382,7 +1382,7 @@ internal static class ClientMediaEndpoints
             }
         }
         var cnSeason = CnSeasonPattern.Match(name);
-        if (cnSeason.Success) season = ParseChineseNumber(cnSeason.Groups["s"].Value);
+        if (cnSeason.Success) season = SeriesFolders.ParseChineseNumber(cnSeason.Groups["s"].Value);
         if (episode <= 0)
         {
             var matches = LooseNumberPattern.Matches(name);
@@ -1395,32 +1395,17 @@ internal static class ClientMediaEndpoints
     private static int ParseInt(string value, int fallback)
         => int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) ? parsed : fallback;
 
-    private static int ParseChineseNumber(string value)
-    {
-        if (int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var digits)) return digits;
-        var map = new Dictionary<char, int>
-        {
-            ['一'] = 1, ['二'] = 2, ['两'] = 2, ['三'] = 3, ['四'] = 4, ['五'] = 5,
-            ['六'] = 6, ['七'] = 7, ['八'] = 8, ['九'] = 9,
-        };
-        if (value.Length == 0) return 1;
-        if (value == "十") return 10;
-        var ten = value.IndexOf('十');
-        if (ten < 0) return map.TryGetValue(value[0], out var single) ? single : 1;
-        var tens = ten == 0 ? 1 : map.TryGetValue(value[0], out var t) ? t : 1;
-        var ones = ten == value.Length - 1 ? 0 : map.TryGetValue(value[ten + 1], out var o) ? o : 0;
-        return tens * 10 + ones;
-    }
-
     private static List<(MediaFile File, int Season, int Episode)> BuildEpisodes(IReadOnlyList<MediaFile> files)
     {
-        var parsed = files.Select(file => (File: file, Parsed: ParseEpisode(file.Path))).ToList();
+        var parsed = files.Select(file => (File: file, Parsed: file.Season is int season
+            ? (Season: season, Episode: file.Episode ?? 0) : ParseEpisode(file.Path))).ToList();
         var result = new List<(MediaFile, int, int)>();
         foreach (var group in parsed.GroupBy(entry => entry.Parsed.Season))
         {
             var ordered = group
                 .OrderBy(entry => entry.Parsed.Episode > 0 ? entry.Parsed.Episode : int.MaxValue)
-                .ThenBy(entry => entry.File.Path, StringComparer.Ordinal)
+                // 目录规则已经按自然顺序排列，无集号时沿用该顺序。
+                .ThenBy(entry => entry.File.Season.HasValue ? "" : entry.File.Path, StringComparer.Ordinal)
                 .ToList();
             var seen = new HashSet<int>(ordered.Where(entry => entry.Parsed.Episode > 0).Select(entry => entry.Parsed.Episode));
             var counter = 1;

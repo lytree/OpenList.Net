@@ -272,13 +272,15 @@ internal static class MediaBridgeEndpoints
         if (old != null && accepted.Length == 1)
         {
             var item = await db.MediaItems.SingleAsync(i => i.Id == old.ItemId && i.LibraryId == id, ct);
-            var dir = MediaNaming.ResolveItemDirectory(accepted[0].Path, lib.Path);
+            var series = new SeriesFolders(lib.Path, lib.SeriesFoldersJson);
+            var dir = series.Resolve(accepted[0].Path);
             if (dir != item.DirectoryPath)
             {
                 if (await db.MediaFiles.AnyAsync(f => f.ItemId == item.Id && f.Id != old.Id, ct)
-                    || await db.MediaItems.AnyAsync(i => i.LibraryId == id && i.DirectoryPath == dir, ct))
+                    || await db.MediaItems.IgnoreQueryFilters().AnyAsync(i => i.LibraryId == id && i.DirectoryPath == dir, ct))
                     return Resp<object>.Fail("directory conflict", 409);
                 item.DirectoryPath = dir;
+                series.ApplyType(item);
             }
             old.Path = accepted[0].Path;
             old.Availability = MediaAvailability.Available;
@@ -372,8 +374,17 @@ internal static class MediaBridgeEndpoints
         var item = await db.MediaItems.AsNoTracking().SingleOrDefaultAsync(i => i.Id == id, ct);
         if (item == null) return Resp<object>.Fail("item not found", 404);
         var files = await db.MediaFiles.AsNoTracking().Where(f => f.ItemId == id).ToListAsync(ct);
-        var known = files.Select(f => new { file = f, episode = MediaRssMatcher.Parse(Path.GetFileName(f.Path), null) })
-            .Where(x => x.episode is { Season: not null, Episode: > 0 }).ToList();
+        foreach (var file in files)
+        {
+            if (item.TypeBeforeGrouping.HasValue) SeriesFolders.Identify(file, item.DirectoryPath);
+            else
+            {
+                var parsed = MediaRssMatcher.Parse(Path.GetFileName(file.Path), null);
+                file.Season = parsed?.Season;
+                file.Episode = parsed?.Episode;
+            }
+        }
+        var known = files.Where(f => f is { Season: not null, Episode: > 0 }).ToList();
         var key = MediaRssMatcher.Parse(item.Title, null)?.TitleKey;
         var candidates = await db.MediaRssCandidates.AsNoTracking()
             .Where(c => c.TitleKey == key && key != null && c.Season != null && c.Episode != null &&
@@ -383,13 +394,13 @@ internal static class MediaBridgeEndpoints
         var jobs = await db.Set<EpisodeDownload>().AsNoTracking().Where(j => j.ItemId == id && j.Stage != "completed")
             .ToDictionaryAsync(j => (j.Season, j.Episode), ct);
         var gaps = new List<Gap>();
-        foreach (var season in known.GroupBy(x => x.episode!.Season!.Value).Where(s => requestedSeason == null || s.Key == requestedSeason).OrderBy(s => s.Key))
+        foreach (var season in known.GroupBy(x => x.Season!.Value).Where(s => requestedSeason == null || s.Key == requestedSeason).OrderBy(s => s.Key))
         {
-            var episodes = season.ToLookup(x => x.episode!.Episode!.Value);
-            var last = Math.Min(10000, season.Max(x => x.episode!.Episode!.Value));
+            var episodes = season.ToLookup(x => x.Episode!.Value);
+            var last = Math.Min(10000, season.Max(x => x.Episode!.Value));
             for (int ep = onlyEpisode ?? 1; ep <= (onlyEpisode.HasValue ? Math.Min(last, onlyEpisode.Value) : last) && gaps.Count < perPage; ep++)
             {
-                if (episodes[ep].Any(x => x.file.Availability != MediaAvailability.Missing)) continue;
+                if (episodes[ep].Any(x => x.Availability != MediaAvailability.Missing)) continue;
                 if (skip > 0) { skip--; continue; }
                 if (jobs.TryGetValue((season.Key, ep), out var job))
                 {

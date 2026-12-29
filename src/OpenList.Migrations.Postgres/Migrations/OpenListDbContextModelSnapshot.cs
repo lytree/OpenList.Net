@@ -1289,6 +1289,9 @@ namespace OpenList.Migrations.Postgres.Migrations
                         .HasColumnType("text")
                         .HasJsonPropertyName("field_owners");
 
+                    b.Property<bool>("Folded")
+                        .HasColumnType("boolean");
+
                     b.Property<string>("GenresJson")
                         .HasColumnType("text")
                         .HasJsonPropertyName("genres");
@@ -1349,6 +1352,9 @@ namespace OpenList.Migrations.Postgres.Migrations
                         .HasJsonPropertyName("tmdb_id");
 
                     b.Property<int>("Type")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("TypeBeforeGrouping")
                         .HasColumnType("integer");
 
                     b.Property<DateTimeOffset>("UpdatedAt")
@@ -1485,6 +1491,9 @@ namespace OpenList.Migrations.Postgres.Migrations
                     b.Property<bool>("Private")
                         .HasColumnType("boolean")
                         .HasJsonPropertyName("private");
+
+                    b.Property<string>("SeriesFoldersJson")
+                        .HasColumnType("text");
 
                     b.Property<string>("TrashDirectory")
                         .HasColumnType("text")

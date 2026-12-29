@@ -1,4 +1,5 @@
 import LibraryProfileEditor from "./LibraryProfileEditor"
+import SeriesFolderDialog from "./SeriesFolderDialog"
 import { useRouter } from "vue-router"
 import { defineComponent, computed, onMounted, onUnmounted, reactive, ref } from "vue"
 import { UiAlert, UiButton, UiCard, UiDialog, UiDialogBackdrop, UiDialogBody, UiDialogClose, UiDialogFooter, UiDialogHeader, UiDialogPopup, UiDialogPortal, UiDialogTitle, UiForm, UiFormField, UiIcon, UiInput, UiProgress, UiSelect, UiSelectOption, UiSwitch, UiTag, confirm, toast } from "~/ui"
@@ -22,6 +23,7 @@ import {
   type MediaScrapeStatus,
 } from "~/api/media"
 import { useUserStore } from "~/stores/user"
+import { useIsPhone } from "~/composables/useIsPhone"
 import { formatTime } from "~/utils/format"
 import {
   formatScanCounts,
@@ -80,9 +82,11 @@ export default defineComponent({
   name: "MediaLibrariesPage",
   setup() {
     const user = useUserStore()
+    const isPhone = useIsPhone()
     const router = useRouter()
 
     const configuring = ref<MediaLibrary>()
+    const seriesLibrary = ref<MediaLibrary>()
     const rows = ref<MediaLibrary[]>([])
     const tasks = ref<MediaScanTask[]>([])
     const scrapes = ref<MediaScrapeStatus[]>([])
@@ -317,6 +321,8 @@ export default defineComponent({
     return () => (
       <div class="ol-manage-page">
         {configuring.value && <LibraryProfileEditor id={configuring.value.id} name={configuring.value.name} onClose={() => configuring.value = undefined} />}
+        {seriesLibrary.value && <SeriesFolderDialog id={seriesLibrary.value.id} root={seriesLibrary.value.path}
+          name={seriesLibrary.value.name} onChanged={load} onClose={() => seriesLibrary.value = undefined} />}
         <UiCard shadow="never">
           <div class="ol-manage-toolbar">
             <h2 class="ol-manage-h2">{t("media.manage.title")}</h2>
@@ -382,6 +388,19 @@ export default defineComponent({
                 },
               }}
             </VexColumn>
+            {user.isLogin && <VexColumn label={t("manage.sidemenu.settings")} width={246}>
+              {{
+                default: ({ row }) => {
+                  const r = row as MediaLibrary
+                  return (
+                    <div class="ol-manage-row-ops">
+                      <UiButton size="small" onClick={() => configuring.value = r}>{t("media.profile")}</UiButton>
+                      <UiButton size="small" disabled={taskOf(r)?.state === "running"} onClick={() => seriesLibrary.value = r}>{t("media.manage.series_folders")}</UiButton>
+                    </div>
+                  )
+                },
+              }}
+            </VexColumn>}
             <VexColumn label={t("media.field_path")} minWidth={170} showOverflowTooltip={true}>
               {{
                 default: ({ row }) => {
@@ -532,9 +551,8 @@ export default defineComponent({
                 },
               }}
             </VexColumn>
-            {/* 钉在右侧：7 列在 1440 宽窗口里放不下（内容区约 900px），
-                不固定的话「操作」会被推到横向滚动区外面 —— 按钮看不见等于没有。 */}
-            <VexColumn label={t("global.operations")} width={186} align="center" fixed="right">
+            {/* 手机端只固定编辑和删除，给库名留出可见空间。 */}
+            <VexColumn label={t("manage.sidemenu.tasks")} width={140} align="center" fixed={isPhone.value ? false : "right"}>
               {{
                 default: ({ row }) => {
                   const r = row as MediaLibrary
@@ -542,7 +560,6 @@ export default defineComponent({
                   const running = taskOf(r)?.state === "running"
                   return (
                     <div class="ol-manage-row-ops">
-                      <UiButton size="small" onClick={() => configuring.value = r}>{t("media.profile")}</UiButton>
                       {running ? (
                         <span title={t("media.manage.stop_scan")}>
                           <UiButton size="small" text={true} type="warning" onClick={() => onStop(r)}>
@@ -593,6 +610,18 @@ export default defineComponent({
                           </UiIcon>
                         </UiButton>
                       </span>
+                    </div>
+                  )
+                },
+              }}
+            </VexColumn>
+            <VexColumn label={t("global.operations")} width={134} align="center" fixed="right">
+              {{
+                default: ({ row }) => {
+                  const r = row as MediaLibrary
+                  if (!user.isLogin) return <span class="ol-muted">-</span>
+                  return (
+                    <div class="ol-manage-row-ops">
                       <span title={t("global.edit")}>
                         <UiButton size="small" text={true} type="primary" onClick={() => openEdit(r)}>
                           <UiIcon>
@@ -601,10 +630,8 @@ export default defineComponent({
                         </UiButton>
                       </span>
                       <span title={t("media.delete")}>
-                        <UiButton size="small" text={true} type="danger" onClick={() => onDelete(r)}>
-                          <UiIcon>
-                            <Delete />
-                          </UiIcon>
+                        <UiButton size="small" variant="destructive" plain={true} onClick={() => onDelete(r)}>
+                          {t("media.delete")}
                         </UiButton>
                       </span>
                     </div>

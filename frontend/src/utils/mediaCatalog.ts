@@ -26,11 +26,20 @@ export function episodeGaps(names: string[], season: string) {
   return missing
 }
 
+interface EpisodeFile { path: string; season?: number; episode?: number }
+
+export function episodeLabel(file: EpisodeFile) {
+  const name = file.path.split("/").pop() ?? file.path
+  if (file.season == null || episodeNumbers(name)) return name
+  return `S${file.season}E${file.episode ?? "?"} · ${name}`
+}
+
 /** 只合并有明确季集号的版本，花絮及无法识别的文件仍能单独播放。 */
-export function episodeGroups<T extends { id: number; path: string }>(files: T[]) {
+export function episodeGroups<T extends EpisodeFile & { id: number }>(files: T[]) {
   const groups = new Map<string, T[]>()
   for (const file of files) {
-    const parts = episodeNumbers(file.path.split("/").pop() ?? "")
+    const parts = file.season == null ? episodeNumbers(file.path.split("/").pop() ?? "")
+      : file.episode != null ? file : null
     const independent = /(?:^|[ ._-])(?:part|cd|disc|pt)[ ._-]*\d+|trailer|extra|花絮|预告/i.test(file.path.split("/").pop() ?? "")
     const key = parts && !independent ? `S${parts.season}E${parts.episode}` : `file-${file.id}`
     const group = groups.get(key)

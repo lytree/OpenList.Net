@@ -54,7 +54,7 @@ import { readMedia, writeMedia, requestKey, type Gap } from "~/api/media/workflo
 import { pathDir } from "~/utils/path"
 import { sourceDirectoryLocation } from "~/utils/mediaLinks"
 import { resumeIndex, resumeSeconds } from "~/utils/mediaResume"
-import { episodeGroups, episodeNumbers } from "~/utils/mediaCatalog"
+import { episodeGroups, episodeLabel, episodeNumbers } from "~/utils/mediaCatalog"
 import { parseExternalPlayers } from "~/utils/externalPlayers"
 import { useUserStore } from "~/stores/user"
 import { useSettingsStore } from "~/stores/settings"
@@ -105,9 +105,9 @@ export default defineComponent({
       onCleanup(() => observer.disconnect())
     }, { flush: "post" })
     const season = ref("")
-    // 仅按文件名识别季数，避免把目录名里的集号套到所有文件上。
+    // 未配置剧集目录时仅用文件名兜底，避免把普通目录名当成集号。
     const fileSeasons = computed(() => files.value.map(file => ({
-      file, season: episodeNumbers(file.path.split("/").pop() ?? "")?.season,
+      file, season: file.season?.toString() ?? episodeNumbers(file.path.split("/").pop() ?? "")?.season,
     })))
     const seasons = computed(() => [...new Set(fileSeasons.value.flatMap(row => row.season ? [row.season] : []))]
       .sort((a, b) => Number(a) - Number(b)))
@@ -158,7 +158,7 @@ export default defineComponent({
         watched: fileStates.value[file.id]?.watched,
         position: fileStates.value[file.id]?.position_seconds,
         path: file.path,
-        name: file.path.split("/").pop() ?? file.path,
+        name: episodeLabel(file),
         size: file.size,
         duration: file.duration_seconds ?? 0,
       })),
@@ -1187,12 +1187,12 @@ export default defineComponent({
                       onChange={event => { versions.value[key] = Number((event.target as HTMLSelectElement).value) }}>
                       {options.map(option => (
                         <option key={option.id} value={option.id}>
-                          {option.path.split("/").pop()} · {option.resolution || humanSize(option.size)}
+                          {episodeLabel(option)} · {option.resolution || humanSize(option.size)}
                         </option>
                       ))}
                     </select>
                   ) : <span class="ol-media-file-name" title={file.path}>
-                    {file.path.split("/").pop()}
+                    {episodeLabel(file)}
                   </span>}
                   {user.isLogin && <UiButton size="small" {...{ title: t("media.flow.locate") }} aria-label={t("media.flow.locate")} onClick={() => void router.push({
                     name: "files", query: { path: pathDir(file.path), focus: file.path },

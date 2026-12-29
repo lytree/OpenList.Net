@@ -134,9 +134,9 @@ public sealed class OpenListDbContext : DbContext
         });
         b.Entity<MediaFile>().HasQueryFilter(f => !FilterMediaDisplay ||
             !MediaSuppressions.Any(s => s.FileId == f.Id && s.ItemId == f.ItemId));
-        b.Entity<MediaItem>().HasQueryFilter(i => !FilterMediaDisplay ||
+        b.Entity<MediaItem>().HasQueryFilter(i => !i.Folded && (!FilterMediaDisplay ||
             !MediaSuppressions.Any(s => s.ItemId == i.Id && s.LibraryId == i.LibraryId) ||
-            MediaFiles.Any(f => f.ItemId == i.Id));
+            MediaFiles.Any(f => f.ItemId == i.Id)));
         b.Entity<User>(e =>
         {
             e.ToTable(prefix + "users");

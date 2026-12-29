@@ -101,7 +101,8 @@ public sealed class MediaLibraryService : IMediaLibraryService
         if (lib is null) return Resp.Fail("library not found", RespCodes.NotFound);
 
         // 级联清理：条目 → 文件/创作者关联/个人状态 → 扫描历史 → 库本身。
-        var itemIds = await _db.MediaItems.Where(i => i.LibraryId == id).Select(i => i.Id).ToListAsync(ct);
+        var libraryItems = _db.MediaItems.IgnoreQueryFilters().Where(i => i.LibraryId == id);
+        var itemIds = await libraryItems.Select(i => i.Id).ToListAsync(ct);
         if (itemIds.Count > 0)
         {
             var states = await _db.UserMediaStates.Where(s => itemIds.Contains(s.ItemId)).ToListAsync(ct);
@@ -110,7 +111,7 @@ public sealed class MediaLibraryService : IMediaLibraryService
             _db.UserMediaStates.RemoveRange(states);
             _db.MediaItemPersons.RemoveRange(credits);
             _db.MediaFiles.RemoveRange(files);
-            _db.MediaItems.RemoveRange(await _db.MediaItems.Where(i => i.LibraryId == id).ToListAsync(ct));
+            _db.MediaItems.RemoveRange(await libraryItems.ToListAsync(ct));
         }
         _db.MediaScanLogs.RemoveRange(await _db.MediaScanLogs.Where(l => l.LibraryId == id).ToListAsync(ct));
         _db.MediaLibraries.Remove(lib);
@@ -468,6 +469,11 @@ public sealed class MediaLibraryService : IMediaLibraryService
             .Where(f => f.ItemId == itemId && f.Availability != MediaAvailability.Missing)
             .OrderBy(f => f.Path)
             .ToListAsync(ct);
+        if (item.TypeBeforeGrouping.HasValue)
+        {
+            foreach (var file in files) SeriesFolders.Identify(file, item.DirectoryPath);
+            files = SeriesFolders.Ordered(files);
+        }
         return Resp<List<MediaFile>>.Ok(files);
     }
 
