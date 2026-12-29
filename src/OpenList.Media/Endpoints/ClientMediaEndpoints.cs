@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Caching.Memory;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
@@ -1296,6 +1297,9 @@ internal static class ClientMediaEndpoints
 
     // ------------------------------------------------------------------ 进度 / 收藏 / 已看
 
+    private static readonly MemoryCache ClosedReports = new(new MemoryCacheOptions { SizeLimit = 4096 });
+    private static readonly SemaphoreSlim[] ReportLocks = Enumerable.Range(0, 64).Select(_ => new SemaphoreSlim(1,1)).ToArray();
+
     private static async Task<IResult> ApplyReport(HttpContext ctx, bool stopped, IMediaLibraryService libs,
         IUserMediaStateService states, IUserMediaFileStateService fileStates, OpenListDbContext db, CancellationToken ct)
     {
@@ -1305,39 +1309,59 @@ internal static class ClientMediaEndpoints
         var (item, file) = await ResolveAsync(report.ItemId, report.MediaSourceId, user, libs, db, ct);
         if (item is null || file is null) return Results.NotFound();
 
-        var seconds = Math.Max(0, (report.PositionTicks ?? 0) / TimeSpan.TicksPerSecond);
-        var duration = file.DurationSeconds is { } known && known > 0 ? known : (long?)null;
-        var finished = stopped && duration is { } total && seconds * 10 >= total * 9;
-        if (finished)
+        var id = report.PlaySessionId;
+        if (string.IsNullOrWhiteSpace(id) || id.Length > 128) return await SaveAsync();
+        var key = (user.Id, file.Id, id);
+        var gate = ReportLocks[(uint)key.GetHashCode() % ReportLocks.Length];
+        await gate.WaitAsync(ct);
+        try
         {
-            await fileStates.UpdateAsync(file.Id, new UpdateFileWatchStateReq
+            if (ClosedReports.TryGetValue(key, out _)) return Results.NoContent();
+            var result = await SaveAsync();
+            if (stopped) ClosedReports.Set(key, true, new MemoryCacheEntryOptions
             {
-                PositionSeconds = 0,
-                Watched = true,
-                DurationSeconds = duration,
-            }, user, ct);
-            var files = (await libs.ListItemFilesAsync(item.Id, user, ct)).Data ?? [];
-            if (files.Count <= 1)
-                await states.UpdateAsync(item.Id, new UpdateUserMediaStateReq { Watched = true, ProgressSeconds = 0 }, user, ct);
-            else
+                Size = 1, AbsoluteExpirationRelativeToNow = TimeSpan.FromHours(6)
+            });
+            return result;
+        }
+        finally { gate.Release(); }
+
+        async Task<IResult> SaveAsync()
+        {
+            var seconds = Math.Max(0, (report.PositionTicks ?? 0) / TimeSpan.TicksPerSecond);
+            var duration = file.DurationSeconds is { } known && known > 0 ? known : (long?)null;
+            var finished = stopped && duration is { } total && seconds * 10 >= total * 9;
+            if (finished)
+            {
+                await fileStates.UpdateAsync(file.Id, new UpdateFileWatchStateReq
+                {
+                    PositionSeconds = 0,
+                    Watched = true,
+                    DurationSeconds = duration,
+                }, user, ct);
+                var files = (await libs.ListItemFilesAsync(item.Id, user, ct)).Data ?? [];
+                if (files.Count <= 1)
+                    await states.UpdateAsync(item.Id, new UpdateUserMediaStateReq { Watched = true, ProgressSeconds = 0 }, user, ct);
+                else
+                    await states.UpdateAsync(item.Id, new UpdateUserMediaStateReq { ProgressSeconds = 0 }, user, ct);
+                return Results.NoContent();
+            }
+            if (seconds > 0)
+            {
+                await fileStates.UpdateAsync(file.Id, new UpdateFileWatchStateReq
+                {
+                    PositionSeconds = seconds,
+                    DurationSeconds = duration,
+                }, user, ct);
+                await states.UpdateAsync(item.Id, new UpdateUserMediaStateReq { ProgressSeconds = seconds }, user, ct);
+            }
+            else if (stopped && report.PositionTicks == 0)
+            {
+                await fileStates.UpdateAsync(file.Id, new UpdateFileWatchStateReq { PositionSeconds = 0 }, user, ct);
                 await states.UpdateAsync(item.Id, new UpdateUserMediaStateReq { ProgressSeconds = 0 }, user, ct);
+            }
             return Results.NoContent();
         }
-        if (seconds > 0)
-        {
-            await fileStates.UpdateAsync(file.Id, new UpdateFileWatchStateReq
-            {
-                PositionSeconds = seconds,
-                DurationSeconds = duration,
-            }, user, ct);
-            await states.UpdateAsync(item.Id, new UpdateUserMediaStateReq { ProgressSeconds = seconds }, user, ct);
-        }
-        else if (stopped && report.PositionTicks == 0)
-        {
-            await fileStates.UpdateAsync(file.Id, new UpdateFileWatchStateReq { PositionSeconds = 0 }, user, ct);
-            await states.UpdateAsync(item.Id, new UpdateUserMediaStateReq { ProgressSeconds = 0 }, user, ct);
-        }
-        return Results.NoContent();
     }
 
     private static async Task<IResult> Favorite(string id, HttpContext ctx, IMediaLibraryService libs,

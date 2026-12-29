@@ -26,3 +26,6 @@ EF 双迁移 IndexedModificationTime，旧行缺时间时回退实时检索。�
 
 ## D04 旧库接管
 无迁移历史的旧库曾因缺 Folded 列导致首写失败。LegacySchemaAdopter 已同步 SeriesFolderRules 与 IndexedModificationTime 两个迁移。SchemaAdoptionTests SQLite 8/8，PostgreSQL 19 Protection 分支 2/2，覆盖有无历史、首写修改时间、备份导出与恢复。回退前停止写入并用升级前副本恢复。
+
+## B04 补验
+相同用户、文件和 PlaySessionId 的已结束会话在进程内缓存六小时，最多 4096 条。测试对 119 秒结束后补发 40 秒 Progress 与 Stopped，确认保持已看及零进度。JellyfinClientTests 5/5。无会话 ID、驱逐或重启后不承诺去重。Linux dotnet build src/OpenList.Desktop 编译成功，未运行 Windows IPC。

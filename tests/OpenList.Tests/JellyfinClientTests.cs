@@ -306,9 +306,20 @@ public sealed class JellyfinClientTests
             {
                 ItemId = itemToken,
                 MediaSourceId = sourceId,
+                PlaySessionId = info.GetProperty("PlaySessionId").GetString(),
                 PositionTicks = 119L * TimeSpan.TicksPerSecond,
             }))
                 await Assert.That(stop.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+            foreach (var operation in new[] { "Progress", "Stopped" })
+            {
+                using var late = await tv.PostAsJsonAsync("/jellyfin/Sessions/Playing/" + operation, new
+                {
+                    ItemId = itemToken, MediaSourceId = sourceId,
+                    PlaySessionId = info.GetProperty("PlaySessionId").GetString(),
+                    PositionTicks = 40L * TimeSpan.TicksPerSecond
+                });
+                await Assert.That(late.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+            }
             state = await GetApiAsync(admin, $"/api/media/items/{seed.ItemId}/state");
             await Assert.That(state.GetProperty("data").GetProperty("watched").GetBoolean()).IsTrue();
             await Assert.That(state.GetProperty("data").GetProperty("progress_seconds").GetInt64()).IsEqualTo(0);
