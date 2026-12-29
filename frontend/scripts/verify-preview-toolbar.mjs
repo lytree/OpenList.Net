@@ -21,6 +21,7 @@ const code = [
 'import "~/styles/player.scss"',
 'import "~/styles/preview-extra.scss"',
 'import "~/styles/responsive.scss"',
+'import "~/styles/mist.scss"',
 'const router=createRouter({history:createWebHistory(),routes:[{path:"'+qaPath+'",component:{render:()=>null}}]})',
 'const App={setup(){const route=useRoute();return ()=>{const path=String(route.query.path||"/qa/1.png"),video=path.endsWith(".webm");return h("div",{class:"ol-home-main"},[h("div",{class:"ui-card"},[h(PreviewHost,{path,obj:{name:path.split("/").pop(),size:1,type:video?ObjType.VIDEO:ObjType.IMAGE,is_dir:false,modified:"2026-01-01",raw_url:location.origin+(video?"/__qa_video.webm":"/__qa_image.png")},password:"qa-only"})])])}}}',
 'createApp(App).use(createPinia()).use(router).mount("#app")',
@@ -80,6 +81,35 @@ try {
  const assertStable=(a,b)=>{assert.equal(a.length,b.length);for(let i=0;i<a.length;i++)for(let j=0;j<3;j++)assert(Math.abs(a[i][j]-b[i][j])<=1, "Toolbar slot shifted: "+JSON.stringify({i,a:a[i],b:b[i]}))}
  await waitKind("image")
  assert.equal(await page.locator(".ol-preview-specific input[type=number]").count(),0)
+ // Compare computed colors rather than screenshot media pixels, using synthetic content.
+ const palette=async(kind)=>{
+  const panel=page.locator(".ol-directory-panel")
+  if(!await panel.isVisible())await common.locator(".ol-directory-tools button").first().click()
+  await panel.locator("button[aria-current]").waitFor()
+  return page.evaluate(kind=>{
+   const read=sel=>{const e=document.querySelector(sel);if(!e)throw Error("Missing "+sel);const s=getComputedStyle(e);return [s.backgroundColor,s.color,s.borderColor,s.boxShadow]}
+   const canvas=document.querySelector(kind==="image"?".ol-image-stage":".ol-vjs-fit")
+   return {canvas:getComputedStyle(canvas).backgroundColor,panel:read(".ol-directory-panel"),head:read(".ol-directory-head"),filter:read(".ol-directory-filter input"),row:read(".ol-directory-list button:not([aria-current])"),current:read(".ol-directory-list button[aria-current]")}
+  },kind)
+ }
+ if(process.env.OPENLIST_PREVIEW_PALETTE_ONLY==="1"){
+  const comparisons=[]
+  for(const dark of [false,true])for(const width of [1440,390]){
+   await page.setViewportSize({width,height:900})
+   await page.goto(origin+qaPath+"?path="+encodeURIComponent("/qa/1.png")+"&preview=image")
+   await page.evaluate(dark=>{document.documentElement.classList.toggle("dark",dark);localStorage.setItem("files.panel.folded.mobile","false")},dark)
+   await waitKind("image");await page.evaluate(dark=>document.documentElement.classList.toggle("dark",dark),dark);await page.waitForTimeout(250);const image=await palette("image")
+   await page.goto(origin+qaPath+"?path="+encodeURIComponent("/qa/2.webm")+"&preview=video")
+   await page.evaluate(dark=>document.documentElement.classList.toggle("dark",dark),dark)
+   await waitKind("video");await page.locator(".ol-vjs-fit").waitFor({state:"attached"})
+   await page.evaluate(dark=>document.documentElement.classList.toggle("dark",dark),dark);await page.waitForTimeout(250);const video=await palette("video")
+   assert.deepEqual(video,image,JSON.stringify({dark,width,video,image}))
+   assert.equal(video.canvas,"rgb(0, 0, 0)")
+   comparisons.push({dark,width,palette:video})
+  }
+  assert.deepEqual(errors,[])
+  console.log(JSON.stringify({paletteComparisons:comparisons,errors,shots}))
+ }else{
  const positions=await geometry()
  await page.locator(".ol-image-stage").hover();await page.mouse.wheel(0,-100)
  await page.waitForFunction(()=>document.querySelector(".ol-image-scale")?.textContent==="112%")
@@ -194,4 +224,5 @@ try {
  await page.screenshot({path:join(shots,"mobile-pinch.png")})
  assert.deepEqual(errors,[])
  console.log(JSON.stringify({pass:true,desktopCommonSlots:positions.length,mobileCommonSlots:narrowVideo.length,realVideo:true,wheel:true,pinch:true,narrowNoOverflow:true,calls,errors,shots}))
+ }
 }finally{await browser?.close();await server.close()}

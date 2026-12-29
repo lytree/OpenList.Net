@@ -2018,7 +2018,8 @@ html.dark .ol-manage-side {
   justify-content: center;
   overflow: hidden;
   min-height: 55vh;
-  background: var(--ol-bg-tint-light);
+  background: #000; // Match the video viewing canvas; the shell remains theme-aware.
+  .ol-preview-empty { color: #c2c2c7; }
 }
 
 .ol-image-slide {
