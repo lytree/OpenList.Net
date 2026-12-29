@@ -607,6 +607,22 @@ namespace OpenList.Migrations.Sqlite.Migrations
                     b.ToTable("x_authn_credentials", (string)null);
                 });
 
+            modelBuilder.Entity("OpenList.Infrastructure.Data.MediaTextIndex", b =>
+                {
+                    b.Property<long>("ItemId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Term")
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("ItemId", "Term");
+
+                    b.HasIndex("Term", "ItemId");
+
+                    b.ToTable("x_media_text_terms", (string)null);
+                });
+
             modelBuilder.Entity("OpenList.Media.Domain.EpisodeDownload", b =>
                 {
                     b.Property<long>("Id")
@@ -2512,6 +2528,17 @@ namespace OpenList.Migrations.Sqlite.Migrations
                         .HasForeignKey("PlanId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("OpenList.Infrastructure.Data.MediaTextIndex", b =>
+                {
+                    b.HasOne("OpenList.Media.Domain.MediaItem", "Item")
+                        .WithMany()
+                        .HasForeignKey("ItemId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Item");
                 });
 
             modelBuilder.Entity("OpenList.Media.Domain.ExtractionIssue", b =>

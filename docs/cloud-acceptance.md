@@ -32,3 +32,8 @@ EF 双迁移 IndexedModificationTime，旧行缺时间时回退实时检索。�
 
 ## A01、A05、A06 补验
 Linux Chromium 156，QA_BROWSER=/usr/bin/chromium QA_RESUME=1 node scripts/verify-preview-toolbar.mjs。真实 PreviewHost 播放合成 1200 秒 VP9，空定位、接口拦截。暂停拖至 1122 秒，重载点击继续，实测 1122 秒，偏差 0。再注入媒体 error，fs/get 刷新一次，保持暂停、音量 0.4 与 1.5 倍，重载从头播放，观看请求及页面错误均为 0。未模拟实际 CDN 过期、限流或多端计时。明暗两主题、两宽度调色板通过。工具栏窄屏按钮一次在并行构建期间超时，单独复跑通过。最新 PreviewHost、VideoPreview、MediaPlayer、localResume、siblingSubtitle 27/27。外挂字幕仅取授权目录同名同源小文件。
+
+## D01–D04 词项表与最终复核
+MediaTextTerms 双迁移。作品常用字段随 EF 跟踪写入增删中文单字、双字与英文编号词项，中文双字缩小候选，原文复核。文件名、人物、片商、系列、标签、自定义字段仍按实时关联查询，未建覆盖全部字段的倒排索引。无词项旧行仍可普通查询，管理员 POST /api/media/search/rebuild 每批 64 条重建。OPENLIST_TERM_INDEX=0 重启绕开查询预筛，仍需完整迁移才能写入。绕过 EF 的直接更新需重建。词项表不随逻辑备份导出，恢复后建议重建。回迁需停写并先回退应用，MediaTextTerms 的 Down 删除派生表，恢复前先验证副本。
+前端类型检查、构建及 581/581 单测通过。Linux .NET 8 组定向测试共 101/101，非全套。构建仍有 NU1903 Microsoft.Bcl.Cryptography 与 NU1902 System.Formats.Cbor 等既有警告。未验证批量索引峰值、所有权限变化与异常降级、AI 配置页或完整故障矩阵，仍需隔离复核。各节为增量记录，后续补验更新早期结果。
+升级后新增「深海 Sample」写入、重开后校验「深海」词项及「深海 sample」组合命中。SQLite 8/8，PostgreSQL 19 两种历史路径 2/2。

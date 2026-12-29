@@ -32,6 +32,11 @@ internal static class ItemEndpoints
     /// <summary>挂载 <c>/items</c> 与整库刮削接口。</summary>
     internal static RouteGroupBuilder MapItemEndpoints(this RouteGroupBuilder g)
     {
+        g.MapPost("/search/rebuild", async (ClaimsPrincipal principal, OpenListDbContext db, CancellationToken ct) =>
+        {
+            if (!principal.IsAdmin()) return Results.StatusCode(403);
+            return Results.Ok(Resp<int>.Ok(await MediaTextIndex.Rebuild(db, ct)));
+        });
         var tickets = new Dictionary<long, (Guid Code, DateTimeOffset Expires, PlaybackSelection Target)>();
         static bool Local(HttpContext ctx) => ctx.Connection.RemoteIpAddress is { } address &&
             System.Net.IPAddress.IsLoopback(address) &&

@@ -101,6 +101,7 @@ internal static class LegacySchemaAdopter
         foreach (var protection in assembly.Migrations.Where(m => m.Key.EndsWith("_MediaProtection", StringComparison.Ordinal)
             || m.Key.EndsWith("_MediaWorkflow", StringComparison.Ordinal)
             || m.Key.EndsWith("_SeriesFolderRules", StringComparison.Ordinal)
+            || m.Key.EndsWith("_MediaTextTerms", StringComparison.Ordinal)
             || m.Key.EndsWith("_IndexedModificationTime", StringComparison.Ordinal)
             || m.Key.EndsWith("_EpisodeDownloads", StringComparison.Ordinal)))
         {

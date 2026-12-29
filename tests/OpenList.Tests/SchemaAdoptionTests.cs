@@ -69,7 +69,7 @@ public class SchemaAdoptionTests
         // 旧版 WebDAV 等列由启动时的兼容步骤补齐，恢复演练必须与实际启动顺序一致。
         await DbInitializer.MigrateSchemaAsync(db, pg != null, default);
         db.SearchIndex.Add(new SearchIndexEntry { Name = "a.mp4", Path = "/sample/a.mp4", Parent = "/sample", ModifiedTicks = 1234 });
-        var item = new MediaItem { DirectoryPath = "/sample", Title = "Sample" };
+        var item = new MediaItem { DirectoryPath = "/sample", Title = "深海 Sample" };
         db.MediaItems.Add(item);
         await db.SaveChangesAsync();
         db.Add(new MediaMaintenanceEvidence { ItemId = item.Id, Kind = "manual_review" });
@@ -78,6 +78,8 @@ public class SchemaAdoptionTests
         await db.SaveChangesAsync();
         await using var reopened = Open();
         var saved = await reopened.MediaItems.SingleAsync();
+        await Assert.That(await reopened.Set<MediaTextIndex>().AnyAsync(t => t.Term == "深海")).IsTrue();
+        await Assert.That(await OpenList.Media.Services.MediaKeywords.Match(reopened.MediaItems, reopened, "深海 sample", false).CountAsync()).IsEqualTo(1);
         await Assert.That((await reopened.SearchIndex.SingleAsync()).ModifiedTicks).IsEqualTo(1234L);
         await Assert.That(saved.Provenance).IsEqualTo(MediaProvenance.Unknown);
         var verdict = await OpenList.Media.Services.MediaRetentionPolicy.EvaluateAsync(reopened, [saved], _ => false);

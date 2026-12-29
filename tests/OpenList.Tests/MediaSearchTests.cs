@@ -24,6 +24,28 @@ public class MediaSearchTests
     private static readonly DateTimeOffset Now = new(2026, 11, 30, 9, 0, 0, TimeSpan.Zero);
 
     [Test]
+    public async Task Han_Index_Tracks_Edit_Rebuild_And_Delete()
+    {
+        using var h = new Harness();
+        var lib = await SeedLibraryAsync(h.Db);
+        var movie = await SeedItemAsync(h.Db, lib.Id, "深海纪录片");
+        var terms = h.Db.Set<MediaTextIndex>();
+        await Assert.That(await terms.AnyAsync(t => t.ItemId == movie.Id && t.Term == "深海")).IsTrue();
+        movie.Title = "星空";
+        await h.Db.SaveChangesAsync();
+        await Assert.That(await terms.AnyAsync(t => t.Term == "深海")).IsFalse();
+        await terms.ExecuteDeleteAsync();
+        h.Db.ChangeTracker.Clear();
+        var result = await h.Catalog.SearchAsync("星空", 12, Guest);
+        await Assert.That(result.Data!.Items.Count).IsEqualTo(1);
+        await Assert.That(await MediaTextIndex.Rebuild(h.Db,default)).IsEqualTo(1);
+        await Assert.That(await terms.AnyAsync(t => t.Term == "星空")).IsTrue();
+        h.Db.MediaItems.Remove(movie);
+        await h.Db.SaveChangesAsync();
+        await Assert.That(await terms.CountAsync()).IsEqualTo(0);
+    }
+
+    [Test]
     public async Task Catalog_Batch_Preview_Idempotence_And_Undo()
     {
         foreach (var field in new[] { "studio", "series", "persons" })

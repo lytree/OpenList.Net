@@ -67,7 +67,8 @@ public static class BackupSchema
                 .Select(i => (IReadOnlyList<string>)i.Properties.Select(p => p.GetColumnName(store)).ToList())
                 .Where(columns => columns.Count > 0 && !columns.All(primaryKeyNames.Contains))
                 .ToList();
-            var excluded = name.EndsWith(SearchIndexTableSuffix, StringComparison.OrdinalIgnoreCase);
+            var excluded = name.EndsWith(SearchIndexTableSuffix, StringComparison.OrdinalIgnoreCase) ||
+                name.EndsWith("media_text_terms", StringComparison.OrdinalIgnoreCase);
             tables.Add(new BackupTable
             {
                 Name = name,
