@@ -23,6 +23,29 @@ public class MediaSearchTests
     private static readonly DateTimeOffset Now = new(2026, 11, 30, 9, 0, 0, TimeSpan.Zero);
 
     [Test]
+    public async Task Cross_Field_Terms_Stay_On_One_Item_And_Reflect_Removal()
+    {
+        using var h = new Harness();
+        var lib = await SeedLibraryAsync(h.Db);
+        var movie = await SeedItemAsync(h.Db, lib.Id, "深海 Blue");
+        await SeedItemAsync(h.Db, lib.Id, "深海");
+        var tag = new MediaTag { Name = "纪录片", CreatedAt = Now, UpdatedAt = Now };
+        h.Db.MediaTags.Add(tag);
+        await h.Db.SaveChangesAsync();
+        var link = new MediaItemTag { ItemId = movie.Id, TagId = tag.Id };
+        h.Db.MediaItemTags.Add(link);
+        await h.Db.SaveChangesAsync();
+        var global = await h.Catalog.SearchAsync("深海 纪录片", 12, Guest);
+        await Assert.That(global.Data!.Items.Single().Id).IsEqualTo(movie.Id);
+        var list = await h.Libs.ListItemsAsync(new MediaItemQuery { Keyword = "BLUE 纪录片", PerPage = 50 }, Admin);
+        await Assert.That(list.Data!.Content.Single().Id).IsEqualTo(movie.Id);
+        h.Db.MediaItemTags.Remove(link);
+        await h.Db.SaveChangesAsync();
+        var after = await h.Catalog.SearchAsync("深海 纪录片", 12, Guest);
+        await Assert.That(after.Data!.Items.Count).IsEqualTo(0);
+    }
+
+    [Test]
     public async Task Search_With_Blank_Keyword_Returns_Empty_Groups()
     {
         using var h = new Harness();

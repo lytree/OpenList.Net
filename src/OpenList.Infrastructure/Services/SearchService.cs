@@ -224,9 +224,12 @@ public sealed class SearchService : ISearchService
 
         var parent = NormalizeParent(req.Parent);
         // SQLite 的 LIKE 默认对 ASCII 不区分大小写，这与 Go 的数据库搜索常见场景一致。
-        var kw = $"%{EscapeLike(req.Keywords.ToLowerInvariant())}%";
-        var q = db.SearchIndex.AsNoTracking()
-            .Where(e => EF.Functions.Like(e.Name.ToLower(), kw, "\\"));
+        var q = db.SearchIndex.AsNoTracking();
+        foreach (var term in SearchTerms.Split(req.Keywords))
+        {
+            var kw = $"%{EscapeLike(term)}%";
+            q = q.Where(e => EF.Functions.Like(e.Name.ToLower(), kw, "\\"));
+        }
         if (req.Recursive)
         {
             // 必须带目录分隔符做前缀：直接 StartsWith("/Movies") 会把

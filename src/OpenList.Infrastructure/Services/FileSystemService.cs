@@ -1046,7 +1046,7 @@ public sealed class FileSystemService : IFileSystemService
         if (!_mount.Root.DirectoryExists(parent))
             return Resp<SearchResp>.Fail("parent not found", RespCodes.NotFound);
         var results = new List<(Obj Obj, UPath Parent)>();
-        SearchRecursive(parent, req.Keywords, req.Recursive, results);
+        SearchRecursive(parent, SearchTerms.Split(req.Keywords), req.Recursive, results);
 
         // 实时递归搜索此前直接返回所有命中，绕过了 fs/list、fs/get 的 meta 门禁。
         // 必须在分页与 total 计算之前过滤，否则游客既能看到受保护的名字，也能从
@@ -1277,14 +1277,14 @@ public sealed class FileSystemService : IFileSystemService
     }
 
     /// <summary>递归（或仅当前层）按关键字匹配名称并收集命中对象。</summary>
-    private void SearchRecursive(UPath path, string keywords, bool recursive, List<(Obj Obj, UPath Parent)> results)
+    private void SearchRecursive(UPath path, string[] keywords, bool recursive, List<(Obj Obj, UPath Parent)> results)
     {
         foreach (var p in _mount.Root.EnumeratePaths(path))
         {
             FileSystemEntry entry = _mount.Root.FileExists(p)
                 ? _mount.Root.GetFileEntry(p)
                 : _mount.Root.GetDirectoryEntry(p);
-            if (entry.Name.Contains(keywords, StringComparison.OrdinalIgnoreCase))
+            if (keywords.All(term => entry.Name.Contains(term, StringComparison.OrdinalIgnoreCase)))
                 results.Add((ToObj(entry), path));
             if (entry is DirectoryEntry && recursive)
                 SearchRecursive(p, keywords, recursive, results);

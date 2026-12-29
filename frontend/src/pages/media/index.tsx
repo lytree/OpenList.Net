@@ -131,6 +131,27 @@ export default defineComponent({
       syncQuery()
       void loadItems()
     }
+    const online = ref(false)
+    const fromYear = ref<number>()
+    type Draft = {yearFrom?:number; ratingMin?:number; state?:string; genre?:string}
+    const draft = ref<Draft>()
+    async function suggestFilter() {
+      const query = window.prompt("仅发送本次输入到管理员配置的在线服务，请勿填写隐私、路径或密钥")
+      if (!query?.trim()) return
+      const response = await http.post<Draft>("/media/ai/suggest",{query})
+      if (response.code !== 200 || !response.data) return window.alert("建议不可用，可继续手工筛选")
+      draft.value = response.data
+    }
+    function confirmDraft() {
+      const d = draft.value
+      if (!d) return
+      fromYear.value = d.yearFrom || undefined
+      ratingMin.value = d.ratingMin || 0
+      state.value = d.state || ""
+      genres.value = d.genre ? [d.genre] : []
+      years.value = []
+      draft.value = undefined
+    }
     const keyword = ref(queryText(route.query.keyword))
     /** 初始排序/状态可来自 URL（媒体首页「查看全部」预置筛选），非法值一律退回默认。 */
     const urlState = queryText(route.query.state)
@@ -198,7 +219,7 @@ export default defineComponent({
           desc: descending.value === defaultDesc.value ? undefined : String(descending.value),
           fieldSort: fieldSort.value || undefined,
           field: undefined, field_value: undefined,
-          filters: Object.keys(filters.value).length ? JSON.stringify(filters.value) : undefined,
+          filters: fromYear.value || Object.keys(filters.value).length ? JSON.stringify(filters.value) : undefined,
           keyword: keyword.value.trim() || undefined,
           genres: genres.value.length > 0 ? genres.value.join(",") : undefined,
           years: years.value.length > 0 ? years.value.join(",") : undefined,
@@ -268,10 +289,11 @@ export default defineComponent({
       return {
         library_id: libraryId.value || undefined,
         page: pageNumber,
+        year_from: fromYear.value,
         per_page: PAGE_SIZE,
         fieldSort: fieldSort.value.replace(/^-/, "") || undefined,
         fieldDescending: fieldSort.value.startsWith("-"),
-        filters: Object.keys(filters.value).length ? { ...filters.value } : undefined,
+        filters: fromYear.value || Object.keys(filters.value).length ? { ...filters.value } : undefined,
         keyword: keyword.value.trim() || undefined,
         sort: sort.value,
         desc: descending.value,
@@ -404,6 +426,7 @@ export default defineComponent({
     }
 
     onMounted(() => {
+      if (user.isLogin) void http.get<boolean>("/media/ai/status").then(r => online.value = r.data === true)
       void loadLibraries()
     })
 
@@ -437,7 +460,7 @@ export default defineComponent({
       }, 350)
       onCleanup(() => clearTimeout(keywordTimer))
     })
-    watch([genres, years, ratingMin], () => {
+    watch([genres, years, ratingMin, fromYear], () => {
       page.value = 1
       syncQuery()
       void loadItems()
@@ -487,6 +510,7 @@ export default defineComponent({
       state.value = ""
       genres.value = []
       years.value = []
+      fromYear.value = undefined
       ratingMin.value = 0
     }
 
@@ -598,6 +622,17 @@ export default defineComponent({
               <option value="">{t("media.sortable")}</option>
               {custom.value.filter(f => f.sortable).flatMap(f => [<option value={f.key}>{f.label} ↑</option>, <option value={"-" + f.key}>{f.label} ↓</option>])}
             </select>}
+            {online.value && <button type="button" onClick={suggestFilter}>在线筛选建议</button>}
+            {fromYear.value && <button type="button" onClick={() => fromYear.value = undefined}>{fromYear.value} 年起 ×</button>}
+            {draft.value && <form onSubmit={e => { e.preventDefault(); confirmDraft() }}>
+              <label>起始年份<input type="number" min="1800" max="2200" value={draft.value.yearFrom ?? ""} onInput={e => draft.value!.yearFrom = Number((e.target as HTMLInputElement).value)} /></label>
+              <label>最低评分<input type="number" min="0" max="10" step="0.1" value={draft.value.ratingMin ?? ""} onInput={e => draft.value!.ratingMin = Number((e.target as HTMLInputElement).value)} /></label>
+              <label>题材<input value={draft.value.genre ?? ""} onInput={e => draft.value!.genre = (e.target as HTMLInputElement).value} /></label>
+              <select value={draft.value.state || ""} onChange={e => draft.value!.state = (e.target as HTMLSelectElement).value}>
+                <option value="">全部</option><option value="fresh">未看</option><option value="played">已看</option>
+              </select>
+              <button type="submit">应用到本地</button><button type="button" onClick={() => draft.value = undefined}>取消</button>
+            </form>}
             <UiInput
               class="ol-catalog-search"
               modelValue={keyword.value}

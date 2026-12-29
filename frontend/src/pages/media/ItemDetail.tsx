@@ -205,17 +205,31 @@ export default defineComponent({
     })
 
     const selection = useMediaSelection(load)
+    const online = ref(false)
+    const onlineTags = ref<string[]>([])
+    onMounted(() => {
+      if (user.isLogin) void readMedia<boolean>("ai/status").then(r => online.value = r.data === true)
+    })
+    async function proposeTags() {
+      const id = itemId.value
+      if (!window.confirm("只向在线服务发送当前标题和题材以生成建议，继续吗？")) return
+      const r = await writeMedia<{tags:string[]}>("ai/suggest",{itemId:id})
+      if (id !== itemId.value) return
+      if (r.code !== 200 || !r.data) return toast.error("建议不可用，可继续手工编辑")
+      onlineTags.value = r.data.tags.filter(name => !itemTags.value.some(t => t.name.toLowerCase() === name.toLowerCase()))
+    }
     const suggestions = ref<string[]>([])
     const applied = ref<{ name:string; evidenceId:number } | null>(null)
-    async function applySuggestion(name:string, undoEvidenceId?:number) {
+    async function applySuggestion(name:string, undoEvidenceId?:number, confirmedLabel = false) {
       const id = itemId.value
       tagSaving.value = true
       try {
-        const resp = await writeMedia<{ tags:MediaTag[]; evidenceId:number }>(`items/${id}/suggested-tag`, {name, undoEvidenceId})
+        const resp = await writeMedia<{ tags:MediaTag[]; evidenceId:number }>(`items/${id}/suggested-tag`, {name, undoEvidenceId, confirmedLabel})
         if (itemId.value !== id) return
         if (resp.code !== 200 || !resp.data) return toast.error(resp.message)
         itemTags.value = resp.data.tags
         applied.value = undoEvidenceId ? null : {name, evidenceId:resp.data.evidenceId}
+        onlineTags.value = onlineTags.value.filter(x => x !== name)
         suggestions.value = suggestions.value.filter(x => x !== name)
       } finally { tagSaving.value = false }
     }
@@ -291,6 +305,7 @@ export default defineComponent({
     }
     async function load() {
       selection.close()
+      onlineTags.value = []
       suggestions.value = []
       applied.value = null
       gapGeneration++
@@ -988,6 +1003,9 @@ export default defineComponent({
                           onUpdate:modelValue={(value: string) => (newTag.value = value)}
                         />
                         <UiButton size="small" onClick={suggest}>{t("media.flow.suggest")}</UiButton>
+                        {online.value && <UiButton size="small" onClick={proposeTags}>在线标签建议</UiButton>}
+                        {onlineTags.value.map(name => <UiButton size="small" disabled={tagSaving.value} onClick={() => applySuggestion(name, undefined, true)}>确认追加 {name}</UiButton>)}
+                        {!!onlineTags.value.length && <UiButton size="small" onClick={() => onlineTags.value = []}>取消</UiButton>}
                         {suggestions.value.map(name => <UiButton size="small" disabled={tagSaving.value} onClick={async () => {
                           await applySuggestion(name)
                         }}>+ {name}</UiButton>)}

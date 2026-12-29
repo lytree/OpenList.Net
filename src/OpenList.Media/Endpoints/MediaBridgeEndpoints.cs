@@ -304,7 +304,7 @@ internal static class MediaBridgeEndpoints
         return Resp<object>.Ok(result);
     }
 
-    internal record Suggestion(string Name, long? UndoEvidenceId);
+    internal record Suggestion(string Name, long? UndoEvidenceId, bool ConfirmedLabel = false);
 
     private static async Task<Resp<object>> ApplySuggestionAsync(long id, Suggestion input, ClaimsPrincipal principal,
         OpenListDbContext db, IMediaTagService tags, CancellationToken ct)
@@ -328,7 +328,7 @@ internal static class MediaBridgeEndpoints
         else
         {
             var genres = item.Genres;
-            if (!genres.Contains(input.Name) || updated.Contains(input.Name, StringComparer.OrdinalIgnoreCase))
+            if ((!(input.ConfirmedLabel && user.IsAdmin()) && !genres.Contains(input.Name)) || updated.Contains(input.Name, StringComparer.OrdinalIgnoreCase))
                 return Resp<object>.Fail("suggestion changed", 409);
             updated.Add(input.Name);
         }

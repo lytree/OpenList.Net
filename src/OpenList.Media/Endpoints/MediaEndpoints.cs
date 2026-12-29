@@ -64,6 +64,7 @@ public static class MediaEndpoints
         g.MapOrganizeBatches();    // 批量整理：计划 / 确认 / 撤销
         g.MapLibraryEndpoints();   // 库 CRUD + 扫描
         g.MapItemEndpoints();      // 条目查询 + 刮削
+        g.MapSuggestions();
         g.MapStateEndpoints();     // 收藏 / 看过 / 稍后 / 标记 / 口味
         g.MapWatchEndpoints();     // 观看会话：心跳上报 / 历史 / 逐日时长
         g.MapPlaylistEndpoints();  // 用户私有播放列表

@@ -10,3 +10,7 @@
 
 ## C01–C09
 旧的整条删除协议对管理员返回 409。重复列表只从数据库取大小、时长和路径，UI 仅供复核。MediaCleanupTests 隔离样本 26/26，包括有无回收站均拒绝旧请求。未做云端调用计数、物理独立性核验与按文件执行，万条分页、驱动提示及批量归档撤销待补。异常时停用清理，禁止恢复旧删除接口。数据库回滚不能恢复文件。
+
+## D01–D08
+在现有查询上按空白切词，保留编号，逐词跨字段 AND。SQLite MediaSearchTests 8/8（含深海与纪录片、移除标签），SearchServiceTests 20/20，MediaTagTests 10/10。尚未实现中文词典及独立倒排索引。检索回退可先禁用数据库文件索引。
+在线服务默认无路由，管理员通过服务端环境 OPENLIST_AI_ENABLED=1、OPENLIST_AI_URL（完整 HTTPS Chat Completions 地址）、OPENLIST_AI_KEY、OPENLIST_AI_MODEL 配置后重启。只发送单次查询或已选标题和题材。用户确认后本地筛选或逐项追加标签。OnlineSuggestionTests 模拟响应 2/2，拒绝额外指令字段、越界及非 JSON。未调用真实服务。待测超时、取消、并发、管理页面和六端 UI。关闭开关并重启即可停止调用。
