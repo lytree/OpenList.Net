@@ -23,3 +23,6 @@ EF 双迁移 IndexedModificationTime，旧行缺时间时回退实时检索。�
 
 ## C01–C04 Windows 实现补充
 重复列表显示每个文件，指定保留和待处理各一份。仅本机 Windows 固定 NTFS 可进行句柄核验，拒绝多硬链接、重解析点、不可确认挂载及跨挂载回收站。预览与提交都全量 SHA-256；回收站须已存在，失败不会永久删除。永久删除需二次确认。先记 review，再按句柄处理并将该文件标为失联。异常核对 media_decisions 及文件，禁止盲重试，永久删除无法恢复。27/27 隔离测试只覆盖非 Windows 拒绝、伪造票据及既有流程。未验证 Windows 正向删除、目录锁、回收站恢复、数据库故障、调用计数，交付仅供隔离测试。需停用时撤销本节提交，保留旧请求 409。
+
+## D04 旧库接管
+无迁移历史的旧库曾因缺 Folded 列导致首写失败。LegacySchemaAdopter 已同步 SeriesFolderRules 与 IndexedModificationTime 两个迁移。SchemaAdoptionTests SQLite 8/8，PostgreSQL 19 Protection 分支 2/2，覆盖有无历史、首写修改时间、备份导出与恢复。回退前停止写入并用升级前副本恢复。

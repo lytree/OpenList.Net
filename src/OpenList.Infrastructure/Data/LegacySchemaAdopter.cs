@@ -100,6 +100,8 @@ internal static class LegacySchemaAdopter
         var assembly = db.GetService<IMigrationsAssembly>();
         foreach (var protection in assembly.Migrations.Where(m => m.Key.EndsWith("_MediaProtection", StringComparison.Ordinal)
             || m.Key.EndsWith("_MediaWorkflow", StringComparison.Ordinal)
+            || m.Key.EndsWith("_SeriesFolderRules", StringComparison.Ordinal)
+            || m.Key.EndsWith("_IndexedModificationTime", StringComparison.Ordinal)
             || m.Key.EndsWith("_EpisodeDownloads", StringComparison.Ordinal)))
         {
             var migration = assembly.CreateMigration(protection.Value, db.Database.ProviderName!);
