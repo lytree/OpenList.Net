@@ -14,3 +14,6 @@
 ## D01–D08
 在现有查询上按空白切词，保留编号，逐词跨字段 AND。SQLite MediaSearchTests 8/8（含深海与纪录片、移除标签），SearchServiceTests 20/20，MediaTagTests 10/10。尚未实现中文词典及独立倒排索引。检索回退可先禁用数据库文件索引。
 在线服务默认无路由，管理员通过服务端环境 OPENLIST_AI_ENABLED=1、OPENLIST_AI_URL（完整 HTTPS Chat Completions 地址）、OPENLIST_AI_KEY、OPENLIST_AI_MODEL 配置后重启。只发送单次查询或已选标题和题材。用户确认后本地筛选或逐项追加标签。OnlineSuggestionTests 模拟响应 2/2，拒绝额外指令字段、越界及非 JSON。未调用真实服务。待测超时、取消、并发、管理页面和六端 UI。关闭开关并重启即可停止调用。
+
+## C05–C07 补验
+EF 双迁移 IndexedModificationTime，旧行缺时间时回退实时检索。增量更新同名记录，流式读取后按可见性排序、分页。SQLite SearchServiceTests 21/21。PostgreSQL 19 独立 Unix 套接字，首次测试遗漏 DbInitializer 兼容步骤导致 x_metas 旧列缺失，补齐后单例通过。两库 10000 条、隐藏一条、同名变更一条，20 页与独立排序基准一致。未采集前后耗时内存与远端计数。回退前在副本备份，停写后回迁到 SeriesFolderRules 并重建索引。115/PikPak 目录提示及复制目标拒绝，未连接云盘。

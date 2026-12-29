@@ -558,6 +558,8 @@ public sealed class FileSystemService : IFileSystemService
 
         var srcDir = Normalize(req.SrcDir);
         var dstDir = Normalize(req.DstDir);
+        if (_mount.FindDriverForPath(dstDir.FullName) is { DriverName: "115" or "PikPak" } target)
+            return Resp<FsManageResp>.Fail($"{target.DriverName} 不支持上传或复制写入，请改选可写目录", RespCodes.BadRequest);
         if (!_mount.Root.DirectoryExists(srcDir))
             return Resp<FsManageResp>.Fail("src_dir not found", RespCodes.NotFound);
         if (!_mount.Root.DirectoryExists(dstDir))

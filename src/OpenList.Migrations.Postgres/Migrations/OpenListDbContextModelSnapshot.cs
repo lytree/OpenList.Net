@@ -312,6 +312,9 @@ namespace OpenList.Migrations.Postgres.Migrations
                         .HasColumnType("boolean")
                         .HasJsonPropertyName("is_dir");
 
+                    b.Property<long?>("ModifiedTicks")
+                        .HasColumnType("bigint");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasColumnType("text");

@@ -196,11 +196,9 @@ public sealed class SearchService : ISearchService
     {
         // 根据 search_index 设置决定后端。
         var backend = await GetSettingAsync("search_index", "none");
-        if (!string.Equals(backend, "database", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(req.Sort, "modified", StringComparison.OrdinalIgnoreCase))
+        if (!string.Equals(backend, "database", StringComparison.OrdinalIgnoreCase))
         {
             // none / bleve（未实现）→ 实时文件系统搜索。
-            // 索引没有 modified 列；按修改时间排序时也必须走实时枚举，不能拿 Id/名称冒充时间。
             return await _fs.SearchAsync(req, user, ct);
         }
 
@@ -240,33 +238,42 @@ public sealed class SearchService : ISearchService
         else
             q = q.Where(e => e.Parent == parent);
 
-        var rows = await q.OrderByDescending(e => e.Id)
+        var byTime = string.Equals(req.Sort, "modified", StringComparison.OrdinalIgnoreCase);
+        if (byTime && await q.AnyAsync(e => e.ModifiedTicks == null, ct))
+            return await _fs.SearchAsync(req, user, ct);
+        var rows = q.OrderByDescending(e => e.Id)
             .Select(e => new SearchNode
             {
                 Parent = e.Parent,
                 Name = e.Name,
                 IsDir = e.IsDir,
                 Size = e.Size,
+                Modified = e.ModifiedTicks.HasValue ? new DateTimeOffset(e.ModifiedTicks.Value, TimeSpan.Zero) : null,
                 Path = e.Path,
                 Type = e.Type,
             })
-            .ToListAsync(ct);
+            .AsAsyncEnumerable();
 
         // 一次加载全部 Meta 到内存，供逐条做最近 Meta + 权限校验（避免逐节点 N+1 查询）。
         var metas = await db.Metas.AsNoTracking().ToListAsync(ct);
         var metasByPath = metas.ToDictionary(m => NormalizeParent(m.Path), StringComparer.Ordinal);
 
         // 过滤后重新计算总数与分页（对齐 Go 的 SearchFiltered 分页语义）。
-        var filtered = rows.Where(node => CanAccessNode(node, req, user, metasByPath)).ToList();
-        if (req.ImageOnly)
-            filtered = filtered.Where(node => node.IsDir || node.Type == 5).ToList();
+        var filtered = new List<SearchNode>();
+        await foreach (var node in rows.WithCancellation(ct))
+        {
+            if (req.ImageOnly && !node.IsDir && node.Type != 5) continue;
+            if (CanAccessNode(node, req, user, metasByPath)) filtered.Add(node);
+        }
         // 默认排序同实时搜索，避免重建索引后翻页漂移。
         {
             var desc = string.Equals(req.Order, "desc", StringComparison.OrdinalIgnoreCase);
             IOrderedEnumerable<SearchNode> ordered = filtered.OrderBy(node => !node.IsDir);
             if (req.Sort == "size")
                 ordered = desc ? ordered.ThenByDescending(node => node.Size) : ordered.ThenBy(node => node.Size);
-            ordered = desc && req.Sort != "size"
+            if (byTime)
+                ordered = desc ? ordered.ThenByDescending(node => node.Modified) : ordered.ThenBy(node => node.Modified);
+            ordered = desc && req.Sort != "size" && !byTime
                 ? ordered.ThenByDescending(node => new NaturalName(node.Name))
                 : ordered.ThenBy(node => new NaturalName(node.Name));
             filtered = ordered.ThenBy(node => node.Path, StringComparer.Ordinal).ToList();
@@ -274,7 +281,7 @@ public sealed class SearchService : ISearchService
         var total = filtered.Count;
         var page = Math.Max(1, req.Page);
         var perPage = req.PerPage < 1 ? int.MaxValue : req.PerPage;
-        var paged = filtered.Skip((page - 1) * perPage).Take(perPage).ToList();
+        var paged = filtered.Skip((int)Math.Min(int.MaxValue, (long)(page - 1) * perPage)).Take(perPage).ToList();
         if (_fs is FileSystemService liveFs)
             await liveFs.EnrichSearchNodesAsync(paged, ct);
 
@@ -371,19 +378,27 @@ public sealed class SearchService : ISearchService
         using var scope = _scopes.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
 
-        var existing = await db.SearchIndex.AsNoTracking()
+        var existing = await db.SearchIndex
             .Where(e => e.Parent == normalized)
             .ToListAsync(ct);
-        var nowNames = entries.Select(e => e.Name).ToHashSet(StringComparer.Ordinal);
+        var current = entries.DistinctBy(e => e.Name).ToDictionary(e => e.Name, StringComparer.Ordinal);
+        foreach (var row in existing)
+        {
+            if (!current.TryGetValue(row.Name, out var entry)) continue;
+            row.ModifiedTicks = entry.Modified.UtcTicks;
+            row.Size = entry.Size;
+            row.IsDir = entry.IsDir;
+            row.Type = entry.Type;
+        }
 
         // 删除索引中存在、但最新列表里已消失的条目。
-        var stale = existing.Where(e => !nowNames.Contains(e.Name)).ToList();
+        var stale = existing.Where(e => !current.ContainsKey(e.Name)).ToList();
         if (stale.Count > 0)
             db.SearchIndex.RemoveRange(stale);
 
         // 批量补入最新列表中有、但索引里还没有的条目。
         var oldNames = existing.Select(e => e.Name).ToHashSet(StringComparer.Ordinal);
-        var toAdd = entries
+        var toAdd = current.Values
             .Where(e => !oldNames.Contains(e.Name))
             .Select(e => new SearchIndexEntry
             {
@@ -391,6 +406,7 @@ public sealed class SearchService : ISearchService
                 Name = e.Name,
                 IsDir = e.IsDir,
                 Size = e.Size,
+                ModifiedTicks = e.Modified.UtcTicks,
                 Path = JoinPath(normalized, e.Name),
                 Type = e.Type,
             })
@@ -398,7 +414,7 @@ public sealed class SearchService : ISearchService
         if (toAdd.Count > 0)
             await db.SearchIndex.AddRangeAsync(toAdd, ct);
 
-        if (stale.Count > 0 || toAdd.Count > 0)
+        if (db.ChangeTracker.HasChanges())
             await db.SaveChangesAsync(ct);
     }
 
@@ -615,6 +631,7 @@ public sealed class SearchService : ISearchService
                 Name = entry.Name,
                 IsDir = entry.IsDir,
                 Size = entry.Size,
+                ModifiedTicks = entry.Modified.UtcTicks,
                 Path = JoinPath(normalizedParent, entry.Name),
                 Type = entry.Type,
             });

@@ -304,6 +304,39 @@ public class SearchServiceTests
         await Assert.That(snapshot[0]).IsEqualTo("/test:1");
     }
 
+    [Test]
+    public async Task Modified_Index_Stable_Pages_And_Incremental_Updates()
+    {
+        var pg = Environment.GetEnvironmentVariable("OPENLIST_TEST_EMPTY_POSTGRES");
+        await using var fixture = new Fixture(pg);
+        fixture.SetDatabaseBackend();
+        var rows = Enumerable.Range(0, 10000).Select(i => new Obj {
+            Name = $"第{i}集.mp4", Size = 42, Modified = DateTimeOffset.UnixEpoch.AddSeconds(i % 17)
+        }).ToList();
+        await fixture.Hooks.PublishDirectoryUpdateAsync("/docs", rows);
+        await fixture.AddMeta("/docs", hide: "^第0集", hideSub: true);
+        rows[1].Modified = DateTimeOffset.UnixEpoch.AddDays(1);
+        rows[1].Size = 51;
+        await fixture.Hooks.PublishDirectoryUpdateAsync("/docs", rows);
+        var req = new SearchReq { Parent = "/docs", Sort = "modified", Order = "desc", PerPage = 500, Keywords = "集 MP4" };
+        var paths = new List<string>();
+        for (var page = 1; page <= 20; page++)
+        {
+            req.Page = page;
+            var resp = await fixture.Search.SearchAsync(req, new User { Id = 0 });
+            await Assert.That(resp.Data!.Total).IsEqualTo(9999);
+            if (page == 1)
+            {
+                await Assert.That(resp.Data.Content.First().Size).IsEqualTo(51L);
+                await Assert.That(resp.Data.Content.First().Name).IsEqualTo(rows[1].Name);
+            }
+            paths.AddRange(resp.Data.Content.Select(n => n.Name));
+        }
+        var expected = rows.Skip(1).OrderByDescending(r => r.Modified)
+            .ThenBy(r => int.Parse(r.Name[1..r.Name.IndexOf('集')])).Select(r => r.Name);
+        await Assert.That(paths.SequenceEqual(expected)).IsTrue();
+    }
+
     // ---------------- 搜索访问控制过滤（镜像 Go SearchFiltered） ----------------
 
     [Test]
@@ -430,15 +463,27 @@ public class SearchServiceTests
         public SearchService Search { get; }
         public IObjsUpdateHooks Hooks { get; }
 
-        public Fixture()
+        public Fixture(string? pg = null)
         {
             _conn = new SqliteConnection("DataSource=:memory:");
             _conn.Open();
 
-            var opts = new DbContextOptionsBuilder<OpenListDbContext>().UseSqlite(_conn).Options;
+            var builder = new DbContextOptionsBuilder<OpenListDbContext>();
+            if (pg == null) builder.UseSqlite(_conn);
+            else
+            {
+                _dbConfig.Type = "postgres";
+                builder.UseNpgsql(pg, o => o.MigrationsAssembly("OpenList.Migrations.Postgres"));
+            }
+            var opts = builder.Options;
             // EnsureCreated 需要先建表（含 x_search_index / x_settings）。
             using (var init = new OpenListDbContext(opts, _dbConfig))
-                init.Database.EnsureCreated();
+                if (pg == null) init.Database.EnsureCreated();
+                else
+                {
+                    init.Database.Migrate();
+                    DbInitializer.MigrateSchemaAsync(init, true, default).GetAwaiter().GetResult();
+                }
 
             var appConfig = new AppConfiguration
             {

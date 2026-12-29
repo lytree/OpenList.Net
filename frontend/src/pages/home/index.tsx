@@ -994,6 +994,10 @@ export default defineComponent({
             />
           )}
 
+          {files.state.value === "folder" && ["115", "PikPak"].includes(files.provider.value) &&
+            <UiAlert type="info" showIcon={true} closable={false}
+              title={files.provider.value + " 不支持上传或复制写入。可复制到其他可写存储，同盘移动请使用移动操作。"} />}
+
           {isEmpty.value && (
             <div class="ol-files-empty">
               <div class="ol-files-empty-art">
