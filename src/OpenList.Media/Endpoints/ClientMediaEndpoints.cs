@@ -83,8 +83,12 @@ internal static class ClientMediaEndpoints
         public string? Pw { get; set; }
     }
 
+    private sealed record DirectProfile(string? Type, string? Container, string? VideoCodec, string? AudioCodec);
+    private sealed record ClientProfile(List<DirectProfile>? DirectPlayProfiles);
+
     private sealed class PlaybackInfoInput
     {
+        public ClientProfile? DeviceProfile { get; set; }
         public long? MaxStreamingBitrate { get; set; }
         public string? MediaSourceId { get; set; }
         public int? AudioStreamIndex { get; set; }
@@ -273,7 +277,8 @@ internal static class ClientMediaEndpoints
         g.MapGet("/Users/{userId}/Items/{id}", (string id, HttpContext ctx, IMediaLibraryService libs, IUserMediaStateService states, IUserMediaFileStateService files, OpenListDbContext db, CancellationToken ct) =>
             ItemDetail(id, ctx, libs, states, files, db, ct));
 
-        g.MapGet("/Shows/NextUp", () => Json(new { Items = Array.Empty<object>(), TotalRecordCount = 0, StartIndex = 0 }));
+        g.MapGet("/Shows/NextUp", (HttpContext ctx, IMediaLibraryService libs, IUserMediaFileStateService files, CancellationToken ct) =>
+            NextUp(ctx, libs, files, ct));
         g.MapGet("/Shows/{id}/Seasons", (string id, HttpContext ctx, IMediaLibraryService libs, IUserMediaStateService states, IUserMediaFileStateService files, CancellationToken ct) =>
             Seasons(id, ctx, libs, states, files, ct));
         g.MapGet("/Shows/{id}/Episodes", (string id, HttpContext ctx, IMediaLibraryService libs, IUserMediaStateService states, IUserMediaFileStateService files, CancellationToken ct) =>
@@ -770,6 +775,39 @@ internal static class ClientMediaEndpoints
         });
     }
 
+    private static async Task<IResult> NextUp(HttpContext ctx, IMediaLibraryService libs, IUserMediaFileStateService files, CancellationToken ct)
+    {
+        var user = Viewer(ctx);
+        var q = ctx.Request.Query;
+        var offset = int.TryParse(q["StartIndex"], out var start) ? Math.Max(0, start) : 0;
+        var limit = int.TryParse(q["Limit"], out var count) ? Math.Clamp(count, 1, 200) : 50;
+        var query = new MediaItemQuery { Page = 1, PerPage = 100, Types = [MediaLibraryType.TvShow] };
+        var candidates = new List<object>();
+        while (true)
+        {
+            var page = (await libs.ListItemsAsync(query, user, ct)).Data;
+            if (page is null || !page.Content.Any()) break;
+            foreach (var series in page.Content)
+            {
+                if (q.ContainsKey("SeriesId") && q["SeriesId"].ToString() != Id('c',series.Id)) continue;
+                var history = (await files.ListAsync(series.Id, user, ct)).Data?.ToDictionary(x => x.FileId);
+                if (history is null || history.Count == 0) continue;
+                var visible = (await libs.ListItemFilesAsync(series.Id, user, ct)).Data ?? [];
+                var groups = BuildEpisodes(visible.Where(f => f.Availability != MediaAvailability.Missing).ToList())
+                    .OrderBy(e => e.Season).ThenBy(e => e.Episode).GroupBy(e => (e.Season,e.Episode)).ToList();
+                var index = groups.FindLastIndex(g => g.Any(e => history.GetValueOrDefault(e.File.Id)?.Watched == true)) + 1;
+                if (index >= groups.Count) continue;
+                var next = groups[index].OrderByDescending(e => history.GetValueOrDefault(e.File.Id)?.LastPlayedAt).First();
+                var state = history.GetValueOrDefault(next.File.Id);
+                if (index == 0 && !(state?.PositionSeconds > 0)) continue;
+                candidates.Add(EpisodeCard(series, next.File, state, false, next.Season, next.Episode));
+            }
+            if (query.Page * query.PerPage >= page.Total) break;
+            query.Page++;
+        }
+        return Json(new { Items = candidates.Skip(offset).Take(limit).ToArray(), TotalRecordCount = candidates.Count, StartIndex = offset });
+    }
+
     private static async Task<IResult> BrowseEpisodesAsync(
         MediaItem series, User user, int? season, int offset, int limit,
         IUserMediaStateService states, IUserMediaFileStateService filesSvc, IMediaLibraryService libs, CancellationToken ct)
@@ -930,13 +968,19 @@ internal static class ClientMediaEndpoints
         if (audioIndex is null && int.TryParse(q["AudioStreamIndex"], NumberStyles.Integer, CultureInfo.InvariantCulture, out var audioQuery))
             audioIndex = audioQuery;
 
+        static string[] Split(string? csv) => (csv ?? "").ToLowerInvariant()
+            .Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        var profiles = input?.DeviceProfile?.DirectPlayProfiles;
+        var profile = profiles?.FirstOrDefault(p => string.Equals(p?.Type, "Video", StringComparison.OrdinalIgnoreCase)
+            && Split(p?.Container).Contains(ContainerOf(file.Path).ToLowerInvariant()));
         var capabilities = new PlaybackCapabilities
         {
-            Containers = ["mp4", "mkv", "webm", "mov", "m4v", "ts", "m2ts"],
-            VideoCodecs = ["h264", "hevc", "vp8", "vp9", "av1", "mpeg4", "mpeg2video", "vc1"],
-            AudioCodecs = ["aac", "mp3", "ac3", "eac3", "flac", "opus", "vorbis", "dts", "truehd", "pcm_s16le", "pcm_s24le"],
-            MaxChannels = 8,
-            SupportsHdr = true,
+            Containers = profiles is null ? ["mp4", "webm"] : Split(profile?.Container),
+            VideoCodecs = profiles is null ? ["h264", "vp8"] : Split(profile?.VideoCodec),
+            AudioCodecs = profiles is null ? ["aac", "mp3", "opus"] : Split(profile?.AudioCodec),
+            SelectedAudioStream = audioIndex,
+            MaxChannels = 2,
+            SupportsHdr = false,
             MaxBitrate = input?.MaxStreamingBitrate is > 0 ? input.MaxStreamingBitrate.Value : 0,
         };
 
@@ -951,9 +995,10 @@ internal static class ClientMediaEndpoints
         catch (Exception) { status = null; }
         var canTranscode = status is { Enabled: true, Qualities.Count: > 0 };
         var qualityId = decision?.QualityId ?? (canTranscode ? status!.Qualities[0].Id : null);
-        // 需要转码（容器/编码/码率不满足直放）且服务端能转 → 给 HLS 转码地址；否则一律走直链。
-        var needsTranscode = decision is not null && decision.Mode != PlaybackMode.DirectPlay && canTranscode && qualityId is not null;
-        var directPlay = !needsTranscode;
+        var directPlay = input?.EnableDirectPlay != false && (decision is null || decision.Mode == PlaybackMode.DirectPlay);
+        var needsTranscode = !directPlay && input?.EnableTranscoding != false && canTranscode && qualityId is not null;
+        if (!directPlay && !needsTranscode)
+            return Json(new { MediaSources = Array.Empty<object>(), ErrorCode = "NoCompatibleStream" });
 
         var sourceId = Id('d', file.Id);
         var videoId = Uri.EscapeDataString(id);
@@ -970,7 +1015,7 @@ internal static class ClientMediaEndpoints
             if (decision?.Audio is { } selectedAudio) query["AudioStreamIndex"] = selectedAudio.Index.ToString(CultureInfo.InvariantCulture);
             transcodingUrl = $"/Videos/{videoId}/main.m3u8{BuildQueryString(query)}";
         }
-        _ = audioIndex;
+
 
         var externalSubs = (await subs.ListFilesAsync(item.Id, user, ct)).Data ?? [];
         var matching = externalSubs
@@ -990,13 +1035,13 @@ internal static class ClientMediaEndpoints
             RunTimeTicks = DurationTicks(media, file),
             Bitrate = media?.Bitrate ?? 0,
             SupportsDirectPlay = directPlay,
-            SupportsDirectStream = directPlay,
-            SupportsTranscoding = canTranscode,
+            SupportsDirectStream = directPlay && input?.EnableDirectStream != false,
+            SupportsTranscoding = canTranscode && input?.EnableTranscoding != false,
             DirectStreamUrl = $"/Videos/{videoId}/stream?Static=true&MediaSourceId={sourceId}",
             TranscodingUrl = needsTranscode ? transcodingUrl : null,
             TranscodingSubProtocol = needsTranscode ? "hls" : null,
             TranscodingContainer = needsTranscode ? "ts" : null,
-            DefaultAudioStreamIndex = media?.DefaultAudio?.Index,
+            DefaultAudioStreamIndex = decision?.Audio?.Index ?? media?.DefaultAudio?.Index,
             DefaultSubtitleStreamIndex = (int?)null,
             HasSegments = false,
             IsRemote = false,
@@ -1169,7 +1214,8 @@ internal static class ClientMediaEndpoints
             if (probeAudio is not null)
             {
                 var ordinal = probeAudio.FindIndex(a => a.Index == audioStream);
-                if (ordinal >= 0) audioOrdinal = ordinal;
+                if (ordinal < 0) return (Results.BadRequest(), null);
+                audioOrdinal = ordinal;
             }
         }
         var (plan, reason) = await transcodes.PlanAsync(file.Path, quality.Id, ct, audioOrdinal, -1);

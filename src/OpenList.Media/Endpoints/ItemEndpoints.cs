@@ -32,6 +32,35 @@ internal static class ItemEndpoints
     /// <summary>挂载 <c>/items</c> 与整库刮削接口。</summary>
     internal static RouteGroupBuilder MapItemEndpoints(this RouteGroupBuilder g)
     {
+        var tickets = new Dictionary<long, (Guid Code, DateTimeOffset Expires, PlaybackSelection Target)>();
+        static bool Local(HttpContext ctx) => ctx.Connection.RemoteIpAddress is { } address &&
+            System.Net.IPAddress.IsLoopback(address) &&
+            ctx.Request.Host.Host is "127.0.0.1" or "localhost" or "[::1]";
+        g.MapPost("/playback/mpv/request", async (PlaybackSelection request, HttpContext ctx,
+            ClaimsPrincipal principal, IMediaLibraryService libraries, CancellationToken ct) =>
+        {
+            var user = principal.ToUser();
+            if (user.Id <= 0 || !Local(ctx)) return Results.StatusCode(403);
+            var files = await libraries.ListItemFilesAsync(request.ItemId, user, ct);
+            if (files.Data?.Any(f => f.Id == request.FileId && f.Availability != MediaAvailability.Missing) != true)
+                return Results.NotFound();
+            var code = Guid.NewGuid();
+            lock (tickets) tickets[user.Id] = (code, DateTimeOffset.UtcNow.AddSeconds(60), request);
+            return Results.Ok(Resp<string>.Ok(code.ToString("N")));
+        });
+        g.MapPost("/playback/mpv/consume", (MpvCode request, HttpContext ctx, ClaimsPrincipal principal) =>
+        {
+            var user = principal.ToUser();
+            if (user.Id <= 0 || !Local(ctx)) return Results.StatusCode(403);
+            lock (tickets)
+            {
+                if (!tickets.TryGetValue(user.Id, out var ticket) || ticket.Code != request.Code ||
+                    DateTimeOffset.UtcNow >= ticket.Expires) return Results.NotFound();
+                tickets.Remove(user.Id);
+                return Results.Ok(Resp<long[]>.Ok([ticket.Target.ItemId, ticket.Target.FileId]));
+            }
+        });
+
         g.MapPost("/playback/resolve", async (PlaybackSelection request, ClaimsPrincipal principal, IMediaLibraryService libraries,
             VideoTranscodeService video, CancellationToken ct) =>
         {
@@ -444,3 +473,5 @@ internal sealed class PlaybackLocation
     [JsonPropertyName("progress_seconds")] public long ProgressSeconds { get; set; }
     [JsonPropertyName("file_states")] public List<UserMediaFileState> FileStates { get; set; } = [];
 }
+
+internal sealed record MpvCode(Guid Code);

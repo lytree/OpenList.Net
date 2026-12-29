@@ -8,6 +8,17 @@ namespace OpenList.Desktop.Services;
 
 public sealed partial class OpenListApiClient
 {
+    public async Task RedeemMpvAsync(Guid code, CancellationToken ct)
+    {
+        if (!OperatingSystem.IsWindows() || string.IsNullOrEmpty(_token) ||
+            !Uri.TryCreate(ServerUrl, UriKind.Absolute, out var server) || !server.IsLoopback)
+            throw new ApiException(Localizer.Get("set.mpvLocal"));
+        using var response = await SendAuthedAsync(HttpMethod.Post,
+            ServerUrl.TrimEnd('/') + "/api/media/playback/mpv/consume", new { code }, ct);
+        var target = await UnwrapAsync<long[]>(response, ct);
+        await PlayWithMpvAsync(target[0], target[1], ct);
+    }
+
     public async Task PlayWithMpvAsync(long itemId, long fileId, CancellationToken ct)
     {
         if (!OperatingSystem.IsWindows() || string.IsNullOrEmpty(_token) ||
