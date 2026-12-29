@@ -46,14 +46,14 @@ internal static class CleanupEndpoints
 
         // ---------- 重复文件 ----------
 
-        // GET /api/media/cleanup/duplicates?library_id=0 — 同尺寸同时长，再用前 1 MB 哈希确认
+        // GET /api/media/cleanup/duplicates?library_id=0 — 仅按库内已有大小及时长列出疑似项
         g.MapGet("/cleanup/duplicates", async (HttpContext ctx, ClaimsPrincipal principal, IMediaCleanupService cleanup) =>
         {
             var libraryId = MediaQuery.LongOrNull(ctx.Request.Query, "library_id") ?? 0;
             return Results.Ok(await cleanup.ListDuplicatesAsync(libraryId, principal.ToUser(), ctx.RequestAborted));
         });
 
-        // POST /api/media/cleanup/duplicates/delete — 按库的回收站规则处理文件后删行
+        // POST /api/media/cleanup/duplicates/delete — 拒绝旧作品 ID 删除
         g.MapPost("/cleanup/duplicates/delete", async (CleanupItemsReq req, ClaimsPrincipal principal, IMediaCleanupService cleanup) =>
             Results.Ok(await cleanup.DeleteDuplicatesAsync(req.ItemIds, principal.ToUser())));
 

@@ -7,3 +7,6 @@
 
 ## B01–B05
 已关联文件菜单签发 60 秒单次码，Windows 桌面端设置输入框粘贴，复用登录、回环校验、文件归属检查及 IPC。手动交接，网页仅暂停，尚未解决退出时旧进度竞争。Jellyfin 添加 DirectPlayProfiles、保守声道/HDR、音轨映射及按观看状态筛选 NextUp。Linux .NET 10.0.405 既有 JellyfinClientTests 5/5、PlaybackPolicyTests 18/18，未覆盖新增所有协商组合或票据。Web、Windows、Android、Android TV、iOS、Apple TV 均待实际客户端版本测试，mpv 未实机测试。异常时关闭 Jellyfin 开关，保留网页播放，回退本提交。
+
+## C01–C09
+旧的整条删除协议对管理员返回 409。重复列表只从数据库取大小、时长和路径，UI 仅供复核。MediaCleanupTests 隔离样本 26/26，包括有无回收站均拒绝旧请求。未做云端调用计数、物理独立性核验与按文件执行，万条分页、驱动提示及批量归档撤销待补。异常时停用清理，禁止恢复旧删除接口。数据库回滚不能恢复文件。

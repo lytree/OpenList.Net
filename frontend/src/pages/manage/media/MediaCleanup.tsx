@@ -18,7 +18,6 @@ import {
   mediaCancelOrganize,
   mediaConfirmOrganize,
   mediaControlOperation,
-  mediaDeleteDuplicates,
   mediaDeleteOrphans,
   mediaEmptyTrash,
   mediaGetOrganizeBatch,
@@ -185,39 +184,6 @@ export default defineComponent({
         () => mediaDeleteOrphans(orphans.value.map((o) => o.item_id)),
         t("media.deleted"),
       )
-    }
-
-    /** 组内保留第一个条目（列表已按标题排序，取第一条最直观），删掉其余。 */
-    async function removeGroupExtras(group: DuplicateGroup) {
-      const extras = group.items.slice(1)
-      if (extras.length === 0) return
-      if (
-        !(await confirm({
-          title: t("media.cleanup.delete_duplicate"),
-          description: t("media.cleanup.confirm_duplicate_group", {
-            count: extras.length,
-            name: group.items[0].title,
-          }),
-          danger: true,
-        }))
-      )
-        return
-      await run(
-        () => mediaDeleteDuplicates(extras.map((i) => i.item_id)),
-        t("media.deleted"),
-      )
-    }
-
-    async function removeDuplicateItem(item: DuplicateItemLike) {
-      if (
-        !(await confirm({
-          title: t("media.cleanup.delete_duplicate"),
-          description: t("media.cleanup.confirm_duplicate", { name: item.title }),
-          danger: true,
-        }))
-      )
-        return
-      await run(() => mediaDeleteDuplicates([item.item_id]), t("media.deleted"))
     }
 
     async function emptyTrash() {
@@ -528,17 +494,7 @@ export default defineComponent({
                         count: group.count,
                       })}
                     </span>
-                    {group.items.length > 1 && (
-                      <UiButton
-                        size="small"
-                        type="danger"
-                        plain={true}
-                        loading={busy.value}
-                        onClick={() => void removeGroupExtras(group)}
-                      >
-                        {t("media.cleanup.keep_first")}
-                      </UiButton>
-                    )}
+                    <span>仅供复核 · 大小与时长相同，尚未核验内容</span>
                   </div>
                   <VexTable data={group.items} size="small" style={{ width: "100%" }}>
                     <VexColumn label={t("media.cleanup.col_title")} minWidth={140} showOverflowTooltip={true}>
@@ -558,23 +514,6 @@ export default defineComponent({
                           const parts = [r.resolution, r.duration_seconds ? `${Math.round(r.duration_seconds / 60)} min` : null]
                           return parts.filter(Boolean).join(" · ") || "-"
                         },
-                      }}
-                    </VexColumn>
-                    <VexColumn label={t("media.cleanup.col_actions")} width={100} align="right">
-                      {{
-                        default: ({ row }) => (
-                          <UiButton
-                            size="small"
-                            type="danger"
-                            text={true}
-                            loading={busy.value}
-                            onClick={() => void removeDuplicateItem(row as DuplicateItemLike)}
-                          >
-                            <UiIcon>
-                              <Delete />
-                            </UiIcon>
-                          </UiButton>
-                        ),
                       }}
                     </VexColumn>
                   </VexTable>
