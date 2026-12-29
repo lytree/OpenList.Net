@@ -69,6 +69,7 @@ public static class MediaEndpoints
         g.MapWatchEndpoints();     // 观看会话：心跳上报 / 历史 / 逐日时长
         g.MapPlaylistEndpoints();  // 用户私有播放列表
         g.MapCatalogEndpoints();   // facets / stats / home / persons / tasks
+        g.MapCatalogBatch();
         g.MapMediaTaskEndpoints(); // 任务中心：取消 / 重试扫描与整库刮削
         g.MapFollowEndpoints();    // 关注更新流 / 想看 / 下载
         g.MapRssEndpoints();       // RSS 订阅入库（0.9.4）
