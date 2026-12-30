@@ -52,18 +52,37 @@ public sealed class WatchSessionService : IWatchSessionService
     public async Task<Resp<MediaWatchSession>> ReportAsync(ReportWatchReq req, User user, CancellationToken ct = default)
     {
         var token = (req.Token ?? string.Empty).Trim();
-        if (token.Length == 0)
-            return Resp<MediaWatchSession>.Fail("token is required", RespCodes.BadRequest);
+        if (token.Length == 0 || token.Length > 64)
+            return Resp<MediaWatchSession>.Fail("token must contain 1 to 64 characters", RespCodes.BadRequest);
         if (req.PositionSeconds < 0)
             return Resp<MediaWatchSession>.Fail("position_seconds must be non-negative", RespCodes.BadRequest);
 
         var item = await _db.MediaItems.AsNoTracking().FirstOrDefaultAsync(i => i.Id == req.ItemId, ct);
         if (item is null) return Resp<MediaWatchSession>.Fail("item not found", RespCodes.NotFound);
+        if (item.AdditionalReadOnly)
+        {
+            var current = await _libraries.ListItemFilesAsync(item.Id, user, ct);
+            if (req.FileId is not long sourceFile || current.Code != 200 || current.Data?.Any(f => f.Id == sourceFile) != true)
+                return Resp<MediaWatchSession>.Fail("file not found", RespCodes.NotFound);
+        }
+        else if (req.FileId is long claimed && await _db.MediaFiles.IgnoreQueryFilters().AsNoTracking().AnyAsync(f =>
+            f.Id == claimed && (f.SourceRootDraftId != null || f.SourceRootIdentity != null ||
+            f.SourceRootVersion != null || f.SourceRootGeneration != null), ct))
+            return Resp<MediaWatchSession>.Fail("file not found", RespCodes.NotFound);
         if (!_libraries.CanSeeItem(user, item)) return Resp<MediaWatchSession>.Fail("permission denied", 403);
 
         var now = _time.GetUtcNow();
         var session = await _db.MediaWatchSessions
             .FirstOrDefaultAsync(s => s.UserId == user.Id && s.Token == token, ct);
+
+        // The token is scoped to one canonical file. A reused or finished token cannot
+        // authorize a different file or item even when the same account owns both.
+        if (session != null && (session.ItemId != req.ItemId ||
+            item.AdditionalReadOnly && session.FileId != req.FileId))
+            return Resp<MediaWatchSession>.Fail("token already used for another item or file", RespCodes.BadRequest);
+
+        if (session != null && session.SourceRootGeneration != item.SourceRootGeneration)
+            return Resp<MediaWatchSession>.Fail("source generation changed; start a new session", 409);
 
         // 本次上报是否新开了一段会话 = 用户点了一次播放，条目级 play_count 就靠它加一。
         var opened = session is null;
@@ -80,6 +99,7 @@ public sealed class WatchSessionService : IWatchSessionService
                 ItemId = req.ItemId,
                 FileId = req.FileId,
                 Token = token,
+                SourceRootGeneration = item.SourceRootGeneration,
                 StartedAt = now,
                 LastAt = now,
                 StartPositionSeconds = req.PositionSeconds,
@@ -156,6 +176,11 @@ public sealed class WatchSessionService : IWatchSessionService
                 now);
         }
 
+        if (item.AdditionalReadOnly && !await _libraries.CanSeeItemAsync(user, item, ct))
+        {
+            _db.ChangeTracker.Clear();
+            return Resp<MediaWatchSession>.Fail("item not found", RespCodes.NotFound);
+        }
         await _db.SaveChangesAsync(ct);
         return Resp<MediaWatchSession>.Ok(session);
     }

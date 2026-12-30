@@ -56,6 +56,7 @@ export default defineComponent({
   name: "VideoJsStage",
   props: {
     src: { type: String, required: true },
+    restrictedSource: Boolean,
     poster: { type: String, default: "" },
     /** 起播位置（秒），来自条目的 `progress_seconds`。只消费一次。 */
     startAt: { type: Number, default: 0 },
@@ -186,7 +187,7 @@ export default defineComponent({
     const failure = ref<{ code: PlaybackFailureCode; qualityId: string } | null>(null)
     /** 本次换源已经自动重试的次数。 */
     const attemptUsed = ref(0)
-    const metricsKey = () => (props.fileId > 0 ? "file." + props.fileId : props.filePath ? "path." + props.filePath : "")
+    const metricsKey = () => props.restrictedSource ? "" : (props.fileId > 0 ? "file." + props.fileId : props.filePath ? "path." + props.filePath : "")
     const metricsSummary = ref<PlaybackInfoMetrics>(loadPlaybackMetrics(metricsKey()))
     let metricsPath = metricsKey()
     /** 本会话是否起过转码（HLS / 转封装 / 仅音频）；退出或换源时要显式释放会话。 */
@@ -266,6 +267,7 @@ export default defineComponent({
 
     /** 播放信息面板 / 失败横幅触发的操作。 */
     function runInfoAction(id: string) {
+      if (props.restrictedSource && id !== "retry" && id !== "original") return
       if (id === "retry") {
         reloadSource()
         return
@@ -289,6 +291,7 @@ export default defineComponent({
     let waitingForSource = true
 
     async function loadQualities(ticket: number) {
+      if (props.restrictedSource) return
       const resp = await resolveVideo(props.filePath, props.itemId, props.fileId).catch(() => null)
       if (ticket !== qualityRequest || resp?.code !== 200 || !resp.data) return
       probe.value = resp.data.probe
@@ -332,7 +335,7 @@ export default defineComponent({
       resumeTarget = 0
 
       // 游客媒体流沿用媒体库授权，不能改走文件门面的 /p 地址。
-      if (props.filePath && !props.src.includes("/api/media/items/")) {
+      if (!props.restrictedSource && props.filePath && !props.src.includes("/api/media/items/")) {
         void loadQualities(ticket)
         const resp = await fsPlaybackPlan(props.filePath, detectPlaybackCapabilities(), {
           sign: extractSignFromSource(props.src),
@@ -511,6 +514,7 @@ export default defineComponent({
 
     /** 切清晰度：换源后回到同一秒继续播；同档重复点不动作。 */
     function applyQuality(id: string) {
+      if (props.restrictedSource && id !== "original") return
       qualityOpen.value = false
       if (id === qualityId.value) return
       if (id === "original") {
@@ -614,9 +618,10 @@ export default defineComponent({
 
     const tools = usePlaybackTools(techVideo, () => props.fileId ? "file." + props.fileId : props.filePath,
       () => remoteTracks.map(playbackTrack), () => emit("ended"),
-      () => props.fileId, diagnostics)
+      () => props.restrictedSource ? 0 : props.fileId, diagnostics, () => !props.restrictedSource)
 
     function showPanel(panel: "tools" | "quality" | "info" | "danmaku" | null) {
+      if (props.restrictedSource && (panel === "danmaku" || panel === "quality")) return
       tools.open.value = panel === "tools"
       qualityOpen.value = panel === "quality"
       infoOpen.value = panel === "info"
@@ -702,7 +707,7 @@ export default defineComponent({
       return Number.isFinite(value) && value > 0 ? value : 0
     }
 
-    const sprite = useSpritePreview(() => hostRef.value, durationOf, () => props.itemId, () => props.fileId)
+    const sprite = useSpritePreview(() => hostRef.value, durationOf, () => props.restrictedSource ? 0 : props.itemId, () => props.restrictedSource ? 0 : props.fileId)
     // ---- 画面旋转 ----
     function applyRotation() {
       const root = hostRef.value
@@ -791,7 +796,7 @@ export default defineComponent({
       },
       toggleFullscreen,
       toggleDanmaku: () => {
-        danmakuSettings.enabled = !danmakuSettings.enabled
+        if (!props.restrictedSource) danmakuSettings.enabled = !danmakuSettings.enabled
       },
       rateStep: (direction) => {
         // 倍速档位循环（与菜单同一份列表）
@@ -814,6 +819,11 @@ export default defineComponent({
     })
 
     function bindMedia(p: HTMLVideoElement, context: SwitchContext) {
+      if (props.restrictedSource) {
+        p.disableRemotePlayback = true
+        p.setAttribute("disableremoteplayback", "")
+        p.setAttribute("controlslist", "nodownload noremoteplayback")
+      }
       player = p
       events = new AbortController()
       const { signal } = events
@@ -947,6 +957,12 @@ export default defineComponent({
       }
       // 仅用 CSS 隐藏时，菜单的方向键仍会选中不可用的清晰度项。
       const qualityItem = skin.shadowRoot?.querySelector<HTMLElement>('[data-panel="quality"]')
+      const danmakuItem = skin.shadowRoot?.querySelector<HTMLElement>('[data-panel="danmaku"]')
+      watch(() => props.restrictedSource, disabled => {
+        danmakuItem?.toggleAttribute("hidden", disabled)
+        if (disabled) { danmakuItem?.setAttribute("aria-disabled", "true"); panelOpen.value = false }
+        else danmakuItem?.removeAttribute("aria-disabled")
+      }, { immediate: true })
       watch(qualities, options => {
         // Video.js 10.10 的菜单项还会读取上次渲染留下的 aria-disabled。
         if (options.length) qualityItem?.removeAttribute("aria-disabled")
@@ -1138,7 +1154,7 @@ export default defineComponent({
             onAction={runInfoAction}
           />
 
-          <DanmakuPanel
+          {!props.restrictedSource && <DanmakuPanel
             open={panelOpen.value}
             itemId={props.itemId}
             filePath={props.filePath}
@@ -1146,7 +1162,7 @@ export default defineComponent({
             onClose={() => showPanel(null)}
             onOnline={(items: DanmakuItem[]) => (onlineDanmaku.value = items)}
             onSaved={(path: string) => emit("danmakuSaved", path)}
-          />
+          />}
 
           <QualityPanel
             open={qualityOpen.value && qualities.value.length > 0}

@@ -20,8 +20,12 @@ export function mediaImageLink(itemId: number, kind: "poster" | "backdrop" = "po
  * 登录用户走 `fs/get` 拿签名直链；游客没有登录态也拿不到签名，只能由服务端以系统身份
  * 代读（支持 Range）。`file` 必须是该条目文件清单里的路径，否则后端 404。
  */
-export function mediaItemStreamLink(itemId: number, file: string): string {
-  return `${location.origin}/api/media/items/${itemId}/stream?file=${encodeURIComponent(file)}`
+export function mediaItemStreamLink(itemId: number, file: string, authenticated = false): string {
+  // The native media element cannot set Authorization; use the same first-party
+  // auth mechanism already used by the private media image endpoints.
+  const token = authenticated ? getToken() : ""
+  const auth = token ? `&access_token=${encodeURIComponent(token)}` : ""
+  return `${location.origin}/api/media/items/${itemId}/stream?file=${encodeURIComponent(file)}${auth}`
 }
 
 /**

@@ -2536,6 +2536,10 @@ namespace OpenList.Migrations.Sqlite.Migrations
                         .HasColumnType("INTEGER")
                         .HasJsonPropertyName("seek_count");
 
+                    b.Property<string>("SourceRootGeneration")
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT");
+
                     b.Property<long>("StartPositionSeconds")
                         .HasColumnType("INTEGER")
                         .HasJsonPropertyName("start_position_seconds");

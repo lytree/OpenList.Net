@@ -74,6 +74,7 @@ public sealed class OpenListDbContext : DbContext
     public bool FilterMediaDisplay { get; set; }
     // Only allowlisted read endpoints set this after verifying the active proof and owner.
     public string[] ReadableAdditionalGenerations { get; set; } = [];
+    public long ReadableAdditionalOwnerId { get; set; }
     public DbSet<MediaDisplaySuppression> MediaSuppressions => Set<MediaDisplaySuppression>();
     public DbSet<MediaFile> MediaFiles => Set<MediaFile>();
     /// <summary>创作者表。</summary>
@@ -156,7 +157,7 @@ public sealed class OpenListDbContext : DbContext
              f.SourceRootVersion != null && f.SourceRootGeneration != null &&
              ReadableAdditionalGenerations.Contains(f.SourceRootGeneration) &&
              !MediaSuppressions.Any(s => s.FileId == f.Id && s.ItemId == f.ItemId) &&
-             MediaRootPilots.Any(p => p.DraftId == f.SourceRootDraftId && p.Enabled &&
+             MediaRootPilots.Any(p => p.DraftId == f.SourceRootDraftId && p.OwnerId == ReadableAdditionalOwnerId && p.Enabled &&
                  p.Generation == f.SourceRootGeneration && p.CanonicalGeneration == p.Generation &&
                  p.ReservationIdentity == f.SourceRootIdentity && p.ReservationVersion == f.SourceRootVersion)));
         b.Entity<MediaItem>().HasQueryFilter(i =>
@@ -184,7 +185,7 @@ public sealed class OpenListDbContext : DbContext
             (!i.Folded && FilterMediaDisplay && i.SourceRootDraftId != null && i.SourceRootIdentity != null &&
              i.SourceRootVersion != null && i.SourceRootGeneration != null &&
              ReadableAdditionalGenerations.Contains(i.SourceRootGeneration) &&
-             MediaRootPilots.Any(p => p.DraftId == i.SourceRootDraftId && p.LibraryId == i.LibraryId && p.Enabled &&
+             MediaRootPilots.Any(p => p.DraftId == i.SourceRootDraftId && p.LibraryId == i.LibraryId && p.OwnerId == ReadableAdditionalOwnerId && p.Enabled &&
                  p.Generation == i.SourceRootGeneration && p.CanonicalGeneration == p.Generation &&
                  p.ReservationIdentity == i.SourceRootIdentity && p.ReservationVersion == i.SourceRootVersion) &&
              MediaFiles.IgnoreQueryFilters().Any(f => f.ItemId == i.Id && f.SourceRootDraftId == i.SourceRootDraftId &&

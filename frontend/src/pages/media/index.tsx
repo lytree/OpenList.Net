@@ -400,7 +400,7 @@ export default defineComponent({
      */
     async function loadFavoriteStates(current: number, rows: MediaItem[]) {
       if (!user.isLogin || !rows.length) return
-      const ordinaryIds = rows.filter(item => !item.additional_read_only).map(item => item.id)
+      const ordinaryIds = rows.map(item => item.id)
       if (!ordinaryIds.length) return
       const resp = await mediaBatchStates(ordinaryIds)
       if (current !== requestId || resp.code !== 200) return
@@ -546,7 +546,6 @@ export default defineComponent({
     }
 
     async function toggleFavorite(item: MediaItem) {
-      if (item.additional_read_only) return
       // 乐观更新：星标是纯 UI 状态，失败了再弹回
       const next = !favorites.value.has(item.id)
       const set = new Set(favorites.value)

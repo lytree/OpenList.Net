@@ -1,7 +1,7 @@
 {
   "additional_source_title": "附加只读媒体源",
   "additional_source_readonly": "只读",
-  "canonical_readonly_hint": "此附加源已进入普通媒体索引，暂仅支持查看及打开源文件，收藏、进度和文件管理尚未开放。",
+  "canonical_readonly_hint": "此附加源支持站内播放、收藏和续播；来源文件只读，外部播放器、转码与文件管理尚未开放。",
   "additional_source_hint": "独立于普通媒体条目和观看记录",
   "additional_source_reload": "刷新媒体源",
   "additional_source_unavailable": "媒体源不可用，请刷新或在管理后台重新索引。",

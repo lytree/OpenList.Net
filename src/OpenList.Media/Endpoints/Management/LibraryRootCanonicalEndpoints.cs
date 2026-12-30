@@ -179,7 +179,7 @@ internal static partial class LibraryRootDraftEndpoints
     internal static async Task<bool> CanReadCanonicalItemAsync(MediaItem item, long owner, OpenListDbContext db,
         MountService? mount, CancellationToken ct)
     {
-        if (mount == null || item.SourceRootDraftId is not long draft ||
+        if (mount == null || owner <= 0 || db.ReadableAdditionalOwnerId != owner || item.SourceRootDraftId is not long draft ||
             item.SourceRootGeneration is not string generation || !db.ReadableAdditionalGenerations.Contains(generation)) return false;
         var grant = await ResolvePilot(item.LibraryId, draft, generation, owner, db, mount, ct);
         return grant != null && grant.Value.Grant.CanonicalGeneration == generation &&

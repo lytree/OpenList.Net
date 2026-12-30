@@ -19,7 +19,7 @@ function clampDelay(value: number): number {
 
 export function usePlaybackTools(video: () => HTMLVideoElement | null, identity: () => string,
   tracks: () => TextTrack[], finish: () => void, fileId: () => number = () => 0,
-  diagnostics?: () => string[]) {
+  diagnostics?: () => string[], persistLocal: () => boolean = () => true) {
   const open = ref(false)
   const gestures = ref(localStorage.getItem("player.gestures") !== "off")
   const blocked = ref(localStorage.getItem("player.blocked") || "")
@@ -48,7 +48,7 @@ export function usePlaybackTools(video: () => HTMLVideoElement | null, identity:
   const original = new WeakMap<TextTrackCue, [number, number]>()
   const key = () => "player.marks." + identity()
   function saveLocal() {
-    localStorage.setItem(key(), JSON.stringify({ marks: marks.value, intro: intro.value, outro: outro.value }))
+    if (persistLocal()) localStorage.setItem(key(), JSON.stringify({ marks: marks.value, intro: intro.value, outro: outro.value }))
   }
   /** 登录用户且有媒体文件 id 时，书签/片头片尾存服务端；游客或读取失败仍用本地。 */
   async function loadRemote() {
@@ -112,7 +112,7 @@ export function usePlaybackTools(video: () => HTMLVideoElement | null, identity:
     marks.value = []
     intro.value = outro.value = 0
     try {
-      const data = JSON.parse(localStorage.getItem(key()) || "{}")
+      const data = JSON.parse(persistLocal() ? localStorage.getItem(key()) || "{}" : "{}")
       if (Array.isArray(data.marks)) marks.value = data.marks.filter(Number.isFinite)
       intro.value = Math.max(0, Number(data.intro) || 0)
       outro.value = Math.max(0, Number(data.outro) || 0)

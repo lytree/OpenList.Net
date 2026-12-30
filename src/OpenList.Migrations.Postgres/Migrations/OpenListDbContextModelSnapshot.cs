@@ -2619,6 +2619,10 @@ namespace OpenList.Migrations.Postgres.Migrations
                         .HasColumnType("integer")
                         .HasJsonPropertyName("seek_count");
 
+                    b.Property<string>("SourceRootGeneration")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
                     b.Property<long>("StartPositionSeconds")
                         .HasColumnType("bigint")
                         .HasJsonPropertyName("start_position_seconds");

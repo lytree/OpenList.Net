@@ -41,6 +41,11 @@ describe("extractSignFromSource", () => {
 })
 
 describe("sourceMimeType", () => {
+  it("按附加源站内流的 file 参数识别真实容器而非查询令牌", () => {
+    expect(sourceMimeType("/api/media/items/42/stream?file=%2Froot%2Fvideo.webm&access_token=abc")).toBe("video/webm")
+    expect(sourceMimeType("/api/media/items/42/stream?file=%2Froot%2Fvideo.ogv&access_token=abc")).toBe("video/ogg")
+    expect(sourceMimeType("/api/media/items/42/stream?file=%2Froot%2Fvideo.mp4")).toBe("video/mp4")
+  })
   it("按 type/fmt query 识别计划地址，其次按扩展名判断", () => {
     expect(sourceMimeType("/p/a.mkv?type=hls&q=720p")).toBe("application/x-mpegURL")
     expect(sourceMimeType("/p/a.mkv?type=remux&fmt=mp4")).toBe("video/mp4")

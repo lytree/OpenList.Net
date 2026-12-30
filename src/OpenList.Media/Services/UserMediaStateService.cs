@@ -32,6 +32,8 @@ public sealed class UserMediaStateService : IUserMediaStateService
     {
         var item = await _db.MediaItems.AsNoTracking().FirstOrDefaultAsync(i => i.Id == itemId, ct);
         if (item is null) return Resp<UserMediaState>.Fail("item not found", RespCodes.NotFound);
+        if (item.AdditionalReadOnly && !await _libraries.CanSeeItemAsync(user, item, ct))
+            return Resp<UserMediaState>.Fail("item not found", RespCodes.NotFound);
         if (!_libraries.CanSeeItem(user, item)) return Resp<UserMediaState>.Fail("permission denied", 403);
 
         var state = await _db.UserMediaStates.AsNoTracking()
@@ -79,6 +81,8 @@ public sealed class UserMediaStateService : IUserMediaStateService
     {
         var item = await _db.MediaItems.AsNoTracking().FirstOrDefaultAsync(i => i.Id == itemId, ct);
         if (item is null) return Resp<UserMediaState>.Fail("item not found", RespCodes.NotFound);
+        if (item.AdditionalReadOnly && !await _libraries.CanSeeItemAsync(user, item, ct))
+            return Resp<UserMediaState>.Fail("item not found", RespCodes.NotFound);
         if (!_libraries.CanSeeItem(user, item)) return Resp<UserMediaState>.Fail("permission denied", 403);
 
         if (req.UserRating is not null && (req.UserRating < 1 || req.UserRating > 10))
@@ -97,7 +101,18 @@ public sealed class UserMediaStateService : IUserMediaStateService
         if (req.Watched is { } watched)
         {
             state.Watched = watched;
-            var fileIds = await _db.MediaFiles.Where(f => f.ItemId == itemId).Select(f => f.Id).ToListAsync(ct);
+            List<long> fileIds;
+            if (item.AdditionalReadOnly)
+            {
+                var current = await _libraries.ListItemFilesAsync(itemId, user, ct);
+                if (current.Code != 200 || current.Data == null)
+                {
+                    _db.ChangeTracker.Clear();
+                    return Resp<UserMediaState>.Fail("item not found", RespCodes.NotFound);
+                }
+                fileIds = current.Data.Select(f => f.Id).ToList();
+            }
+            else fileIds = await _db.MediaFiles.Where(f => f.ItemId == itemId).Select(f => f.Id).ToListAsync(ct);
             var existing = await _db.UserMediaFileStates.Where(f => f.UserId == user.Id && f.ItemId == itemId)
                 .ToDictionaryAsync(f => f.FileId, ct);
             foreach (var id in fileIds)
@@ -117,6 +132,11 @@ public sealed class UserMediaStateService : IUserMediaStateService
             state.LastPlayedAt = _time.GetUtcNow();
         }
         state.UpdatedAt = _time.GetUtcNow();
+        if (item.AdditionalReadOnly && !await _libraries.CanSeeItemAsync(user, item, ct))
+        {
+            _db.ChangeTracker.Clear();
+            return Resp<UserMediaState>.Fail("item not found", RespCodes.NotFound);
+        }
         await _db.SaveChangesAsync(ct);
         return Resp<UserMediaState>.Ok(state);
     }

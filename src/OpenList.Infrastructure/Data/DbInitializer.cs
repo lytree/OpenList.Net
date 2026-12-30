@@ -160,6 +160,7 @@ public static class DbInitializer
             // Legacy EnsureCreated fallback: nullable bindings do not grant any
             // additional-source access to preexisting catalog rows.
             ("x_media_root_pilots", "CanonicalGeneration", "TEXT NULL", "character varying(32) NULL"),
+            ("x_media_watch_sessions", "SourceRootGeneration", "TEXT NULL", "character varying(32) NULL"),
             ("x_media_items", "SourceRootDraftId", "INTEGER NULL", "bigint NULL"),
             ("x_media_items", "SourceRootIdentity", "TEXT NULL", "character varying(32) NULL"),
             ("x_media_items", "SourceRootVersion", "INTEGER NULL", "bigint NULL"),

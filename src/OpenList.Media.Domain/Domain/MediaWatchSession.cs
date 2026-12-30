@@ -34,6 +34,8 @@ public sealed class MediaWatchSession
     public long? FileId { get; set; }
     /// <summary>客户端为这次播放生成的标识（一次播放一个），用于幂等上报。</summary>
     public string Token { get; set; } = string.Empty;
+    // A canonical watch session is pinned to the authorized index generation.
+    [JsonIgnore] public string? SourceRootGeneration { get; set; }
     /// <summary>会话开始时间。</summary>
     [JsonPropertyName("started_at")]
     public DateTimeOffset StartedAt { get; set; }

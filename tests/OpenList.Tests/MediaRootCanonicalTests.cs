@@ -101,7 +101,7 @@ public sealed class MediaRootCanonicalTests
         var fid=afiles[0].GetProperty("id").GetInt64();
         await Assert.That(afiles.GetArrayLength()).IsEqualTo(1);
         await Api("media/items/"+aid+"/files",code:404,client:other);
-        await Api("media/items/"+aid+"/state",new {favorite=true},404);
+        await Api("media/items/"+aid+"/state",new {favorite=true},404,other);
         var stream="/api/media/items/"+aid+"/stream?file="+Uri.EscapeDataString("/test/extra/a.mp4");
         using(var range=new HttpRequestMessage(HttpMethod.Get,stream))
         {
@@ -133,6 +133,8 @@ public sealed class MediaRootCanonicalTests
             }
             await Assert.That(refused).IsTrue();
             db.ChangeTracker.Clear();
+            // A newer empty watch-generation migration may already have rolled back.
+            await db.Database.MigrateAsync();
             await Assert.That(await db.MediaFiles.IgnoreQueryFilters().AnyAsync(f=>f.Id==fid && f.SourceRootDraftId==draftId)).IsTrue();
         }
         // Arbitrary historical rows under this reservation must never turn into trusted

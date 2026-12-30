@@ -6,7 +6,7 @@ import { setLocale, t } from "~/i18n"
 import MediaPlayer from "./MediaPlayer"
 
 vi.mock("~/components/player/VideoJsStage", () => ({
-  default: { name: "VideoJsStage", props: ["command", "reloadKey"], render: () => null },
+  default: { name: "VideoJsStage", props: ["command", "reloadKey", "restrictedSource"], render: () => null },
 }))
 
 enableAutoUnmount(afterEach)
@@ -65,6 +65,21 @@ describe("共享播放器侧栏", () => {
     expect(player.emitted("queueItem")).toEqual([[31]])
     expect(toggle.attributes("aria-expanded")).toBe("false")
     expect(localStorage.getItem("media.panel.folded")).toBeNull()
+  })
+})
+
+describe("附加根站内受限播放", () => {
+  it("保留站内源和重试，不出现外部播放器或转码备选", async () => {
+    const player = mount(MediaPlayer, { props: { ...props, fileId: 9, restrictedSource: true } })
+    const stage = player.findComponent({ name: "VideoJsStage" })
+    expect(stage.props("restrictedSource")).toBe(true)
+    expect(player.find(".ol-player-external").exists()).toBe(false)
+    stage.vm.$emit("error", "network", ["remux", "auto"])
+    await nextTick()
+    expect(player.findAll(".ol-mediaplayer-problem-actions button")).toHaveLength(1)
+    expect(player.findAll(".ol-mediaplayer-problem-actions button")[0]!.text()).toBe(t("media.retry"))
+    await player.setProps({ restrictedSource: false })
+    expect(player.find(".ol-player-external").exists()).toBe(true)
   })
 })
 

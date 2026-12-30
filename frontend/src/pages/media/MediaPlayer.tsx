@@ -24,6 +24,8 @@ export default defineComponent({
   name: "MediaPlayer",
   props: {
     preview: Boolean,
+    // Attached-root catalog playback is site-local and source read-only.
+    restrictedSource: Boolean,
     refreshSource: Function as PropType<(seconds: number) => Promise<boolean | void>>,
     toolbarTarget: Object as PropType<HTMLElement>,
     rotateTarget: Object as PropType<HTMLElement>,
@@ -155,6 +157,7 @@ export default defineComponent({
     let commandSeq = 0
 
     function runAlternative(id: string) {
+      if (props.restrictedSource && id !== "original") return
       command.value = { id, seq: ++commandSeq }
       clearProblem()
     }
@@ -403,6 +406,7 @@ export default defineComponent({
     }
 
     function openExternal(playerId: string) {
+      if (props.restrictedSource) return
       if (playerId === "@managed-mpv") return void managedMpv()
       const player = props.externalPlayers.find((p) => p.id === playerId)
       if (!player) return
@@ -464,6 +468,7 @@ export default defineComponent({
           <div ref={stageHost} class="ol-mediaplayer-stage">
             <VideoJsStage
               src={props.src}
+              restrictedSource={props.restrictedSource}
               refreshSource={props.refreshSource}
               startAt={props.startAt}
               autoplay={props.autoplay}
@@ -496,7 +501,7 @@ export default defineComponent({
               onPaused={(seconds: number) => emit("paused", seconds)}
               onProgressResume={() => { finished.value = false }}
               onError={(code: string, alternatives?: string[]) =>
-                showProblem(t("media.play_failed_reason", { reason: t(failureMessageKey(code)) }), true, { code, alternatives })
+                showProblem(t("media.play_failed_reason", { reason: t(failureMessageKey(code)) }), true, { code, alternatives: props.restrictedSource ? alternatives?.filter(id => id === "original") : alternatives })
               }
               onQualityFallback={() => showProblem(t("media.quality_fallback"), false)}
             />
@@ -640,7 +645,7 @@ export default defineComponent({
             {details.value && <div class="ol-file-details">{props.filePath} · {formatDuration(duration.value, "")}</div>}
             {hasEpisodeList.value && <button ref={panelToggle} class="ol-player-action" type="button" aria-expanded={!folded.value}
               onClick={() => foldPanel(!folded.value)}>{t("global.playlist")}</button>}
-            {props.externalPlayers.length > 0 || (props.fileId > 0 && props.itemId > 0) ? (
+            {!props.restrictedSource && (props.externalPlayers.length > 0 || (props.fileId > 0 && props.itemId > 0)) ? (
               <UiDropdown
                 trigger="click"
                 onCommand={(id: string) => openExternal(id)}

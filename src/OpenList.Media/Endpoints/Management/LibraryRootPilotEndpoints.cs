@@ -343,6 +343,7 @@ internal static partial class LibraryRootDraftEndpoints
                 return Results.NotFound();
             }
             http.Response.Headers.CacheControl = "no-store";
+            http.Response.Headers["Referrer-Policy"] = "no-referrer";
             http.Response.Headers["X-Content-Type-Options"] = "nosniff";
             return Results.Stream(stream, PilotMime.TryGetContentType(path, out var mime) ? mime : "application/octet-stream",
                 lastModified: new DateTimeOffset(file.ModifiedUtcTicks, TimeSpan.Zero), enableRangeProcessing: true);

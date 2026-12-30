@@ -49,6 +49,16 @@ public sealed class UserMediaFileStateService : IUserMediaFileStateService
         var states = await _db.UserMediaFileStates.AsNoTracking()
             .Where(s => s.UserId == user.Id && s.ItemId == itemId)
             .ToListAsync(ct);
+        if (item.AdditionalReadOnly)
+        {
+            if (!await _libraries.CanSeeItemAsync(user, item, ct))
+                return Resp<List<UserMediaFileState>>.Fail("item not found", RespCodes.NotFound);
+            var current = await _libraries.ListItemFilesAsync(itemId, user, ct);
+            if (current.Code != 200 || current.Data == null)
+                return Resp<List<UserMediaFileState>>.Fail("item not found", RespCodes.NotFound);
+            var ids = current.Data.Select(f => f.Id).ToHashSet();
+            states = states.Where(s => ids.Contains(s.FileId)).ToList();
+        }
         // SQLite 不支持 DateTimeOffset 的 ORDER BY（EF Core 明确列出的限制），排序放到内存里。
         // 行数上限是「这个条目下的文件数」，与库大小无关。
         states.Sort((a, b) => (b.LastPlayedAt ?? DateTimeOffset.MinValue)
@@ -65,6 +75,14 @@ public sealed class UserMediaFileStateService : IUserMediaFileStateService
 
         var item = await _db.MediaItems.AsNoTracking().FirstOrDefaultAsync(i => i.Id == file.ItemId, ct);
         if (item is null) return Resp<UserMediaFileState>.Fail("item not found", RespCodes.NotFound);
+        if (item.AdditionalReadOnly)
+        {
+            var current = await _libraries.ListItemFilesAsync(item.Id, user, ct);
+            if (current.Code != 200 || current.Data?.Any(f => f.Id == fileId) != true)
+                return Resp<UserMediaFileState>.Fail("file not found", RespCodes.NotFound);
+        }
+        else if (file.SourceRootDraftId.HasValue)
+            return Resp<UserMediaFileState>.Fail("file not found", RespCodes.NotFound);
         if (!_libraries.CanSeeItem(user, item))
             return Resp<UserMediaFileState>.Fail("permission denied", 403);
 
@@ -88,6 +106,11 @@ public sealed class UserMediaFileStateService : IUserMediaFileStateService
         state.LastPlayedAt = now;
         state.UpdatedAt = now;
 
+        if (item.AdditionalReadOnly && !await _libraries.CanSeeItemAsync(user, item, ct))
+        {
+            _db.ChangeTracker.Clear();
+            return Resp<UserMediaFileState>.Fail("file not found", RespCodes.NotFound);
+        }
         await _db.SaveChangesAsync(ct);
         return Resp<UserMediaFileState>.Ok(state);
     }

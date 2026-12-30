@@ -60,7 +60,7 @@ async function checkCatalog(){
  assert.equal(range.status,206);assert.deepEqual(Buffer.from(await range.arrayBuffer()),Buffer.from([2,3,4]))
  const head=await raw(stream,undefined,"HEAD");assert.equal(head.status,200);assert.equal(head.headers.get("content-length"),"5")
  const denied=await raw(stream,undefined,"GET",{Authorization:""});assert.equal(denied.status,404)
- await api("media/items/"+bulk.id+"/state",{favorite:true},404)
+ await api("media/items/"+bulk.id+"/state")
  assert.deepEqual(await api(browse),[])
  return {bulk,solo,first:files[0],stream}
 }
@@ -89,10 +89,10 @@ if(QA_API_ONLY!=="1"){
   await page.goto(BASE+"/media/library?library="+lib.id)
   const card=page.locator(".ol-media-card").filter({hasText:catalog.solo.title})
   await card.waitFor()
-  assert.equal(await card.locator(".ol-card-actions,.ol-media-fav").count(),0)
+  assert.equal(await card.locator(".ol-card-actions").count(),0)
   await card.click()
-  await page.getByText("This additional source is in the media catalog.",{exact:false}).waitFor()
-  assert.equal(await page.getByRole("link",{name:"Open source",exact:true}).count(),1)
+  await page.getByText("This additional source supports in-app playback, favorites and resume.",{exact:false}).waitFor()
+  assert.equal(await page.getByRole("button",{name:"Subtitles",exact:true}).count(),0)
   assert.equal(await page.locator(".ol-media-detail").evaluate(el=>el.scrollWidth>el.clientWidth+2),false)
   assert.deepEqual(errors,[])
  }finally{await browser.close()}

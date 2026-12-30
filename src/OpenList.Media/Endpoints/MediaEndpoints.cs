@@ -57,27 +57,35 @@ public static class MediaEndpoints
             }
             if (http.User.Identity?.IsAuthenticated == true)
             {
-                // Explicit allowlist: no state, scraper, management, external-client or
-                // other mutating endpoint receives additional-root catalog visibility.
+                // Explicit browser read and personal-state allowlist. Never grant catalog
+                // visibility to management, physical file writes, scraping, transfer or external clients.
                 var route = path.Value ?? "";
-                var read = (HttpMethods.IsGet(http.Request.Method) || HttpMethods.IsHead(http.Request.Method)) &&
-                    (route == "/api/media/items" || System.Text.RegularExpressions.Regex.IsMatch(route,
-                        @"^/api/media/items/[0-9]+(?:/files|/stream)?$"));
-                var query = HttpMethods.IsPost(http.Request.Method) && route == "/api/media/items/query";
+                var get = HttpMethods.IsGet(http.Request.Method) || HttpMethods.IsHead(http.Request.Method);
+                var post = HttpMethods.IsPost(http.Request.Method);
+                var read = get && (route is "/api/media/items" or "/api/media/home" or "/api/media/stats" or
+                    "/api/media/facets" or "/api/media/search" or "/api/media/favorites" or "/api/media/in-progress" or
+                    "/api/media/watch-later" or "/api/media/flagged" or "/api/media/unseen" or "/api/media/taste" or
+                    "/api/media/watch/history" or "/api/media/watch/stats" ||
+                    System.Text.RegularExpressions.Regex.IsMatch(route, @"^/api/media/items/[0-9]+(?:/files|/stream|/state|/file-states)?$"));
+                var query = post && route is "/api/media/items/query" or "/api/media/items/states";
+                var personalWrite = post && (route == "/api/media/watch/report" ||
+                    System.Text.RegularExpressions.Regex.IsMatch(route, @"^/api/media/(?:items/[0-9]+/(?:state|progress/clear)|files/[0-9]+/state)$"));
                 var db = http.RequestServices.GetService<OpenListDbContext>();
                 var mount = http.RequestServices.GetService<MountService>();
                 var maintenance = http.RequestServices.GetService<IOperationMaintenanceGate>();
-                if ((read || query) && db is not null && mount is not null && maintenance is not null)
+                if ((read || query || personalWrite) && db is not null && mount is not null && maintenance is not null)
                 {
+                    db.FilterMediaDisplay = true;
                     using var permit = maintenance.TryEnterBackgroundOperation();
                     using var rootLease = permit is null ? null : MediaRootOwnershipLease.TryRead(db);
                     if (rootLease is not null)
                     {
+                        db.ReadableAdditionalOwnerId = http.User.ToUser().Id;
                         db.ReadableAdditionalGenerations = await LibraryRootDraftEndpoints.ReadableCanonicalGenerationsAsync(
                             http.User.ToUser().Id, db, mount, http.RequestAborted);
                         var result = await next(context);
                         // Stream performs its own exact file recheck before opening bytes.
-                        if (!route.EndsWith("/stream", StringComparison.Ordinal) && db.ReadableAdditionalGenerations.Length > 0)
+                        if (!personalWrite && !route.EndsWith("/stream", StringComparison.Ordinal) && db.ReadableAdditionalGenerations.Length > 0)
                         {
                             var after = await LibraryRootDraftEndpoints.ReadableCanonicalGenerationsAsync(
                                 http.User.ToUser().Id, db, mount, http.RequestAborted);

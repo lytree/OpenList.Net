@@ -271,7 +271,7 @@ export default defineComponent({
                     </span>
                   ) : null}
                   {/* 选择模式下星标让位：同一张海报上「点星」与「点卡勾选」两种意图会互相误触。 */}
-                  {props.showFavorite && !props.selectable && !item.additional_read_only ? (
+                  {props.showFavorite && !props.selectable ? (
                     <span
                       class={fav ? "ol-media-fav is-on" : "ol-media-fav"}
                       title={fav ? t("media.unfavorite") : t("media.favorite")}

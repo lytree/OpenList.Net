@@ -252,6 +252,7 @@ internal static class MediaModelConfiguration
             e.HasIndex(s => new { s.UserId, s.StartedAt });
             e.HasIndex(s => s.ItemId);
             e.Property(s => s.Token).HasMaxLength(64);
+            e.Property(s => s.SourceRootGeneration).HasMaxLength(32);
         });
         b.Entity<MediaPlaylist>(e =>
         {
