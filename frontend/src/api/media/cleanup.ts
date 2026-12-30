@@ -111,3 +111,31 @@ export const mediaPreviewDuplicate = (input: { keep: number; remove: number }) =
   http.post<DuplicateReviewPlan>("/media/manage/cleanup/duplicates/review", input)
 export const mediaConfirmDuplicate = (input: { keep: number; remove: number; token: string; confirmPermanent: boolean }) =>
   http.post("/media/manage/cleanup/duplicates/review", input)
+
+export interface PhysicalReceiptSummary {
+  id: number
+  libraryId: number
+  targetId: number
+  action: "item" | "trash"
+  path: string
+  permanent: boolean
+  fileCount: number
+  directoryCount: number
+  status: "completed" | "review_required"
+  createdAt: string
+}
+export interface PhysicalReceiptEntry {
+  kind: "file" | "directory"
+  path: string
+  destination?: string | null
+  fileId?: number | null
+  revision: number
+  size: number
+  stamp: number
+  status: "not_started" | "verified" | "uncertain" | "skipped"
+}
+export interface PhysicalReceiptDetail { summary: PhysicalReceiptSummary; entries: PhysicalReceiptEntry[] }
+export const mediaListPhysicalReceipts = (libraryId: number, beforeId?: number) =>
+  http.get<{ content: PhysicalReceiptSummary[]; nextBeforeId?: number | null }>("/media/manage/cleanup/receipts", { params: { libraryId, beforeId } })
+export const mediaGetPhysicalReceipt = (libraryId: number, id: number) =>
+  http.get<PhysicalReceiptDetail>(`/media/manage/cleanup/receipts/${id}`, { params: { libraryId } })

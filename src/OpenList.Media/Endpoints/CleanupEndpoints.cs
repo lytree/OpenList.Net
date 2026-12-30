@@ -77,6 +77,11 @@ internal static class CleanupEndpoints
         g.MapPost("/trash/empty", async (CleanupTrashReq req, ClaimsPrincipal principal, MediaCleanupService cleanup, CancellationToken ct) =>
             Results.Ok(await cleanup.ConfirmPhysicalTrashAsync(req.LibraryId, req.Token, req.ConfirmPermanent, principal.ToUser(), ct)));
 
+        g.MapGet("/receipts", (long libraryId, long? beforeId, ClaimsPrincipal principal,
+            MediaCleanupService cleanup, CancellationToken ct) => cleanup.ListPhysicalReceiptsAsync(libraryId, beforeId, principal.ToUser(), ct));
+        g.MapGet("/receipts/{id:long}", (long id, long libraryId, ClaimsPrincipal principal,
+            MediaCleanupService cleanup, CancellationToken ct) => cleanup.GetPhysicalReceiptAsync(libraryId, id, principal.ToUser(), ct));
+
         return g;
     }
 }

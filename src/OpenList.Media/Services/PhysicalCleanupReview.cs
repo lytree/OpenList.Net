@@ -50,7 +50,7 @@ public sealed partial class MediaCleanupService
 
     private async Task<Resp<PhysicalCleanupPreview>> PreviewPhysicalAsync(string action, long targetId, User user, CancellationToken ct)
     {
-        if (!user.IsAdmin()) return Resp<PhysicalCleanupPreview>.Fail("permission denied", RespCodes.Forbidden);
+        if (!user.IsAdmin() || user.Id <= 0) return Resp<PhysicalCleanupPreview>.Fail("permission denied", RespCodes.Forbidden);
         try
         {
             using var maintenance = _maintenance?.TryEnterBackgroundOperation();
@@ -295,7 +295,7 @@ public sealed partial class MediaCleanupService
 
     private async Task<Resp> ConfirmPhysicalAsync(string action, long targetId, string? token, bool confirmPermanent, User user, CancellationToken ct)
     {
-        if (!user.IsAdmin()) return Resp.Fail("permission denied", RespCodes.Forbidden);
+        if (!user.IsAdmin() || user.Id <= 0) return Resp.Fail("permission denied", RespCodes.Forbidden);
         PhysicalTicket ticket;
         lock (PhysicalTicketGate)
         {
@@ -312,6 +312,8 @@ public sealed partial class MediaCleanupService
 
         var plan = ticket.Snapshot;
         var changed = 0;
+        ReceiptRows? audit = null;
+        MediaDecision? inFlight = null;
         try
         {
             using var maintenance = _maintenance?.TryEnterBackgroundOperation();
@@ -329,9 +331,14 @@ public sealed partial class MediaCleanupService
                     includeTrash, sourcePaths, cancellation) &&
                 (action != "trash" || await ExclusiveTrashAsync(plan.LibraryId, plan.Path, cancellation));
 
-            foreach (var file in plan.Files)
+            audit = await PersistPhysicalPlanAsync(plan, user, ct);
+            for (var i = 0; i < plan.Files.Length; i++)
             {
+                var file = plan.Files[i];
                 ct.ThrowIfCancellationRequested();
+                ReviewRequire(await StillBound(ct) && SamePhysicalStamp(file), "physical_review_changed; review outcomes");
+                inFlight = audit.Files[i];
+                await TransitionReceiptAsync(inFlight, ReceiptPlanned, ReceiptIntent);
                 ReviewRequire(await StillBound(ct) && SamePhysicalStamp(file), "physical_review_changed; review outcomes");
                 Resp performed;
                 if (file.Destination is { } dest)
@@ -357,21 +364,36 @@ public sealed partial class MediaCleanupService
                     var actual = ReadPhysicalStamp(target);
                     ReviewRequire(actual.Size == file.Size, "physical cleanup outcome requires manual verification");
                 }
+                await TransitionReceiptAsync(inFlight, ReceiptIntent, ReceiptVerified);
+                inFlight = null;
             }
 
             if (action == "trash")
             {
-                if (plan.RemovesEmptyDirectories)
-                    foreach (var dir in plan.Directories.OrderByDescending(p => p.Length))
+                foreach (var dir in plan.Directories.OrderByDescending(p => p.Length))
+                {
+                    var row = audit.Directories[dir];
+                    ReviewRequire(await StillBound(CancellationToken.None), MediaRootOperationBinding.Conflict);
+                    var p = new UPath(dir);
+                    if (!plan.RemovesEmptyDirectories || !NoLocalLink(_mount, dir, true) ||
+                        !_mount.Root.DirectoryExists(p) || _mount.Root.EnumeratePaths(p).Any())
                     {
-                        ReviewRequire(await StillBound(CancellationToken.None), MediaRootOperationBinding.Conflict);
-                        var p = new UPath(dir);
-                        if (NoLocalLink(_mount, dir, true) && _mount.Root.DirectoryExists(p) && !_mount.Root.EnumeratePaths(p).Any())
-                            _mount.Root.DeleteDirectory(p, false);
+                        await TransitionReceiptAsync(row, ReceiptPlanned, ReceiptSkipped);
+                        continue;
                     }
+                    inFlight = row;
+                    await TransitionReceiptAsync(row, ReceiptPlanned, ReceiptIntent);
+                    ReviewRequire(await StillBound(CancellationToken.None) && NoLocalLink(_mount, dir, true) &&
+                        _mount.Root.DirectoryExists(p) && !_mount.Root.EnumeratePaths(p).Any(), "trash directory changed");
+                    _mount.Root.DeleteDirectory(p, false);
+                    ReviewRequire(await StillBound(CancellationToken.None) && !StrictOccupied(dir), "trash directory outcome requires review");
+                    await TransitionReceiptAsync(row, ReceiptIntent, ReceiptVerified);
+                    inFlight = null;
+                }
                 var remaining = ReadTrashSnapshot(plan.Path, CancellationToken.None);
                 ReviewRequire(await StillBound(CancellationToken.None) && remaining.Files.Length == 0,
                     "new or unchanged trash content remains; create a new preview");
+                await TransitionReceiptAsync(audit.Header, ReceiptExecuting, ReceiptCompleted);
                 return Resp.Ok();
             }
 
@@ -385,15 +407,18 @@ public sealed partial class MediaCleanupService
                     pair.First.Size == pair.Second.Size) && await StillBound(CancellationToken.None),
                 "item records changed; review physical outcomes");
             await DeleteItemRowsAsync([item!], CancellationToken.None);
+            await TransitionReceiptAsync(audit.Header, ReceiptExecuting, ReceiptCompleted);
             return Resp.Ok();
         }
         catch (PhysicalReviewException ex)
         {
+            await FlagReceiptAsync(audit, inFlight);
             return Resp.Fail(changed > 0 ? $"{changed} file operation(s); {ex.Message}; manual review required" : ex.Message,
                 changed > 0 ? RespCodes.Conflict : ex.Code);
         }
         catch (Exception ex)
         {
+            await FlagReceiptAsync(audit, inFlight);
             _logger.LogWarning(ex, "physical cleanup outcome requires review after {Changed} confirmed operations", changed);
             return Resp.Fail("physical cleanup outcome requires manual verification; create a new preview", RespCodes.Conflict);
         }

@@ -829,6 +829,137 @@ public class MediaCleanupTests
         await Assert.That(h.Exists("/test/trash/folder")).IsTrue();
     }
 
+
+    [Test]
+    public async Task Physical_Receipt_Intent_Must_Be_Committed_Before_IO_And_Outcome_After()
+    {
+        using var h = new Harness();
+        var lib = await SeedLibraryAsync(h, trash: "/test/trash");
+        h.Memory.CreateDirectory("/trash");
+        var item = await SeedItemAsync(h.Db, lib.Id, "receipt", "lib/x", ("a.mkv", 3, 10), ("b.mkv", 3, 10), ("c.mkv", 3, 10));
+        foreach (var row in await h.Db.MediaFiles.ToListAsync())
+        {
+            row.Availability = MediaAvailability.Available;
+            h.Write(row.Path, [1, 2, 3]);
+        }
+        await h.Db.SaveChangesAsync();
+        var fs = System.Reflection.DispatchProxy.Create<IFileSystemService, PhysicalFaultProxy>();
+        var fault = (PhysicalFaultProxy)fs;
+        fault.Inner = new FileSystemService(h.Mount);
+        var seen = new List<string[]>();
+        fault.Intercept = (method, args) =>
+        {
+            if (method.Name != nameof(IFileSystemService.MoveFileOnlyAsync)) return null;
+            using var separate = h.OpenContext();
+            seen.Add(separate.Set<MediaDecision>().AsNoTracking()
+                .Where(d => d.RequestId.Contains(":file:")).OrderBy(d => d.RequestId).Select(d => d.Result).ToArray());
+            return seen.Count == 2 ? Task.FromResult(Resp.Fail("synthetic move failure", 500)) : null;
+        };
+        var service = new MediaCleanupService(h.Db, new MediaLibraryService(h.Db), h.Mount, fs);
+        var plan = (await service.PreviewPhysicalItemAsync(item.Id, Admin, default)).Data!;
+        await Assert.That((await service.ConfirmPhysicalItemAsync(item.Id, plan.Token, false, Admin, default)).Code).IsEqualTo(409);
+        await Assert.That(seen.Count).IsEqualTo(2);
+        await Assert.That(seen[0].SequenceEqual(new[] {"intent", "not_started", "not_started"})).IsTrue();
+        await Assert.That(seen[1].SequenceEqual(new[] {"verified", "intent", "not_started"})).IsTrue();
+        using var reopened = h.OpenContext();
+        var after = new MediaCleanupService(reopened, new MediaLibraryService(reopened), h.Mount, new FileSystemService(h.Mount));
+        var page = (await after.ListPhysicalReceiptsAsync(lib.Id, null, Admin, default)).Data!;
+        await Assert.That(page.Content.Single().Status).IsEqualTo("review_required");
+        var id = page.Content.Single().Id;
+        var detail = (await after.GetPhysicalReceiptAsync(lib.Id, id, Admin, default)).Data!;
+        await Assert.That(detail.Entries.Select(e => e.Status).SequenceEqual(new[] {"verified", "uncertain", "not_started"})).IsTrue();
+        await Assert.That(detail.Entries[0].Destination).IsEqualTo(plan.Files[0].Destination);
+        await Assert.That(detail.Entries[0].FileId).IsEqualTo(plan.Files[0].FileId);
+        await Assert.That(detail.Entries[0].Stamp).IsEqualTo(plan.Files[0].Stamp);
+        var other = new User { Id = 2 };
+        await Assert.That((await after.ListPhysicalReceiptsAsync(lib.Id, null, other, default)).Data!.Content.Length).IsEqualTo(0);
+        await Assert.That((await after.GetPhysicalReceiptAsync(lib.Id, id, other, default)).Code).IsEqualTo(404);
+        await Assert.That((await after.GetPhysicalReceiptAsync(lib.Id, id, Guest, default)).Code).IsEqualTo(404);
+        await Assert.That((await after.ConfirmPhysicalItemAsync(item.Id, plan.Token, false, Admin, default)).Code).IsEqualTo(409);
+        await Assert.That(h.Exists(plan.Files[0].Path)).IsFalse();
+        await Assert.That(h.Exists(plan.Files[1].Path)).IsTrue();
+        await Assert.That(h.Exists(plan.Files[2].Path)).IsTrue();
+        await Assert.That(await reopened.MediaItems.CountAsync()).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task Physical_Receipt_Initial_Persistence_Fails_Closed_Before_IO()
+    {
+        using var h = new Harness();
+        var lib = await SeedLibraryAsync(h);
+        var item = await SeedItemAsync(h.Db, lib.Id, "receipt", "lib/x", ("a.mkv", 3, 10));
+        var file = await h.Db.MediaFiles.SingleAsync();
+        file.Availability = MediaAvailability.Available;
+        h.Write(file.Path, [1, 2, 3]);
+        await h.Db.SaveChangesAsync();
+        await h.Db.Database.ExecuteSqlRawAsync("""
+            CREATE TRIGGER fail_physical_receipt BEFORE INSERT ON x_media_decisions
+            WHEN NEW.RequestId LIKE 'physical-v1:%'
+            BEGIN SELECT RAISE(ABORT, 'synthetic receipt insert failure'); END;
+            """);
+        var plan = (await h.Service.PreviewPhysicalItemAsync(item.Id, Admin, default)).Data!;
+        await Assert.That((await h.Service.ConfirmPhysicalItemAsync(item.Id, plan.Token, true, Admin, default)).Code).IsEqualTo(409);
+        await Assert.That(h.Exists(file.Path)).IsTrue();
+        using var reopened = h.OpenContext();
+        await Assert.That(await reopened.Set<MediaDecision>().CountAsync()).IsEqualTo(0);
+        await Assert.That(await reopened.MediaItems.CountAsync()).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task Physical_Receipt_Interrupted_Outcome_Remains_Uncertain_And_Is_Not_Replayed()
+    {
+        using var h = new Harness();
+        var lib = await SeedLibraryAsync(h);
+        var item = await SeedItemAsync(h.Db, lib.Id, "receipt", "lib/x", ("a.mkv", 3, 10));
+        var file = await h.Db.MediaFiles.SingleAsync();
+        file.Availability = MediaAvailability.Available;
+        h.Write(file.Path, [1, 2, 3]);
+        await h.Db.SaveChangesAsync();
+        // Simulate loss of the durable outcome write and the failure-handler write,
+        // leaving only the committed intent (the same evidence as process exit).
+        await h.Db.Database.ExecuteSqlRawAsync("""
+            CREATE TRIGGER fail_physical_outcome BEFORE UPDATE ON x_media_decisions
+            WHEN OLD.Result = 'intent' OR (OLD.Result = 'executing' AND NEW.Result = 'review_required')
+            BEGIN SELECT RAISE(ABORT, 'synthetic outcome persistence failure'); END;
+            """);
+        var plan = (await h.Service.PreviewPhysicalItemAsync(item.Id, Admin, default)).Data!;
+        await Assert.That((await h.Service.ConfirmPhysicalItemAsync(item.Id, plan.Token, true, Admin, default)).Code).IsEqualTo(409);
+        await Assert.That(h.Exists(file.Path)).IsFalse();
+        using var reopened = h.OpenContext();
+        var after = new MediaCleanupService(reopened, new MediaLibraryService(reopened), h.Mount, new FileSystemService(h.Mount));
+        var page = (await after.ListPhysicalReceiptsAsync(lib.Id, null, Admin, default)).Data!;
+        await Assert.That(page.Content.Single().Status).IsEqualTo("review_required");
+        var detail = (await after.GetPhysicalReceiptAsync(lib.Id, page.Content.Single().Id, Admin, default)).Data!;
+        await Assert.That(detail.Entries.Single().Status).IsEqualTo("uncertain");
+        await Assert.That(await reopened.MediaItems.CountAsync()).IsEqualTo(1);
+        await Assert.That((await after.ConfirmPhysicalItemAsync(item.Id, plan.Token, true, Admin, default)).Code).IsEqualTo(409);
+    }
+
+    [Test]
+    public async Task Physical_Receipt_Success_Survives_Item_Row_Removal_And_Rejects_Cross_Library()
+    {
+        using var h = new Harness();
+        var lib = await SeedLibraryAsync(h);
+        var other = await SeedLibraryAsync(h, path: "/test/priv", name: "other");
+        var item = await SeedItemAsync(h.Db, lib.Id, "receipt", "lib/x", ("a.mkv", 3, 10));
+        var file = await h.Db.MediaFiles.SingleAsync();
+        file.Availability = MediaAvailability.Available;
+        h.Write(file.Path, [1, 2, 3]);
+        await h.Db.SaveChangesAsync();
+        var plan = (await h.Service.PreviewPhysicalItemAsync(item.Id, Admin, default)).Data!;
+        await Assert.That((await h.Service.ConfirmPhysicalItemAsync(item.Id, plan.Token, true, Admin, default)).Code).IsEqualTo(200);
+        using var reopened = h.OpenContext();
+        var after = new MediaCleanupService(reopened, new MediaLibraryService(reopened), h.Mount, new FileSystemService(h.Mount));
+        var page = (await after.ListPhysicalReceiptsAsync(lib.Id, null, Admin, default)).Data!;
+        await Assert.That(page.Content.Single().Status).IsEqualTo("completed");
+        var id = page.Content.Single().Id;
+        var detail = (await after.GetPhysicalReceiptAsync(lib.Id, id, Admin, default)).Data!;
+        await Assert.That(detail.Entries.Single().Status).IsEqualTo("verified");
+        await Assert.That((await after.GetPhysicalReceiptAsync(other.Id, id, Admin, default)).Code).IsEqualTo(404);
+        await Assert.That((await after.ListPhysicalReceiptsAsync(lib.Id, id, Admin, default)).Data!.Content.Length).IsEqualTo(0);
+        await Assert.That(await reopened.MediaItems.CountAsync()).IsEqualTo(0);
+    }
+
     public class PhysicalFaultProxy : System.Reflection.DispatchProxy
     {
         public IFileSystemService Inner { get; set; } = null!;
@@ -1144,6 +1275,7 @@ public class MediaCleanupTests
             Service = new MediaCleanupService(Db, libraries, Mount, fs);
         }
 
+        public OpenListDbContext OpenContext() => new(new DbContextOptionsBuilder<OpenListDbContext>().UseSqlite(_conn).Options, new DatabaseConfig());
         public OpenListDbContext Db { get; }
         public MemoryFileSystem Memory { get; }
         public MountService Mount { get; }

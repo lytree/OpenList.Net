@@ -44,6 +44,7 @@ import { t } from "~/i18n"
 import MissingReview from "./MissingReview"
 import OrganizePreviewDialog from "./OrganizePreviewDialog"
 import PhysicalCleanupPreviewDialog from "./PhysicalCleanupPreviewDialog"
+import PhysicalCleanupReceipts from "./PhysicalCleanupReceipts"
 
 /**
  * 媒体库数据清理。
@@ -615,6 +616,7 @@ export default defineComponent({
           )}
 
           {/* ---------- 回收站 ---------- */}
+          {currentLibrary.value && <PhysicalCleanupReceipts key={"physical-receipts-" + currentLibrary.value.id} libraryId={currentLibrary.value.id} />}
           <h3 id="ol-current-trash" class="ol-manage-h3">{t("media.cleanup.trash")}</h3>
           {!currentLibrary.value ? (
             <p class="ol-field-help">{t("media.cleanup.select_library_hint")}</p>
