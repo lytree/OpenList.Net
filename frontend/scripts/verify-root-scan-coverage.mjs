@@ -75,3 +75,23 @@ assert.deepEqual(readFileSync(primary), primaryBytes)
 assert.deepEqual(readFileSync(draft), draftBytes)
 assert.deepEqual(readFileSync(nested), nestedBytes)
 console.log("PASS actual isolated production scanner: primary and nested root indexed by their own library, draft excluded, complete evidence, no source file changes")
+
+const association = "media/manage/association/libraries/"
+const parentSelection = association + library.id + "/selection"
+const childSelection = association + child.id + "/selection"
+const extra = join(root, "primary", "nested", "associate.mp4")
+const extraBytes = Buffer.from([13, 14, 15, 16])
+writeFileSync(extra, extraBytes)
+const extraPath = mount + "/primary/nested/associate.mp4"
+const parentPreview = await api(parentSelection + "/preview", { paths: [extraPath] })
+assert.equal(parentPreview.rows[0].reason, "outside_or_filtered")
+const draftPreview = await api(parentSelection + "/preview", { paths: [mount + "/draft/draft.mp4"] })
+assert.equal(draftPreview.rows[0].reason, "outside_or_filtered")
+const childPreview = await api(childSelection + "/preview", { paths: [extraPath] })
+assert.equal(childPreview.rows[0].reason, null)
+const applied = await api(childSelection + "/confirm", { previewId: childPreview.previewId, requestId: randomUUID(), paths: [extraPath] })
+assert.deepEqual(applied.applied, [extraPath])
+assert.equal((await api("media/items?library_id=" + child.id)).total, 2)
+assert.equal((await api("media/items?library_id=" + library.id)).total, 1)
+assert.deepEqual(readFileSync(extra), extraBytes)
+console.log("PASS actual isolated association: parent and draft refused, child accepted, source bytes preserved")
