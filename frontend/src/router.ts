@@ -329,6 +329,12 @@ const routes: RouteRecordRaw[] = [
         meta: { title: "media.workbench.title" },
       },
       {
+        path: "media-policy",
+        name: "manage-media-policy",
+        component: () => import("~/pages/manage/media/MediaPolicyWorkbench"),
+        meta: { title: "media.workbench.policy" },
+      },
+      {
         // 条目维护同复核页：从媒体库页进，不占侧栏位。
         path: "media-items",
         name: "manage-media-items",

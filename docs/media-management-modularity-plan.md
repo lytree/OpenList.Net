@@ -45,3 +45,11 @@ M3：将 LibraryProfile、MediaOperation、Scan/Scrape、审核、来源修复�
 M4：两数据库迁移、授权和信息泄漏矩阵、资源/媒体跨端联验、真实挂载和故障恢复、性能、回滚文档。未测项逐项记录，禁止仅用静态模板宣称验收。
 
 本轮不触碰正式 5244、真实存储媒体或生产配置，不启用付费模型、在线刮削或自动文件整理。所有实际测试使用新建隔离数据库、合成文件及回环服务。
+
+### 第二批：库字段与处理策略统一管理接口
+
+媒体库处理策略页 `/@manage/media-policy` 复用真实 LibraryProfileEditor，在指定库内管理已有字段来源、离线模式、读取偏好、运行、差异与复核；原库列表的字段配置操作跳到该页。现有策略语义、模板字段和后端数据库保持不变。三种新处理模式、库级多根映射、内容分级权限和目录规则仍需 M2 数据及授权设计，不能把现有 Offline 布尔开关等同于三种新模式。
+
+管理员接口统一前缀 `/api/media/manage/profile`，旧 `/api/media` 路径保持相同处理器。`/libraries/{id}/profile|rules|sources`、`/extract/runs|run|preview`、`/fields/import` 与 `/extract/runs/{id}/changes|issues|{action}`、`/extract/issues/{id}/{decision}` 等属于配置与任务模块，全部通过管理员身份和既有版本控制；公开读取 preferences/filters/fields 保持原路径、原单独授权与条目可见性校验，不在管理路径创建匿名别名。前端 `profileContracts.ts` 定义共有字段与偏好契约，`profiles.ts` 使用类型化 HTTP 接口；UI 不再直接拼管理 URL。
+
+本批验收：后端 LibraryProfileApiTests 1/1（新旧别名、提取与回滚），MediaLibraryPrivacyTests 7/7，前端 76 文件、585/585 用例、类型检查及构建通过。真实 Edge 在全新隔离 SQLite 15347 已验证关联完整流程、处理策略页嵌入加载、默认离线模式、加载前后配置一致、390/1440 无页面横溢及零页面异常。后续优先迁移多根与内容分级数据、统一权限过滤，再将其余前台管理员治理动作转到后台。

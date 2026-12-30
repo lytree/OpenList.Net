@@ -1,6 +1,7 @@
 {
   "sidemenu": {
     "media-import": "Media import",
+    "media-policy": "Processing policy",
     "groups": {
       "overview": "Console",
       "site": "Resources",

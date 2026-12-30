@@ -1,5 +1,5 @@
 import { computed, defineComponent, onMounted, onUnmounted, ref } from "vue"
-import { http } from "~/api/client"
+import { mediaGetLibraryProfile, mediaSaveLibraryProfile, mediaListProfileRevisions, mediaPreviewProfile, mediaListExtractionRuns, mediaStartExtraction, mediaControlExtraction, mediaListExtractionChanges, mediaListExtractionIssues, mediaReviewExtractionIssue, mediaImportProfileFields, type ProfileSample as Sample, type ProfileIssue as Issue, type ProfileRevision as Revision, type ProfileChanges as Changes, type ProfileRun as Run } from "~/api/media/profiles"
 import { t } from "~/i18n"
 import { toast, UiButton } from "~/ui"
 import {
@@ -23,38 +23,31 @@ import {
   type LibraryFieldConfig,
   type LibraryPreferences,
   type LibraryProfile,
-  type LibraryProfileInput,
   type LibraryTemplateId,
 } from "./libraryProfile"
 
-type Sample = { path: string; fields: { key: string; before?: string; after?: string; source?: string; error?: string }[] }
-type Issue = { id: number; runId: number; itemId: number; key: string; source: string; original?: string | null; candidate?: string | null; message: string; reviewed: boolean }
-type Revision = { version: number; offline: boolean; fields: LibraryFieldConfig[] }
 
 export default defineComponent({
-  props: { id: { type: Number, required: true }, name: String },
+  props: { id: { type: Number, required: true }, name: String, embedded: Boolean },
   emits: ["close"],
   setup(props, { emit }) {
-    const base = "/media/libraries/" + props.id
     const profile = ref<LibraryProfile>()
     const versions = ref<Revision[]>([])
     async function history() {
-      const res = await http.get<Revision[]>(base + "/rules")
+      const res = await mediaListProfileRevisions(props.id)
       if (res.code === 200) versions.value = res.data ?? []
       else toast.error(res.message)
     }
     const sample = ref("")
     const preview = ref<Sample[]>([])
-    type Changes = { more: boolean; rows: { itemId: number; key: string; before?: string; after?: string }[] }
     const review = ref<{ id: number; offset: number; data: Changes }>()
     async function changes(id: number, offset: number) {
-      const res = await http.get<Changes>("/media/extract/runs/" + id + "/changes?offset=" + offset)
+      const res = await mediaListExtractionChanges(id, offset)
       if (res.code === 200) review.value = { id, offset, data: res.data }
       else toast.error(res.message)
     }
     const busy = ref(false)
     const dialog = ref<HTMLDialogElement>()
-    type Run = { id: number; state: string; processed: number; errors: number; error?: string }
     const runs = ref<Run[]>([])
     const issues = ref<{ runId: number; rows: Issue[] }>()
     const issueBusy = ref(0)
@@ -64,18 +57,18 @@ export default defineComponent({
     )
     let timer = 0
     async function refresh() {
-      const res = await http.get<Run[]>(base + "/extract/runs")
+      const res = await mediaListExtractionRuns(props.id)
       if (res.code === 200) runs.value = res.data
     }
     async function loadIssues(runId: number, offset = 0) {
-      const res = await http.get<Issue[]>("/media/extract/runs/" + runId + "/issues?offset=" + offset)
+      const res = await mediaListExtractionIssues(runId, offset)
       if (res.code === 200) issues.value = { runId, rows: res.data ?? [] }
       else toast.error(res.message)
     }
     async function reviewIssue(issue: Issue, decision: "accept" | "keep") {
       issueBusy.value = issue.id
       try {
-        const res = await http.post("/media/extract/issues/" + issue.id + "/" + decision, {})
+        const res = await mediaReviewExtractionIssue(issue.id, decision)
         if (res.code !== 200) return toast.error(res.message)
         await loadIssues(issue.runId)
         await refresh()
@@ -85,7 +78,7 @@ export default defineComponent({
     }
     async function control(action: string, id?: number) {
       if (action === "rollback" && !window.confirm(t("media.run_confirm"))) return
-      const res = await http.post(id ? "/media/extract/runs/" + id + "/" + action : base + "/extract/run")
+      const res = await (id ? mediaControlExtraction(id, action) : mediaStartExtraction(props.id))
       if (res.code !== 200) toast.error(res.message)
       await refresh()
     }
@@ -93,8 +86,8 @@ export default defineComponent({
     onMounted(async () => {
       void refresh()
       timer = window.setInterval(() => { if (runs.value.some(r => r.state === "running")) void refresh() }, 2500)
-      dialog.value?.showModal()
-      const res = await http.get<LibraryProfileInput>(base + "/profile")
+      if (!props.embedded) dialog.value?.showModal()
+      const res = await mediaGetLibraryProfile(props.id)
       if (res.code === 200 && res.data) profile.value = normalizeProfile(res.data)
       else toast.error(res.message)
     })
@@ -104,11 +97,11 @@ export default defineComponent({
       try {
         if (test) {
           preview.value = []
-          const res = await http.post<Sample[]>(base + "/extract/preview", { ...profile.value, itemId: batch ? null : Number(sample.value) || null, sampleCount: batch ? 10 : 1 })
+          const res = await mediaPreviewProfile(props.id, { ...profile.value, itemId: batch ? null : Number(sample.value) || null, sampleCount: batch ? 10 : 1 })
           if (res.code === 200 && res.data) preview.value = res.data
           else toast.error(res.message)
         } else {
-          const res = await http.post<number>(base + "/profile", profile.value)
+          const res = await mediaSaveLibraryProfile(props.id, profile.value)
           if (res.code !== 200 || !res.data) return toast.error(res.message)
           profile.value.revision = res.data
           versions.value = []
@@ -150,7 +143,7 @@ export default defineComponent({
           })
         } else rows = JSON.parse(content)
         if (!Array.isArray(rows) || !window.confirm(t("media.import_values") + " · " + rows.length + "?")) return
-        const res = await http.post(base + "/fields/import", rows.map(row =>
+        const res = await mediaImportProfileFields(props.id, rows.map(row =>
           Object.fromEntries(Object.entries(row).map(([k, v]) => [k, String(v ?? "")]))))
         if (res.code === 200) toast.success(t("media.field_saved"))
         else toast.error(res.message)
@@ -199,9 +192,9 @@ export default defineComponent({
     }
     return () => {
       const p = profile.value
-      return <dialog ref={dialog} class="ol-profile-editor" onClose={() => emit("close")}>
+      const content = <>
         <header><strong>{props.name} · {t("media.profile")}</strong>
-          <UiButton onClick={() => dialog.value?.close()}>{t("media.settings_close")}</UiButton></header>
+          <UiButton onClick={() => props.embedded ? emit("close") : dialog.value?.close()}>{t("media.settings_close")}</UiButton></header>
         {p && <>
           <p>{t("media.profile_help")} {t("media.source_info")}</p>
           <footer>
@@ -325,7 +318,8 @@ export default defineComponent({
           {preview.value.map(sample => <section><strong>{sample.path}</strong>
             {sample.fields.map(row => <p>{row.key} · {row.before || "—"} → {row.after || "—"} {row.source} {row.error}</p>)}</section>)}
         </>}
-      </dialog>
+      </>
+      return props.embedded ? <section class="ol-profile-editor is-embedded">{content}</section> : <dialog ref={dialog} class="ol-profile-editor" onClose={() => emit("close")}>{content}</dialog>
     }
   },
 })

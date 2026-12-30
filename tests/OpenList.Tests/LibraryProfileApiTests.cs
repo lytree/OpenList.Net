@@ -29,11 +29,14 @@ public class LibraryProfileApiTests
             return result.TryGetProperty("data", out var data) ? data : default;
         }
 
+        using (var response = await client.GetAsync("/api/media/manage/profile/libraries/1/profile"))
+            await Assert.That((int)response.StatusCode).IsEqualTo(401);
         var login = await Api("auth/login", new { username = "profileTester", password });
         client.DefaultRequestHeaders.TryAddWithoutValidation("Authorization", login.GetProperty("token").GetString());
         var library = await Api("media/libraries", new { name = "Test", path = "/test", type = 2, auto_scan = false });
         var id = library.GetProperty("id").GetInt64();
         var path = $"media/libraries/{id}";
+        var managedPath = $"media/manage/profile/libraries/{id}";
         await using (var scope = factory.Services.CreateAsyncScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
@@ -52,15 +55,15 @@ public class LibraryProfileApiTests
             new LibraryField("title", "Title", "text", "filename")
         };
         var profile = new { fields, offline = true, revision = 0, sampleCount = 10 };
-        await Api(path + "/profile", profile);
+        await Api(managedPath + "/profile", profile);
         await Assert.That((await Api(path + "/rules"))[0].GetProperty("version").GetInt32()).IsEqualTo(1);
-        var preview = await Api(path + "/extract/preview", profile);
+        var preview = await Api(managedPath + "/extract/preview", profile);
         await Assert.That(preview.GetArrayLength()).IsEqualTo(2);
         await Assert.That(preview[0].GetProperty("fields")[0].GetProperty("source").GetString()).IsEqualTo("folder");
         var query = new { library_id = id, filters = new { episode = "42", title = "Clip42" }, sort = "title" };
         async Task<int> Count() => (await Api("media/items/query", query)).GetProperty("total").GetInt32();
         await Assert.That(await Count()).IsEqualTo(0);
-        var run = await Api(path + "/extract/run", new { });
+        var run = await Api(managedPath + "/extract/run", new { });
         var runPath = "media/extract/runs/" + run.GetProperty("id").GetInt64();
         for (var i = 0; i < 100; i++)
         {
@@ -69,7 +72,7 @@ public class LibraryProfileApiTests
         }
         await Assert.That((await Api(runPath + "/changes")).GetProperty("rows").GetArrayLength()).IsEqualTo(4);
         await Assert.That(await Count()).IsEqualTo(1);
-        await Api(runPath + "/rollback", new { });
+        await Api("media/manage/profile/extract/runs/" + run.GetProperty("id").GetInt64() + "/rollback", new { });
         await Assert.That(await Count()).IsEqualTo(0);
     }
 }

@@ -8,3 +8,4 @@
 .ol-media-management-actions{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap}
 .ol-media-management-path{overflow-wrap:anywhere}
 @media(max-width:900px){.ol-media-management-grid{grid-template-columns:minmax(0,1fr)}}
+.ol-profile-editor.is-embedded{width:100%;max-height:none;margin:0;padding:12px;box-sizing:border-box;background:var(--ol-card);border:1px solid var(--ol-border);color:var(--ol-text)}

@@ -353,7 +353,9 @@
     "file_hint": "One absolute virtual file path per line, up to 100; no recursive directory intake.",
     "target": "Target media library",
     "explicit_target": "Choose the target library first, then preview eligible files and conflicts. Cancelling does not write.",
-    "preview": "Preview intake"
+    "preview": "Preview intake",
+    "policy": "Processing policy",
+    "policy_description": "Manage existing field sources, extraction rules, offline mode and display preferences by library."
   },
   "flow": {
     "season": "Season (blank for all)",

@@ -1,4 +1,3 @@
-import LibraryProfileEditor from "./LibraryProfileEditor"
 import SeriesFolderDialog from "./SeriesFolderDialog"
 import { useRouter } from "vue-router"
 import { defineComponent, computed, onMounted, onUnmounted, reactive, ref } from "vue"
@@ -85,7 +84,6 @@ export default defineComponent({
     const isPhone = useIsPhone()
     const router = useRouter()
 
-    const configuring = ref<MediaLibrary>()
     const seriesLibrary = ref<MediaLibrary>()
     const rows = ref<MediaLibrary[]>([])
     const tasks = ref<MediaScanTask[]>([])
@@ -320,7 +318,6 @@ export default defineComponent({
 
     return () => (
       <div class="ol-manage-page">
-        {configuring.value && <LibraryProfileEditor id={configuring.value.id} name={configuring.value.name} onClose={() => configuring.value = undefined} />}
         {seriesLibrary.value && <SeriesFolderDialog id={seriesLibrary.value.id} root={seriesLibrary.value.path}
           name={seriesLibrary.value.name} onChanged={load} onClose={() => seriesLibrary.value = undefined} />}
         <UiCard shadow="never">
@@ -394,7 +391,7 @@ export default defineComponent({
                   const r = row as MediaLibrary
                   return (
                     <div class="ol-manage-row-ops">
-                      <UiButton size="small" onClick={() => configuring.value = r}>{t("media.profile")}</UiButton>
+                      <UiButton size="small" onClick={() => router.push({ name: "manage-media-policy", query: { library: r.id } })}>{t("media.profile")}</UiButton>
                       <UiButton size="small" disabled={taskOf(r)?.state === "running"} onClick={() => seriesLibrary.value = r}>{t("media.manage.series_folders")}</UiButton>
                     </div>
                   )

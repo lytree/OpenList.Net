@@ -18,6 +18,13 @@ internal static class LibraryProfileEndpoints
 
     internal static void MapLibraryProfiles(this RouteGroupBuilder g)
     {
+        MapProfileManagement(g); // legacy administrator contracts retained
+        MapProfileManagement(g.MapGroup("/manage/profile").WithTags("MediaProfile").RequireAuthorization("admin"));
+        MapPublicProfileViews(g); // public preferences/filters/visible fields only
+    }
+
+    private static void MapProfileManagement(RouteGroupBuilder g)
+    {
         g.MapGet("/libraries/{id:long}/sources", async (long id, OpenListDbContext db, CancellationToken ct) =>
         {
             var profile = await db.Set<LibraryProfile>().FindAsync([id], ct);
@@ -25,27 +32,12 @@ internal static class LibraryProfileEndpoints
             return Resp<object>.Ok(new { plugins = MediaSourceRunner.PluginIds,
                 sources = fields.Select(f => new { f.Key, f.Source, f.Enabled, f.Fallbacks }) });
         });
-        g.MapGet("/items/{id:long}/preferences", async (long id, ClaimsPrincipal principal, IMediaLibraryService libraries, OpenListDbContext db, CancellationToken ct) =>
-        {
-            var item = await libraries.GetItemAsync(id, principal.ToUser(), ct);
-            if (item.Data is null) return Resp<LibraryPreferences>.Fail("Missing item", 404);
-            var profile = await db.Set<LibraryProfile>().FindAsync([item.Data.LibraryId], ct);
-            return Resp<LibraryPreferences>.Ok(LibraryExtraction.Preferences(profile));
-        }).AllowAnonymous();
+
         g.MapGet("/extract/runs/{id:long}/issues", async (long id, int? offset, OpenListDbContext db, CancellationToken ct) =>
             Resp<object>.Ok(await db.Set<ExtractionIssue>().Where(i => i.RunId == id).OrderBy(i => i.Id)
                 .Skip(Math.Max(0, offset ?? 0)).Take(50).ToListAsync(ct)));
         g.MapPost("/extract/issues/{id:long}/{decision}", Review);
-        g.MapGet("/libraries/{id:long}/filters", async (long id, ClaimsPrincipal principal, IMediaLibraryService libraries,
-            OpenListDbContext db, CancellationToken ct) =>
-        {
-            var user = principal.ToUser();
-            if ((await libraries.GetAsync(id, user, ct)).Code != 200) return Results.NotFound();
-            var profile = await db.Set<LibraryProfile>().AsNoTracking().FirstOrDefaultAsync(p => p.LibraryId == id, ct);
-            var fields = profile is null ? Array.Empty<LibraryField>() : LibraryExtraction.Fields(profile);
-            return Results.Ok(Resp<object>.Ok(fields.Where(f => f.Enabled && (f.Filterable || f.Sortable) && (user.Id != 0 || f.Guest))
-                .Select(f => new { f.Key, f.Label, f.Type, f.Filterable, f.Sortable })));
-        }).AllowAnonymous();
+
 
         g.MapGet("/libraries/{id:long}/profile", async (long id, OpenListDbContext db, CancellationToken ct) =>
         {
@@ -95,6 +87,28 @@ internal static class LibraryProfileEndpoints
         g.MapPost("/libraries/{id:long}/extract/preview", Preview);
         g.MapPost("/items/{id:long}/fields", Edit);
         g.MapPost("/libraries/{id:long}/fields/import", Import);
+    }
+
+    private static void MapPublicProfileViews(RouteGroupBuilder g)
+    {
+        g.MapGet("/items/{id:long}/preferences", async (long id, ClaimsPrincipal principal, IMediaLibraryService libraries, OpenListDbContext db, CancellationToken ct) =>
+        {
+            var item = await libraries.GetItemAsync(id, principal.ToUser(), ct);
+            if (item.Data is null) return Resp<LibraryPreferences>.Fail("Missing item", 404);
+            var profile = await db.Set<LibraryProfile>().FindAsync([item.Data.LibraryId], ct);
+            return Resp<LibraryPreferences>.Ok(LibraryExtraction.Preferences(profile));
+        }).AllowAnonymous();
+
+        g.MapGet("/libraries/{id:long}/filters", async (long id, ClaimsPrincipal principal, IMediaLibraryService libraries,
+            OpenListDbContext db, CancellationToken ct) =>
+        {
+            var user = principal.ToUser();
+            if ((await libraries.GetAsync(id, user, ct)).Code != 200) return Results.NotFound();
+            var profile = await db.Set<LibraryProfile>().AsNoTracking().FirstOrDefaultAsync(p => p.LibraryId == id, ct);
+            var fields = profile is null ? Array.Empty<LibraryField>() : LibraryExtraction.Fields(profile);
+            return Results.Ok(Resp<object>.Ok(fields.Where(f => f.Enabled && (f.Filterable || f.Sortable) && (user.Id != 0 || f.Guest))
+                .Select(f => new { f.Key, f.Label, f.Type, f.Filterable, f.Sortable })));
+        }).AllowAnonymous();
 
         g.MapGet("/items/{id:long}/fields", async (long id, ClaimsPrincipal principal, IMediaLibraryService libraries,
             OpenListDbContext db, CancellationToken ct) =>
