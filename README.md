@@ -2,7 +2,7 @@
 
 基于 **.NET 10** 的 [OpenList](https://github.com/OpenListTeam/OpenList) 移植与个人媒体中心：保留 OpenList 的文件、存储驱动与协议底座，使用自研虚拟文件系统 `OpenList.Vfs`，并在其上构建「文件管理 + 媒体库 + 播放」一体的单用户产品。媒体门面的产品模型参考 [Peach](https://github.com/peach-mitao/peach)。
 
-当前版本 **v0.6.2**（2026-12-15），完整变更记录见 [CHANGELOG.md](CHANGELOG.md)。
+当前版本 **v0.15.0**（2026-12-30），完整变更记录见 [CHANGELOG.md](CHANGELOG.md)。
 
 > **产品定位**：单用户个人资源管理。系统只保留一个内置管理员，不提供多用户注册、分享链接与站内信。身份只有三种：匿名访客（只读浏览，受访客开关与目录隐藏/密码约束）、内置管理员（全部读写与管理权限）、系统内部身份（索引 / 扫描 / 刮削使用）。
 
@@ -30,8 +30,9 @@
 - **元数据刮削**：TMDB、番号来源链（r18.dev / JavBus / JavDB / AVSOX / 自定义 JSON API，按番号形态选源并交叉印证）、OpenSubtitles 字幕搜索；NFO 双向读写；字段所有权与低置信度人工复核、人物别名与合并。
 - **内容组织**：人物、片商、系列、标签（含标签合并）、播放列表；条目按库 / 题材 / 年份 / 评分筛选，全局搜索与资源库递归搜索。
 - **个人状态**：收藏、想看、继续观看、观看历史、标记、未看、口味画像、统计、关注更新、待下载。
-- **播放**：Video.js 播放器；本地盘按需 HLS 转码（原画 / 360P / 480P / 720P / 1080P / 2K / 4K，连续编码会话与缓存治理）、按文件续播、字幕轨道切换、弹幕（本地 `.danmaku.xml` / `.json` 与按 BV/av 号拉取）、宽屏 / 剧院 / 沉浸模式、快捷键。
-- **数据运维**：媒体条目管理与单条 / 单文件刮削、数据清理（孤儿、重复、回收站）、整库逻辑备份与还原（可选口令加密）。
+- **播放**：Video.js 播放器；本地盘按需 HLS 转码（原画 / 360P / 480P / 720P / 1080P / 2K / 4K，连续编码会话与缓存治理）、统一播放决策（直放 / 转封装 / 仅音频转码 / HLS）与播放诊断、按文件续播、字幕轨道切换、弹幕（本地 `.danmaku.xml` / `.json` 与按 BV/av 号拉取）、宽屏 / 剧院 / 沉浸模式、快捷键；Windows 桌面端支持 mpv 托管播放并回传进度；实验性 Jellyfin / Emby 兼容层（`OPENLIST_JELLYFIN=1`）。
+- **RSS 订阅入库**：订阅源试读、去重与库存核对、自动下载、稳定后自动整理并扫描核验入库；另有「关注更新」「待下载」等个人栏目。
+- **数据运维**：媒体条目管理与单条 / 单文件刮削、数据清理（孤儿、重复、回收站、失联复核）、批量整理（预设 / 自定义模板、分组预览、执行与撤销）、整库逻辑备份与还原（可选口令加密、定时计划、异地副本、恢复预检与应急备份）。
 
 ### 客户端
 
@@ -136,6 +137,7 @@ dotnet run --project src/OpenList.Desktop
 openlist admin info | set <password> | random
 openlist storage list | info <id|mount-path> | enable <mount-path> | disable <mount-path> | delete <id> [--force]
 openlist cancel2fa <username>
+openlist db migrate [--source <sqlite-file>] [--force]   # SQLite 数据迁移到 PostgreSQL
 openlist doctor                       # 配置 / 数据库 / 迁移 / 管理员 / 存储 / 服务端 / 日志 / 端口体检
 openlist diagnostics [--output <zip>] # 诊断包：report.json + 脱敏配置 + 最近日志
 openlist version
@@ -218,6 +220,7 @@ bash frontend/scripts/run-regression.sh                        # Playwright 端�
 
 | 文档 | 内容 |
 |---|---|
+| [docs/usage.md](docs/usage.md) | **使用指南**：部署与初始化、界面导览、文件与媒体库、播放、管理台、CLI、配置、升级排障与已知边界 |
 | [docs/unified-media-product-plan.md](docs/unified-media-product-plan.md) | 长期主计划与实施日志（含各阶段交付记录与排障注记，§ 编号被源码注释引用） |
 | [docs/media-backend-architecture.md](docs/media-backend-architecture.md) | 媒体域后端分层与职责边界 |
 | [docs/code-source-chain.md](docs/code-source-chain.md) | 番号来源链（选源策略、置信度、缓存与出站代理） |
@@ -235,7 +238,7 @@ bash frontend/scripts/run-regression.sh                        # Playwright 端�
 
 - **云驱动**：仅移植 `AliyundriveOpen`（完整读写）与 `Pan115` / `PikPak`（只读云下载来源），Go 版其余云盘驱动尚未移植。
 - **BitTorrent**：没有内置下载引擎；`/api/fs/torrent/*` 仅部分实现（解析 / 秒传），其余返回 501。
-- **媒体扩展规划**：Jellyfin 客户端兼容为部分实施——M1 / P0 播放整改、连续编码会话与 M2 统一播放服务（媒体探测、Direct Play / Remux / 仅音频转码决策与流式输出，Web 播放器已接入 `playback_plan`）已落地，NFO / 封面 / 字幕仅做到文件级互通，Jellyfin 服务端 API（P1–P3）尚未实施；通用数据源引擎仍是设计提案；高价值媒体路线图处于规划阶段（备份还原等个别能力已先行落地）。
+- **媒体扩展规划**：Jellyfin 客户端兼容为实验性实现——M1 / P0 播放整改、连续编码会话与 M2 统一播放服务（媒体探测、Direct Play / Remux / 仅音频转码决策与流式输出，Web 播放器已接入 `playback_plan`）已落地；`/jellyfin/*` 兼容路由需 `OPENLIST_JELLYFIN=1` 启用，未在 Android TV / 移动端真机完成全流程验证；NFO / 封面 / 字幕仅做到文件级互通；通用数据源引擎仍是设计提案；高价值媒体路线图处于规划阶段（备份还原、定时备份等能力已先行落地）。
 - **搜索索引**：仅实现 `database` 持久化索引（`x_search_index`，文件写操作自动增量更新）；`bleve` 未实现，`none` / `bleve` 以及按修改时间排序均回落实时文件系统搜索。
 - **驱动扩展接口**：`IFileSystemDirectUploader`、`IFileSystemWithDetails` 已定义但暂无驱动实现。
 - **单用户模型**：分享、站内信、多用户 CRUD 与角色权限体系已移除。
