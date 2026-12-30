@@ -5,7 +5,7 @@ using OpenList.Media.Domain;
 namespace OpenList.Media.Services;
 
 /// <summary>Immutable active-root ownership snapshot. Additional draft records are not active roots.</summary>
-internal sealed record ActiveMediaRoot(long LibraryId, string Key, string Path, string? Identity, long Version)
+internal sealed record ActiveMediaRoot(long LibraryId, string Key, string Path, string? Identity, long Version, bool Reservation = false)
 {
     // A null/zero pair is allowed only on explicitly supplied internal synthetic scan plans.
     // CaptureAsync never produces that pair for a database library.
@@ -22,14 +22,16 @@ internal sealed class MediaActiveRootResolver
     internal static async Task<MediaActiveRootResolver> CaptureAsync(OpenListDbContext db, CancellationToken ct)
     {
         var libraries = await db.MediaLibraries.AsNoTracking().Select(l => new { l.Id, l.Path, l.RootIdentity, l.RootVersion }).ToListAsync(ct);
+        var reservations = await MediaRootReservations.Query(db).AsNoTracking().ToArrayAsync(ct);
         return new(libraries.Select(l => new ActiveMediaRoot(l.Id, $"primary:{l.Id}", l.Path,
-            l.RootIdentity ?? "", l.RootVersion)));
+            l.RootIdentity ?? "", l.RootVersion)).Concat(reservations.Select(r => new ActiveMediaRoot(
+                r.LibraryId, $"reservation:{r.Id}", r.Path, r.ReservationIdentity ?? "", r.ReservationVersion, true))));
     }
 
     // The internal scanner's explicit plan is authoritative for the target library.
     // Production constructs that plan from the primary only; tests can supply disjoint roots.
     internal MediaActiveRootResolver WithPlan(long libraryId, MediaScanRootPlan plan) =>
-        new(_roots.Where(r => r.LibraryId != libraryId)
+        new(_roots.Where(r => r.LibraryId != libraryId || r.Reservation)
             .Concat(plan.Roots.Select(r => new ActiveMediaRoot(libraryId, r.Key, r.Path, r.RootIdentity, r.RootVersion))));
 
     internal bool SameAs(MediaActiveRootResolver other) => _roots.SequenceEqual(other._roots);
@@ -55,7 +57,7 @@ internal sealed class MediaActiveRootResolver
             else if (root.Path.Length == best.Path.Length)
                 ambiguous = true;
         }
-        return ambiguous || best is not { Valid: true } ? null : best;
+        return ambiguous || best is not { Valid: true, Reservation: false } ? null : best;
     }
 
     // VFS is case-insensitive even when the logical root catalog is ordinal.
@@ -63,7 +65,8 @@ internal sealed class MediaActiveRootResolver
     // case aliases of a nested/other active root must never bypass ownership.
     internal bool OwnsForMutation(long libraryId, string path)
     {
-        if (Resolve(path) is not { } exact || exact.LibraryId != libraryId) return false;
+        if (Resolve(path) is not { } exact || exact.LibraryId != libraryId ||
+            _roots.Any(r => r.Reservation && (!MediaScanRootPlan.IsCanonicalPath(r.Path) || ContainsIgnoringCase(r.Path, path)))) return false;
         var matches = _roots.Where(r => ContainsIgnoringCase(r.Path, path))
             .OrderByDescending(r => r.Path.Length).Take(2).ToArray();
         return matches.Length > 0 && matches[0] == exact &&
@@ -74,7 +77,7 @@ internal sealed class MediaActiveRootResolver
     internal bool OwnsSubtree(long libraryId, string path) =>
         OwnsForMutation(libraryId, path) &&
         _roots.All(r => r.Valid && MediaScanRootPlan.IsCanonicalPath(r.Path) &&
-            (r.LibraryId == libraryId || !ContainsIgnoringCase(path, r.Path)));
+            (r.LibraryId == libraryId && !r.Reservation || !ContainsIgnoringCase(path, r.Path)));
 
     internal bool IsOutsideAllRoots(string path) =>
         MediaScanRootPlan.IsCanonicalPath(path) && path != "/" &&

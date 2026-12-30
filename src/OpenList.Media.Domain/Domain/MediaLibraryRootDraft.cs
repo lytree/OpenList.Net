@@ -10,6 +10,17 @@ public sealed class MediaLibraryRootDraft
     public long LibraryId { get; set; }
     public string Path { get; set; } = "";
     public DateTimeOffset CreatedAt { get; set; }
+
+    // Activation preparation only: a reservation is never an active traversal root.
+    // Version survives release, so a prior preview cannot resurrect an old grant.
+    public string? ReservationIdentity { get; set; }
+    public long ReservationVersion { get; set; }
+    public string? ReservationConfigurationDigest { get; set; }
+    public string? ReservationRuntimeDigest { get; set; }
+    public string? ReservationPrimaryIdentity { get; set; }
+    public long? ReservationPrimaryVersion { get; set; }
+    public DateTimeOffset? ReservedAt { get; set; }
+    public long? ReservedBy { get; set; }
 }
 
 /// <summary>Canonical, ordinal VFS path boundaries shared by future root consumers.</summary>

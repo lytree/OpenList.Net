@@ -10,7 +10,8 @@ internal static class MediaRootOperationGuard
     internal static async Task<bool> TrashSafeAsync(OpenListDbContext db, MountService mount,
         MediaActiveRootResolver roots, string path, CancellationToken ct)
     {
-        if (!roots.IsOutsideAllRoots(path)) return false;
+        if (!roots.IsOutsideAllRoots(path) || MediaRootReservations.LocalOverlap(mount, path,
+                roots.Snapshot().Where(r => r.Reservation).Select(r => r.Path))) return false;
         // Never purge/overwrite a mount point or virtual ancestor of a mount,
         // even when an enabled configured storage happens to be offline.
         if (mount.Root.MountedPaths.Any(p => MediaActiveRootResolver.ContainsIgnoringCase(path, p.ToString())))

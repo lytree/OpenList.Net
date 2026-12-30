@@ -1569,6 +1569,30 @@ namespace OpenList.Migrations.Postgres.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<string>("ReservationConfigurationDigest")
+                        .HasColumnType("text");
+
+                    b.Property<string>("ReservationIdentity")
+                        .HasColumnType("text");
+
+                    b.Property<string>("ReservationPrimaryIdentity")
+                        .HasColumnType("text");
+
+                    b.Property<long?>("ReservationPrimaryVersion")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("ReservationRuntimeDigest")
+                        .HasColumnType("text");
+
+                    b.Property<long>("ReservationVersion")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTimeOffset?>("ReservedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<long?>("ReservedBy")
+                        .HasColumnType("bigint");
+
                     b.HasKey("Id");
 
                     b.HasIndex("LibraryId");

@@ -1518,6 +1518,30 @@ namespace OpenList.Migrations.Sqlite.Migrations
                         .IsRequired()
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("ReservationConfigurationDigest")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ReservationIdentity")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ReservationPrimaryIdentity")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long?>("ReservationPrimaryVersion")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("ReservationRuntimeDigest")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("ReservationVersion")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTimeOffset?>("ReservedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long?>("ReservedBy")
+                        .HasColumnType("INTEGER");
+
                     b.HasKey("Id");
 
                     b.HasIndex("LibraryId");

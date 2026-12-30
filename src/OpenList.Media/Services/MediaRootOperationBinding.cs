@@ -37,6 +37,9 @@ internal sealed record MediaRootOperationBinding(
             !MediaRootPath.HasValidIdentity(root.Identity, root.Version) ||
             root.Identity != lib.RootIdentity || root.Version != lib.RootVersion ||
             libraryPaths.Any(path => !roots.OwnsForMutation(libraryId, path))) return null;
+        var reservations = roots.Snapshot().Where(r => r.Reservation).Select(r => r.Path).ToArray();
+        if (MediaRootReservations.LocalOverlap(mount, root.Path, reservations) ||
+            libraryPaths.Any(path => MediaRootReservations.LocalOverlap(mount, path, reservations))) return null;
 
         var catalog = await MediaRootMountCatalog.LoadAsync(db, ct);
         if (catalog.DisabledBoundary(root.Path) is not null) return null;

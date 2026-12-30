@@ -6,6 +6,9 @@ export interface RootDraft {
   path: string
   active: false
   conflict: boolean
+  reserved?: boolean
+  reservationVersion?: number
+  reservedAt?: string | null
 }
 export interface RootDrafts {
   libraryId: number
@@ -27,3 +30,18 @@ export const mediaPreviewRootDrafts = (id: number, paths: string[]) =>
   http.post<RootDraftPreview>(root(id) + "/preview", { paths }) as Promise<Resp<RootDraftPreview>>
 export const mediaConfirmRootDrafts = (id: number, previewId: string, requestId: string) =>
   http.post<RootDrafts>(root(id) + "/confirm", { previewId, requestId }) as Promise<Resp<RootDrafts>>
+
+export interface RootReservationPreview {
+  previewId: string
+  libraryId: number
+  draftId: number
+  path: string
+  action: "reserve" | "release"
+  reserved: boolean
+  reservationVersion: number
+  canActivate: false
+}
+export const mediaPreviewRootReservation = (id: number, draftId: number, action: "reserve" | "release") =>
+  http.post<RootReservationPreview>(root(id) + "/" + draftId + "/reservation/preview", { action })
+export const mediaConfirmRootReservation = (id: number, draftId: number, previewId: string, requestId: string) =>
+  http.post<RootDrafts>(root(id) + "/" + draftId + "/reservation/confirm", { previewId, requestId })

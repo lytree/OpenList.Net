@@ -99,7 +99,11 @@ public class SchemaAdoptionTests
         var rootLibrary = new MediaLibrary { Name = "Root draft fixture", Path = "/restore-test/primary", Private = true, RootVersion = 7 };
         reopened.MediaLibraries.Add(rootLibrary);
         await reopened.SaveChangesAsync();
-        reopened.MediaLibraryRootDrafts.Add(new() { LibraryId = rootLibrary.Id, Path = "/restore-test/additional", CreatedAt = DateTimeOffset.UtcNow });
+        var reservationIdentity = Guid.NewGuid().ToString("N");
+        reopened.MediaLibraryRootDrafts.Add(new() { LibraryId = rootLibrary.Id, Path = "/restore-test/additional", CreatedAt = DateTimeOffset.UtcNow,
+            ReservationIdentity = reservationIdentity, ReservationVersion = 3, ReservationConfigurationDigest = new string('A',64),
+            ReservationRuntimeDigest = new string('B',64), ReservationPrimaryIdentity = rootLibrary.RootIdentity,
+            ReservationPrimaryVersion = rootLibrary.RootVersion, ReservedAt = DateTimeOffset.UtcNow, ReservedBy = 1 });
         var savedCoverage = OpenList.Media.Services.MediaRootCoverageProof.Encode([new($"primary:{rootLibrary.Id}",
             rootLibrary.Path, rootLibrary.RootIdentity, rootLibrary.RootVersion, new string('A',64), new string('B',64))]);
         reopened.MediaScanLogs.Add(new MediaScanLog { LibraryId = rootLibrary.Id, RunId = "coverage",
@@ -130,7 +134,14 @@ public class SchemaAdoptionTests
         await using var restored = Open();
         await Assert.That((await restored.Set<MediaDecision>().SingleAsync()).RequestId).IsEqualTo("saved");
         await Assert.That((await restored.MediaLibraryRootDrafts.SingleAsync()).LibraryId).IsEqualTo(rootLibrary.Id);
-        await Assert.That((await restored.MediaLibraryRootDrafts.SingleAsync()).Path).IsEqualTo("/restore-test/additional");
+        var restoredReservation = await restored.MediaLibraryRootDrafts.SingleAsync();
+        await Assert.That(restoredReservation.Path).IsEqualTo("/restore-test/additional");
+        await Assert.That(restoredReservation.ReservationIdentity).IsEqualTo(reservationIdentity);
+        await Assert.That(restoredReservation.ReservationVersion).IsEqualTo(3);
+        await Assert.That(restoredReservation.ReservationRuntimeDigest).IsEqualTo(new string('B',64));
+        var rootsAfterRestore = await OpenList.Media.Services.MediaActiveRootResolver.CaptureAsync(restored, default);
+        await Assert.That(rootsAfterRestore.Resolve("/restore-test/additional/file.mp4")).IsNull();
+        await Assert.That(rootsAfterRestore.IsOutsideAllRoots("/restore-test/additional/file.mp4")).IsFalse();
         var restoredRoot = (await restored.MediaLibraries.FindAsync(rootLibrary.Id))!;
         await Assert.That(restoredRoot.Path).IsEqualTo("/restore-test/primary");
         await Assert.That(restoredRoot.RootIdentity).IsEqualTo(rootLibrary.RootIdentity);

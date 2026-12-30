@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using OpenList.Core.Interfaces;
 using OpenList.Core.Models;
 using OpenList.Infrastructure.Data;
+using OpenList.Infrastructure.Services;
 
 using OpenList.Media.Domain;
 using OpenList.Media.Domain.Abstractions;
@@ -17,14 +18,16 @@ public sealed class MediaLibraryService : IMediaLibraryService
 {
     private readonly OpenListDbContext _db;
     private readonly TimeProvider _time;
+    private readonly MountService? _mounts;
 
     /// <summary>创建媒体库管理服务实例。</summary>
     /// <param name="db">EF Core 数据库上下文。</param>
     /// <param name="time">时间源（可选，默认系统时钟）。</param>
-    public MediaLibraryService(OpenListDbContext db, TimeProvider? time = null)
+    public MediaLibraryService(OpenListDbContext db, TimeProvider? time = null, MountService? mounts = null)
     {
         _db = db;
         _time = time ?? TimeProvider.System;
+        _mounts = mounts;
     }
 
     /// <inheritdoc />
@@ -41,6 +44,8 @@ public sealed class MediaLibraryService : IMediaLibraryService
         using var rootLease = MediaRootOwnershipLease.TryWrite(_db);
         if (rootLease is null) return Resp<MediaLibrary>.Fail("library roots busy", RespCodes.Conflict);
         var existingPaths = await _db.MediaLibraries.AsNoTracking().Select(l => l.Path).ToListAsync(ct);
+        if (await MediaRootReservations.OverlapsAsync(_db, path, ct, _mounts))
+            return Resp<MediaLibrary>.Fail("root_conflict: path overlaps a reserved additional root", RespCodes.Conflict);
         if (existingPaths.Any(p => p.Equals(path, StringComparison.OrdinalIgnoreCase)))
             return Resp<MediaLibrary>.Fail("library path already exists", RespCodes.Conflict);
         if (await MediaDownloadTargetGuard.BlocksCreationAsync(_db, path, ct))
@@ -99,6 +104,8 @@ public sealed class MediaLibraryService : IMediaLibraryService
         var coverageChanged = nextType != lib.Type || nextInclude != lib.IncludeRegexes || nextExclude != lib.ExcludeRegexes;
         if (coverageChanged)
         {
+            if (await MediaRootReservations.Query(_db).AnyAsync(r => r.LibraryId == id, ct))
+                return Resp.Fail("release the additional root reservation before changing coverage", 409);
             if (!MediaRootPath.HasValidIdentity(lib.RootIdentity, lib.RootVersion) || lib.RootVersion == long.MaxValue ||
                 await MediaDownloadTargetGuard.BlocksDeletionAsync(_db, id, ct))
                 return Resp.Fail("root_conflict: effective root has pending or invalid authorization", 409);
@@ -129,6 +136,8 @@ public sealed class MediaLibraryService : IMediaLibraryService
         var lib = await _db.MediaLibraries.FindAsync([id], ct);
         if (lib is null) return Resp.Fail("library not found", RespCodes.NotFound);
 
+        if (await MediaRootReservations.Query(_db).AnyAsync(r => r.LibraryId == id, ct))
+            return Resp.Fail("release the additional root reservation before deleting the library", 409);
         if (await MediaDownloadTargetGuard.BlocksDeletionAsync(_db, id, ct))
             return Resp.Fail("root_conflict: pending media download destination", RespCodes.Conflict);
 

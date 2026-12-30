@@ -245,6 +245,7 @@ public sealed class MediaScanService : IMediaScanService
             var fs = scope.ServiceProvider.GetRequiredService<IFileSystemService>();
 
             var activeRoots = await MediaActiveRootResolver.CaptureAsync(db, ct);
+            var reservedPaths = activeRoots.Snapshot().Where(r => r.Reservation).Select(r => r.Path).ToArray();
             // Capture every planned root before scanning any. A draft root is not part of this plan.
             var mountScopes = new Dictionary<string, MountScopeSnapshot>(StringComparer.Ordinal);
             var catalog = await MediaRootMountCatalog.LoadAsync(db, ct);
@@ -254,6 +255,8 @@ public sealed class MediaScanService : IMediaScanService
                     throw new MediaScanIncompleteException(MediaScanFailureCodes.SubmountMissing, disabled);
                 if (_mounts is not null)
                 {
+                    if (MediaRootReservations.LocalOverlap(_mounts, root.Path, reservedPaths))
+                        throw new MediaScanIncompleteException(MediaScanFailureCodes.RootConflict, root.Path);
                     var snapshot = _mounts.CaptureScope(root.Path, catalog.Enabled);
                     if (snapshot.State != MountScopeStates.Ok)
                         throw new MediaScanIncompleteException(MediaScanFailureCodes.SubmountMissing, snapshot.FailurePath ?? root.Path);
@@ -269,6 +272,8 @@ public sealed class MediaScanService : IMediaScanService
                 if (currentMounts.DisabledBoundary(root.Path) is { } disabled)
                     throw new MediaScanIncompleteException(MediaScanFailureCodes.SubmountMissing, disabled);
                 if (_mounts is null) return;
+                if (MediaRootReservations.LocalOverlap(_mounts, root.Path, reservedPaths))
+                    throw new MediaScanIncompleteException(MediaScanFailureCodes.RootConflict, root.Path);
                 var validation = _mounts.ValidateScope(mountScopes[root.Key], currentMounts.Enabled);
                 if (validation.State != MountScopeStates.Ok)
                 {

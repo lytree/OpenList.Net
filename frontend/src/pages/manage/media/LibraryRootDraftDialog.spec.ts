@@ -4,11 +4,13 @@ import { createPinia, setActivePinia } from "pinia"
 import { setLocale } from "~/i18n"
 import LibraryRootDraftDialog from "~/pages/manage/media/LibraryRootDraftDialog"
 
-const api = vi.hoisted(() => ({ list: vi.fn(), preview: vi.fn(), confirm: vi.fn() }))
+const api = vi.hoisted(() => ({ list: vi.fn(), preview: vi.fn(), confirm: vi.fn(), reservePreview: vi.fn(), reserveConfirm: vi.fn() }))
 vi.mock("~/api/media/roots", () => ({
   mediaListRootDrafts: (...args: unknown[]) => api.list(...args),
   mediaPreviewRootDrafts: (...args: unknown[]) => api.preview(...args),
   mediaConfirmRootDrafts: (...args: unknown[]) => api.confirm(...args),
+  mediaPreviewRootReservation: (...args: unknown[]) => api.reservePreview(...args),
+  mediaConfirmRootReservation: (...args: unknown[]) => api.reserveConfirm(...args),
 }))
 vi.mock("~/components/FolderPickerDialog", () => ({ default: { render: () => null } }))
 enableAutoUnmount(afterEach)
@@ -47,4 +49,44 @@ describe("primary root version diagnostics", () => {
     expect(api.preview).not.toHaveBeenCalled()
     wrapper.unmount()
   })
+  it("requires a separate explicit confirmation to reserve and never shows activation", async () => {
+    const draft = { id: 19, path: "/qa/additional", active: false, conflict: false, reserved: false, reservationVersion: 0 }
+    api.list.mockResolvedValue({ code: 200, message: "", data: { ...state(true), drafts: [draft] } })
+    api.reservePreview.mockResolvedValue({ code: 200, data: { previewId: "preview", libraryId: 1, draftId: 19, path: draft.path, action: "reserve", reserved: false, reservationVersion: 0, canActivate: false } })
+    api.reserveConfirm.mockResolvedValue({ code: 200, data: { ...state(true), drafts: [{ ...draft, reserved: true, reservationVersion: 1 }] } })
+    const wrapper = mount(LibraryRootDraftDialog, { props: { id: 1, name: "QA" }, attachTo: document.body })
+    await flushPromises()
+    const popup = document.body.querySelector('[data-slot="dialog-popup"]')!
+    const button = (name: string) => Array.from(popup.querySelectorAll("button")).find(b => b.textContent?.trim() === name)!
+    button("Reserve root").click()
+    await flushPromises()
+    expect(api.reservePreview).toHaveBeenCalledWith(1, 19, "reserve")
+    expect(api.reserveConfirm).not.toHaveBeenCalled()
+    expect(button("Confirm reservation change")).toBeTruthy()
+    button("Confirm reservation change").click()
+    await flushPromises()
+    expect(api.reserveConfirm).toHaveBeenCalledWith(1, 19, "preview", expect.any(String))
+    expect(popup.textContent).toContain("Reserved · inactive")
+    expect(button("Remove draft").disabled).toBe(true)
+    expect(button("Release reservation")).toBeTruthy()
+    wrapper.unmount()
+  })
+  it("allows cancelling release without changing the reserved draft", async () => {
+    const draft = { id: 19, path: "/qa/additional", active: false, conflict: false, reserved: true, reservationVersion: 1 }
+    api.list.mockResolvedValue({ code: 200, message: "", data: { ...state(true), drafts: [draft] } })
+    api.reservePreview.mockResolvedValue({ code: 200, data: { previewId: "release", libraryId: 1, draftId: 19, path: draft.path, action: "release", reserved: true, reservationVersion: 1, canActivate: false } })
+    const wrapper = mount(LibraryRootDraftDialog, { props: { id: 1, name: "QA" }, attachTo: document.body })
+    await flushPromises()
+    const popup = document.body.querySelector('[data-slot="dialog-popup"]')!
+    Array.from(popup.querySelectorAll("button")).find(b => b.textContent?.trim() === "Release reservation")!.click()
+    await flushPromises()
+    expect(api.reservePreview).toHaveBeenCalledWith(1, 19, "release")
+    expect(popup.querySelector('[aria-label="Review reservation"]')).toBeTruthy()
+    Array.from(popup.querySelectorAll("button")).find(b => b.textContent?.trim() === "Cancel")!.click()
+    await flushPromises()
+    expect(api.reserveConfirm).not.toHaveBeenCalled()
+    expect(popup.textContent).toContain("Reserved · inactive")
+    wrapper.unmount()
+  })
+
 })

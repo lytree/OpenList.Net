@@ -1,7 +1,7 @@
-import { defineComponent, onMounted, ref } from "vue"
+import { computed, defineComponent, onMounted, ref } from "vue"
 import FolderPickerDialog from "~/components/FolderPickerDialog"
 import { requestKey } from "~/api/media/workflow"
-import { mediaConfirmRootDrafts, mediaListRootDrafts, mediaPreviewRootDrafts, type RootDrafts, type RootDraftPreview } from "~/api/media/roots"
+import { mediaConfirmRootDrafts, mediaListRootDrafts, mediaPreviewRootDrafts, mediaPreviewRootReservation, mediaConfirmRootReservation, type RootDrafts, type RootDraftPreview, type RootReservationPreview, type RootDraft } from "~/api/media/roots"
 import { t } from "~/i18n"
 import { toast, UiAlert, UiButton, UiDialog, UiDialogBackdrop, UiDialogBody, UiDialogFooter,
   UiDialogHeader, UiDialogPopup, UiDialogPortal, UiDialogTitle, UiInput, UiTag } from "~/ui"
@@ -18,8 +18,13 @@ export default defineComponent({
     const preview = ref<RootDraftPreview>()
     const requestId = ref("")
     const error = ref("")
+    const reservation = ref<RootReservationPreview>()
+    const reservationRequest = ref("")
+    const unchanged = computed(() => !!state.value && !input.value && !preview.value &&
+      paths.value.length === state.value.drafts.length && paths.value.every(p => state.value?.drafts.some(d => d.path === p)))
     const tr = (key: string) => t("media.manage.root_" + key)
-    function invalidate() { preview.value = undefined; requestId.value = "" }
+    function resetReservation() { reservation.value = undefined; reservationRequest.value = "" }
+    function invalidate() { preview.value = undefined; requestId.value = ""; resetReservation() }
     function change(next: string[]) { paths.value = next; invalidate() }
     function accept(data: RootDrafts) { state.value = data; change(data.drafts.map(root => root.path)) }
     async function load() {
@@ -38,8 +43,29 @@ export default defineComponent({
       if (!paths.value.includes(input.value)) change([...paths.value, input.value])
       input.value = ""
     }
+    async function previewReservation(draft: RootDraft) {
+      if (!unchanged.value || busy.value || reservation.value || (!draft.reserved && (draft.conflict || state.value?.primary.valid === false))) return
+      busy.value = true; error.value = ""
+      try {
+        const res = await mediaPreviewRootReservation(props.id, draft.id, draft.reserved ? "release" : "reserve")
+        if (res.code !== 200 || !res.data) { error.value = res.message; return }
+        reservation.value = res.data; reservationRequest.value = requestKey()
+      } catch { error.value = tr("failed") }
+      finally { busy.value = false }
+    }
+    async function confirmReservation() {
+      const plan = reservation.value
+      if (!plan || busy.value) return
+      busy.value = true; error.value = ""
+      try {
+        const res = await mediaConfirmRootReservation(props.id, plan.draftId, plan.previewId, reservationRequest.value)
+        if (res.code !== 200 || !res.data) { error.value = res.message; resetReservation(); return }
+        accept(res.data); toast.success(tr("reservation_saved"))
+      } catch { error.value = tr("failed") }
+      finally { busy.value = false }
+    }
     async function stage() {
-      if (busy.value || !state.value) return
+      if (busy.value || !state.value || reservation.value) return
       busy.value = true
       error.value = ""
       try {
@@ -65,6 +91,7 @@ export default defineComponent({
             <UiDialogBody>
               <div style={{ display: "grid", gap: "10px", overflowWrap: "anywhere" }}>
                 <UiAlert type="warning" title={tr("hint")} closable={false} />
+                <p class="ol-field-help">{tr("reservation_hint")}</p>
                 {error.value && <UiAlert type="error" title={error.value} closable={false} />}
                 {state.value ? <>
                   <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
@@ -74,16 +101,26 @@ export default defineComponent({
                       : state.value.primary.version != null && <span title={state.value.primary.identity}><UiTag type="info">{tr("version")} {state.value.primary.version}</UiTag></span>}
                   </div>
                   <div><strong>{tr("drafts")}</strong></div>
-                  {paths.value.map(path => <div key={path} style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                    <span class="ol-mono" style={{ flex: 1 }}>{path}</span>
-                    {state.value?.drafts.some(root => root.path === path && root.conflict) && <UiTag type="warning">{tr("conflict")}</UiTag>}
-                    <UiButton size="small" disabled={busy.value} onClick={() => change(paths.value.filter(p => p !== path))}>{tr("remove")}</UiButton>
-                  </div>)}
+                  {paths.value.map(path => {
+                    const draft = state.value?.drafts.find(root => root.path === path)
+                    return <div key={path} style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                      <span class="ol-mono" style={{ flex: 1 }}>{path}</span>
+                      {draft?.conflict && <UiTag type="warning">{tr("conflict")}</UiTag>}
+                      {draft?.reserved && <UiTag type="info">{tr("reserved")}</UiTag>}
+                      {draft && <UiButton size="small" disabled={busy.value || !unchanged.value || !!reservation.value || (!draft.reserved && (draft.conflict || state.value?.primary.valid === false))} onClick={() => void previewReservation(draft)}>{tr(draft.reserved ? "reservation_release" : "reservation_reserve")}</UiButton>}
+                      <UiButton size="small" disabled={busy.value || !!draft?.reserved || !!reservation.value} onClick={() => change(paths.value.filter(p => p !== path))}>{tr("remove")}</UiButton>
+                    </div>
+                  })}
+                  {reservation.value && <div aria-label={tr("reservation_review")} style={{ borderTop: "1px solid var(--ol-border)", paddingTop: "8px" }}>
+                    <strong>{tr(reservation.value.action === "reserve" ? "reservation_reserve" : "reservation_release")}</strong>
+                    <p class="ol-mono">{reservation.value.path}</p>
+                    <p class="ol-field-help">{tr("reservation_hint")}</p>
+                  </div>}
                   <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
-                    <UiInput modelValue={input.value} disabled={busy.value} aria-label={tr("path")} placeholder="/storage/folder"
+                    <UiInput modelValue={input.value} disabled={busy.value || !!reservation.value} aria-label={tr("path")} placeholder="/storage/folder"
                       onUpdate:modelValue={value => input.value = value} />
-                    <UiButton size="small" disabled={busy.value} onClick={() => picker.value = true}>{tr("pick")}</UiButton>
-                    <UiButton size="small" disabled={busy.value || !input.value || paths.value.length >= 32} onClick={add}>{tr("add")}</UiButton>
+                    <UiButton size="small" disabled={busy.value || !!reservation.value} onClick={() => picker.value = true}>{tr("pick")}</UiButton>
+                    <UiButton size="small" disabled={busy.value || !!reservation.value || !input.value || paths.value.length >= 32} onClick={add}>{tr("add")}</UiButton>
                   </div>
                   {preview.value && <div style={{ borderTop: "1px solid var(--ol-border)", paddingTop: "8px" }}>
                     <strong>{tr("review")}</strong>
@@ -95,10 +132,12 @@ export default defineComponent({
               </div>
             </UiDialogBody>
             <UiDialogFooter>
-              <UiButton disabled={busy.value} onClick={() => emit("close")}>{t("media.cancel")}</UiButton>
-              <UiButton type="primary" loading={busy.value} disabled={!state.value || state.value.primary.valid === false || busy.value || Boolean(input.value)} onClick={stage}>
-                {tr(preview.value ? "confirm" : "preview")}
-              </UiButton>
+              <UiButton disabled={busy.value} onClick={() => reservation.value ? resetReservation() : emit("close")}>{t("media.cancel")}</UiButton>
+              {reservation.value
+                ? <UiButton type="primary" loading={busy.value} disabled={busy.value} onClick={() => void confirmReservation()}>{tr("reservation_confirm")}</UiButton>
+                : <UiButton type="primary" loading={busy.value} disabled={!state.value || state.value.primary.valid === false || busy.value || Boolean(input.value)} onClick={stage}>
+                    {tr(preview.value ? "confirm" : "preview")}
+                  </UiButton>}
             </UiDialogFooter>
           </UiDialogPopup>
         </UiDialogPortal>

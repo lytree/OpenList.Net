@@ -93,7 +93,7 @@ internal static partial class MediaBridgeEndpoints
         MountService mount, CancellationToken ct)
     {
         var catalog = await MediaRootMountCatalog.LoadAsync(db, ct);
-        if (catalog.DisabledBoundary(path) is not null) return null;
+        if (catalog.DisabledBoundary(path) is not null || await MediaRootReservations.OverlapsAsync(db, path, ct, mount)) return null;
         var scope = mount.CaptureScope(path, catalog.Enabled);
         return scope.State == MountScopeStates.Ok &&
             MediaRootCoverageProof.ValidDigest(scope.ConfigurationDigest) &&
@@ -105,6 +105,7 @@ internal static partial class MediaBridgeEndpoints
     {
         var catalog = await MediaRootMountCatalog.LoadAsync(db, ct);
         return catalog.DisabledBoundary(scope.RootPath) is null &&
+            !await MediaRootReservations.OverlapsAsync(db, scope.RootPath, ct, mount) &&
             mount.ValidateScope(scope, catalog.Enabled).State == MountScopeStates.Ok;
     }
 

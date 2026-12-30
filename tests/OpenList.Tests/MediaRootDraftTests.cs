@@ -110,6 +110,153 @@ public class MediaRootDraftTests
         await Assert.That((int)deniedWrite.StatusCode).IsEqualTo(401);
     }
 
+
+    [Test]
+    public async Task Reservation_Requires_Explicit_Current_Proof_And_Never_Expands_Scan_Or_Mutation()
+    {
+        await using var factory = new TestWebAppFactory();
+        using var admin = factory.CreateClient();
+        await factory.SeedStorageAsync();
+        await factory.WriteFileAsync("primary/show/one.mp4", [1,2,3]);
+        await factory.WriteFileAsync("additional/show/two.mp4", [4,5,6]);
+        var password = Guid.NewGuid().ToString("N");
+        await factory.SeedUserAsync("reservationTester", password);
+        await factory.SeedUserAsync("anotherReservationTester", password);
+        async Task<JsonElement> Api(string route, object? body = null, int code = 200, HttpClient? client = null)
+        {
+            client ??= admin;
+            using var res = body == null ? await client.GetAsync("/api/" + route) : await client.PostAsJsonAsync("/api/" + route, body);
+            res.EnsureSuccessStatusCode();
+            var json = await res.Content.ReadFromJsonAsync<JsonElement>();
+            await Assert.That(json.GetProperty("code").GetInt32()).IsEqualTo(code);
+            return json.TryGetProperty("data", out var data) ? data : default;
+        }
+        var login = await Api("auth/login", new {username = "reservationTester", password});
+        admin.DefaultRequestHeaders.TryAddWithoutValidation("Authorization", login.GetProperty("token").GetString());
+        using var otherAdmin = factory.CreateClient();
+        var otherLogin = await Api("auth/login", new {username = "anotherReservationTester", password}, client: otherAdmin);
+        otherAdmin.DefaultRequestHeaders.TryAddWithoutValidation("Authorization", otherLogin.GetProperty("token").GetString());
+
+        const string libs = "media/manage/library/libraries";
+        var lib = await Api(libs, new {name="QA", path="/test/primary", type=2, auto_scan=false, @private=true});
+        var id = lib.GetProperty("id").GetInt64();
+        var roots = $"{libs}/{id}/roots";
+        var draftPreview = await Api(roots+"/preview", new {paths=new[]{"/test/additional"}});
+        var staged = await Api(roots+"/confirm", new {previewId=draftPreview.GetProperty("previewId").GetString(),requestId=Guid.NewGuid().ToString("N")});
+        var draftId = staged.GetProperty("drafts")[0].GetProperty("id").GetInt64();
+        var reservation = $"{roots}/{draftId}/reservation";
+        await Assert.That(staged.GetProperty("drafts")[0].GetProperty("reserved").GetBoolean()).IsFalse();
+        await Api(reservation+"/confirm", new {previewId=Guid.NewGuid().ToString("N"),requestId=Guid.NewGuid().ToString("N")},409);
+        // Existing configured trash takes precedence, even when it is not physically created.
+        await Api($"media/manage/organize/libraries/{id}/trash", new {directory="/test/additional/trash"});
+        await Api(reservation+"/preview", new {action="reserve"},409);
+        await Api($"media/manage/organize/libraries/{id}/trash", new {directory="/test/trash"});
+        var old = await Api(reservation+"/preview",new {action="reserve"});
+        await Api(libs, new {name="Sibling",path="/test/sibling",type=2,auto_scan=false});
+        await Api(reservation+"/confirm",new {previewId=old.GetProperty("previewId").GetString(),requestId=Guid.NewGuid().ToString("N")},409);
+        var preview = await Api(reservation+"/preview",new {action="reserve"});
+        var input = new {previewId=preview.GetProperty("previewId").GetString(),requestId=Guid.NewGuid().ToString("N")};
+        await Api(reservation+"/confirm",input,409,otherAdmin);
+        var stillDraft = (await Api(roots)).GetProperty("drafts")[0];
+        await Assert.That(stillDraft.GetProperty("reserved").GetBoolean()).IsFalse();
+        var reserved = (await Api(reservation+"/confirm",input)).GetProperty("drafts")[0];
+        await Assert.That(reserved.GetProperty("reserved").GetBoolean()).IsTrue();
+        await Assert.That(reserved.GetProperty("active").GetBoolean()).IsFalse();
+        await Assert.That(reserved.GetProperty("reservationVersion").GetInt64()).IsEqualTo(1);
+        await Assert.That(reserved.TryGetProperty("reservationConfigurationDigest",out _)).IsFalse();
+        await Assert.That((await Api(reservation+"/confirm",input)).GetProperty("drafts")[0].GetProperty("reservationVersion").GetInt64()).IsEqualTo(1);
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            var row = await db.MediaLibraryRootDrafts.AsNoTracking().SingleAsync();
+            await Assert.That(MediaRootPath.HasValidIdentity(row.ReservationIdentity,row.ReservationVersion)).IsTrue();
+            await Assert.That(row.ReservationConfigurationDigest?.Length).IsEqualTo(64);
+            var owner = await OpenList.Media.Services.MediaActiveRootResolver.CaptureAsync(db,default);
+            await Assert.That(owner.Resolve("/test/additional/show/two.mp4")).IsNull();
+            await Assert.That(owner.OwnsForMutation(id,"/test/additional/show/two.mp4")).IsFalse();
+            await Assert.That(owner.IsOutsideAllRoots("/TEST/ADDITIONAL/download")).IsFalse();
+            await Assert.That(owner.OwnsForMutation(id,"/test/primary/show/one.mp4")).IsTrue();
+        }
+        await Api(libs, new {name="Conflicting",path="/TEST/ADDITIONAL/child",type=2,auto_scan=false},409);
+        await Api($"media/manage/organize/libraries/{id}/trash", new {directory="/test/additional/trash"},400);
+        await Api(roots+"/preview",new {paths=Array.Empty<string>()},409);
+        await Api($"{libs}/{id}/delete",new {},409);
+        await Api($"{libs}/{id}/update",new {include_regexes=".*"},409);
+        await Api($"{libs}/{id}/scan",new {});
+        JsonElement progress = default;
+        for (var i=0; i<100; i++)
+        {
+            progress = await Api($"{libs}/{id}/scan");
+            if (progress.GetProperty("state").GetString() != "running") break;
+            await Task.Delay(100);
+        }
+        await Assert.That(progress.GetProperty("state").GetString()).IsEqualTo("completed");
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            await Assert.That((await db.MediaFiles.AsNoTracking().SingleAsync()).Path).IsEqualTo("/test/primary/show/one.mp4");
+            await Assert.That(await db.MediaScanLogs.CountAsync()).IsEqualTo(1);
+        }
+        // Release remains possible after a mount is unavailable; it never touches the source.
+        long storageId;
+        await using (var scope = factory.Services.CreateAsyncScope())
+            storageId=await scope.ServiceProvider.GetRequiredService<OpenListDbContext>().Storages.Select(s=>s.Id).SingleAsync();
+        await Api("admin/storage/disable?id="+storageId,new {});
+        var release = await Api(reservation+"/preview",new {action="release"});
+        var released = (await Api(reservation+"/confirm",new {previewId=release.GetProperty("previewId").GetString(),requestId=Guid.NewGuid().ToString("N")})).GetProperty("drafts")[0];
+        await Assert.That(released.GetProperty("reserved").GetBoolean()).IsFalse();
+        await Assert.That(released.GetProperty("reservationVersion").GetInt64()).IsEqualTo(2);
+        await Assert.That((await Api(reservation+"/confirm",input)).GetProperty("drafts")[0].GetProperty("reserved").GetBoolean()).IsFalse();
+        await Api(reservation+"/preview",new {action="reserve"},409);
+        await Api("admin/storage/enable?id="+storageId,new {});
+        await Assert.That((await File.ReadAllBytesAsync(factory.ResolvePath("additional/show/two.mp4"))).SequenceEqual(new byte[]{4,5,6})).IsTrue();
+        await Api(libs, new {name="After release",path="/test/additional",type=2,auto_scan=false});
+        using var guest = factory.CreateClient();
+        using var denied = await guest.PostAsJsonAsync("/api/"+reservation+"/preview",new {action="reserve"});
+        await Assert.That((int)denied.StatusCode).IsEqualTo(401);
+    }
+
+    [Test]
+    public async Task Reservation_Preview_Rejects_Local_Physical_Alias_And_Changed_Mount()
+    {
+        await using var factory = new TestWebAppFactory();
+        using var admin = factory.CreateClient();
+        await factory.SeedStorageAsync();
+        await factory.WriteFileAsync("primary/show/a.mp4",[1,2,3]);
+        await factory.WriteFileAsync("additional/show/b.mp4",[4,5,6]);
+        var password = Guid.NewGuid().ToString("N");
+        await factory.SeedUserAsync("reservationAliasTester",password);
+        async Task<JsonElement> Api(string route, object? body = null, int code = 200)
+        {
+            using var res = body == null ? await admin.GetAsync("/api/" + route) : await admin.PostAsJsonAsync("/api/" + route, body);
+            res.EnsureSuccessStatusCode();
+            var json = await res.Content.ReadFromJsonAsync<JsonElement>();
+            await Assert.That(json.GetProperty("code").GetInt32()).IsEqualTo(code);
+            return json.TryGetProperty("data",out var data) ? data : default;
+        }
+        var login = await Api("auth/login",new {username="reservationAliasTester",password});
+        admin.DefaultRequestHeaders.TryAddWithoutValidation("Authorization",login.GetProperty("token").GetString());
+        await Api("admin/storage/create",new {mount_path="/alias",driver="Local",addition=JsonSerializer.Serialize(new {root_folder_path=factory.ResolvePath("primary")})});
+        await Api("admin/storage/create",new {mount_path="/reserve",driver="Local",addition=JsonSerializer.Serialize(new {root_folder_path=factory.ResolvePath("additional")})});
+        var lib = await Api("media/manage/library/libraries",new {name="QA",path="/test/primary",type=2,auto_scan=false});
+        var id = lib.GetProperty("id").GetInt64();
+        var roots = $"media/manage/library/libraries/{id}/roots";
+        var p = await Api(roots+"/preview",new {paths=new[]{"/alias","/reserve"}});
+        var drafts=(await Api(roots+"/confirm",new {previewId=p.GetProperty("previewId").GetString(),requestId=Guid.NewGuid().ToString("N")})).GetProperty("drafts").EnumerateArray().ToArray();
+        var aliasId=drafts.Single(r=>r.GetProperty("path").GetString()=="/alias").GetProperty("id").GetInt64();
+        var reserveId=drafts.Single(r=>r.GetProperty("path").GetString()=="/reserve").GetProperty("id").GetInt64();
+        await Api($"{roots}/{aliasId}/reservation/preview",new {action="reserve"},409);
+        var path=$"{roots}/{reserveId}/reservation";
+        var preview=await Api(path+"/preview",new {action="reserve"});
+        long storeId;
+        await using (var scope=factory.Services.CreateAsyncScope())
+            storeId=await scope.ServiceProvider.GetRequiredService<OpenListDbContext>().Storages.Where(s=>s.MountPath=="/reserve").Select(s=>s.Id).SingleAsync();
+        await Api("admin/storage/disable?id="+storeId,new {});
+        await Api("admin/storage/enable?id="+storeId,new {});
+        await Api(path+"/confirm",new {previewId=preview.GetProperty("previewId").GetString(),requestId=Guid.NewGuid().ToString("N")},409);
+        await Assert.That((await Api(roots)).GetProperty("drafts").EnumerateArray().All(r=>!r.GetProperty("reserved").GetBoolean())).IsTrue();
+    }
+
     [Test]
     public async Task Migration_And_Rollback_Keep_Primary_Root_And_Include_Drafts_In_Backups()
     {
@@ -182,6 +329,43 @@ public class MediaRootDraftTests
             await Assert.That((await db.MediaScanLogs.SingleAsync(l => l.RunId == "root-coverage-migration")).RootCoverageJson).IsNotNull();
             await Assert.That((await db.Set<MediaOperation>().AsNoTracking().SingleAsync()).RootBindingJson).IsNotNull();
             await Assert.That((await db.Set<MediaOrganizeBatch>().AsNoTracking().SingleAsync()).RootBindingJson).IsNotNull();
+            var reservationRow = await db.MediaLibraryRootDrafts.SingleAsync();
+            await Assert.That(reservationRow.ReservationIdentity).IsNull();
+            await Assert.That(reservationRow.ReservationVersion).IsEqualTo(0);
+            reservationRow.ReservationIdentity = Guid.NewGuid().ToString("N");
+            reservationRow.ReservationVersion = 1;
+            reservationRow.ReservationConfigurationDigest = new string('A',64);
+            reservationRow.ReservationRuntimeDigest = new string('B',64);
+            reservationRow.ReservationPrimaryIdentity = firstIdentity;
+            reservationRow.ReservationPrimaryVersion = 1;
+            reservationRow.ReservedAt = DateTimeOffset.UtcNow;
+            reservationRow.ReservedBy = 1;
+            await db.SaveChangesAsync();
+            var beforeReservation = db.Database.GetMigrations().Last(m => m.EndsWith("_RootOperationBinding", StringComparison.Ordinal));
+            bool refused = false;
+            try { await db.GetService<IMigrator>().MigrateAsync(beforeReservation); }
+            catch (System.Data.Common.DbException ex)
+            {
+                refused = ex is Npgsql.PostgresException pgError && pgError.SqlState == "P0001" &&
+                    pgError.MessageText.Contains("Release additional-root reservations", StringComparison.Ordinal) ||
+                    ex is Microsoft.Data.Sqlite.SqliteException sqliteError && sqliteError.SqliteErrorCode == 19;
+            }
+            await Assert.That(refused).IsTrue();
+            db.ChangeTracker.Clear();
+            var held = await db.MediaLibraryRootDrafts.SingleAsync();
+            await Assert.That(held.ReservationIdentity).IsNotNull();
+            held.ReservationIdentity = held.ReservationConfigurationDigest = held.ReservationRuntimeDigest = held.ReservationPrimaryIdentity = null;
+            held.ReservationPrimaryVersion = held.ReservedBy = null;
+            held.ReservedAt = null;
+            held.ReservationVersion++;
+            await db.SaveChangesAsync();
+            db.ChangeTracker.Clear();
+            await db.GetService<IMigrator>().MigrateAsync(beforeReservation);
+            await db.Database.MigrateAsync();
+            var oldDraft = await db.MediaLibraryRootDrafts.AsNoTracking().SingleAsync();
+            await Assert.That(oldDraft.Path).IsEqualTo("/synthetic/additional");
+            await Assert.That(oldDraft.ReservationIdentity).IsNull();
+            await Assert.That(oldDraft.ReservationVersion).IsEqualTo(0);
             var beforeBinding = db.Database.GetMigrations().Last(m => m.EndsWith("_RootCoverageProof", StringComparison.Ordinal));
             await db.GetService<IMigrator>().MigrateAsync(beforeBinding);
             await db.Database.MigrateAsync();

@@ -9,16 +9,24 @@ using OpenList.Core.Models;
 using OpenList.Core.Security;
 using OpenList.Infrastructure.Data;
 using OpenList.Media.Domain;
+using OpenList.Media.Services;
 
 namespace OpenList.Media.Endpoints;
 
 /// <summary>Administrator-only preview and staging of additional roots; never activates or scans them.</summary>
-internal static class LibraryRootDraftEndpoints
+internal static partial class LibraryRootDraftEndpoints
 {
     internal record DraftInput(string[]? Paths);
     internal record Confirmation(string PreviewId, string RequestId);
-    private record Root(long Id, string Path, string Identity, long Version);
-    private record Draft(long Id, long LibraryId, string Path);
+    private record Root(long Id, string Path, string Identity, long Version, string? TrashDirectory);
+    private record Draft(long Id, long LibraryId, string Path, string? ReservationIdentity, long ReservationVersion,
+        string? ReservationConfigurationDigest, string? ReservationRuntimeDigest, string? ReservationPrimaryIdentity,
+        long? ReservationPrimaryVersion, DateTimeOffset? ReservedAt, long? ReservedBy)
+    {
+        internal bool Reserved => ReservationIdentity != null || ReservedAt != null || ReservedBy != null ||
+            ReservationConfigurationDigest != null || ReservationRuntimeDigest != null ||
+            ReservationPrimaryIdentity != null || ReservationPrimaryVersion != null;
+    }
     private record Snapshot(Root[] Primary, Draft[] Drafts);
     private record Plan(long Owner, long LibraryId, string[] Paths, string Snapshot);
     private static readonly MemoryCache Plans = new(new MemoryCacheOptions { SizeLimit = 128 });
@@ -29,20 +37,24 @@ internal static class LibraryRootDraftEndpoints
         g.MapGet("/libraries/{id:long}/roots", ListAsync);
         g.MapPost("/libraries/{id:long}/roots/preview", PreviewAsync);
         g.MapPost("/libraries/{id:long}/roots/confirm", ConfirmAsync);
+        g.MapPost("/libraries/{id:long}/roots/{draftId:long}/reservation/preview", PreviewReservationAsync);
+        g.MapPost("/libraries/{id:long}/roots/{draftId:long}/reservation/confirm", ConfirmReservationAsync);
     }
 
     private static async Task<Snapshot> ReadAsync(OpenListDbContext db, CancellationToken ct)
     {
-        var primary = await db.MediaLibraries.AsNoTracking().OrderBy(l => l.Id).Select(l => new Root(l.Id, l.Path, l.RootIdentity, l.RootVersion)).ToArrayAsync(ct);
-        var drafts = await db.MediaLibraryRootDrafts.AsNoTracking().OrderBy(r => r.Id).Select(r => new Draft(r.Id, r.LibraryId, r.Path)).ToArrayAsync(ct);
+        var primary = await db.MediaLibraries.AsNoTracking().OrderBy(l => l.Id).Select(l => new Root(l.Id, l.Path, l.RootIdentity, l.RootVersion, l.TrashDirectory)).ToArrayAsync(ct);
+        var drafts = await db.MediaLibraryRootDrafts.AsNoTracking().OrderBy(r => r.Id).Select(r => new Draft(r.Id, r.LibraryId, r.Path, r.ReservationIdentity,
+            r.ReservationVersion, r.ReservationConfigurationDigest, r.ReservationRuntimeDigest, r.ReservationPrimaryIdentity,
+            r.ReservationPrimaryVersion, r.ReservedAt, r.ReservedBy)).ToArrayAsync(ct);
         return new(primary, drafts);
     }
 
     private static bool Conflicts(string path, long id, Snapshot state)
     {
         // Invalid legacy roots are not guessed: require review rather than staging ambiguous paths.
-        return state.Primary.Any(r => !MediaRootPath.HasValidIdentity(r.Identity, r.Version) || !MediaRootPath.TryNormalize(r.Path, out var root) || MediaRootPath.Overlaps(root, path))
-            || state.Drafts.Any(r => r.LibraryId != id && MediaRootPath.Overlaps(r.Path, path));
+        return state.Primary.Any(r => !MediaRootPath.HasValidIdentity(r.Identity, r.Version) || !MediaRootPath.TryNormalize(r.Path, out var root) || MediaRootReservations.Overlaps(root, path))
+            || state.Drafts.Any(r => r.LibraryId != id && MediaRootReservations.Overlaps(r.Path, path));
     }
 
     private static object View(long id, Snapshot state)
@@ -55,7 +67,9 @@ internal static class LibraryRootDraftEndpoints
             version = root.Version, valid = MediaRootPath.HasValidIdentity(root.Identity, root.Version) },
         drafts = state.Drafts.Where(r => r.LibraryId == id).Select(r => new
         {
-            id = r.Id, path = r.Path, active = false, conflict = Conflicts(r.Path, id, state)
+            id = r.Id, path = r.Path, active = false, conflict = Conflicts(r.Path, id, state),
+            reserved = r.Reserved, reservationVersion = r.ReservationVersion,
+            reservedAt = r.ReservedAt
         }).ToArray(),
         canActivate = false
         };
@@ -74,7 +88,7 @@ internal static class LibraryRootDraftEndpoints
         foreach (var raw in input.Paths)
         {
             if (!MediaRootPath.TryNormalize(raw, out var path) || path == "/" ||
-                paths.Any(p => MediaRootPath.Overlaps(p, path)))
+                paths.Any(p => MediaRootReservations.Overlaps(p, path)))
                 return Resp<object>.Fail("invalid or overlapping proposed roots", 400);
             paths.Add(path);
         }
@@ -83,6 +97,8 @@ internal static class LibraryRootDraftEndpoints
         if (paths.Any(p => Conflicts(p, id, state)))
             return Resp<object>.Fail("proposed root overlaps an existing library or another draft", 409);
         var old = state.Drafts.Where(r => r.LibraryId == id).ToArray();
+        if (old.Any(r => r.Reserved && !paths.Contains(r.Path)))
+            return Resp<object>.Fail("release the root reservation before removing the draft", 409);
         var previewId = Guid.NewGuid().ToString("N");
         var sorted = paths.Order(StringComparer.Ordinal).ToArray();
         Plans.Set(previewId, new Plan(principal.ToUser().Id, id, sorted, JsonSerializer.Serialize(state)),
@@ -101,6 +117,10 @@ internal static class LibraryRootDraftEndpoints
         await Gate.WaitAsync(ct);
         try
         {
+            using var rootLease = MediaRootOwnershipLease.TryWrite(db);
+            if (rootLease == null) return Resp<object>.Fail("library roots busy", 409);
+            using var libraryLease = MediaLibraryLease.TryAcquire(db, id);
+            if (libraryLease == null) return Resp<object>.Fail("library busy", 409);
             await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
             var owner = principal.ToUser().Id;
             var requestKey = "root-draft:" + requestGuid.ToString("N");
@@ -113,7 +133,8 @@ internal static class LibraryRootDraftEndpoints
             if (!Plans.TryGetValue<Plan>(input.PreviewId, out var plan) || plan == null || plan.LibraryId != id || plan.Owner != owner)
                 return Resp<object>.Fail("preview changed or expired", 409);
             var state = await ReadAsync(db, ct);
-            if (JsonSerializer.Serialize(state) != plan.Snapshot || plan.Paths.Any(p => Conflicts(p, id, state)))
+            if (JsonSerializer.Serialize(state) != plan.Snapshot || plan.Paths.Any(p => Conflicts(p, id, state)) ||
+                state.Drafts.Any(r => r.LibraryId == id && r.Reserved && !plan.Paths.Contains(r.Path)))
                 return Resp<object>.Fail("library roots changed; preview again", 409);
             var current = await db.MediaLibraryRootDrafts.Where(r => r.LibraryId == id).ToArrayAsync(ct);
             db.MediaLibraryRootDrafts.RemoveRange(current.Where(r => !plan.Paths.Contains(r.Path)));

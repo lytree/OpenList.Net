@@ -47,6 +47,8 @@ internal sealed class MediaDownloadTargetGuard(IServiceScopeFactory scopes, Moun
             if (libraryId == 0 ? !roots.IsOutsideAllRoots(path) :
                 root is null || !MediaRootPath.HasValidIdentity(root.Identity, root.Version) || !roots.OwnsSubtree(libraryId, path))
                 throw new OfflineMediaTargetConflictException();
+            if (MediaRootReservations.LocalOverlap(mount, path, roots.Snapshot().Where(r => r.Reservation).Select(r => r.Path)))
+                throw new OfflineMediaTargetConflictException();
             var configured = await ConfiguredAsync(db, path, root?.Path, ct);
             var snapshot = mount.CaptureScope(path, configured);
             var identity = mount.UploadIdentity(path);
@@ -93,7 +95,9 @@ internal sealed class MediaDownloadTargetGuard(IServiceScopeFactory scopes, Moun
             var ownerOk = roots.OwnsAuthorizedSubtree(authorization.LibraryId, authorization.TargetPath,
                 authorization.RootPath, authorization.RootIdentity, authorization.RootVersion);
             var configured = await ConfiguredAsync(db, authorization.TargetPath, authorization.LibraryId > 0 ? authorization.RootPath : null, ct);
-            if (!ownerOk || mount.ValidateScope(snapshot, configured).State != MountScopeStates.Ok ||
+            if (!ownerOk || MediaRootReservations.LocalOverlap(mount, authorization.TargetPath,
+                    roots.Snapshot().Where(r => r.Reservation).Select(r => r.Path)) ||
+                mount.ValidateScope(snapshot, configured).State != MountScopeStates.Ok ||
                 rootScope != null && mount.ValidateScope(rootScope, configured).State != MountScopeStates.Ok ||
                 mount.UploadIdentity(authorization.TargetPath) != authorization.MountIdentity ||
                 !mount.CanUpload(authorization.TargetPath) ||
