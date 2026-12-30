@@ -3,7 +3,7 @@ namespace OpenList.Infrastructure.TaskRecovery;
 /// <summary>Persisted authorization of a media-originated download, independent of media UI records.
 /// LibraryId zero means explicit staging outside every active library. No credential is stored.</summary>
 public sealed record OfflineMediaTarget(long LibraryId, string RootPath, string TargetPath, string MountIdentity,
-    string? RootIdentity = null, long RootVersion = 0);
+    string? RootIdentity = null, long RootVersion = 0, string? RootConfigurationDigest = null);
 
 public sealed class OfflineMediaTargetConflictException : InvalidOperationException
 {
@@ -14,6 +14,8 @@ public sealed class OfflineMediaTargetConflictException : InvalidOperationExcept
 public interface IOfflineMediaTargetLease : IDisposable
 {
     OfflineMediaTarget Authorization { get; }
+    /// <summary>Current full-root process-local scope proof; null for explicit root-free staging.</summary>
+    string? RootRuntimeDigest { get; }
     Task ValidateAsync(CancellationToken ct);
 }
 

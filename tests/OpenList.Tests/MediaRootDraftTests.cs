@@ -127,7 +127,7 @@ public class MediaRootDraftTests
         OpenListDbContext Open()
         {
             var builder = new DbContextOptionsBuilder<OpenListDbContext>();
-            if (pg == null) builder.UseSqlite($"Data Source={sqlite}", o => o.MigrationsAssembly("OpenList.Migrations.Sqlite"));
+            if (pg == null) builder.UseSqlite($"Data Source={sqlite};Pooling=False", o => o.MigrationsAssembly("OpenList.Migrations.Sqlite"));
             else builder.UseNpgsql(pg, o => o.MigrationsAssembly("OpenList.Migrations.Postgres"));
             return new OpenListDbContext(builder.Options, new DatabaseConfig { Type = pg == null ? "sqlite" : "postgres" });
         }
@@ -165,10 +165,23 @@ public class MediaRootDraftTests
             await db.SaveChangesAsync();
             var tables = BackupSchema.OrderForRestore(BackupSchema.Included(db)).Select(t => t.Name).ToList();
             await Assert.That(tables.IndexOf("x_media_library_root_drafts") > tables.IndexOf("x_media_libraries")).IsTrue();
+            var proof = OpenList.Media.Services.MediaRootCoverageProof.Encode([new($"primary:{id}", primary.Path,
+                primary.RootIdentity, primary.RootVersion, new string('A',64), new string('B',64))]);
+            db.MediaScanLogs.Add(new MediaScanLog { LibraryId = id, RunId = "root-coverage-migration",
+                RootIdentity = primary.RootIdentity, RootVersion = primary.RootVersion, Scope = "full",
+                Coverage = "complete", RootCoverageJson = proof });
+            await db.SaveChangesAsync();
         }
         await using (var db = Open())
         {
             await Assert.That((await db.MediaLibraryRootDrafts.SingleAsync()).LibraryId).IsEqualTo(id);
+            await Assert.That((await db.MediaScanLogs.SingleAsync(l => l.RunId == "root-coverage-migration")).RootCoverageJson).IsNotNull();
+            var beforeProof = db.Database.GetMigrations().Last(m => m.EndsWith("_PrimaryRootIdentityVersion", StringComparison.Ordinal));
+            await db.GetService<IMigrator>().MigrateAsync(beforeProof);
+            await db.Database.MigrateAsync();
+            var legacyLog = await db.MediaScanLogs.AsNoTracking().SingleAsync(l => l.RunId == "root-coverage-migration");
+            await Assert.That(legacyLog.RootIdentity).IsEqualTo(firstIdentity);
+            await Assert.That(legacyLog.RootCoverageJson).IsNull();
             await db.GetService<IMigrator>().MigrateAsync(previous);
             var legacyPrivate = await db.Database.SqlQueryRaw<bool>("SELECT \"Private\" AS \"Value\" FROM \"x_media_libraries\" WHERE \"Path\" = '/synthetic/primary'").SingleAsync();
             await Assert.That(legacyPrivate).IsTrue();

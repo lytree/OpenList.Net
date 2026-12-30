@@ -17,6 +17,7 @@ internal static class PrimaryRootIdentitySchema
         var addVersion = hasLibraries && !await DbInitializer.ColumnExistsAsync(db, libraries, "RootVersion", postgres, ct);
         var addScanIdentity = hasScans && !await DbInitializer.ColumnExistsAsync(db, scans, "RootIdentity", postgres, ct);
         var addScanVersion = hasScans && !await DbInitializer.ColumnExistsAsync(db, scans, "RootVersion", postgres, ct);
+        var addRootCoverage = hasScans && !await DbInitializer.ColumnExistsAsync(db, scans, "RootCoverageJson", postgres, ct);
         if (!hasLibraries && !hasScans) return;
 
         await using var tx = await db.Database.BeginTransactionAsync(ct);
@@ -41,6 +42,8 @@ internal static class PrimaryRootIdentitySchema
             await db.Database.ExecuteSqlRawAsync(postgres
                 ? """ALTER TABLE "x_media_scan_logs" ADD COLUMN "RootVersion" bigint NULL;"""
                 : """ALTER TABLE "x_media_scan_logs" ADD COLUMN "RootVersion" INTEGER NULL;""", ct);
+        if (addRootCoverage)
+            await db.Database.ExecuteSqlRawAsync("""ALTER TABLE "x_media_scan_logs" ADD COLUMN "RootCoverageJson" TEXT NULL;""", ct);
         await tx.CommitAsync(ct);
     }
 }

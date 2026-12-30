@@ -2168,6 +2168,9 @@ namespace OpenList.Migrations.Sqlite.Migrations
                     b.Property<int>("ReviewCount")
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("RootCoverageJson")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("RootIdentity")
                         .HasColumnType("TEXT")
                         .HasJsonPropertyName("root_identity");

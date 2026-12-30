@@ -199,6 +199,8 @@ public sealed class OfflineDownloadReq
     // Set only by the media module; never accept this as external resource-download JSON.
     [JsonIgnore] public long? MediaLibraryId { get; set; }
     [JsonIgnore] public string? MediaMountIdentity { get; set; }
+    [JsonIgnore] public string? MediaRootConfigurationDigest { get; set; }
+    [JsonIgnore] public string? MediaRootRuntimeDigest { get; set; }
     /// <summary>要下载的 URL 列表。</summary>
     [JsonPropertyName("urls")]
     public List<string> Urls { get; set; } = [];

@@ -255,6 +255,9 @@ public sealed class MediaScanService : IMediaScanService
                     var snapshot = _mounts.CaptureScope(root.Path, mounts);
                     if (snapshot.State != MountScopeStates.Ok)
                         throw new MediaScanIncompleteException(MediaScanFailureCodes.SubmountMissing, snapshot.FailurePath ?? root.Path);
+                    if (!MediaRootCoverageProof.ValidDigest(snapshot.ConfigurationDigest) ||
+                        !MediaRootCoverageProof.ValidDigest(snapshot.RuntimeDigest))
+                        throw new MediaScanIncompleteException(MediaScanFailureCodes.SourceChanged, root.Path);
                     mountScopes.Add(root.Key, snapshot);
                 }
             }
@@ -291,6 +294,10 @@ public sealed class MediaScanService : IMediaScanService
             foreach (var root in plan.Roots) await ValidateRoot(root, ct);
             await ValidateLibrary();
             var changes = batch.Changes;
+            if (_mounts != null)
+                log.RootCoverageJson = MediaRootCoverageProof.Encode(plan.Roots.Select(root => new MediaRootCoverageProof(
+                    root.Key, root.Path, root.RootIdentity!, root.RootVersion,
+                    mountScopes[root.Key].ConfigurationDigest!, mountScopes[root.Key].RuntimeDigest!)));
             log.Coverage = "complete";
             log.Added = changes.Added;
             log.Updated = changes.Updated;
@@ -377,15 +384,17 @@ public sealed class MediaScanService : IMediaScanService
     {
         var rows = await db.Storages.AsNoTracking()
             .Where(s => !s.Disabled)
-            .Select(s => new { s.Id, s.MountPath })
+            .Select(s => new { s.Id, s.MountPath, s.Driver, s.Addition })
             .ToListAsync(ct);
-        return rows.Select(r => new ConfiguredMount(r.Id, r.MountPath)).ToList();
+        return rows.Select(r => new ConfiguredMount(r.Id, r.MountPath,
+            OpenList.Infrastructure.Services.MountService.ConfiguredIdentity(r.Id, r.MountPath, r.Driver, r.Addition))).ToList();
     }
 
     /// <summary>失败/取消时尽力写入扫描历史（独立作用域，避免影响主流程异常）。</summary>
     private async Task TryWriteLogAsync(MediaScanLog log)
     {
         log.Coverage = "incomplete";
+        log.RootCoverageJson = null;
         log.FailureCode ??= "scan_failed";
         log.MissingCount = log.ProtectedCount = log.ReviewCount = 0;
         try

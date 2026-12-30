@@ -1035,7 +1035,7 @@ public sealed class MediaRssService : IMediaRssService
                     await FailAsync(c, MediaRssReasons.OrganizePlanFailed, "library is not configured", now, ct);
                     return;
                 }
-                var scanState = await WaitScanAsync(c, libId.Value, now, ct);
+                var scanState = await WaitScanAsync(c, libId.Value, now, targetLease, ct);
                 if (scanState != "completed") return;
                 try { if (grant != null) await grant.ValidateAsync(ct); }
                 catch (OfflineMediaTargetConflictException)
@@ -1061,12 +1061,12 @@ public sealed class MediaRssService : IMediaRssService
                     await FailAsync(c, MediaRssReasons.IngestFailed, "library is not configured", now, ct);
                     return;
                 }
-                var scanState = await WaitScanAsync(c, libId.Value, now, ct);
+                var scanState = await WaitScanAsync(c, libId.Value, now, targetLease, ct);
                 if (scanState != "completed") return;
                 try { if (grant != null) await grant.ValidateAsync(ct); }
                 catch (OfflineMediaTargetConflictException)
                 { await FailAsync(c, MediaRssReasons.RootConflict, "root_conflict", now, ct); return; }
-                await VerifyIngestedAsync(c, sub, libId.Value, now, ct);
+                await VerifyIngestedAsync(c, sub, libId.Value, now, targetLease, ct);
                 return;
             }
             case MediaRssCandidateStates.ScanFailed:
@@ -1224,7 +1224,8 @@ public sealed class MediaRssService : IMediaRssService
         await _db.SaveChangesAsync(ct);
     }
 
-    private async Task<string> WaitScanAsync(MediaRssCandidate c, long libraryId, DateTimeOffset now, CancellationToken ct)
+    private async Task<string> WaitScanAsync(MediaRssCandidate c, long libraryId, DateTimeOffset now,
+        IOfflineMediaTargetLease? targetLease, CancellationToken ct)
     {
         var progressResp = await _scans.GetProgressAsync(libraryId, ct);
         var state = progressResp.Data?.State ?? "idle";
@@ -1234,7 +1235,8 @@ public sealed class MediaRssService : IMediaRssService
                 .OrderByDescending(l => l.Id).FirstOrDefaultAsync(ct);
             var receipt = await ReadReceiptAsync(c, ct);
             if (receipt != null && latest != null && latest.StartedAt >= ready &&
-                MediaTransferReceipt.IsVerifiedScan(latest, libraryId, receipt.Value.Task.EndTime!.Value, receipt.Value.Payload.MediaTarget!))
+                MediaTransferReceipt.IsVerifiedScan(latest, libraryId, receipt.Value.Task.EndTime!.Value,
+                    receipt.Value.Payload.MediaTarget!, targetLease?.RootRuntimeDigest))
             {
                 c.VerifiedRunId = latest.RunId;
                 await _db.SaveChangesAsync(ct);
@@ -1487,7 +1489,8 @@ public sealed class MediaRssService : IMediaRssService
         await TriggerScanAsync(c, libId.Value, ct);
     }
 
-    private async Task VerifyIngestedAsync(MediaRssCandidate c, MediaRssSubscription sub, long libraryId, DateTimeOffset now, CancellationToken ct)
+    private async Task VerifyIngestedAsync(MediaRssCandidate c, MediaRssSubscription sub, long libraryId, DateTimeOffset now,
+        IOfflineMediaTargetLease? targetLease, CancellationToken ct)
     {
         long? itemId = null;
         var receipt = await ReadReceiptAsync(c, ct);
@@ -1497,7 +1500,7 @@ public sealed class MediaRssService : IMediaRssService
             .ToDictionary(f => prefix + f.Relative, f => f.Size, StringComparer.Ordinal);
         var scan = await _db.MediaScanLogs.AsNoTracking().SingleOrDefaultAsync(l =>
             l.LibraryId == libraryId && l.RunId == c.VerifiedRunId, ct);
-        if (scan == null || !MediaTransferReceipt.IsVerifiedScan(scan, libraryId, receipt.Value.Task.EndTime!.Value, receipt.Value.Payload.MediaTarget!))
+        if (scan == null || !MediaTransferReceipt.IsVerifiedScan(scan, libraryId, receipt.Value.Task.EndTime!.Value, receipt.Value.Payload.MediaTarget!, targetLease?.RootRuntimeDigest))
         {
             await FailAsync(c, MediaRssReasons.IngestVerifyFailed, "scan receipt predates transfer", now, ct);
             return;
@@ -1516,7 +1519,7 @@ public sealed class MediaRssService : IMediaRssService
             var manifest = receipt.Value.Payload.Files.ToDictionary(f => prefix + f.Relative, f => f.Size, StringComparer.Ordinal);
             if (batch?.LibraryId == libraryId && (batch.State == "completed" ||
                 batch.State == "preview" && rows.Count > 0 && rows.All(r => r.State == "skipped" && r.Source == r.Target)) &&
-                MediaTransferReceipt.IsVerifiedScan(scan, libraryId, batch.UpdatedAt, receipt.Value.Payload.MediaTarget!) &&
+                MediaTransferReceipt.IsVerifiedScan(scan, libraryId, batch.UpdatedAt, receipt.Value.Payload.MediaTarget!, targetLease?.RootRuntimeDigest) &&
                 rows.All(r => manifest.TryGetValue(r.Source, out var size) && size == r.Size &&
                     roots.OwnsForMutation(libraryId, r.Target) &&
                     (r.State == "completed" || r.State == "skipped" && r.Source == r.Target)) &&
@@ -1532,7 +1535,11 @@ public sealed class MediaRssService : IMediaRssService
                             {
                                 using var verifiedTarget = await _targets.CaptureAsync(libraryId, row.Target, ct);
                                 if (verifiedTarget.Authorization.RootPath != receipt.Value.Payload.MediaTarget!.RootPath ||
-                                    verifiedTarget.Authorization.MountIdentity != receipt.Value.Payload.MediaTarget.MountIdentity) continue;
+                                    verifiedTarget.Authorization.MountIdentity != receipt.Value.Payload.MediaTarget.MountIdentity ||
+                                    verifiedTarget.Authorization.RootIdentity != receipt.Value.Payload.MediaTarget.RootIdentity ||
+                                    verifiedTarget.Authorization.RootVersion != receipt.Value.Payload.MediaTarget.RootVersion ||
+                                    verifiedTarget.Authorization.RootConfigurationDigest != receipt.Value.Payload.MediaTarget.RootConfigurationDigest ||
+                                    verifiedTarget.RootRuntimeDigest != targetLease?.RootRuntimeDigest) continue;
                             }
                             catch (OfflineMediaTargetConflictException) { continue; }
                         }
@@ -1558,7 +1565,7 @@ public sealed class MediaRssService : IMediaRssService
                 "scan completed but the ingested item could not be verified", now, ct);
             return;
         }
-        try { using var current = await MediaTransferReceipt.AcquireAsync(_targets, receipt.Value.Task, receipt.Value.Payload, ct); }
+        try { if (targetLease != null) await targetLease.ValidateAsync(ct); }
         catch (OfflineMediaTargetConflictException)
         { await FailAsync(c, MediaRssReasons.RootConflict, "root_conflict", now, ct); return; }
         c.State = MediaRssCandidateStates.Ingested;
@@ -1595,7 +1602,10 @@ public sealed class MediaRssService : IMediaRssService
             {
                 using var target = await _targets.CaptureAsync(lib, row.Target, ct);
                 if (target.Authorization.MountIdentity != receipt.Value.Payload.MediaTarget!.MountIdentity ||
-                    target.Authorization.RootPath != receipt.Value.Payload.MediaTarget.RootPath) return false;
+                    target.Authorization.RootPath != receipt.Value.Payload.MediaTarget.RootPath ||
+                    target.Authorization.RootIdentity != receipt.Value.Payload.MediaTarget.RootIdentity ||
+                    target.Authorization.RootVersion != receipt.Value.Payload.MediaTarget.RootVersion ||
+                    target.Authorization.RootConfigurationDigest != receipt.Value.Payload.MediaTarget.RootConfigurationDigest) return false;
             }
             catch (OfflineMediaTargetConflictException) { return false; }
         }
@@ -1732,6 +1742,8 @@ public sealed class MediaRssService : IMediaRssService
                 Path = stageDir,
                 MediaLibraryId = libraryId,
                 MediaMountIdentity = targetLease?.Authorization.MountIdentity,
+                MediaRootConfigurationDigest = targetLease?.Authorization.RootConfigurationDigest,
+                MediaRootRuntimeDigest = targetLease?.RootRuntimeDigest,
                 Tool = tool,
                 DeletePolicy = OfflineDownloadService.DeleteOnUploadSucceed,
             }, SystemActor, ct);

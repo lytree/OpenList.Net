@@ -411,7 +411,7 @@ public class MediaFollowWantDownloadTests
             State = TaskState.Succeeded, EndTime = now.AddMinutes(-2),
             Payload = TaskRecoveryJson.Serialize(new OfflineTransferPayload
             {
-                DestPath = row.TargetDirectory, MediaTarget = new OfflineMediaTarget(parent, "/lib", row.TargetDirectory, "fake", root.RootIdentity, root.RootVersion),
+                DestPath = row.TargetDirectory, MediaTarget = new OfflineMediaTarget(parent, "/lib", row.TargetDirectory, "fake", root.RootIdentity, root.RootVersion, new string('A', 64)),
                 Files = [new() { Relative = "movie.mp4", Size = 3 }]
             })
         };
@@ -425,6 +425,11 @@ public class MediaFollowWantDownloadTests
         await Assert.That(row.IngestedAt).IsNull(); // legacy scan without root version is not evidence
         scan.RootIdentity = root.RootIdentity;
         scan.RootVersion = root.RootVersion;
+        await ctx.SaveChangesAsync();
+        await svc.LinkIngestedAsync();
+        await Assert.That(row.IngestedAt).IsNull(); // root identity/version alone is not full coverage proof
+        scan.RootCoverageJson = MediaRootCoverageProof.Encode([new($"primary:{parent}", root.Path,
+            root.RootIdentity, root.RootVersion, new string('A', 64), new string('B', 64))]);
         await ctx.SaveChangesAsync();
         await svc.LinkIngestedAsync();
         await Assert.That(row.IngestedAt).IsNotNull();

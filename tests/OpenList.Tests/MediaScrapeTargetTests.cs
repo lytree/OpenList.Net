@@ -263,6 +263,10 @@ public class MediaScrapeTargetTests
         using var h = new Harness(includeCode: true);
         var lib = await h.SeedLibraryAsync(MediaLibraryType.Code);
         var item = await h.SeedItemAsync(lib.Id, "My Custom Clip", type: MediaLibraryType.Code);
+        // The generic harness uses a random GUID directory. Some GUIDs accidentally contain
+        // a syntactically valid code and make this deliberately no-code case nondeterministic.
+        item.DirectoryPath = "/media/movies/clip";
+        await h.Db.SaveChangesAsync();
         await h.SeedFileAsync(item.Id, "/media/movies/clip/clip.mkv");
 
         var resp = await h.Service.ScrapeItemAsync(item.Id, Admin);

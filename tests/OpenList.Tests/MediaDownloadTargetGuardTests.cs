@@ -232,8 +232,15 @@ public class MediaDownloadTargetGuardTests
             db.MediaItems.Add(item);
             await db.SaveChangesAsync();
             var start = transfer.EndTime!.Value.AddSeconds(1);
+            string? runtimeDigest;
+            using (var target = await scope.ServiceProvider.GetRequiredService<IOfflineMediaTargetGuard>()
+                .CaptureAsync(id, req.Path, default))
+                runtimeDigest = target.RootRuntimeDigest;
+            await Assert.That(runtimeDigest).IsNotNull();
             db.MediaScanLogs.Add(new MediaScanLog { LibraryId = id, RunId = "qa-receipt-full", Scope = "full",
                 RootIdentity = auth!.RootIdentity, RootVersion = auth.RootVersion,
+                RootCoverageJson = MediaRootCoverageProof.Encode([new($"primary:{id}", auth.RootPath, auth.RootIdentity!,
+                    auth.RootVersion, auth.RootConfigurationDigest!, runtimeDigest!)]),
                 Coverage = "complete", StartedAt = start, FinishedAt = start.AddSeconds(1) });
             db.MediaFiles.Add(new MediaFile { ItemId = item.Id, Path = req.Path + "/sample.mp4", Size = 3,
                 Availability = MediaAvailability.Available, LastVerifiedRunId = "qa-receipt-full" });
@@ -315,9 +322,11 @@ public class MediaDownloadTargetGuardTests
         var legacy = old with { RootIdentity = null, RootVersion = 0 };
         await Assert.ThrowsAsync<OfflineMediaTargetConflictException>(() => guard.AcquireAsync(pending.Id, old.TargetPath, legacy, default));
         OfflineMediaTarget current;
+        string? currentRuntime;
         using (var grant = await guard.CaptureAsync(id, old.TargetPath, default))
         {
             current = grant.Authorization;
+            currentRuntime = grant.RootRuntimeDigest;
             await Assert.That(current.RootIdentity).IsEqualTo(old.RootIdentity);
             await Assert.That(current.RootVersion).IsEqualTo(2L);
         }
@@ -337,8 +346,15 @@ public class MediaDownloadTargetGuardTests
         await Assert.That(completed!.Coverage).IsEqualTo("complete");
         await Assert.That(completed.RootIdentity).IsEqualTo(current.RootIdentity);
         await Assert.That(completed.RootVersion).IsEqualTo(current.RootVersion);
-        await Assert.That(MediaTransferReceipt.IsVerifiedScan(completed, id, completed.StartedAt.AddSeconds(-1), current)).IsTrue();
-        await Assert.That(MediaTransferReceipt.IsVerifiedScan(completed, id, completed.StartedAt.AddSeconds(-1), old)).IsFalse();
+        await Assert.That(current.RootConfigurationDigest).IsNotNull();
+        await Assert.That(currentRuntime).IsNotNull();
+        await Assert.That(completed.RootCoverageJson).IsNotNull();
+        await Assert.That(MediaTransferReceipt.IsVerifiedScan(completed, id, completed.StartedAt.AddSeconds(-1), current, currentRuntime)).IsTrue();
+        await Assert.That(MediaTransferReceipt.IsVerifiedScan(completed, id, completed.StartedAt.AddSeconds(-1), old, currentRuntime)).IsFalse();
+        await Assert.That(MediaTransferReceipt.IsVerifiedScan(completed, id, completed.StartedAt.AddSeconds(-1), current,
+            new string('F', 64))).IsFalse();
+        await Assert.ThrowsAsync<OfflineMediaTargetConflictException>(() => guard.AcquireAsync(pending.Id, current.TargetPath,
+            current with { RootConfigurationDigest = null }, default));
 
         // Explicit deletion/re-creation at the same path must never confer the prior root identity.
         for (var i = 0; i < 50 && (await scanner.GetProgressAsync(id)).Data?.State == "running"; i++) await Task.Delay(100);
@@ -367,7 +383,7 @@ public class MediaDownloadTargetGuardTests
         OpenListDbContext Open()
         {
             var builder = new DbContextOptionsBuilder<OpenListDbContext>();
-            if (pg == null) builder.UseSqlite($"Data Source={sqlite}", o => o.MigrationsAssembly("OpenList.Migrations.Sqlite"));
+            if (pg == null) builder.UseSqlite($"Data Source={sqlite};Pooling=False", o => o.MigrationsAssembly("OpenList.Migrations.Sqlite"));
             else builder.UseNpgsql(pg, o => o.MigrationsAssembly("OpenList.Migrations.Postgres"));
             return new OpenListDbContext(builder.Options, new OpenList.Core.Configuration.DatabaseConfig { Type = pg == null ? "sqlite" : "postgres" });
         }
@@ -387,7 +403,7 @@ public class MediaDownloadTargetGuardTests
                     Payload = TaskRecoveryJson.Serialize(new OfflineTransferPayload
                     {
                         DestPath = "/qa/parent/movie",
-                        MediaTarget = new OfflineMediaTarget(library, "/qa/parent", "/qa/parent/movie", "synthetic", lib.RootIdentity, lib.RootVersion)
+                        MediaTarget = new OfflineMediaTarget(library, "/qa/parent", "/qa/parent/movie", "synthetic", lib.RootIdentity, lib.RootVersion, new string('A', 64))
                     })
                 });
                 await db.SaveChangesAsync();

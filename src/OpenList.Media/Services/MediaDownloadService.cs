@@ -127,6 +127,8 @@ public sealed class MediaDownloadService : IMediaDownloadService
             Path = directory,
             MediaLibraryId = library.Id,
             MediaMountIdentity = targetLease?.Authorization.MountIdentity,
+            MediaRootConfigurationDigest = targetLease?.Authorization.RootConfigurationDigest,
+            MediaRootRuntimeDigest = targetLease?.RootRuntimeDigest,
             Tool = req.Tool,
             // 下载完成后删临时文件：媒体库要的是产物，不是工具的工作目录。
             DeletePolicy = OfflineDownloadService.DeleteOnUploadSucceed,

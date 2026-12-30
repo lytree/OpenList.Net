@@ -79,7 +79,7 @@ public sealed class StorageRuntimeSnapshot
 /// <summary>配置中已启用的存储挂载（用于扫描范围核对）。</summary>
 /// <param name="StorageId">存储 id。</param>
 /// <param name="MountPath">挂载路径。</param>
-public sealed record ConfiguredMount(long StorageId, string MountPath);
+public sealed record ConfiguredMount(long StorageId, string MountPath, string? ConfigurationIdentity = null);
 
 /// <summary>挂载范围快照中的单个挂载点。</summary>
 /// <param name="StorageId">存储 id。</param>
@@ -103,6 +103,11 @@ public static class MountScopeStates
 /// </summary>
 public sealed class MountScopeSnapshot
 {
+    // Process-local generations repeat after restart; a snapshot must never cross epochs.
+    public string? RuntimeEpoch { get; init; }
+    // Opaque digests; no mount driver settings or credentials are persisted in media logs.
+    public string? ConfigurationDigest { get; init; }
+    public string? RuntimeDigest { get; init; }
     /// <summary>被检查的根路径。</summary>
     public string RootPath { get; set; } = "/";
     /// <summary>抓取结果：ok / submount_missing。</summary>

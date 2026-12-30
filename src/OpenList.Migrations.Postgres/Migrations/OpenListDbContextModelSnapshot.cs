@@ -2241,6 +2241,9 @@ namespace OpenList.Migrations.Postgres.Migrations
                     b.Property<int>("ReviewCount")
                         .HasColumnType("integer");
 
+                    b.Property<string>("RootCoverageJson")
+                        .HasColumnType("text");
+
                     b.Property<string>("RootIdentity")
                         .HasColumnType("text")
                         .HasJsonPropertyName("root_identity");

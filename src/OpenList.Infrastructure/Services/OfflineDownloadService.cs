@@ -95,7 +95,9 @@ public sealed class OfflineDownloadService : IOfflineDownloadService, IOfflineDo
                 var policy = policyScope.ServiceProvider.GetService<IOfflineMediaTargetGuard>()
                     ?? throw new OfflineMediaTargetConflictException();
                 captured = await policy.CaptureAsync(libraryId, req.Path, ct);
-                if (req.MediaMountIdentity != null && captured.Authorization.MountIdentity != req.MediaMountIdentity)
+                if (req.MediaMountIdentity != null && captured.Authorization.MountIdentity != req.MediaMountIdentity ||
+                    req.MediaRootConfigurationDigest != null && captured.Authorization.RootConfigurationDigest != req.MediaRootConfigurationDigest ||
+                    req.MediaRootRuntimeDigest != null && captured.RootRuntimeDigest != req.MediaRootRuntimeDigest)
                 {
                     captured.Dispose();
                     captured = null;

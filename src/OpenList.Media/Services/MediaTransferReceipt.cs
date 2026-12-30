@@ -24,6 +24,7 @@ internal static class MediaTransferReceipt
         var payload = TaskRecoveryJson.Deserialize<OfflineTransferPayload>(child.Payload);
         if (payload?.MediaTarget is not { } grant || payload.DestPath != target || payload.OwnerId != child.OwnerId ||
             grant.LibraryId != libraryId || grant.TargetPath != target || string.IsNullOrWhiteSpace(grant.MountIdentity) ||
+            !HasCoverageGrant(grant) ||
             payload.Files is not { Count: > 0 } || payload.Files.Any(f => f == null || f.Size < 0 ||
                 !OfflineMediaTargetPath.IsSafeRelative(f.Relative)) ||
             payload.Files.Select(f => f.Relative).Distinct(StringComparer.OrdinalIgnoreCase).Count() != payload.Files.Count ||
@@ -76,7 +77,7 @@ internal static class MediaTransferReceipt
         }
         else return false;
         if (grant == null || grant.LibraryId != libraryId || grant.TargetPath != path ||
-            string.IsNullOrWhiteSpace(grant.MountIdentity)) return false;
+            string.IsNullOrWhiteSpace(grant.MountIdentity) || !HasCoverageGrant(grant)) return false;
         if (OfflineDownloadCatalog.IsTransferType(task.Type))
         {
             if (task.DedupeKey is not { } key || !key.StartsWith("transfer:", StringComparison.Ordinal)) return false;
@@ -100,9 +101,16 @@ internal static class MediaTransferReceipt
         catch (OfflineMediaTargetConflictException) { return false; }
     }
 
-    internal static bool IsVerifiedScan(MediaScanLog log, long libraryId, DateTimeOffset after, OfflineMediaTarget grant) =>
+    private static bool HasCoverageGrant(OfflineMediaTarget grant) => grant.LibraryId == 0
+        ? grant.RootConfigurationDigest == null
+        : MediaRootCoverageProof.ValidDigest(grant.RootConfigurationDigest);
+
+    internal static bool IsVerifiedScan(MediaScanLog log, long libraryId, DateTimeOffset after, OfflineMediaTarget grant,
+        string? currentRootRuntimeDigest = null) =>
         grant.LibraryId == libraryId && MediaRootPath.HasValidIdentity(grant.RootIdentity, grant.RootVersion) &&
         log.RootIdentity == grant.RootIdentity && log.RootVersion == grant.RootVersion &&
+        MediaRootCoverageProof.Matches(log, grant.RootPath, grant.RootIdentity, grant.RootVersion,
+            grant.RootConfigurationDigest, currentRootRuntimeDigest) &&
         log.LibraryId == libraryId && !string.IsNullOrEmpty(log.RunId) && log.Scope == "full" &&
         log.Coverage == "complete" && string.IsNullOrEmpty(log.Error) &&
         log.FinishedAt is { } finished && finished >= log.StartedAt && log.StartedAt > after;

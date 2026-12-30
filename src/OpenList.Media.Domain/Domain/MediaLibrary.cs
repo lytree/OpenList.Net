@@ -109,6 +109,8 @@ public sealed class MediaScanLog
     /// <summary>Primary-root identity/version actually traversed; legacy logs deliberately remain null.</summary>
     [JsonPropertyName("root_identity")] public string? RootIdentity { get; set; }
     [JsonPropertyName("root_version")] public long? RootVersion { get; set; }
+    /// <summary>Per-root completed traversal evidence. Never synthesize this for legacy logs.</summary>
+    [JsonIgnore] public string? RootCoverageJson { get; set; }
     public string? Scope { get; set; }
     public string? Coverage { get; set; }
     public string? FailureCode { get; set; }

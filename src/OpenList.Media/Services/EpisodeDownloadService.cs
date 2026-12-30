@@ -216,7 +216,7 @@ internal sealed class EpisodeDownloadService(OpenListDbContext db, IResourceSear
         {
             j.ExpectedRunId = log.RunId;
             if (log.FinishedAt == null) return "verifying";
-            if (!MediaTransferReceipt.IsVerifiedScan(log, j.LibraryId, transfer.EndTime!.Value, payload.MediaTarget!)) return "scan_failed";
+            if (!MediaTransferReceipt.IsVerifiedScan(log, j.LibraryId, transfer.EndTime!.Value, payload.MediaTarget!, grant?.RootRuntimeDigest)) return "scan_failed";
             if (!await db.MediaItems.AsNoTracking().AnyAsync(i => i.Id == j.ItemId && i.LibraryId == j.LibraryId, ct)) return "review_task";
             var files = await db.MediaFiles.AsNoTracking().Where(f => f.ItemId == j.ItemId &&
                 f.LastVerifiedRunId == log.RunId && f.Availability == MediaAvailability.Available).ToListAsync(ct);

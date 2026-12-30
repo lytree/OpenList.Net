@@ -54,9 +54,15 @@ internal sealed class MediaDownloadTargetGuard(IServiceScopeFactory scopes, Moun
                 !mount.CanUpload(path) || mount.Root.MountedPaths.Any(p =>
                     p.ToString() != path && MediaActiveRootResolver.ContainsIgnoringCase(path, p.ToString())))
                 throw new OfflineMediaTargetConflictException();
-            var target = new OfflineMediaTarget(libraryId, root?.Path ?? "", path, identity, root?.Identity, root?.Version ?? 0);
+            var rootScope = root == null ? null : mount.CaptureScope(root.Path, configured);
+            if (rootScope != null && (rootScope.State != MountScopeStates.Ok ||
+                !MediaRootCoverageProof.ValidDigest(rootScope.ConfigurationDigest) ||
+                !MediaRootCoverageProof.ValidDigest(rootScope.RuntimeDigest)))
+                throw new OfflineMediaTargetConflictException();
+            var target = new OfflineMediaTarget(libraryId, root?.Path ?? "", path, identity, root?.Identity,
+                root?.Version ?? 0, rootScope?.ConfigurationDigest);
             if (expected != null && expected != target) throw new OfflineMediaTargetConflictException();
-            var result = new Lease(scope, lease, db, mount, snapshot, target);
+            var result = new Lease(scope, lease, db, mount, snapshot, rootScope, target);
             await result.ValidateAsync(ct);
             return result;
         }
@@ -68,18 +74,21 @@ internal sealed class MediaDownloadTargetGuard(IServiceScopeFactory scopes, Moun
     private static async Task<List<ConfiguredMount>> ConfiguredAsync(OpenListDbContext db, string path, CancellationToken ct)
     {
         var rows = await db.Storages.AsNoTracking()
-            .Select(s => new { s.Id, s.MountPath, s.Disabled }).ToListAsync(ct);
+            .Select(s => new { s.Id, s.MountPath, s.Disabled, s.Driver, s.Addition }).ToListAsync(ct);
         if (!rows.Any(s => !s.Disabled && MediaActiveRootResolver.ContainsIgnoringCase(s.MountPath, path)) ||
             rows.Any(s => !s.MountPath.Equals(path, StringComparison.OrdinalIgnoreCase) &&
                 MediaActiveRootResolver.ContainsIgnoringCase(path, s.MountPath)))
             throw new OfflineMediaTargetConflictException();
-        return rows.Where(s => !s.Disabled).Select(s => new ConfiguredMount(s.Id, s.MountPath)).ToList();
+        return rows.Where(s => !s.Disabled).Select(s => new ConfiguredMount(s.Id, s.MountPath,
+            MountService.ConfiguredIdentity(s.Id, s.MountPath, s.Driver, s.Addition))).ToList();
     }
 
     private sealed class Lease(IServiceScope scope, MediaRootOwnershipLease rootsLease, OpenListDbContext db,
-        MountService mount, MountScopeSnapshot snapshot, OfflineMediaTarget authorization) : IOfflineMediaTargetLease
+        MountService mount, MountScopeSnapshot snapshot, MountScopeSnapshot? rootScope,
+        OfflineMediaTarget authorization) : IOfflineMediaTargetLease
     {
         public OfflineMediaTarget Authorization => authorization;
+        public string? RootRuntimeDigest => rootScope?.RuntimeDigest;
         public async Task ValidateAsync(CancellationToken ct)
         {
             var roots = await MediaActiveRootResolver.CaptureAsync(db, ct);
@@ -87,6 +96,7 @@ internal sealed class MediaDownloadTargetGuard(IServiceScopeFactory scopes, Moun
                 authorization.RootPath, authorization.RootIdentity, authorization.RootVersion);
             var configured = await ConfiguredAsync(db, authorization.TargetPath, ct);
             if (!ownerOk || mount.ValidateScope(snapshot, configured).State != MountScopeStates.Ok ||
+                rootScope != null && mount.ValidateScope(rootScope, configured).State != MountScopeStates.Ok ||
                 mount.UploadIdentity(authorization.TargetPath) != authorization.MountIdentity ||
                 !mount.CanUpload(authorization.TargetPath) ||
                 mount.Root.MountedPaths.Any(p => p.ToString() != authorization.TargetPath &&

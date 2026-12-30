@@ -1333,7 +1333,7 @@ public class MediaRssServiceTests
             Type = type, State = state, OwnerId = User.SystemUserId, EndTime = candidate.CreatedAt.AddSeconds(-1),
             Payload = TaskRecoveryJson.Serialize(new OfflineTransferPayload {
                 OwnerId = User.SystemUserId, DestPath = candidate.StageDirectory!,
-                MediaTarget = new OfflineMediaTarget(lib, root?.Path ?? "", candidate.StageDirectory!, "synthetic-mount", root?.RootIdentity, root?.RootVersion ?? 0),
+                MediaTarget = new OfflineMediaTarget(lib, root?.Path ?? "", candidate.StageDirectory!, "synthetic-mount", root?.RootIdentity, root?.RootVersion ?? 0, root == null ? null : new string('A', 64)),
                 Files = videos }) });
         foreach (var v in videos)
             ctx.TaskItems.Add(new TaskItem { TaskId = "transfer-1", RelativePath = v.Relative, Stage = "Completed",
@@ -1348,6 +1348,8 @@ public class MediaRssServiceTests
         var root = await ctx.MediaLibraries.AsNoTracking().SingleAsync(l => l.Id == libraryId);
         ctx.MediaScanLogs.Add(new MediaScanLog { LibraryId = libraryId, RunId = run, Scope = "full",
             RootIdentity = root.RootIdentity, RootVersion = root.RootVersion,
+            RootCoverageJson = MediaRootCoverageProof.Encode([new($"primary:{libraryId}", root.Path, root.RootIdentity,
+                root.RootVersion, new string('A', 64), new string('B', 64))]),
             Coverage = "complete", StartedAt = fed.Time.UtcNow.AddSeconds(-1), FinishedAt = fed.Time.UtcNow });
         var files = await ctx.MediaFiles.Where(f => ctx.MediaItems.Any(i => i.Id == f.ItemId && i.LibraryId == libraryId)).ToListAsync();
         foreach (var f in files) { f.Availability = MediaAvailability.Available; f.LastVerifiedRunId = run; }

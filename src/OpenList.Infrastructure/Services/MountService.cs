@@ -36,6 +36,7 @@ public sealed class MountService : IDisposable, IAsyncDisposable
     /// <summary>已挂载路径（规整后）→ 挂载元数据（存储键 / 代次）。</summary>
     private readonly Dictionary<string, MountMeta> _mountMeta = new(StringComparer.OrdinalIgnoreCase);
     private long _generation;
+    private readonly string _runtimeEpoch = Guid.NewGuid().ToString("N");
 
     /// <summary>Opaque stable identity of the currently mounted upload driver.</summary>
     public string? UploadIdentity(string path) =>
@@ -243,12 +244,8 @@ public sealed class MountService : IDisposable, IAsyncDisposable
                     // 路径归属校验：同一路径已被另一个存储抢先挂上时同样作废。
                     if (!_mountMeta.TryGetValue(mountPath, out var occupied) || occupied.StorageKey == key)
                     {
-                        var identity = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new
-                        {
-                            storage.Id, storage.MountPath, storage.Driver, storage.Addition
-                        });
-                        _uploadIdentities.AddOrUpdate(driver, Convert.ToHexString(
-                            System.Security.Cryptography.SHA256.HashData(identity)));
+                        _uploadIdentities.AddOrUpdate(driver, ConfiguredIdentity(storage.Id, storage.MountPath,
+                            storage.Driver, storage.Addition));
                         _root.Mount(new UPath(mountPath), driver.System);
                         _mounted[mountPath] = driver;
                         _mountMeta[mountPath] = new MountMeta(key, storage.Id, mountPath, generation);
@@ -398,7 +395,9 @@ public sealed class MountService : IDisposable, IAsyncDisposable
         var root = NormalizePathString(rootPath);
         var relevant = RelevantConfigured(root, configured);
         var mounts = new List<MountScopeEntry>();
+        var identities = new List<string>();
         string? failurePath = null;
+        string? configurationDigest = null, runtimeDigest = null;
 
         lock (_sync)
         {
@@ -419,12 +418,32 @@ public sealed class MountService : IDisposable, IAsyncDisposable
                     continue;
                 }
                 mounts.Add(new MountScopeEntry(mount.StorageId, mount.MountPath, rec!.Generation));
+                if (_mounted.TryGetValue(mount.MountPath, out var driver) && _uploadIdentities.TryGetValue(driver, out var identity) &&
+                    (mount.ConfigurationIdentity == null || mount.ConfigurationIdentity == identity))
+                    identities.Add(identity);
+            }
+            if (failurePath == null && mounts.Count > 0 && identities.Count == mounts.Count &&
+                ActualPathsMatch(root, relevant))
+            {
+                configurationDigest = ScopeHash(new
+                {
+                    Version = 1, Root = root,
+                    Mounts = mounts.Select((m, i) => new { m.StorageId, m.MountPath, Identity = identities[i] }).ToArray()
+                });
+                runtimeDigest = ScopeHash(new
+                {
+                    Version = 1, Epoch = _runtimeEpoch, Configuration = configurationDigest,
+                    Generations = mounts.Select(m => m.Generation).ToArray()
+                });
             }
         }
 
         return new MountScopeSnapshot
         {
             RootPath = root,
+            RuntimeEpoch = _runtimeEpoch,
+            ConfigurationDigest = configurationDigest,
+            RuntimeDigest = runtimeDigest,
             State = failurePath is null ? MountScopeStates.Ok : MountScopeStates.SubmountMissing,
             FailurePath = failurePath,
             Mounts = mounts,
@@ -441,6 +460,8 @@ public sealed class MountService : IDisposable, IAsyncDisposable
     {
         if (snapshot.State != MountScopeStates.Ok)
             return new MountScopeValidation { State = snapshot.State, Path = snapshot.FailurePath };
+        if (snapshot.RuntimeEpoch != _runtimeEpoch)
+            return new MountScopeValidation { State = MountScopeStates.SourceChanged, Path = snapshot.RootPath };
 
         var relevantNow = RelevantConfigured(snapshot.RootPath, configuredNow);
         if (!SameMountSet(snapshot.Configured, relevantNow))
@@ -464,6 +485,8 @@ public sealed class MountService : IDisposable, IAsyncDisposable
                 if (!currentlyMounted)
                     return new MountScopeValidation { State = MountScopeStates.SubmountMissing, Path = entry.MountPath };
             }
+            if (snapshot.ConfigurationDigest != null && !ActualPathsMatch(snapshot.RootPath, relevantNow))
+                return new MountScopeValidation { State = MountScopeStates.SourceChanged, Path = snapshot.RootPath };
         }
 
         return MountScopeValidation.Ok;
@@ -553,7 +576,7 @@ public sealed class MountService : IDisposable, IAsyncDisposable
     {
         if (configured.Count == 0) return [];
         return configured
-            .Select(c => new ConfiguredMount(c.StorageId, NormalizePathString(c.MountPath)))
+            .Select(c => new ConfiguredMount(c.StorageId, NormalizePathString(c.MountPath), c.ConfigurationIdentity))
             .Where(c => root == "/" || c.MountPath == "/"
                 || PathEquals(root, c.MountPath)
                 || root.StartsWith(c.MountPath + "/", StringComparison.OrdinalIgnoreCase)
@@ -564,17 +587,36 @@ public sealed class MountService : IDisposable, IAsyncDisposable
             .ToList();
     }
 
+    // Called under _sync. Do not attest a root when a VFS mount has appeared without
+    // a corresponding enabled persisted configuration (or disappeared after capture).
+    private bool ActualPathsMatch(string root, IReadOnlyList<ConfiguredMount> configured)
+    {
+        var actual = _root.MountedPaths.Select(p => NormalizePathString(p.ToString()))
+            .Where(path => IsPathUnder(root, path) || IsPathUnder(path, root))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return actual.SetEquals(configured.Select(c => c.MountPath));
+    }
+
     private static bool SameMountSet(IReadOnlyList<ConfiguredMount> a, IReadOnlyList<ConfiguredMount> b)
     {
         if (a.Count != b.Count) return false;
         for (var i = 0; i < a.Count; i++)
         {
             if (a[i].StorageId != b[i].StorageId
-                || !PathEquals(NormalizePathString(a[i].MountPath), NormalizePathString(b[i].MountPath)))
+                || !PathEquals(NormalizePathString(a[i].MountPath), NormalizePathString(b[i].MountPath))
+                || a[i].ConfigurationIdentity != b[i].ConfigurationIdentity)
                 return false;
         }
         return true;
     }
+
+    // Same opaque identity for persisted storage configuration and its mounted driver.
+    // The hash format is kept byte-for-byte compatible with existing upload identities.
+    public static string ConfiguredIdentity(long id, string mountPath, string driver, string? addition) =>
+        ScopeHash(new { Id = id, MountPath = mountPath, Driver = driver, Addition = addition });
+
+    private static string ScopeHash<T>(T value) => Convert.ToHexString(
+        System.Security.Cryptography.SHA256.HashData(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(value)));
 
     private long NextGeneration() => Interlocked.Increment(ref _generation);
 

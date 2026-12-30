@@ -202,7 +202,12 @@ public class MediaBridgeApiTests
         await Assert.That(single.GetProperty("reason").GetString()).IsEqualTo("scan_failed");
         var guard = isolated.ServiceProvider.GetRequiredService<IOfflineMediaTargetGuard>();
         OfflineMediaTarget authorization;
-        using (var current = await guard.CaptureAsync(id, job.TargetPath, default)) authorization = current.Authorization;
+        string? runtimeDigest;
+        using (var current = await guard.CaptureAsync(id, job.TargetPath, default))
+        {
+            authorization = current.Authorization;
+            runtimeDigest = current.RootRuntimeDigest;
+        }
         var payload = new OfflineTransferPayload
         {
             DestPath = job.TargetPath, OwnerId = job.UserId, MediaTarget = authorization,
@@ -231,9 +236,10 @@ public class MediaBridgeApiTests
         await context.Entry(job).ReloadAsync();
         job.TargetPath = "/test/Show";
         job.ReadyAt = DateTimeOffset.UtcNow.AddMinutes(-2);
-        context.MediaScanLogs.Add(new MediaScanLog { LibraryId = id, RunId = "verified", Scope = "full",
+        var scanProof = new MediaScanLog { LibraryId = id, RunId = "verified", Scope = "full",
             RootIdentity = authorization.RootIdentity, RootVersion = authorization.RootVersion,
-            Coverage = "complete", StartedAt = DateTimeOffset.UtcNow.AddMinutes(-1), FinishedAt = DateTimeOffset.UtcNow });
+            Coverage = "complete", StartedAt = DateTimeOffset.UtcNow.AddMinutes(-1), FinishedAt = DateTimeOffset.UtcNow };
+        context.MediaScanLogs.Add(scanProof);
         var target = new MediaFile { ItemId = item, Path = "/test/Show/Show.S01E02.mp4", Size = 3,
             Availability = MediaAvailability.Available, LastVerifiedRunId = "older" };
         context.MediaFiles.Add(target);
@@ -248,6 +254,13 @@ public class MediaBridgeApiTests
         await watcher.RefreshAsync(default);
         await Assert.That(job.Stage).IsEqualTo("review_task");
         checkpoint.DestinationSize = 3;
+        job.Stage = "verifying";
+        await context.SaveChangesAsync();
+        await watcher.RefreshAsync(default);
+        await Assert.That(job.Stage).IsEqualTo("scan_failed"); // legacy scan has no root scope proof
+        scanProof.RootCoverageJson = OpenList.Media.Services.MediaRootCoverageProof.Encode([new($"primary:{id}",
+            authorization.RootPath, authorization.RootIdentity!, authorization.RootVersion,
+            authorization.RootConfigurationDigest!, runtimeDigest!)]);
         job.Stage = "verifying";
         await context.SaveChangesAsync();
         await watcher.RefreshAsync(default);

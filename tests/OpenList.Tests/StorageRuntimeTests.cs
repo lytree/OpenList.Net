@@ -57,6 +57,48 @@ public class StorageRuntimeTests
     }
 
     [Test]
+    public async Task ScopeProofSeparatesStableConfigurationFromRuntimeEpochAndGeneration()
+    {
+        DriverBase Make(Storage _) => new FakeDriver("Fake", (self, ct) =>
+        {
+            self.SetSystem(new MemoryFileSystem());
+            return Task.CompletedTask;
+        });
+        using var first = new MountService(driverFactory: Make);
+        using var second = new MountService(driverFactory: Make);
+        var storage = NewStorage(1, "/lib");
+        var configured = new List<ConfiguredMount> { new(1, "/lib",
+            MountService.ConfiguredIdentity(storage.Id, storage.MountPath, storage.Driver, storage.Addition)) };
+        await first.LoadAsync(storage);
+        await second.LoadAsync(storage);
+        var a = first.CaptureScope("/lib", configured);
+        var b = second.CaptureScope("/lib", configured);
+        await Assert.That(a.ConfigurationDigest).IsNotNull();
+        await Assert.That(a.ConfigurationDigest).IsEqualTo(b.ConfigurationDigest);
+        await Assert.That(a.RuntimeDigest).IsNotEqualTo(b.RuntimeDigest);
+        await Assert.That(second.ValidateScope(a, configured).State).IsEqualTo(MountScopeStates.SourceChanged);
+        await first.UnloadAsync("/lib");
+        await first.LoadAsync(storage);
+        var remount = first.CaptureScope("/lib", configured);
+        await Assert.That(remount.ConfigurationDigest).IsEqualTo(a.ConfigurationDigest);
+        await Assert.That(remount.RuntimeDigest).IsNotEqualTo(a.RuntimeDigest);
+        await Assert.That(first.ValidateScope(a, configured).State).IsEqualTo(MountScopeStates.SourceChanged);
+        var child = NewStorage(2, "/lib/nested");
+        await first.LoadAsync(child);
+        await Assert.That(first.CaptureScope("/lib", configured).ConfigurationDigest).IsNull();
+        await Assert.That(first.ValidateScope(remount, configured).State).IsEqualTo(MountScopeStates.SourceChanged);
+        configured.Add(new(2, "/lib/nested"));
+        var nested = first.CaptureScope("/lib", configured);
+        await Assert.That(nested.ConfigurationDigest).IsNotEqualTo(remount.ConfigurationDigest);
+        await Assert.That(first.CaptureScope("/not-mounted", configured).ConfigurationDigest).IsNull();
+        var changed = configured.ToList();
+        changed[0] = changed[0] with { ConfigurationIdentity =
+            MountService.ConfiguredIdentity(storage.Id, storage.MountPath, storage.Driver, "changed") };
+        await Assert.That(first.CaptureScope("/lib", changed).ConfigurationDigest).IsNull();
+        await Assert.That(first.ValidateScope(nested, changed).State).IsEqualTo(MountScopeStates.SourceChanged);
+    }
+
+    [Test]
     public async Task Disabled_Storage_Is_Distinguished_From_Mount_And_Access_State()
     {
         var driver = new FakeDriver("Fake", (self, _) =>
