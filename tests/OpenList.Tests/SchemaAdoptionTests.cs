@@ -86,6 +86,10 @@ public class SchemaAdoptionTests
         await Assert.That(verdict[item.Id].Disposition).IsEqualTo(MediaRetentionDisposition.Protected);
         await Assert.That((await reopened.MediaScanLogs.SingleAsync()).MissingCount).IsEqualTo(1);
         reopened.Users.Add(new User { Username = "restore-test" });
+        var rootLibrary = new MediaLibrary { Name = "Root draft fixture", Path = "/restore-test/primary", Private = true };
+        reopened.MediaLibraries.Add(rootLibrary);
+        await reopened.SaveChangesAsync();
+        reopened.MediaLibraryRootDrafts.Add(new() { LibraryId = rootLibrary.Id, Path = "/restore-test/additional", CreatedAt = DateTimeOffset.UtcNow });
         reopened.Add(new MediaDecision { UserId = 1, RequestId = "saved", Input = "{}", Result = "{}" });
         await reopened.SaveChangesAsync();
         var config = new DatabaseConfig { Type = pg == null ? "sqlite" : "postgres" };
@@ -93,11 +97,15 @@ public class SchemaAdoptionTests
         using var archive = new MemoryStream();
         await backup.ExportAsync(archive, null);
         await reopened.Set<MediaDecision>().ExecuteDeleteAsync();
+        await reopened.MediaLibraryRootDrafts.ExecuteDeleteAsync();
         archive.Position = 0;
         var safety = Path.Combine(Path.GetTempPath(), schema);
         await backup.RestoreAsync(archive, null, safety);
         await using var restored = Open();
         await Assert.That((await restored.Set<MediaDecision>().SingleAsync()).RequestId).IsEqualTo("saved");
+        await Assert.That((await restored.MediaLibraryRootDrafts.SingleAsync()).LibraryId).IsEqualTo(rootLibrary.Id);
+        await Assert.That((await restored.MediaLibraryRootDrafts.SingleAsync()).Path).IsEqualTo("/restore-test/additional");
+        await Assert.That((await restored.MediaLibraries.FindAsync(rootLibrary.Id))!.Path).IsEqualTo("/restore-test/primary");
         await Assert.That((await restored.Set<MediaMaintenanceEvidence>().SingleAsync()).ItemId).IsEqualTo(item.Id);
         restored.Add(new MediaDecision { UserId = 1, RequestId = "after", Input = "{}", Result = "{}" });
         await restored.SaveChangesAsync();

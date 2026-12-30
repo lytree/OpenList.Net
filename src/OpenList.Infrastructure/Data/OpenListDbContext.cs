@@ -62,6 +62,7 @@ public sealed class OpenListDbContext : DbContext
     public DbSet<WebAuthnCredential> AuthnCredentials => Set<WebAuthnCredential>();
     /// <summary>媒体库表。</summary>
     public DbSet<MediaLibrary> MediaLibraries => Set<MediaLibrary>();
+    public DbSet<MediaLibraryRootDraft> MediaLibraryRootDrafts => Set<MediaLibraryRootDraft>();
     /// <summary>媒体库扫描历史表。</summary>
     public DbSet<MediaScanLog> MediaScanLogs => Set<MediaScanLog>();
     /// <summary>媒体条目表。</summary>

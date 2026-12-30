@@ -29,6 +29,14 @@ internal static class MediaModelConfiguration
             e.HasIndex(l => l.Path).IsUnique();
             e.Ignore(l => l.ScrapeRules);
         });
+        b.Entity<MediaLibraryRootDraft>(e =>
+        {
+            e.ToTable(prefix + "media_library_root_drafts");
+            e.HasKey(r => r.Id);
+            e.HasIndex(r => r.Path).IsUnique();
+            e.HasIndex(r => r.LibraryId);
+            e.HasOne<MediaLibrary>().WithMany().HasForeignKey(r => r.LibraryId).OnDelete(DeleteBehavior.Cascade);
+        });
         b.Entity<MediaOperation>(e =>
         {
             e.ToTable(prefix + "media_operations");

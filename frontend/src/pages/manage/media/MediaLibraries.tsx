@@ -1,3 +1,4 @@
+import LibraryRootDraftDialog from "./LibraryRootDraftDialog"
 import SeriesFolderDialog from "./SeriesFolderDialog"
 import { useRouter } from "vue-router"
 import { defineComponent, computed, onMounted, onUnmounted, reactive, ref } from "vue"
@@ -93,6 +94,7 @@ export default defineComponent({
     const router = useRouter()
 
     const seriesLibrary = ref<MediaLibrary>()
+    const rootLibrary = ref<MediaLibrary>()
     const rows = ref<MediaLibrary[]>([])
     const tasks = ref<MediaScanTask[]>([])
     const scrapes = ref<MediaScrapeStatus[]>([])
@@ -346,6 +348,7 @@ export default defineComponent({
 
     return () => (
       <div class="ol-manage-page">
+        {rootLibrary.value && <LibraryRootDraftDialog id={rootLibrary.value.id} name={rootLibrary.value.name} onClose={() => rootLibrary.value = undefined} />}
         {seriesLibrary.value && <SeriesFolderDialog id={seriesLibrary.value.id} root={seriesLibrary.value.path}
           name={seriesLibrary.value.name} onChanged={load} onClose={() => seriesLibrary.value = undefined} />}
         <UiCard shadow="never">
@@ -413,13 +416,14 @@ export default defineComponent({
                 },
               }}
             </VexColumn>
-            {user.isLogin && <VexColumn label={t("manage.sidemenu.settings")} width={246}>
+            {user.isLogin && <VexColumn label={t("manage.sidemenu.settings")} width={315}>
               {{
                 default: ({ row }) => {
                   const r = row as MediaLibrary
                   return (
                     <div class="ol-manage-row-ops">
                       <UiButton size="small" onClick={() => router.push({ name: "manage-media-policy", query: { library: r.id } })}>{t("media.profile")}</UiButton>
+                      <UiButton size="small" onClick={() => rootLibrary.value = r}>{t("media.manage.root_title")}</UiButton>
                       <UiButton size="small" disabled={taskOf(r)?.state === "running"} onClick={() => seriesLibrary.value = r}>{t("media.manage.series_folders")}</UiButton>
                     </div>
                   )

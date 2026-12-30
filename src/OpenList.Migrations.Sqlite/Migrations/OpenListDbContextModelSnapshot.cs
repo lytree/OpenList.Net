@@ -1489,6 +1489,32 @@ namespace OpenList.Migrations.Sqlite.Migrations
                     b.ToTable("x_media_libraries", (string)null);
                 });
 
+            modelBuilder.Entity("OpenList.Media.Domain.MediaLibraryRootDraft", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("LibraryId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Path")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("LibraryId");
+
+                    b.HasIndex("Path")
+                        .IsUnique();
+
+                    b.ToTable("x_media_library_root_drafts", (string)null);
+                });
+
             modelBuilder.Entity("OpenList.Media.Domain.MediaMaintenanceEvidence", b =>
                 {
                     b.Property<long>("Id")
@@ -2602,6 +2628,15 @@ namespace OpenList.Migrations.Sqlite.Migrations
                     b.HasOne("OpenList.Media.Domain.MediaFile", null)
                         .WithOne()
                         .HasForeignKey("OpenList.Media.Domain.MediaDisplaySuppression", "FileId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("OpenList.Media.Domain.MediaLibraryRootDraft", b =>
+                {
+                    b.HasOne("OpenList.Media.Domain.MediaLibrary", null)
+                        .WithMany()
+                        .HasForeignKey("LibraryId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });

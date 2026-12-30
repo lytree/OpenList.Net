@@ -9,7 +9,9 @@ internal static class MediaManagementEndpoints
     internal static void MapMediaManagement(this RouteGroupBuilder media)
     {
         var manage = media.MapGroup("/manage").RequireAuthorization("admin").WithTags("MediaManagement");
-        LibraryManagementEndpoints.MapLibraryManagement(manage.MapGroup("/library"));
+        var library = manage.MapGroup("/library");
+        LibraryManagementEndpoints.MapLibraryManagement(library);
+        library.MapLibraryRootDrafts();
         MediaBridgeEndpoints.MapAssociationRoutes(manage.MapGroup("/association"));
         LibraryProfileEndpoints.MapProfileManagement(manage.MapGroup("/profile"));
         CleanupEndpoints.MapCleanupRoutes(manage.MapGroup("/cleanup"));
