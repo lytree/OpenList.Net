@@ -42,6 +42,7 @@ public static class MediaEndpoints
             var path = http.Request.Path;
             if ((!path.StartsWithSegments("/api/media/manage") && HttpMethods.IsGet(http.Request.Method) && !path.StartsWithSegments("/api/media/libraries")
                 && !path.StartsWithSegments("/api/media/cleanup") && !path.StartsWithSegments("/api/media/tasks"))
+                || path.StartsWithSegments("/api/media/manage/review/queue")
                 || path.StartsWithSegments("/api/media/items/query")
                 || path.StartsWithSegments("/api/media/playback"))
             {
@@ -75,9 +76,9 @@ public static class MediaEndpoints
         g.MapRssEndpoints();       // RSS 订阅入库（0.9.4）
         g.MapResourceSearchEndpoints(); // 找资源：按关键词搜索引站
         g.MapMediaBridge();
-        g.MapCleanupEndpoints();   // 孤儿 / 重复 / 单条删除 / 回收站
+        g.MapMediaManagement();    // canonical administrator routes
         g.MapTagEndpoints();       // 自定义标签：列表 / 新建 / 删除 / 合并 / 条目标签
-        g.MapReviewEndpoints();    // 元数据复核：低置信度列表 / 人工修正
+        g.MapLegacyMediaManagement(); // migrated aliases, shared handlers
         g.MapSubtitleEndpoints();  // 字幕搜索与写回
         g.MapDanmakuEndpoints();   // 弹幕：目录内文件读取与手动在线拉取
 

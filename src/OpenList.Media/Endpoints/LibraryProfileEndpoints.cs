@@ -18,12 +18,10 @@ internal static class LibraryProfileEndpoints
 
     internal static void MapLibraryProfiles(this RouteGroupBuilder g)
     {
-        MapProfileManagement(g); // legacy administrator contracts retained
-        MapProfileManagement(g.MapGroup("/manage/profile").WithTags("MediaProfile").RequireAuthorization("admin"));
         MapPublicProfileViews(g); // public preferences/filters/visible fields only
     }
 
-    private static void MapProfileManagement(RouteGroupBuilder g)
+    internal static void MapProfileManagement(RouteGroupBuilder g)
     {
         g.MapGet("/libraries/{id:long}/sources", async (long id, OpenListDbContext db, CancellationToken ct) =>
         {

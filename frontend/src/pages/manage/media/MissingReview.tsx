@@ -1,5 +1,6 @@
 import { defineComponent, ref, watch } from "vue"
-import { readMedia, writeMedia, requestKey, type Issue, type Missing } from "~/api/media/workflow"
+import { readMedia, writeMedia, requestKey, type Issue } from "~/api/media/workflow"
+import { mediaListMissing, mediaPreviewMissing, mediaConfirmMissing, type Missing } from "~/api/media/cleanup"
 import { mediaScanLibrary, mediaScrapeItem, mediaRetryRssCandidate, mediaControlOperation } from "~/api/media"
 import { confirm, toast, UiButton } from "~/ui"
 import { t } from "~/i18n"
@@ -16,7 +17,7 @@ export default defineComponent({
       selected.value = []
       rows.value = []
       total.value = 0
-      const result = await readMedia<{total:number; content:Missing[]}>(`cleanup/missing?libraryId=${props.library}&disposition=${filter.value}&page=${page.value}&perPage=20`)
+      const result = await mediaListMissing(props.library, filter.value, page.value, 20)
       if (generation !== ticket) return
       if (result.code !== 200 || !result.data) return toast.error(result.message)
       rows.value = result.data.content
@@ -28,14 +29,13 @@ export default defineComponent({
       const body = { libraryId: props.library, action, targets }
       busy.value = true
       try {
-        const plan = await writeMedia<{previewId:string; executable:number; rows:Missing[]}>("cleanup/missing/preview", body)
+        const plan = await mediaPreviewMissing(body)
         if (ticket !== generation) return
         if (plan.code !== 200 || !plan.data) return toast.error(plan.message)
         const description = t("media.flow.review_count", { count: plan.data.executable, files: plan.data.rows.reduce((n,r) => n+r.fileCount,0) })
           + "\n" + plan.data.rows.map(r => r.path + " " + r.reasons.map(reason => t("media.retention." + reason)).join(", ")).join("\n")
         if (!await confirm({title: t("media.flow." + action), description, danger: action === "remove"}) || ticket !== generation) return
-        const resp = await writeMedia<{removed:number; kept:number; skipped:number; rows:{targetId:number;reason?:string}[]}>(
-          "cleanup/missing/confirm", { ...body, previewId: plan.data.previewId, requestId: requestKey() })
+        const resp = await mediaConfirmMissing({ ...body, previewId: plan.data.previewId, requestId: requestKey() })
         if (!resp.data || resp.code !== 200) return toast.error(resp.message)
         toast.info(t("media.flow.result", { count: resp.data.removed + resp.data.kept, skipped: resp.data.skipped }) +
           resp.data.rows.filter(r => r.reason).map(r => " #" + r.targetId + " " + r.reason).join(", "))

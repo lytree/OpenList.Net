@@ -22,6 +22,22 @@ internal static class TagEndpoints
         g.MapGet("/tags", async (ClaimsPrincipal principal, IMediaTagService tags) =>
             Results.Ok(await tags.ListAsync(principal.ToUser()))).AllowAnonymous();
 
+        // GET /api/media/tags/{id}/items?page=&per_page= — 该标签下的可见条目
+        g.MapGet("/tags/{id:long}/items", async (long id, HttpContext ctx, ClaimsPrincipal principal, IMediaTagService tags) =>
+        {
+            var (page, perPage) = MediaQuery.Paging(ctx.Request.Query);
+            return Results.Ok(await tags.ListItemsAsync(id, page, perPage, principal.ToUser()));
+        }).AllowAnonymous();
+
+        // GET /api/media/items/{id}/tags — 条目挂的标签
+        g.MapGet("/items/{id:long}/tags", async (long id, ClaimsPrincipal principal, IMediaTagService tags) =>
+            Results.Ok(await tags.ListItemTagsAsync(id, principal.ToUser()))).AllowAnonymous();
+
+        return g;
+    }
+
+    internal static void MapTagManagement(RouteGroupBuilder g)
+    {
         // POST /api/media/tags — 新建标签 {name}（同名幂等）
         g.MapPost("/tags", async (ClaimsPrincipal principal, CreateMediaTagReq req, IMediaTagService tags) =>
             Results.Ok(await tags.CreateAsync(req.Name, principal.ToUser())));
@@ -33,17 +49,6 @@ internal static class TagEndpoints
         // POST /api/media/tags/merge — 合并 {source_ids, target_id?, name?}
         g.MapPost("/tags/merge", async (ClaimsPrincipal principal, MergeMediaTagsReq req, IMediaTagService tags) =>
             Results.Ok(await tags.MergeAsync(req, principal.ToUser())));
-
-        // GET /api/media/tags/{id}/items?page=&per_page= — 该标签下的可见条目
-        g.MapGet("/tags/{id:long}/items", async (long id, HttpContext ctx, ClaimsPrincipal principal, IMediaTagService tags) =>
-        {
-            var (page, perPage) = MediaQuery.Paging(ctx.Request.Query);
-            return Results.Ok(await tags.ListItemsAsync(id, page, perPage, principal.ToUser()));
-        }).AllowAnonymous();
-
-        // GET /api/media/items/{id}/tags — 条目挂的标签
-        g.MapGet("/items/{id:long}/tags", async (long id, ClaimsPrincipal principal, IMediaTagService tags) =>
-            Results.Ok(await tags.ListItemTagsAsync(id, principal.ToUser()))).AllowAnonymous();
 
         // POST /api/media/items/{id}/tags — 整体替换条目标签 {tags:["a","b"]}（缺失按名创建）
         g.MapPost("/items/{id:long}/tags", async (long id, ClaimsPrincipal principal, SetItemTagsReq req, IMediaTagService tags) =>
@@ -74,7 +79,5 @@ internal static class TagEndpoints
             }
             return Results.Ok(Resp<object>.Ok(new { updated }));
         });
-
-        return g;
     }
 }

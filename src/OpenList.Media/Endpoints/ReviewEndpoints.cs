@@ -12,10 +12,10 @@ namespace OpenList.Media.Endpoints;
 internal static class ReviewEndpoints
 {
     /// <summary>挂载复核接口。</summary>
-    internal static RouteGroupBuilder MapReviewEndpoints(this RouteGroupBuilder g)
+    internal static RouteGroupBuilder MapReviewRoutes(RouteGroupBuilder g, string queuePath)
     {
         // GET /api/media/review?threshold=0.75&page=&per_page= — 低置信度已匹配条目
-        g.MapGet("/review", async (HttpContext ctx, ClaimsPrincipal principal, IMediaReviewService review) =>
+        g.MapGet(queuePath, async (HttpContext ctx, ClaimsPrincipal principal, IMediaReviewService review) =>
         {
             var threshold = MediaQuery.DoubleOrNull(ctx.Request.Query, "threshold") ?? 0.75;
             var (page, perPage) = MediaQuery.Paging(ctx.Request.Query);

@@ -64,7 +64,7 @@ internal static partial class MediaBridgeEndpoints
 
     // File-level reference management. The canonical /api/media/manage/association group
     // uses the same handlers as legacy routes, including the preview and idempotency store.
-    private static void MapAssociationRoutes(RouteGroupBuilder g)
+    internal static void MapAssociationRoutes(RouteGroupBuilder g)
     {
         g.MapPost("/files/{fileId:long}/display", SetDisplayAsync);
         g.MapPost("/files/links", async (Selection input, OpenListDbContext db, CancellationToken ct) =>

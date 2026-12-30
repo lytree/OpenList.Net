@@ -53,3 +53,22 @@ M4：两数据库迁移、授权和信息泄漏矩阵、资源/媒体跨端联�
 管理员接口统一前缀 `/api/media/manage/profile`，旧 `/api/media` 路径保持相同处理器。`/libraries/{id}/profile|rules|sources`、`/extract/runs|run|preview`、`/fields/import` 与 `/extract/runs/{id}/changes|issues|{action}`、`/extract/issues/{id}/{decision}` 等属于配置与任务模块，全部通过管理员身份和既有版本控制；公开读取 preferences/filters/fields 保持原路径、原单独授权与条目可见性校验，不在管理路径创建匿名别名。前端 `profileContracts.ts` 定义共有字段与偏好契约，`profiles.ts` 使用类型化 HTTP 接口；UI 不再直接拼管理 URL。
 
 本批验收：后端 LibraryProfileApiTests 1/1（新旧别名、提取与回滚），MediaLibraryPrivacyTests 7/7，前端 76 文件、585/585 用例、类型检查及构建通过。真实 Edge 在全新隔离 SQLite 15347 已验证关联完整流程、处理策略页嵌入加载、默认离线模式、加载前后配置一致、390/1440 无页面横溢及零页面异常。后续优先迁移多根与内容分级数据、统一权限过滤，再将其余前台管理员治理动作转到后台。
+
+## 第三批：旧接口兼容层正式分离与迁移清单（2026-12-30）
+
+`src/OpenList.Media/Endpoints/Management/MediaManagementEndpoints.cs` 专门注册新管理 API，`src/OpenList.Media/Endpoints/Legacy/LegacyMediaManagementEndpoints.cs` 独立注册已迁移旧路由。两处只负责映射，关联、字段、清理、复核、标签的业务处理仍归各自模块，避免复制代码、分叉事务或 POST 重定向。新客户端统一切换到新路径；旧客户端仍按原路径直接返回原有 Resp 信封。旧接口不标删除日期，只有完成调用扫描、客户端迁移和兼容验收后才可另行评审移除。
+
+| 模块 | 标准前缀 | 已分离旧方法/路由数 | 新客户端 |
+|---|---|---:|---|
+| 文件关联 | /api/media/manage/association | 5 | association.ts |
+| 库字段配置 | /api/media/manage/profile | 13 | profiles.ts |
+| 清理、缺失、重复复核 | /api/media/manage/cleanup | 10 | cleanup.ts |
+| 人工元数据复核 | /api/media/manage/review | 3 | review.ts（items.ts 兼容导出） |
+| 标签写入 | /api/media/manage/tagging | 5 | tags.ts |
+| 合计 | | 36 | |
+
+公开标签查询、公开媒体字段/偏好查询及公开媒体播放仍原路径；不会在管理组重复注册匿名调用。复核队列原显示过滤语义保持一致；清理和关联管理保持完整管理索引范围。新旧入口均校验原业务权限、预览确认、幂等与危险操作保护。后端真实路由表审计逐个断言 36 个标准接口恰有一个对应旧别名且都不匿名，标准组策略为 admin；另在新建 SQLite 核验匿名拒绝、孤儿/重复列表同结果、人工修正及标签创建/批量操作后旧接口读取一致。
+
+此次覆盖 77 个前端测试文件、586/586 用例及 TypeScript/build；后端 11 项定向回归（2 项迁移契约、1 项关联、1 项库字段、7 项媒体可见性）通过。真实 Edge 回环15347新建隔离数据库验证关联/处理策略流程，以及清理/复核/标签页面实际请求标准 URL，创建合成标签后由原标签公开读取接口一致返回。没有执行真实媒体删除或修改正式服务。
+
+后续批次优先迁移媒体库 CRUD 和扫描控制、整理与回收站恢复操作、任务管理、RSS/剧集下载等其余管理员接口；文件门面和公开媒体查询继续原语义。逐批在兼容层登记、客户端转用类型化模块、审计路由权限/可见性/数据一致性后提交。协议、直链、播放字节流与外部客户端依赖接口不要以统一 JSON 管理风格替换。客户端通用 workflow.ts 仅保留未迁移接口的兼容调用，不为新功能扩展字符串式调用。

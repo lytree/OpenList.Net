@@ -83,6 +83,26 @@ try {
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true)
   await page.setViewportSize({width:1440,height:900})
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true)
+  const [orphanReply, duplicateReply] = await Promise.all([
+    page.waitForResponse(r=>new URL(r.url()).pathname==="/api/media/manage/cleanup/orphans"),
+    page.waitForResponse(r=>new URL(r.url()).pathname==="/api/media/manage/cleanup/duplicates"),
+    page.goto(BASE+"/@manage/media-cleanup"),
+  ])
+  assert.equal((await orphanReply.json()).code,200)
+  assert.equal((await duplicateReply.json()).code,200)
+  const [reviewReply] = await Promise.all([
+    page.waitForResponse(r=>new URL(r.url()).pathname==="/api/media/manage/review/queue"),
+    page.goto(BASE+"/@manage/media-review"),
+  ])
+  assert.equal((await reviewReply.json()).code,200)
+  await page.goto(BASE+"/@manage/tags")
+  await page.getByPlaceholder("Tag name",{exact:true}).fill("QA migrated tag")
+  const [tagReply] = await Promise.all([
+    page.waitForResponse(r=>r.request().method()==="POST" && new URL(r.url()).pathname==="/api/media/manage/tagging/tags"),
+    page.getByRole("button",{name:"Add tag",exact:true}).click(),
+  ])
+  assert.equal((await tagReply.json()).code,200)
+  assert((await api("media/tags")).some(x=>x.name==="QA migrated tag"))
   assert.deepEqual(errors,[])
-  console.log("PASS resource handoff, explicit preview/cancel, confirm, source return, visibility change, source integrity, responsive layouts, embedded processing policy (read-only) and no page errors")
+  console.log("PASS resource handoff, explicit preview/cancel, confirm, source return, visibility change, source integrity, responsive layouts, embedded processing policy, canonical cleanup/review/tagging network and no page errors")
 } finally { await browser.close() }

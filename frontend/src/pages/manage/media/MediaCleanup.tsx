@@ -1,4 +1,4 @@
-import { writeMedia } from "~/api/media/workflow"
+import { mediaPreviewDuplicate, mediaConfirmDuplicate } from "~/api/media/cleanup"
 import { computed, defineComponent, onMounted, ref, watch } from "vue"
 import { useRouter } from "vue-router"
 import {
@@ -70,14 +70,12 @@ export default defineComponent({
     const duplicates = ref<DuplicateGroup[]>([])
     const loading = ref(false)
     const keep = ref(0)
-    type Review = {token:string; permanent:boolean; keep:{title:string; path:string}; remove:{title:string; path:string; size:number; trash?:string}; unaffected:string[]}
     async function reviewCopy(remove:number) {
       if (busy.value || !keep.value || keep.value === remove) return
       const pair = { keep:keep.value, remove }
       busy.value = true
       try {
-        const route = "cleanup/duplicates/review"
-        const result = await writeMedia<Review>(route,pair)
+        const result = await mediaPreviewDuplicate(pair)
         if (result.code !== 200 || !result.data) return toast.error(result.message)
         const p = result.data
         const action = p.permanent ? "永久删除，无法恢复" : "移入回收站 "+p.remove.trash
@@ -86,7 +84,7 @@ export default defineComponent({
           "其余文件保持不变",...p.unaffected].join("\n")
         if (!window.confirm(text)) return
         if (p.permanent && !window.confirm("再次确认永久删除，无法恢复："+p.remove.path)) return
-        const done = await writeMedia(route,{...pair,token:p.token,confirmPermanent:p.permanent})
+        const done = await mediaConfirmDuplicate({...pair,token:p.token,confirmPermanent:p.permanent})
         if (done.code !== 200) return toast.error(done.message+" "+p.token)
         toast.success(action)
         keep.value = 0

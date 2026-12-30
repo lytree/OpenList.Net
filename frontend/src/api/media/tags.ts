@@ -24,11 +24,11 @@ export const mediaListTags = (): Promise<Resp<MediaTagSummary[]>> =>
 
 /** 新建标签（同名幂等）。 */
 export const mediaCreateTag = (name: string): Promise<Resp<MediaTagSummary>> =>
-  http.post<MediaTagSummary>("/media/tags", { name }) as Promise<Resp<MediaTagSummary>>
+  http.post<MediaTagSummary>("/media/manage/tagging/tags", { name }) as Promise<Resp<MediaTagSummary>>
 
 /** 删除标签（只删标签本身，不动条目）。 */
 export const mediaDeleteTag = (id: number): Promise<Resp<unknown>> =>
-  http.post(`/media/tags/${id}/delete`, {}) as Promise<Resp<unknown>>
+  http.post(`/media/manage/tagging/tags/${id}/delete`, {}) as Promise<Resp<unknown>>
 
 /** 合并标签：来源全部迁入目标（target_id）或按名称新建的目标（name）。 */
 export const mediaMergeTags = (req: {
@@ -36,7 +36,7 @@ export const mediaMergeTags = (req: {
   target_id?: number
   name?: string
 }): Promise<Resp<MediaTagSummary>> =>
-  http.post<MediaTagSummary>("/media/tags/merge", req) as Promise<Resp<MediaTagSummary>>
+  http.post<MediaTagSummary>("/media/manage/tagging/tags/merge", req) as Promise<Resp<MediaTagSummary>>
 
 /** 某标签下的可见条目（按入库时间倒序）。 */
 export const mediaListTagItems = (
@@ -54,7 +54,7 @@ export const mediaGetItemTags = (id: number): Promise<Resp<MediaTag[]>> =>
 
 /** 整体替换条目的标签；不存在的标签按名称自动创建。 */
 export const mediaSetItemTags = (id: number, tags: string[]): Promise<Resp<MediaTag[]>> =>
-  http.post<MediaTag[]>(`/media/items/${id}/tags`, { tags }) as Promise<Resp<MediaTag[]>>
+  http.post<MediaTag[]>(`/media/manage/tagging/items/${id}/tags`, { tags }) as Promise<Resp<MediaTag[]>>
 
 /** 批量加/减标签：其余已有标签保持不变。 */
 export const mediaBatchItemTags = (
@@ -62,7 +62,7 @@ export const mediaBatchItemTags = (
   add: string[],
   remove: string[],
 ): Promise<Resp<{ updated: number }>> =>
-  http.post<{ updated: number }>("/media/items/tags/batch", {
+  http.post<{ updated: number }>("/media/manage/tagging/items/tags/batch", {
     item_ids: itemIds,
     add,
     remove,
