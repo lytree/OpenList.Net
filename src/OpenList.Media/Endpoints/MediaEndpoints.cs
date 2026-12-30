@@ -41,7 +41,7 @@ public static class MediaEndpoints
             // Keep the scan, repair and association endpoints on the full index.
             var path = http.Request.Path;
             if ((!path.StartsWithSegments("/api/media/manage") && HttpMethods.IsGet(http.Request.Method) && !path.StartsWithSegments("/api/media/libraries")
-                && !path.StartsWithSegments("/api/media/cleanup") && !path.StartsWithSegments("/api/media/tasks"))
+                && !path.StartsWithSegments("/api/media/tasks"))
                 || path.StartsWithSegments("/api/media/manage/review/queue")
                 || path.StartsWithSegments("/api/media/items/query")
                 || path.StartsWithSegments("/api/media/playback"))
@@ -78,7 +78,6 @@ public static class MediaEndpoints
         g.MapMediaBridge();
         g.MapMediaManagement();    // canonical administrator routes
         g.MapTagEndpoints();       // 自定义标签：列表 / 新建 / 删除 / 合并 / 条目标签
-        g.MapLegacyMediaManagement(); // migrated aliases, shared handlers
         g.MapSubtitleEndpoints();  // 字幕搜索与写回
         g.MapDanmakuEndpoints();   // 弹幕：目录内文件读取与手动在线拉取
 

@@ -35,8 +35,8 @@ public class LibraryProfileApiTests
         client.DefaultRequestHeaders.TryAddWithoutValidation("Authorization", login.GetProperty("token").GetString());
         var library = await Api("media/libraries", new { name = "Test", path = "/test", type = 2, auto_scan = false });
         var id = library.GetProperty("id").GetInt64();
-        var path = $"media/libraries/{id}";
         var managedPath = $"media/manage/profile/libraries/{id}";
+        long firstItemId = 0;
         await using (var scope = factory.Services.CreateAsyncScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
@@ -45,6 +45,7 @@ public class LibraryProfileApiTests
                 var item = new MediaItem { LibraryId = id, Title = $"Clip{n}", DirectoryPath = $"/test/{n}" };
                 db.MediaItems.Add(item);
                 await db.SaveChangesAsync();
+                if (n == 42) firstItemId = item.Id;
                 db.MediaFiles.Add(new MediaFile { ItemId = item.Id, Path = $"/test/{n}/Clip{n}.mp4" });
                 await db.SaveChangesAsync();
             }
@@ -56,7 +57,7 @@ public class LibraryProfileApiTests
         };
         var profile = new { fields, offline = true, revision = 0, sampleCount = 10 };
         await Api(managedPath + "/profile", profile);
-        await Assert.That((await Api(path + "/rules"))[0].GetProperty("version").GetInt32()).IsEqualTo(1);
+        await Assert.That((await Api(managedPath + "/rules"))[0].GetProperty("version").GetInt32()).IsEqualTo(1);
         var preview = await Api(managedPath + "/extract/preview", profile);
         await Assert.That(preview.GetArrayLength()).IsEqualTo(2);
         await Assert.That(preview[0].GetProperty("fields")[0].GetProperty("source").GetString()).IsEqualTo("folder");
@@ -64,15 +65,22 @@ public class LibraryProfileApiTests
         async Task<int> Count() => (await Api("media/items/query", query)).GetProperty("total").GetInt32();
         await Assert.That(await Count()).IsEqualTo(0);
         var run = await Api(managedPath + "/extract/run", new { });
-        var runPath = "media/extract/runs/" + run.GetProperty("id").GetInt64();
+        var runPath = "media/manage/profile/extract/runs/" + run.GetProperty("id").GetInt64();
         for (var i = 0; i < 100; i++)
         {
-            if ((await Api(path + "/extract/runs"))[0].GetProperty("state").GetString() == "completed") break;
+            if ((await Api(managedPath + "/extract/runs"))[0].GetProperty("state").GetString() == "completed") break;
             await Task.Delay(150);
         }
         await Assert.That((await Api(runPath + "/changes")).GetProperty("rows").GetArrayLength()).IsEqualTo(4);
         await Assert.That(await Count()).IsEqualTo(1);
         await Api("media/manage/profile/extract/runs/" + run.GetProperty("id").GetInt64() + "/rollback", new { });
         await Assert.That(await Count()).IsEqualTo(0);
+        await Api($"media/manage/profile/items/{firstItemId}/fields", new { key = "episode", value = "99", locked = true });
+        using (var oldWrite = await client.PostAsJsonAsync($"/api/media/items/{firstItemId}/fields", new { key = "episode", value = "100", locked = false }))
+            await Assert.That((int)oldWrite.StatusCode is 404 or 405).IsTrue();
+        var values = await Api($"media/items/{firstItemId}/fields");
+        var saved = values.EnumerateArray().Single(x => x.GetProperty("key").GetString() == "episode");
+        await Assert.That(saved.GetProperty("value").GetString()).IsEqualTo("99");
+        await Assert.That(saved.GetProperty("locked").GetBoolean()).IsTrue();
     }
 }

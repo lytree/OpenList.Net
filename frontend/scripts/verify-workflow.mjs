@@ -25,10 +25,10 @@ const mount = "/fixture-"+Date.now()
 const path = mount+"/"+name
 await api("admin/storage/create",{mount_path:mount,driver:"Local",addition:JSON.stringify({root_folder_path:root})})
 const lib = await api("media/libraries",{name:mount.slice(1),path:mount,type:2,auto_scan:false})
-const selection = "media/libraries/"+lib.id+"/selection/"
+const selection = "media/manage/association/libraries/"+lib.id+"/selection/"
 const preview = await api(selection+"preview",{paths:[mount]})
 await api(selection+"confirm",{paths:[path],previewId:preview.previewId,requestId:crypto.randomUUID()})
-const [link] = await api("media/files/links",{paths:[path]})
+const [link] = await api("media/manage/association/files/links",{paths:[path]})
 console.log("fixture",link.itemId,link.fileId)
 if (process.env.FIXTURE_IDS) writeFileSync(process.env.FIXTURE_IDS,JSON.stringify([link.itemId,link.fileId]),{flag:"wx"})
 const browser = await chromium.launch({channel:"msedge",headless:true})

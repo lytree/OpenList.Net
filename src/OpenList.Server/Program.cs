@@ -574,6 +574,13 @@ try
     // which excludes paths with extensions (e.g. /somefile.txt) and returns 404.
     app.MapFallback("{*path}", async (HttpContext ctx, ISettingService settings) =>
     {
+        // An unknown/retired media API must never be served as the SPA's HTML shell.
+        if (ctx.Request.Path.StartsWithSegments("/api/media"))
+        {
+            await Results.Json(Resp.Fail("media endpoint not found", RespCodes.NotFound),
+                statusCode: StatusCodes.Status404NotFound).ExecuteAsync(ctx);
+            return;
+        }
         var distDir = appConfig.DistDir;
         var indexPath = Path.Combine(distDir, "index.html");
         if (!File.Exists(indexPath))

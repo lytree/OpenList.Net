@@ -35,6 +35,7 @@ try {
   await api("/admin/storage/create", { mount_path: mount, driver:"Local", addition: JSON.stringify({ root_folder_path:root, transcode:true }) })
   const lib = await api("/media/libraries", { name:mount, path:mount, type:2, auto_scan:false })
   const url = "/media/libraries/" + lib.id
+  const profileUrl = "/media/manage/profile/libraries/" + lib.id
   const fields = [
     { key:"subject",label:"Subject",type:"text",source:"json",selector:"details.title",guest:true },
     { key:"episode",label:"Episode",type:"number",source:"filename",pattern:"E([0-9]+)" },
@@ -42,7 +43,7 @@ try {
   ]
   if (process.env.TEST_SCRIPT) fields.push({key:"script",label:"Script",source:"javascript",type:"text",script:"function extract(input){return {script: input.folder}}" })
   const profile = { revision:0, offline:true, fields }
-  assert.equal(await api(url+"/profile",profile),1)
+  assert.equal(await api(profileUrl+"/profile",profile),1)
   await api(url+"/scan",{})
   async function until(fn) {
     for(let i=0;i<100;i++) { if(await fn()) return; await page.waitForTimeout(250) }
@@ -51,20 +52,20 @@ try {
   await until(async()=> (await api(url+"/scan"))?.state==="completed")
   const item = (await api("/media/items?library_id="+lib.id)).content[0]
   const endpoint = "/media/items/"+item.id
-  const preview = await api(url+"/extract/preview",profile)
-  console.log("preview",preview.fields)
-  assert.equal(preview.fields[0].after,"TestSubject")
-  assert.equal(preview.fields[1].after,"1")
-  if (process.env.TEST_SCRIPT) assert.equal(preview.fields[3].after,"Season 1")
+  const preview = await api(profileUrl+"/extract/preview",profile)
+  console.log("preview",preview[0].fields)
+  assert.equal(preview[0].fields[0].after,"TestSubject")
+  assert.equal(preview[0].fields[1].after,"1")
+  if (process.env.TEST_SCRIPT) assert.equal(preview[0].fields[3].after,"Season 1")
   assert.equal((await api(endpoint+"/fields",null,true)).length,1)
   assert.equal((await api("/media/items?library_id="+lib.id+"&field=subject&field_value=TestSubject")).total,1)
-  await api(endpoint+"/fields",{key:"episode",value:"99",locked:true})
+  await api("/media/manage/profile/items/"+item.id+"/fields",{key:"episode",value:"99",locked:true})
   writeFileSync(join(folder,"metadata.json"), JSON.stringify({ details: { title: "After" } }))
-  const run = await api(url+"/extract/run",{})
-  await until(async()=> (await api(url+"/extract/runs"))[0].state==="completed")
+  const run = await api(profileUrl+"/extract/run",{})
+  await until(async()=> (await api(profileUrl+"/extract/runs"))[0].state==="completed")
   const values = async()=> (await api(endpoint+"/fields")).map(f=>f.value)
   assert.deepEqual((await values()).slice(0,2),["After","99"])
-  await api("/media/extract/runs/"+run.id+"/rollback",{})
+  await api("/media/manage/profile/extract/runs/"+run.id+"/rollback",{})
   assert.deepEqual((await values()).slice(0,2),["TestSubject","99"])
   console.log("offline fields PASS")
   const files = await api(endpoint+"/files")

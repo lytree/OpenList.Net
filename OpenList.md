@@ -175,12 +175,12 @@
 | `/api/media/playback` | 播放决策、轨道、会话 |
 | `/api/fs/playback` | 资源库播放决策 |
 | `/api/media/files/{id}` | 时间轴、章节、书签 |
-| `/api/media/libraries/{id}/profile` | 媒体库配置 |
-| `/api/media/libraries/{id}/fields` | 自定义字段 |
-| `/api/media/libraries/{id}/sources` | 刮削来源 |
-| `/api/media/libraries/{id}/rules` | 提取规则 |
-| `/api/media/libraries/{id}/extract` | 预览、执行、取消 |
-| `/api/media/extract/runs` | 执行记录及撤销 |
+| `/api/media/manage/profile/libraries/{id}/profile` | 媒体库配置 |
+| `/api/media/manage/profile/items/{id}/fields` | 自定义字段 |
+| `/api/media/manage/profile/libraries/{id}/sources` | 刮削来源 |
+| `/api/media/manage/profile/libraries/{id}/rules` | 提取规则 |
+| `/api/media/manage/profile/libraries/{id}/extract` | 预览、执行、取消 |
+| `/api/media/manage/profile/extract/runs` | 执行记录及撤销 |
 | `/api/media/items/query` | 多字段组合查询 |
 
 所有新增配置保持旧库兼容。新功能不改变现有游客访问默认值、私有库隔离和人工字段保护机制。

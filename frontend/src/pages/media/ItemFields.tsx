@@ -1,22 +1,9 @@
 import { defineComponent, onMounted, ref } from "vue"
 import { useRouter } from "vue-router"
-import { http } from "~/api/client"
+import { mediaListPublicItemFields, mediaUpdateItemField, type MediaPublicItemField as Field } from "~/api/media/profiles"
 import { UiButton, toast } from "~/ui"
 import { t } from "~/i18n"
 import { useUserStore } from "~/stores/user"
-
-interface Field {
-  personId?: number
-  placement?: string
-  type: string
-  options?: string
-  key: string
-  label: string
-  value?: string
-  locked: boolean
-  visible: boolean
-  filterable: boolean
-}
 
 export default defineComponent({
   props: { id: { type: Number, required: true }, library: { type: Number, required: true } },
@@ -25,15 +12,14 @@ export default defineComponent({
     const user = useUserStore()
     const rows = ref<Field[]>([])
     const edit = ref<Field>()
-    const url = "/media/items/" + props.id + "/fields"
     onMounted(async () => {
-      const res = await http.get<Field[]>(url)
+      const res = await mediaListPublicItemFields(props.id)
       if (res.code === 200) rows.value = res.data ?? []
     })
     async function save(field: Field) {
-      const res = await http.post(url, { key: field.key, value: field.value ?? "", locked: field.locked })
+      const res = await mediaUpdateItemField(props.id, { key: field.key, value: field.value ?? "", locked: field.locked })
       if (res.code !== 200) return toast.error(res.message)
-      const fresh = await http.get<Field[]>(url)
+      const fresh = await mediaListPublicItemFields(props.id)
       if (fresh.code === 200) rows.value = fresh.data ?? []
       edit.value = undefined
     }

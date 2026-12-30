@@ -12,7 +12,7 @@ namespace OpenList.Tests;
 public class MediaManagementMigrationApiTests
 {
     [Test]
-    public async Task Canonical_And_Legacy_Management_Routes_Share_Contracts()
+    public async Task Canonical_Management_Routes_Operate_And_Old_Routes_Are_Retired()
     {
         await using var factory = new TestWebAppFactory();
         using var client = factory.CreateClient();
@@ -20,8 +20,7 @@ public class MediaManagementMigrationApiTests
         var password = Guid.NewGuid().ToString("N");
         await factory.SeedUserAsync("migrationTester", password);
 
-        foreach (var path in new[] { "media/manage/cleanup/orphans", "media/cleanup/orphans",
-            "media/manage/review/queue", "media/review" })
+        foreach (var path in new[] { "media/manage/cleanup/orphans", "media/manage/review/queue" })
         {
             using var response = await client.GetAsync("/api/" + path);
             await Assert.That((int)response.StatusCode).IsEqualTo(401);
@@ -57,21 +56,25 @@ public class MediaManagementMigrationApiTests
         }
         foreach (var path in new[] { "orphans", "duplicates" })
         {
-            var oldPayload = await Api($"media/cleanup/{path}?library_id={libraryId}");
-            var newPayload = await Api($"media/manage/cleanup/{path}?library_id={libraryId}");
-            await Assert.That(newPayload.GetRawText()).IsEqualTo(oldPayload.GetRawText());
+            var payload = await Api($"media/manage/cleanup/{path}?library_id={libraryId}");
+            await Assert.That(payload.ValueKind).IsEqualTo(JsonValueKind.Array);
+            using var retired = await client.GetAsync($"/api/media/cleanup/{path}?library_id={libraryId}");
+            await Assert.That((int)retired.StatusCode).IsEqualTo(404);
         }
-        var legacyReview = await Api("media/review?threshold=0.75");
         var canonicalReview = await Api("media/manage/review/queue?threshold=0.75");
-        await Assert.That(canonicalReview.GetRawText()).IsEqualTo(legacyReview.GetRawText());
+        using (var oldReview = await client.GetAsync("/api/media/review"))
+            await Assert.That((int)oldReview.StatusCode).IsEqualTo(404);
         await Assert.That(canonicalReview.GetProperty("content")[0].GetProperty("id").GetInt64()).IsEqualTo(itemId);
 
         var corrected = await Api($"media/manage/review/items/{itemId}/correct", new { title = "Manual fixture" });
         await Assert.That(corrected.GetProperty("title").GetString()).IsEqualTo("Manual fixture");
-        await Assert.That((await Api("media/review")).GetProperty("total").GetInt32()).IsEqualTo(0);
+        await Assert.That((await Api("media/manage/review/queue")).GetProperty("total").GetInt32()).IsEqualTo(0);
         var tag = await Api("media/manage/tagging/tags", new { name = "fixture-tag" });
-        var sameTag = await Api("media/tags", new { name = "fixture-tag" });
-        await Assert.That(tag.GetProperty("id").GetInt64()).IsEqualTo(sameTag.GetProperty("id").GetInt64());
+        using (var oldWrite = await client.PostAsJsonAsync("/api/media/tags", new { name = "must-not-create" }))
+            await Assert.That((int)oldWrite.StatusCode is 404 or 405).IsTrue();
+        var currentTags = await Api("media/tags");
+        await Assert.That(currentTags.EnumerateArray().Any(t => t.GetProperty("id").GetInt64() == tag.GetProperty("id").GetInt64())).IsTrue();
+        await Assert.That(currentTags.EnumerateArray().Any(t => t.GetProperty("name").GetString() == "must-not-create")).IsFalse();
         await Api($"media/manage/tagging/items/{itemId}/tags", new { tags = new[] { "fixture-tag" } });
         var tags = await Api($"media/items/{itemId}/tags");
         await Assert.That(tags[0].GetProperty("name").GetString()).IsEqualTo("fixture-tag");
@@ -80,7 +83,7 @@ public class MediaManagementMigrationApiTests
     }
 
     [Test]
-    public async Task All_Migrated_Management_Routes_Have_Exactly_One_Legacy_Alias()
+    public async Task All_36_Migrated_Management_Routes_Have_No_Legacy_Alias()
     {
         await using var factory = new TestWebAppFactory();
         using var client = factory.CreateClient();
@@ -99,10 +102,9 @@ public class MediaManagementMigrationApiTests
                 .Replace("/api/media/manage/review/queue", "/api/media/review", StringComparison.Ordinal)
                 .Replace("/api/media/manage/review/", "/api/media/", StringComparison.Ordinal);
             var matches = endpoints.Where(e => e.Path == alias && e.Method == entry.Method).ToArray();
-            await Assert.That(matches.Length).IsEqualTo(1);
+            await Assert.That(matches.Length).IsEqualTo(0);
             await Assert.That(entry.Route.Metadata.GetMetadata<IAllowAnonymous>() is null).IsTrue();
             await Assert.That(entry.Route.Metadata.GetOrderedMetadata<IAuthorizeData>().Any(a => a.Policy == "admin")).IsTrue();
-            await Assert.That(matches[0].Route.Metadata.GetMetadata<IAllowAnonymous>() is null).IsTrue();
         }
     }
 }

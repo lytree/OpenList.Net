@@ -33,14 +33,14 @@ internal static class CleanupEndpoints
 
         // ---------- 孤儿条目 ----------
 
-        // GET /api/media/cleanup/orphans?library_id=0 — 文件已全部消失的条目（0 = 全部可见库）
+        // GET /api/media/manage/cleanup/orphans?library_id=0 — 文件已全部消失的条目（0 = 全部可见库）
         g.MapGet("/orphans", async (HttpContext ctx, ClaimsPrincipal principal, IMediaCleanupService cleanup) =>
         {
             var libraryId = MediaQuery.LongOrNull(ctx.Request.Query, "library_id") ?? 0;
             return Results.Ok(await cleanup.ListOrphansAsync(libraryId, principal.ToUser(), ctx.RequestAborted));
         });
 
-        // POST /api/media/cleanup/orphans/delete — 只删数据库行，不碰文件
+        // POST /api/media/manage/cleanup/orphans/delete — 只删数据库行，不碰文件
         g.MapPost("/orphans/delete", async (CleanupItemsReq req, ClaimsPrincipal principal, IMediaCleanupService cleanup) =>
             Results.Ok(await cleanup.DeleteOrphansAsync(req.ItemIds, principal.ToUser())));
 
@@ -48,26 +48,26 @@ internal static class CleanupEndpoints
         g.MapPost("/duplicates/review", (DuplicateReview req, ClaimsPrincipal principal, MediaCleanupService svc, IOperationMaintenanceGate gate, CancellationToken ct) =>
             svc.ReviewCopies(req, principal.ToUser(), gate, ct));
 
-        // GET /api/media/cleanup/duplicates?library_id=0 — 仅按库内已有大小及时长列出疑似项
+        // GET /api/media/manage/cleanup/duplicates?library_id=0 — 仅按库内已有大小及时长列出疑似项
         g.MapGet("/duplicates", async (HttpContext ctx, ClaimsPrincipal principal, IMediaCleanupService cleanup) =>
         {
             var libraryId = MediaQuery.LongOrNull(ctx.Request.Query, "library_id") ?? 0;
             return Results.Ok(await cleanup.ListDuplicatesAsync(libraryId, principal.ToUser(), ctx.RequestAborted));
         });
 
-        // POST /api/media/cleanup/duplicates/delete — 拒绝旧作品 ID 删除
+        // POST /api/media/manage/cleanup/duplicates/delete — 拒绝旧作品 ID 删除
         g.MapPost("/duplicates/delete", async (CleanupItemsReq req, ClaimsPrincipal principal, IMediaCleanupService cleanup) =>
             Results.Ok(await cleanup.DeleteDuplicatesAsync(req.ItemIds, principal.ToUser())));
 
         // ---------- 单条删除 ----------
 
-        // POST /api/media/cleanup/items/{id}/delete  body: { "delete_files": true }
+        // POST /api/media/manage/cleanup/items/{id}/delete  body: { "delete_files": true }
         g.MapPost("/items/{id:long}/delete", async (long id, CleanupDeleteItemReq req, ClaimsPrincipal principal, IMediaCleanupService cleanup) =>
             Results.Ok(await cleanup.DeleteItemAsync(id, req.DeleteFiles, principal.ToUser())));
 
         // ---------- 回收站 ----------
 
-        // POST /api/media/cleanup/trash/empty  body: { "library_id": 1 }
+        // POST /api/media/manage/cleanup/trash/empty  body: { "library_id": 1 }
         g.MapPost("/trash/empty", async (CleanupTrashReq req, ClaimsPrincipal principal, IMediaCleanupService cleanup) =>
             Results.Ok(await cleanup.EmptyTrashAsync(req.LibraryId, principal.ToUser())));
 

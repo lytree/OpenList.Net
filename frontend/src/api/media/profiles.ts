@@ -21,3 +21,6 @@ export const mediaListExtractionChanges = (id: number, offset: number) => http.g
 export const mediaListExtractionIssues = (id: number, offset: number) => http.get<ProfileIssue[]>(run(id) + "/issues", { params: { offset } })
 export const mediaReviewExtractionIssue = (id: number, decision: "accept" | "keep") => http.post(ROOT + `/extract/issues/${id}/${decision}`, {})
 export const mediaImportProfileFields = (id: number, rows: Record<string, string>[]) => http.post(library(id) + "/fields/import", rows)
+export interface MediaPublicItemField { personId?: number; placement?: string; type: string; options?: string; key: string; label: string; value?: string; locked: boolean; visible: boolean; filterable: boolean }
+export const mediaListPublicItemFields = (id: number) => http.get<MediaPublicItemField[]>(`/media/items/${id}/fields`)
+export const mediaUpdateItemField = (id: number, input: { key: string; value: string; locked: boolean }) => http.post(ROOT + `/items/${id}/fields`, input)

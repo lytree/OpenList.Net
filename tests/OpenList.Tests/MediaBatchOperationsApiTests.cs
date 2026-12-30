@@ -9,8 +9,8 @@ using OpenList.Media.Domain;
 namespace OpenList.Tests;
 
 /// <summary>
-/// 批量操作端点（<c>POST /api/media/items/tags/batch</c> 与
-/// <c>POST /api/media/items/correct/batch</c>）。
+/// 批量操作端点（<c>POST /api/media/manage/tagging/items/tags/batch</c> 与
+/// <c>POST /api/media/manage/review/items/correct/batch</c>）。
 /// <para>
 /// 这两个端点在服务层之上只做两件事：**校验批量参数**与**逐条委托服务**。
 /// 所以这里盯的是批处理本身的口径 —— 部分失败原样返回原因、非法参数直接拒绝、
@@ -106,10 +106,10 @@ public class MediaBatchOperationsApiTests
         var (_, a, b) = await SeedItemsAsync(factory);
         var admin = await LoginAdminAsync(factory);
         // 甲原有两个标签，乙只有一个：批量后「动作」从两条上移除，新增项同时挂到两条上。
-        await PostApiAsync(admin, $"media/items/{a}/tags", new { tags = new[] { "动作", "4K" } });
-        await PostApiAsync(admin, $"media/items/{b}/tags", new { tags = new[] { "动作" } });
+        await PostApiAsync(admin, $"media/manage/tagging/items/{a}/tags", new { tags = new[] { "动作", "4K" } });
+        await PostApiAsync(admin, $"media/manage/tagging/items/{b}/tags", new { tags = new[] { "动作" } });
 
-        var resp = await PostApiAsync(admin, "media/items/tags/batch", new
+        var resp = await PostApiAsync(admin, "media/manage/tagging/items/tags/batch", new
         {
             item_ids = new[] { a, b },
             add = new[] { " 收藏 ", "4K" },
@@ -131,10 +131,10 @@ public class MediaBatchOperationsApiTests
         await using var factory = new TestWebAppFactory();
         var (_, a, _) = await SeedItemsAsync(factory);
         var admin = await LoginAdminAsync(factory);
-        await PostApiAsync(admin, $"media/items/{a}/tags", new { tags = new[] { "Sci-Fi", "保留" } });
+        await PostApiAsync(admin, $"media/manage/tagging/items/{a}/tags", new { tags = new[] { "Sci-Fi", "保留" } });
 
         // 同一个 id 重复传入只处理一次；移除忽略大小写并去掉首尾空白。
-        var resp = await PostApiAsync(admin, "media/items/tags/batch", new
+        var resp = await PostApiAsync(admin, "media/manage/tagging/items/tags/batch", new
         {
             item_ids = new[] { a, a, a },
             add = Array.Empty<string>(),
@@ -154,23 +154,23 @@ public class MediaBatchOperationsApiTests
         var (_, a, _) = await SeedItemsAsync(factory);
         var admin = await LoginAdminAsync(factory);
 
-        var noIds = await PostApiAsync(admin, "media/items/tags/batch", new
+        var noIds = await PostApiAsync(admin, "media/manage/tagging/items/tags/batch", new
         {
             item_ids = Array.Empty<long>(),
             add = new[] { "收藏" },
         });
-        var noChanges = await PostApiAsync(admin, "media/items/tags/batch", new
+        var noChanges = await PostApiAsync(admin, "media/manage/tagging/items/tags/batch", new
         {
             item_ids = new[] { a },
             add = Array.Empty<string>(),
             remove = new[] { "  " },
         });
-        var tooMany = await PostApiAsync(admin, "media/items/tags/batch", new
+        var tooMany = await PostApiAsync(admin, "media/manage/tagging/items/tags/batch", new
         {
             item_ids = Enumerable.Range(1, 501).Select(i => (long)i).ToArray(),
             add = new[] { "收藏" },
         });
-        var missing = await PostApiAsync(admin, "media/items/tags/batch", new
+        var missing = await PostApiAsync(admin, "media/manage/tagging/items/tags/batch", new
         {
             item_ids = new[] { a, 999999L },
             add = new[] { "收藏" },
@@ -190,7 +190,7 @@ public class MediaBatchOperationsApiTests
         var (_, a, _) = await SeedItemsAsync(factory);
         var client = factory.CreateClient();
 
-        var resp = await client.PostAsJsonAsync("/api/media/items/tags/batch", new
+        var resp = await client.PostAsJsonAsync("/api/media/manage/tagging/items/tags/batch", new
         {
             item_ids = new[] { a },
             add = new[] { "收藏" },
@@ -210,7 +210,7 @@ public class MediaBatchOperationsApiTests
         var (_, a, b) = await SeedItemsAsync(factory);
         var admin = await LoginAdminAsync(factory);
 
-        var resp = await PostApiAsync(admin, "media/items/correct/batch", new
+        var resp = await PostApiAsync(admin, "media/manage/review/items/correct/batch", new
         {
             item_ids = new[] { a, b },
             patch = new { title = " 新标题 ", year = 2024, rating = 8.5, overview = " 新简介 " },
@@ -245,17 +245,17 @@ public class MediaBatchOperationsApiTests
         var (_, a, _) = await SeedItemsAsync(factory);
         var admin = await LoginAdminAsync(factory);
 
-        var noIds = await PostApiAsync(admin, "media/items/correct/batch", new
+        var noIds = await PostApiAsync(admin, "media/manage/review/items/correct/batch", new
         {
             item_ids = Array.Empty<long>(),
             patch = new { title = "新标题" },
         });
-        var noFields = await PostApiAsync(admin, "media/items/correct/batch", new
+        var noFields = await PostApiAsync(admin, "media/manage/review/items/correct/batch", new
         {
             item_ids = new[] { a },
             patch = new { },
         });
-        var tooMany = await PostApiAsync(admin, "media/items/correct/batch", new
+        var tooMany = await PostApiAsync(admin, "media/manage/review/items/correct/batch", new
         {
             item_ids = Enumerable.Range(1, 201).Select(i => (long)i).ToArray(),
             patch = new { title = "新标题" },
@@ -275,12 +275,12 @@ public class MediaBatchOperationsApiTests
         var (_, a, b) = await SeedItemsAsync(factory);
         var admin = await LoginAdminAsync(factory);
 
-        var badYear = await PostApiAsync(admin, "media/items/correct/batch", new
+        var badYear = await PostApiAsync(admin, "media/manage/review/items/correct/batch", new
         {
             item_ids = new[] { a },
             patch = new { title = "不该落库", year = 1200 },
         });
-        var badRating = await PostApiAsync(admin, "media/items/correct/batch", new
+        var badRating = await PostApiAsync(admin, "media/manage/review/items/correct/batch", new
         {
             item_ids = new[] { b },
             patch = new { rating = 11 },
@@ -300,7 +300,7 @@ public class MediaBatchOperationsApiTests
         var (_, a, _) = await SeedItemsAsync(factory);
         var client = factory.CreateClient();
 
-        var resp = await client.PostAsJsonAsync("/api/media/items/correct/batch", new
+        var resp = await client.PostAsJsonAsync("/api/media/manage/review/items/correct/batch", new
         {
             item_ids = new[] { a },
             patch = new { title = "新标题" },

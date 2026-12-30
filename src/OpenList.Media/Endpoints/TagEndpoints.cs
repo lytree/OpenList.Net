@@ -38,23 +38,23 @@ internal static class TagEndpoints
 
     internal static void MapTagManagement(RouteGroupBuilder g)
     {
-        // POST /api/media/tags — 新建标签 {name}（同名幂等）
+        // POST /api/media/manage/tagging/tags — 新建标签 {name}（同名幂等）
         g.MapPost("/tags", async (ClaimsPrincipal principal, CreateMediaTagReq req, IMediaTagService tags) =>
             Results.Ok(await tags.CreateAsync(req.Name, principal.ToUser())));
 
-        // POST /api/media/tags/{id}/delete — 删除标签（不动条目）
+        // POST /api/media/manage/tagging/tags/{id}/delete — 删除标签（不动条目）
         g.MapPost("/tags/{id:long}/delete", async (long id, ClaimsPrincipal principal, IMediaTagService tags) =>
             Results.Ok(await tags.DeleteAsync(id, principal.ToUser())));
 
-        // POST /api/media/tags/merge — 合并 {source_ids, target_id?, name?}
+        // POST /api/media/manage/tagging/tags/merge — 合并 {source_ids, target_id?, name?}
         g.MapPost("/tags/merge", async (ClaimsPrincipal principal, MergeMediaTagsReq req, IMediaTagService tags) =>
             Results.Ok(await tags.MergeAsync(req, principal.ToUser())));
 
-        // POST /api/media/items/{id}/tags — 整体替换条目标签 {tags:["a","b"]}（缺失按名创建）
+        // POST /api/media/manage/tagging/items/{id}/tags — 整体替换条目标签 {tags:["a","b"]}（缺失按名创建）
         g.MapPost("/items/{id:long}/tags", async (long id, ClaimsPrincipal principal, SetItemTagsReq req, IMediaTagService tags) =>
             Results.Ok(await tags.SetItemTagsAsync(id, req.Tags ?? [], principal.ToUser())));
 
-        // POST /api/media/items/tags/batch — 批量加/减标签 {item_ids, add?, remove?}
+        // POST /api/media/manage/tagging/items/tags/batch — 批量加/减标签 {item_ids, add?, remove?}
         // 读当前标签后按「移除已有 + 追加新增」调用 SetItemTagsAsync，单条失败即中止并原样返回原因。
         g.MapPost("/items/tags/batch", async (ClaimsPrincipal principal, BatchItemTagsReq req, IMediaTagService tags, CancellationToken ct) =>
         {

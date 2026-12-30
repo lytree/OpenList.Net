@@ -12,7 +12,7 @@ internal static class MediaManagementEndpoints
         MediaBridgeEndpoints.MapAssociationRoutes(manage.MapGroup("/association"));
         LibraryProfileEndpoints.MapProfileManagement(manage.MapGroup("/profile"));
         CleanupEndpoints.MapCleanupRoutes(manage.MapGroup("/cleanup"));
-        ReviewEndpoints.MapReviewRoutes(manage.MapGroup("/review"), "/queue");
+        ReviewEndpoints.MapReviewRoutes(manage.MapGroup("/review"));
         TagEndpoints.MapTagManagement(manage.MapGroup("/tagging"));
     }
 }
