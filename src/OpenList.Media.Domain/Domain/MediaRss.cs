@@ -156,6 +156,7 @@ public static class MediaRssReasons
     public const string StagingUnavailable = "staging_unavailable";
     public const string SubmitUnknown = "submit_unknown";
     public const string RootConflict = "root_conflict";
+    public const string TransferEvidenceMissing = "transfer_evidence_missing";
     public const string SubmitFailed = "submit_failed";
     public const string DownloadFailed = "download_failed";
     public const string DownloadCancelled = "download_cancelled";

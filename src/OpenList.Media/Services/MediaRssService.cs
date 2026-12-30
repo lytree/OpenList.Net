@@ -537,7 +537,7 @@ public sealed class MediaRssService : IMediaRssService
             var sub = await _db.MediaRssSubscriptions.FirstOrDefaultAsync(s => s.Id == candidate.SubscriptionId, ct);
             if (sub is null) return Resp<RssCandidateView>.Fail("subscription not found", RespCodes.NotFound);
 
-            if (candidate.Reason is MediaRssReasons.RootConflict or MediaRssReasons.SubmitUnknown ||
+            if (candidate.Reason is MediaRssReasons.RootConflict or MediaRssReasons.TransferEvidenceMissing or MediaRssReasons.SubmitUnknown ||
                 !string.IsNullOrEmpty(candidate.DownloadTaskId))
                 return Resp<RssCandidateView>.Fail(candidate.Reason == MediaRssReasons.RootConflict ? "root_conflict" :
                     "check existing download in task center before retrying", RespCodes.Conflict);
@@ -588,11 +588,37 @@ public sealed class MediaRssService : IMediaRssService
             if (sub is null) return Resp<RssCandidateView>.Fail("subscription not found", RespCodes.NotFound);
             var now = _time.GetUtcNow();
             using var rootLease = MediaRootOwnershipLease.TryRead(_db);
-            if (rootLease == null || candidate.Reason == MediaRssReasons.RootConflict ||
+            if (rootLease == null ||
                 candidate.StageDirectory != null && !await MediaDownloadTargetGuard.OwnsAsync(
                     _db, candidate.LibraryId ?? 0, candidate.StageDirectory, ct))
                 return Resp<RssCandidateView>.Fail("root_conflict", RespCodes.Conflict);
 
+            if (candidate.Reason is MediaRssReasons.RootConflict or MediaRssReasons.TransferEvidenceMissing)
+            {
+                var proof = await ReadReceiptAsync(candidate, ct);
+                if (proof == null) return Resp<RssCandidateView>.Fail("original transfer receipt must be restored", 409);
+                try { using var current = await MediaTransferReceipt.AcquireAsync(_targets, proof.Value.Task, proof.Value.Payload, ct); }
+                catch (OfflineMediaTargetConflictException) { return Resp<RssCandidateView>.Fail("root_conflict", 409); }
+                if (candidate.OrganizeBatchId != null)
+                    return Resp<RssCandidateView>.Fail("review existing organize batch before retrying", 409);
+                candidate.State = MediaRssCandidateStates.Downloaded;
+                candidate.Reason = candidate.Error = null;
+                candidate.StableChecks = 0;
+                candidate.StageSignature = null;
+                candidate.UpdatedAt = now;
+                await _db.SaveChangesAsync(ct);
+                return Resp<RssCandidateView>.Ok(ToCandidateView(candidate));
+            }
+            if (candidate.State is MediaRssCandidateStates.ScanFailed or MediaRssCandidateStates.Conflict ||
+                candidate.State == MediaRssCandidateStates.Failed && candidate.Reason is
+                    MediaRssReasons.OrganizePlanFailed or MediaRssReasons.NotIndexed or MediaRssReasons.OrganizePartial or
+                    MediaRssReasons.IngestVerifyFailed or MediaRssReasons.OrganizeConfirmFailed)
+            {
+                var proof = await ReadReceiptAsync(candidate, ct);
+                if (proof == null) return Resp<RssCandidateView>.Fail("completed transfer receipt missing", 409);
+                try { using var current = await MediaTransferReceipt.AcquireAsync(_targets, proof.Value.Task, proof.Value.Payload, ct); }
+                catch (OfflineMediaTargetConflictException) { return Resp<RssCandidateView>.Fail("root_conflict", 409); }
+            }
             switch (candidate.State)
             {
                 case MediaRssCandidateStates.ScanFailed:
@@ -652,6 +678,9 @@ public sealed class MediaRssService : IMediaRssService
                                 return Resp<RssCandidateView>.Fail("check download and transfer in task center", RespCodes.Conflict);
                             if (state is TaskState.Errored or TaskState.Canceled)
                             {
+                                if (!await MediaTransferReceipt.CheckTaskGrantAsync(_db, _targets, child?.Id ?? id,
+                                    candidate.LibraryId ?? 0, candidate.StageDirectory ?? "", User.SystemUserId, ct))
+                                    return Resp<RssCandidateView>.Fail("original target grant must be verified", 409);
                                 var retry = await _tasks.RetryAsync(child?.Type ?? type, child?.Id ?? id, ct);
                                 if (retry.Code != 200) return Resp<RssCandidateView>.Fail(retry.Message, retry.Code);
                             }
@@ -859,6 +888,25 @@ public sealed class MediaRssService : IMediaRssService
             await _db.SaveChangesAsync(ct);
             return;
         }
+        IOfflineMediaTargetLease? targetLease = null;
+        if (c.State is MediaRssCandidateStates.Downloaded or MediaRssCandidateStates.Indexing or
+            MediaRssCandidateStates.Organizing or MediaRssCandidateStates.Organized or
+            MediaRssCandidateStates.Scanning or MediaRssCandidateStates.ScanFailed)
+        {
+            var receipt = await ReadReceiptAsync(c, ct);
+            if (receipt == null)
+            {
+                await FailAsync(c, MediaRssReasons.TransferEvidenceMissing, "completed transfer receipt is missing or inconsistent", now, ct);
+                return;
+            }
+            try { targetLease = await MediaTransferReceipt.AcquireAsync(_targets, receipt.Value.Task, receipt.Value.Payload, ct); }
+            catch (OfflineMediaTargetConflictException)
+            {
+                await FailAsync(c, MediaRssReasons.RootConflict, "root_conflict", now, ct);
+                return;
+            }
+        }
+        using var grant = targetLease;
         switch (c.State)
         {
             case MediaRssCandidateStates.Submitting:
@@ -920,6 +968,21 @@ public sealed class MediaRssService : IMediaRssService
                                 transfer?.Error ?? (transfer is null ? "transfer task missing" : "transfer failed or cancelled"), now, ct);
                             return;
                         }
+                        var proof = await ReadReceiptAsync(c, ct);
+                        if (proof == null)
+                        {
+                            await FailAsync(c, MediaRssReasons.TransferEvidenceMissing, "completed transfer receipt is missing or inconsistent", now, ct);
+                            return;
+                        }
+                        try
+                        {
+                            using var current = await MediaTransferReceipt.AcquireAsync(_targets, proof.Value.Task, proof.Value.Payload, ct);
+                        }
+                        catch (OfflineMediaTargetConflictException)
+                        {
+                            await FailAsync(c, MediaRssReasons.RootConflict, "root_conflict", now, ct);
+                            return;
+                        }
                         c.State = MediaRssCandidateStates.Downloaded;
                         c.Reason = null;
                         c.Error = null;
@@ -937,6 +1000,7 @@ public sealed class MediaRssService : IMediaRssService
                         await _db.SaveChangesAsync(ct);
                         return;
                     case TaskState.Canceling:
+                        return;
                     case TaskState.Canceled:
                         c.State = MediaRssCandidateStates.Failed;
                         c.Reason = MediaRssReasons.DownloadCancelled;
@@ -962,6 +1026,9 @@ public sealed class MediaRssService : IMediaRssService
                 }
                 var scanState = await WaitScanAsync(c, libId.Value, now, ct);
                 if (scanState != "completed") return;
+                try { if (grant != null) await grant.ValidateAsync(ct); }
+                catch (OfflineMediaTargetConflictException)
+                { await FailAsync(c, MediaRssReasons.RootConflict, "root_conflict", now, ct); return; }
                 await BeginOrganizeAsync(c, sub, libId.Value, now, ct);
                 return;
             }
@@ -985,6 +1052,9 @@ public sealed class MediaRssService : IMediaRssService
                 }
                 var scanState = await WaitScanAsync(c, libId.Value, now, ct);
                 if (scanState != "completed") return;
+                try { if (grant != null) await grant.ValidateAsync(ct); }
+                catch (OfflineMediaTargetConflictException)
+                { await FailAsync(c, MediaRssReasons.RootConflict, "root_conflict", now, ct); return; }
                 await VerifyIngestedAsync(c, sub, libId.Value, now, ct);
                 return;
             }
@@ -1028,16 +1098,20 @@ public sealed class MediaRssService : IMediaRssService
             }
         }
 
-        var expectedVideos = await ExpectedVideosAsync(c, ct);
-        var staged = files.Select(f => f.Relative).ToHashSet(StringComparer.Ordinal);
-        var hasVideo = files.Any(f => MediaOrganizeNaming.IsVideoFile(f.Relative))
-            && expectedVideos.All(staged.Contains);
-        if (!hasVideo)
+        var receipt = await ReadReceiptAsync(c, ct);
+        if (receipt == null) return;
+        var expected = receipt.Value.Payload.Files.ToDictionary(f => f.Relative, f => f.Size, StringComparer.Ordinal);
+        // Only the receipted manifest is eligible: an extra file, alias, or changed byte count requires review.
+        if (files.Select(f => f.Relative).Distinct(StringComparer.OrdinalIgnoreCase).Count() != files.Count ||
+            files.Any(f => !expected.TryGetValue(f.Relative, out var size) || size != f.Size))
+        {
+            await FailAsync(c, MediaRssReasons.TransferEvidenceMissing, "staging files do not match completed transfer receipt", now, ct);
+            return;
+        }
+        if (files.Count != expected.Count)
         {
             if (c.DownloadedAt is { } done && now - done > DownloadEmptyTimeout)
-                await FailAsync(c, MediaRssReasons.DownloadEmpty, expectedVideos.Length == 0
-                    ? "download finished but no video file was found in staging directory"
-                    : "download finished but expected videos are missing in staging directory", now, ct);
+                await FailAsync(c, MediaRssReasons.DownloadEmpty, "download finished but expected video or other file is missing in staging directory", now, ct);
             return;
         }
 
@@ -1120,7 +1194,7 @@ public sealed class MediaRssService : IMediaRssService
         {
             var latest = await _db.MediaScanLogs.AsNoTracking().Where(l => l.LibraryId == libraryId)
                 .OrderByDescending(l => l.Id).FirstOrDefaultAsync(ct);
-            if (latest is { Coverage: "complete", Scope: "full", RunId: not null } && latest.StartedAt >= ready)
+            if (latest != null && MediaTransferReceipt.IsVerifiedScan(latest, libraryId, ready))
             {
                 c.VerifiedRunId = latest.RunId;
                 await _db.SaveChangesAsync(ct);
@@ -1131,7 +1205,11 @@ public sealed class MediaRssService : IMediaRssService
                 await TriggerScanAsync(c, libraryId, ct);
                 return "running";
             }
-            if (state == "completed" && progressResp.Data?.RunId != null) return "running";
+            if (state == "completed")
+            {
+                await FailAsync(c, MediaRssReasons.ScanFailed, "completed scan has no matching durable full coverage receipt", now, ct);
+                return "failed";
+            }
         }
 
         if (state == "idle")
@@ -1173,23 +1251,27 @@ public sealed class MediaRssService : IMediaRssService
             return "failed";
         }
 
-        return state; // completed
+        return "running"; // no durable completed scan, no ingestion
     }
 
     private async Task BeginOrganizeAsync(MediaRssCandidate c, MediaRssSubscription sub, long libraryId, DateTimeOffset now, CancellationToken ct)
     {
         var stageDir = c.StageDirectory ?? string.Empty;
         var prefix = stageDir.TrimEnd('/') + "/";
-        var fileIds = await _db.MediaFiles.AsNoTracking()
-            .Where(f => f.Path.StartsWith(prefix) && f.Availability != MediaAvailability.Missing &&
-                (c.VerifiedRunId == null || f.LastVerifiedRunId == c.VerifiedRunId) &&
+        var receipt = await ReadReceiptAsync(c, ct);
+        if (receipt == null || c.VerifiedRunId == null) return;
+        var expected = receipt.Value.Payload.Files.Where(f => MediaOrganizeNaming.IsVideoFile(f.Relative))
+            .ToDictionary(f => prefix + f.Relative, f => f.Size, StringComparer.Ordinal);
+        var candidates = await _db.MediaFiles.AsNoTracking()
+            .Where(f => f.Path.StartsWith(prefix) && f.Availability == MediaAvailability.Available &&
+                f.LastVerifiedRunId == c.VerifiedRunId &&
                 _db.MediaItems.Any(i => i.Id == f.ItemId && i.LibraryId == libraryId))
-            .Select(f => f.Id)
-            .ToListAsync(ct);
-        if (fileIds.Count == 0)
+            .Select(f => new { f.Id, f.Path, f.Size }).ToListAsync(ct);
+        var fileIds = candidates.Where(f => expected.TryGetValue(f.Path, out var size) && size == f.Size).Select(f => f.Id).ToList();
+        if (fileIds.Count != expected.Count || expected.Keys.Any(path => candidates.Count(f => f.Path == path &&
+            f.Size == expected[path]) != 1))
         {
-            await FailAsync(c, MediaRssReasons.NotIndexed,
-                "scan completed but staged files were not indexed (is the staging directory inside the library?)", now, ct);
+            await FailAsync(c, MediaRssReasons.NotIndexed, "full scan did not verify all transferred videos", now, ct);
             return;
         }
 
@@ -1215,6 +1297,11 @@ public sealed class MediaRssService : IMediaRssService
             c.Error = Truncate(conflict?.Detail ?? "organize plan has conflicts; resolve them before retrying", MaxErrorLength);
             c.UpdatedAt = now;
             await _db.SaveChangesAsync(ct);
+            return;
+        }
+        if (!await OrganizeMappingMatchesAsync(c, batch, ct))
+        {
+            await FailAsync(c, MediaRssReasons.TransferEvidenceMissing, "organize plan does not match transfer receipt", now, ct);
             return;
         }
         if (batch.ReadyGroups == 0)
@@ -1282,6 +1369,11 @@ public sealed class MediaRssService : IMediaRssService
 
     private async Task ConfirmOrganizeAsync(MediaRssCandidate c, OrganizeBatchView batch, DateTimeOffset now, CancellationToken ct)
     {
+        if (!await OrganizeMappingMatchesAsync(c, batch, ct))
+        {
+            await FailAsync(c, MediaRssReasons.TransferEvidenceMissing, "organize plan does not match transfer receipt", now, ct);
+            return;
+        }
         var readyGroupIds = batch.Groups.Where(g => g.State == "ready").Select(g => g.Id).ToArray();
         if (readyGroupIds.Length == 0)
         {
@@ -1358,42 +1450,67 @@ public sealed class MediaRssService : IMediaRssService
     private async Task VerifyIngestedAsync(MediaRssCandidate c, MediaRssSubscription sub, long libraryId, DateTimeOffset now, CancellationToken ct)
     {
         long? itemId = null;
+        var receipt = await ReadReceiptAsync(c, ct);
+        if (receipt == null || c.VerifiedRunId == null) return;
+        var prefix = c.StageDirectory!.TrimEnd('/') + "/";
+        var expected = receipt.Value.Payload.Files.Where(f => MediaOrganizeNaming.IsVideoFile(f.Relative))
+            .ToDictionary(f => prefix + f.Relative, f => f.Size, StringComparer.Ordinal);
+        var scan = await _db.MediaScanLogs.AsNoTracking().SingleOrDefaultAsync(l =>
+            l.LibraryId == libraryId && l.RunId == c.VerifiedRunId, ct);
+        if (scan == null || !MediaTransferReceipt.IsVerifiedScan(scan, libraryId, receipt.Value.Task.EndTime!.Value))
+        {
+            await FailAsync(c, MediaRssReasons.IngestVerifyFailed, "scan receipt predates transfer", now, ct);
+            return;
+        }
+        var matches = new List<long>();
+        var actual = await (from file in _db.MediaFiles.AsNoTracking()
+                            join item in _db.MediaItems.AsNoTracking() on file.ItemId equals item.Id
+                            where item.LibraryId == libraryId && file.Availability == MediaAvailability.Available &&
+                                file.LastVerifiedRunId == c.VerifiedRunId
+                            select new { file.Id, file.Path, file.Size, file.ItemId }).ToListAsync(ct);
+        var roots = await MediaActiveRootResolver.CaptureAsync(_db, ct);
         if (c.OrganizeBatchId is long batchId)
         {
-            var expected = await _db.Set<MediaOrganizeItem>().AsNoTracking()
-                .Where(i => i.BatchId == batchId && i.Role == "video")
-                .Select(i => new { i.FileId, i.Target })
-                .ToListAsync(ct);
-            var ids = expected.Select(i => i.FileId ?? 0).ToArray();
-            var actual = await (from file in _db.MediaFiles.AsNoTracking()
-                                join item in _db.MediaItems on file.ItemId equals item.Id
-                                where ids.Contains(file.Id) && item.LibraryId == libraryId &&
-                                    file.Availability != MediaAvailability.Missing &&
-                                    (c.VerifiedRunId == null || file.LastVerifiedRunId == c.VerifiedRunId)
-                                select new { file.Id, file.Path, file.ItemId }).ToDictionaryAsync(f => f.Id, ct);
-            if (expected.Count > 0 && expected.All(i => i.FileId is long id &&
-                    actual.TryGetValue(id, out var file) && file.Path == i.Target))
-                itemId = actual[ids[0]].ItemId;
-        }
-        else if (!string.IsNullOrWhiteSpace(c.StageDirectory))
-        {
-            var prefix = c.StageDirectory.TrimEnd('/') + "/";
-            var expected = await ExpectedVideosAsync(c, ct);
-            if (expected.Length == 0)
+            var batch = await _db.Set<MediaOrganizeBatch>().AsNoTracking().SingleOrDefaultAsync(b => b.Id == batchId, ct);
+            var rows = await _db.Set<MediaOrganizeItem>().AsNoTracking().Where(i => i.BatchId == batchId).ToListAsync(ct);
+            var manifest = receipt.Value.Payload.Files.ToDictionary(f => prefix + f.Relative, f => f.Size, StringComparer.Ordinal);
+            if (batch?.LibraryId == libraryId && (batch.State == "completed" ||
+                batch.State == "preview" && rows.Count > 0 && rows.All(r => r.State == "skipped" && r.Source == r.Target)) &&
+                MediaTransferReceipt.IsVerifiedScan(scan, libraryId, batch.UpdatedAt) &&
+                rows.All(r => manifest.TryGetValue(r.Source, out var size) && size == r.Size &&
+                    roots.OwnsForMutation(libraryId, r.Target) &&
+                    (r.State == "completed" || r.State == "skipped" && r.Source == r.Target)) &&
+                rows.Select(r => r.Target).Distinct(StringComparer.OrdinalIgnoreCase).Count() == rows.Count)
             {
-                // 旧任务没有逐文件记录，沿用稳定快照核验。
-                var files = await ListStagedFilesAsync(c.StageDirectory, ct);
-                expected = files.Select(f => f.Relative).Where(MediaOrganizeNaming.IsVideoFile).ToArray();
+                var videos = rows.Where(r => r.Role == "video").ToList();
+                if (videos.Count == expected.Count && expected.Keys.All(path => videos.Count(r => r.Source == path) == 1))
+                    foreach (var row in videos)
+                    {
+                        if (_targets != null)
+                        {
+                            try
+                            {
+                                using var verifiedTarget = await _targets.CaptureAsync(libraryId, row.Target, ct);
+                                if (verifiedTarget.Authorization.RootPath != receipt.Value.Payload.MediaTarget!.RootPath ||
+                                    verifiedTarget.Authorization.MountIdentity != receipt.Value.Payload.MediaTarget.MountIdentity) continue;
+                            }
+                            catch (OfflineMediaTargetConflictException) { continue; }
+                        }
+                        var found = actual.Where(f => f.Id == row.FileId && f.Path == row.Target && f.Size == row.Size).ToArray();
+                        if (found.Length == 1) matches.Add(found[0].ItemId);
+                    }
             }
-            var indexed = await _db.MediaFiles.AsNoTracking()
-                .Where(f => f.Availability != MediaAvailability.Missing &&
-                    (c.VerifiedRunId == null || f.LastVerifiedRunId == c.VerifiedRunId) && f.Path.StartsWith(prefix) &&
-                    _db.MediaItems.Any(i => i.Id == f.ItemId && i.LibraryId == libraryId))
-                .Select(f => new { f.Path, f.ItemId }).ToListAsync(ct);
-            var paths = indexed.ToLookup(f => f.Path, StringComparer.Ordinal);
-            if (expected.Length > 0 && expected.All(path => paths.Contains(prefix + path)))
-                itemId = paths[prefix + expected[0]].First().ItemId;
         }
+        else
+        {
+            foreach (var video in expected)
+            {
+                var found = actual.Where(f => f.Path == video.Key && f.Size == video.Value &&
+                    roots.OwnsForMutation(libraryId, f.Path)).ToArray();
+                if (found.Length == 1) matches.Add(found[0].ItemId);
+            }
+        }
+        if (matches.Count == expected.Count && matches.Distinct().Count() == 1) itemId = matches[0];
 
         if (itemId is null)
         {
@@ -1401,6 +1518,9 @@ public sealed class MediaRssService : IMediaRssService
                 "scan completed but the ingested item could not be verified", now, ct);
             return;
         }
+        try { using var current = await MediaTransferReceipt.AcquireAsync(_targets, receipt.Value.Task, receipt.Value.Payload, ct); }
+        catch (OfflineMediaTargetConflictException)
+        { await FailAsync(c, MediaRssReasons.RootConflict, "root_conflict", now, ct); return; }
         c.State = MediaRssCandidateStates.Ingested;
         c.ItemId = itemId;
         c.Reason = null;
@@ -1410,15 +1530,36 @@ public sealed class MediaRssService : IMediaRssService
         await _db.SaveChangesAsync(ct);
     }
 
-    private async Task<string[]> ExpectedVideosAsync(MediaRssCandidate c, CancellationToken ct)
+    private Task<(BackgroundTask Task, OfflineTransferPayload Payload)?> ReadReceiptAsync(MediaRssCandidate c, CancellationToken ct) =>
+        MediaTransferReceipt.ReadAsync(_db, c.DownloadTaskId, c.LibraryId ?? 0, c.StageDirectory ?? "", User.SystemUserId, ct);
+
+    private async Task<bool> OrganizeMappingMatchesAsync(MediaRssCandidate c, OrganizeBatchView batch, CancellationToken ct)
     {
-        if (string.IsNullOrEmpty(c.DownloadTaskId)) return [];
-        var key = "transfer:" + c.DownloadTaskId;
-        var paths = await _db.TaskItems.AsNoTracking()
-            .Where(i => i.TaskId == c.DownloadTaskId ||
-                _db.BackgroundTasks.Any(t => t.DedupeKey == key && t.Id == i.TaskId))
-            .Select(i => i.RelativePath).ToListAsync(ct);
-        return paths.Where(MediaOrganizeNaming.IsVideoFile).ToArray();
+        var receipt = await ReadReceiptAsync(c, ct);
+        if (receipt == null || c.LibraryId is not long lib || batch.LibraryId != lib) return false;
+        var prefix = c.StageDirectory!.TrimEnd('/') + "/";
+        var manifest = receipt.Value.Payload.Files.ToDictionary(f => prefix + f.Relative, f => f.Size, StringComparer.Ordinal);
+        var expected = manifest.Keys.Where(MediaOrganizeNaming.IsVideoFile).ToArray();
+        var rows = batch.Groups.SelectMany(g => g.Items).ToList();
+        var roots = await MediaActiveRootResolver.CaptureAsync(_db, ct);
+        if (rows.Select(r => r.Source).Distinct(StringComparer.OrdinalIgnoreCase).Count() != rows.Count ||
+            rows.Select(r => r.Target).Distinct(StringComparer.OrdinalIgnoreCase).Count() != rows.Count ||
+            rows.Any(r => !manifest.TryGetValue(r.Source, out var size) || size != r.Size ||
+                !roots.OwnsForMutation(lib, r.Target))) return false;
+        var videos = rows.Where(r => r.Role == "video").ToList();
+        if (videos.Count != expected.Length || expected.Any(path => videos.Count(r => r.Source == path) != 1)) return false;
+        foreach (var row in rows)
+        {
+            if (_targets == null) continue;
+            try
+            {
+                using var target = await _targets.CaptureAsync(lib, row.Target, ct);
+                if (target.Authorization.MountIdentity != receipt.Value.Payload.MediaTarget!.MountIdentity ||
+                    target.Authorization.RootPath != receipt.Value.Payload.MediaTarget.RootPath) return false;
+            }
+            catch (OfflineMediaTargetConflictException) { return false; }
+        }
+        return true;
     }
 
     private async Task TriggerScanAsync(MediaRssCandidate c, long libraryId, CancellationToken ct)
@@ -1439,7 +1580,12 @@ public sealed class MediaRssService : IMediaRssService
 
     private async Task FailAsync(MediaRssCandidate c, string reason, string error, DateTimeOffset now, CancellationToken ct)
     {
-        c.State = MediaRssCandidateStates.Failed;
+        c.State = reason switch
+        {
+            MediaRssReasons.RootConflict => MediaRssCandidateStates.Conflict,
+            MediaRssReasons.ScanFailed => MediaRssCandidateStates.ScanFailed,
+            _ => MediaRssCandidateStates.Failed
+        };
         c.Reason = reason;
         c.Error = Truncate(error, MaxErrorLength);
         c.UpdatedAt = now;

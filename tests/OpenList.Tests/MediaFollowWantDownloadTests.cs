@@ -425,6 +425,40 @@ public class MediaFollowWantDownloadTests
     }
 
     [Test]
+    public async Task DownloadListSeparatesTransferStageAndCancellationTargetsChild()
+    {
+        using var ctx = BuildContext();
+        var lib = await SeedLibraryAsync(ctx, "/lib");
+        var now = DateTimeOffset.UtcNow;
+        var want = new MediaWant { ExternalId = "908", MediaType = "movie", Title = "Sample", CreatedAt = now };
+        ctx.MediaWants.Add(want);
+        await ctx.SaveChangesAsync();
+        var d = new MediaDownload { WantId = want.Id, LibraryId = lib, TargetDirectory = "/lib/Sample",
+            Status = MediaDownloadStatus.Completed, TaskId = "parent", Tool = "aria2", CreatedAt = now, UpdatedAt = now };
+        ctx.MediaDownloads.Add(d);
+        var tasks = new FakeTaskService();
+        tasks.Set("parent", TaskState.Succeeded, 3, 3);
+        await ctx.SaveChangesAsync();
+        var svc = NewDownloadService(ctx, tasks, new FakeScanService());
+        async Task<MediaDownload> Result() => (await svc.ListAsync(want.Id, Admin)).Data!.Single();
+        await Assert.That((await Result()).Phase).IsEqualTo("review_task");
+        var transfer = new BackgroundTask { Id = "child", DedupeKey = "transfer:parent", Type = TaskType.Aria2Transfer,
+            State = TaskState.Running };
+        ctx.BackgroundTasks.Add(transfer);
+        tasks.Set("child", TaskState.Running, 1, 3);
+        await ctx.SaveChangesAsync();
+        await Assert.That((await Result()).Phase).IsEqualTo("transferring");
+        await Assert.That((await Result()).CanCancel).IsTrue();
+        await Assert.That((await svc.CancelAsync(d.Id, Admin)).Code).IsEqualTo(200);
+        await Assert.That((await tasks.InfoAsync(TaskType.Aria2Down, "parent")).Data!.State).IsEqualTo(TaskState.Succeeded);
+        await Assert.That((await tasks.InfoAsync(TaskType.Aria2Transfer, "child")).Data!.State).IsEqualTo(TaskState.Canceled);
+        transfer.State = TaskState.Canceled;
+        await ctx.SaveChangesAsync();
+        await Assert.That((await Result()).Phase).IsEqualTo("cancelled");
+        await Assert.That((await Result()).CanCancel).IsFalse();
+    }
+
+    [Test]
     public async Task MediaDownloadSubmissionRejectsNestedTargetBeforeMkdirOrOfflineTask()
     {
         using var ctx = BuildContext();

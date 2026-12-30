@@ -77,6 +77,19 @@ const STATUS_TYPE: Record<number, "info" | "primary" | "success" | "danger"> = {
   [MediaDownloadStatus.Cancelled]: "info",
 }
 
+const PHASES = new Set(["download_pending", "downloading", "transfer_pending", "transferring",
+  "cancelling", "cancelled", "download_failed", "transfer_failed", "root_conflict", "review_task", "awaiting_scan", "ingested"])
+const permitsNewDownload = (dl: MediaDownload) => dl.phase
+  ? ["download_failed", "transfer_failed", "cancelled"].includes(dl.phase)
+  : dl.status === MediaDownloadStatus.Failed || dl.status === MediaDownloadStatus.Cancelled
+function phaseType(dl: MediaDownload): "info" | "primary" | "success" | "danger" {
+  if (!dl.phase) return STATUS_TYPE[dl.status] ?? "info"
+  if (dl.phase === "ingested") return "success"
+  if (["download_failed", "transfer_failed", "root_conflict", "review_task"].includes(dl.phase)) return "danger"
+  if (["downloading", "transferring"].includes(dl.phase)) return "primary"
+  return "info"
+}
+
 export default defineComponent({
   name: "MediaWantsPage",
   setup() {
@@ -280,8 +293,8 @@ export default defineComponent({
                           <span class="ol-wants-date">{want.release_date}</span>
                         ) : null}
                         {dl ? (
-                          <UiTag size="small" type={STATUS_TYPE[dl.status] ?? "info"}>
-                            {t(STATUS_LABEL[dl.status] ?? "media.wants_status_pending")}
+                          <UiTag size="small" type={phaseType(dl)}>
+                            {t(dl.phase && PHASES.has(dl.phase) ? "media.wants_phase_" + dl.phase : STATUS_LABEL[dl.status] ?? "media.wants_status_pending")}
                             {dl.status === MediaDownloadStatus.Downloading
                               ? ` ${Math.round(dl.progress)}%`
                               : ""}
@@ -295,10 +308,14 @@ export default defineComponent({
                       </div>
                     </div>
                     <div class="ol-wants-actions">
-                      {dl && (dl.status === MediaDownloadStatus.Pending ||
-                        dl.status === MediaDownloadStatus.Downloading) ? (
+                      {dl && (dl.can_cancel ?? (dl.status === MediaDownloadStatus.Pending ||
+                        dl.status === MediaDownloadStatus.Downloading)) ? (
                         <UiButton size="small" onClick={() => void cancelDownload(dl)}>
                           {t("media.wants_cancel")}
+                        </UiButton>
+                      ) : dl && !permitsNewDownload(dl) ? (
+                        <UiButton size="small" onClick={() => void router.push("/@manage/tasks")}>
+                          {t("media.wants_phase_task_center")}
                         </UiButton>
                       ) : (
                         <UiButton size="small" type="primary" onClick={() => openDownload(want)}>

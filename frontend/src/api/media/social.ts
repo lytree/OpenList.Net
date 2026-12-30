@@ -153,6 +153,9 @@ export interface MediaDownload {
   url: string
   target_directory: string
   status: MediaDownloadStatus
+  phase?: string | null
+  transfer_task_id?: string | null
+  can_cancel?: boolean
   /** 0–100。 */
   progress: number
   error?: string | null

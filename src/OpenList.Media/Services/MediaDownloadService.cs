@@ -36,6 +36,7 @@ public sealed class MediaDownloadService : IMediaDownloadService
     /// </summary>
     private static readonly TimeSpan ScanRetryWindow = TimeSpan.FromHours(24);
 
+    private static readonly SemaphoreSlim SubmitGate = new(1, 1);
     private readonly OpenListDbContext _db;
     private readonly IMediaLibraryService _libraries;
     private readonly IMediaWantService _wants;
@@ -76,7 +77,13 @@ public sealed class MediaDownloadService : IMediaDownloadService
         SubmitMediaDownloadReq req, User user, CancellationToken ct = default)
     {
         if (!user.IsAdmin()) return Resp<MediaDownload>.Fail("permission denied", RespCodes.Forbidden);
+        await SubmitGate.WaitAsync(ct);
+        try { return await SubmitCoreAsync(req, user, ct); }
+        finally { SubmitGate.Release(); }
+    }
 
+    private async Task<Resp<MediaDownload>> SubmitCoreAsync(SubmitMediaDownloadReq req, User user, CancellationToken ct)
+    {
         using var rootLease = MediaRootOwnershipLease.TryRead(_db);
         if (rootLease == null) return Resp<MediaDownload>.Fail("root_conflict", 409);
         var want = await _db.MediaWants.FirstOrDefaultAsync(w => w.Id == req.WantId, ct);
@@ -92,6 +99,14 @@ public sealed class MediaDownloadService : IMediaDownloadService
         if (!IsSupportedUrl(url))
             return Resp<MediaDownload>.Fail("url must be a magnet link or an http(s) url", RespCodes.BadRequest);
 
+        var previous = await _db.MediaDownloads.AsNoTracking().Where(d => d.WantId == want.Id)
+            .OrderByDescending(d => d.Id).FirstOrDefaultAsync(ct);
+        if (previous != null)
+        {
+            await PopulatePhaseAsync(previous, ct);
+            if (previous.Phase is not ("download_failed" or "transfer_failed" or "cancelled"))
+                return Resp<MediaDownload>.Fail("existing download requires task center review", 409);
+        }
         var directory = BuildTargetDirectory(library.Path, want);
         if (!await MediaDownloadTargetGuard.OwnsAsync(_db, library.Id, directory, ct))
             return Resp<MediaDownload>.Fail("root_conflict", 409);
@@ -135,6 +150,8 @@ public sealed class MediaDownloadService : IMediaDownloadService
         };
         _db.MediaDownloads.Add(row);
         await _db.SaveChangesAsync(ct);
+        row.Phase = "download_pending";
+        row.CanCancel = !string.IsNullOrEmpty(row.TaskId);
         return Resp<MediaDownload>.Ok(row);
     }
 
@@ -149,6 +166,7 @@ public sealed class MediaDownloadService : IMediaDownloadService
 
         // Id 倒序 = 最近提交的在前（不用 CreatedAt：SQLite 不能在 SQL 层排 DateTimeOffset）。
         var rows = await q.OrderByDescending(d => d.Id).Take(200).ToListAsync(ct);
+        foreach (var row in rows) await PopulatePhaseAsync(row, ct);
         return Resp<List<MediaDownload>>.Ok(rows);
     }
 
@@ -159,15 +177,21 @@ public sealed class MediaDownloadService : IMediaDownloadService
 
         var row = await _db.MediaDownloads.FirstOrDefaultAsync(d => d.Id == id, ct);
         if (row is null) return Resp.Fail("download not found", RespCodes.NotFound);
-        if (IsTerminal(row.Status)) return Resp.Ok();
-
-        if (!string.IsNullOrEmpty(row.TaskId))
-        {
-            var cancel = await _tasks.CancelAsync(ResolveDownType(row.Tool), row.TaskId, ct);
-            // 任务已被清空/重启丢失时 cancel 会 404：这不算失败，行照旧落到「已取消」。
-            if (cancel.Code != RespCodes.Ok && cancel.Code != RespCodes.NotFound)
-                return Resp.Fail(cancel.Message, cancel.Code);
-        }
+        await PopulatePhaseAsync(row, ct);
+        if (row.Phase is "cancelled" or "download_failed" or "transfer_failed") return Resp.Ok();
+        if (!row.CanCancel) return Resp.Fail("no cancellable task; check the task center", 409);
+        var target = row.TransferTaskId ?? row.TaskId;
+        var transfer = row.TransferTaskId == null ? null : await _db.BackgroundTasks.AsNoTracking()
+            .SingleOrDefaultAsync(t => t.Id == row.TransferTaskId, ct);
+        if (target == null || (row.TransferTaskId != null && transfer == null)) return Resp.Fail("task changed", 409);
+        var type = transfer?.Type ?? ResolveDownType(row.Tool);
+        var cancel = await _tasks.CancelAsync(type, target, ct);
+        if (cancel.Code != RespCodes.Ok) return Resp.Fail(cancel.Message, cancel.Code);
+        // Parent success must not be rewritten by cancelling the child. The child is
+        // reported from its durable task state on every list request.
+        if (transfer != null) return Resp.Ok();
+        var info = await _tasks.InfoAsync(type, target, ct);
+        if (info.Data?.State != TaskState.Canceled) return Resp.Ok();
 
         row.Status = MediaDownloadStatus.Cancelled;
         row.UpdatedAt = _time.GetUtcNow();
@@ -242,6 +266,7 @@ public sealed class MediaDownloadService : IMediaDownloadService
                     changed++;
                     break;
                 case TaskState.Canceling:
+                    break;
                 case TaskState.Canceled:
                     row.Status = MediaDownloadStatus.Cancelled;
                     row.UpdatedAt = now;
@@ -258,6 +283,61 @@ public sealed class MediaDownloadService : IMediaDownloadService
         // 已入库回填与扫描无强依赖：用户也可能自己把文件放进库再扫，这里一并补齐。
         await _wants.LinkIngestedAsync(null, ct);
         return changed;
+    }
+
+    private async Task PopulatePhaseAsync(MediaDownload row, CancellationToken ct)
+    {
+        row.CanCancel = false;
+        if (row.IngestedAt != null) { row.Phase = "ingested"; return; }
+        if (row.Status == MediaDownloadStatus.Cancelled) { row.Phase = "cancelled"; return; }
+        if (string.IsNullOrEmpty(row.TaskId))
+        {
+            row.Phase = row.Status == MediaDownloadStatus.Pending ? "download_pending" : "review_task";
+            return;
+        }
+        var child = await _db.BackgroundTasks.AsNoTracking().SingleOrDefaultAsync(t =>
+            t.DedupeKey == "transfer:" + row.TaskId, ct);
+        if (child != null)
+        {
+            if (!OfflineDownloadCatalog.IsTransferType(child.Type)) { row.Phase = "review_task"; return; }
+            row.TransferTaskId = child.Id;
+            if (child.Error == "root_conflict") { row.Phase = "root_conflict"; row.Error = child.Error; return; }
+            if (child.RecoveryState is TaskRecoveryState.NeedsConfirmation or TaskRecoveryState.Reconciling or TaskRecoveryState.RetryLater)
+            { row.Phase = "review_task"; return; }
+            if (child.State == TaskState.Succeeded)
+            {
+                var proof = await MediaDownloadEvidence.CompletedTransferAsync(_db, row, ct);
+                if (!await MediaDownloadTargetGuard.OwnsAsync(_db, row.LibraryId, row.TargetDirectory, ct))
+                { row.Phase = "root_conflict"; return; }
+                if (proof == null) { row.Phase = "review_task"; return; }
+                try
+                {
+                    using var grant = await MediaTransferReceipt.AcquireAsync(_targets, proof.Value.Task, proof.Value.Payload, ct);
+                    row.Phase = "awaiting_scan";
+                }
+                catch (OfflineMediaTargetConflictException) { row.Phase = "root_conflict"; }
+                return;
+            }
+            row.Phase = child.State switch
+            {
+                TaskState.Pending => "transfer_pending", TaskState.Running => "transferring",
+                TaskState.Canceling => "cancelling", TaskState.Canceled => "cancelled",
+                TaskState.Errored => "transfer_failed", _ => "review_task"
+            };
+            row.CanCancel = child.State is TaskState.Pending or TaskState.Running;
+            return;
+        }
+        var parent = (await _tasks.InfoAsync(ResolveDownType(row.Tool), row.TaskId, ct)).Data;
+        if (parent == null) { row.Phase = "review_task"; return; }
+        if (parent.Recovery is TaskRecoveryState.NeedsConfirmation or TaskRecoveryState.Reconciling or TaskRecoveryState.RetryLater)
+        { row.Phase = "review_task"; return; }
+        row.Phase = parent.State switch
+        {
+            TaskState.Pending => "download_pending", TaskState.Running => "downloading",
+            TaskState.Canceling => "cancelling", TaskState.Canceled => "cancelled",
+            TaskState.Errored => "download_failed", _ => "review_task"
+        };
+        row.CanCancel = parent.State is TaskState.Pending or TaskState.Running;
     }
 
     /// <summary>对「下载完成但还没入库」的行触发库扫描（同一库每轮只触发一次，2 分钟内不重复）。</summary>
@@ -286,8 +366,7 @@ public sealed class MediaDownloadService : IMediaDownloadService
                 continue;
             }
             IOfflineMediaTargetLease? captured;
-            try { captured = _targets == null ? null : await _targets.AcquireAsync(
-                transfer.Value.Task.Id, row.TargetDirectory, transfer.Value.Payload.MediaTarget, ct); }
+            try { captured = await MediaTransferReceipt.AcquireAsync(_targets, transfer.Value.Task, transfer.Value.Payload, ct); }
             catch (OfflineMediaTargetConflictException)
             {
                 row.Error = "root_conflict";
@@ -312,10 +391,6 @@ public sealed class MediaDownloadService : IMediaDownloadService
     internal static TaskType ResolveDownType(string? tool)
         => OfflineDownloadCatalog.TryNormalize(tool, out var key)
             ? OfflineDownloadCatalog.TypesFor(key).Down : TaskType.OfflineDownload;
-
-    /// <summary>终态：失败与取消不再轮询。</summary>
-    private static bool IsTerminal(MediaDownloadStatus status)
-        => status is MediaDownloadStatus.Failed or MediaDownloadStatus.Cancelled;
 
     /// <summary>磁力链接或 http(s) 绝对地址；其它（ftp/ed2k/file://）一律拒绝。</summary>
     private static bool IsSupportedUrl(string url)

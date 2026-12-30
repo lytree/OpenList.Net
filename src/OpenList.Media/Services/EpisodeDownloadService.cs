@@ -13,7 +13,7 @@ using static OpenList.Media.Endpoints.MediaBridgeEndpoints;
 namespace OpenList.Media.Services;
 
 internal sealed class EpisodeDownloadService(OpenListDbContext db, IResourceSearchService search,
-    IOfflineDownloadService offline, ITaskService tasks, IMediaScanService scans, IOperationMaintenanceGate maintenance)
+    IOfflineDownloadService offline, ITaskService tasks, IMediaScanService scans, IOperationMaintenanceGate maintenance, IOfflineMediaTargetGuard? targets = null)
 {
     internal record Submit(string ResourceRef, string Tool, string RequestId);
     internal record Retry(string Stage, string RequestId);
@@ -127,8 +127,12 @@ internal sealed class EpisodeDownloadService(OpenListDbContext db, IResourceSear
             using var rootLease = MediaRootOwnershipLease.TryRead(db);
             if (rootLease == null || !await MediaDownloadTargetGuard.OwnsAsync(db, j.LibraryId, j.TargetPath, ct))
                 return Resp<object>.Fail("root_conflict", 409);
-            if (j.Stage == "scan_failed")
+            if (j.Stage is "scan_failed" or "root_conflict")
             {
+                var proof = await MediaTransferReceipt.ReadAsync(db, j.TaskId, j.LibraryId, j.TargetPath, j.UserId, ct);
+                if (proof == null) return Conflict();
+                try { using var current = await MediaTransferReceipt.AcquireAsync(targets, proof.Value.Task, proof.Value.Payload, ct); }
+                catch (OfflineMediaTargetConflictException) { return Resp<object>.Fail("root_conflict", 409); }
                 j.ExpectedRunId = null;
                 j.ReadyAt = DateTimeOffset.UtcNow;
                 j.Stage = "verifying";
@@ -138,6 +142,7 @@ internal sealed class EpisodeDownloadService(OpenListDbContext db, IResourceSear
                 var tid = j.Stage == "download_failed" ? j.TaskId : j.TransferId;
                 var task = await db.BackgroundTasks.AsNoTracking().SingleOrDefaultAsync(t => t.Id == tid && t.OwnerId == user.Id, ct);
                 if (task?.State is not (TaskState.Errored or TaskState.Canceled) ||
+                    !await MediaTransferReceipt.CheckTaskGrantAsync(db, targets, task.Id, j.LibraryId, j.TargetPath, j.UserId, ct) ||
                     (await tasks.RetryAsync(task.Type, task.Id, ct)).Code != 200) return Conflict();
                 j.Stage = j.Stage == "download_failed" ? "downloading" : "transferring";
             }
@@ -178,7 +183,8 @@ internal sealed class EpisodeDownloadService(OpenListDbContext db, IResourceSear
         if (j.TaskId == null)
         {
             var possible = await owned.Where(t => t.DedupeKey == j.ResourceRef).Take(2).ToListAsync(ct);
-            if (possible.Count != 1) return "review_task";
+            if (possible.Count != 1 || !await MediaTransferReceipt.CheckTaskGrantAsync(db, targets, possible[0].Id,
+                j.LibraryId, j.TargetPath, j.UserId, ct)) return "review_task";
             j.TaskId = possible[0].Id;
         }
         var transfer = await owned.FirstOrDefaultAsync(t => t.DedupeKey == "transfer:" + j.TaskId, ct);
@@ -192,14 +198,17 @@ internal sealed class EpisodeDownloadService(OpenListDbContext db, IResourceSear
                 _ => "downloading"
             };
         }
+        if (j.TransferId != null && j.TransferId != transfer.Id) return "review_task";
         j.TransferId = transfer.Id;
         if (transfer.State is TaskState.Errored or TaskState.Canceled) return "transfer_failed";
         if (transfer.State != TaskState.Succeeded) return "transferring";
-        var payload = TaskRecoveryJson.Deserialize<OfflineTransferPayload>(transfer.Payload);
-        if (payload == null || payload.DestPath != j.TargetPath ||
-            payload.Files.Any(f => !OfflineMediaTargetPath.IsSafeRelative(f.Relative)) ||
-            payload.MediaTarget is { } auth && (auth.LibraryId != j.LibraryId || auth.TargetPath != j.TargetPath))
-            return "review_task";
+        var receipt = await MediaTransferReceipt.ReadAsync(db, j.TaskId, j.LibraryId, j.TargetPath, j.UserId, ct);
+        if (receipt == null) return "review_task";
+        var payload = receipt.Value.Payload;
+        IOfflineMediaTargetLease? targetLease;
+        try { targetLease = await MediaTransferReceipt.AcquireAsync(targets, transfer, payload, ct); }
+        catch (OfflineMediaTargetConflictException) { return "root_conflict"; }
+        using var grant = targetLease;
         j.ReadyAt ??= DateTimeOffset.UtcNow;
         var log = await db.MediaScanLogs.AsNoTracking().Where(l => l.LibraryId == j.LibraryId &&
             (j.ExpectedRunId == null || l.RunId == j.ExpectedRunId)).OrderByDescending(l => l.Id).FirstOrDefaultAsync(ct);
@@ -207,15 +216,21 @@ internal sealed class EpisodeDownloadService(OpenListDbContext db, IResourceSear
         {
             j.ExpectedRunId = log.RunId;
             if (log.FinishedAt == null) return "verifying";
-            if (!string.IsNullOrEmpty(log.Error) || log.Coverage != "complete") return "scan_failed";
+            if (!MediaTransferReceipt.IsVerifiedScan(log, j.LibraryId, transfer.EndTime!.Value)) return "scan_failed";
+            if (!await db.MediaItems.AsNoTracking().AnyAsync(i => i.Id == j.ItemId && i.LibraryId == j.LibraryId, ct)) return "review_task";
             var files = await db.MediaFiles.AsNoTracking().Where(f => f.ItemId == j.ItemId &&
                 f.LastVerifiedRunId == log.RunId && f.Availability == MediaAvailability.Available).ToListAsync(ct);
-            foreach (var entry in payload.Files)
+            foreach (var entry in payload.Files.Where(f => MediaOrganizeNaming.IsVideoFile(f.Relative)))
             {
                 var path = j.TargetPath.TrimEnd('/') + "/" + entry.Relative.Replace('\\','/');
                 var identity = MediaRssMatcher.Parse(Path.GetFileName(path), null);
                 if (identity?.Season == j.Season && identity.Episode == j.Episode &&
-                    files.Any(f => f.Path == path && f.Size == entry.Size && f.Size > 0)) return "completed";
+                    files.Any(f => f.Path == path && f.Size == entry.Size && f.Size > 0))
+                {
+                    try { if (grant != null) await grant.ValidateAsync(ct); }
+                    catch (OfflineMediaTargetConflictException) { return "root_conflict"; }
+                    return "completed";
+                }
             }
             return "scan_failed";
         }

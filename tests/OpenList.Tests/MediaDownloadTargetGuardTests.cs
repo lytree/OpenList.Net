@@ -152,6 +152,93 @@ public class MediaDownloadTargetGuardTests
     }
 
     [Test]
+    public async Task ActualTaskSubmissionPersistsOriginalGrantAndDedupeAndVerifiedTransfer()
+    {
+        await using var factory = new TestWebAppFactory();
+        using var client = factory.CreateClient();
+        await factory.SeedStorageAsync();
+        await factory.WriteFileAsync("media/show/keep.txt", [4, 5, 6]);
+        var temp = Path.Combine(Path.GetTempPath(), "ol-media-receipt-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(temp);
+        await factory.SetSettingAsync("offline_download_temp_dir", temp);
+        using var scope = factory.Services.CreateScope();
+        var scopes = factory.Services.GetRequiredService<IServiceScopeFactory>();
+        var db = scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+        var system = User.System("qa");
+        var lib = await scope.ServiceProvider.GetRequiredService<IMediaLibraryService>()
+            .CreateAsync(new() { Name = "QA", Path = "/test/media", AutoScan = false }, system);
+        await Assert.That(lib.Code).IsEqualTo(200);
+        var id = lib.Data!.Id;
+        var fake = new LocalReceiptTool();
+        var offline = new OfflineDownloadService(scope.ServiceProvider.GetRequiredService<ITaskService>(),
+            () => factory.Services.GetRequiredService<IFileSystemService>(), scopes, fake);
+        async Task<BackgroundTask> WaitTransfer(string parent)
+        {
+            for (var i = 0; i < 200; i++)
+            {
+                using var check = scopes.CreateScope();
+                var stored = check.ServiceProvider.GetRequiredService<OpenListDbContext>();
+                var row = await stored.BackgroundTasks.AsNoTracking().SingleOrDefaultAsync(t => t.DedupeKey == "transfer:" + parent);
+                if (row?.State is TaskState.Succeeded or TaskState.Errored or TaskState.Canceled) return row;
+                await Task.Delay(100);
+            }
+            throw new TimeoutException("synthetic transfer not finished");
+        }
+        try
+        {
+            var req = new OfflineDownloadReq { Tool = "aria2", Path = "/test/media/show", Urls = ["https://example.invalid/file"], MediaLibraryId = id };
+            var first = await offline.AddAsync(req, system);
+            await Assert.That(first.Code).IsEqualTo(200);
+            var parentId = first.Data!.Tasks.Single();
+            var duplicate = await offline.AddAsync(req, system);
+            await Assert.That(duplicate.Data!.Tasks.Single()).IsEqualTo(parentId);
+            var transfer = await WaitTransfer(parentId);
+            await Assert.That(transfer.State).IsEqualTo(TaskState.Succeeded);
+            var parent = await db.BackgroundTasks.AsNoTracking().SingleAsync(t => t.Id == parentId);
+            var auth = TaskRecoveryJson.Deserialize<OfflineDownloadPayload>(parent.Payload)!.MediaTarget;
+            var moved = TaskRecoveryJson.Deserialize<OfflineTransferPayload>(transfer.Payload)!;
+            await Assert.That(auth).IsNotNull();
+            await Assert.That(auth).IsEqualTo(moved.MediaTarget);
+            await Assert.That((await db.TaskItems.AsNoTracking().SingleAsync(i => i.TaskId == transfer.Id)).SourceSize).IsEqualTo(3);
+            await Assert.That(await MediaTransferReceipt.ReadAsync(db, parentId, id, req.Path, system.Id, default)).IsNotNull();
+            await Assert.That(await File.ReadAllBytesAsync(factory.ResolvePath("media/show/sample.mp4"))).IsEquivalentTo(new byte[] { 1, 2, 3 });
+            await Assert.That(fake.AddCalls).IsEqualTo(1);
+
+            var ordinary = await offline.AddAsync(new OfflineDownloadReq { Tool = "aria2", Path = req.Path, Urls = req.Urls }, system);
+            await Assert.That(ordinary.Code).IsEqualTo(200);
+            var ordinaryId = ordinary.Data!.Tasks.Single();
+            await Assert.That(ordinaryId).IsNotEqualTo(parentId);
+            var ordinaryTransfer = await WaitTransfer(ordinaryId);
+            await Assert.That(ordinaryTransfer.State).IsEqualTo(TaskState.Succeeded);
+            await Assert.That(TaskRecoveryJson.Deserialize<OfflineTransferPayload>(ordinaryTransfer.Payload)!.MediaTarget).IsNull();
+            await Assert.That(fake.AddCalls).IsEqualTo(2);
+        }
+        finally { if (Directory.Exists(temp)) Directory.Delete(temp, true); }
+    }
+
+    private sealed class LocalReceiptTool : IOfflineDownloadToolFactory, IOfflineDownloadTool
+    {
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _files = new();
+        public int AddCalls;
+        public string Name => "aria2";
+        public bool Enabled => true;
+        public async Task<Resp<string>> AddDownloadAsync(string url, string downloadDir, CancellationToken ct = default)
+        {
+            var call = Interlocked.Increment(ref AddCalls);
+            var key = Guid.NewGuid().ToString("N");
+            var file = Path.Combine(downloadDir, call == 1 ? "sample.mp4" : "ordinary.mp4");
+            await File.WriteAllBytesAsync(file, [1, 2, 3], ct);
+            _files[key] = file;
+            return Resp<string>.Ok(key);
+        }
+        public Task<Resp> CancelAsync(string taskId, CancellationToken ct = default) => Task.FromResult(Resp.Ok());
+        public Task<Resp<OfflineDownloadStatus>> GetStatusAsync(string taskId, CancellationToken ct = default) =>
+            Task.FromResult(Resp<OfflineDownloadStatus>.Ok(new() { State = "complete", Total = 3, Downloaded = 3, Files = [_files[taskId]] }));
+        public Task<IOfflineDownloadTool?> ResolveAsync(string toolKey, CancellationToken ct = default) => Task.FromResult<IOfflineDownloadTool?>(this);
+        public HttpClient CreateStreamingClient() => throw new NotSupportedException("No network in this fixture");
+    }
+
+    [Test]
     public async Task PersistedReservationsRoundTripOnConfiguredProvider()
     {
         var sqlite = Path.Combine(Path.GetTempPath(), $"qa-media-target-{Guid.NewGuid():N}.sqlite");
@@ -204,7 +291,21 @@ public class MediaDownloadTargetGuardTests
                 var task = await db.BackgroundTasks.SingleAsync();
                 task.State = TaskState.Succeeded;
                 task.RecoveryState = TaskRecoveryState.Reconciled;
+                task.DedupeKey = "transfer:qa-parent";
+                task.EndTime = DateTimeOffset.UtcNow.AddMinutes(-2);
+                var payload = TaskRecoveryJson.Deserialize<OfflineTransferPayload>(task.Payload)!;
+                payload.Files = [new() { Relative = "movie.mp4", Size = 3 }];
+                task.Payload = TaskRecoveryJson.Serialize(payload);
                 await db.SaveChangesAsync();
+                await Assert.That(await MediaTransferReceipt.ReadAsync(db, "qa-parent", library, payload.DestPath, 0, default)).IsNull();
+                var checkpoint = new TaskItem { TaskId = task.Id, RelativePath = "movie.mp4", Stage = "Completed",
+                    SourceSize = 3, DestinationSize = 2 };
+                db.TaskItems.Add(checkpoint);
+                await db.SaveChangesAsync();
+                await Assert.That(await MediaTransferReceipt.ReadAsync(db, "qa-parent", library, payload.DestPath, 0, default)).IsNull();
+                checkpoint.DestinationSize = 3;
+                await db.SaveChangesAsync();
+                await Assert.That(await MediaTransferReceipt.ReadAsync(db, "qa-parent", library, payload.DestPath, 0, default)).IsNotNull();
                 await Assert.That((await svc.CreateAsync(new() { Name = "Conflicting", Path = "/qa/parent/MOVIE/child" }, actor)).Code).IsEqualTo(200);
                 await Assert.That(await MediaDownloadTargetGuard.OwnsAsync(db, library, "/qa/parent/movie", default)).IsFalse();
             }

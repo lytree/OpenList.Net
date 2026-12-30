@@ -3,6 +3,8 @@ using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.EntityFrameworkCore;
 using OpenList.Infrastructure.Data;
+using OpenList.Core.Interfaces;
+using OpenList.Infrastructure.TaskRecovery;
 using OpenList.Media.Domain;
 
 namespace OpenList.Tests;
@@ -198,6 +200,24 @@ public class MediaBridgeApiTests
         await Assert.That(issue.GetProperty("kind").GetString()).IsEqualTo("episode");
         var single = await Api($"media/manage/episode/episode-downloads/{job.Id}");
         await Assert.That(single.GetProperty("reason").GetString()).IsEqualTo("scan_failed");
+        var guard = isolated.ServiceProvider.GetRequiredService<IOfflineMediaTargetGuard>();
+        OfflineMediaTarget authorization;
+        using (var current = await guard.CaptureAsync(id, job.TargetPath, default)) authorization = current.Authorization;
+        var payload = new OfflineTransferPayload
+        {
+            DestPath = job.TargetPath, OwnerId = job.UserId, MediaTarget = authorization,
+            Files = [new() { Relative = "Show.S01E02.mp4", Size = 3 }]
+        };
+        context.BackgroundTasks.Add(new OpenList.Core.Models.BackgroundTask
+        {
+            OwnerId = job.UserId, Id = "uploaded", DedupeKey = "transfer:existing", Type = TaskType.Aria2Transfer,
+            State = TaskState.Succeeded, EndTime = DateTimeOffset.UtcNow.AddMinutes(-3),
+            Payload = TaskRecoveryJson.Serialize(payload)
+        });
+        var checkpoint = new OpenList.Core.Models.TaskItem { TaskId = "uploaded", RelativePath = "Show.S01E02.mp4",
+            Stage = "Completed", SourceSize = 3, DestinationSize = 3 };
+        context.TaskItems.Add(checkpoint);
+        await context.SaveChangesAsync();
         var retry = new { stage = job.Stage, requestId = Guid.NewGuid().ToString("N") };
         await Api($"media/manage/episode/episode-downloads/{job.Id}/retry", retry);
         await Api($"media/manage/episode/episode-downloads/{job.Id}/retry", retry);
@@ -211,16 +231,6 @@ public class MediaBridgeApiTests
         await context.Entry(job).ReloadAsync();
         job.TargetPath = "/test/Show";
         job.ReadyAt = DateTimeOffset.UtcNow.AddMinutes(-2);
-        var payload = new OpenList.Infrastructure.TaskRecovery.OfflineTransferPayload
-        {
-            DestPath = job.TargetPath, Files = [new() { Relative = "Show.S01E02.mp4", Size = 3 }]
-        };
-        context.BackgroundTasks.Add(new OpenList.Core.Models.BackgroundTask
-        {
-            OwnerId = job.UserId, Id = "uploaded", DedupeKey = "transfer:existing",
-            State = OpenList.Core.Interfaces.TaskState.Succeeded,
-            Payload = OpenList.Infrastructure.TaskRecovery.TaskRecoveryJson.Serialize(payload)
-        });
         context.MediaScanLogs.Add(new MediaScanLog { LibraryId = id, RunId = "verified", Scope = "full",
             Coverage = "complete", StartedAt = DateTimeOffset.UtcNow.AddMinutes(-1), FinishedAt = DateTimeOffset.UtcNow });
         var target = new MediaFile { ItemId = item, Path = "/test/Show/Show.S01E02.mp4", Size = 3,
@@ -231,6 +241,12 @@ public class MediaBridgeApiTests
         await watcher.RefreshAsync(default);
         await Assert.That(job.Stage).IsEqualTo("scan_failed");
         target.LastVerifiedRunId = "verified";
+        job.Stage = "verifying";
+        checkpoint.DestinationSize = 1;
+        await context.SaveChangesAsync();
+        await watcher.RefreshAsync(default);
+        await Assert.That(job.Stage).IsEqualTo("review_task");
+        checkpoint.DestinationSize = 3;
         job.Stage = "verifying";
         await context.SaveChangesAsync();
         await watcher.RefreshAsync(default);
@@ -246,7 +262,9 @@ public class MediaBridgeApiTests
         context.BackgroundTasks.Add(new OpenList.Core.Models.BackgroundTask
         {
             OwnerId = job.UserId, Id = "recovered", DedupeKey = lost.ResourceRef,
-            State = OpenList.Core.Interfaces.TaskState.Running
+            State = TaskState.Running, Type = TaskType.Aria2Down,
+            Payload = TaskRecoveryJson.Serialize(new OfflineDownloadPayload { OwnerId = job.UserId,
+                DestPath = lost.TargetPath, MediaTarget = authorization })
         });
         await context.SaveChangesAsync();
         await using var restarted = factory.Services.CreateAsyncScope();
@@ -255,6 +273,8 @@ public class MediaBridgeApiTests
         await Assert.That(lost.Stage).IsEqualTo("downloading");
         await Assert.That(lost.TaskId).IsEqualTo("recovered");
         await Assert.That(await context.BackgroundTasks.CountAsync(t => t.DedupeKey == lost.ResourceRef)).IsEqualTo(1);
+        (await context.BackgroundTasks.SingleAsync(t => t.Id == "recovered")).State = TaskState.Errored;
+        await context.SaveChangesAsync();
         await Api("media/manage/library/libraries", new { name = "Nested takeover", path = "/test/Show/subdir", type = 2, auto_scan = false });
         await restarted.ServiceProvider.GetRequiredService<OpenList.Media.Services.EpisodeDownloadService>().RefreshAsync(default);
         await context.Entry(lost).ReloadAsync();

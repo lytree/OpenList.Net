@@ -13,19 +13,8 @@ internal static class MediaDownloadEvidence
 {
     internal static async Task<(BackgroundTask Task, OfflineTransferPayload Payload)?> CompletedTransferAsync(
         OpenListDbContext db, MediaDownload download, CancellationToken ct)
-    {
-        if (string.IsNullOrEmpty(download.TaskId)) return null;
-        var child = await db.BackgroundTasks.AsNoTracking()
-            .SingleOrDefaultAsync(t => t.DedupeKey == "transfer:" + download.TaskId, ct);
-        if (child == null || !OfflineDownloadCatalog.IsTransferType(child.Type) ||
-            child.State != TaskState.Succeeded || child.EndTime == null) return null;
-        var payload = TaskRecoveryJson.Deserialize<OfflineTransferPayload>(child.Payload);
-        if (payload == null || payload.DestPath != download.TargetDirectory || payload.Files.Count == 0 ||
-            payload.Files.Any(f => !OfflineMediaTargetPath.IsSafeRelative(f.Relative)) ||
-            payload.MediaTarget is { } grant && (grant.LibraryId != download.LibraryId ||
-                grant.TargetPath != download.TargetDirectory)) return null;
-        return (child, payload);
-    }
+        => await MediaTransferReceipt.ReadAsync(db, download.TaskId, download.LibraryId, download.TargetDirectory, null, ct);
+
 
     internal static async Task<int> LinkVerifiedAsync(OpenListDbContext db, long? wantId, DateTimeOffset now,
         IOfflineMediaTargetGuard? targets, CancellationToken ct)
@@ -46,11 +35,9 @@ internal static class MediaDownloadEvidence
             if (evidence == null) continue;
             var (transfer, payload) = evidence.Value;
             IOfflineMediaTargetLease? grant;
-            try { grant = targets == null ? null : await targets.AcquireAsync(transfer.Id, download.TargetDirectory, payload.MediaTarget, ct); }
+            try { grant = await MediaTransferReceipt.AcquireAsync(targets, transfer, payload, ct); }
             catch (OfflineMediaTargetConflictException) { continue; }
             using var targetLease = grant;
-            var checkpoints = await db.TaskItems.AsNoTracking().Where(i => i.TaskId == transfer.Id &&
-                i.Stage == "Completed" && i.SourceSize > 0 && i.SourceSize == i.DestinationSize).ToListAsync(ct);
             var type = MediaExternal.ToLibraryType(row.MediaType);
             var indexed = await (from file in db.MediaFiles.AsNoTracking()
                                  join item in db.MediaItems.AsNoTracking() on file.ItemId equals item.Id
@@ -61,20 +48,20 @@ internal static class MediaDownloadEvidence
             var logs = await db.MediaScanLogs.AsNoTracking().Where(l => l.LibraryId == download.LibraryId &&
                 l.RunId != null && l.Scope == "full" && l.Coverage == "complete" &&
                 l.FinishedAt != null && l.Error == null).ToListAsync(ct);
-            var provenRuns = logs.Where(l => l.StartedAt > transfer.EndTime!.Value).Select(l => l.RunId!).ToHashSet();
-            var hits = new HashSet<long>();
-            foreach (var file in payload.Files)
+            var provenRuns = logs.Where(l => MediaTransferReceipt.IsVerifiedScan(l, download.LibraryId, transfer.EndTime!.Value)).Select(l => l.RunId!).ToHashSet();
+            var hits = new List<(long Item, string Run)>();
+            var expected = payload.Files.Where(f => MediaOrganizeNaming.IsVideoFile(f.Relative)).ToArray();
+            foreach (var file in expected)
             {
-                if (!checkpoints.Any(c => c.RelativePath == file.Relative && c.SourceSize == file.Size)) continue;
                 var dest = download.TargetDirectory.TrimEnd('/') + "/" + file.Relative;
-                foreach (var candidate in indexed.Where(i => i.Path == dest && i.Size == file.Size &&
-                    i.Size > 0 && provenRuns.Contains(i.LastVerifiedRunId!)))
-                    hits.Add(candidate.ItemId);
+                var candidates = indexed.Where(i => i.Path == dest && i.Size == file.Size &&
+                    i.Size > 0 && provenRuns.Contains(i.LastVerifiedRunId!)).ToArray();
+                if (candidates.Length == 1) hits.Add((candidates[0].ItemId, candidates[0].LastVerifiedRunId!));
             }
-            if (hits.Count != 1) continue;
+            if (hits.Count != expected.Length || hits.Distinct().Count() != 1) continue;
             try { if (targetLease != null) await targetLease.ValidateAsync(ct); }
             catch (OfflineMediaTargetConflictException) { continue; }
-            download.ItemId = hits.Single();
+            download.ItemId = hits[0].Item;
             download.IngestedAt = now;
             download.Error = null;
             linked++;

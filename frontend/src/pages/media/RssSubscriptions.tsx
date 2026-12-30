@@ -134,6 +134,7 @@ const REASON_KEY: Record<string, string> = {
   download_not_configured: "media.rss_reason_download_not_configured",
   staging_unavailable: "media.rss_reason_staging_unavailable",
   root_conflict: "media.rss_reason_root_conflict",
+  transfer_evidence_missing: "media.rss_reason_transfer_evidence_missing",
   submit_unknown: "media.rss_reason_submit_unknown",
   submit_failed: "media.rss_reason_submit_failed",
   download_failed: "media.rss_reason_download_failed",
@@ -579,7 +580,7 @@ export default defineComponent({
       Boolean(sub?.download_tool && sub?.staging_directory)
 
     const canAct = (kind: "confirm" | "download" | "retry", row: RssCandidateView, sub: RssSubscriptionView | null) => {
-      if (row.reason === "root_conflict") return false
+      if (row.reason === "root_conflict" || row.reason === "transfer_evidence_missing") return kind === "retry"
       const state = row.state ?? ""
       if (kind === "confirm") return state === "awaiting_confirmation"
       if (kind === "download") {
@@ -915,7 +916,7 @@ export default defineComponent({
                           loading={busyId.value === row.id}
                           onClick={() => void candidateAction("retry", row)}
                         >
-                          {t("media.rss_retry")}
+                          {t(row.reason === "root_conflict" || row.reason === "transfer_evidence_missing" ? "media.rss_recheck_original" : "media.rss_retry")}
                         </UiButton>
                       ) : null}
                       {row.item_id != null ? (

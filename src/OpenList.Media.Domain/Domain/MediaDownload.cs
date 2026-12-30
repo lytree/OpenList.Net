@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using System.ComponentModel.DataAnnotations.Schema;
 
 namespace OpenList.Media.Domain;
 
@@ -56,6 +57,13 @@ public sealed class MediaDownload
     public string TargetDirectory { get; set; } = string.Empty;
     /// <summary>状态。</summary>
     public MediaDownloadStatus Status { get; set; } = MediaDownloadStatus.Pending;
+    /// <summary>Derived lifecycle (not a database status or migration).</summary>
+    [NotMapped, JsonPropertyName("phase")]
+    public string? Phase { get; set; }
+    [NotMapped, JsonPropertyName("transfer_task_id")]
+    public string? TransferTaskId { get; set; }
+    [NotMapped, JsonPropertyName("can_cancel")]
+    public bool CanCancel { get; set; }
     /// <summary>进度 0–100。</summary>
     public double Progress { get; set; }
     /// <summary>最近一次错误。</summary>

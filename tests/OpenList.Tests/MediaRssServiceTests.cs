@@ -361,11 +361,8 @@ public class MediaRssServiceTests
         using (var ctx2 = db.NewContext())
         {
             var svc2 = fed.NewService(ctx2);
-            await SeedTransferAsync(ctx2, type: transfer);
             const string delayed = "Show.Name.S01E03.1080p.WEB-DL.mkv";
-            foreach (var name in new[] { "Show.Name.S01E02.1080p.WEB-DL.mkv", delayed })
-                ctx2.TaskItems.Add(new TaskItem { TaskId = "transfer-1", RelativePath = name, Stage = "Completed" });
-            await ctx2.SaveChangesAsync();
+            await SeedTransferAsync(ctx2, type: transfer, extraVideo: delayed);
             await svc2.ReconcileAsync();
             var downloaded = await CandidateAsync(ctx2, candidateId);
             await Assert.That(downloaded.State).IsEqualTo(MediaRssCandidateStates.Downloaded);
@@ -408,7 +405,7 @@ public class MediaRssServiceTests
             // 扫描完成并已把暂存文件索引进库。
             itemId = await SeedItemAsync(ctx3, libraryId, "Show Name",
                 $"/lib/staging/rss-{candidateId}/Show.Name.S01E02.1080p.WEB-DL.mkv");
-            fed.Scans.State = "completed";
+            await PersistScanAsync(ctx3, fed, libraryId);
             await svc3.ReconcileAsync();
 
             await Assert.That((await CandidateAsync(ctx3, candidateId)).Reason)
@@ -421,7 +418,7 @@ public class MediaRssServiceTests
                 Size = 1000, CreatedAt = fed.Time.UtcNow,
             });
             await ctx3.SaveChangesAsync();
-            fed.Scans.State = "completed";
+            await PersistScanAsync(ctx3, fed, libraryId);
             await svc3.ReconcileAsync();
             var final = await CandidateAsync(ctx3, candidateId);
             await Assert.That(final.State).IsEqualTo(MediaRssCandidateStates.Ingested);
@@ -632,7 +629,7 @@ public class MediaRssServiceTests
                 },
             ],
         };
-        fed.Scans.State = "completed";
+        await PersistScanAsync(ctx, fed, libraryId);
         await svc.ReconcileAsync();
 
         var conflict = await CandidateAsync(ctx, candidateId);
@@ -651,16 +648,20 @@ public class MediaRssServiceTests
         await Assert.That(fed.Organize.ConfirmCalls).IsEqualTo(0);
 
         // 重试：重新扫描暂存并生成新计划（可执行）→ 确认 → 整理完成 → 核验扫描 → 入库。
+        var chosenFile = await ctx.MediaFiles.AsNoTracking().SingleAsync();
         fed.Organize.Planner = (_, _) => new OrganizeBatchView
         {
-            Id = 78,
+            Id = 78, LibraryId = libraryId,
             Preset = "movie",
             Revision = 1,
             State = "preview",
             ReadyGroups = 1,
             Groups =
             [
-                new OrganizeGroupView { Id = 201, BatchId = 78, State = "ready", Label = "Show Name" },
+                new OrganizeGroupView { Id = 201, BatchId = 78, State = "ready", Label = "Show Name", Items = [
+                    new OrganizeItemView { FileId = chosenFile.Id, Role = "video", Source = chosenFile.Path,
+                        Target = "/lib/Show Name/Show.Name.S01E02.1080p.WEB-DL.mkv", Size = 1000, State = "pending" }
+                ] },
             ],
         };
         var retried = await svc.RetryCandidateAsync(candidateId, Admin);
@@ -668,7 +669,7 @@ public class MediaRssServiceTests
         await Assert.That(retried.Data!.State).IsEqualTo(MediaRssCandidateStates.Indexing);
         await Assert.That(fed.Scans.Started.Count).IsEqualTo(2);
 
-        fed.Scans.State = "completed";
+        await PersistScanAsync(ctx, fed, libraryId);
         await svc.ReconcileAsync();
         var organized = await CandidateAsync(ctx, candidateId);
         await Assert.That(organized.State).IsEqualTo(MediaRssCandidateStates.Organized);
@@ -687,7 +688,7 @@ public class MediaRssServiceTests
         (await ctx.MediaFiles.SingleAsync(f => f.Id == fileId)).Path = "/lib/Show Name/Show.Name.S01E02.1080p.WEB-DL.mkv";
         await SeedOrganizeVideoItemAsync(ctx, libraryId, 78, 201, fileId);
 
-        fed.Scans.State = "completed";
+        await PersistScanAsync(ctx, fed, libraryId);
         await svc.ReconcileAsync();
         var final = await CandidateAsync(ctx, candidateId);
         await Assert.That(final.State).IsEqualTo(MediaRssCandidateStates.Ingested);
@@ -757,6 +758,7 @@ public class MediaRssServiceTests
         ctx.MediaRssCandidates.Add(candidate);
         await ctx.SaveChangesAsync();
 
+        await SeedTransferAsync(ctx);
         // 核验扫描失败：只记 scan_failed，不重投下载、不重新整理。
         fed.Scans.State = "failed";
         await svc.ReconcileAsync();
@@ -795,7 +797,7 @@ public class MediaRssServiceTests
             "/lib/Show Name/Show.Name.S01E02.1080p.WEB-DL.mkv");
         var fileId = await ctx.MediaFiles.AsNoTracking().Select(f => f.Id).SingleAsync();
         await SeedOrganizeVideoItemAsync(ctx, libraryId, 55, 501, fileId);
-        fed.Scans.State = "completed";
+        await PersistScanAsync(ctx, fed, libraryId);
         await svc.ReconcileAsync();
 
         var final = await CandidateAsync(ctx, candidate.Id);
@@ -923,8 +925,7 @@ public class MediaRssServiceTests
         await Assert.That((await CandidateAsync(ctx, candidateId)).State)
             .IsEqualTo(MediaRssCandidateStates.Downloaded);
 
-        // 目录里只有非视频文件：等待超时后判为 download_empty。
-        fed.Fs.AddFile(stageDir, "readme.txt", 10, fed.Time.UtcNow);
+        // 清单内的视频尚未出现：等待超时后判为 download_empty。
         await svc.ReconcileAsync();
         await Assert.That((await CandidateAsync(ctx, candidateId)).State)
             .IsEqualTo(MediaRssCandidateStates.Downloaded);
@@ -934,7 +935,36 @@ public class MediaRssServiceTests
         var failed = await CandidateAsync(ctx, candidateId);
         await Assert.That(failed.State).IsEqualTo(MediaRssCandidateStates.Failed);
         await Assert.That(failed.Reason).IsEqualTo(MediaRssReasons.DownloadEmpty);
-        await Assert.That(failed.Error!.Contains("no video")).IsTrue();
+        await Assert.That(failed.Error!.Contains("expected video")).IsTrue();
+        await Assert.That(fed.Offline.Requests.Count).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task Missing_Transfer_Receipt_Requires_Original_Recheck_Not_New_Download()
+    {
+        using var db = new TestDb();
+        using var ctx = db.NewContext();
+        var fed = new TestFeed();
+        var svc = fed.NewService(ctx);
+        var libraryId = await SeedLibraryAsync(ctx, "/lib");
+        var created = await svc.CreateAsync(SubRequest(autoDownload: true, tool: "aria2",
+            staging: "/lib/staging", libraryId: libraryId), Admin);
+        fed.Fetcher.Feed = new RssFetchResult("Demo", [It("Show.Name.S01E02.1080p", "g", Enc("Show.Name.S01E02.1080p"))]);
+        var check = await svc.CheckAsync(created.Data!.Id, apply: true, Admin);
+        var id = check.Data!.Entries.Single().CandidateId!.Value;
+        await SeedTransferAsync(ctx);
+        var checkpoint = await ctx.TaskItems.SingleAsync();
+        checkpoint.DestinationSize = 1;
+        await ctx.SaveChangesAsync();
+        fed.Tasks.Set("task-1", TaskState.Succeeded);
+        await svc.ReconcileAsync();
+        await Assert.That((await CandidateAsync(ctx, id)).Reason).IsEqualTo(MediaRssReasons.TransferEvidenceMissing);
+        await Assert.That((await svc.RetryCandidateAsync(id, Admin)).Code).IsEqualTo(409);
+        await Assert.That(fed.Scans.Started.Count).IsEqualTo(0);
+        checkpoint.DestinationSize = checkpoint.SourceSize;
+        await ctx.SaveChangesAsync();
+        await Assert.That((await svc.RetryCandidateAsync(id, Admin)).Code).IsEqualTo(200);
+        await Assert.That((await CandidateAsync(ctx, id)).State).IsEqualTo(MediaRssCandidateStates.Downloaded);
         await Assert.That(fed.Offline.Requests.Count).IsEqualTo(1);
     }
 
@@ -1153,11 +1183,36 @@ public class MediaRssServiceTests
         await Assert.That(fed.Offline.Requests.Count).IsEqualTo(0);
     }
 
-    private static async Task SeedTransferAsync(OpenListDbContext ctx, TaskState state = TaskState.Succeeded, TaskType type = TaskType.Aria2Transfer)
+    private static async Task SeedTransferAsync(OpenListDbContext ctx, TaskState state = TaskState.Succeeded,
+        TaskType type = TaskType.Aria2Transfer, string? extraVideo = null)
     {
+        var candidate = await ctx.MediaRssCandidates.AsNoTracking().SingleAsync(c => c.DownloadTaskId == "task-1");
+        var lib = candidate.LibraryId ?? 0;
+        var root = lib == 0 ? "" : (await ctx.MediaLibraries.AsNoTracking().SingleAsync(l => l.Id == lib)).Path;
+        var videos = new List<TransferFileEntry> { new() { Relative = "Show.Name.S01E02.1080p.WEB-DL.mkv", Size = 1000 } };
+        if (extraVideo != null) videos.Add(new() { Relative = extraVideo, Size = 1000 });
         ctx.BackgroundTasks.Add(new BackgroundTask { Id = "transfer-1", DedupeKey = "transfer:task-1",
-            Type = type, State = state });
+            Type = type, State = state, OwnerId = User.SystemUserId, EndTime = candidate.CreatedAt.AddSeconds(-1),
+            Payload = TaskRecoveryJson.Serialize(new OfflineTransferPayload {
+                OwnerId = User.SystemUserId, DestPath = candidate.StageDirectory!,
+                MediaTarget = new OfflineMediaTarget(lib, root, candidate.StageDirectory!, "synthetic-mount"),
+                Files = videos }) });
+        foreach (var v in videos)
+            ctx.TaskItems.Add(new TaskItem { TaskId = "transfer-1", RelativePath = v.Relative, Stage = "Completed",
+                SourceSize = v.Size, DestinationSize = v.Size });
         await ctx.SaveChangesAsync();
+    }
+
+    private static async Task PersistScanAsync(OpenListDbContext ctx, TestFeed fed, long libraryId)
+    {
+        fed.Time.Advance(TimeSpan.FromSeconds(2));
+        var run = Guid.NewGuid().ToString("N");
+        ctx.MediaScanLogs.Add(new MediaScanLog { LibraryId = libraryId, RunId = run, Scope = "full",
+            Coverage = "complete", StartedAt = fed.Time.UtcNow.AddSeconds(-1), FinishedAt = fed.Time.UtcNow });
+        var files = await ctx.MediaFiles.Where(f => ctx.MediaItems.Any(i => i.Id == f.ItemId && i.LibraryId == libraryId)).ToListAsync();
+        foreach (var f in files) { f.Availability = MediaAvailability.Available; f.LastVerifiedRunId = run; }
+        await ctx.SaveChangesAsync();
+        fed.Scans.State = "completed";
     }
 
     private static async Task SeedOrganizeVideoItemAsync(
@@ -1172,6 +1227,7 @@ public class MediaRssServiceTests
                 Preset = "movie",
                 Pattern = "{{title}}/{{title}}",
                 State = "completed",
+                UpdatedAt = new DateTimeOffset(2026, 3, 1, 8, 0, 0, TimeSpan.Zero),
             });
         }
         if (!await ctx.Set<MediaOrganizeGroup>().AnyAsync(g => g.Id == groupId))
