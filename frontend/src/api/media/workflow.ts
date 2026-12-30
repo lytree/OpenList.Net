@@ -2,10 +2,10 @@ import { http } from "../client"
 import type { Resp } from "../types"
 
 export type { MediaAssociationLink as Link } from "./association"
-export type Gap = { season: number; episode: number; state: string; candidateId?: number; title?: string; jobId?: number; taskId?: string; reason?: string }
-export type Issue = { kind: string; id: number; path?: string; reason: string; itemId?: number; taskId?: string }
+export type { Gap } from "./episode"
+export type { Issue } from "./governance"
 export type { Missing } from "./cleanup"
-/** Legacy transport for not-yet-migrated modules. New management calls belong in typed API modules. */
+/** Shared AI transport only; management calls belong in typed API modules. */
 export const readMedia = <T>(path: string) => http.get<T>("/media/" + path) as Promise<Resp<T>>
 export const writeMedia = <T>(path: string, body: object) => http.post<T>("/media/" + path, body) as Promise<Resp<T>>
 export function requestKey() {

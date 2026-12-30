@@ -290,7 +290,7 @@ dotnet run build/build.cs -- --target=Package --app=desktop --rid=win-x64
 ### 6.2 浏览、搜索与筛选
 
 - 媒体库支持按库、题材、年份、评分、自定义字段组合筛选，可保存常用筛选。
-- 搜索支持跨字段关键词（空格分词、逐词 AND），中文单字 / 双字词项缩小候选后再按原文复核；`POST /api/media/search/rebuild` 可重建词项，`OPENLIST_TERM_INDEX=0` 可临时绕过词项预筛。
+- 搜索支持跨字段关键词（空格分词、逐词 AND），中文单字 / 双字词项缩小候选后再按原文复核；`POST /api/media/manage/catalog/search/rebuild` 可重建词项，`OPENLIST_TERM_INDEX=0` 可临时绕过词项预筛。
 - 详情页按季分页展示集数，支持切换版本、查看续播时间与缺集提示（缺集仅按文件名推测）。
 
 ### 6.3 个人状态
@@ -440,7 +440,7 @@ openlist version
 
 - 服务启动时自动执行 EF Core 迁移（SQLite 与 PostgreSQL 各有独立迁移工程）；早期 `EnsureCreated` 数据库会被接管到迁移轨道。
 - 回退前先停止写入并用升级前的备份恢复；数据库回滚不能恢复已移动或删除的磁盘文件。
-- 媒体词项表（`MediaTextTerms`）不随逻辑备份导出，恢复后建议调用 `POST /api/media/search/rebuild` 重建。
+- 媒体词项表（`MediaTextTerms`）不随逻辑备份导出，恢复后建议调用 `POST /api/media/manage/catalog/search/rebuild` 重建。
 
 ### 10.3 常见问题
 

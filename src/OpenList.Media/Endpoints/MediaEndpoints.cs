@@ -42,6 +42,7 @@ public static class MediaEndpoints
             var path = http.Request.Path;
             if ((!path.StartsWithSegments("/api/media/manage") && HttpMethods.IsGet(http.Request.Method) && !path.StartsWithSegments("/api/media/libraries"))
                 || path.StartsWithSegments("/api/media/manage/review/queue")
+                || (HttpMethods.IsGet(http.Request.Method) && path.StartsWithSegments("/api/media/manage/episode"))
                 || path.StartsWithSegments("/api/media/manage/tasks/scrape")
                 || (HttpMethods.IsGet(http.Request.Method) && (path.StartsWithSegments("/api/media/manage/scrape")
                     || path.StartsWithSegments("/api/media/manage/rss")))
@@ -71,10 +72,8 @@ public static class MediaEndpoints
         g.MapWatchEndpoints();     // 观看会话：心跳上报 / 历史 / 逐日时长
         g.MapPlaylistEndpoints();  // 用户私有播放列表
         g.MapCatalogEndpoints();   // facets / stats / home / persons
-        g.MapCatalogBatch();
         g.MapFollowEndpoints();    // 关注更新流 / 想看 / 下载
         g.MapResourceSearchEndpoints(); // 找资源：按关键词搜索引站
-        g.MapMediaBridge();
         g.MapMediaManagement();    // canonical administrator routes
         g.MapTagEndpoints();       // 自定义标签：列表 / 新建 / 删除 / 合并 / 条目标签
         g.MapSubtitleEndpoints();  // 字幕搜索与写回

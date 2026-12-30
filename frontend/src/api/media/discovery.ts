@@ -169,21 +169,7 @@ export const mediaListPersons = (
 export const mediaGetPerson = (id: number): Promise<Resp<PersonAggregate>> =>
   http.get<PersonAggregate>(`/media/persons/${id}`) as Promise<Resp<PersonAggregate>>
 
-/** 整体替换人物别名（管理台；已登录即可）。 */
-export const mediaSetPersonAliases = (
-  id: number,
-  aliases: string[],
-): Promise<Resp<MediaPerson>> =>
-  http.post<MediaPerson>(`/media/persons/${id}/aliases`, { aliases }) as Promise<Resp<MediaPerson>>
-
-/** 把来源人物合并进目标人物（管理台）；旧 id 之后的访问会解析到目标。 */
-export const mediaMergePersons = (
-  targetId: number,
-  sourceId: number,
-): Promise<Resp<MediaPerson>> =>
-  http.post<MediaPerson>(`/media/persons/${targetId}/merge`, {
-    source_id: sourceId,
-  }) as Promise<Resp<MediaPerson>>
+export { mediaSetPersonAliases, mediaMergePersons } from "./catalogAdmin"
 
 export const mediaListPersonItems = (
   id: number,

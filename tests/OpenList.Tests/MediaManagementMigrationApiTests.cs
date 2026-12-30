@@ -221,8 +221,76 @@ public class MediaManagementMigrationApiTests
         }
     }
 
+
     [Test]
-    public async Task All_82_Registered_Management_Routes_Have_No_Legacy_Alias()
+    public async Task Governance_Catalog_And_Episode_Routes_Are_Admin_Only_And_Keep_Existing_Semantics()
+    {
+        await using var factory = new TestWebAppFactory();
+        using var admin = factory.CreateClient();
+        await factory.SeedStorageAsync();
+        var password = Guid.NewGuid().ToString("N");
+        await factory.SeedUserAsync("catalogMigration", password);
+        async Task<JsonElement> Api(string path, object? body = null, int code = 200)
+        {
+            using var res = body == null ? await admin.GetAsync("/api/" + path)
+                : await admin.PostAsJsonAsync("/api/" + path, body);
+            res.EnsureSuccessStatusCode();
+            var json = await res.Content.ReadFromJsonAsync<JsonElement>();
+            await Assert.That(json.GetProperty("code").GetInt32()).IsEqualTo(code);
+            return json.TryGetProperty("data", out var data) ? data : default;
+        }
+        var auth = await Api("auth/login", new { username = "catalogMigration", password });
+        admin.DefaultRequestHeaders.TryAddWithoutValidation("Authorization", auth.GetProperty("token").GetString());
+        var lib = await Api("media/manage/library/libraries", new { name = "Governance fixture", path = "/test", type = 2, auto_scan = false });
+        long libraryId = lib.GetProperty("id").GetInt64(), itemId, targetId, sourceId;
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            var item = new MediaItem { LibraryId = libraryId, Title = "Synthetic fixture", DirectoryPath = "/test/synthetic" };
+            var target = new MediaPerson { Name = "Fixture target" };
+            var source = new MediaPerson { Name = "Fixture source" };
+            db.AddRange(item, target, source);
+            await db.SaveChangesAsync();
+            (itemId, targetId, sourceId) = (item.Id, target.Id, source.Id);
+        }
+        const string catalog = "media/manage/catalog";
+        await Api(catalog + $"/persons/{targetId}/aliases", new { aliases = new[] { "Alternate name" } });
+        await Api(catalog + $"/persons/{targetId}/merge", new { source_id = sourceId });
+        var preview = await Api(catalog + "/batch/preview", new { ids = new[] { itemId }, field = "studio", name = "Fixture studio", create = true });
+        var token = preview.GetProperty("token").GetGuid();
+        await Api(catalog + $"/batch/{token}/confirm", new { });
+        await Api(catalog + $"/batch/{token}/undo", new { });
+        await Api(catalog + "/search/rebuild", new { });
+        var episode = $"media/manage/episode/items/{itemId}";
+        await Assert.That((await Api(episode + "/gaps")).GetArrayLength()).IsEqualTo(0);
+        await Assert.That((await Api(episode + "/episode-downloads")).GetArrayLength()).IsEqualTo(0);
+        await Api(episode + "/episode-resources?season=1&episode=1&q=fixture", code: 409);
+        await Api(episode + "/episode-downloads", new { resourceRef = "unissued", tool = "test", requestId = Guid.NewGuid().ToString() }, code: 409);
+        var governance = $"media/manage/governance/libraries/{libraryId}/issues";
+        await Assert.That((await Api(governance)).ValueKind).IsEqualTo(JsonValueKind.Array);
+        using var guest = factory.CreateClient();
+        foreach (var endpoint in new[] { episode + "/gaps", episode + "/episode-downloads", governance })
+        {
+            using var response = await guest.GetAsync("/api/" + endpoint);
+            await Assert.That((int)response.StatusCode).IsEqualTo(401);
+        }
+        using (var response = await guest.PostAsJsonAsync("/api/" + catalog + "/search/rebuild", new { }))
+            await Assert.That((int)response.StatusCode).IsEqualTo(401);
+        foreach (var endpoint in new[] { $"media/items/{itemId}/gaps", $"media/items/{itemId}/episode-downloads", $"media/libraries/{libraryId}/issues" })
+        {
+            using var response = await admin.GetAsync("/api/" + endpoint);
+            await Assert.That((int)response.StatusCode).IsEqualTo(404);
+        }
+        foreach (var endpoint in new[] { $"media/persons/{targetId}/aliases", $"media/persons/{targetId}/merge",
+            "media/catalog/batch/preview", "media/search/rebuild", $"media/items/{itemId}/suggested-tag" })
+        {
+            using var response = await admin.PostAsJsonAsync("/api/" + endpoint, new { });
+            await Assert.That((int)response.StatusCode).IsEqualTo(404);
+        }
+    }
+
+    [Test]
+    public async Task All_96_Registered_Management_Routes_Have_No_Legacy_Alias()
     {
         await using var factory = new TestWebAppFactory();
         using var client = factory.CreateClient();
@@ -231,11 +299,11 @@ public class MediaManagementMigrationApiTests
                 .Select(method => (Path: "/" + (route.RoutePattern.RawText ?? "").TrimStart('/'), Method: method, Route: route)))
             .ToArray();
         var canonical = endpoints.Where(e => e.Path.StartsWith("/api/media/manage/", StringComparison.Ordinal)).ToArray();
-        await Assert.That(canonical.Length).IsEqualTo(82);
+        await Assert.That(canonical.Length).IsEqualTo(96);
         foreach (var entry in canonical)
         {
             var alias = entry.Path;
-            foreach (var group in new[] { "association", "profile", "tagging", "library" })
+            foreach (var group in new[] { "association", "profile", "tagging", "library", "episode", "governance", "catalog" })
                 alias = alias.Replace("/api/media/manage/" + group, "/api/media", StringComparison.Ordinal);
             alias = alias.Replace("/api/media/manage/cleanup", "/api/media/cleanup", StringComparison.Ordinal)
                 .Replace("/api/media/manage/review/queue", "/api/media/review", StringComparison.Ordinal)
@@ -276,6 +344,8 @@ public class MediaManagementMigrationApiTests
             }
             else if (entry.Path.StartsWith(rss + "/", StringComparison.Ordinal))
                 alias = entry.Path.Replace(rss, "/api/media/rss", StringComparison.Ordinal);
+            if (entry.Path.StartsWith("/api/media/manage/catalog/batch/", StringComparison.Ordinal))
+                alias = entry.Path.Replace("/api/media/manage/catalog", "/api/media/catalog", StringComparison.Ordinal);
             var matches = endpoints.Where(e => e.Path == alias && e.Method == entry.Method).ToArray();
             await Assert.That(matches.Length).IsEqualTo(0);
             await Assert.That(entry.Route.Metadata.GetMetadata<IAllowAnonymous>() is null).IsTrue();

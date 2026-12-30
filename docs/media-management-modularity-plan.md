@@ -7,7 +7,7 @@
 ## 一、接口风格与兼容规则
 
 - JSON 业务接口沿用 `Resp<T>` 信封（code/message/data），常规业务冲突为 code=409，参数校验为 400，认证与授权保持 ASP.NET Core 原有状态码。客户端统一使用 `frontend/src/api/client.ts` 的 http.get/post 和类型化模块，不直接散布 axios 或字符串拼接。
-- 新后台 JSON 操作归 `/api/media/manage/{module}`，明确 admin 策略；模块内一致使用实体 ID、命令 /preview → /confirm、requestId 与 revision。旧 `/api/media/...` 路径作为兼容入口，映射同一处理器和同一幂等/权限/事务语义；不创建第二份处理逻辑。已有 Go CLI、协议、直链、字节流和 JSON 字段保持原样。
+- 新后台 JSON 操作归 `/api/media/manage/{module}`，明确 admin 策略；模块内一致使用实体 ID、命令 /preview → /confirm、requestId 与 revision。已迁移且仓库调用均已切换的旧管理路径直接退役；公开浏览、个人状态与协议入口保持原路径。不创建第二份处理逻辑。已有 Go CLI、协议、直链、字节流和 JSON 字段保持原样。
 - 只读查询不写入，POST 预览不变更源；确认服务端核验计划、挂载代际、文件身份与版本。返回显式 applied/skipped，重复确认复用同一决策，隐藏只是媒体展示，不删除源及观看历史。
 - 前台资源库只发起文件级意图；虚拟文件路径通过一次性内存交接，不拼接到新管理路由查询参数，不写本地存储；返回来源保持原有浏览路径。媒体详情仅发起来源修复，管理后台完成操作。
 
@@ -29,7 +29,7 @@
 |---|---|
 | OpenList.Core / CoreNature / Drivers | VFS、驱动、协议和公共 DTO；本轮不动 |
 | OpenList.Media.Domain | 媒体与业务领域契约；本轮不加新 schema |
-| OpenList.Media/Endpoints/MediaBridgeEndpoints.cs | 兼容入口单独注册子域 |
+| OpenList.Media/Endpoints/Management/MediaManagementEndpoints.cs | 管理员统一挂载入口，旧 bridge 注册器已移除 |
 | MediaBridge.Association.cs | 文件级引用、显示、入库预览确认、来源重联 |
 | MediaBridge.Episodes.cs | 剧集缺集、下载及状态查询；原 wire contract 保留 |
 | MediaBridge.Governance.cs | 标签建议和库问题列表；原 wire contract 保留 |
@@ -117,3 +117,15 @@ M4：两数据库迁移、授权和信息泄漏矩阵、资源/媒体跨端联�
 第七批验收后发现远端 main 新增 2 条人工候选审核接口（approve/reject）及来源链、双数据库迁移等功能。已在独立云端工作分支合并该远端提交，保留其全部业务与迁移，唯一冲突为路由库存测试；保持原 80 条迁移和新增 2 条管理接口，共 82 条规范管理路由。新增两条无历史别名，非本批退役的旧接口。合并后须重新执行构建、清单与相关回归。本次不推送远端。
 
 合并后重新验证：.NET 0 错误；管理路由及权限 3/3（82 条规范管理路由且无历史别名），刮削目标 12/12、协调器 13/13、RSS 服务 14/14、RSS 读取器 6/6、媒体隐私 7/7、来源链 30/30、媒体域 21/21、人工复核 3/3，共 109/109；前端全部 80 文件 593/593、TypeScript 与生产构建通过。真实孤立 SQLite 服务的新接口 API-only 再次通过（不访问外部源，不触发下载）。Windows 真实浏览器联验仍待连接，不计入通过。
+
+## 第八批：剧集、治理与目录实体维护
+
+合并远端 c5e088a 的四类媒体库及刮削规则，保留其代码、文档、测试和前一批独立安全补丁。本批没有重写刮削规则或新增持久化数据结构。
+
+- `/api/media/manage/episode` 7 条：缺集、候选搜索、提交/列表/详情/重试与 RSS 补集；保留原拥有者校验、计划选择、重试幂等与 GET 展示过滤。
+- `/api/media/manage/governance` 2 条：库问题查询与标签建议/撤销；管理问题清单使用全管理索引。
+- `/api/media/manage/catalog` 5 条：人物合并与别名、批量实体归档预览及确认/撤销、派生词项重建。公开人物详情与普通搜索不变。
+- 前端对应 `episode.ts`、`governance.ts`、`catalogAdmin.ts`；详情页、人物页、管理条目、问题复核调用新接口。保留原交互确认、分页、证据和请求键；个人播放、收藏与公开浏览路由未迁移。
+- 合计 96 条规范管理路由（94 个旧接口已迁移、2 个远端新增审核接口），删除历史别名，保留 admin 策略。尚需 Windows 实际浏览器验证；无真实下载、外部源或生产环境访问。
+
+本批云端验收：合并 c5e088a 后构建 0 errors（26 既有警告）。11 个后端测试类共 118/118：管理真实路由4、关联/补集1、人物归并7、搜索10、剧集3、刮削目标13、命名12、番号域21、来源链30、隐私7、标签10；前端 81 文件 594/594，TypeScript 与生产构建成功。独立实际 Kestrel 15347、全新 SQLite、合成目录验证四类媒体库新增类型、治理问题查询、词项重建、空批次拒绝、缺集错误分支、旧404与匿名401，未做外网搜索或下载，测试进程已停止。新增可复跑 `frontend/scripts/verify-management-governance.mjs`（QA_ISOLATED=1、回环临时端口、合成文件，QA_API_ONLY=1 仅接口）；真实 Windows Edge 补测不能用接口验收代替。本批没有推送或部署。

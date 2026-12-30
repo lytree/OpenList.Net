@@ -321,7 +321,7 @@ P0 / P1 的产品项（任务中心写操作、统计页 / 标记·未看、资�
 
 ### 8.2 已落地（初版 §8 误记为缺失，此处更正）
 
-1. **人物合并 / 别名**：`MediaPerson.AliasesJson` + `MediaAliases`；`POST /api/media/persons/{id}/merge`
+1. **人物合并 / 别名**：`MediaPerson.AliasesJson` + `MediaAliases`；`POST /api/media/manage/catalog/persons/{id}/merge`
    与 `/aliases`（`CatalogEndpoints`）；前端 `PersonDetail.tsx` 支持别名增删与合并对话框，
    API 为 `mediaMergePersons` / `mediaSetPersonAliases`。
 2. **字段所有权 + 人工复核**：`MediaFieldOwners`（manual=3 > nfo=2 > provider=1，低优先不覆盖高优先）；

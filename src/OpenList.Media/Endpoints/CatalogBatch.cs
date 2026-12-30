@@ -16,9 +16,9 @@ internal static class CatalogBatch
 
     internal static void MapCatalogBatch(this RouteGroupBuilder g)
     {
-        g.MapPost("/catalog/batch/preview", (Plan plan, ClaimsPrincipal principal, OpenListDbContext db, CancellationToken ct)
+        g.MapPost("/batch/preview", (Plan plan, ClaimsPrincipal principal, OpenListDbContext db, CancellationToken ct)
             => Preview(plan, principal.ToUser(), db, ct));
-        g.MapPost("/catalog/batch/{token:guid}/{action}", (Guid token, string action, ClaimsPrincipal principal, OpenListDbContext db, CancellationToken ct)
+        g.MapPost("/batch/{token:guid}/{action}", (Guid token, string action, ClaimsPrincipal principal, OpenListDbContext db, CancellationToken ct)
             => Apply(token, action, principal.ToUser(), db, ct));
     }
 

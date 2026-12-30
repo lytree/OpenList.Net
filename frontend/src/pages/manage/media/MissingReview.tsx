@@ -1,5 +1,7 @@
 import { defineComponent, ref, watch } from "vue"
-import { readMedia, writeMedia, requestKey, type Issue } from "~/api/media/workflow"
+import { requestKey } from "~/api/media/workflow"
+import { mediaListGovernanceIssues, type Issue } from "~/api/media/governance"
+import { mediaRetryEpisodeJob } from "~/api/media/episode"
 import { mediaListMissing, mediaPreviewMissing, mediaConfirmMissing, type Missing } from "~/api/media/cleanup"
 import { mediaScanLibrary, mediaScrapeItem, mediaRetryRssCandidate, mediaControlOperation } from "~/api/media"
 import { confirm, toast, UiButton } from "~/ui"
@@ -48,7 +50,7 @@ export default defineComponent({
     async function problems(next = 1) {
       const generation = ++issueGeneration
       const id = props.library
-      const resp = await readMedia<Issue[]>(`libraries/${id}/issues?page=${next}`)
+      const resp = await mediaListGovernanceIssues(id, next)
       if (id !== props.library || generation !== issueGeneration) return
       if (resp.code !== 200) return toast.error(resp.message)
       const rows = resp.data ?? []
@@ -60,7 +62,7 @@ export default defineComponent({
     async function retry(issue: Issue) {
       busy.value = true
       try {
-        const resp = await (issue.kind === "episode" ? writeMedia(`episode-downloads/${issue.id}/retry`, { stage: issue.reason, requestId: requestKey() }) : issue.kind === "scan" ? mediaScanLibrary(props.library) : issue.kind === "rss"
+        const resp = await (issue.kind === "episode" ? mediaRetryEpisodeJob(issue.id, { stage: issue.reason, requestId: requestKey() }) : issue.kind === "scan" ? mediaScanLibrary(props.library) : issue.kind === "rss"
           ? mediaRetryRssCandidate(issue.id) : issue.kind === "scrape" ? mediaScrapeItem(issue.id) : mediaControlOperation(issue.id, "retry"))
         if (resp.code !== 200) toast.error(resp.message)
         await problems()

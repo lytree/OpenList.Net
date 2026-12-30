@@ -1,4 +1,4 @@
-import { writeMedia } from "~/api/media/workflow"
+import { mediaPreviewCatalogBatch, mediaApplyCatalogBatch } from "~/api/media/catalogAdmin"
 import { computed, defineComponent, onMounted, ref } from "vue"
 import { useRouter } from "vue-router"
 import {
@@ -183,7 +183,7 @@ export default defineComponent({
         if (!undo) {
           const name = catalogName.value.trim()
           if (!name) return toast.error("请输入实体名称")
-          const plan = await writeMedia<{token:string; rows:{title:string; action:string}[]}>("catalog/batch/preview",{
+          const plan = await mediaPreviewCatalogBatch({
             ids:[...selectedIds.value],field:catalogField.value,name,create:catalogCreate.value,
           })
           if (plan.code !== 200 || !plan.data) return toast.error(plan.message)
@@ -193,7 +193,7 @@ export default defineComponent({
           if (!window.confirm([name,counts.join(" · "),...rows.map(r => names[r.action]+" "+r.title)].join("\n"))) return
           token = plan.data.token
         }
-        const result = await writeMedia<{rows:{action:string}[]}>("catalog/batch/"+token+(undo?"/undo":"/confirm"),{})
+        const result = await mediaApplyCatalogBatch(token, undo ? "undo" : "confirm")
         if (result.code !== 200) return toast.error(result.message)
         undoToken.value = undo ? "" : token
         toast.success("已处理，跳过 "+result.data.rows.filter(r => r.action === "skip").length+" 项")

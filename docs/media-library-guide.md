@@ -284,6 +284,10 @@
 | 文件「参与刮削」开关 | `POST /api/media/manage/scrape/items/{id}/files/{fileId}/enabled?enabled=true\|false` |
 | 人工复核队列 / 修正 | `GET /api/media/manage/review/queue?threshold=0.75`、`POST /api/media/manage/review/items/{id}/correct`、`POST /api/media/manage/review/items/correct/batch` |
 
+| 剧集缺口 / 补集 / 任务 | `GET /api/media/manage/episode/items/{id}/gaps`、`GET .../episode-resources`、`POST .../episode-downloads`、`POST .../gaps`；任务查询和重试 `GET /api/media/manage/episode/episode-downloads/{id}`、`POST .../{id}/retry` |
+| 治理问题 / 推荐标签与撤销 | `GET /api/media/manage/governance/libraries/{id}/issues`、`POST /api/media/manage/governance/items/{id}/suggested-tag` |
+| 人物合并 / 别名 / 批量实体归档 / 词项重建 | `POST /api/media/manage/catalog/persons/{id}/merge`、`POST .../persons/{id}/aliases`、`POST .../batch/preview`、`POST .../batch/{token}/{action}`、`POST .../search/rebuild` |
+
 ---
 
 ## 8. 已知限制

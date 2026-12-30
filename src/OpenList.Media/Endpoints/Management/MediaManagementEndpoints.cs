@@ -21,5 +21,8 @@ internal static class MediaManagementEndpoints
         ScrapeManagementEndpoints.MapScrapeManagement(manage.MapGroup("/scrape"));
         manage.MapGroup("/rss").MapRssEndpoints();
         TagEndpoints.MapTagManagement(manage.MapGroup("/tagging"));
+        MediaBridgeEndpoints.MapEpisodeRoutes(manage.MapGroup("/episode"));
+        MediaBridgeEndpoints.MapGovernanceRoutes(manage.MapGroup("/governance"));
+        manage.MapGroup("/catalog").MapCatalogManagement();
     }
 }

@@ -50,7 +50,9 @@ import { downloadLink, thumbLink } from "~/utils/link"
 import { formatDuration, formatTime, humanSize } from "~/utils/format"
 import { stageMediaManagement, clearMediaManagement } from "~/composables/mediaManagementIntent"
 import { fetchOfflineDownloadTools } from "~/api/fs"
-import { readMedia, writeMedia, requestKey, type Gap } from "~/api/media/workflow"
+import { readMedia, writeMedia, requestKey } from "~/api/media/workflow"
+import { mediaListGaps, mediaListEpisodeJobs, mediaFindEpisodeResources, mediaSubmitEpisodeJob, mediaRetryEpisodeJob, mediaFillGap, type Gap, type EpisodeJob as Job, type EpisodeResource as Resource } from "~/api/media/episode"
+import { mediaApplySuggestedTag } from "~/api/media/governance"
 import { pathDir } from "~/utils/path"
 import { sourceDirectoryLocation } from "~/utils/mediaLinks"
 import { resumeIndex, resumeSeconds } from "~/utils/mediaResume"
@@ -223,7 +225,7 @@ export default defineComponent({
       const id = itemId.value
       tagSaving.value = true
       try {
-        const resp = await writeMedia<{ tags:MediaTag[]; evidenceId:number }>(`items/${id}/suggested-tag`, {name, undoEvidenceId, confirmedLabel})
+        const resp = await mediaApplySuggestedTag(id, {name, undoEvidenceId, confirmedLabel})
         if (itemId.value !== id) return
         if (resp.code !== 200 || !resp.data) return toast.error(resp.message)
         itemTags.value = resp.data.tags
@@ -232,8 +234,6 @@ export default defineComponent({
         suggestions.value = suggestions.value.filter(x => x !== name)
       } finally { tagSaving.value = false }
     }
-    type Job = { id: number; stage: string; season: number; episode: number; version: string; targetPath: string; tool: string; taskId?: string; transferId?: string }
-    type Resource = { resourceRef: string; source: string; title: string; target: string; version: string }
     const gaps = ref<Gap[]>([])
     const jobs = ref<Job[]>([])
     const resources = ref<Resource[]>([])
@@ -248,7 +248,7 @@ export default defineComponent({
       resources.value = []
       try {
         const [res, available] = await Promise.all([
-          readMedia<Resource[]>(`items/${id}/episode-resources?season=${g.season}&episode=${g.episode}&q=${encodeURIComponent(query.trim())}`),
+          mediaFindEpisodeResources(id, g.season, g.episode, query.trim()),
           fetchOfflineDownloadTools(),
         ])
         if (itemId.value !== id) return
@@ -265,8 +265,8 @@ export default defineComponent({
       const details = retry ? "S" + entry.season + "E" + entry.episode + " · " + t("media.flow." + entry.stage) + " · " + entry.targetPath
         : [entry.source, entry.title, entry.version, tool.value, entry.target].join(" · ")
       if (!window.confirm(t(retry ? "media.flow.retry" : "media.flow.download") + "\n" + details)) return
-      const result = await writeMedia(retry ? `episode-downloads/${entry.id}/retry` : `items/${id}/episode-downloads`,
-        retry ? { stage: entry.stage, requestId: requestKey() } : { resourceRef: entry.resourceRef, tool: tool.value, requestId: requestKey() })
+      const result = retry ? await mediaRetryEpisodeJob(entry.id, { stage: entry.stage, requestId: requestKey() })
+        : await mediaSubmitEpisodeJob(id, { resourceRef: entry.resourceRef, tool: tool.value, requestId: requestKey() })
       if (itemId.value !== id) return
       if (result.code !== 200) toast.error(result.message)
       await checkGaps()
@@ -282,7 +282,7 @@ export default defineComponent({
       const generation = ++gapGeneration
       const id = itemId.value
       resources.value = []
-      const [resp, status] = await Promise.all([readMedia<Gap[]>(`items/${id}/gaps?page=${page}&perPage=25${gapSeason.value ? "&season=" + encodeURIComponent(gapSeason.value) : ""}`), readMedia<Job[]>(`items/${id}/episode-downloads`)])
+      const [resp, status] = await Promise.all([mediaListGaps(id, page, gapSeason.value ? Number(gapSeason.value) : undefined), mediaListEpisodeJobs(id)])
       if (generation !== gapGeneration) return
       if (itemId.value === id) {
         if (status.code === 200) jobs.value = status.data ?? []
@@ -298,7 +298,7 @@ export default defineComponent({
     async function fill(gap: Gap) {
       const id = gap.candidateId
       if (!id || !window.confirm(t("media.flow." + gap.state) + " · S" + gap.season + "E" + gap.episode + "\n" + gap.title)) return
-      const resp = await writeMedia(`items/${itemId.value}/gaps`, gap)
+      const resp = await mediaFillGap(itemId.value, gap)
       if (resp.code !== 200) toast.error(resp.message)
       await checkGaps()
     }

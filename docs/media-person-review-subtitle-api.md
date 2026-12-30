@@ -47,7 +47,7 @@
 - 来源行**保留**并写入 `merged_into_id = target.id`，旧 id 的详情/作品接口会沿该链解析到目标。
 
 ```
-POST /api/media/persons/{targetId}/merge
+POST /api/media/manage/catalog/persons/{targetId}/merge
 Content-Type: application/json
 ```
 
@@ -81,7 +81,7 @@ Content-Type: application/json
 示例：
 
 ```bash
-curl -X POST http://localhost:5244/api/media/persons/7/merge \
+curl -X POST http://localhost:5244/api/media/manage/catalog/persons/7/merge \
   -H "Authorization: <token>" -H "Content-Type: application/json" \
   -d '{"source_id":42}'
 ```
@@ -102,7 +102,7 @@ curl -X POST http://localhost:5244/api/media/persons/7/merge \
 整体替换别名集合（不是追加）：
 
 ```
-POST /api/media/persons/{id}/aliases
+POST /api/media/manage/catalog/persons/{id}/aliases
 Content-Type: application/json
 ```
 

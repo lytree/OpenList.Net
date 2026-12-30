@@ -16,7 +16,7 @@ namespace OpenList.Media.Endpoints;
 
 internal static partial class MediaBridgeEndpoints
 {
-    private static void MapEpisodeRoutes(RouteGroupBuilder g)
+    internal static void MapEpisodeRoutes(RouteGroupBuilder g)
     {
         g.MapGet("/items/{id:long}/gaps", (long id, int? season, int? page, int? perPage, OpenListDbContext db, CancellationToken ct) =>
             GapsAsync(id, db, ct, season, page ?? 1, perPage ?? 200));

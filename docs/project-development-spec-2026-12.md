@@ -324,10 +324,10 @@
 
 | 状态与方法 | 用途 | 契约要点 |
 |---|---|---|
-| 新增 GET /items/{id}/gaps | 管理员核对 | season、page、perPage，返回 episode、state、reason、可选 taskId 和 candidateId。仅查询，不触发下载 |
+| GET /api/media/manage/episode/items/{id}/gaps | 管理员核对 | season、page、perPage，返回 episode、state、reason、可选 taskId 和 candidateId。仅查询，不触发下载 |
 | 现有 [GET /resource-search](../src/OpenList.Media/Endpoints/ResourceSearchEndpoints.cs#L19-L25) | 手动搜索 | 通过 q 传入可编辑关键词，复用现有资源来源，用户选择后才进入确认 |
-| 新增 POST /items/{id}/episode-downloads | 手动确认 | season、episode、libraryId、选中资源引用、版本、工具和 requestId，返回关联 ID、任务 ID 及当前阶段。服务端重新验证资源、目标目录、库存和在途任务 |
-| 新增 GET /episode-downloads/{id} 与 POST /episode-downloads/{id}/retry | 查询与重试 | 返回当前阶段及失败原因。重试携带 requestId，恢复原任务的未完成阶段 |
+| POST /api/media/manage/episode/items/{id}/episode-downloads | 手动确认 | season、episode、libraryId、选中资源引用、版本、工具和 requestId，返回关联 ID、任务 ID 及当前阶段。服务端重新验证资源、目标目录、库存和在途任务 |
+| GET /api/media/manage/episode/episode-downloads/{id} 与 POST .../{id}/retry | 查询与重试 | 返回当前阶段及失败原因。重试携带 requestId，恢复原任务的未完成阶段 |
 | 现有 [RSS 确认、下载和重试](../src/OpenList.Media/Endpoints/MediaRssEndpoints.cs#L58-L69) | 已有 RSS 候选 | 使用原候选 ID 和原状态机，禁止再建一份普通下载 |
 
 [MediaDownload](../src/OpenList.Media.Domain/Domain/MediaDownload.cs#L37-L56) 具有 WantId，已入库剧集不应伪造想看记录。建议提取共享的下载器提交和查询逻辑，新建分集任务关联，字段包含 LibraryId、ItemId、Season、Episode、ResourceRef、Version、TargetPath、TaskId、Stage、RequestId、ReadyAt、ExpectedRunId。按库、条目、季集和阶段建立查询索引。禁止将带凭据的外链直接作为日志或幂等键。

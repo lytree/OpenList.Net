@@ -36,7 +36,7 @@ public class MediaBridgeApiTests
         client.DefaultRequestHeaders.TryAddWithoutValidation("Authorization", login.GetProperty("token").GetString());
         var library = await Api("media/manage/library/libraries", new { name = "Test", path = "/test", type = 2, auto_scan = false });
         var id = library.GetProperty("id").GetInt64();
-        var path = $"media/libraries/{id}";
+        var path = $"media/manage/governance/libraries/{id}";
         var managedPath = $"media/manage/association/libraries/{id}";
         const string source = "/test/Show/Show.S01E01.mp4";
         await factory.WriteFileAsync("Show/Show.S01E01.mp4", [1,2,3]);
@@ -49,6 +49,8 @@ public class MediaBridgeApiTests
         var item = links[0].GetProperty("itemId").GetInt64();
         var file = links[0].GetProperty("fileId").GetInt64();
         var itemPath = $"media/items/{item}";
+        var episodePath = $"media/manage/episode/items/{item}";
+        var governancePath = $"media/manage/governance/items/{item}";
         var folder = await Api(managedPath + "/selection/preview", new { paths = new[] { "/test/Show" }, filesOnly = true });
         await Assert.That(folder.GetProperty("rows")[0].GetProperty("reason").GetString()).IsEqualTo("outside_or_filtered");
         var display = $"media/manage/association/files/{file}/display";
@@ -71,8 +73,8 @@ public class MediaBridgeApiTests
             (await db.MediaItems.SingleAsync()).SetGenres(["Drama"]);
             await db.SaveChangesAsync();
         }
-        var tag = await Api(itemPath + "/suggested-tag", new { name = "Drama" });
-        var undo = await Api(itemPath + "/suggested-tag", new { name = "Drama", undoEvidenceId = tag.GetProperty("evidenceId").GetInt64() });
+        var tag = await Api(governancePath + "/suggested-tag", new { name = "Drama" });
+        var undo = await Api(governancePath + "/suggested-tag", new { name = "Drama", undoEvidenceId = tag.GetProperty("evidenceId").GetInt64() });
         await Assert.That(undo.GetProperty("tags").GetArrayLength()).IsEqualTo(0);
         var candidates = await Api($"media/manage/association/files/{file}/relink/candidates");
         await Assert.That(candidates.GetProperty("choices")[0].GetProperty("path").GetString()).IsEqualTo(source);
@@ -85,10 +87,10 @@ public class MediaBridgeApiTests
         await context.SaveChangesAsync();
         context.MediaFiles.Add(new MediaFile { ItemId = item, Path = "/test/Show/Show.S02E35.mp4", Size = 3 });
         await context.SaveChangesAsync();
-        var second = await Api(itemPath + "/gaps?season=2&page=2&perPage=25");
+        var second = await Api(episodePath + "/gaps?season=2&page=2&perPage=25");
         await Assert.That(second.GetArrayLength()).IsEqualTo(9);
         await Assert.That(second[0].GetProperty("episode").GetInt32()).IsEqualTo(26);
-        var gap = (await Api(itemPath + "/gaps"))[0];
+        var gap = (await Api(episodePath + "/gaps"))[0];
         await Assert.That(gap.GetProperty("episode").GetInt32()).IsEqualTo(2);
         await Assert.That(gap.GetProperty("state").GetString()).IsEqualTo("no_source");
         var job = new EpisodeDownload { LibraryId = id, ItemId = item, Season = 1, Episode = 2,
@@ -96,18 +98,18 @@ public class MediaBridgeApiTests
             Stage = "scan_failed", TaskId = "existing", TransferId = "uploaded" };
         context.Set<EpisodeDownload>().Add(job);
         await context.SaveChangesAsync();
-        await Assert.That((await Api(itemPath + "/gaps"))[0].GetProperty("state").GetString()).IsEqualTo("in_flight");
+        await Assert.That((await Api(episodePath + "/gaps"))[0].GetProperty("state").GetString()).IsEqualTo("in_flight");
         var issue = (await Api(path + "/issues?page=1"))[0];
         await Assert.That(issue.GetProperty("kind").GetString()).IsEqualTo("episode");
-        var single = await Api($"media/episode-downloads/{job.Id}");
+        var single = await Api($"media/manage/episode/episode-downloads/{job.Id}");
         await Assert.That(single.GetProperty("reason").GetString()).IsEqualTo("scan_failed");
         var retry = new { stage = job.Stage, requestId = Guid.NewGuid().ToString("N") };
-        await Api($"media/episode-downloads/{job.Id}/retry", retry);
-        await Api($"media/episode-downloads/{job.Id}/retry", retry);
-        using var changed = await client.PostAsJsonAsync($"/api/media/episode-downloads/{job.Id}/retry",
+        await Api($"media/manage/episode/episode-downloads/{job.Id}/retry", retry);
+        await Api($"media/manage/episode/episode-downloads/{job.Id}/retry", retry);
+        using var changed = await client.PostAsJsonAsync($"/api/media/manage/episode/episode-downloads/{job.Id}/retry",
             new { stage = "transfer_failed", retry.requestId });
         await Assert.That((await changed.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("code").GetInt32()).IsEqualTo(409);
-        var status = (await Api(itemPath + "/episode-downloads"))[0];
+        var status = (await Api(episodePath + "/episode-downloads"))[0];
         await Assert.That(status.GetProperty("stage").GetString()).IsEqualTo("verifying");
         await Assert.That(status.GetProperty("taskId").GetString()).IsEqualTo("existing");
 

@@ -16,7 +16,7 @@ namespace OpenList.Media.Endpoints;
 
 internal static partial class MediaBridgeEndpoints
 {
-    private static void MapGovernanceRoutes(RouteGroupBuilder g)
+    internal static void MapGovernanceRoutes(RouteGroupBuilder g)
     {
         g.MapPost("/items/{id:long}/suggested-tag", ApplySuggestionAsync);
         g.MapGet("/libraries/{id:long}/issues", IssuesAsync);
