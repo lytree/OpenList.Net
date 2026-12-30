@@ -612,6 +612,57 @@ public class MediaOrganizeBatchTests
         await Assert.That(File.ReadAllBytes(factory.ResolvePath("lib/two/b.mkv"))).IsEquivalentTo(new byte[] { 7, 7, 7 });
     }
 
+    [Test]
+    public async Task Plan_And_Confirm_Respect_Nested_Root_Takeover()
+    {
+        await using var factory = new TestWebAppFactory();
+        await factory.SeedStorageAsync();
+        var lib = await SeedLibraryAsync(factory);
+        var (_, file) = await SeedVideoAsync(factory, lib, "Target", 2020, "lib/raw/a.mkv", [1, 2, 3]);
+        var admin = await LoginAsync(factory);
+        var planned = await PlanAsync(admin, lib, new { preset = "movie" });
+        var batch = planned.GetProperty("data");
+        await Assert.That(batch.GetProperty("readyGroups").GetInt32()).IsEqualTo(1);
+        await SeedLibraryAsync(factory, path: "/test/lib/Target (2020)");
+        var result = await PostApiAsync(admin, $"media/manage/organize/batches/{batch.GetProperty("id").GetInt64()}/confirm",
+            new { revision = batch.GetProperty("revision").GetInt32(), groupIds = new[] { batch.GetProperty("groups")[0].GetProperty("id").GetInt64() } });
+        await Assert.That(result.GetProperty("code").GetInt32()).IsEqualTo(200);
+        await Assert.That(result.GetProperty("data").GetProperty("state").GetString()).IsEqualTo("failed");
+        await Assert.That(GroupByReason(result.GetProperty("data"), "out_of_bounds").GetProperty("detail").GetString()!.Contains("root_conflict")).IsTrue();
+        await Assert.That(await FilePathAsync(factory, file)).IsEqualTo("/test/lib/raw/a.mkv");
+        await Assert.That(File.ReadAllBytes(factory.ResolvePath("lib/raw/a.mkv"))).IsEquivalentTo(new byte[] { 1, 2, 3 });
+        var next = await PlanAsync(admin, lib, new { preset = "movie" });
+        await Assert.That(next.GetProperty("data").GetProperty("conflictGroups").GetInt32()).IsEqualTo(1);
+        await Assert.That(Directory.Exists(factory.ResolvePath("lib/Target (2020)"))).IsFalse();
+    }
+
+    [Test]
+    public async Task Undo_And_Rename_Cannot_Cross_New_Child_Root()
+    {
+        await using var factory = new TestWebAppFactory();
+        await factory.SeedStorageAsync();
+        var lib = await SeedLibraryAsync(factory);
+        var (_, file) = await SeedVideoAsync(factory, lib, "Target", 2020, "lib/raw/a.mkv", [1, 2, 3]);
+        var admin = await LoginAsync(factory);
+        var planned = await PlanAsync(admin, lib, new { preset = "movie" });
+        var batch = planned.GetProperty("data");
+        var id = batch.GetProperty("id").GetInt64();
+        var done = await PostApiAsync(admin, $"media/manage/organize/batches/{id}/confirm",
+            new { revision = batch.GetProperty("revision").GetInt32(), groupIds = new[] { batch.GetProperty("groups")[0].GetProperty("id").GetInt64() } });
+        await Assert.That(done.GetProperty("data").GetProperty("state").GetString()).IsEqualTo("completed");
+        var preview = await PostApiAsync(admin, $"media/manage/organize/libraries/{lib}/preview", new { fileId = file, name = "renamed" });
+        await Assert.That(preview.GetProperty("code").GetInt32()).IsEqualTo(200);
+        var op = preview.GetProperty("data").GetProperty("id").GetInt64();
+        await SeedLibraryAsync(factory, path: "/test/lib/Target (2020)");
+        var undo = await PostApiAsync(admin, $"media/manage/organize/batches/{id}/undo",
+            new { revision = done.GetProperty("data").GetProperty("revision").GetInt32() });
+        await Assert.That(undo.GetProperty("data").GetProperty("state").GetString()).IsEqualTo("undo_partial");
+        await Assert.That((await PostApiAsync(admin, $"media/manage/organize/operations/{op}/apply", new {})).GetProperty("code").GetInt32()).IsEqualTo(409);
+        await Assert.That(await FilePathAsync(factory, file)).IsEqualTo("/test/lib/Target (2020)/Target (2020).mkv");
+        await Assert.That(File.ReadAllBytes(factory.ResolvePath("lib/Target (2020)/Target (2020).mkv"))).IsEquivalentTo(new byte[] { 1, 2, 3 });
+        await Assert.That(File.Exists(factory.ResolvePath("lib/raw/a.mkv"))).IsFalse();
+    }
+
     // ==================================================================
     // 重启对账：只补记能确认身份的移动，不自动重放
     // ==================================================================

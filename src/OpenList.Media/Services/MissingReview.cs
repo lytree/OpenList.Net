@@ -34,6 +34,7 @@ public sealed partial class MediaCleanupService
         var items = await q.OrderBy(i => i.Id).ToListAsync(ct);
         var result = new List<Row>();
         if (items.Count == 0) return result;
+        var roots = await MediaActiveRootResolver.CaptureAsync(_db, ct);
         var latest = await _db.MediaScanLogs.AsNoTracking().Where(l => l.LibraryId == library)
             .OrderByDescending(l => l.Id).FirstOrDefaultAsync(ct);
         foreach (var batch in items.Chunk(250))
@@ -50,12 +51,16 @@ public sealed partial class MediaCleanupService
                 foreach (var f in all.Where(f => f.Availability == MediaAvailability.Missing))
                 {
                     var verdict = whole ? verdicts[item.Id] : perFile[f.Id];
+                    var affected = whole ? all : [f];
+                    var owned = (!whole || roots.OwnsForMutation(library, item.DirectoryPath)) &&
+                        affected.All(x => roots.OwnsForMutation(library, x.Path));
                     var verified = latest is { Scope: "full", Coverage: "complete", RunId: not null }
-                        && (whole ? all : [f]).All(x => x.LastVerifiedRunId == latest.RunId);
+                        && affected.All(x => x.LastVerifiedRunId == latest.RunId);
                     result.Add(new Row(whole ? "item" : "file", whole ? item.Id : f.Id,
                         whole ? all.Sum(x => x.Revision) : f.Revision, item.Id, whole ? item.DirectoryPath : f.Path,
-                        f.LastVerifiedRunId, verdict.Disposition.ToString().ToLowerInvariant(), verdict.Reasons,
-                        !verified || verdict.Disposition == MediaRetentionDisposition.Protected ? [] : ["keep", "remove"],
+                        f.LastVerifiedRunId, !owned ? "review" : verdict.Disposition.ToString().ToLowerInvariant(),
+                        !owned ? [.. verdict.Reasons, "root_conflict"] : verdict.Reasons,
+                        !owned || !verified || verdict.Disposition == MediaRetentionDisposition.Protected ? [] : ["keep", "remove"],
                         whole ? all.Length : 1));
                     if (whole) break;
                 }
@@ -99,6 +104,8 @@ public sealed partial class MediaCleanupService
             return Resp<object>.Fail("invalid request", 400);
         using var lease = gate.TryEnterBackgroundOperation();
         if (lease == null) return Resp<object>.Fail("maintenance", 409);
+        using var rootLease = MediaRootOwnershipLease.TryRead(_db);
+        if (rootLease == null) return Resp<object>.Fail("library roots busy", 409);
         using var libraryLease = MediaLibraryLease.TryAcquire(_db, req.LibraryId);
         if (libraryLease == null) return Resp<object>.Fail("library busy", 409);
         await Decisions.WaitAsync(ct);
@@ -120,8 +127,10 @@ public sealed partial class MediaCleanupService
             var lib = await _db.MediaLibraries.AsNoTracking().SingleOrDefaultAsync(l => l.Id == req.LibraryId, ct);
             if (lib == null) return Resp<object>.Fail("library changed", 409);
             var files = await _db.MediaFiles.AsNoTracking().Where(f => ids.Contains(f.ItemId)).ToListAsync(ct);
+            var roots = await MediaActiveRootResolver.CaptureAsync(_db, ct);
             var restored = new HashSet<long>();
-            foreach (var f in files.Where(f => f.Availability == MediaAvailability.Missing))
+            foreach (var f in files.Where(f => f.Availability == MediaAvailability.Missing &&
+                roots.OwnsForMutation(req.LibraryId, f.Path)))
                 if (FileExists(f.Path)) restored.Add(f.Id);
             var readable = SourceRootExists(lib.Path) && preview.Scope.State == MountScopeStates.Ok &&
                 _mount.ValidateScope(preview.Scope, await MountsAsync(ct)).State == MountScopeStates.Ok;
@@ -131,7 +140,9 @@ public sealed partial class MediaCleanupService
             {
                 var fresh = current.FirstOrDefault(r => r.Target == row.Target);
                 var affected = files.Where(f => f.ItemId == row.ItemId && (row.TargetType == "item" || f.Id == row.TargetId)).ToArray();
-                string? reason = !readable ? "source_unavailable" : affected.Any(f => restored.Contains(f.Id)) ? "restored"
+                string? reason = fresh?.Reasons.Contains("root_conflict") == true ||
+                    affected.Any(f => !roots.OwnsForMutation(req.LibraryId, f.Path)) ? "root_conflict"
+                    : !readable ? "source_unavailable" : affected.Any(f => restored.Contains(f.Id)) ? "restored"
                     : fresh == null || fresh.Path != row.Path || fresh.LastVerifiedRunId != row.LastVerifiedRunId ? "changed"
                     : !fresh.AllowedActions.Contains(req.Action) || row.Disposition != fresh.Disposition ? "protected_or_stale" : null;
                 if (reason != null) { outcomes.Add(new(row.TargetId, "skipped", reason)); continue; }

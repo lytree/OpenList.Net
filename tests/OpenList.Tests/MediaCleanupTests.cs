@@ -690,6 +690,104 @@ public class MediaCleanupTests
         await Assert.That(h.Exists("/test/outside.mkv")).IsTrue();
     }
 
+    [Test]
+    public async Task Nested_And_Case_Alias_Roots_Protect_Historical_Parent_Rows()
+    {
+        using var h = new Harness();
+        var parent = await SeedLibraryAsync(h.Db);
+        var old = await SeedItemAsync(h.Db, parent.Id, "historical", "lib/nested/x", ("a.mkv", 3, 0));
+        var alias = await SeedItemAsync(h.Db, parent.Id, "alias", "lib/NESTED/y", ("b.mkv", 3, 0));
+        var sibling = await SeedItemAsync(h.Db, parent.Id, "safe", "lib/nested-other", ("c.mkv", 3, 0));
+        await SeedLibraryAsync(h.Db, path: "/test/lib/nested", name: "child");
+        var list = await h.Service.ListOrphansAsync(parent.Id, Admin);
+        await Assert.That(list.Data!.Select(r => r.ItemId)).IsEquivalentTo(new[] { sibling.Id });
+        await Assert.That((await h.Service.DeleteOrphansAsync([old.Id, sibling.Id], Admin)).Code).IsEqualTo(409);
+        await Assert.That((await h.Service.DeleteItemAsync(alias.Id, false, Admin)).Code).IsEqualTo(409);
+        h.Write("/test/lib/nested/x/a.mkv", [1, 2, 3]);
+        await Assert.That((await h.Service.DeleteItemAsync(old.Id, true, Admin)).Code).IsEqualTo(409);
+        await Assert.That(h.Exists("/test/lib/nested/x/a.mkv")).IsTrue();
+        await Assert.That(await h.Db.MediaItems.CountAsync()).IsEqualTo(3);
+        await Assert.That((await h.Service.DeleteOrphansAsync([sibling.Id], Admin)).Code).IsEqualTo(200);
+    }
+
+    [Test]
+    public async Task Missing_Review_Rechecks_Ownership_Changed_After_Preview()
+    {
+        using var h = new Harness();
+        var lib = await SeedLibraryAsync(h.Db);
+        var x = await SeedItemAsync(h.Db, lib.Id, "x", "lib/new-owner", ("gone.mkv", 1, 0));
+        var request = new MissingRequest(lib.Id, "remove", [new("item", x.Id, 0)]);
+        var preview = await h.Service.PreviewAsync(request, Admin.Id, default);
+        var data = System.Text.Json.JsonSerializer.SerializeToElement(preview.Data);
+        await Assert.That(data.GetProperty("executable").GetInt32()).IsEqualTo(1);
+        await SeedLibraryAsync(h.Db, path: "/test/lib/new-owner", name: "new owner");
+        var result = await h.Service.ConfirmAsync(request with
+        {
+            PreviewId = data.GetProperty("previewId").GetString(), RequestId = "ownership-change"
+        }, Admin.Id, new OpenList.Infrastructure.Backup.BackupMaintenanceGate(), default);
+        await Assert.That(result.Code).IsEqualTo(200);
+        await Assert.That(await h.Db.MediaItems.AnyAsync(i => i.Id == x.Id)).IsTrue();
+        await Assert.That((await h.Db.Set<MediaDecision>().SingleAsync()).Result.Contains("root_conflict")).IsTrue();
+    }
+
+    [Test]
+    public async Task Trash_Overlapping_Any_Active_Root_Or_Mount_Is_Never_Used()
+    {
+        using var h = new Harness();
+        var lib = await SeedLibraryAsync(h.Db, trash: "/test/unsafe");
+        await SeedLibraryAsync(h.Db, path: "/test/unsafe/child", name: "child");
+        var item = await SeedItemAsync(h.Db, lib.Id, "live", "lib/x", ("a.mkv", 3, 0));
+        h.Write("/test/lib/x/a.mkv", [1, 2, 3]);
+        h.Write("/test/unsafe/child/keep.mkv", [4, 5, 6]);
+        h.Memory.SetLastWriteTime(new UPath("/unsafe/child/keep.mkv"), DateTime.UtcNow.AddDays(-30));
+        await Assert.That((await h.Service.EmptyTrashAsync(lib.Id, Admin)).Code).IsEqualTo(400);
+        await Assert.That(await h.Service.PurgeTrashAsync(7)).IsEqualTo(0);
+        await Assert.That((await h.Service.DeleteItemAsync(item.Id, true, Admin)).Code).IsEqualTo(409);
+        await Assert.That(h.Exists("/test/unsafe/child/keep.mkv")).IsTrue();
+        await Assert.That(h.Exists("/test/lib/x/a.mkv")).IsTrue();
+        lib.TrashDirectory = "/test";
+        await h.Db.SaveChangesAsync();
+        await Assert.That((await h.Service.EmptyTrashAsync(lib.Id, Admin)).Code).IsEqualTo(400);
+        await Assert.That(await h.Service.PurgeTrashAsync(7)).IsEqualTo(0);
+        using var separate = new MemoryFileSystem();
+        h.Mount.Root.Mount(new UPath("/other"), separate);
+        separate.CreateDirectory(new UPath("/older"));
+        using (var file = separate.OpenFile(new UPath("/older/keep.mkv"), FileMode.Create, FileAccess.Write))
+            file.Write(new byte[] { 5, 6, 7 });
+        separate.SetLastWriteTime(new UPath("/older/keep.mkv"), DateTime.UtcNow.AddDays(-30));
+        lib.TrashDirectory = "/other";
+        await h.Db.SaveChangesAsync();
+        await Assert.That((await h.Service.EmptyTrashAsync(lib.Id, Admin)).Code).IsEqualTo(400);
+        await Assert.That(await h.Service.PurgeTrashAsync(7)).IsEqualTo(0);
+        await Assert.That(separate.FileExists(new UPath("/older/keep.mkv"))).IsTrue();
+    }
+
+    [Test]
+    public async Task Cleanup_Respects_Active_Reader_Writer_And_Library_Leases()
+    {
+        using var h = new Harness();
+        var lib = await SeedLibraryAsync(h.Db, trash: "/test/trash");
+        var item = await SeedItemAsync(h.Db, lib.Id, "live", "lib/x", ("a.mkv", 3, 0));
+        h.Write("/test/lib/x/a.mkv", [1, 2, 3]);
+        using (var rootRead = MediaRootOwnershipLease.TryRead(h.Db))
+        {
+            await Assert.That(rootRead).IsNotNull();
+            await Assert.That((await h.Service.EmptyTrashAsync(lib.Id, Admin)).Code).IsEqualTo(409);
+        }
+        using (var libraryLease = MediaLibraryLease.TryAcquire(h.Db, lib.Id))
+        {
+            await Assert.That(libraryLease).IsNotNull();
+            await Assert.That((await h.Service.DeleteItemAsync(item.Id, true, Admin)).Code).IsEqualTo(409);
+        }
+        using (var rootWrite = MediaRootOwnershipLease.TryWrite(h.Db))
+        {
+            await Assert.That(rootWrite).IsNotNull();
+            await Assert.That((await h.Service.DeleteOrphansAsync([item.Id], Admin)).Code).IsEqualTo(409);
+        }
+        await Assert.That(h.Exists("/test/lib/x/a.mkv")).IsTrue();
+        await Assert.That(await h.Db.MediaItems.CountAsync()).IsEqualTo(1);
+    }
+
     // ------------------------------------------------------------------
     // 帮助方法与替身
     // ------------------------------------------------------------------

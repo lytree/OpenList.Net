@@ -40,7 +40,7 @@ export default defineComponent({
         const resp = await mediaConfirmMissing({ ...body, previewId: plan.data.previewId, requestId: requestKey() })
         if (!resp.data || resp.code !== 200) return toast.error(resp.message)
         toast.info(t("media.flow.result", { count: resp.data.removed + resp.data.kept, skipped: resp.data.skipped }) +
-          resp.data.rows.filter(r => r.reason).map(r => " #" + r.targetId + " " + r.reason).join(", "))
+          resp.data.rows.filter(r => r.reason).map(r => " #" + r.targetId + " " + (r.reason === "root_conflict" ? t("media.retention.root_conflict") : r.reason)).join(", "))
         emit("changed")
         await load()
       } finally { busy.value = false }

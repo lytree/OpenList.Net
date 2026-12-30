@@ -38,6 +38,8 @@ public sealed partial class MediaCleanupService
             return Resp<object>.Fail("invalid pair",400);
         using var lease = gate.TryEnterBackgroundOperation();
         if (lease == null) return Resp<object>.Fail("maintenance",409);
+        using var rootLease = MediaRootOwnershipLease.TryRead(_db);
+        if (rootLease == null) return Resp<object>.Fail("library roots busy",409);
         await Decisions.WaitAsync(ct);
         try
         {
@@ -52,11 +54,12 @@ public sealed partial class MediaCleanupService
                     (string.IsNullOrWhiteSpace(preview.Remove.Trash) && !req.ConfirmPermanent))
                     return Resp<object>.Fail("预览失效或缺少确认",409);
             }
-            var rows = await (from f in _db.MediaFiles.AsNoTracking()
+            var query = (from f in _db.MediaFiles.AsNoTracking()
                 join i in _db.MediaItems on f.ItemId equals i.Id
                 join l in _db.MediaLibraries on i.LibraryId equals l.Id
                 where (f.Id == req.Keep || f.Id == req.Remove) && f.Availability != MediaAvailability.Missing
-                select new CopyRow(f.Id,f.Revision,i.Id,i.Title,l.Id,f.Path,f.Size,l.TrashDirectory)).ToListAsync(ct);
+                select new CopyRow(f.Id,f.Revision,i.Id,i.Title,l.Id,f.Path,f.Size,l.TrashDirectory));
+            var rows = await query.ToListAsync(ct);
             if (rows.Count != 2) return Resp<object>.Fail("文件失联",409);
             var a = rows.Single(r => r.Id == req.Keep);
             var b = rows.Single(r => r.Id == req.Remove);
@@ -66,6 +69,15 @@ public sealed partial class MediaCleanupService
             using var first = MediaLibraryLease.TryAcquire(_db,a.Library);
             using var second = a.Library == b.Library ? null : MediaLibraryLease.TryAcquire(_db,b.Library);
             if (first == null || a.Library != b.Library && second == null) return Resp<object>.Fail("library busy",409);
+            var fresh = await query.ToListAsync(ct);
+            if (fresh.Count != 2 || !fresh.Contains(a) || !fresh.Contains(b))
+                return Resp<object>.Fail("文件或归属已变化，请重新预览",409);
+            var roots = await MediaActiveRootResolver.CaptureAsync(_db, ct);
+            if (!roots.OwnsForMutation(a.Library, a.Path) || !roots.OwnsForMutation(b.Library, b.Path))
+                return Resp<object>.Fail("root_conflict",409);
+            if (!string.IsNullOrWhiteSpace(b.Trash) &&
+                !await MediaRootOperationGuard.TrashSafeAsync(_db, _mount, roots, b.Trash, ct))
+                return Resp<object>.Fail("unsafe trash directory",409);
             var mounts = await MountsAsync(ct);
             var sa = preview?.KeepScope ?? _mount.CaptureScope(a.Path,mounts);
             var sb = preview?.RemoveScope ?? _mount.CaptureScope(b.Path,mounts);

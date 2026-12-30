@@ -42,6 +42,11 @@ public sealed class MediaLibraryService : IMediaLibraryService
         if (rootLease is null) return Resp<MediaLibrary>.Fail("library roots busy", RespCodes.Conflict);
         if (await _db.MediaLibraries.AnyAsync(l => l.Path == path, ct))
             return Resp<MediaLibrary>.Fail("library path already exists", RespCodes.Conflict);
+        var trashDirectories = await _db.MediaLibraries.AsNoTracking()
+            .Where(l => l.TrashDirectory != null && l.TrashDirectory != "").Select(l => l.TrashDirectory!).ToListAsync(ct);
+        if (trashDirectories.Any(t => MediaScanRootPlan.IsCanonicalPath(t) && t != "/" &&
+            (MediaActiveRootResolver.ContainsIgnoringCase(t, path) || MediaActiveRootResolver.ContainsIgnoringCase(path, t))))
+            return Resp<MediaLibrary>.Fail("library path overlaps configured trash", RespCodes.Conflict);
 
         if (!MediaLibraryFilter.TryCreate(req.IncludeRegexes, req.ExcludeRegexes, path, out _, out var filterError))
             return Resp<MediaLibrary>.Fail(filterError!, RespCodes.BadRequest);

@@ -410,6 +410,7 @@
   "missing_file": "Missing file",
   "missing_summary": "Missing {missing} · Protected {protected} · Review {review}",
   "retention": {
+    "root_conflict": "Storage root ownership conflict; record retained",
     "keep": "Kept by user",
     "manual_relink": "Manually relinked",
     "genre_suggestion": "Genre tag accepted",

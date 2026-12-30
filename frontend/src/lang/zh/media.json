@@ -410,6 +410,7 @@
   "missing_file": "文件失联",
   "missing_summary": "失联 {missing} · 保护 {protected} · 待确认 {review}",
   "retention": {
+    "root_conflict": "存储根归属冲突，原记录保留",
     "keep": "已确认保留",
     "manual_relink": "手动重联",
     "genre_suggestion": "采纳题材标签",

@@ -27,12 +27,20 @@ internal static class MediaOperationEndpoints
                 .OrderByDescending(j => j.Id).Take(100).ToListAsync(ct)));
         g.MapPost("/operations/{id:long}/{action}", Control);
         g.MapPost("/libraries/{id:long}/preview", Preview);
-        g.MapPost("/libraries/{id:long}/trash", async (long id, TrashInput input, OpenListDbContext db, CancellationToken ct) =>
+        g.MapPost("/libraries/{id:long}/trash", async (long id, TrashInput input, OpenListDbContext db, MountService mount,
+            IOperationMaintenanceGate gate, CancellationToken ct) =>
         {
+            using var maintenance = gate.TryEnterBackgroundOperation();
+            if (maintenance is null) return Resp.Fail("maintenance", 409);
+            using var rootLease = MediaRootOwnershipLease.TryWrite(db);
+            if (rootLease is null) return Resp.Fail("library roots busy", 409);
+            using var libraryLease = MediaLibraryLease.TryAcquire(db, id);
+            if (libraryLease is null) return Resp.Fail("library busy", 409);
             var library = await db.MediaLibraries.FindAsync([id], ct);
             if (library is null) return Resp.Fail("Library missing", 404);
-            var root = MediaLibraryService.NormalizePath(input.Directory);
-            if (root == "/" || !Safe(root) || Under(library.Path, root) || Under(root, library.Path))
+            var root = input.Directory;
+            var roots = await MediaActiveRootResolver.CaptureAsync(db, ct);
+            if (!Safe(root) || !await MediaRootOperationGuard.TrashSafeAsync(db, mount, roots, root, ct))
                 return Resp.Fail("Choose a separate trash directory outside the library", 400);
             library.TrashDirectory = root;
             await db.SaveChangesAsync(ct);
@@ -40,10 +48,14 @@ internal static class MediaOperationEndpoints
         });
         g.MapGet("/libraries/{id:long}/trash", async (long id, OpenListDbContext db, MountService mount, CancellationToken ct) =>
         {
+            using var rootLease = MediaRootOwnershipLease.TryRead(db);
+            if (rootLease is null) return Resp<object>.Fail("library roots busy", 409);
             var lib = await db.MediaLibraries.FindAsync([id], ct);
             var paths = new List<string>();
-            var root = MediaLibraryService.NormalizePath(lib?.TrashDirectory ?? "");
-            if (lib is not null && root != "/" && Safe(root))
+            var root = lib?.TrashDirectory ?? "";
+            var roots = await MediaActiveRootResolver.CaptureAsync(db, ct);
+            if (lib is not null && Safe(root) &&
+                await MediaRootOperationGuard.TrashSafeAsync(db, mount, roots, root, ct))
             {
                 var pending = new Stack<UPath>();
                 var start = new UPath(root + (lib.Path == "/" ? "" : lib.Path));
@@ -53,8 +65,13 @@ internal static class MediaOperationEndpoints
                     ct.ThrowIfCancellationRequested();
                     foreach (var file in mount.Root.EnumerateItems(dir, SearchDepth.TopDirectoryOnly))
                     {
+                        var path = file.Path.ToString();
+                        if (!Safe(path) || path == dir.ToString() ||
+                            !MediaRootPath.Contains(dir.ToString(), path)) continue;
+                        var target = path[root.Length..];
+                        if (!roots.OwnsForMutation(id, target)) continue;
                         if (file.IsDirectory) pending.Push(file.Path);
-                        else paths.Add(file.Path.ToString());
+                        else paths.Add(path);
                         if (paths.Count >= 500) break;
                     }
                 }
@@ -63,13 +80,19 @@ internal static class MediaOperationEndpoints
         });
     }
 
-    private static bool Under(string path, string root) => path.Equals(root, StringComparison.OrdinalIgnoreCase) ||
-        path.StartsWith(root.TrimEnd('/') + "/", StringComparison.OrdinalIgnoreCase);
-    private static bool Safe(string path) => path.StartsWith('/') && !path.Contains('\\') &&
-        path.Split('/').Skip(1).All(part => part.Length > 0 && part is not ("." or "..") && !part.Contains(':') && part == part.Trim());
+    private static bool Safe(string? path) => MediaScanRootPlan.IsCanonicalPath(path) && path != "/" &&
+        path!.Split('/').Skip(1).All(part => !part.Contains(':') && part == part.Trim());
 
-    private static async Task<Resp<MediaOperation>> Preview(long id, MoveInput request, OpenListDbContext db, MountService mount, CancellationToken ct)
+    private static async Task<Resp<MediaOperation>> Preview(long id, MoveInput request, OpenListDbContext db, MountService mount,
+        IOperationMaintenanceGate gate, CancellationToken ct)
     {
+        using var maintenance = gate.TryEnterBackgroundOperation();
+        if (maintenance is null) return Resp<MediaOperation>.Fail("maintenance", 409);
+        using var rootLease = MediaRootOwnershipLease.TryRead(db);
+        if (rootLease is null) return Resp<MediaOperation>.Fail("library roots busy", 409);
+        using var libraryLease = MediaLibraryLease.TryAcquire(db, id);
+        if (libraryLease is null) return Resp<MediaOperation>.Fail("library busy", 409);
+        var roots = await MediaActiveRootResolver.CaptureAsync(db, ct);
         var lib = await db.MediaLibraries.FindAsync([id], ct);
         if (lib is null) return Resp<MediaOperation>.Fail("Library missing", 404);
         string source, target;
@@ -77,7 +100,7 @@ internal static class MediaOperationEndpoints
         {
             var file = await db.MediaFiles.SingleOrDefaultAsync(f => f.Id == fileId &&
                 db.MediaItems.Any(i => i.Id == f.ItemId && i.LibraryId == id), ct);
-            if (file is null || !Safe(file.Path) || !Under(file.Path, lib.Path) || string.IsNullOrWhiteSpace(request.Name) ||
+            if (file is null || !Safe(file.Path) || !roots.OwnsForMutation(id, file.Path) || string.IsNullOrWhiteSpace(request.Name) ||
                 request.Name.Length > 220 || request.Name.Contains('/') || request.Name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
                 return Resp<MediaOperation>.Fail("Invalid file or name", 400);
             source = file.Path;
@@ -85,14 +108,15 @@ internal static class MediaOperationEndpoints
         }
         else
         {
-            var root = MediaLibraryService.NormalizePath(lib.TrashDirectory ?? "");
+            var root = lib.TrashDirectory ?? "";
             source = request.TrashPath ?? "";
-            if (root == "/" || !Safe(root) || !Safe(source) || !source.StartsWith(root + "/", StringComparison.Ordinal))
+            if (!Safe(root) || !Safe(source) || !source.StartsWith(root + "/", StringComparison.Ordinal) ||
+                !await MediaRootOperationGuard.TrashSafeAsync(db, mount, roots, root, ct))
                 return Resp<MediaOperation>.Fail("Invalid trash path", 400);
             target = source[root.Length..];
-            if (!Under(target, lib.Path) || Under(target, root)) return Resp<MediaOperation>.Fail("Invalid destination", 400);
+            if (!roots.OwnsForMutation(id, target)) return Resp<MediaOperation>.Fail("Invalid destination", 400);
         }
-        if (!Safe(target) || !mount.Root.FileExists(new UPath(source)) || Occupied(mount, target))
+        if (!Safe(target) || !roots.OwnsForMutation(id, target) || !mount.Root.FileExists(new UPath(source)) || Occupied(mount, target))
             return Resp<MediaOperation>.Fail("Missing source or occupied target", 409);
         var job = new MediaOperation { LibraryId = id, Kind = request.FileId is null ? "restore" : "rename",
             Source = source, Target = target, FileId = request.FileId, State = "preview",
@@ -143,16 +167,34 @@ internal static class MediaOperationEndpoints
 
     private static async Task<Resp> Move(MediaOperation job, bool undo, OpenListDbContext db, IServiceProvider sp, CancellationToken ct)
     {
+        using var maintenance = sp.GetRequiredService<IOperationMaintenanceGate>().TryEnterBackgroundOperation();
+        if (maintenance is null) return Resp.Fail("maintenance", 409);
+        using var rootLease = MediaRootOwnershipLease.TryRead(db);
+        if (rootLease is null) return Resp.Fail("library roots busy", 409);
+        using var libraryLease = MediaLibraryLease.TryAcquire(db, job.LibraryId);
+        if (libraryLease is null) return Resp.Fail("library busy", 409);
+        var roots = await MediaActiveRootResolver.CaptureAsync(db, ct);
         var mount = sp.GetRequiredService<MountService>();
         var fs = sp.GetRequiredService<IFileSystemService>();
         var from = (undo ? job.Target : job.Source)!;
         var to = (undo ? job.Source : job.Target)!;
         var lib = await db.MediaLibraries.FindAsync([job.LibraryId], ct);
-        var trash = MediaLibraryService.NormalizePath(lib?.TrashDirectory ?? "");
-        if (lib is null || !Safe(from) || !Safe(to) || !Under(job.Target!, lib.Path) ||
-            (job.Kind == "restore" ? trash == "/" || !Under(job.Source!, trash) : !Under(job.Source!, lib.Path)))
-            return Resp.Fail("Paths changed", 409);
-        var file = job.FileId is long fid ? await db.MediaFiles.FindAsync([fid], ct) : null;
+        var trash = lib?.TrashDirectory ?? "";
+        if (lib is null || !Safe(from) || !Safe(to) || !roots.OwnsForMutation(job.LibraryId, job.Target!) ||
+            (job.Kind == "restore" ? !Safe(trash) || !job.Source!.StartsWith(trash + "/", StringComparison.Ordinal) ||
+                job.Source[trash.Length..] != job.Target ||
+                !await MediaRootOperationGuard.TrashSafeAsync(db, mount, roots, trash, ct)
+                : !roots.OwnsForMutation(job.LibraryId, job.Source!)))
+            return Resp.Fail("Paths changed (root_conflict)", 409);
+        async Task<List<ConfiguredMount>> MountsAsync() => await db.Storages.AsNoTracking()
+            .Where(s => !s.Disabled).Select(s => new ConfiguredMount(s.Id, s.MountPath)).ToListAsync(ct);
+        var mounts = await MountsAsync();
+        var sourceScope = mount.CaptureScope(from, mounts);
+        var targetScope = mount.CaptureScope(to, mounts);
+        if (sourceScope.State != MountScopeStates.Ok || targetScope.State != MountScopeStates.Ok)
+            return Resp.Fail("source_unavailable", 409);
+        var file = job.FileId is long fid ? await db.MediaFiles.SingleOrDefaultAsync(f => f.Id == fid &&
+            db.MediaItems.Any(i => i.Id == f.ItemId && i.LibraryId == job.LibraryId), ct) : null;
         if ((job.FileId != null && file?.Path != from) || Occupied(mount, to) || await db.MediaFiles.AnyAsync(f => f.Path == to, ct)
             || !mount.Root.FileExists(new UPath(from)) || mount.Root.GetFileLength(new UPath(from)) != job.Size ||
             mount.Root.GetLastWriteTime(new UPath(from)).Ticks != job.Stamp)
@@ -166,6 +208,11 @@ internal static class MediaOperationEndpoints
             var created = await fs.MkdirAsync(dir, actor, ct);
             if (created.Code != 200) return created;
         }
+        mounts = await MountsAsync();
+        if (mount.ValidateScope(sourceScope, mounts).State != MountScopeStates.Ok ||
+            mount.ValidateScope(targetScope, mounts).State != MountScopeStates.Ok ||
+            job.Kind == "restore" && !await MediaRootOperationGuard.TrashSafeAsync(db, mount, roots, trash, ct))
+            return Resp.Fail("source_unavailable", 409);
         job.State = "running";
         job.Owner = MediaOperationRecovery.Owner;
         await db.SaveChangesAsync(ct);

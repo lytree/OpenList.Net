@@ -49,6 +49,27 @@ internal sealed class MediaActiveRootResolver
         return ambiguous ? null : best;
     }
 
+    // VFS is case-insensitive even when the logical root catalog is ordinal.
+    // A destructive action may proceed only if both interpretations agree;
+    // case aliases of a nested/other active root must never bypass ownership.
+    internal bool OwnsForMutation(long libraryId, string path)
+    {
+        if (Resolve(path) is not { } exact || exact.LibraryId != libraryId) return false;
+        var matches = _roots.Where(r => ContainsIgnoringCase(r.Path, path))
+            .OrderByDescending(r => r.Path.Length).Take(2).ToArray();
+        return matches.Length > 0 && matches[0] == exact &&
+            (matches.Length == 1 || matches[1].Path.Length < exact.Path.Length);
+    }
+
+    internal bool IsOutsideAllRoots(string path) =>
+        MediaScanRootPlan.IsCanonicalPath(path) && path != "/" &&
+        _roots.All(r => MediaScanRootPlan.IsCanonicalPath(r.Path) &&
+            !ContainsIgnoringCase(r.Path, path) && !ContainsIgnoringCase(path, r.Path));
+
+    internal static bool ContainsIgnoringCase(string root, string path) =>
+        root == "/" || path.Equals(root, StringComparison.OrdinalIgnoreCase) ||
+        path.StartsWith(root + "/", StringComparison.OrdinalIgnoreCase);
+
     internal bool Owns(long libraryId, string rootKey, string path) =>
         Resolve(path) is { } root && root.LibraryId == libraryId && root.Key == rootKey;
 }

@@ -53,17 +53,20 @@ public sealed class MediaOrganizeService : IMediaOrganizeService
     private readonly MountService _mount;
     private readonly IFileSystemService _fs;
     private readonly ILogger<MediaOrganizeService> _logger;
+    private readonly IOperationMaintenanceGate? _maintenance;
 
     public MediaOrganizeService(
         OpenListDbContext db,
         MountService mount,
         IFileSystemService fs,
-        ILogger<MediaOrganizeService>? logger = null)
+        ILogger<MediaOrganizeService>? logger = null,
+        IOperationMaintenanceGate? maintenance = null)
     {
         _db = db;
         _mount = mount;
         _fs = fs;
         _logger = logger ?? NullLogger<MediaOrganizeService>.Instance;
+        _maintenance = maintenance;
     }
 
     // ==================================================================
@@ -83,6 +86,13 @@ public sealed class MediaOrganizeService : IMediaOrganizeService
         if (!MediaOrganizeNaming.TryParse(pattern, out var template, out var templateError) || template is null)
             return Resp<OrganizeBatchView>.Fail(templateError, RespCodes.BadRequest);
 
+        using var maintenance = _maintenance?.TryEnterBackgroundOperation();
+        if (_maintenance is not null && maintenance is null) return Resp<OrganizeBatchView>.Fail("maintenance", RespCodes.Conflict);
+        using var rootLease = MediaRootOwnershipLease.TryRead(_db);
+        if (rootLease is null) return Resp<OrganizeBatchView>.Fail("library roots busy", RespCodes.Conflict);
+        using var libraryLease = MediaLibraryLease.TryAcquire(_db, libraryId);
+        if (libraryLease is null) return Resp<OrganizeBatchView>.Fail("library busy", RespCodes.Conflict);
+        var roots = await MediaActiveRootResolver.CaptureAsync(_db, ct);
         var lib = await _db.MediaLibraries.FindAsync([libraryId], ct);
         if (lib is null) return Resp<OrganizeBatchView>.Fail("library not found", RespCodes.NotFound);
         var libRoot = NormalizeDir(lib.Path);
@@ -121,7 +131,29 @@ public sealed class MediaOrganizeService : IMediaOrganizeService
         foreach (var dirGroup in inScope.GroupBy(c => DirOf(c.Path), StringComparer.OrdinalIgnoreCase))
         {
             ct.ThrowIfCancellationRequested();
-            BuildDirectoryDrafts(dirGroup.Key, dirGroup.ToList(), template, libRoot, storageVersions, drafts);
+            var owned = new List<FileRow>();
+            foreach (var row in dirGroup)
+            {
+                if (roots.OwnsForMutation(libraryId, dirGroup.Key) && roots.OwnsForMutation(libraryId, row.Path))
+                {
+                    owned.Add(row);
+                    continue;
+                }
+                var blocked = new GroupDraft { Label = Truncate(row.Title, 300) };
+                blocked.Items.Add(new DraftItem { FileId = row.FileId, Source = row.Path, Size = row.Size });
+                MarkConflict(blocked, MediaOrganizeReasons.OutOfBounds, "root_conflict: " + row.Path);
+                drafts.Add(blocked);
+            }
+            if (owned.Count > 0)
+                BuildDirectoryDrafts(dirGroup.Key, owned, template, libRoot, storageVersions, drafts);
+        }
+
+        foreach (var draft in drafts.Where(d => d.State is "ready" or "skipped"))
+        {
+            var foreign = draft.Items.FirstOrDefault(i => !roots.OwnsForMutation(libraryId, i.Source) ||
+                !roots.OwnsForMutation(libraryId, i.Target));
+            if (foreign is not null)
+                MarkConflict(draft, MediaOrganizeReasons.OutOfBounds, $"root_conflict: {foreign.Source} -> {foreign.Target}");
         }
 
         // 同批目标重名：跨组（以及组内）目标路径重复 → 涉及的可执行组全部标冲突。
@@ -616,12 +648,19 @@ public sealed class MediaOrganizeService : IMediaOrganizeService
         if (request.GroupIds is null || request.GroupIds.Length == 0)
             return Resp<OrganizeBatchView>.Fail("no groups selected", RespCodes.BadRequest);
 
+        using var maintenance = _maintenance?.TryEnterBackgroundOperation();
+        if (_maintenance is not null && maintenance is null) return Resp<OrganizeBatchView>.Fail("maintenance", RespCodes.Conflict);
+        using var rootLease = MediaRootOwnershipLease.TryRead(_db);
+        if (rootLease is null) return Resp<OrganizeBatchView>.Fail("library roots busy", RespCodes.Conflict);
         await Gate.WaitAsync(ct);
         try
         {
             var data = await LoadAsync(batchId, ct);
             if (data is null) return Resp<OrganizeBatchView>.Fail("batch not found", RespCodes.NotFound);
             var (batch, groups, items) = data.Value;
+            using var libraryLease = MediaLibraryLease.TryAcquire(_db, batch.LibraryId);
+            if (libraryLease is null) return Resp<OrganizeBatchView>.Fail("library busy", RespCodes.Conflict);
+            var roots = await MediaActiveRootResolver.CaptureAsync(_db, ct);
             if (batch.State != "preview") return Resp<OrganizeBatchView>.Fail("batch is not a preview", RespCodes.Conflict);
             if (batch.Revision != request.Revision) return Resp<OrganizeBatchView>.Fail("revision mismatch", RespCodes.Conflict);
 
@@ -655,7 +694,9 @@ public sealed class MediaOrganizeService : IMediaOrganizeService
             await _db.SaveChangesAsync(ct);
 
             var fileIds = items.Where(i => i.GroupId != 0 && i.FileId is not null).Select(i => i.FileId!.Value).Distinct().ToList();
-            var mediaFiles = await _db.MediaFiles.Where(f => fileIds.Contains(f.Id)).ToDictionaryAsync(f => f.Id, ct);
+            var mediaFiles = await _db.MediaFiles.Where(f => fileIds.Contains(f.Id) &&
+                    _db.MediaItems.Any(i => i.Id == f.ItemId && i.LibraryId == batch.LibraryId))
+                    .ToDictionaryAsync(f => f.Id, ct);
 
             foreach (var group in selected)
             {
@@ -665,7 +706,7 @@ public sealed class MediaOrganizeService : IMediaOrganizeService
                 group.UpdatedAt = DateTimeOffset.UtcNow;
                 await _db.SaveChangesAsync(ct);
 
-                var reason = await RecheckGroupAsync(group, groupItems, mediaFiles, ct);
+                var reason = await RecheckGroupAsync(group, groupItems, mediaFiles, roots, batch.LibraryId, ct);
                 if (reason is not null)
                 {
                     var (failReason, failDetail) = reason.Value;
@@ -790,11 +831,14 @@ public sealed class MediaOrganizeService : IMediaOrganizeService
         MediaOrganizeGroup group,
         List<MediaOrganizeItem> items,
         Dictionary<long, MediaFile> mediaFiles,
+        MediaActiveRootResolver roots, long libraryId,
         CancellationToken ct)
     {
         foreach (var item in items)
         {
             if (item.State != "pending") continue;
+            if (!roots.OwnsForMutation(libraryId, item.Source) || !roots.OwnsForMutation(libraryId, item.Target))
+                return (MediaOrganizeReasons.OutOfBounds, $"root_conflict: {item.Source} -> {item.Target}");
             if (!_mount.Root.FileExists(new UPath(item.Source)))
                 return (MediaOrganizeReasons.MissingSource, item.Source);
             long size, stamp;
@@ -892,12 +936,19 @@ public sealed class MediaOrganizeService : IMediaOrganizeService
         long batchId, OrganizeRevisionRequest request, User user, CancellationToken ct = default)
     {
         if (!user.IsAdmin()) return Resp<OrganizeBatchView>.Fail("permission denied", RespCodes.Forbidden);
+        using var maintenance = _maintenance?.TryEnterBackgroundOperation();
+        if (_maintenance is not null && maintenance is null) return Resp<OrganizeBatchView>.Fail("maintenance", RespCodes.Conflict);
+        using var rootLease = MediaRootOwnershipLease.TryRead(_db);
+        if (rootLease is null) return Resp<OrganizeBatchView>.Fail("library roots busy", RespCodes.Conflict);
         await Gate.WaitAsync(ct);
         try
         {
             var data = await LoadAsync(batchId, ct);
             if (data is null) return Resp<OrganizeBatchView>.Fail("batch not found", RespCodes.NotFound);
             var (batch, groups, items) = data.Value;
+            using var libraryLease = MediaLibraryLease.TryAcquire(_db, batch.LibraryId);
+            if (libraryLease is null) return Resp<OrganizeBatchView>.Fail("library busy", RespCodes.Conflict);
+            var roots = await MediaActiveRootResolver.CaptureAsync(_db, ct);
             if (batch.Revision != request.Revision) return Resp<OrganizeBatchView>.Fail("revision mismatch", RespCodes.Conflict);
             if (batch.State is not ("completed" or "partial" or "undo_partial"))
                 return Resp<OrganizeBatchView>.Fail("batch cannot be undone in its current state", RespCodes.Conflict);
@@ -908,7 +959,9 @@ public sealed class MediaOrganizeService : IMediaOrganizeService
             await _db.SaveChangesAsync(ct);
 
             var fileIds = items.Where(i => i.FileId is not null).Select(i => i.FileId!.Value).Distinct().ToList();
-            var mediaFiles = await _db.MediaFiles.Where(f => fileIds.Contains(f.Id)).ToDictionaryAsync(f => f.Id, ct);
+            var mediaFiles = await _db.MediaFiles.Where(f => fileIds.Contains(f.Id) &&
+                    _db.MediaItems.Any(i => i.Id == f.ItemId && i.LibraryId == batch.LibraryId))
+                    .ToDictionaryAsync(f => f.Id, ct);
             var allPaths = await _db.MediaFiles.AsNoTracking()
                 .Select(f => new PathRow(f.Id, f.Path)).ToListAsync(ct);
 
@@ -923,7 +976,9 @@ public sealed class MediaOrganizeService : IMediaOrganizeService
                 foreach (var item in completedItems)
                 {
                     ct.ThrowIfCancellationRequested();
-                    var blocked = UndoCheck(item, mediaFiles, allPaths);
+                    var blocked = !roots.OwnsForMutation(batch.LibraryId, item.Source) ||
+                        !roots.OwnsForMutation(batch.LibraryId, item.Target)
+                        ? MediaOrganizeReasons.OutOfBounds : UndoCheck(item, mediaFiles, allPaths);
                     if (blocked is not null)
                     {
                         item.State = "undo_blocked";
@@ -1024,6 +1079,11 @@ public sealed class MediaOrganizeService : IMediaOrganizeService
 
     public async Task RecoverAsync(CancellationToken ct = default)
     {
+        using var maintenance = _maintenance?.TryEnterBackgroundOperation();
+        if (_maintenance is not null && maintenance is null) throw new InvalidOperationException("maintenance; defer organize recovery");
+        using var rootLease = MediaRootOwnershipLease.TryRead(_db);
+        if (rootLease is null) throw new InvalidOperationException("library roots busy; defer organize recovery");
+        var roots = await MediaActiveRootResolver.CaptureAsync(_db, ct);
         await Gate.WaitAsync(ct);
         try
         {
@@ -1031,10 +1091,14 @@ public sealed class MediaOrganizeService : IMediaOrganizeService
                 .Where(b => b.State == "running" || b.State == "undoing").ToListAsync(ct);
             foreach (var batch in batches)
             {
+                using var libraryLease = MediaLibraryLease.TryAcquire(_db, batch.LibraryId);
+                if (libraryLease is null) throw new InvalidOperationException("library busy; defer organize recovery");
                 var groups = await _db.Set<MediaOrganizeGroup>().Where(g => g.BatchId == batch.Id).OrderBy(g => g.Ordinal).ToListAsync(ct);
                 var items = await _db.Set<MediaOrganizeItem>().Where(i => i.BatchId == batch.Id).OrderBy(i => i.Id).ToListAsync(ct);
                 var fileIds = items.Where(i => i.FileId is not null).Select(i => i.FileId!.Value).Distinct().ToList();
-                var mediaFiles = await _db.MediaFiles.Where(f => fileIds.Contains(f.Id)).ToDictionaryAsync(f => f.Id, ct);
+                var mediaFiles = await _db.MediaFiles.Where(f => fileIds.Contains(f.Id) &&
+                    _db.MediaItems.Any(i => i.Id == f.ItemId && i.LibraryId == batch.LibraryId))
+                    .ToDictionaryAsync(f => f.Id, ct);
 
                 if (batch.State == "running")
                 {
@@ -1044,7 +1108,12 @@ public sealed class MediaOrganizeService : IMediaOrganizeService
                         {
                             if (item.State == "moving")
                             {
-                                if (ConfirmMovedIdentity(item))
+                                if (roots.OwnsForMutation(batch.LibraryId, item.Source) &&
+                                    roots.OwnsForMutation(batch.LibraryId, item.Target) &&
+                                    (item.Role != "video" || item.FileId is long vid &&
+                                        mediaFiles.TryGetValue(vid, out var indexed) &&
+                                        (indexed.Path == item.Source || indexed.Path == item.Target)) &&
+                                    ConfirmMovedIdentity(item))
                                 {
                                     if (item.Role == "video" && item.FileId is long fid && mediaFiles.TryGetValue(fid, out var file))
                                         file.Path = item.Target;
@@ -1083,7 +1152,12 @@ public sealed class MediaOrganizeService : IMediaOrganizeService
                         foreach (var item in items.Where(i => i.GroupId == group.Id && i.State == "restoring"))
                         {
                             touched = true;
-                            if (ConfirmRestoredIdentity(item))
+                            if (roots.OwnsForMutation(batch.LibraryId, item.Source) &&
+                                roots.OwnsForMutation(batch.LibraryId, item.Target) &&
+                                (item.Role != "video" || item.FileId is long vid &&
+                                        mediaFiles.TryGetValue(vid, out var indexed) &&
+                                        (indexed.Path == item.Source || indexed.Path == item.Target)) &&
+                                ConfirmRestoredIdentity(item))
                             {
                                 if (item.Role == "video" && item.FileId is long fid && mediaFiles.TryGetValue(fid, out var file))
                                     file.Path = item.Source;
