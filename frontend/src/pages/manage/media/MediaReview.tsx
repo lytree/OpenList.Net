@@ -23,9 +23,11 @@ import {
 import { VexTable, VexColumn } from "~/components/table"
 import { ArrowLeft } from "~/ui/icons"
 import {
+  mediaApproveCandidate,
   mediaCorrectItem,
   mediaImageLink,
   mediaListReview,
+  mediaRejectCandidate,
   type MediaItem,
 } from "~/api/media"
 import { t } from "~/i18n"
@@ -132,6 +134,26 @@ export default defineComponent({
       }
     }
 
+    async function approve(item: MediaItem) {
+      const resp = await mediaApproveCandidate(item.id)
+      if (resp.code !== 200) {
+        toast.error(resp.message)
+        return
+      }
+      toast.success(t("media.review.approved"))
+      await load()
+    }
+
+    async function reject(item: MediaItem) {
+      const resp = await mediaRejectCandidate(item.id)
+      if (resp.code !== 200) {
+        toast.error(resp.message)
+        return
+      }
+      toast.success(t("media.review.rejected"))
+      await load()
+    }
+
     const pages = () => Math.max(1, Math.ceil(total.value / PAGE_SIZE))
     const percent = (value: number | null | undefined) =>
       value != null ? `${Math.round(value * 100)}%` : "—"
@@ -184,6 +206,14 @@ export default defineComponent({
                     <div class="ol-field-help">
                       {row.directory_path}
                     </div>
+                    {row.candidate ? (
+                      <div class="ol-field-help">
+                        {t("media.review.candidate_title")}: {row.candidate.metadata.title}
+                        {row.candidate.metadata.year ? ` (${row.candidate.metadata.year})` : ""}
+                        {" · "}
+                        {t("media.review.candidate_source")}: {row.candidate.provider}
+                      </div>
+                    ) : null}
                   </div>
                 ),
               }}
@@ -196,12 +226,24 @@ export default defineComponent({
                 default: ({ row }: { row: MediaItem }) => percent(row.match_confidence),
               }}
             </VexColumn>
-            <VexColumn label={t("media.review.col_actions")} width={120}>
+            <VexColumn label={t("media.review.col_actions")} width={220}>
               {{
                 default: ({ row }: { row: MediaItem }) => (
-                  <UiButton size="small" onClick={() => openEdit(row)}>
-                    {t("media.review.correct")}
-                  </UiButton>
+                  <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                    {row.candidate ? (
+                      <>
+                        <UiButton size="small" variant="default" onClick={() => void approve(row)}>
+                          {t("media.review.approve")}
+                        </UiButton>
+                        <UiButton size="small" onClick={() => void reject(row)}>
+                          {t("media.review.reject")}
+                        </UiButton>
+                      </>
+                    ) : null}
+                    <UiButton size="small" onClick={() => openEdit(row)}>
+                      {t("media.review.correct")}
+                    </UiButton>
+                  </div>
                 ),
               }}
             </VexColumn>

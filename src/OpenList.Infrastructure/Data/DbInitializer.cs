@@ -155,6 +155,8 @@ public static class DbInitializer
             ("x_metas", "WebdavRead", "INTEGER NOT NULL DEFAULT 0", "INTEGER NOT NULL DEFAULT 0"),
             ("x_metas", "WebdavWrite", "INTEGER NOT NULL DEFAULT 0", "INTEGER NOT NULL DEFAULT 0"),
             ("x_metas", "WebdavManagement", "INTEGER NOT NULL DEFAULT 0", "INTEGER NOT NULL DEFAULT 0"),
+            // 媒体条目：单源社区刮削结果存为候选等待人工确认（不落库、不写盘）。
+            ("x_media_items", "CandidateJson", "TEXT NULL", "TEXT NULL"),
         };
 
         foreach (var (table, column, sqliteDecl, pgDecl) in additions)
@@ -693,10 +695,12 @@ public static class DbInitializer
         // Text 而不是 String：模板里有查询串与占位符，单行输入框编辑体验太差。
         ("media_code_api_url", "", SettingValueType.Text, SettingFlag.Private, 12, null),
         // 番号来源链启用的内置来源（逗号分隔，按番号形态再挑顺序）；none = 全关，只用上面的自定义 API。
-        // 默认 r18.dev + 两家索引站：r18 免配置、字段最全，索引站负责补缺与交叉印证。
-        ("media_code_sources", "r18,javbus,javdb", SettingValueType.String, SettingFlag.Private, 12, "r18,javbus,javdb,avsox,none"),
+        // 默认 r18.dev + 两家索引站 + 1pondo/fc2 官方页：r18 免配置、字段最全，索引站负责补缺与交叉印证。
+        ("media_code_sources", "r18,javbus,javdb,1pondo,fc2", SettingValueType.String, SettingFlag.Private, 12, "r18,javbus,javdb,1pondo,fc2,avsox,none"),
         // 各来源的站点地址：换域名 / 走镜像时改这里，不用发版。
         ("media_code_r18_base_url", "https://r18.dev", SettingValueType.String, SettingFlag.Private, 12, null),
+        ("media_code_1pondo_base_url", "https://www.1pondo.tv", SettingValueType.String, SettingFlag.Private, 12, null),
+        ("media_code_fc2_base_url", "https://adult.contents.fc2.com", SettingValueType.String, SettingFlag.Private, 12, null),
         ("media_code_javbus_base_url", "https://www.javbus.com", SettingValueType.String, SettingFlag.Private, 12, null),
         ("media_code_javdb_base_url", "https://javdb.com", SettingValueType.String, SettingFlag.Private, 12, null),
         ("media_code_avsox_base_url", "https://avsox.click", SettingValueType.String, SettingFlag.Private, 12, null),

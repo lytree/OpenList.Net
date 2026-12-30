@@ -29,6 +29,9 @@ public sealed class CustomApiCodeSource(IHttpClientFactory httpFactory, ICodeSou
     public bool Accepts(CodeKind kind) => true;
 
     /// <inheritdoc />
+    public CodeSourceTier Tier => CodeSourceTier.Official;
+
+    /// <inheritdoc />
     public async Task<bool> IsAvailableAsync(CancellationToken ct = default)
         => await TemplateAsync(ct) is not null;
 

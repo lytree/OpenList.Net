@@ -27,6 +27,9 @@ public sealed class R18DevSource(IHttpClientFactory httpFactory, ICodeSourceOpti
     public bool Accepts(CodeKind kind) => kind is CodeKind.Censored or CodeKind.Amateur or CodeKind.Uncensored;
 
     /// <inheritdoc />
+    public CodeSourceTier Tier => CodeSourceTier.Official;
+
+    /// <inheritdoc />
     public Task<bool> IsAvailableAsync(CancellationToken ct = default) => Task.FromResult(true);
 
     /// <inheritdoc />

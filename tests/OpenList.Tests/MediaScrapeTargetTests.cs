@@ -176,12 +176,93 @@ public class MediaScrapeTargetTests
         await Assert.That(resp.Code).IsEqualTo(404);
     }
 
+    [Test]
+    public async Task Low_Confidence_Code_Result_Becomes_Candidate_Not_Applied()
+    {
+        using var h = new Harness(includeCode: true);
+        var lib = await h.SeedLibraryAsync();
+        var item = await h.SeedItemAsync(lib.Id, "SSIS-001");
+        item.Code = "SSIS-001";
+        await h.Db.SaveChangesAsync();
+        await h.SeedFileAsync(item.Id, "/media/movies/SSIS-001/SSIS-001.mkv");
+        h.Code.Confidence = 0.65;
+
+        var resp = await h.Service.ScrapeItemAsync(item.Id, Admin);
+
+        await Assert.That(resp.Code).IsEqualTo(200);
+        h.Db.ChangeTracker.Clear();
+        var saved = await h.Db.MediaItems.FirstAsync(i => i.Id == item.Id);
+        // 单源社区结果不落库、不写盘：条目保持原样，只留下候选快照。
+        await Assert.That(saved.Status).IsEqualTo(MediaItemStatus.Candidate);
+        await Assert.That(saved.Title).IsEqualTo("SSIS-001");
+        await Assert.That(saved.MetadataProvider).IsNull();
+        await Assert.That(saved.CandidateJson).Contains("Candidate Title");
+        await Assert.That(saved.Candidate!.Metadata.Title).IsEqualTo("Candidate Title");
+
+        // 通过候选 → 正式写入 + 置信度 1 + Matched，候选清空。
+        var approved = await h.Service.ApproveCandidateAsync(item.Id, Admin);
+        await Assert.That(approved.Code).IsEqualTo(200);
+        h.Db.ChangeTracker.Clear();
+        var applied = await h.Db.MediaItems.FirstAsync(i => i.Id == item.Id);
+        await Assert.That(applied.Status).IsEqualTo(MediaItemStatus.Matched);
+        await Assert.That(applied.Title).IsEqualTo("Candidate Title");
+        await Assert.That(applied.MetadataProvider).IsEqualTo("code");
+        await Assert.That(applied.MatchConfidence).IsEqualTo(1d);
+        await Assert.That(applied.CandidateJson).IsNull();
+    }
+
+    [Test]
+    public async Task Reject_Candidate_Clears_Snapshot_And_Unmatches()
+    {
+        using var h = new Harness(includeCode: true);
+        var lib = await h.SeedLibraryAsync();
+        var item = await h.SeedItemAsync(lib.Id, "SSIS-002");
+        item.Code = "SSIS-002";
+        await h.Db.SaveChangesAsync();
+        await h.SeedFileAsync(item.Id, "/media/movies/SSIS-002/SSIS-002.mkv");
+        h.Code.Confidence = 0.5;
+        await h.Service.ScrapeItemAsync(item.Id, Admin);
+
+        var review = new MediaReviewService(h.Db, new MediaLibraryService(h.Db));
+        var list = await review.ListAsync(0.75, 1, 20, Admin);
+        await Assert.That(list.Data!.Content.Any(i => i.Id == item.Id && i.Status == MediaItemStatus.Candidate)).IsTrue();
+
+        var rejected = await review.RejectCandidateAsync(item.Id, Admin);
+        await Assert.That(rejected.Code).IsEqualTo(200);
+        h.Db.ChangeTracker.Clear();
+        var saved = await h.Db.MediaItems.FirstAsync(i => i.Id == item.Id);
+        await Assert.That(saved.Status).IsEqualTo(MediaItemStatus.Unmatched);
+        await Assert.That(saved.CandidateJson).IsNull();
+        await Assert.That(saved.MatchConfidence).IsNull();
+    }
+
+    [Test]
+    public async Task Korean_Mib_Is_Skipped_By_Kind_Without_Calling_Provider()
+    {
+        using var h = new Harness(includeCode: true);
+        var lib = await h.SeedLibraryAsync();
+        var item = await h.SeedItemAsync(lib.Id, "MIB-1234");
+        item.Code = "MIB-1234";
+        await h.Db.SaveChangesAsync();
+        await h.SeedFileAsync(item.Id, "/media/movies/MIB-1234/MIB-1234.mkv");
+
+        var resp = await h.Service.ScrapeItemAsync(item.Id, Admin);
+
+        // 韩国 MIB 没有内置来源：按类型跳过，不调用 provider。
+        await Assert.That(resp.Code).IsEqualTo(400);
+        await Assert.That(h.Code.Calls).IsEqualTo(0);
+        h.Db.ChangeTracker.Clear();
+        var saved = await h.Db.MediaItems.FirstAsync(i => i.Id == item.Id);
+        await Assert.That(saved.Status).IsEqualTo(MediaItemStatus.Unmatched);
+        await Assert.That(saved.ScrapeIssue).IsEqualTo("korean_mib_unsupported");
+    }
+
     private sealed class Harness : IDisposable
     {
         private readonly SqliteConnection _conn;
         private readonly ServiceProvider _root;
 
-        public Harness()
+        public Harness(bool includeCode = false)
         {
             _conn = new SqliteConnection("DataSource=:memory:");
             _conn.Open();
@@ -190,8 +271,10 @@ public class MediaScrapeTargetTests
             Db.Database.EnsureCreated();
 
             Provider = new FakeProvider();
+            Code = new FakeCodeProvider();
             Fs = new FakeFileSystem();
             Settings = new FakeSettings([]);
+            IMetadataProvider[] providers = includeCode ? [Provider, Code] : [Provider];
 
             // 后台批次按作用域取 DbContext / provider / 设置：把同一个实例注册进去，
             // 测试里就能在批次结束后断言同一份数据（生产环境是每批一个真作用域）。
@@ -202,13 +285,14 @@ public class MediaScrapeTargetTests
             services.AddSingleton<IFileSystemService>(Fs);
             services.AddSingleton<ISettingService>(Settings);
             services.AddSingleton<IMetadataProvider>(Provider);
+            if (includeCode) services.AddSingleton<IMetadataProvider>(Code);
             _root = services.BuildServiceProvider();
 
             Service = new MediaMetadataService(
                 Db,
                 new MediaLibraryService(Db),
                 Fs,
-                [Provider],
+                providers,
                 Settings,
                 _root.GetRequiredService<IServiceScopeFactory>(),
                 new MediaScrapeCoordinator(),
@@ -218,6 +302,7 @@ public class MediaScrapeTargetTests
         public OpenListDbContext Db { get; }
         public MediaMetadataService Service { get; }
         public FakeProvider Provider { get; }
+        public FakeCodeProvider Code { get; }
         public FakeFileSystem Fs { get; }
         public FakeSettings Settings { get; }
 
@@ -320,6 +405,44 @@ public class MediaScrapeTargetTests
                 Title = "The Matrix",
                 Year = 1999,
             });
+
+        public Task<byte[]?> GetImageAsync(string imagePath, CancellationToken ct = default)
+            => Task.FromResult<byte[]?>(null);
+    }
+
+    /// <summary>假番号 provider：按给定置信度返回一份候选元数据。</summary>
+    private sealed class FakeCodeProvider : IMetadataProvider
+    {
+        public double? Confidence { get; set; } = 0.65;
+
+        /// <summary>GetAsync 被调用次数（用来断言「按类型跳过」时根本没发请求）。</summary>
+        public int Calls { get; private set; }
+
+        public string Name => "code";
+
+        public Task<bool> IsConfiguredAsync(CancellationToken ct = default) => Task.FromResult(true);
+
+        public Task<List<MetadataSearchResult>> SearchAsync(
+            string title, int? year, MediaLibraryType type, string language, CancellationToken ct = default)
+            => Task.FromResult(new List<MetadataSearchResult>
+            {
+                new() { Id = MediaNaming.ExtractCode(title) ?? title, Title = title },
+            });
+
+        public Task<MediaMetadata?> GetAsync(
+            string providerId, MediaLibraryType type, string language, CancellationToken ct = default)
+        {
+            Calls++;
+            return Task.FromResult<MediaMetadata?>(new MediaMetadata
+            {
+                Id = providerId,
+                Title = "Candidate Title",
+                Year = 2021,
+                Overview = "Candidate overview",
+                Studio = "S1 NO.1 STYLE",
+                Confidence = Confidence,
+            });
+        }
 
         public Task<byte[]?> GetImageAsync(string imagePath, CancellationToken ct = default)
             => Task.FromResult<byte[]?>(null);

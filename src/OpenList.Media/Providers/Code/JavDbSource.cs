@@ -33,7 +33,10 @@ public sealed partial class JavDbSource(
     public string DisplayName => "JavDB";
 
     /// <inheritdoc />
-    public bool Accepts(CodeKind kind) => kind is not (CodeKind.Korean or CodeKind.Other);
+    public bool Accepts(CodeKind kind) => kind is not (CodeKind.Korean or CodeKind.Other or CodeKind.Unknown);
+
+    /// <inheritdoc />
+    public CodeSourceTier Tier => CodeSourceTier.Community;
 
     /// <inheritdoc />
     public Task<bool> IsAvailableAsync(CancellationToken ct = default) => Task.FromResult(true);

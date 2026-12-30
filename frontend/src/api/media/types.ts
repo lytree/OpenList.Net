@@ -11,6 +11,27 @@ export enum MediaItemStatus {
   Matched = 1,
   Unmatched = 2,
   Ignored = 3,
+  /** 候选：单源社区结果未落库，等待人工通过或拒绝。 */
+  Candidate = 4,
+}
+
+/** 待确认的刮削候选快照（后端 MediaScrapeCandidate，camelCase 序列化）。 */
+export interface MediaScrapeCandidate {
+  provider: string
+  metadata: {
+    id: string
+    title: string
+    original_title?: string | null
+    year?: number | null
+    overview?: string | null
+    poster_path?: string | null
+    backdrop_path?: string | null
+    rating?: number | null
+    genres?: string[]
+    studio?: string | null
+    series?: string | null
+    confidence?: number | null
+  }
 }
 
 export interface MediaLibrary {
@@ -62,6 +83,8 @@ export interface MediaItem {
   /** 自动匹配置信度 0–1；人工修正后为 1，空表示未知。 */
   match_confidence?: number | null
   status: MediaItemStatus
+  /** 待确认的刮削候选（status 为 Candidate 时有值）。 */
+  candidate?: MediaScrapeCandidate | null
   directory_path: string
   createdAt: string
   updatedAt: string

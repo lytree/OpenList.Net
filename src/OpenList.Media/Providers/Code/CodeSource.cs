@@ -5,6 +5,21 @@ using OpenList.Core.Interfaces;
 
 namespace OpenList.Media.Providers.Code;
 
+/// <summary>
+/// 来源在采集链上的档位（对齐 Peach <c>metadata_policy.SourceSpec.kind</c> 与 <c>metadata_routes.stage_name</c>）：
+/// 官方档逐个成档、补齐必填标量就短路；社区索引合为一档整档一起问（最多 3 家），保证两家一致与封面互证；
+/// 兜底来源（JavBus）在合并与置信度里降权 —— 有别家可用时它的取值不当证据。
+/// </summary>
+public enum CodeSourceTier
+{
+    /// <summary>发行方 / 官方镜像 / 用户自建 API：单源可信，补齐必填标量即停。</summary>
+    Official,
+    /// <summary>综合索引 / 社区转载站：整档一起问，单源结果不自动落库。</summary>
+    Community,
+    /// <summary>兜底来源：只在一家都没有时才算证据。</summary>
+    Fallback,
+}
+
 /// <summary>一次番号查询的输入：规范化后的番号 + 作品类别。</summary>
 /// <param name="Code">规范化番号（大写、连字符分隔）。</param>
 /// <param name="Kind">作品类别，决定来源链顺序。</param>
@@ -70,10 +85,17 @@ public interface ICodeSource
     /// <summary>这一类作品要不要问它。韩国 MIB 一家都不问，就是靠这里返回 false。</summary>
     bool Accepts(CodeKind kind);
 
+    /// <summary>在采集链上的档位，决定停法与置信度里的权重。</summary>
+    CodeSourceTier Tier { get; }
+
     /// <summary>这一家当前能不能用（有 Cookie / 有 API 模板 / 内置默认地址）。</summary>
     Task<bool> IsAvailableAsync(CancellationToken ct = default);
 
-    /// <summary>按番号取一部片。没命中返回 null；站点异常应抛出让来源链记一笔并继续下一家。</summary>
+    /// <summary>
+    /// 按番号取一部片。约定：返回 null 表示「站上没有这部片」（来源链记 7 天 MISS，期内不再问）；
+    /// 站点取不到（网络失败、超时、401/403/429/5xx）应抛 <see cref="CodeSourceUnavailableException"/>，
+    /// 由来源链记站点冷却 —— 取不到不等于站上没有，不记 MISS。
+    /// </summary>
     Task<CodeSourceResult?> LookupAsync(CodeLookup lookup, CancellationToken ct = default);
 }
 
@@ -105,14 +127,40 @@ public static class CodeSourceKeys
     /// <summary>自定义 JSON API 模板（含 <c>{code}</c>）。配置后总是参与，且排在最前。</summary>
     public const string CustomApiUrl = "media_code_api_url";
 
-    /// <summary>内置来源的默认启用列表：r18.dev 免配置且字段最全，另外两家做补充。</summary>
-    public const string DefaultEnabled = "r18,javbus,javdb";
+    /// <summary>
+    /// 内置来源的默认启用列表：r18.dev 免配置且字段最全，索引站做补充，
+    /// 1pondo / fc2 是发行方自己的页面（只在对应番号形态才会被问到）。
+    /// </summary>
+    public const string DefaultEnabled = "r18,javbus,javdb,1pondo,fc2";
 
     /// <summary>某一家的 Cookie 设置项（JavBus 的年龄确认、JavDB 的登录墙）。</summary>
     public static string Cookie(string source) => $"media_code_{source}_cookie";
 
     /// <summary>某一家的站点地址设置项（站点换域名时改这里，不用发版）。</summary>
     public static string BaseUrl(string source) => $"media_code_{source}_base_url";
+
+    /// <summary>「站上没有」记忆的保留天数（来源链记 7 天，期内不再问同一家同一番号）。</summary>
+    public static readonly TimeSpan MissTtl = TimeSpan.FromDays(7);
+
+    /// <summary>站点取不到（403/429/网络失败）时的冷却时长：限流/挡门外挡得更久，临时抖动短一些。</summary>
+    public static readonly TimeSpan BlockedCooldown = TimeSpan.FromMinutes(30);
+
+    /// <summary>网络失败 / 超时 / 5xx 的短冷却，避免同轮每条都卡在同一家坏站上。</summary>
+    public static readonly TimeSpan TransientCooldown = TimeSpan.FromMinutes(5);
+}
+
+/// <summary>
+/// 站点「取不到」：网络失败、超时、401/403/429/5xx。与「站上没有」（返回 null）严格区分 ——
+/// 取不到只让这家短暂冷却，绝不记成「没有」压 7 天。
+/// </summary>
+public sealed class CodeSourceUnavailableException(string source, string message, int? status = null)
+    : Exception(message)
+{
+    /// <summary>出问题的来源标识。</summary>
+    public string Source { get; } = source;
+
+    /// <summary>HTTP 状态码（网络失败/超时为 null）。</summary>
+    public int? Status { get; } = status;
 }
 
 /// <summary>来源共用的 HTTP 读取：统一 UA / Accept / Cookie，失败返回 null 由调用方决定重试或跳过。</summary>
@@ -133,39 +181,55 @@ internal static class CodeHttp
     /// <param name="FinalUri">跟随跳转后的地址；无法确定时为 null。</param>
     public readonly record struct CodePageResponse(string? Html, Uri? FinalUri);
 
-    /// <summary>GET 一段文本。非 2xx 一律返回 null —— 「取不到」和「站上没有」由上层区分。</summary>
+    /// <summary>
+    /// GET 一段文本。404/410 等「站上没有」返回 null；
+    /// 401/403/429/5xx、网络失败与超时抛 <see cref="CodeSourceUnavailableException"/>（source 由链补上）。
+    /// </summary>
     public static async Task<string?> GetStringAsync(
         IHttpClientFactory factory, string url, string? cookie, CancellationToken ct)
         => (await GetPageAsync(factory, url, cookie, ct)).Html;
 
-    /// <summary>GET 一个页面，同时带回最终地址（用于识别登录墙重定向）。</summary>
+    /// <summary>
+    /// GET 一个页面，同时带回最终地址（用于识别登录墙重定向）。
+    /// 失败语义同 <see cref="GetStringAsync"/>：404/410 返回 (null, finalUri)；取不到抛异常。
+    /// </summary>
     public static async Task<CodePageResponse> GetPageAsync(
         IHttpClientFactory factory, string url, string? cookie, CancellationToken ct)
     {
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        request.Headers.TryAddWithoutValidation("User-Agent", UserAgent);
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/html"));
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json", 0.9));
+        request.Headers.AcceptLanguage.ParseAdd("zh-CN,zh;q=0.9,ja;q=0.8,en;q=0.7");
+        if (!string.IsNullOrWhiteSpace(cookie))
+            request.Headers.TryAddWithoutValidation("Cookie", cookie);
+
+        var client = factory.CreateClient(ClientName);
+        HttpResponseMessage response;
         try
         {
-            using var request = new HttpRequestMessage(HttpMethod.Get, url);
-            request.Headers.TryAddWithoutValidation("User-Agent", UserAgent);
-            request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/html"));
-            request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json", 0.9));
-            request.Headers.AcceptLanguage.ParseAdd("zh-CN,zh;q=0.9,ja;q=0.8,en;q=0.7");
-            if (!string.IsNullOrWhiteSpace(cookie))
-                request.Headers.TryAddWithoutValidation("Cookie", cookie);
+            response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            // HttpClient.Timeout 触发：这一家超时，算「取不到」而不是「没有」。
+            throw new CodeSourceUnavailableException(string.Empty, "timeout");
+        }
+        catch (HttpRequestException ex)
+        {
+            throw new CodeSourceUnavailableException(string.Empty, ex.Message);
+        }
 
-            var client = factory.CreateClient(ClientName);
-            using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+        using (response)
+        {
             var finalUri = response.RequestMessage?.RequestUri;
+            var status = (int)response.StatusCode;
+            // 401/403/429/5xx 是「站方不让问 / 暂时问不了」，必须与「没有这部片」区分开：
+            // 前者只让站点短暂冷却，后者记 7 天 MISS。其余 4xx（404/410 等）按「没有」处理。
+            if (status is 401 or 403 or 429 or >= 500)
+                throw new CodeSourceUnavailableException(string.Empty, $"HTTP {status}", status);
             if (!response.IsSuccessStatusCode) return new CodePageResponse(null, finalUri);
             return new CodePageResponse(await response.Content.ReadAsStringAsync(ct), finalUri);
-        }
-        catch (HttpRequestException)
-        {
-            return default;
-        }
-        catch (TaskCanceledException) when (!ct.IsCancellationRequested)
-        {
-            // HttpClient.Timeout 触发：这一家超时，交给链去记一笔。
-            return default;
         }
     }
 

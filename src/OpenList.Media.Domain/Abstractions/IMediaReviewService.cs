@@ -21,6 +21,11 @@ public interface IMediaReviewService
     /// <summary>人工修正条目的关键字段（未提供的字段保持原值）。</summary>
     Task<Resp<MediaItem>> CorrectAsync(
         long itemId, MediaCorrectReq req, User user, CancellationToken ct = default);
+
+    /// <summary>
+    /// 拒绝待确认的刮削候选：丢弃候选快照，条目置为未匹配（可之后重刮或人工修正）。
+    /// </summary>
+    Task<Resp<MediaItem>> RejectCandidateAsync(long itemId, User user, CancellationToken ct = default);
 }
 
 /// <summary>批量人工修正请求：对选中条目应用同一组字段修正。</summary>

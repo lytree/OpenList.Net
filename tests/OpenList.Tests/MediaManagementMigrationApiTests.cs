@@ -222,7 +222,7 @@ public class MediaManagementMigrationApiTests
     }
 
     [Test]
-    public async Task All_80_Migrated_Management_Routes_Have_No_Legacy_Alias()
+    public async Task All_82_Registered_Management_Routes_Have_No_Legacy_Alias()
     {
         await using var factory = new TestWebAppFactory();
         using var client = factory.CreateClient();
@@ -231,7 +231,7 @@ public class MediaManagementMigrationApiTests
                 .Select(method => (Path: "/" + (route.RoutePattern.RawText ?? "").TrimStart('/'), Method: method, Route: route)))
             .ToArray();
         var canonical = endpoints.Where(e => e.Path.StartsWith("/api/media/manage/", StringComparison.Ordinal)).ToArray();
-        await Assert.That(canonical.Length).IsEqualTo(80);
+        await Assert.That(canonical.Length).IsEqualTo(82);
         foreach (var entry in canonical)
         {
             var alias = entry.Path;

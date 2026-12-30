@@ -111,3 +111,7 @@ M4：两数据库迁移、授权和信息泄漏矩阵、资源/媒体跨端联�
 本批验收（Windows 仍离线，基于第六批 a6164a4 在云端继续）：.NET 编译 0 错误；管理接口与真实路由 3/3、刮削目标 9/9、刮削协调器 13/13、RSS 服务 14/14、RSS 读取器 6/6、媒体隐私 7/7，共 52/52。RSS 集成测试只创建暂停的合成订阅，验证 CRUD、空候选、旧 DELETE 不删除、匿名 401；刮削集成仅验证源清单、参与开关、空批次与无记录轮询，不触发在线刮削。前端 79 文件 591/591，随后新增关注页跳转两例通过，合计 80 文件 593 个独立用例；最新 TypeScript 和生产构建成功。实际回环15347隔离SQLite服务 API-only 验收通过；真实浏览器脚本 verify-management-scrape-rss.mjs 待Windows补跑，不将API-only算作UI验收。未推送或部署。
 
 依赖审计另行处理：NuGet 恢复中，Microsoft.IdentityModel.Tokens 8.23.0 间接引入 Microsoft.Bcl.Cryptography 10.0.2，Fido2 4.2.0 间接引入 System.Formats.Cbor 9.0.0。微软官方拒绝服务公告（https://github.com/advisories/GHSA-jhxf-6qff-p2jg、https://github.com/advisories/GHSA-vmv3-wvjp-wqpj）分别列出 10.0.16 和 9.0.24 为对应修复版本；还需验证发布包实际 .NET runtime 版本。本批不改变依赖或已部署服务。
+
+## 同步远端增量：85084c3
+
+第七批验收后发现远端 main 新增 2 条人工候选审核接口（approve/reject）及来源链、双数据库迁移等功能。已在独立云端工作分支合并该远端提交，保留其全部业务与迁移，唯一冲突为路由库存测试；保持原 80 条迁移和新增 2 条管理接口，共 82 条规范管理路由。新增两条无历史别名，非本批退役的旧接口。合并后须重新执行构建、清单与相关回归。本次不推送远端。

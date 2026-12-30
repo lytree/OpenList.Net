@@ -40,10 +40,14 @@ public sealed class MediaReviewService : IMediaReviewService
             .Select(l => l.Id)
             .ToHashSet();
 
+        // 复核对象有两类：
+        // ① 待确认候选（单源社区结果，未落库、不受阈值限制，始终列出）；
+        // ② 已匹配但置信度低于阈值的条目。
         var items = await _db.MediaItems.AsNoTracking()
-            .Where(i => i.Status == MediaItemStatus.Matched
-                        && i.MatchConfidence != null
-                        && i.MatchConfidence < thresholdValue)
+            .Where(i => (i.Status == MediaItemStatus.Matched
+                         && i.MatchConfidence != null
+                         && i.MatchConfidence < thresholdValue)
+                        || i.Status == MediaItemStatus.Candidate)
             .ToListAsync(ct);
 
         var ordered = items
@@ -113,6 +117,30 @@ public sealed class MediaReviewService : IMediaReviewService
         item.MatchConfidence = 1;
         item.Status = MediaItemStatus.Matched;
         item.UpdatedAt = _time.GetUtcNow();
+        await _db.SaveChangesAsync(ct);
+        return Resp<MediaItem>.Ok(item);
+    }
+
+    /// <inheritdoc />
+    public async Task<Resp<MediaItem>> RejectCandidateAsync(
+        long itemId, User user, CancellationToken ct = default)
+    {
+        if (!user.IsAdmin()) return Resp<MediaItem>.Fail("permission denied", 403);
+
+        var item = await _db.MediaItems.FirstOrDefaultAsync(i => i.Id == itemId, ct);
+        if (item is null) return Resp<MediaItem>.Fail("item not found", RespCodes.NotFound);
+        if (!await _libraries.CanSeeItemAsync(user, item, ct))
+            return Resp<MediaItem>.Fail("item not found", RespCodes.NotFound);
+        if (string.IsNullOrWhiteSpace(item.CandidateJson) && item.Status != MediaItemStatus.Candidate)
+            return Resp<MediaItem>.Fail("no candidate to reject", RespCodes.BadRequest);
+
+        item.CandidateJson = null;
+        item.Status = MediaItemStatus.Unmatched;
+        item.MatchConfidence = null;
+        item.ScrapeIssue = "candidate_rejected";
+        item.Provenance = MediaProvenance.Manual;
+        item.UpdatedAt = _time.GetUtcNow();
+        _db.Add(new MediaMaintenanceEvidence { ItemId = item.Id, Kind = "candidate_rejected" });
         await _db.SaveChangesAsync(ct);
         return Resp<MediaItem>.Ok(item);
     }

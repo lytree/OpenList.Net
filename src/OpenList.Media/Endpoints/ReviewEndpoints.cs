@@ -27,6 +27,16 @@ internal static class ReviewEndpoints
             long id, ClaimsPrincipal principal, MediaCorrectReq req, IMediaReviewService review) =>
             Results.Ok(await review.CorrectAsync(id, req, principal.ToUser())));
 
+        // POST /api/media/manage/review/items/{id}/approve — 通过待确认候选（正式写库并写回 NFO/图片）
+        g.MapPost("/items/{id:long}/approve", async (
+            long id, ClaimsPrincipal principal, IMediaMetadataService metadata) =>
+            Results.Ok(await metadata.ApproveCandidateAsync(id, principal.ToUser())));
+
+        // POST /api/media/manage/review/items/{id}/reject — 拒绝待确认候选（丢弃候选快照，置为未匹配）
+        g.MapPost("/items/{id:long}/reject", async (
+            long id, ClaimsPrincipal principal, IMediaReviewService review) =>
+            Results.Ok(await review.RejectCandidateAsync(id, principal.ToUser())));
+
         // POST /api/media/manage/review/items/correct/batch — 批量修正关键字段（同一组改动应用到选中条目）
         g.MapPost("/items/correct/batch", async (
             ClaimsPrincipal principal, BatchCorrectReq req, IMediaReviewService review) =>

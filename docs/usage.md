@@ -229,8 +229,9 @@ dotnet run build/build.cs -- --target=Package --app=desktop --rid=win-x64
 
 ### 5.4 元数据刮削与人工复核
 
-- 在线源：TMDB（`media_tmdb_api_key`）、番号来源链（`r18.dev` / JavBus / JavDB / AVSOX / 自定义 JSON API，按番号形态选源并交叉印证）、OpenSubtitles 字幕搜索。
-- 字段有所有权与锁定概念：手动编辑或导入的值可锁定，自动刮削不会覆盖；低置信度结果进入「人工复核」页处理。
+- 在线源：TMDB（`media_tmdb_api_key`）、番号来源链（`r18.dev` / 一本道 / FC2 官方 / JavBus / JavDB / AVSOX / 自定义 JSON API，按番号类型分档选源并交叉印证，见 [code-source-chain.md](code-source-chain.md)）、OpenSubtitles 字幕搜索。
+- 番号按类型单独处理：有码 / 素人 / 无码 / FC2 / 读错号各有自己的来源链；韩国 MIB、国产/欧美与认不出的番号直接跳过不询问。
+- 字段有所有权与锁定概念：手动编辑或导入的值可锁定，自动刮削不会覆盖；低置信度结果与单源候选进入「人工复核」页，可人工修正或通过 / 拒绝候选。
 - 人物支持别名与合并；NFO 支持双向读写。
 
 ### 5.5 入库工作台与展示关联
