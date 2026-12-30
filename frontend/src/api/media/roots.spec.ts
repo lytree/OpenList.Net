@@ -1,10 +1,17 @@
 import { describe, expect, it, vi } from "vitest"
 import { http } from "../client"
-import { mediaListRootDrafts, mediaPreviewRootDrafts, mediaConfirmRootDrafts } from "./roots"
+import { mediaListRootDrafts, mediaPreviewRootDrafts, mediaConfirmRootDrafts, mediaPreviewRootPilot } from "./roots"
 
 vi.mock("../client", () => ({ http: { get: vi.fn(), post: vi.fn() } }))
 
 describe("additional storage root drafts", () => {
+  it("binds the combined refresh explicitly into the preview body", async () => {
+    vi.mocked(http.post).mockClear()
+    const signal = new AbortController().signal
+    await mediaPreviewRootPilot(7, 8, signal, true)
+    expect(http.post).toHaveBeenCalledWith("/media/manage/library/libraries/7/roots/8/pilot/preview", {syncCanonical:true}, {signal})
+    vi.mocked(http.post).mockClear()
+  })
   it("uses admin-only preview and confirmation, never an activation call", async () => {
     const root = "/media/manage/library/libraries/7/roots"
     await mediaListRootDrafts(7)

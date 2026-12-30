@@ -40,68 +40,8 @@ internal static partial class LibraryRootDraftEndpoints
             var (evidence, context) = valid.Value;
             var grant = await db.MediaRootPilots.SingleAsync(p => p.DraftId == draftId, ct);
             if (grant.Generation != evidence.Generation) return Resp<object>.Fail("pilot changed", 409);
-            var root = context.Draft.Path;
-            var candidates = await db.MediaRootPilotFiles.AsNoTracking().Where(f => f.DraftId == draftId)
-                .OrderBy(f => f.Ordinal).Take(PilotMaxFiles + 1).ToArrayAsync(ct);
-            if (candidates.Length != grant.FileCount || candidates.Length > PilotMaxFiles ||
-                candidates.Where((f, n) => f.Ordinal != n + 1).Any() ||
-                candidates.Any(f => !ValidPilotRelativePath(f.RelativePath) || f.Size < 0 ||
-                    f.ModifiedUtcTicks < DateTime.MinValue.Ticks || f.ModifiedUtcTicks > DateTime.MaxValue.Ticks ||
-                    !MediaNaming.IsVideoFile(Path.GetFileName(f.RelativePath))) ||
-                candidates.Select(f => f.RelativePath).Distinct(StringComparer.OrdinalIgnoreCase).Count() != candidates.Length)
-                return Resp<object>.Fail("pilot index inconsistent", 409);
-            var items = (await db.MediaItems.IgnoreQueryFilters().Where(i => i.SourceRootDraftId == draftId)
-                .ToListAsync(ct)).ToDictionary(i => i.DirectoryPath, StringComparer.Ordinal);
-            var files = (await db.MediaFiles.IgnoreQueryFilters().Where(f => f.SourceRootDraftId == draftId)
-                .ToListAsync(ct)).ToDictionary(f => f.Path, StringComparer.Ordinal);
-            // Keep IDs and historical rows alive through reindex. Old generation records
-            // will not appear in ordinary browse, even when a source no longer contains them.
-            var series = new SeriesFolders(root, context.Library.SeriesFoldersJson);
-            var now = DateTimeOffset.UtcNow;
-            var groupings = candidates.GroupBy(f => series.Resolve(root + "/" + f.RelativePath), StringComparer.Ordinal).ToArray();
-            if (groupings.Any(g => !MediaScanRootPlan.Contains(root, g.Key)))
-                return Resp<object>.Fail("canonical grouping outside root", 409);
-            foreach (var group in groupings)
-            {
-                ct.ThrowIfCancellationRequested();
-                if (!items.TryGetValue(group.Key, out var item))
-                {
-                    item = series.NewItem(id, context.Library.Type, group.Key, now);
-                    db.MediaItems.Add(item);
-                    items.Add(group.Key, item);
-                }
-                item.SourceRootDraftId = draftId;
-                item.SourceRootIdentity = grant.ReservationIdentity;
-                item.SourceRootVersion = grant.ReservationVersion;
-                item.SourceRootGeneration = grant.Generation;
-                item.Status = MediaItemStatus.Ignored; // never queue old background scraper
-            }
-            await db.SaveChangesAsync(ct);
-            foreach (var group in groupings)
-            {
-                var item = items[group.Key];
-                foreach (var candidate in group)
-                {
-                    var path = root + "/" + candidate.RelativePath;
-                    if (!MediaScanRootPlan.Contains(root, path)) return Resp<object>.Fail("canonical path outside root", 409);
-                    if (!files.TryGetValue(path, out var file))
-                    {
-                        file = new MediaFile { ItemId = item.Id, Path = path, CreatedAt = now };
-                        db.MediaFiles.Add(file);
-                    }
-                    else if (file.ItemId != item.Id)
-                        return Resp<object>.Fail("canonical grouping changed; preserve prior association", 409);
-                    file.SourceRootDraftId = draftId;
-                    file.SourceRootIdentity = grant.ReservationIdentity;
-                    file.SourceRootVersion = grant.ReservationVersion;
-                    file.SourceRootGeneration = grant.Generation;
-                    file.Size = candidate.Size;
-                    file.Availability = MediaAvailability.Available;
-                    file.ScrapeEnabled = false;
-                }
-            }
-            grant.CanonicalGeneration = grant.Generation;
-            await db.SaveChangesAsync(ct);
+            var error = await ProjectCanonicalAsync(id, draftId, grant, context, db, ct);
+            if (error != null) return Resp<object>.Fail(error, 409);
             if (await ResolvePilot(id, draftId, input.Generation, owner, db, mount, ct) == null)
                 return Resp<object>.Fail("pilot changed; retry", 409);
             await tx.CommitAsync(ct);
@@ -110,6 +50,75 @@ internal static partial class LibraryRootDraftEndpoints
         catch (DbUpdateException) { return Resp<object>.Fail("canonical index conflict", 409); }
         catch (DbException) { return Resp<object>.Fail("canonical index conflict", 409); }
         finally { Gate.Release(); }
+    }
+
+    // Caller holds the root/library write leases and a serializable transaction.
+    private static async Task<string?> ProjectCanonicalAsync(long id, long draftId, MediaRootPilot grant,
+        PilotContext context, OpenListDbContext db, CancellationToken ct)
+    {
+        var root = context.Draft.Path;
+        var candidates = await db.MediaRootPilotFiles.AsNoTracking().Where(f => f.DraftId == draftId)
+            .OrderBy(f => f.Ordinal).Take(PilotMaxFiles + 1).ToArrayAsync(ct);
+        if (candidates.Length != grant.FileCount || candidates.Length > PilotMaxFiles ||
+            candidates.Where((f, n) => f.Ordinal != n + 1).Any() ||
+            candidates.Any(f => !ValidPilotRelativePath(f.RelativePath) || f.Size < 0 ||
+                f.ModifiedUtcTicks < DateTime.MinValue.Ticks || f.ModifiedUtcTicks > DateTime.MaxValue.Ticks ||
+                !MediaNaming.IsVideoFile(Path.GetFileName(f.RelativePath))) ||
+            candidates.Select(f => f.RelativePath).Distinct(StringComparer.OrdinalIgnoreCase).Count() != candidates.Length)
+            return "pilot index inconsistent";
+        var items = (await db.MediaItems.IgnoreQueryFilters().Where(i => i.SourceRootDraftId == draftId)
+            .ToListAsync(ct)).ToDictionary(i => i.DirectoryPath, StringComparer.Ordinal);
+        var files = (await db.MediaFiles.IgnoreQueryFilters().Where(f => f.SourceRootDraftId == draftId)
+            .ToListAsync(ct)).ToDictionary(f => f.Path, StringComparer.Ordinal);
+        // Keep IDs and historical rows alive through reindex. Old generation records
+        // will not appear in ordinary browse, even when a source no longer contains them.
+        var series = new SeriesFolders(root, context.Library.SeriesFoldersJson);
+        var now = DateTimeOffset.UtcNow;
+        var groupings = candidates.GroupBy(f => series.Resolve(root + "/" + f.RelativePath), StringComparer.Ordinal).ToArray();
+        if (groupings.Any(g => !MediaScanRootPlan.Contains(root, g.Key)))
+            return "canonical grouping outside root";
+        foreach (var group in groupings)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!items.TryGetValue(group.Key, out var item))
+            {
+                item = series.NewItem(id, context.Library.Type, group.Key, now);
+                db.MediaItems.Add(item);
+                items.Add(group.Key, item);
+            }
+            item.SourceRootDraftId = draftId;
+            item.SourceRootIdentity = grant.ReservationIdentity;
+            item.SourceRootVersion = grant.ReservationVersion;
+            item.SourceRootGeneration = grant.Generation;
+            item.Status = MediaItemStatus.Ignored; // never queue old background scraper
+        }
+        await db.SaveChangesAsync(ct);
+        foreach (var group in groupings)
+        {
+            var item = items[group.Key];
+            foreach (var candidate in group)
+            {
+                var path = root + "/" + candidate.RelativePath;
+                if (!MediaScanRootPlan.Contains(root, path)) return "canonical path outside root";
+                if (!files.TryGetValue(path, out var file))
+                {
+                    file = new MediaFile { ItemId = item.Id, Path = path, CreatedAt = now };
+                    db.MediaFiles.Add(file);
+                }
+                else if (file.ItemId != item.Id)
+                    return "canonical grouping changed; preserve prior association";
+                file.SourceRootDraftId = draftId;
+                file.SourceRootIdentity = grant.ReservationIdentity;
+                file.SourceRootVersion = grant.ReservationVersion;
+                file.SourceRootGeneration = grant.Generation;
+                file.Size = candidate.Size;
+                file.Availability = MediaAvailability.Available;
+                file.ScrapeEnabled = false;
+            }
+        }
+        grant.CanonicalGeneration = grant.Generation;
+        await db.SaveChangesAsync(ct);
+        return null;
     }
 
     // Clearing derived entries is a distinct action, only after stopping authorization.

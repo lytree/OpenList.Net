@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import {mkdirSync,mkdtempSync,writeFileSync,readFileSync} from "node:fs"
+import {mkdirSync,mkdtempSync,writeFileSync,readFileSync,unlinkSync} from "node:fs"
 import {join} from "node:path"
 import {tmpdir} from "node:os"
 import {randomUUID} from "node:crypto"
@@ -48,12 +48,12 @@ assert.equal((await api(list)).total,1)
 const p=await api(pilot+"/preview",{})
 let grant=await api(pilot+"/confirm",{previewId:p.previewId,requestId:randomUUID()})
 assert.equal(grant.fileCount,505);assert.equal(grant.canonical,false)
-async function checkCatalog(){
+async function checkCatalog(expectedBulk=504){
  const result=await api(list);assert.equal(result.total,3)
  const bulk=result.content.find(i=>i.directory_path===extra+"/bulk")
  const solo=result.content.find(i=>i.directory_path===extra+"/solo.mp4")
  assert(bulk?.additional_read_only&&solo?.additional_read_only)
- const files=await api("media/items/"+bulk.id+"/files");assert.equal(files.length,504)
+ const files=await api("media/items/"+bulk.id+"/files");assert.equal(files.length,expectedBulk)
  assert.equal(files[0].path,extra+"/bulk/000.mp4")
  const stream="media/items/"+bulk.id+"/stream?file="+encodeURIComponent(files[0].path)
  const range=await raw(stream,undefined,"GET",{Range:"bytes=1-3"})
@@ -65,6 +65,7 @@ async function checkCatalog(){
  return {bulk,solo,first:files[0],stream}
 }
 let catalog
+const extraFixture=join(source,"extra/bulk/504.mp4")
 if(QA_API_ONLY!=="1"){
  const {chromium}=await import("playwright")
  const browser=await chromium.launch({headless:true,...(BROWSER_PATH?{executablePath:BROWSER_PATH}:{channel:"msedge"})})
@@ -86,6 +87,25 @@ if(QA_API_ONLY!=="1"){
   await section.getByText("In media catalog · Read only",{exact:true}).waitFor({timeout:90000})
   assert.equal(await section.evaluate(el=>el.scrollWidth>el.clientWidth+2),false)
   catalog=await checkCatalog()
+  const before=await api(pilot)
+  await section.getByRole("button",{name:"Refresh index and media catalog",exact:true}).click()
+  await section.getByText("Refresh up to 10000 videos and the existing media catalog in one transaction.",{exact:false}).waitFor()
+  await section.getByRole("button",{name:"Cancel index preview",exact:true}).click()
+  assert.equal((await api(pilot)).generation,before.generation)
+  await section.getByRole("button",{name:"Refresh index and media catalog",exact:true}).click()
+  await section.getByText("Refresh up to 10000 videos and the existing media catalog in one transaction.",{exact:false}).waitFor()
+  writeFileSync(extraFixture,bytes)
+  const confirmation=page.waitForResponse(r=>r.url()===BASE+"/api/"+pilot+"/confirm"&&r.request().method()==="POST",{timeout:90000})
+  await section.getByRole("button",{name:"Confirm combined refresh",exact:true}).click()
+  const response=await confirmation
+  const confirmed=await response.json()
+  assert.equal(confirmed.code,200,JSON.stringify(confirmed))
+  assert.equal(confirmed.data.canonical,true)
+  assert.notEqual(confirmed.data.generation,before.generation)
+  grant=await api(pilot)
+  assert.equal(grant.fileCount,506)
+  const synced=await checkCatalog(505)
+  assert.equal(synced.bulk.id,catalog.bulk.id);assert.equal(synced.first.id,catalog.first.id)
   await page.goto(BASE+"/media/library?library="+lib.id)
   const card=page.locator(".ol-media-card").filter({hasText:catalog.solo.title})
   await card.waitFor()
@@ -99,8 +119,21 @@ if(QA_API_ONLY!=="1"){
 } else {
  grant=await api(pilot+"/canonical",{generation:grant.generation})
  catalog=await checkCatalog()
+ const before=grant.generation
+ const sync=await api(pilot+"/preview",{syncCanonical:true})
+ assert.equal(sync.canonical,true)
+ const input={previewId:sync.previewId,requestId:randomUUID()}
+ writeFileSync(extraFixture,bytes)
+ grant=await api(pilot+"/confirm",input)
+ assert(grant.canonical&&grant.generation!==before)
+ assert.equal((await api(pilot+"/confirm",input)).generation,grant.generation)
+ assert.equal(grant.fileCount,506)
+ const synced=await checkCatalog(505)
+ assert.equal(synced.bulk.id,catalog.bulk.id);assert.equal(synced.first.id,catalog.first.id)
 }
 assert.equal((await api(pilot)).canonical,true)
+assert.deepEqual(readFileSync(extraFixture),bytes)
+unlinkSync(extraFixture) // remove only the synthetic fixture just created above
 const oldGeneration=grant.generation
 await api("admin/storage/disable?id="+store,{})
 assert.equal((await api(list)).total,1)
@@ -117,4 +150,4 @@ const refreshed=await checkCatalog()
 assert.equal(refreshed.bulk.id,catalog.bulk.id);assert.equal(refreshed.first.id,catalog.first.id)
 assert.deepEqual(readFileSync(join(source,"extra/bulk/000.mp4")),bytes)
 if(QA_RESTART_FILE)writeFileSync(QA_RESTART_FILE,JSON.stringify({libId:lib.id,extra,pilot,reservation,generation:grant.generation,bulkId:catalog.bulk.id,fileId:catalog.first.id,stream:catalog.stream,sourceFile:join(source,"extra/bulk/000.mp4"),bytes:[...bytes]}))
-console.log("PASS actual canonical root: 505 files, stable media IDs, owner Range/HEAD, normal catalog, hidden old generations and no writes"+(QA_API_ONLY==="1"?"":"; genuine narrow Edge management and read-only item"))
+console.log("PASS actual canonical root: 505 initial / 506 refreshed files, atomic combined refresh, stable media IDs, owner Range/HEAD, normal catalog, hidden old generations and no writes"+(QA_API_ONLY==="1"?"":"; genuine narrow Edge management and read-only item"))

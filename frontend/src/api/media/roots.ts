@@ -82,6 +82,7 @@ export interface RootPilotStatus {
   bytes?: number | null
   canonical: boolean
   canonicalRetained?: boolean
+  canSyncCanonical?: boolean
   readOnly: true
 }
 export interface RootPilotPreview {
@@ -90,7 +91,7 @@ export interface RootPilotPreview {
   libraryId: number
   path: string
   refresh: boolean
-  canonical: false
+  canonical: boolean
   readOnly: true
   maxFiles: number
 }
@@ -111,8 +112,8 @@ export interface RootPilotPage {
 const pilot = (id: number, draftId: number) => root(id) + "/" + draftId + "/pilot"
 export const mediaRootPilotStatus = (id: number, draftId: number, signal?: AbortSignal) =>
   http.get<RootPilotStatus>(pilot(id, draftId), { signal })
-export const mediaPreviewRootPilot = (id: number, draftId: number, signal?: AbortSignal) =>
-  http.post<RootPilotPreview>(pilot(id, draftId) + "/preview", {}, { signal })
+export const mediaPreviewRootPilot = (id: number, draftId: number, signal?: AbortSignal, syncCanonical = false) =>
+  http.post<RootPilotPreview>(pilot(id, draftId) + "/preview", { syncCanonical }, { signal })
 export const mediaConfirmRootPilot = (id: number, draftId: number, previewId: string, requestId: string, signal?: AbortSignal) =>
   http.post<RootPilotStatus>(pilot(id, draftId) + "/confirm", { previewId, requestId }, { signal })
 export const mediaDisableRootPilot = (id: number, draftId: number, signal?: AbortSignal) =>

@@ -50,8 +50,8 @@ export default defineComponent({
       await files(1, signal)
     }) }
     onMounted(load)
-    function preview() { return run(async signal => {
-      const res = await mediaPreviewRootPilot(props.libraryId, props.draftId, signal)
+    function preview(syncCanonical = false) { return run(async signal => {
+      const res = await mediaPreviewRootPilot(props.libraryId, props.draftId, signal, syncCanonical)
       if (signal.aborted) return
       if (res.code === 200 && res.data) { plan.value = res.data; requestId = requestKey() }
       else error.value = res.message || tr("failed")
@@ -99,14 +99,16 @@ export default defineComponent({
       {error.value && <UiAlert type="error" title={error.value} closable={false} />}
       {status.value?.status === "ready" && <div role="status">{t("media.manage.root_pilot_count", { files: status.value.fileCount ?? 0, size: humanSize(status.value.bytes ?? 0) })}</div>}
       {plan.value ? <div style={{ display: "grid", gap: "8px" }}>
-        <p class="ol-field-help">{t("media.manage.root_pilot_confirm_hint", { max: plan.value.maxFiles })}</p>
+        <p class="ol-field-help">{t("media.manage.root_pilot_" + (plan.value.canonical ? "sync_confirm_hint" : "confirm_hint"), { max: plan.value.maxFiles })}</p>
         <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
-          <UiButton type="primary" size="small" loading={busy.value} disabled={busy.value} onClick={confirm}>{tr("confirm")}</UiButton>
+          <UiButton type="primary" size="small" loading={busy.value} disabled={busy.value} onClick={confirm}>{tr(plan.value.canonical ? "sync_confirm" : "confirm")}</UiButton>
           <UiButton size="small" disabled={busy.value} onClick={() => plan.value = undefined}>{tr("cancel")}</UiButton>
         </div>
       </div> : <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
         <UiButton size="small" disabled={busy.value || !status.value} onClick={load}>{tr("reload")}</UiButton>
-        {props.eligible && status.value?.status !== "restricted" && <UiButton size="small" disabled={busy.value || !status.value} onClick={preview}>{tr(status.value?.enabled ? "refresh" : "preview")}</UiButton>}
+        {props.eligible && status.value?.status !== "restricted" && <UiButton size="small" disabled={busy.value || !status.value} onClick={() => preview()}>{tr(status.value?.enabled ? "refresh" : "preview")}</UiButton>}
+        {props.eligible && status.value?.canSyncCanonical &&
+          <UiButton type="primary" size="small" disabled={busy.value || !!indexAction.value} onClick={() => preview(true)}>{tr("sync_refresh")}</UiButton>}
         {status.value?.status === "ready" && !status.value.canonical && !indexAction.value &&
           <UiButton size="small" disabled={busy.value} onClick={() => indexAction.value = "canonical"}>{tr("canonical_add")}</UiButton>}
         {status.value?.status === "disabled" && status.value.canonicalRetained && !indexAction.value &&

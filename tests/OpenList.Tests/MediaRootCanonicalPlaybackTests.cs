@@ -73,6 +73,7 @@ public sealed class MediaRootCanonicalPlaybackTests
             if(state=="failed"||n==99)throw new Exception("primary scan failed");
             await Task.Delay(100);
         }
+        await Api(pilot+"/preview",new {syncCanonical=true},409);
         var generation=await Index();
         var list="media/items?library_id="+id;
         var entries=(await Api(list)).GetProperty("content").EnumerateArray().ToArray();
@@ -137,6 +138,51 @@ public sealed class MediaRootCanonicalPlaybackTests
         using(var mpv=await owner.PostAsJsonAsync("/api/media/playback/mpv/request",new {itemId=group,fileId=a}))
             await Assert.That((int)mpv.StatusCode is 403 or 404).IsTrue();
 
+        // Combined preview is owner-only, bound to the previously canonical generation.
+        await Api(pilot+"/preview",new {syncCanonical=true},403,other);
+        var stalePreview=await Api(pilot+"/preview",new {});
+        var combinedPreview=await Api(pilot+"/preview",new {syncCanonical=true});
+        await Assert.That(combinedPreview.GetProperty("canonical").GetBoolean()).IsTrue();
+        var combinedRequest=new {previewId=combinedPreview.GetProperty("previewId").GetString(),requestId=Guid.NewGuid().ToString("N")};
+        await factory.WriteFileAsync("extra/new.mp4", [9,8,7]);
+        // Synthetic inconsistent grouping makes projection fail AFTER replacement of
+        // pilot rows. Both database generations and the receipt must roll back.
+        await using(var scope=factory.Services.CreateAsyncScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            await db.MediaFiles.IgnoreQueryFilters().Where(f=>f.Id==a).ExecuteUpdateAsync(s=>s.SetProperty(f=>f.ItemId,solo));
+        }
+        using(var rejected=await owner.PostAsJsonAsync("/api/"+pilot+"/confirm",combinedRequest))
+        {
+            var failure=await rejected.Content.ReadFromJsonAsync<JsonElement>();
+            await Assert.That(failure.GetProperty("code").GetInt32()).IsEqualTo(409);
+            await Assert.That(failure.GetProperty("message").GetString()).IsEqualTo("canonical grouping changed; preserve prior association");
+        }
+        await using(var scope=factory.Services.CreateAsyncScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            var retained=await db.MediaRootPilots.SingleAsync(p=>p.DraftId==draftId);
+            await Assert.That(retained.Generation).IsEqualTo(generation);
+            await Assert.That(retained.CanonicalGeneration).IsEqualTo(generation);
+            await Assert.That(await db.MediaRootPilotFiles.CountAsync(f=>f.DraftId==draftId)).IsEqualTo(3);
+            await Assert.That(await db.MediaItems.IgnoreQueryFilters().AnyAsync(i=>i.DirectoryPath=="/test/extra/new.mp4")).IsFalse();
+            await Assert.That(await db.UserMediaStates.CountAsync()).IsEqualTo(1);
+            await db.MediaFiles.IgnoreQueryFilters().Where(f=>f.Id==a).ExecuteUpdateAsync(s=>s.SetProperty(f=>f.ItemId,group));
+        }
+        File.Delete(factory.ResolvePath("extra/new.mp4"));
+        var combined=await Api(pilot+"/confirm",combinedRequest);
+        var combinedGeneration=combined.GetProperty("generation").GetString()!;
+        await Assert.That(combinedGeneration).IsNotEqualTo(generation);
+        await Assert.That(combined.GetProperty("canonical").GetBoolean()).IsTrue();
+        await Assert.That((await Api(pilot+"/confirm",combinedRequest)).GetProperty("generation").GetString()).IsEqualTo(combinedGeneration);
+        await Api(pilot+"/confirm",new {previewId=stalePreview.GetProperty("previewId").GetString(),requestId=Guid.NewGuid().ToString("N")},409);
+        await Api("media/watch/report",Beat(group,a,54),409);
+        await Assert.That((await Api(personal)).GetProperty("favorite").GetBoolean()).IsTrue();
+        await Assert.That((await Api("media/items/"+group+"/files"))[0].GetProperty("id").GetInt64()).IsEqualTo(a);
+        await Assert.That((await Api("media/items/"+group+"/file-states"))[0].GetProperty("position_seconds").GetInt64()).IsEqualTo(14);
+        await Assert.That((await Api(list)).GetProperty("total").GetInt32()).IsEqualTo(3);
+        await Assert.That((await Api(list,client:other)).GetProperty("total").GetInt32()).IsEqualTo(1);
+
         using var archive=new MemoryStream();
         await using(var scope=factory.Services.CreateAsyncScope())
         {
@@ -157,6 +203,7 @@ public sealed class MediaRootCanonicalPlaybackTests
             await Assert.That(await db.UserMediaStates.CountAsync()).IsEqualTo(1);
             await Assert.That(await db.UserMediaFileStates.CountAsync()).IsEqualTo(1);
         }
+        await Api(pilot+"/preview",new {syncCanonical=true},409);
         await Api(personal,code:404);
         await Api(personal,new {progress_seconds=40},404);
         await Api("media/watch/report",Beat(group,a,40),404);

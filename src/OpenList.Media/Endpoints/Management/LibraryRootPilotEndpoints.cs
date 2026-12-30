@@ -24,7 +24,8 @@ internal static partial class LibraryRootDraftEndpoints
     // catalog. Canonical read-only projection is a distinct explicit management operation.
     private const int PilotMaxFiles = 10000;
     private sealed record PilotPlan(long Owner, long LibraryId, long DraftId, string RootSnapshot,
-        string Contract, string? PreviousGeneration, ScopeProof Scope);
+        string Contract, string? PreviousGeneration, string? PreviousCanonicalGeneration, ScopeProof Scope, bool SyncCanonical);
+    internal sealed record PilotPreviewInput(bool SyncCanonical = false);
     private sealed record PilotContext(Snapshot State, Draft Draft, Root Primary, MediaLibrary Library, ScopeProof Scope);
     private static readonly MemoryCache PilotPlans = new(new MemoryCacheOptions { SizeLimit = 128 });
     private static readonly FileExtensionContentTypeProvider PilotMime = new();
@@ -71,6 +72,7 @@ internal static partial class LibraryRootDraftEndpoints
         bytes = details ? grant?.Bytes : null,
         canonical = details && status == "ready" && grant is { Enabled: true, CanonicalGeneration: not null } && grant.CanonicalGeneration == grant.Generation,
         canonicalRetained = details && grant?.CanonicalGeneration != null,
+        canSyncCanonical = details && grant is { Enabled: true, CanonicalGeneration: not null } && grant.CanonicalGeneration == grant.Generation,
         readOnly = true,
     };
 
@@ -93,7 +95,7 @@ internal static partial class LibraryRootDraftEndpoints
         return Resp<object>.Ok(PilotView(grant, current != null && PilotMatches(grant, current) ? "ready" : "requires_reindex", details: true));
     }
 
-    private static async Task<Resp<object>> PreviewPilotAsync(long id, long draftId, ClaimsPrincipal principal,
+    private static async Task<Resp<object>> PreviewPilotAsync(long id, long draftId, PilotPreviewInput? input, ClaimsPrincipal principal,
         OpenListDbContext db, MountService mount, IOperationMaintenanceGate maintenance, CancellationToken ct)
     {
         var owner = principal.ToUser().Id;
@@ -106,18 +108,25 @@ internal static partial class LibraryRootDraftEndpoints
         if (current == null) return Resp<object>.Fail("pilot requires a valid reserved Local root in a private library", 409);
         var grant = await db.MediaRootPilots.AsNoTracking().SingleOrDefaultAsync(g => g.DraftId == draftId, ct);
         if (grant is { Enabled: true } && grant.OwnerId != owner) return Resp<object>.Fail("pilot owned by another administrator", 403);
+        var syncCanonical = input?.SyncCanonical == true;
+        if (syncCanonical && (grant is not { Enabled: true, CanonicalGeneration: not null } ||
+            grant.OwnerId != owner || grant.CanonicalGeneration != grant.Generation))
+            return Resp<object>.Fail("combined refresh requires an already canonical source owned by this administrator", 409);
         var previewId = Guid.NewGuid().ToString("N");
         PilotPlans.Set(previewId, new PilotPlan(owner, id, draftId, Digest(JsonSerializer.Serialize(current.State)),
-            PilotContract(current), grant?.Generation, current.Scope),
+            PilotContract(current), grant?.Generation, grant?.CanonicalGeneration, current.Scope, syncCanonical),
             new MemoryCacheEntryOptions().SetSize(1).SetAbsoluteExpiration(TimeSpan.FromMinutes(5)));
         return Resp<object>.Ok(new { previewId, draftId, libraryId = id, path = current.Draft.Path,
-            refresh = grant is { Enabled: true }, canonical = false, readOnly = true, maxFiles = PilotMaxFiles });
+            refresh = grant is { Enabled: true }, canonical = syncCanonical, readOnly = true, maxFiles = PilotMaxFiles });
     }
 
     private static bool PlanMatches(PilotPlan plan, PilotContext current, MediaRootPilot? grant) =>
         plan.RootSnapshot == Digest(JsonSerializer.Serialize(current.State)) && plan.Contract == PilotContract(current) &&
         plan.Scope == current.Scope && plan.PreviousGeneration == grant?.Generation &&
-        (grant is not { Enabled: true } || grant.OwnerId == plan.Owner);
+        plan.PreviousCanonicalGeneration == grant?.CanonicalGeneration &&
+        (grant is not { Enabled: true } || grant.OwnerId == plan.Owner) &&
+        (!plan.SyncCanonical || (grant is { Enabled: true, CanonicalGeneration: not null } &&
+            grant.OwnerId == plan.Owner && grant.CanonicalGeneration == grant.Generation));
 
     private static async Task<Resp<object>> ConfirmPilotAsync(long id, long draftId, Confirmation input,
         ClaimsPrincipal principal, OpenListDbContext db, MountService mount, MediaLibraryScanner scanner,
@@ -227,6 +236,11 @@ internal static partial class LibraryRootDraftEndpoints
             }));
             db.Add(new MediaDecision { UserId = owner, RequestId = requestKey, Input = fingerprint, Result = row.Generation });
             await db.SaveChangesAsync(ct);
+            if (plan.SyncCanonical)
+            {
+                var error = await ProjectCanonicalAsync(id, draftId, row, fresh, db, ct);
+                if (error != null) return Resp<object>.Fail(error, 409);
+            }
             await Validate(ct);
             var final = await CurrentPilotContext(id, draftId, db, mount, ct);
             if (final == null || !PilotMatches(row, final)) return Resp<object>.Fail("pilot source changed; preview again", 409);
