@@ -73,6 +73,8 @@ public class SchemaAdoptionTests
         await db.Database.MigrateAsync();
         // 旧版 WebDAV 等列由启动时的兼容步骤补齐，恢复演练必须与实际启动顺序一致。
         await DbInitializer.MigrateSchemaAsync(db, pg != null, default);
+        await Assert.That(await db.MediaContentDrafts.CountAsync()).IsEqualTo(0);
+        await Assert.That(await db.MediaContentDraftRules.CountAsync()).IsEqualTo(0);
         var migratedRoot = await db.MediaLibraries.AsNoTracking().SingleAsync(l => l.Path == "/legacy/root");
         await Assert.That(MediaRootPath.HasValidIdentity(migratedRoot.RootIdentity, migratedRoot.RootVersion)).IsTrue();
         var identityBefore = migratedRoot.RootIdentity;

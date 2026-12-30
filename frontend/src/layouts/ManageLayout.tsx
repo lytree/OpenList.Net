@@ -67,6 +67,7 @@ const GROUPS: ModuleGroup[] = [
   { key: "content", items: [
     { key: "media", path: "/@manage/media", icon: VideoCamera },
     { key: "media-import", path: "/@manage/media-import", icon: FolderOpened },
+    { key: "media-content-grade", path: "/@manage/media-content-grade", icon: Collection },
     { key: "media-policy", path: "/@manage/media-policy", icon: Setting },
     { key: "media-items", path: "/@manage/media-items", icon: Setting },
     { key: "media-review", path: "/@manage/media-review", icon: Setting },

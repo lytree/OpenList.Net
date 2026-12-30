@@ -12,6 +12,7 @@ internal static class MediaManagementEndpoints
         var library = manage.MapGroup("/library");
         LibraryManagementEndpoints.MapLibraryManagement(library);
         library.MapLibraryRootDrafts();
+        manage.MapGroup("/content-grade").MapContentGradeDrafts();
         MediaBridgeEndpoints.MapAssociationRoutes(manage.MapGroup("/association"));
         LibraryProfileEndpoints.MapProfileManagement(manage.MapGroup("/profile"));
         CleanupEndpoints.MapCleanupRoutes(manage.MapGroup("/cleanup"));

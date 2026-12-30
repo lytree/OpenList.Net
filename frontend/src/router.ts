@@ -329,6 +329,12 @@ const routes: RouteRecordRaw[] = [
         meta: { title: "media.workbench.title" },
       },
       {
+        path: "media-content-grade",
+        name: "manage-media-content-grade",
+        component: () => import("~/pages/manage/media/MediaContentGradeWorkbench"),
+        meta: { title: "media.manage.grade_title" },
+      },
+      {
         path: "media-policy",
         name: "manage-media-policy",
         component: () => import("~/pages/manage/media/MediaPolicyWorkbench"),

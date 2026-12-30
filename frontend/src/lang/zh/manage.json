@@ -2,6 +2,7 @@
   "sidemenu": {
     "media-import": "入库工作台",
     "media-rss": "RSS 订阅",
+    "media-content-grade": "内容分级",
     "media-policy": "处理策略",
     "groups": {
       "overview": "控制台",

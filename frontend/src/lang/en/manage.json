@@ -2,6 +2,7 @@
   "sidemenu": {
     "media-import": "Media import",
     "media-rss": "RSS subscriptions",
+    "media-content-grade": "Content classification",
     "media-policy": "Processing policy",
     "groups": {
       "overview": "Console",

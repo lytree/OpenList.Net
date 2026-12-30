@@ -290,7 +290,7 @@ public class MediaManagementMigrationApiTests
     }
 
     [Test]
-    public async Task All_121_Registered_Management_Routes_Have_No_Legacy_Alias()
+    public async Task All_125_Registered_Management_Routes_Have_No_Legacy_Alias()
     {
         await using var factory = new TestWebAppFactory();
         using var client = factory.CreateClient();
@@ -299,7 +299,7 @@ public class MediaManagementMigrationApiTests
                 .Select(method => (Path: "/" + (route.RoutePattern.RawText ?? "").TrimStart('/'), Method: method, Route: route)))
             .ToArray();
         var canonical = endpoints.Where(e => e.Path.StartsWith("/api/media/manage/", StringComparison.Ordinal)).ToArray();
-        await Assert.That(canonical.Length).IsEqualTo(121);
+        await Assert.That(canonical.Length).IsEqualTo(125);
         foreach (var entry in canonical)
         {
             var alias = entry.Path;
@@ -346,6 +346,9 @@ public class MediaManagementMigrationApiTests
                 alias = entry.Path.Replace(rss, "/api/media/rss", StringComparison.Ordinal);
             if (entry.Path.StartsWith("/api/media/manage/catalog/batch/", StringComparison.Ordinal))
                 alias = entry.Path.Replace("/api/media/manage/catalog", "/api/media/catalog", StringComparison.Ordinal);
+            if (entry.Path.StartsWith("/api/media/manage/content-grade/", StringComparison.Ordinal))
+                alias = entry.Path.Replace("/api/media/manage/content-grade", "/api/media/content-grade", StringComparison.Ordinal);
+            await Assert.That(alias).IsNotEqualTo(entry.Path);
             var matches = endpoints.Where(e => e.Path == alias && e.Method == entry.Method).ToArray();
             await Assert.That(matches.Length).IsEqualTo(0);
             await Assert.That(entry.Route.Metadata.GetMetadata<IAllowAnonymous>() is null).IsTrue();
