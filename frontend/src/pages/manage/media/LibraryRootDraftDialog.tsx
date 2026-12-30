@@ -1,5 +1,6 @@
 import { computed, defineComponent, onBeforeUnmount, onMounted, ref } from "vue"
 import FolderPickerDialog from "~/components/FolderPickerDialog"
+import LibraryRootBatchPanel from "~/pages/manage/media/LibraryRootBatchPanel"
 import LibraryRootPilotPanel from "~/pages/manage/media/LibraryRootPilotPanel"
 import { requestKey } from "~/api/media/workflow"
 import { mediaConfirmRootDrafts, mediaListRootDrafts, mediaPreviewRootDrafts, mediaPreviewRootReservation, mediaConfirmRootReservation, type RootDrafts, type RootDraftPreview, type RootReservationPreview, type RootDraft, mediaInspectRoots, mediaLatestRootInspection, type RootInspectionReport } from "~/api/media/roots"
@@ -14,6 +15,8 @@ export default defineComponent({
   setup(props, { emit }) {
     const state = ref<RootDrafts>()
     const pilotSelected = ref<RootDraft>()
+    const batchOpen = ref(false)
+    const batchBusy = ref(false)
     const paths = ref<string[]>([])
     const input = ref("")
     const busy = ref(false)
@@ -29,7 +32,7 @@ export default defineComponent({
     let inspectionController: AbortController | undefined
     onBeforeUnmount(() => inspectionController?.abort())
     const unchanged = computed(() => !!state.value && !input.value && !preview.value &&
-      paths.value.length === state.value.drafts.length && paths.value.every(p => state.value?.drafts.some(d => d.path === p)))
+      !batchOpen.value && paths.value.length === state.value.drafts.length && paths.value.every(p => state.value?.drafts.some(d => d.path === p)))
     const tr = (key: string) => t("media.manage.root_" + key)
     function resetReservation() { reservation.value = undefined; reservationRequest.value = "" }
     function invalidate() { preview.value = undefined; requestId.value = ""; resetReservation(); inspection.value = null; inspectionEmpty.value = false; pilotSelected.value = undefined }
@@ -106,11 +109,11 @@ export default defineComponent({
       finally { busy.value = false }
     }
     return () => <>
-      <UiDialog open={true} onOpenChange={open => { if (!open && !busy.value) emit("close") }}>
+      <UiDialog open={true} onOpenChange={open => { if (!open && !busy.value && !batchBusy.value) emit("close") }}>
         <UiDialogPortal><UiDialogBackdrop />
-          <UiDialogPopup style={{ "--ui-dialog-width": "620px" }}>
-            <UiDialogHeader><UiDialogTitle>{tr("title")} · {props.name}</UiDialogTitle></UiDialogHeader>
-            <UiDialogBody>
+          <UiDialogPopup style={{ "--ui-dialog-width": "620px", overflow: "hidden" }}>
+            <UiDialogHeader style={{ flexShrink: 0 }}><UiDialogTitle>{tr("title")} · {props.name}</UiDialogTitle></UiDialogHeader>
+            <UiDialogBody style={{ minHeight: 0, flex: "1 1 auto", overflowY: "auto", overscrollBehavior: "contain" }}>
               <div style={{ display: "grid", gap: "10px", overflowWrap: "anywhere" }}>
                 <UiAlert type="warning" title={tr("hint")} closable={false} />
                 <p class="ol-field-help">{tr("reservation_hint")}</p>
@@ -130,21 +133,24 @@ export default defineComponent({
                       {draft?.conflict && <UiTag type="warning">{tr("conflict")}</UiTag>}
                       {draft?.reserved && <UiTag type="info">{tr("reserved")}</UiTag>}
                       {draft && <UiButton size="small" disabled={busy.value || !unchanged.value || !!reservation.value || !!pilotSelected.value || (!draft.reserved && (draft.conflict || state.value?.primary.valid === false))} onClick={() => void previewReservation(draft)}>{tr(draft.reserved ? "reservation_release" : "reservation_reserve")}</UiButton>}
-                      <UiButton size="small" disabled={busy.value || !!draft?.reserved || !!reservation.value} onClick={() => change(paths.value.filter(p => p !== path))}>{tr("remove")}</UiButton>
+                      <UiButton size="small" disabled={busy.value || batchOpen.value || !!draft?.reserved || !!reservation.value} onClick={() => change(paths.value.filter(p => p !== path))}>{tr("remove")}</UiButton>
                       {draft?.reserved && draft.pilotEligible !== undefined && <UiButton size="small" disabled={busy.value || !unchanged.value || !!reservation.value} onClick={() => pilotSelected.value = pilotSelected.value?.id === draft.id ? undefined : draft}>{tr("pilot_title")}</UiButton>}
                     </div>
                   })}
                   {pilotSelected.value && <LibraryRootPilotPanel key={pilotSelected.value.id} libraryId={props.id} draftId={pilotSelected.value.id} path={pilotSelected.value.path} eligible={pilotSelected.value.pilotEligible} onClose={() => pilotSelected.value = undefined} />}
+                  {state.value.drafts.some(d => d.reserved) && !batchOpen.value &&
+                    <UiButton size="small" disabled={busy.value || !unchanged.value || !!reservation.value || !!pilotSelected.value} onClick={() => batchOpen.value = true}>{tr("batch_title")}</UiButton>}
+                  {batchOpen.value && <LibraryRootBatchPanel libraryId={props.id} onBusy={value => batchBusy.value = value} onClose={() => batchOpen.value = false} />}
                   {reservation.value && <div aria-label={tr("reservation_review")} style={{ borderTop: "1px solid var(--ol-border)", paddingTop: "8px" }}>
                     <strong>{tr(reservation.value.action === "reserve" ? "reservation_reserve" : "reservation_release")}</strong>
                     <p class="ol-mono">{reservation.value.path}</p>
                     <p class="ol-field-help">{tr("reservation_hint")}</p>
                   </div>}
                   <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
-                    <UiInput modelValue={input.value} disabled={busy.value || !!reservation.value} aria-label={tr("path")} placeholder="/storage/folder"
+                    <UiInput modelValue={input.value} disabled={busy.value || batchOpen.value || !!reservation.value} aria-label={tr("path")} placeholder="/storage/folder"
                       onUpdate:modelValue={value => input.value = value} />
-                    <UiButton size="small" disabled={busy.value || !!reservation.value} onClick={() => picker.value = true}>{tr("pick")}</UiButton>
-                    <UiButton size="small" disabled={busy.value || !!reservation.value || !input.value || paths.value.length >= 32} onClick={add}>{tr("add")}</UiButton>
+                    <UiButton size="small" disabled={busy.value || batchOpen.value || !!reservation.value} onClick={() => picker.value = true}>{tr("pick")}</UiButton>
+                    <UiButton size="small" disabled={busy.value || batchOpen.value || !!reservation.value || !input.value || paths.value.length >= 32} onClick={add}>{tr("add")}</UiButton>
                   </div>
                   {<div aria-label={tr("inspection_title")} style={{ borderTop: "1px solid var(--ol-border)", paddingTop: "8px" }}>
                     <strong>{tr("inspection_title")}</strong>
@@ -172,11 +178,11 @@ export default defineComponent({
                 </> : <UiButton disabled={busy.value} onClick={load}>{tr("reload")}</UiButton>}
               </div>
             </UiDialogBody>
-            <UiDialogFooter>
-              <UiButton disabled={busy.value && !inspectionRunning.value} onClick={() => inspectionRunning.value ? cancelInspection() : reservation.value ? resetReservation() : emit("close")}>{inspectionRunning.value ? tr("inspection_cancel") : t("media.cancel")}</UiButton>
+            <UiDialogFooter style={{ flexShrink: 0, flexWrap: "wrap" }}>
+              <UiButton disabled={batchBusy.value || (busy.value && !inspectionRunning.value)} onClick={() => inspectionRunning.value ? cancelInspection() : reservation.value ? resetReservation() : emit("close")}>{inspectionRunning.value ? tr("inspection_cancel") : t("media.cancel")}</UiButton>
               {reservation.value
                 ? <UiButton type="primary" loading={busy.value} disabled={busy.value} onClick={() => void confirmReservation()}>{tr("reservation_confirm")}</UiButton>
-                : <UiButton type="primary" loading={busy.value} disabled={!state.value || state.value.primary.valid === false || busy.value || !!pilotSelected.value || Boolean(input.value)} onClick={stage}>
+                : <UiButton type="primary" loading={busy.value} disabled={!state.value || state.value.primary.valid === false || busy.value || batchOpen.value || !!pilotSelected.value || Boolean(input.value)} onClick={stage}>
                     {tr(preview.value ? "confirm" : "preview")}
                   </UiButton>}
             </UiDialogFooter>

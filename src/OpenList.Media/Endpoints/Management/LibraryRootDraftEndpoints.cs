@@ -41,6 +41,11 @@ internal static partial class LibraryRootDraftEndpoints
         g.MapPost("/libraries/{id:long}/roots/{draftId:long}/reservation/confirm", ConfirmReservationAsync);
         g.MapPost("/libraries/{id:long}/roots/inspection", InspectRootsAsync);
         g.MapGet("/libraries/{id:long}/roots/inspection/latest", LatestRootInspectionAsync);
+        g.MapGet("/libraries/{id:long}/roots/batch/candidates", BatchCandidatesAsync);
+        g.MapPost("/libraries/{id:long}/roots/batch/preview", PreviewBatchAsync);
+        g.MapPost("/libraries/{id:long}/roots/batch/confirm", ConfirmBatchAsync);
+        g.MapGet("/libraries/{id:long}/roots/batch/latest", LatestBatchAsync);
+        g.MapGet("/libraries/{id:long}/roots/batch/receipts/{requestId}", BatchReceiptAsync);
         g.MapGet("/libraries/{id:long}/roots/{draftId:long}/pilot", PilotStatusAsync);
         g.MapPost("/libraries/{id:long}/roots/{draftId:long}/pilot/preview", PreviewPilotAsync);
         g.MapPost("/libraries/{id:long}/roots/{draftId:long}/pilot/confirm", ConfirmPilotAsync);

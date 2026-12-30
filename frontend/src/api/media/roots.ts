@@ -125,3 +125,40 @@ export const mediaCanonicalizeRootPilot = (id: number, draftId: number, generati
   http.post<RootPilotStatus>(pilot(id, draftId) + "/canonical", { generation }, { signal })
 export const mediaClearCanonicalRootPilot = (id: number, draftId: number, signal?: AbortSignal) =>
   http.post<RootPilotStatus>(pilot(id, draftId) + "/canonical/clear", {}, { signal })
+export interface RootBatchCandidate {
+  draftId: number
+  path: string
+  generation: string
+  fileCount?: number
+}
+export interface RootBatchCandidates {
+  maxRoots: number
+  roots: RootBatchCandidate[]
+  readOnly: true
+}
+export interface RootBatchPreview {
+  previewId: string
+  libraryId: number
+  roots: RootBatchCandidate[]
+  perRootAtomic: true
+}
+export interface RootBatchReceipt {
+  libraryId: number
+  requestId: string
+  startedAt: string
+  status: "completed" | "partial_or_review"
+  perRootAtomic: true
+  roots: { draftId: number; path: string; status: "completed" | "failed" | "needs_review" | "not_started"; generation?: string | null; message?: string | null }[]
+}
+const batch = (id: number) => root(id) + "/batch"
+export const mediaRootBatchCandidates = (id: number, signal?: AbortSignal) =>
+  http.get<RootBatchCandidates>(batch(id) + "/candidates", { signal })
+export const mediaPreviewRootBatch = (id: number, draftIds: number[], signal?: AbortSignal) =>
+  http.post<RootBatchPreview>(batch(id) + "/preview", { draftIds }, { signal })
+export const mediaConfirmRootBatch = (id: number, previewId: string, requestId: string, signal?: AbortSignal) =>
+  http.post<RootBatchReceipt>(batch(id) + "/confirm", { previewId, requestId }, { signal })
+export const mediaLatestRootBatch = (id: number, signal?: AbortSignal) =>
+  http.get<RootBatchReceipt | null>(batch(id) + "/latest", { signal })
+
+export const mediaRootBatchReceipt = (id: number, requestId: string, signal?: AbortSignal) =>
+  http.get<RootBatchReceipt | null>(batch(id) + "/receipts/" + encodeURIComponent(requestId), { signal })
