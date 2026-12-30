@@ -45,3 +45,27 @@ export const mediaPreviewRootReservation = (id: number, draftId: number, action:
   http.post<RootReservationPreview>(root(id) + "/" + draftId + "/reservation/preview", { action })
 export const mediaConfirmRootReservation = (id: number, draftId: number, previewId: string, requestId: string) =>
   http.post<RootDrafts>(root(id) + "/" + draftId + "/reservation/confirm", { previewId, requestId })
+
+export interface RootInspectionSummary {
+  key: string
+  path: string
+  kind: "primary" | "reserved"
+  directories: number
+  entries: number
+  videos: number
+  bytes: number
+  filteredVideos: number
+  skippedBoundaries: number
+}
+export interface RootInspectionReport {
+  id: string
+  libraryId: number
+  completedAt: string
+  status: "complete_read_only" | "historical_read_only"
+  roots: RootInspectionSummary[]
+  canActivate: false
+}
+export const mediaInspectRoots = (id: number, signal?: AbortSignal) =>
+  http.post<RootInspectionReport>(root(id) + "/inspection", {}, { signal })
+export const mediaLatestRootInspection = (id: number, signal?: AbortSignal) =>
+  http.get<RootInspectionReport | null>(root(id) + "/inspection/latest", { signal })

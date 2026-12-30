@@ -1,8 +1,9 @@
-import { computed, defineComponent, onMounted, ref } from "vue"
+import { computed, defineComponent, onBeforeUnmount, onMounted, ref } from "vue"
 import FolderPickerDialog from "~/components/FolderPickerDialog"
 import { requestKey } from "~/api/media/workflow"
-import { mediaConfirmRootDrafts, mediaListRootDrafts, mediaPreviewRootDrafts, mediaPreviewRootReservation, mediaConfirmRootReservation, type RootDrafts, type RootDraftPreview, type RootReservationPreview, type RootDraft } from "~/api/media/roots"
+import { mediaConfirmRootDrafts, mediaListRootDrafts, mediaPreviewRootDrafts, mediaPreviewRootReservation, mediaConfirmRootReservation, type RootDrafts, type RootDraftPreview, type RootReservationPreview, type RootDraft, mediaInspectRoots, mediaLatestRootInspection, type RootInspectionReport } from "~/api/media/roots"
 import { t } from "~/i18n"
+import { humanSize } from "~/utils/format"
 import { toast, UiAlert, UiButton, UiDialog, UiDialogBackdrop, UiDialogBody, UiDialogFooter,
   UiDialogHeader, UiDialogPopup, UiDialogPortal, UiDialogTitle, UiInput, UiTag } from "~/ui"
 
@@ -20,11 +21,16 @@ export default defineComponent({
     const error = ref("")
     const reservation = ref<RootReservationPreview>()
     const reservationRequest = ref("")
+    const inspection = ref<RootInspectionReport | null>(null)
+    const inspectionEmpty = ref(false)
+    const inspectionRunning = ref(false)
+    let inspectionController: AbortController | undefined
+    onBeforeUnmount(() => inspectionController?.abort())
     const unchanged = computed(() => !!state.value && !input.value && !preview.value &&
       paths.value.length === state.value.drafts.length && paths.value.every(p => state.value?.drafts.some(d => d.path === p)))
     const tr = (key: string) => t("media.manage.root_" + key)
     function resetReservation() { reservation.value = undefined; reservationRequest.value = "" }
-    function invalidate() { preview.value = undefined; requestId.value = ""; resetReservation() }
+    function invalidate() { preview.value = undefined; requestId.value = ""; resetReservation(); inspection.value = null; inspectionEmpty.value = false }
     function change(next: string[]) { paths.value = next; invalidate() }
     function accept(data: RootDrafts) { state.value = data; change(data.drafts.map(root => root.path)) }
     async function load() {
@@ -64,6 +70,20 @@ export default defineComponent({
       } catch { error.value = tr("failed") }
       finally { busy.value = false }
     }
+    async function inspect(latest = false) {
+      if (busy.value || !state.value || !unchanged.value || reservation.value || (!latest && !state.value.drafts.some(d => d.reserved))) return
+      const ctl = new AbortController(); inspectionController = ctl
+      error.value = ""; inspection.value = null; inspectionEmpty.value = false; busy.value = true; inspectionRunning.value = true
+      try {
+        const res = latest ? await mediaLatestRootInspection(props.id, ctl.signal) : await mediaInspectRoots(props.id, ctl.signal)
+        if (ctl.signal.aborted || inspectionController !== ctl) return
+        if (res.code !== 200) { error.value = res.message; return }
+        if (res.data) inspection.value = res.data
+        else inspectionEmpty.value = true
+      } catch { if (!ctl.signal.aborted) error.value = tr("inspection_failed") }
+      finally { if (inspectionController === ctl) { inspectionController = undefined; busy.value = false; inspectionRunning.value = false } }
+    }
+    function cancelInspection() { inspectionController?.abort() }
     async function stage() {
       if (busy.value || !state.value || reservation.value) return
       busy.value = true
@@ -122,6 +142,23 @@ export default defineComponent({
                     <UiButton size="small" disabled={busy.value || !!reservation.value} onClick={() => picker.value = true}>{tr("pick")}</UiButton>
                     <UiButton size="small" disabled={busy.value || !!reservation.value || !input.value || paths.value.length >= 32} onClick={add}>{tr("add")}</UiButton>
                   </div>
+                  {<div aria-label={tr("inspection_title")} style={{ borderTop: "1px solid var(--ol-border)", paddingTop: "8px" }}>
+                    <strong>{tr("inspection_title")}</strong>
+                    <p class="ol-field-help">{tr("inspection_hint")}</p>
+                    <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                      <UiButton size="small" loading={inspectionRunning.value} disabled={busy.value || !unchanged.value || !!reservation.value || state.value.primary.valid === false || !state.value.drafts.some(d => d.reserved)} onClick={() => void inspect()}>{tr("inspection_start")}</UiButton>
+                      <UiButton size="small" disabled={busy.value || !unchanged.value || !!reservation.value} onClick={() => void inspect(true)}>{tr("inspection_latest")}</UiButton>
+                    </div>
+                    {inspectionEmpty.value && <p class="ol-field-help">{tr("inspection_empty")}</p>}
+                    {inspection.value && <div role="status" style={{ display: "grid", gap: "8px", marginTop: "8px" }}>
+                      <div><UiTag type="info">{tr(inspection.value.status === "historical_read_only" ? "inspection_history" : "inspection_complete")}</UiTag> <span class="ol-field-help">{new Date(inspection.value.completedAt).toLocaleString()}</span></div>
+                      {inspection.value.roots.map(root => <div key={root.key} style={{ borderTop: "1px solid var(--ol-border)", paddingTop: "6px", overflowWrap: "anywhere" }}>
+                        <strong>{tr(root.kind === "primary" ? "primary" : "reserved")}</strong> <span class="ol-mono">{root.path}</span>
+                        <p class="ol-field-help">{t("media.manage.root_inspection_counts", { videos: root.videos, directories: root.directories, entries: root.entries, size: humanSize(root.bytes) })}</p>
+                        <p class="ol-field-help">{t("media.manage.root_inspection_skipped", { filtered: root.filteredVideos, skipped: root.skippedBoundaries })}</p>
+                      </div>)}
+                    </div>}
+                  </div>}
                   {preview.value && <div style={{ borderTop: "1px solid var(--ol-border)", paddingTop: "8px" }}>
                     <strong>{tr("review")}</strong>
                     {preview.value.add.map(path => <div key={"+" + path}>＋ {path}</div>)}
@@ -132,7 +169,7 @@ export default defineComponent({
               </div>
             </UiDialogBody>
             <UiDialogFooter>
-              <UiButton disabled={busy.value} onClick={() => reservation.value ? resetReservation() : emit("close")}>{t("media.cancel")}</UiButton>
+              <UiButton disabled={busy.value && !inspectionRunning.value} onClick={() => inspectionRunning.value ? cancelInspection() : reservation.value ? resetReservation() : emit("close")}>{inspectionRunning.value ? tr("inspection_cancel") : t("media.cancel")}</UiButton>
               {reservation.value
                 ? <UiButton type="primary" loading={busy.value} disabled={busy.value} onClick={() => void confirmReservation()}>{tr("reservation_confirm")}</UiButton>
                 : <UiButton type="primary" loading={busy.value} disabled={!state.value || state.value.primary.valid === false || busy.value || Boolean(input.value)} onClick={stage}>

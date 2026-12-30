@@ -39,6 +39,8 @@ internal static partial class LibraryRootDraftEndpoints
         g.MapPost("/libraries/{id:long}/roots/confirm", ConfirmAsync);
         g.MapPost("/libraries/{id:long}/roots/{draftId:long}/reservation/preview", PreviewReservationAsync);
         g.MapPost("/libraries/{id:long}/roots/{draftId:long}/reservation/confirm", ConfirmReservationAsync);
+        g.MapPost("/libraries/{id:long}/roots/inspection", InspectRootsAsync);
+        g.MapGet("/libraries/{id:long}/roots/inspection/latest", LatestRootInspectionAsync);
     }
 
     private static async Task<Snapshot> ReadAsync(OpenListDbContext db, CancellationToken ct)
