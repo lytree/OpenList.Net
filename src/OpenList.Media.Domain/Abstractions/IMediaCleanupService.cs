@@ -137,11 +137,17 @@ public sealed class CleanupDeleteItemReq
     /// <summary>是否连文件一起删（按库的回收站规则处理）。</summary>
     [JsonPropertyName("delete_files")]
     public bool DeleteFiles { get; set; }
+    public string? Token { get; set; }
+    [JsonPropertyName("confirm_permanent")]
+    public bool ConfirmPermanent { get; set; }
 }
 
 /// <summary>清空回收站请求体：<c>{ "library_id": 1 }</c>。</summary>
 public sealed class CleanupTrashReq
 {
+    public string? Token { get; set; }
+    [JsonPropertyName("confirm_permanent")]
+    public bool ConfirmPermanent { get; set; }
     /// <summary>媒体库 id。</summary>
     [JsonPropertyName("library_id")]
     public long LibraryId { get; set; }

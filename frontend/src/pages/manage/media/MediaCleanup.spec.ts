@@ -31,6 +31,8 @@ const api = vi.hoisted(() => ({
   confirmOrganize: vi.fn(),
   cancelOrganize: vi.fn(),
   undoOrganize: vi.fn(),
+  previewEmptyTrash: vi.fn(),
+  emptyTrash: vi.fn(),
 }))
 
 const toastMock = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }))
@@ -57,7 +59,13 @@ vi.mock("~/api/media", async (importOriginal) => {
     mediaConfirmOrganize: api.confirmOrganize,
     mediaCancelOrganize: api.cancelOrganize,
     mediaUndoOrganize: api.undoOrganize,
+    mediaEmptyTrash: api.emptyTrash,
   }
+})
+
+vi.mock("~/api/media/cleanup", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("~/api/media/cleanup")>()
+  return { ...actual, mediaPreviewEmptyTrash: api.previewEmptyTrash }
 })
 
 vi.mock("~/ui", async (importOriginal) => {
@@ -289,6 +297,15 @@ beforeEach(() => {
   api.confirmOrganize.mockReset()
   api.cancelOrganize.mockReset()
   api.undoOrganize.mockReset()
+  api.previewEmptyTrash.mockReset().mockResolvedValue({
+    code: 200, message: "success", data: {
+      token: "fresh-token", action: "trash", targetId: LIBRARY.id, libraryId: LIBRARY.id,
+      permanent: true, path: "/test/trash", totalBytes: 1024,
+      files: [{ path: TRASH_PATH, size: 1024, stamp: 1, revision: 0 }],
+      directories: [], removesEmptyDirectories: true, expiresAt: NOW,
+    },
+  })
+  api.emptyTrash.mockReset().mockResolvedValue({ code: 200, message: "success", data: {} })
   toastMock.success.mockReset()
   toastMock.error.mockReset()
   routerPush.mockReset()
@@ -489,5 +506,35 @@ describe("Historical operation review", () => {
     await page.find(".ol-cleanup-trash-row button").trigger("click")
     await flushPromises()
     expect(api.previewOrganize).toHaveBeenCalledWith(LIBRARY.id, { trashPath: TRASH_PATH })
+  })
+})
+
+describe("Physical trash preview", () => {
+  it("requires explicit preview and permanent confirm; cancellation does not delete", async () => {
+    const page = await mountAndSelectLibrary()
+    clickButton(page.element, t("media.cleanup.empty_trash"))
+    await flushPromises(); await settle()
+    const popup = popups().find(p => p.querySelector(".ol-physical-review"))
+    expect(popup?.textContent).toContain(TRASH_PATH)
+    expect(api.previewEmptyTrash).toHaveBeenCalledWith(LIBRARY.id)
+    expect(api.emptyTrash).not.toHaveBeenCalled()
+    clickButton(popup!, t("media.cleanup.op_cancel"))
+    await new Promise(r => setTimeout(r, 200))
+    await settle()
+    expect(api.emptyTrash).not.toHaveBeenCalled()
+    clickButton(page.element, t("media.cleanup.empty_trash"))
+    await flushPromises(); await settle()
+    const fresh = popups().find(p => p.querySelector(".ol-physical-review"))!
+    clickButton(fresh, t("media.physical_review_confirm_permanent"))
+    await flushPromises(); await settle()
+    expect(api.emptyTrash).toHaveBeenCalledWith(LIBRARY.id, "fresh-token", true)
+  })
+
+  it("distinguishes unavailable trash from empty and hides destructive action", async () => {
+    api.getTrash.mockResolvedValue({ code: 409, message: "trash_unavailable" })
+    const page = await mountAndSelectLibrary()
+    expect(page.text()).toContain(t("media.trash_unavailable"))
+    expect(page.findAll("button").map(b => b.text().trim())).not.toContain(t("media.cleanup.empty_trash"))
+    expect(api.previewEmptyTrash).not.toHaveBeenCalled()
   })
 })

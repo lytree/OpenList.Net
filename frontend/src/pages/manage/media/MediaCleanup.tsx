@@ -1,4 +1,4 @@
-import { mediaPreviewDuplicate, mediaConfirmDuplicate } from "~/api/media/cleanup"
+import { mediaPreviewDuplicate, mediaConfirmDuplicate, mediaPreviewEmptyTrash, type PhysicalCleanupPreview } from "~/api/media/cleanup"
 import { computed, defineComponent, onMounted, ref, watch } from "vue"
 import { useRouter } from "vue-router"
 import {
@@ -43,6 +43,7 @@ import { humanSize } from "~/utils/format"
 import { t } from "~/i18n"
 import MissingReview from "./MissingReview"
 import OrganizePreviewDialog from "./OrganizePreviewDialog"
+import PhysicalCleanupPreviewDialog from "./PhysicalCleanupPreviewDialog"
 
 /**
  * 媒体库数据清理。
@@ -96,7 +97,10 @@ export default defineComponent({
 
     const currentLibrary = computed(() => libraries.value.find((l) => l.id === libraryId.value) ?? null)
     /** 只有选定单个库、且该库配了回收站，才允许清空回收站。 */
-    const canEmptyTrash = computed(() => Boolean(currentLibrary.value?.trash_directory))
+    const trashStatus = ref<"idle" | "ready" | "unavailable">("idle")
+    const canEmptyTrash = computed(() => Boolean(currentLibrary.value?.trash_directory) && trashStatus.value === "ready")
+    const physicalPreview = ref<PhysicalCleanupPreview | null>(null)
+    const physicalBusy = ref(false)
 
     const trash = ref<{ directory?: string | null; paths: string[] }>({ paths: [] })
     const trashInput = ref("")
@@ -116,17 +120,23 @@ export default defineComponent({
       const lib = currentLibrary.value
       if (!lib) {
         trash.value = { paths: [] }
+        trashStatus.value = "idle"
+        physicalPreview.value = null
         trashInput.value = ""
         operations.value = []
         organizeBatches.value = []
         return
       }
+      trashStatus.value = "idle"
+      physicalPreview.value = null
       trashInput.value = lib.trash_directory ?? ""
       const [trashResp, opsResp, batchResp] = await Promise.all([
         mediaGetTrash(lib.id),
         mediaListOperations(lib.id),
         mediaListOrganizeBatches(lib.id),
       ])
+      if (currentLibrary.value?.id !== lib.id) return
+      trashStatus.value = trashResp.code === 200 && trashResp.data ? "ready" : "unavailable"
       trash.value =
         trashResp.code === 200 && trashResp.data
           ? { directory: trashResp.data.directory, paths: trashResp.data.paths ?? [] }
@@ -211,19 +221,40 @@ export default defineComponent({
 
     async function emptyTrash() {
       const lib = currentLibrary.value
-      if (!lib) return
-      if (
-        !(await confirm({
-          title: t("media.cleanup.empty_trash"),
-          description: t("media.cleanup.confirm_empty_trash", {
-            name: lib.name,
-            path: lib.trash_directory ?? "",
-          }),
-          danger: true,
-        }))
-      )
-        return
-      await run(() => mediaEmptyTrash(lib.id), t("media.cleanup.trash_emptied"))
+      if (!lib || !canEmptyTrash.value || physicalBusy.value) return
+      physicalBusy.value = true
+      try {
+        const preview = await mediaPreviewEmptyTrash(lib.id)
+        if (currentLibrary.value?.id !== lib.id) return
+        if (preview.code !== 200 || !preview.data) return toast.error(preview.message)
+        if (preview.data.files.length === 0 &&
+            (!preview.data.removesEmptyDirectories || preview.data.directories.length === 0)) {
+          toast.success(t("media.cleanup.trash_empty"))
+          return
+        }
+        physicalPreview.value = preview.data
+      } finally {
+        physicalBusy.value = false
+      }
+    }
+
+    async function confirmEmptyTrash() {
+      const preview = physicalPreview.value
+      if (!preview || physicalBusy.value || currentLibrary.value?.id !== preview.libraryId) return
+      physicalBusy.value = true
+      try {
+        const result = await mediaEmptyTrash(preview.libraryId, preview.token, true)
+        physicalPreview.value = null
+        if (result.code !== 200) {
+          toast.error(t("media.physical_review_refresh") + " " + result.message)
+          await loadSelected()
+          return
+        }
+        toast.success(t("media.cleanup.trash_emptied"))
+        await Promise.all([load(), loadSelected()])
+      } finally {
+        physicalBusy.value = false
+      }
     }
 
     async function saveTrashDirectory() {
@@ -602,13 +633,15 @@ export default defineComponent({
                     {t("media.cleanup.save_trash_dir")}
                   </UiButton>
                   {canEmptyTrash.value && (
-                    <UiButton size="small" type="danger" plain={true} loading={busy.value} onClick={() => void emptyTrash()}>
+                    <UiButton size="small" type="danger" plain={true} loading={physicalBusy.value} disabled={busy.value} onClick={() => void emptyTrash()}>
                       {t("media.cleanup.empty_trash")}
                     </UiButton>
                   )}
                 </div>
               </div>
-              {canEmptyTrash.value ? (
+              {trashStatus.value === "unavailable" ? (
+                <p role="alert" class="ol-field-help">{t("media.trash_unavailable")}</p>
+              ) : canEmptyTrash.value ? (
                 trash.value.paths.length === 0 ? (
                   <p class="ol-field-help">{t("media.cleanup.trash_empty")}</p>
                 ) : (
@@ -757,6 +790,13 @@ export default defineComponent({
             </VexTable>
           )}
         </UiCard>
+
+        <PhysicalCleanupPreviewDialog
+          preview={physicalPreview.value}
+          busy={physicalBusy.value}
+          onConfirm={() => void confirmEmptyTrash()}
+          onCancel={() => { if (!physicalBusy.value) physicalPreview.value = null }}
+        />
 
         <OrganizePreviewDialog
           open={Boolean(pendingOrganize.value)}

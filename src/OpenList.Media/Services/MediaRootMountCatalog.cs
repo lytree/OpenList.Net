@@ -38,6 +38,9 @@ internal sealed class MediaRootMountCatalog
     internal bool HasEnabledAncestor(string path) => _boundaries.Any(s => !s.Disabled &&
         MediaActiveRootResolver.ContainsIgnoringCase(s.Path, path));
 
+    internal bool HasConfiguredAtOrBelow(string path) => _boundaries.Any(s =>
+        MediaActiveRootResolver.ContainsIgnoringCase(path, s.Path));
+
     internal bool HasConfiguredChild(string path) => _boundaries.Any(s =>
         !s.Path.Equals(path, StringComparison.OrdinalIgnoreCase) &&
         MediaActiveRootResolver.ContainsIgnoringCase(path, s.Path));

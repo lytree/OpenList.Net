@@ -303,69 +303,13 @@ public sealed partial class MediaCleanupService : IMediaCleanupService
 
     /// <inheritdoc />
     public Task<Resp> DeleteItemAsync(long itemId, bool deleteFiles, User user, CancellationToken ct = default)
-        => DeleteItemsCoreAsync([itemId], deleteFiles, user, ct);
+        => deleteFiles ? Task.FromResult(Resp.Fail(user.IsAdmin() ? "physical_review_required" : "permission denied",
+            user.IsAdmin() ? RespCodes.Conflict : RespCodes.Forbidden)) : DeleteItemsCoreAsync([itemId], user, ct);
 
     /// <inheritdoc />
-    public async Task<Resp> EmptyTrashAsync(long libraryId, User user, CancellationToken ct = default)
-    {
-        if (!user.IsAdmin()) return Resp.Fail("permission denied", RespCodes.Forbidden);
-
-        using var maintenance = _maintenance?.TryEnterBackgroundOperation();
-        if (_maintenance is not null && maintenance is null) return Resp.Fail("maintenance", RespCodes.Conflict);
-        using var rootLease = MediaRootOwnershipLease.TryWrite(_db);
-        if (rootLease is null) return Resp.Fail("library roots busy", RespCodes.Conflict);
-        using var libraryLease = MediaLibraryLease.TryAcquire(_db, libraryId);
-        if (libraryLease is null) return Resp.Fail("library busy", RespCodes.Conflict);
-        var lib = await _db.MediaLibraries.AsNoTracking().FirstOrDefaultAsync(l => l.Id == libraryId, ct);
-        if (lib is null || !_libraries.CanSeeLibrary(user, lib))
-            return Resp.Fail("library not found", RespCodes.NotFound);
-
-        if (string.IsNullOrWhiteSpace(lib.TrashDirectory))
-            return Resp.Fail("trash directory not configured", RespCodes.BadRequest);
-
-        var trash = lib.TrashDirectory;
-        var activeRoots = await MediaActiveRootResolver.CaptureAsync(_db, ct);
-        // 防御：禁止与任何有效媒体根或挂载点相交。
-        if (!await MediaRootOperationGuard.TrashSafeAsync(_db, _mount, activeRoots, trash, ct))
-            return Resp.Fail("trash directory must not be the storage root", RespCodes.BadRequest);
-
-        var otherTrash = await _db.MediaLibraries.AsNoTracking().Where(l => l.Id != libraryId && l.TrashDirectory != null && l.TrashDirectory != "" && l.TrashDirectory != "/")
-            .Select(l => l.TrashDirectory!).ToListAsync(ct);
-        if (otherTrash.Any(p => MediaActiveRootResolver.ContainsIgnoringCase(trash, p) ||
-            MediaActiveRootResolver.ContainsIgnoringCase(p, trash)))
-            return Resp.Fail("shared or overlapping trash directory; review each library separately", RespCodes.Conflict);
-        var binding = await MediaRootOperationBinding.CaptureAsync(_db, _mount, libraryId, true, [], ct);
-        if (binding == null) return Resp.Fail("source_unavailable", RespCodes.Conflict);
-        var bindingJson = binding.Encode();
-        async Task<bool> StillBound()
-        {
-            var others = await _db.MediaLibraries.AsNoTracking().Where(l => l.Id != libraryId && l.TrashDirectory != null && l.TrashDirectory != "" && l.TrashDirectory != "/")
-                .Select(l => l.TrashDirectory!).ToListAsync(CancellationToken.None);
-            return !others.Any(p => MediaActiveRootResolver.ContainsIgnoringCase(trash, p) ||
-                    MediaActiveRootResolver.ContainsIgnoringCase(p, trash)) &&
-                await MediaRootOperationBinding.MatchesAsync(_db, _mount, libraryId, bindingJson, true, [], CancellationToken.None);
-        }
-        var trashScope = _mount.CaptureScope(trash, await MountsAsync(ct));
-        if (trashScope.State != MountScopeStates.Ok)
-            return Resp.Fail("source_unavailable", RespCodes.Conflict);
-        var upath = new UPath(trash);
-        if (!_mount.Root.DirectoryExists(upath)) return Resp.Ok(); // 已经空了，幂等
-
-        var children = _mount.Root.EnumeratePaths(upath).Select(p => p.ToString()).ToList();
-        if (children.Any(p => !MediaScanRootPlan.IsCanonicalPath(p) || p == trash ||
-            !MediaRootPath.Contains(trash, p)))
-            return Resp.Fail("unsafe trash entry", RespCodes.Conflict);
-        if (children.Count == 0) return Resp.Ok();
-        if (!await StillBound() || _mount.ValidateScope(trashScope, await MountsAsync(ct)).State != MountScopeStates.Ok ||
-            !await MediaRootOperationGuard.TrashSafeAsync(_db, _mount, activeRoots, trash, ct))
-            return Resp.Fail("source_unavailable", RespCodes.Conflict);
-
-        var resp = await _fs.RemoveAsync(children, CleanerUser, ct);
-        if (!await StillBound()) return Resp.Fail("root_conflict; trash cleanup outcome requires manual verification", RespCodes.Conflict);
-        return resp.Code == RespCodes.Ok
-            ? Resp.Ok()
-            : Resp.Fail($"trash cleanup failed: {resp.Message}", resp.Code);
-    }
+    public Task<Resp> EmptyTrashAsync(long libraryId, User user, CancellationToken ct = default)
+        => Task.FromResult(Resp.Fail(user.IsAdmin() ? "physical_review_required" : "permission denied",
+            user.IsAdmin() ? RespCodes.Conflict : RespCodes.Forbidden));
 
     /// <inheritdoc />
     public async Task<int> PurgeTrashAsync(int retentionDays, CancellationToken ct = default)
@@ -432,19 +376,21 @@ public sealed partial class MediaCleanupService : IMediaCleanupService
             var trashScope = _mount.CaptureScope(root, await MountsAsync(ct));
             if (trashScope.State != MountScopeStates.Ok) continue;
             var upath = new UPath(root);
-            if (!_mount.Root.DirectoryExists(upath)) continue;
+            if (!NoLocalLink(_mount, root, true) || !_mount.Root.DirectoryExists(upath)) continue;
 
             // 逐层枚举而不是一次递归：MountFileSystem 的递归枚举会把子路径拍平成
             // 「当前目录 + 文件名」，跨目录时拿到的路径并不存在（旧实现因此在这里静默失败）。
             // 按目录栈遍历一次拿到「文件 + 目录」，远程驱动也只多几次 list。
-            var expired = new List<UPath>();
+            var expired = new List<PhysicalCleanupFile>();
             var directories = new List<UPath>();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var stack = new Stack<UPath>();
             stack.Push(upath);
             while (stack.Count > 0)
             {
                 ct.ThrowIfCancellationRequested();
                 var dir = stack.Pop();
+                if (!NoLocalLink(_mount, dir.FullName, true)) continue;
                 List<FileSystemItem> children;
                 try
                 {
@@ -461,7 +407,8 @@ public sealed partial class MediaCleanupService : IMediaCleanupService
                     var candidate = item.Path.ToString();
                     if (!MediaScanRootPlan.IsCanonicalPath(candidate) || candidate == root ||
                         !MediaRootPath.Contains(root, candidate) || candidate == dir.ToString() ||
-                        !MediaRootPath.Contains(dir.ToString(), candidate)) continue;
+                        !MediaRootPath.Contains(dir.ToString(), candidate) || !seen.Add(candidate) ||
+                        !NoLocalLink(_mount, candidate, true)) continue;
                     if (item.IsDirectory)
                     {
                         directories.Add(item.Path);
@@ -469,38 +416,42 @@ public sealed partial class MediaCleanupService : IMediaCleanupService
                     }
                     else if (ToUtc(item.LastWriteTime) < cutoff)
                     {
-                        expired.Add(item.Path);
+                        expired.Add(new PhysicalCleanupFile(null, 0, candidate, item.Length, item.LastWriteTime.Ticks, null));
                     }
                 }
             }
 
             // 分批删除：一次几千个路径会让远程驱动超时，且部分失败时前面几批已经生效。
-            foreach (var chunk in expired.Chunk(200))
+            foreach (var file in expired)
             {
+                ct.ThrowIfCancellationRequested();
                 if (!await StillBound() || _mount.ValidateScope(trashScope, await MountsAsync(ct)).State != MountScopeStates.Ok ||
                     !await MediaRootOperationGuard.TrashSafeAsync(_db, _mount, activeRoots, root, ct)) break;
-                var resp = await _fs.RemoveAsync(
-                    chunk.Select(path => path.ToString()).ToList(), CleanerUser, ct);
-                if (resp.Code != RespCodes.Ok)
+                try
                 {
-                    _logger.LogWarning(
-                        "trash purge removed {Removed}/{Total} files under {Trash}: {Message}",
-                        removed, expired.Count, root, resp.Message);
-                    continue;
+                    if (!SamePhysicalStamp(file) || ToUtc(_mount.Root.GetLastWriteTime(new UPath(file.Path))) >= cutoff) continue;
+                    var resp = await _fs.RemoveFileOnlyAsync(file.Path, CleanerUser, ct);
+                    if (resp.Code != RespCodes.Ok) continue;
+                    if (!await StillBound()) break;
+                    if (!StrictOccupied(file.Path)) removed++;
                 }
-                if (!await StillBound()) break;
-                removed += chunk.Length;
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    _logger.LogWarning(ex, "trash retention file changed; skipped");
+                }
             }
 
-            // 文件删完后，回收站里的空目录也该走 —— 否则「已过期」的目录结构会一直留着。
-            // 由深到浅移除：先清叶子，父目录才可能变空。
+            // Remote providers may interpret even a nonrecursive directory delete as recursive.
+            if (!CanRemoveEmptyDirectories(root)) continue;
             foreach (var dir in directories.OrderByDescending(path => path.ToString().Length))
             {
                 if (!await StillBound() || _mount.ValidateScope(trashScope, await MountsAsync(ct)).State != MountScopeStates.Ok ||
                     !await MediaRootOperationGuard.TrashSafeAsync(_db, _mount, activeRoots, root, ct)) break;
                 try
                 {
-                    await _fs.RemoveEmptyDirectoryAsync(dir.ToString(), CleanerUser, ct);
+                    if (NoLocalLink(_mount, dir.FullName, true) && _mount.Root.DirectoryExists(dir) &&
+                        !_mount.Root.EnumeratePaths(dir).Any())
+                        _mount.Root.DeleteDirectory(dir, false);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
@@ -540,7 +491,7 @@ public sealed partial class MediaCleanupService : IMediaCleanupService
     /// 孤儿（不碰文件）、重复（碰文件）、单条（由参数决定）。
     /// </summary>
     private async Task<Resp> DeleteItemsCoreAsync(
-        IReadOnlyList<long> itemIds, bool deleteFiles, User user, CancellationToken ct)
+        IReadOnlyList<long> itemIds, User user, CancellationToken ct)
     {
         if (!user.IsAdmin()) return Resp.Fail("permission denied", RespCodes.Forbidden);
 
@@ -572,82 +523,12 @@ public sealed partial class MediaCleanupService : IMediaCleanupService
         if (doomed.Any(i => !libraryIds.Contains(i.LibraryId))) return Resp.Fail("library changed", RespCodes.Conflict);
         if (!await ItemsOwnedAsync(doomed, roots, ct))
             return Resp.Fail("root_conflict; refresh and retry", RespCodes.Conflict);
-        // Preflight every selected item before any physical write.
-        var scopes = new Dictionary<long, (MountScopeSnapshot Source, MountScopeSnapshot? Trash, string Binding)>();
-        if (deleteFiles)
-        {
-            foreach (var lib in doomed.Select(i => byLib.GetValueOrDefault(i.LibraryId)).Distinct())
-            {
-                if (lib is null || !SourceRootExists(lib.Path))
-                    return Resp.Fail("source_unavailable; refresh and retry", RespCodes.Conflict);
-                var mounts = await MountsAsync(ct);
-                var sourceScope = _mount.CaptureScope(lib.Path, mounts);
-                if (sourceScope.State != MountScopeStates.Ok)
-                    return Resp.Fail("source_unavailable; refresh and retry", RespCodes.Conflict);
-                MountScopeSnapshot? trashScope = null;
-                if (!string.IsNullOrWhiteSpace(lib.TrashDirectory))
-                {
-                    if (!await MediaRootOperationGuard.TrashSafeAsync(_db, _mount, roots, lib.TrashDirectory, ct))
-                        return Resp.Fail("unsafe trash directory", RespCodes.Conflict);
-                    trashScope = _mount.CaptureScope(lib.TrashDirectory, mounts);
-                    if (trashScope.State != MountScopeStates.Ok)
-                        return Resp.Fail("trash unavailable; refresh and retry", RespCodes.Conflict);
-                }
-                var binding = await MediaRootOperationBinding.CaptureAsync(_db, _mount, lib.Id,
-                    !string.IsNullOrWhiteSpace(lib.TrashDirectory), [], ct);
-                if (binding == null) return Resp.Fail("source_unavailable; refresh and retry", RespCodes.Conflict);
-                scopes[lib.Id] = (sourceScope, trashScope, binding.Encode());
-            }
-        }
-
-        var failures = new List<string>();
-        if (deleteFiles)
-        {
-            var kept = new List<MediaItem>();
-            foreach (var item in doomed)
-            {
-                ct.ThrowIfCancellationRequested();
-                byLib.TryGetValue(item.LibraryId, out var lib);
-                var error = await DeleteItemFilesAsync(item, lib, roots, scopes[item.LibraryId], ct);
-                if (error is null) continue;
-                // 文件没处理干净就不删行：否则磁盘上留下孤儿文件，下次扫描又把它捞回来。
-                kept.Add(item);
-                failures.Add($"{item.Title}: {error}");
-            }
-            if (kept.Count > 0)
-                doomed = doomed.Where(i => !kept.Contains(i)).ToList();
-        }
-
-        if (deleteFiles && doomed.Count > 0)
-        {
-            var uncertain = new List<MediaItem>();
-            foreach (var item in doomed)
-            {
-                var paths = await _db.MediaFiles.AsNoTracking().Where(f => f.ItemId == item.Id).Select(f => f.Path).ToArrayAsync(ct);
-                var scope = scopes[item.LibraryId];
-                if (!await MediaRootOperationBinding.MatchesAsync(_db, _mount, item.LibraryId, scope.Binding,
-                    scope.Trash != null, paths, ct))
-                {
-                    uncertain.Add(item);
-                    failures.Add($"{item.Title}: root_conflict; review file outcomes");
-                }
-            }
-            doomed = doomed.Where(i => !uncertain.Contains(i)).ToList();
-        }
         var currentRoots = await MediaActiveRootResolver.CaptureAsync(_db, ct);
         if (doomed.Count > 0 && (!roots.SameAs(currentRoots) || !await ItemsOwnedAsync(doomed, currentRoots, ct)))
             return Resp.Fail("root_conflict; refresh and review file outcomes", RespCodes.Conflict);
         if (doomed.Count > 0)
             await DeleteItemRowsAsync(doomed, ct);
 
-        if (failures.Count > 0)
-        {
-            _logger.LogWarning("media cleanup: {Failed} item(s) kept because file ops failed: {First}",
-                failures.Count, failures[0]);
-            return Resp.Fail(
-                $"deleted {doomed.Count} item(s), {failures.Count} kept because their files could not be removed: {failures[0]}",
-                RespCodes.InternalError);
-        }
         return Resp.Ok();
     }
 
@@ -688,59 +569,6 @@ public sealed partial class MediaCleanupService : IMediaCleanupService
         await _db.SaveChangesAsync(ct);
     }
 
-    /// <summary>
-    /// 处理一个条目下的文件：配了回收站就移进去，否则直接删。
-    /// 返回 null 表示成功；返回字符串表示失败原因（调用方据此保留数据库行）。
-    /// </summary>
-    private async Task<string?> DeleteItemFilesAsync(MediaItem item, MediaLibrary? lib,
-        MediaActiveRootResolver roots, (MountScopeSnapshot Source, MountScopeSnapshot? Trash, string Binding) scopes, CancellationToken ct)
-    {
-        var paths = await _db.MediaFiles.AsNoTracking()
-            .Where(f => f.ItemId == item.Id).Select(f => f.Path).ToListAsync(ct);
-        async Task<bool> ScopeStillValid()
-        {
-            var mounts = await MountsAsync(ct);
-            return await MediaRootOperationBinding.MatchesAsync(_db, _mount, item.LibraryId, scopes.Binding,
-                    scopes.Trash != null, paths, ct) && SourceRootExists(scopes.Source.RootPath) &&
-                _mount.ValidateScope(scopes.Source, mounts).State == MountScopeStates.Ok &&
-                (scopes.Trash is null ||
-                    _mount.ValidateScope(scopes.Trash, mounts).State == MountScopeStates.Ok &&
-                    await MediaRootOperationGuard.TrashSafeAsync(_db, _mount, roots, scopes.Trash.RootPath, ct));
-        }
-        if (!await ScopeStillValid()) return "source_unavailable";
-        var live = paths.Where(FileExists).ToList();
-        if (!await ScopeStillValid()) return "source_unavailable";
-        if (live.Count == 0) return null; // 文件早没了：只剩删行
-
-        var trash = lib?.TrashDirectory;
-        if (string.IsNullOrWhiteSpace(trash))
-        {
-            var resp = await _fs.RemoveAsync(live, CleanerUser, ct);
-            return resp.Code != RespCodes.Ok ? resp.Message :
-                await ScopeStillValid() ? null : "source_unavailable";
-        }
-
-        var trashRoot = trash;
-        foreach (var path in live)
-        {
-            ct.ThrowIfCancellationRequested();
-            if (!await ScopeStillValid()) return "source_unavailable";
-            var source = path;
-
-            // 目标镜像源文件的完整路径：/trash + /media/movies/x/a.mkv。
-            // 这样不会因为两个库各有同名条目而互相覆盖，回收站里也能看出原位置。
-            var dest = UniqueTrashPath(trashRoot + source);
-            var dir = dest[..dest.LastIndexOf('/')];
-            var mkdirError = await EnsureDirectoryAsync(dir, ScopeStillValid, ct);
-            if (mkdirError is not null) return mkdirError;
-            if (!await ScopeStillValid()) return "source_unavailable";
-
-            var moved = await _fs.RenameAsync(source, dest, CleanerUser, ct);
-            if (moved.Code != RespCodes.Ok) return moved.Message;
-        }
-        return await ScopeStillValid() ? null : "source_unavailable";
-    }
-
     /// <summary>文件在 VFS 上是否存在。查询失败按「存在」处理：宁可漏报孤儿，也不误删记录。</summary>
     private bool FileExists(string path)
     {
@@ -772,56 +600,6 @@ public sealed partial class MediaCleanupService : IMediaCleanupService
             _logger.LogWarning(ex, "media cleanup: probe library root failed, treating source as unavailable");
             return false;
         }
-    }
-
-    /// <summary>逐级创建目录（<c>MkdirAsync</c> 只建一级，回收站的镜像路径可能有很多级）。</summary>
-    private async Task<string?> EnsureDirectoryAsync(string path, Func<Task<bool>> scopeStillValid, CancellationToken ct)
-    {
-        var norm = MediaLibraryService.NormalizePath(path);
-        if (norm == "/") return null;
-
-        var current = string.Empty;
-        foreach (var part in norm.Split('/', StringSplitOptions.RemoveEmptyEntries))
-        {
-            current += "/" + part;
-            if (_mount.Root.DirectoryExists(new UPath(current))) continue;
-            if (!await scopeStillValid()) return "source_unavailable";
-            var resp = await _fs.MkdirAsync(current, CleanerUser, ct);
-            if (!await scopeStillValid()) return "source_unavailable";
-            if (resp.Code != RespCodes.Ok && !_mount.Root.DirectoryExists(new UPath(current)))
-                return resp.Message;
-        }
-        return null;
-    }
-
-    /// <summary>回收站里已有同名文件时补 <c>(2)</c>、<c>(3)</c>…，避免覆盖上一次删掉的同名文件。</summary>
-    private string UniqueTrashPath(string path)
-    {
-        if (!Occupied(path)) return path;
-
-        var slash = path.LastIndexOf('/');
-        var dir = slash > 0 ? path[..slash] : string.Empty;
-        var name = slash >= 0 ? path[(slash + 1)..] : path;
-        var dot = name.LastIndexOf('.');
-        var stem = dot > 0 ? name[..dot] : name;
-        var ext = dot > 0 ? name[dot..] : string.Empty;
-
-        for (var i = 2; i < 1000; i++)
-        {
-            var candidate = $"{dir}/{stem} ({i}){ext}";
-            if (!Occupied(candidate)) return candidate;
-        }
-        return $"{dir}/{stem}-{Guid.NewGuid():N}{ext}";
-    }
-
-    private bool Occupied(string path)
-    {
-        try
-        {
-            var upath = new UPath(path);
-            return _mount.Root.FileExists(upath) || _mount.Root.DirectoryExists(upath);
-        }
-        catch { return false; }
     }
 
     /// <summary>路径是否等于 <paramref name="basePath"/> 或位于其下（与库路径判定同一口径）。</summary>

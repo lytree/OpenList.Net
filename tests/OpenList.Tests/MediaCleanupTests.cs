@@ -1,6 +1,7 @@
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using OpenList.Core.Configuration;
+using OpenList.Core.Interfaces;
 using OpenList.Core.Models;
 using OpenList.Infrastructure.Data;
 using OpenList.Infrastructure.Services;
@@ -644,15 +645,18 @@ public class MediaCleanupTests
     }
 
     [Test]
-    public async Task Delete_Item_With_Files_Already_Gone_Still_Removes_Row()
+    public async Task Missing_Item_Physical_Preview_Refused_And_Metadata_Only_Removes_Row()
     {
         using var h = new Harness();
         var lib = await SeedLibraryAsync(h);
         var item = await SeedItemAsync(h.Db, lib.Id, "条目", "lib/x", ("m.mkv", 32, 10));
 
         // deleteFiles = true，但文件早没了：不该卡在「删不掉」上。
-        var resp = await h.Service.DeleteItemAsync(item.Id, deleteFiles: true, Admin);
-
+        var denied = await h.Service.DeleteItemAsync(item.Id, deleteFiles: true, Admin);
+        await Assert.That(denied.Code).IsEqualTo(409);
+        await Assert.That((await h.Service.PreviewPhysicalItemAsync(item.Id, Admin, default)).Code).IsEqualTo(409);
+        await Assert.That(await h.Db.MediaItems.CountAsync()).IsEqualTo(1);
+        var resp = await h.Service.DeleteItemAsync(item.Id, deleteFiles: false, Admin);
         await Assert.That(resp.Code).IsEqualTo(200);
         await Assert.That(await h.Db.MediaItems.CountAsync()).IsEqualTo(0);
     }
@@ -665,9 +669,16 @@ public class MediaCleanupTests
         h.Write("/test/trash/old/a.mkv", Filler(8, 1));
         h.Write("/test/trash/old/b.mkv", Filler(8, 2));
 
-        var resp = await h.Service.EmptyTrashAsync(lib.Id, Admin);
-
+        await Assert.That((await h.Service.EmptyTrashAsync(lib.Id, Admin)).Code).IsEqualTo(409);
+        var preview = await h.Service.PreviewPhysicalTrashAsync(lib.Id, Admin, default);
+        await Assert.That(preview.Code).IsEqualTo(200);
+        await Assert.That(preview.Data!.Files.Length).IsEqualTo(2);
+        await Assert.That(preview.Data!.Permanent).IsTrue();
+        await Assert.That(h.Exists("/test/trash/old/a.mkv")).IsTrue();
+        await Assert.That((await h.Service.ConfirmPhysicalTrashAsync(lib.Id, preview.Data.Token, false, Admin, default)).Code).IsEqualTo(400);
+        var resp = await h.Service.ConfirmPhysicalTrashAsync(lib.Id, preview.Data.Token, true, Admin, default);
         await Assert.That(resp.Code).IsEqualTo(200);
+        await Assert.That((await h.Service.ConfirmPhysicalTrashAsync(lib.Id, preview.Data.Token, true, Admin, default)).Code).IsEqualTo(409);
         await Assert.That(h.Exists("/test/trash/old/a.mkv")).IsFalse();
         await Assert.That(h.Exists("/test/trash/old/b.mkv")).IsFalse();
         await Assert.That(h.Exists("/test/trash/old")).IsFalse();
@@ -680,7 +691,7 @@ public class MediaCleanupTests
     {
         using var h = new Harness();
         var lib = await SeedLibraryAsync(h);
-        var resp = await h.Service.EmptyTrashAsync(lib.Id, Admin);
+        var resp = await h.Service.PreviewPhysicalTrashAsync(lib.Id, Admin, default);
         await Assert.That(resp.Code).IsEqualTo(400);
     }
 
@@ -689,8 +700,181 @@ public class MediaCleanupTests
     {
         using var h = new Harness();
         var root = await SeedLibraryAsync(h, name: "指到根", trash: "/");
-        await Assert.That((await h.Service.EmptyTrashAsync(root.Id, Admin)).Code).IsEqualTo(400);
-        await Assert.That((await h.Service.EmptyTrashAsync(9999, Admin)).Code).IsEqualTo(404);
+        await Assert.That((await h.Service.PreviewPhysicalTrashAsync(root.Id, Admin, default)).Code).IsEqualTo(400);
+        await Assert.That((await h.Service.PreviewPhysicalTrashAsync(9999, Admin, default)).Code).IsEqualTo(404);
+    }
+
+
+    [Test]
+    public async Task Physical_Trash_Preview_Rejects_Added_File_And_Unavailable_Is_Not_Empty()
+    {
+        using var h = new Harness();
+        var lib = await SeedLibraryAsync(h, trash: "/test/trash");
+        await Assert.That((await h.Service.PreviewPhysicalTrashAsync(lib.Id, Admin, default)).Code).IsEqualTo(409);
+        h.Memory.CreateDirectory("/trash");
+        var empty = await h.Service.PreviewPhysicalTrashAsync(lib.Id, Admin, default);
+        await Assert.That(empty.Code).IsEqualTo(200);
+        await Assert.That(empty.Data!.Files.Length).IsEqualTo(0);
+        h.Write("/test/trash/old/a.mkv", [1,2,3]);
+        var preview = await h.Service.PreviewPhysicalTrashAsync(lib.Id, Admin, default);
+        await Assert.That(preview.Code).IsEqualTo(200);
+        var token = preview.Data!.Token;
+        await Assert.That((await h.Service.ConfirmPhysicalTrashAsync(lib.Id, token, true, new User { Id = 2 }, default)).Code).IsEqualTo(409);
+        h.Write("/test/trash/old/new.mkv", [4,5,6]);
+        await Assert.That((await h.Service.ConfirmPhysicalTrashAsync(lib.Id, token, true, Admin, default)).Code).IsEqualTo(409);
+        await Assert.That(h.Exists("/test/trash/old/a.mkv")).IsTrue();
+        await Assert.That(h.Exists("/test/trash/old/new.mkv")).IsTrue();
+        var fresh = await h.Service.PreviewPhysicalTrashAsync(lib.Id, Admin, default);
+        await Assert.That(fresh.Data!.Files.Length).IsEqualTo(2);
+        await Assert.That((await h.Service.ConfirmPhysicalTrashAsync(lib.Id, fresh.Data.Token, true, Admin, default)).Code).IsEqualTo(200);
+        await Assert.That(h.Exists("/test/trash/old/a.mkv")).IsFalse();
+        await Assert.That(h.Exists("/test/trash/old/new.mkv")).IsFalse();
+        await Assert.That(h.Exists("/test/trash")).IsTrue();
+    }
+
+    [Test]
+    public async Task Physical_Item_Preview_Binds_Current_File_Revision_And_Exact_Trash_Target()
+    {
+        using var h = new Harness();
+        var lib = await SeedLibraryAsync(h, trash: "/test/trash");
+        h.Memory.CreateDirectory("/trash");
+        var item = await SeedItemAsync(h.Db, lib.Id, "reviewed", "lib/x", ("a.mkv", 3, 10));
+        h.Write("/test/lib/x/a.mkv", [1,2,3]);
+        var row = await h.Db.MediaFiles.SingleAsync();
+        row.Availability = MediaAvailability.Available;
+        await h.Db.SaveChangesAsync();
+        var preview = await h.Service.PreviewPhysicalItemAsync(item.Id, Admin, default);
+        await Assert.That(preview.Code).IsEqualTo(200);
+        await Assert.That(preview.Data!.Permanent).IsFalse();
+        var dest = preview.Data.Files[0].Destination!;
+        await Assert.That(dest).IsEqualTo("/test/trash/test/lib/x/a.mkv");
+        await Assert.That((await h.Service.DeleteItemAsync(item.Id, true, Admin)).Code).IsEqualTo(409);
+        await Assert.That((await h.Service.ConfirmPhysicalTrashAsync(lib.Id, preview.Data.Token, true, Admin, default)).Code).IsEqualTo(409);
+        h.Write(dest, [8,9]);
+        await Assert.That((await h.Service.ConfirmPhysicalItemAsync(item.Id, preview.Data.Token, false, Admin, default)).Code).IsEqualTo(409);
+        await Assert.That(h.Exists("/test/lib/x/a.mkv")).IsTrue();
+        var revised = await h.Service.PreviewPhysicalItemAsync(item.Id, Admin, default);
+        await Assert.That(revised.Code).IsEqualTo(200);
+        var next = revised.Data!.Files[0].Destination!;
+        await Assert.That(next).IsNotEqualTo(dest);
+        row.Revision++;
+        await h.Db.SaveChangesAsync();
+        await Assert.That((await h.Service.ConfirmPhysicalItemAsync(item.Id, revised.Data.Token, false, Admin, default)).Code).IsEqualTo(409);
+        var fresh = await h.Service.PreviewPhysicalItemAsync(item.Id, Admin, default);
+        await Assert.That(fresh.Code).IsEqualTo(200);
+        await Assert.That((await h.Service.ConfirmPhysicalItemAsync(item.Id, fresh.Data!.Token, false, Admin, default)).Code).IsEqualTo(200);
+        await Assert.That(h.Exists("/test/lib/x/a.mkv")).IsFalse();
+        await Assert.That(h.Exists(dest)).IsTrue();
+        await Assert.That(h.Exists(next)).IsTrue();
+        await Assert.That(h.Memory.ReadAllBytes(new UPath(MemPath(dest))).SequenceEqual(new byte[] { 8,9 })).IsTrue();
+        await Assert.That(h.Memory.ReadAllBytes(new UPath(MemPath(next))).SequenceEqual(new byte[] { 1,2,3 })).IsTrue();
+        await Assert.That(await h.Db.MediaItems.CountAsync()).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task Physical_Item_Partial_Move_Preserves_Record_And_Refuses_Replay()
+    {
+        using var h = new Harness();
+        var lib = await SeedLibraryAsync(h, trash: "/test/trash");
+        h.Memory.CreateDirectory("/trash");
+        var item = await SeedItemAsync(h.Db, lib.Id, "partial", "lib/x", ("a.mkv", 3, 10), ("b.mkv", 3, 10));
+        h.Write("/test/lib/x/a.mkv", [1,2,3]);
+        h.Write("/test/lib/x/b.mkv", [4,5,6]);
+        foreach (var row in await h.Db.MediaFiles.ToListAsync()) row.Availability = MediaAvailability.Available;
+        await h.Db.SaveChangesAsync();
+
+        var fs = System.Reflection.DispatchProxy.Create<IFileSystemService, PhysicalFaultProxy>();
+        var fault = (PhysicalFaultProxy)fs;
+        fault.Inner = new FileSystemService(h.Mount);
+        var calls = 0;
+        fault.Intercept = (method, args) => method.Name == nameof(IFileSystemService.MoveFileOnlyAsync) && ++calls == 2
+            ? Task.FromResult(Resp.Fail("synthetic move failure", 500)) : null;
+        var service = new MediaCleanupService(h.Db, new MediaLibraryService(h.Db), h.Mount, fs);
+        var preview = await service.PreviewPhysicalItemAsync(item.Id, Admin, default);
+        await Assert.That(preview.Code).IsEqualTo(200);
+        var plan = preview.Data!;
+        await Assert.That((await service.ConfirmPhysicalItemAsync(item.Id, plan.Token, false, Admin, default)).Code).IsEqualTo(409);
+        await Assert.That(h.Exists(plan.Files[0].Path)).IsFalse();
+        await Assert.That(h.Exists(plan.Files[0].Destination!)).IsTrue();
+        await Assert.That(h.Exists(plan.Files[1].Path)).IsTrue();
+        await Assert.That(h.Exists(plan.Files[1].Destination!)).IsFalse();
+        await Assert.That(await h.Db.MediaItems.CountAsync()).IsEqualTo(1);
+        await Assert.That(await h.Db.MediaFiles.CountAsync()).IsEqualTo(2);
+        await Assert.That((await service.ConfirmPhysicalItemAsync(item.Id, plan.Token, false, Admin, default)).Code).IsEqualTo(409);
+        await Assert.That((await service.PreviewPhysicalItemAsync(item.Id, Admin, default)).Code).IsEqualTo(409);
+    }
+
+    [Test]
+    public async Task Physical_Trash_Late_New_File_Remains_Protected_After_Confirmed_File_Removal()
+    {
+        using var h = new Harness();
+        var lib = await SeedLibraryAsync(h, trash: "/test/trash");
+        h.Write("/test/trash/folder/old.mkv", [1,2,3]);
+        var fs = System.Reflection.DispatchProxy.Create<IFileSystemService, PhysicalFaultProxy>();
+        var fault = (PhysicalFaultProxy)fs;
+        fault.Inner = new FileSystemService(h.Mount);
+        fault.Intercept = (method, args) =>
+        {
+            if (method.Name == nameof(IFileSystemService.RemoveFileOnlyAsync))
+                h.Write("/test/trash/folder/new.mkv", [8,9]);
+            return null;
+        };
+        var service = new MediaCleanupService(h.Db, new MediaLibraryService(h.Db), h.Mount, fs);
+        var preview = await service.PreviewPhysicalTrashAsync(lib.Id, Admin, default);
+        await Assert.That(preview.Code).IsEqualTo(200);
+        await Assert.That((await service.ConfirmPhysicalTrashAsync(lib.Id, preview.Data!.Token, true, Admin, default)).Code).IsEqualTo(409);
+        await Assert.That(h.Exists("/test/trash/folder/old.mkv")).IsFalse();
+        await Assert.That(h.Exists("/test/trash/folder/new.mkv")).IsTrue();
+        await Assert.That(h.Memory.ReadAllBytes(new UPath("/trash/folder/new.mkv")).SequenceEqual(new byte[] {8,9})).IsTrue();
+        await Assert.That(h.Exists("/test/trash/folder")).IsTrue();
+    }
+
+    public class PhysicalFaultProxy : System.Reflection.DispatchProxy
+    {
+        public IFileSystemService Inner { get; set; } = null!;
+        public Func<System.Reflection.MethodInfo, object?[]?, object?>? Intercept { get; set; }
+        protected override object? Invoke(System.Reflection.MethodInfo? targetMethod, object?[]? args)
+        {
+            var method = targetMethod ?? throw new InvalidOperationException("missing method");
+            var intercepted = Intercept?.Invoke(method, args);
+            return intercepted ?? method.Invoke(Inner, args);
+        }
+    }
+
+    [Test]
+    public async Task File_Only_System_Operations_Do_Not_Fall_Back_To_Directory_Deletion_Or_Move()
+    {
+        using var h = new Harness();
+        h.Write("/test/lib/dir/keep.txt", [1,2,3]);
+        var fs = new FileSystemService(h.Mount);
+        await Assert.That((await fs.RemoveFileOnlyAsync("/test/lib/dir", Admin)).Code).IsEqualTo(409);
+        await Assert.That((await fs.MoveFileOnlyAsync("/test/lib/dir", "/test/lib/moved", Admin)).Code).IsEqualTo(409);
+        await Assert.That(h.Exists("/test/lib/dir/keep.txt")).IsTrue();
+        await Assert.That(h.Exists("/test/lib/moved")).IsFalse();
+    }
+
+    [Test]
+    public async Task Physical_Item_Permanent_Delete_Requires_Explicit_Flag_And_Current_Root()
+    {
+        using var h = new Harness();
+        var lib = await SeedLibraryAsync(h);
+        var item = await SeedItemAsync(h.Db, lib.Id, "reviewed", "lib/x", ("a.mkv", 3, 10));
+        h.Write("/test/lib/x/a.mkv", [1,2,3]);
+        (await h.Db.MediaFiles.SingleAsync()).Availability = MediaAvailability.Available;
+        await h.Db.SaveChangesAsync();
+        var preview = await h.Service.PreviewPhysicalItemAsync(item.Id, Admin, default);
+        await Assert.That(preview.Code).IsEqualTo(200);
+        await Assert.That(preview.Data!.Permanent).IsTrue();
+        await Assert.That((await h.Service.ConfirmPhysicalItemAsync(item.Id, preview.Data.Token, false, Admin, default)).Code).IsEqualTo(400);
+        lib.RootVersion++;
+        await h.Db.SaveChangesAsync();
+        await Assert.That((await h.Service.ConfirmPhysicalItemAsync(item.Id, preview.Data.Token, true, Admin, default)).Code).IsEqualTo(409);
+        await Assert.That(h.Exists("/test/lib/x/a.mkv")).IsTrue();
+        var fresh = await h.Service.PreviewPhysicalItemAsync(item.Id, Admin, default);
+        await Assert.That(fresh.Code).IsEqualTo(200);
+        await Assert.That((await h.Service.ConfirmPhysicalItemAsync(item.Id, fresh.Data!.Token, true, Admin, default)).Code).IsEqualTo(200);
+        await Assert.That(h.Exists("/test/lib/x/a.mkv")).IsFalse();
+        await Assert.That(await h.Db.MediaItems.CountAsync()).IsEqualTo(0);
     }
 
     [Test]
@@ -792,14 +976,14 @@ public class MediaCleanupTests
         h.Write("/test/lib/x/a.mkv", [1, 2, 3]);
         h.Write("/test/unsafe/child/keep.mkv", [4, 5, 6]);
         h.Memory.SetLastWriteTime(new UPath("/unsafe/child/keep.mkv"), DateTime.UtcNow.AddDays(-30));
-        await Assert.That((await h.Service.EmptyTrashAsync(lib.Id, Admin)).Code).IsEqualTo(400);
+        await Assert.That((await h.Service.PreviewPhysicalTrashAsync(lib.Id, Admin, default)).Code).IsEqualTo(400);
         await Assert.That(await h.Service.PurgeTrashAsync(7)).IsEqualTo(0);
         await Assert.That((await h.Service.DeleteItemAsync(item.Id, true, Admin)).Code).IsEqualTo(409);
         await Assert.That(h.Exists("/test/unsafe/child/keep.mkv")).IsTrue();
         await Assert.That(h.Exists("/test/lib/x/a.mkv")).IsTrue();
         lib.TrashDirectory = "/test";
         await h.Db.SaveChangesAsync();
-        await Assert.That((await h.Service.EmptyTrashAsync(lib.Id, Admin)).Code).IsEqualTo(400);
+        await Assert.That((await h.Service.PreviewPhysicalTrashAsync(lib.Id, Admin, default)).Code).IsEqualTo(400);
         await Assert.That(await h.Service.PurgeTrashAsync(7)).IsEqualTo(0);
         using var separate = new MemoryFileSystem();
         h.Mount.Root.Mount(new UPath("/other"), separate);
@@ -809,7 +993,7 @@ public class MediaCleanupTests
         separate.SetLastWriteTime(new UPath("/older/keep.mkv"), DateTime.UtcNow.AddDays(-30));
         lib.TrashDirectory = "/other";
         await h.Db.SaveChangesAsync();
-        await Assert.That((await h.Service.EmptyTrashAsync(lib.Id, Admin)).Code).IsEqualTo(400);
+        await Assert.That((await h.Service.PreviewPhysicalTrashAsync(lib.Id, Admin, default)).Code).IsEqualTo(400);
         await Assert.That(await h.Service.PurgeTrashAsync(7)).IsEqualTo(0);
         await Assert.That(separate.FileExists(new UPath("/older/keep.mkv"))).IsTrue();
     }

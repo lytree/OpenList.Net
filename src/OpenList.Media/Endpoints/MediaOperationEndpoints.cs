@@ -52,20 +52,28 @@ internal static class MediaOperationEndpoints
             var paths = new List<string>();
             var root = lib?.TrashDirectory ?? "";
             var roots = await MediaActiveRootResolver.CaptureAsync(db, ct);
-            if (lib is not null && Safe(root) &&
-                await MediaRootOperationGuard.TrashSafeAsync(db, mount, roots, root, ct))
+            if (lib is not null && !string.IsNullOrWhiteSpace(root))
             {
+                if (!Safe(root) || !await MediaRootOperationGuard.TrashSafeAsync(db, mount, roots, root, ct))
+                    return Resp<object>.Fail("trash_unavailable", 409);
+                var binding = await MediaRootOperationBinding.CaptureAsync(db, mount, id, true, [], ct);
+                if (binding is null || !MediaCleanupService.NoLocalLink(mount, root, true) || !mount.Root.DirectoryExists(new UPath(root)))
+                    return Resp<object>.Fail("trash_unavailable", 409);
                 var pending = new Stack<UPath>();
                 var start = new UPath(root + (lib.Path == "/" ? "" : lib.Path));
                 if (mount.Root.DirectoryExists(start)) pending.Push(start);
                 while (pending.TryPop(out var dir) && paths.Count < 500)
                 {
                     ct.ThrowIfCancellationRequested();
+                    if (!MediaCleanupService.NoLocalLink(mount, dir.FullName, true))
+                        return Resp<object>.Fail("trash_unavailable", 409);
                     foreach (var file in mount.Root.EnumerateItems(dir, SearchDepth.TopDirectoryOnly))
                     {
                         var path = file.Path.ToString();
                         if (!Safe(path) || path == dir.ToString() ||
                             !MediaRootPath.Contains(dir.ToString(), path)) continue;
+                        if (!MediaCleanupService.NoLocalLink(mount, path, true))
+                            return Resp<object>.Fail("trash_unavailable", 409);
                         var target = path[root.Length..];
                         if (!roots.OwnsForMutation(id, target)) continue;
                         if (file.IsDirectory) pending.Push(file.Path);
@@ -73,6 +81,8 @@ internal static class MediaOperationEndpoints
                         if (paths.Count >= 500) break;
                     }
                 }
+                if (!await MediaRootOperationBinding.MatchesAsync(db, mount, id, binding.Encode(), true, [], ct))
+                    return Resp<object>.Fail("trash_unavailable", 409);
             }
             return Resp<object>.Ok(new { directory = lib?.TrashDirectory, paths });
         });

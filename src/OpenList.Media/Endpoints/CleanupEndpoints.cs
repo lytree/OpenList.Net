@@ -62,14 +62,20 @@ internal static class CleanupEndpoints
         // ---------- 单条删除 ----------
 
         // POST /api/media/manage/cleanup/items/{id}/delete  body: { "delete_files": true }
-        g.MapPost("/items/{id:long}/delete", async (long id, CleanupDeleteItemReq req, ClaimsPrincipal principal, IMediaCleanupService cleanup) =>
-            Results.Ok(await cleanup.DeleteItemAsync(id, req.DeleteFiles, principal.ToUser())));
+        g.MapPost("/items/{id:long}/delete/preview", (long id, ClaimsPrincipal principal, MediaCleanupService cleanup, CancellationToken ct) =>
+            cleanup.PreviewPhysicalItemAsync(id, principal.ToUser(), ct));
+        g.MapPost("/items/{id:long}/delete", async (long id, CleanupDeleteItemReq req, ClaimsPrincipal principal, MediaCleanupService cleanup, CancellationToken ct) =>
+            Results.Ok(req.DeleteFiles
+                ? await cleanup.ConfirmPhysicalItemAsync(id, req.Token, req.ConfirmPermanent, principal.ToUser(), ct)
+                : await cleanup.DeleteItemAsync(id, false, principal.ToUser(), ct)));
 
         // ---------- 回收站 ----------
 
         // POST /api/media/manage/cleanup/trash/empty  body: { "library_id": 1 }
-        g.MapPost("/trash/empty", async (CleanupTrashReq req, ClaimsPrincipal principal, IMediaCleanupService cleanup) =>
-            Results.Ok(await cleanup.EmptyTrashAsync(req.LibraryId, principal.ToUser())));
+        g.MapPost("/trash/empty/preview", (CleanupTrashReq req, ClaimsPrincipal principal, MediaCleanupService cleanup, CancellationToken ct) =>
+            cleanup.PreviewPhysicalTrashAsync(req.LibraryId, principal.ToUser(), ct));
+        g.MapPost("/trash/empty", async (CleanupTrashReq req, ClaimsPrincipal principal, MediaCleanupService cleanup, CancellationToken ct) =>
+            Results.Ok(await cleanup.ConfirmPhysicalTrashAsync(req.LibraryId, req.Token, req.ConfirmPermanent, principal.ToUser(), ct)));
 
         return g;
     }

@@ -1,0 +1,105 @@
+import assert from "node:assert/strict"
+import { mkdirSync, mkdtempSync, writeFileSync, readFileSync, existsSync, symlinkSync, unlinkSync } from "node:fs"
+import { join } from "node:path"
+import { tmpdir } from "node:os"
+
+const {BASE,ADMIN_PASS,QA_ISOLATED,BROWSER_PATH,EDGE_REVIEW}=process.env
+assert.equal(QA_ISOLATED,"1")
+const u=new URL(BASE);assert.equal(u.hostname,"127.0.0.1");assert.notEqual(u.port,"5244");assert(ADMIN_PASS)
+let token
+async function req(path,data,expected=200){
+ const r=await fetch(BASE+"/api/"+path,{method:data===undefined?"GET":"POST",headers:{"Content-Type":"application/json",Authorization:token??""},body:data===undefined?undefined:JSON.stringify(data)})
+ assert.equal(r.status,200,path);const j=await r.json();assert.equal(j.code,expected,path+" "+JSON.stringify(j));return j.data
+}
+token=(await req("auth/login",{username:"admin",password:ADMIN_PASS})).token
+const root=mkdtempSync(join(tmpdir(),"openlist-physical-review-"))
+for(const d of ["library/show","permanent/show"])mkdirSync(join(root,d),{recursive:true})
+const a=join(root,"library/show/a.mp4"), b=join(root,"permanent/show/b.mp4")
+const bytesA=Buffer.from([1,2,3]), bytesB=Buffer.from([4,5,6,7])
+writeFileSync(a,bytesA);writeFileSync(b,bytesB)
+const mount="/qa-physical-"+Date.now()
+await req("admin/storage/create",{mount_path:mount,driver:"Local",addition:JSON.stringify({root_folder_path:root})})
+const libs="media/manage/library/libraries", cleanup="media/manage/cleanup", org="media/manage/organize/libraries"
+const first=await req(libs,{name:"QA Physical Trash",path:mount+"/library",type:2,auto_scan:false,private:true})
+const second=await req(libs,{name:"QA Permanent",path:mount+"/permanent",type:2,auto_scan:false,private:true})
+await req(org+"/"+first.id+"/trash",{directory:mount+"/trash"})
+await req(org+"/"+first.id+"/trash",undefined,409)
+await req(cleanup+"/trash/empty/preview",{library_id:first.id},409)
+mkdirSync(join(root,"trash"))
+assert.deepEqual((await req(org+"/"+first.id+"/trash")).paths,[])
+async function scan(lib){const path=libs+"/"+lib.id+"/scan";await req(path,{});let s;for(let i=0;i<200;i++){s=await req(path);if(s.state!=="running")break;await new Promise(r=>setTimeout(r,100))}assert.equal(s.state,"completed",JSON.stringify(s));return (await req("media/items?library_id="+lib.id)).content[0]}
+const item=await scan(first), permanent=await scan(second)
+const del=cleanup+"/items/"+item.id+"/delete", perm=cleanup+"/items/"+permanent.id+"/delete"
+await req(del,{delete_files:true},409)
+assert.deepEqual(readFileSync(a),bytesA)
+const old=await req(del+"/preview",{})
+assert.equal(old.files.length,1);assert.equal(old.permanent,false)
+await req(libs+"/"+first.id+"/update",{include_regexes:".*"})
+await req(del,{delete_files:true,token:old.token},409)
+assert.deepEqual(readFileSync(a),bytesA)
+await scan(first)
+const fresh=await req(del+"/preview",{})
+await req(del,{delete_files:true,token:fresh.token})
+assert(!existsSync(a))
+const moved=join(root,"trash",mount.slice(1),"library/show/a.mp4")
+assert.deepEqual(readFileSync(moved),bytesA)
+await req(del,{delete_files:true,token:fresh.token},409)
+const permanentTicket=await req(perm+"/preview",{})
+assert.equal(permanentTicket.permanent,true)
+await req(perm,{delete_files:true,token:permanentTicket.token,confirm_permanent:false},400)
+assert.deepEqual(readFileSync(b),bytesB)
+await req(perm,{delete_files:true,token:permanentTicket.token,confirm_permanent:true})
+assert(!existsSync(b))
+const clear=cleanup+"/trash/empty"
+const outside=join(root,"unrelated"), link=join(root,"trash/linked")
+mkdirSync(outside)
+const protectedFile=join(outside,"outside.bin"), protectedBytes=Buffer.from([18,19])
+writeFileSync(protectedFile,protectedBytes)
+symlinkSync(outside,link,process.platform==="win32"?"junction":"dir")
+await req(clear+"/preview",{library_id:first.id},409)
+assert.deepEqual(readFileSync(protectedFile),protectedBytes)
+unlinkSync(link)
+await req(clear,{library_id:first.id},409)
+const stale=await req(clear+"/preview",{library_id:first.id})
+assert.equal(stale.files.length,1)
+const extra=join(root,"trash/new.bin"), extraBytes=Buffer.from([8,9])
+writeFileSync(extra,extraBytes)
+await req(clear,{library_id:first.id,token:stale.token,confirm_permanent:true},409)
+assert.deepEqual(readFileSync(moved),bytesA);assert.deepEqual(readFileSync(extra),extraBytes)
+if(EDGE_REVIEW==="1"){
+ const { chromium } = await import("playwright")
+ const browser=await chromium.launch({headless:true,...(BROWSER_PATH?{executablePath:BROWSER_PATH}:{channel:"msedge"})})
+ try{
+  const page=await browser.newPage({locale:"en-US",viewport:{width:390,height:844}})
+  const errors=[];page.on("pageerror",e=>errors.push(String(e)))
+  let writes=0;page.on("request",r=>{if(r.method()==="POST"&&new URL(r.url()).pathname==="/api/"+clear)writes++})
+  await page.addInitScript(t=>{localStorage.setItem("token",t);localStorage.setItem("lang","en")},token)
+  await page.goto(BASE+"/@manage/media-cleanup")
+  await page.getByRole("combobox").first().click()
+  await page.getByRole("option",{name:first.name,exact:true}).click()
+  const button=page.getByRole("button",{name:"Empty trash",exact:true})
+  await button.click()
+  let dialog=page.getByRole("dialog")
+  await dialog.getByText(mount+"/trash/new.bin",{exact:true}).waitFor()
+  assert.equal(writes,0)
+  await dialog.getByRole("button",{name:"Cancel",exact:true}).click()
+  await dialog.waitFor({state:"hidden"})
+  assert.equal(writes,0);assert(existsSync(extra))
+  await page.setViewportSize({width:1440,height:900})
+  await button.click()
+  dialog=page.getByRole("dialog")
+  await dialog.getByText(mount+"/trash/new.bin",{exact:true}).waitFor()
+  await dialog.getByRole("button",{name:"Confirm permanent deletion",exact:true}).click()
+  await dialog.waitFor({state:"hidden"})
+  for(let i=0;i<50&&existsSync(extra);i++)await new Promise(r=>setTimeout(r,100))
+  assert.equal(writes,1);assert(!existsSync(extra));assert(!existsSync(moved));assert.deepEqual(errors,[])
+ }finally{await browser.close()}
+}else{
+ const ticket=await req(clear+"/preview",{library_id:first.id})
+ assert.equal(ticket.files.length,2)
+ await req(clear,{library_id:first.id,token:ticket.token,confirm_permanent:false},400)
+ await req(clear,{library_id:first.id,token:ticket.token,confirm_permanent:true})
+ await req(clear,{library_id:first.id,token:ticket.token,confirm_permanent:true},409)
+}
+assert(existsSync(join(root,"trash")));assert(!existsSync(extra));assert(!existsSync(moved))
+console.log("PASS physical review: unavailable trash, no-token/old-root/late addition/replay refused, exact move and permanent confirmation, fresh approved files only"+(EDGE_REVIEW==="1"?", actual Edge narrow/wide preview and cancel/confirm":""))

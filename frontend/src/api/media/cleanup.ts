@@ -59,12 +59,38 @@ export const mediaDeleteDuplicates = (itemIds: number[]): Promise<Resp<unknown>>
   http.post("/media/manage/cleanup/duplicates/delete", { item_ids: itemIds }) as Promise<Resp<unknown>>
 
 /** 删除单个条目；`deleteFiles` 为 true 时按回收站规则连文件一起处理。 */
-export const mediaDeleteItem = (itemId: number, deleteFiles: boolean): Promise<Resp<unknown>> =>
-  http.post(`/media/manage/cleanup/items/${itemId}/delete`, { delete_files: deleteFiles }) as Promise<Resp<unknown>>
+export const mediaDeleteItem = (itemId: number, deleteFiles: boolean, token?: string, confirmPermanent = false): Promise<Resp<unknown>> =>
+  http.post(`/media/manage/cleanup/items/${itemId}/delete`, { delete_files: deleteFiles, token, confirm_permanent: confirmPermanent }) as Promise<Resp<unknown>>
+
+export interface PhysicalCleanupFile {
+  fileId?: number | null
+  revision: number
+  path: string
+  size: number
+  stamp: number
+  destination?: string | null
+}
+export interface PhysicalCleanupPreview {
+  token: string
+  action: "item" | "trash"
+  targetId: number
+  libraryId: number
+  path: string
+  permanent: boolean
+  totalBytes: number
+  files: PhysicalCleanupFile[]
+  directories: string[]
+  removesEmptyDirectories: boolean
+  expiresAt: string
+}
+export const mediaPreviewDeleteItem = (itemId: number) =>
+  http.post<PhysicalCleanupPreview>(`/media/manage/cleanup/items/${itemId}/delete/preview`, {})
+export const mediaPreviewEmptyTrash = (libraryId: number) =>
+  http.post<PhysicalCleanupPreview>("/media/manage/cleanup/trash/empty/preview", { library_id: libraryId })
 
 /** 清空某个库的回收站目录（库未配置回收站时后端回 400）。 */
-export const mediaEmptyTrash = (libraryId: number): Promise<Resp<unknown>> =>
-  http.post("/media/manage/cleanup/trash/empty", { library_id: libraryId }) as Promise<Resp<unknown>>
+export const mediaEmptyTrash = (libraryId: number, token: string, confirmPermanent: boolean): Promise<Resp<unknown>> =>
+  http.post("/media/manage/cleanup/trash/empty", { library_id: libraryId, token, confirm_permanent: confirmPermanent }) as Promise<Resp<unknown>>
 
 
 /** Canonical missing-record actions preserve the server's immutable preview/revision contract. */

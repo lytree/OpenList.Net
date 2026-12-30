@@ -725,6 +725,41 @@ public sealed class FileSystemService : IFileSystemService
     }
 
     /// <summary>删除多个路径（目录递归删除）。</summary>
+    public Task<Resp> RemoveFileOnlyAsync(string path, User user, CancellationToken ct = default)
+    {
+        if (!user.IsAdmin()) return Task.FromResult(Resp.Fail("permission denied", RespCodes.Forbidden));
+        ct.ThrowIfCancellationRequested();
+        try
+        {
+            var file = Normalize(path);
+            if (!_mount.Root.FileExists(file) || _mount.Root.DirectoryExists(file))
+                return Task.FromResult(Resp.Fail("reviewed file changed", RespCodes.Conflict));
+            _mount.Root.DeleteFile(file);
+            PublishDir(file.GetDirectory().ToString());
+            return Task.FromResult(Resp.Ok());
+        }
+        catch (Exception ex) { return Task.FromResult(Resp.Fail(ex.Message, RespCodes.InternalError)); }
+    }
+
+    public Task<Resp> MoveFileOnlyAsync(string source, string destination, User user, CancellationToken ct = default)
+    {
+        if (!user.IsAdmin()) return Task.FromResult(Resp.Fail("permission denied", RespCodes.Forbidden));
+        ct.ThrowIfCancellationRequested();
+        try
+        {
+            var src = Normalize(source);
+            var dst = Normalize(destination);
+            if (!_mount.Root.FileExists(src) || _mount.Root.DirectoryExists(src) ||
+                _mount.Root.FileExists(dst) || _mount.Root.DirectoryExists(dst))
+                return Task.FromResult(Resp.Fail("reviewed file or destination changed", RespCodes.Conflict));
+            _mount.Root.MoveFile(src, dst);
+            PublishDir(src.GetDirectory().ToString());
+            PublishDir(dst.GetDirectory().ToString());
+            return Task.FromResult(Resp.Ok());
+        }
+        catch (Exception ex) { return Task.FromResult(Resp.Fail(ex.Message, RespCodes.InternalError)); }
+    }
+
     public Task<Resp> RemoveAsync(IReadOnlyList<string> paths, User user, CancellationToken ct = default)
     {
         try

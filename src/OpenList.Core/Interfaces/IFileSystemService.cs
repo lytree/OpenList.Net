@@ -42,6 +42,12 @@ public interface IFileSystemService
     Task<Resp<FsManageResp>> CopyBatchAsync(MoveCopyReq req, User user, CancellationToken ct = default);
     /// <summary>删除多个路径。</summary>
     Task<Resp> RemoveAsync(IReadOnlyList<string> paths, User user, CancellationToken ct = default);
+
+    // Exact file operations: never fall back to directory recursion.
+    Task<Resp> RemoveFileOnlyAsync(string path, User user, CancellationToken ct = default)
+        => Task.FromResult(Resp.Fail("file-only removal unsupported", RespCodes.Conflict));
+    Task<Resp> MoveFileOnlyAsync(string source, string destination, User user, CancellationToken ct = default)
+        => Task.FromResult(Resp.Fail("file-only move unsupported", RespCodes.Conflict));
     /// <summary>
     /// 按**完整目标路径**复制单条资源（文件或目录），目标名来自 <paramref name="destPath"/>。
     /// <para>

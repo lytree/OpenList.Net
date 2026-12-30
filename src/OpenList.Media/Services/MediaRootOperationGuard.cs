@@ -15,8 +15,8 @@ internal static class MediaRootOperationGuard
         // even when an enabled configured storage happens to be offline.
         if (mount.Root.MountedPaths.Any(p => MediaActiveRootResolver.ContainsIgnoringCase(path, p.ToString())))
             return false;
-        var configured = await db.Storages.AsNoTracking().Select(s => s.MountPath).ToListAsync(ct);
-        return !configured.Any(p => MediaActiveRootResolver.ContainsIgnoringCase(path, p));
+        var catalog = await MediaRootMountCatalog.LoadAsync(db, ct);
+        return catalog.DisabledBoundary(path) is null && !catalog.HasConfiguredAtOrBelow(path);
     }
 }
 
