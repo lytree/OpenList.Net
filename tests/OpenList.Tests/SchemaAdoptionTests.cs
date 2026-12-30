@@ -61,6 +61,11 @@ public class SchemaAdoptionTests
         {
             var previous = before.Database.GetMigrations().TakeWhile(m => !m.EndsWith("_MediaProtection")).Last();
             await before.GetService<IMigrator>().MigrateAsync(previous);
+            var now = DateTimeOffset.UtcNow;
+            await before.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO "x_media_libraries" ("Name","Path","Type","AutoScan","Private","CreatedBy","CreatedAt","UpdatedAt")
+                VALUES ({"Legacy identity"},{"/legacy/root"},{2},{false},{true},{0L},{now},{now});
+                """);
         }
         await using var db = Open();
         if (legacy)
@@ -68,6 +73,11 @@ public class SchemaAdoptionTests
         await db.Database.MigrateAsync();
         // 旧版 WebDAV 等列由启动时的兼容步骤补齐，恢复演练必须与实际启动顺序一致。
         await DbInitializer.MigrateSchemaAsync(db, pg != null, default);
+        var migratedRoot = await db.MediaLibraries.AsNoTracking().SingleAsync(l => l.Path == "/legacy/root");
+        await Assert.That(MediaRootPath.HasValidIdentity(migratedRoot.RootIdentity, migratedRoot.RootVersion)).IsTrue();
+        var identityBefore = migratedRoot.RootIdentity;
+        await DbInitializer.MigrateSchemaAsync(db, pg != null, default);
+        await Assert.That((await db.MediaLibraries.AsNoTracking().SingleAsync(l => l.Path == "/legacy/root")).RootIdentity).IsEqualTo(identityBefore);
         db.SearchIndex.Add(new SearchIndexEntry { Name = "a.mp4", Path = "/sample/a.mp4", Parent = "/sample", ModifiedTicks = 1234 });
         var item = new MediaItem { DirectoryPath = "/sample", Title = "深海 Sample" };
         db.MediaItems.Add(item);
@@ -86,7 +96,7 @@ public class SchemaAdoptionTests
         await Assert.That(verdict[item.Id].Disposition).IsEqualTo(MediaRetentionDisposition.Protected);
         await Assert.That((await reopened.MediaScanLogs.SingleAsync()).MissingCount).IsEqualTo(1);
         reopened.Users.Add(new User { Username = "restore-test" });
-        var rootLibrary = new MediaLibrary { Name = "Root draft fixture", Path = "/restore-test/primary", Private = true };
+        var rootLibrary = new MediaLibrary { Name = "Root draft fixture", Path = "/restore-test/primary", Private = true, RootVersion = 7 };
         reopened.MediaLibraries.Add(rootLibrary);
         await reopened.SaveChangesAsync();
         reopened.MediaLibraryRootDrafts.Add(new() { LibraryId = rootLibrary.Id, Path = "/restore-test/additional", CreatedAt = DateTimeOffset.UtcNow });
@@ -98,6 +108,9 @@ public class SchemaAdoptionTests
         await backup.ExportAsync(archive, null);
         await reopened.Set<MediaDecision>().ExecuteDeleteAsync();
         await reopened.MediaLibraryRootDrafts.ExecuteDeleteAsync();
+        var replacementIdentity = Guid.NewGuid().ToString("N");
+        await reopened.MediaLibraries.Where(l => l.Id == rootLibrary.Id).ExecuteUpdateAsync(s => s
+            .SetProperty(l => l.RootIdentity, replacementIdentity).SetProperty(l => l.RootVersion, 9L));
         archive.Position = 0;
         var safety = Path.Combine(Path.GetTempPath(), schema);
         await backup.RestoreAsync(archive, null, safety);
@@ -105,7 +118,10 @@ public class SchemaAdoptionTests
         await Assert.That((await restored.Set<MediaDecision>().SingleAsync()).RequestId).IsEqualTo("saved");
         await Assert.That((await restored.MediaLibraryRootDrafts.SingleAsync()).LibraryId).IsEqualTo(rootLibrary.Id);
         await Assert.That((await restored.MediaLibraryRootDrafts.SingleAsync()).Path).IsEqualTo("/restore-test/additional");
-        await Assert.That((await restored.MediaLibraries.FindAsync(rootLibrary.Id))!.Path).IsEqualTo("/restore-test/primary");
+        var restoredRoot = (await restored.MediaLibraries.FindAsync(rootLibrary.Id))!;
+        await Assert.That(restoredRoot.Path).IsEqualTo("/restore-test/primary");
+        await Assert.That(restoredRoot.RootIdentity).IsEqualTo(rootLibrary.RootIdentity);
+        await Assert.That(restoredRoot.RootVersion).IsEqualTo(7L);
         await Assert.That((await restored.Set<MediaMaintenanceEvidence>().SingleAsync()).ItemId).IsEqualTo(item.Id);
         restored.Add(new MediaDecision { UserId = 1, RequestId = "after", Input = "{}", Result = "{}" });
         await restored.SaveChangesAsync();

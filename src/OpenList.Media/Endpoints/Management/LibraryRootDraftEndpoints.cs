@@ -17,7 +17,7 @@ internal static class LibraryRootDraftEndpoints
 {
     internal record DraftInput(string[]? Paths);
     internal record Confirmation(string PreviewId, string RequestId);
-    private record Root(long Id, string Path);
+    private record Root(long Id, string Path, string Identity, long Version);
     private record Draft(long Id, long LibraryId, string Path);
     private record Snapshot(Root[] Primary, Draft[] Drafts);
     private record Plan(long Owner, long LibraryId, string[] Paths, string Snapshot);
@@ -33,7 +33,7 @@ internal static class LibraryRootDraftEndpoints
 
     private static async Task<Snapshot> ReadAsync(OpenListDbContext db, CancellationToken ct)
     {
-        var primary = await db.MediaLibraries.AsNoTracking().OrderBy(l => l.Id).Select(l => new Root(l.Id, l.Path)).ToArrayAsync(ct);
+        var primary = await db.MediaLibraries.AsNoTracking().OrderBy(l => l.Id).Select(l => new Root(l.Id, l.Path, l.RootIdentity, l.RootVersion)).ToArrayAsync(ct);
         var drafts = await db.MediaLibraryRootDrafts.AsNoTracking().OrderBy(r => r.Id).Select(r => new Draft(r.Id, r.LibraryId, r.Path)).ToArrayAsync(ct);
         return new(primary, drafts);
     }
@@ -41,20 +41,25 @@ internal static class LibraryRootDraftEndpoints
     private static bool Conflicts(string path, long id, Snapshot state)
     {
         // Invalid legacy roots are not guessed: require review rather than staging ambiguous paths.
-        return state.Primary.Any(r => !MediaRootPath.TryNormalize(r.Path, out var root) || MediaRootPath.Overlaps(root, path))
+        return state.Primary.Any(r => !MediaRootPath.HasValidIdentity(r.Identity, r.Version) || !MediaRootPath.TryNormalize(r.Path, out var root) || MediaRootPath.Overlaps(root, path))
             || state.Drafts.Any(r => r.LibraryId != id && MediaRootPath.Overlaps(r.Path, path));
     }
 
-    private static object View(long id, Snapshot state) => new
+    private static object View(long id, Snapshot state)
     {
+        var root = state.Primary.Single(l => l.Id == id);
+        return new
+        {
         libraryId = id,
-        primary = new { key = $"primary:{id}", path = state.Primary.Single(l => l.Id == id).Path, active = true },
+        primary = new { key = $"primary:{id}", path = root.Path, active = true, identity = root.Identity,
+            version = root.Version, valid = MediaRootPath.HasValidIdentity(root.Identity, root.Version) },
         drafts = state.Drafts.Where(r => r.LibraryId == id).Select(r => new
         {
             id = r.Id, path = r.Path, active = false, conflict = Conflicts(r.Path, id, state)
         }).ToArray(),
         canActivate = false
-    };
+        };
+    }
 
     private static async Task<Resp<object>> ListAsync(long id, OpenListDbContext db, CancellationToken ct)
     {

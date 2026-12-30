@@ -62,7 +62,7 @@ public sealed class MediaScanService : IMediaScanService
         if (lib is null) return Resp.Fail("library not found", RespCodes.NotFound);
         MediaScanRootPlan plan;
         // Draft configuration is deliberately not a source of active traversal roots.
-        try { plan = MediaScanRootPlan.Primary(libraryId, lib.Path); }
+        try { plan = MediaScanRootPlan.Primary(libraryId, lib.Path, lib.RootIdentity, lib.RootVersion); }
         catch (ArgumentException) { return Resp.Fail("invalid scan root", RespCodes.BadRequest); }
 
         MediaLibraryLease? libraryLease;
@@ -234,7 +234,8 @@ public sealed class MediaScanService : IMediaScanService
     {
         var progress = _progress[libraryId];
         var rootPath = plan.Roots[0].Path;
-        var log = new MediaScanLog { RunId = progress.RunId, Scope = "full", LibraryId = libraryId, StartedAt = _time.GetUtcNow() };
+        var log = new MediaScanLog { RunId = progress.RunId, Scope = "full", LibraryId = libraryId,
+            RootIdentity = plan.Roots[0].RootIdentity, RootVersion = plan.Roots[0].RootVersion, StartedAt = _time.GetUtcNow() };
 
         try
         {
@@ -272,6 +273,7 @@ public sealed class MediaScanService : IMediaScanService
             {
                 var current = await db.MediaLibraries.AsNoTracking().SingleOrDefaultAsync(l => l.Id == libraryId, ct);
                 if (current is null || current.Path != rootPath || current.Type != libraryType
+                    || current.RootIdentity != plan.Roots[0].RootIdentity || current.RootVersion != plan.Roots[0].RootVersion
                     || current.IncludeRegexes != include || current.ExcludeRegexes != exclude
                     || current.SeriesFoldersJson != seriesFolders
                     || !activeRoots.SameAs(await MediaActiveRootResolver.CaptureAsync(db, ct)))

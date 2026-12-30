@@ -48,7 +48,7 @@ internal static class MediaDownloadEvidence
             var logs = await db.MediaScanLogs.AsNoTracking().Where(l => l.LibraryId == download.LibraryId &&
                 l.RunId != null && l.Scope == "full" && l.Coverage == "complete" &&
                 l.FinishedAt != null && l.Error == null).ToListAsync(ct);
-            var provenRuns = logs.Where(l => MediaTransferReceipt.IsVerifiedScan(l, download.LibraryId, transfer.EndTime!.Value)).Select(l => l.RunId!).ToHashSet();
+            var provenRuns = logs.Where(l => MediaTransferReceipt.IsVerifiedScan(l, download.LibraryId, transfer.EndTime!.Value, payload.MediaTarget!)).Select(l => l.RunId!).ToHashSet();
             var hits = new List<(long Item, string Run)>();
             var expected = payload.Files.Where(f => MediaOrganizeNaming.IsVideoFile(f.Relative)).ToArray();
             foreach (var file in expected)

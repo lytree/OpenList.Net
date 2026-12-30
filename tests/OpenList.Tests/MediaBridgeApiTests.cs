@@ -232,6 +232,7 @@ public class MediaBridgeApiTests
         job.TargetPath = "/test/Show";
         job.ReadyAt = DateTimeOffset.UtcNow.AddMinutes(-2);
         context.MediaScanLogs.Add(new MediaScanLog { LibraryId = id, RunId = "verified", Scope = "full",
+            RootIdentity = authorization.RootIdentity, RootVersion = authorization.RootVersion,
             Coverage = "complete", StartedAt = DateTimeOffset.UtcNow.AddMinutes(-1), FinishedAt = DateTimeOffset.UtcNow });
         var target = new MediaFile { ItemId = item, Path = "/test/Show/Show.S01E02.mp4", Size = 3,
             Availability = MediaAvailability.Available, LastVerifiedRunId = "older" };

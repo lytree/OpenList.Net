@@ -128,6 +128,10 @@ internal static class LegacySchemaAdopter
                 await db.Database.ExecuteSqlRawAsync(command.CommandText, ct);
         }
 
+        // Root identity is data, not only an extra column. Backfill once before
+        // stamping the provider migration; do not run ordinary new-grant logic.
+        await PrimaryRootIdentitySchema.EnsureAsync(db, isPostgres, adoptingLegacy: true, ct);
+
         // 盖章：先确保历史表存在，再逐个写入。
         var history = db.GetService<IHistoryRepository>();
         await db.Database.ExecuteSqlRawAsync(history.GetCreateIfNotExistsScript(), ct);

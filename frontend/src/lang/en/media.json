@@ -827,6 +827,8 @@
     "root_title": "Storage roots",
     "root_hint": "Additional roots are drafts only. They are not scanned, imported, organized, cleaned or played. The primary root and existing content stay unchanged.",
     "root_primary": "Active primary root",
+    "root_version": "Root version",
+    "root_identity_conflict": "Root identity needs review",
     "root_drafts": "Inactive drafts",
     "root_conflict": "Path conflict",
     "root_remove": "Remove draft",

@@ -1326,14 +1326,14 @@ public class MediaRssServiceTests
     {
         var candidate = await ctx.MediaRssCandidates.AsNoTracking().SingleAsync(c => c.DownloadTaskId == "task-1");
         var lib = candidate.LibraryId ?? 0;
-        var root = lib == 0 ? "" : (await ctx.MediaLibraries.AsNoTracking().SingleAsync(l => l.Id == lib)).Path;
+        var root = lib == 0 ? null : await ctx.MediaLibraries.AsNoTracking().SingleAsync(l => l.Id == lib);
         var videos = new List<TransferFileEntry> { new() { Relative = "Show.Name.S01E02.1080p.WEB-DL.mkv", Size = 1000 } };
         if (extraVideo != null) videos.Add(new() { Relative = extraVideo, Size = 1000 });
         ctx.BackgroundTasks.Add(new BackgroundTask { Id = "transfer-1", DedupeKey = "transfer:task-1",
             Type = type, State = state, OwnerId = User.SystemUserId, EndTime = candidate.CreatedAt.AddSeconds(-1),
             Payload = TaskRecoveryJson.Serialize(new OfflineTransferPayload {
                 OwnerId = User.SystemUserId, DestPath = candidate.StageDirectory!,
-                MediaTarget = new OfflineMediaTarget(lib, root, candidate.StageDirectory!, "synthetic-mount"),
+                MediaTarget = new OfflineMediaTarget(lib, root?.Path ?? "", candidate.StageDirectory!, "synthetic-mount", root?.RootIdentity, root?.RootVersion ?? 0),
                 Files = videos }) });
         foreach (var v in videos)
             ctx.TaskItems.Add(new TaskItem { TaskId = "transfer-1", RelativePath = v.Relative, Stage = "Completed",
@@ -1345,7 +1345,9 @@ public class MediaRssServiceTests
     {
         fed.Time.Advance(TimeSpan.FromSeconds(2));
         var run = Guid.NewGuid().ToString("N");
+        var root = await ctx.MediaLibraries.AsNoTracking().SingleAsync(l => l.Id == libraryId);
         ctx.MediaScanLogs.Add(new MediaScanLog { LibraryId = libraryId, RunId = run, Scope = "full",
+            RootIdentity = root.RootIdentity, RootVersion = root.RootVersion,
             Coverage = "complete", StartedAt = fed.Time.UtcNow.AddSeconds(-1), FinishedAt = fed.Time.UtcNow });
         var files = await ctx.MediaFiles.Where(f => ctx.MediaItems.Any(i => i.Id == f.ItemId && i.LibraryId == libraryId)).ToListAsync();
         foreach (var f in files) { f.Availability = MediaAvailability.Available; f.LastVerifiedRunId = run; }

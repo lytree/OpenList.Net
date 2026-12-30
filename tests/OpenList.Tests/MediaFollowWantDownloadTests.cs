@@ -401,15 +401,17 @@ public class MediaFollowWantDownloadTests
         var target = await ctx.MediaItems.SingleAsync(i => i.LibraryId == parent);
         ctx.MediaFiles.Add(new() { ItemId = target.Id, Path = "/lib/Sample/movie.mp4", Size = 3,
             Availability = MediaAvailability.Available, LastVerifiedRunId = "scan-new" });
-        ctx.MediaScanLogs.Add(new() { LibraryId = parent, RunId = "scan-new", Scope = "full", Coverage = "complete",
-            StartedAt = now.AddMinutes(-1), FinishedAt = now });
+        var root = await ctx.MediaLibraries.AsNoTracking().SingleAsync(l => l.Id == parent);
+        var scan = new MediaScanLog { LibraryId = parent, RunId = "scan-new", Scope = "full", Coverage = "complete",
+            StartedAt = now.AddMinutes(-1), FinishedAt = now }; // a legacy log has no root-version evidence
+        ctx.MediaScanLogs.Add(scan);
         var transfer = new BackgroundTask
         {
             Id = "transfer-900", DedupeKey = "transfer:download-900", Type = TaskType.Aria2Transfer,
             State = TaskState.Succeeded, EndTime = now.AddMinutes(-2),
             Payload = TaskRecoveryJson.Serialize(new OfflineTransferPayload
             {
-                DestPath = row.TargetDirectory, MediaTarget = new OfflineMediaTarget(parent, "/lib", row.TargetDirectory, "fake"),
+                DestPath = row.TargetDirectory, MediaTarget = new OfflineMediaTarget(parent, "/lib", row.TargetDirectory, "fake", root.RootIdentity, root.RootVersion),
                 Files = [new() { Relative = "movie.mp4", Size = 3 }]
             })
         };
@@ -418,6 +420,11 @@ public class MediaFollowWantDownloadTests
         await svc.LinkIngestedAsync();
         await Assert.That(row.IngestedAt).IsNull(); // succeeded flag without per-file transfer evidence is insufficient
         ctx.TaskItems.Add(new() { TaskId = transfer.Id, RelativePath = "movie.mp4", Stage = "Completed", SourceSize = 3, DestinationSize = 3 });
+        await ctx.SaveChangesAsync();
+        await svc.LinkIngestedAsync();
+        await Assert.That(row.IngestedAt).IsNull(); // legacy scan without root version is not evidence
+        scan.RootIdentity = root.RootIdentity;
+        scan.RootVersion = root.RootVersion;
         await ctx.SaveChangesAsync();
         await svc.LinkIngestedAsync();
         await Assert.That(row.IngestedAt).IsNotNull();

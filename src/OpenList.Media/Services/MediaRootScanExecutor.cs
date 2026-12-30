@@ -6,7 +6,7 @@ using OpenList.Media.Domain.Abstractions;
 namespace OpenList.Media.Services;
 
 /// <summary>Immutable explicit traversal scope. Draft roots cannot enter production plans.</summary>
-internal sealed record MediaScanRoot(string Key, string Path);
+internal sealed record MediaScanRoot(string Key, string Path, string? RootIdentity = null, long RootVersion = 0);
 
 internal sealed class MediaScanRootPlan
 {
@@ -14,8 +14,11 @@ internal sealed class MediaScanRootPlan
 
     private MediaScanRootPlan(MediaScanRoot[] roots) => Roots = Array.AsReadOnly(roots);
 
-    internal static MediaScanRootPlan Primary(long libraryId, string path) =>
-        Create([new($"primary:{libraryId}", path)]);
+    internal static MediaScanRootPlan Primary(long libraryId, string path, string identity, long version)
+    {
+        if (!MediaRootPath.HasValidIdentity(identity, version)) throw new ArgumentException("invalid root identity");
+        return Create([new($"primary:{libraryId}", path, identity, version)]);
+    }
 
     // Only internal execution/test callers can supply multiple explicit roots;
     // persisted activation remains disabled until all root consumers are migrated.
@@ -23,7 +26,8 @@ internal sealed class MediaScanRootPlan
     {
         var snapshot = roots.ToArray();
         if (snapshot.Length is < 1 or > 33 || snapshot.Any(r =>
-            string.IsNullOrWhiteSpace(r.Key) || !IsCanonicalPath(r.Path)))
+            string.IsNullOrWhiteSpace(r.Key) || !IsCanonicalPath(r.Path) ||
+            !(r.RootIdentity is null && r.RootVersion == 0 || MediaRootPath.HasValidIdentity(r.RootIdentity, r.RootVersion))))
             throw new ArgumentException("invalid scan root plan");
         if (snapshot.Select(r => r.Key).Distinct(StringComparer.Ordinal).Count() != snapshot.Length)
             throw new ArgumentException("duplicate scan root identity");

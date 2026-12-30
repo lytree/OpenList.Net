@@ -1465,6 +1465,16 @@ namespace OpenList.Migrations.Sqlite.Migrations
                         .HasColumnType("INTEGER")
                         .HasJsonPropertyName("private");
 
+                    b.Property<string>("RootIdentity")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("RootVersion")
+                        .IsConcurrencyToken()
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("ScrapeRulesJson")
                         .HasColumnType("TEXT");
 
@@ -1484,6 +1494,9 @@ namespace OpenList.Migrations.Sqlite.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("Path")
+                        .IsUnique();
+
+                    b.HasIndex("RootIdentity")
                         .IsUnique();
 
                     b.ToTable("x_media_libraries", (string)null);
@@ -2154,6 +2167,14 @@ namespace OpenList.Migrations.Sqlite.Migrations
 
                     b.Property<int>("ReviewCount")
                         .HasColumnType("INTEGER");
+
+                    b.Property<string>("RootIdentity")
+                        .HasColumnType("TEXT")
+                        .HasJsonPropertyName("root_identity");
+
+                    b.Property<long?>("RootVersion")
+                        .HasColumnType("INTEGER")
+                        .HasJsonPropertyName("root_version");
 
                     b.Property<string>("RunId")
                         .HasColumnType("TEXT");

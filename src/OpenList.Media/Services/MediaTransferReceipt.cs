@@ -31,8 +31,7 @@ internal static class MediaTransferReceipt
         try { OfflineMediaTargetPath.ValidateRelativePaths(payload.Files.Select(f => f.Relative)); }
         catch (OfflineMediaTargetConflictException) { return null; }
         var roots = await MediaActiveRootResolver.CaptureAsync(db, ct);
-        if (libraryId == 0 ? grant.RootPath != "" || !roots.IsOutsideAllRoots(target)
-            : !roots.OwnsSubtree(libraryId, target) || roots.Resolve(target)?.Path != grant.RootPath) return null;
+        if (!roots.OwnsAuthorizedSubtree(libraryId, target, grant.RootPath, grant.RootIdentity, grant.RootVersion)) return null;
         var parent = await db.BackgroundTasks.AsNoTracking().SingleOrDefaultAsync(t => t.Id == parentId, ct);
         if (parent != null)
         {
@@ -42,8 +41,10 @@ internal static class MediaTransferReceipt
                 parent.OwnerId != child.OwnerId || original.OwnerId != child.OwnerId || original.DestPath != target) return null;
         }
         var items = await db.TaskItems.AsNoTracking().Where(i => i.TaskId == child.Id).ToListAsync(ct);
-        if (items.Count != payload.Files.Count || !payload.Files.All(f => items.Count(i => i.RelativePath == f.Relative &&
-            i.Stage == "Completed" && i.SourceSize == f.Size && i.DestinationSize == f.Size) == 1)) return null;
+        var checkpoints = new Dictionary<string, TaskItem>(StringComparer.Ordinal);
+        if (items.Count != payload.Files.Count || items.Any(i => !checkpoints.TryAdd(i.RelativePath, i)) ||
+            !payload.Files.All(f => checkpoints.TryGetValue(f.Relative, out var i) && i.Stage == "Completed" &&
+                i.SourceSize == f.Size && i.DestinationSize == f.Size)) return null;
         return (child, payload);
     }
 
@@ -89,8 +90,7 @@ internal static class MediaTransferReceipt
             }
         }
         var roots = await MediaActiveRootResolver.CaptureAsync(db, ct);
-        if (libraryId == 0 ? grant.RootPath != "" || !roots.IsOutsideAllRoots(path)
-            : !roots.OwnsSubtree(libraryId, path) || roots.Resolve(path)?.Path != grant.RootPath) return false;
+        if (!roots.OwnsAuthorizedSubtree(libraryId, path, grant.RootPath, grant.RootIdentity, grant.RootVersion)) return false;
         if (targets == null) return true;
         try
         {
@@ -100,7 +100,9 @@ internal static class MediaTransferReceipt
         catch (OfflineMediaTargetConflictException) { return false; }
     }
 
-    internal static bool IsVerifiedScan(MediaScanLog log, long libraryId, DateTimeOffset after) =>
+    internal static bool IsVerifiedScan(MediaScanLog log, long libraryId, DateTimeOffset after, OfflineMediaTarget grant) =>
+        grant.LibraryId == libraryId && MediaRootPath.HasValidIdentity(grant.RootIdentity, grant.RootVersion) &&
+        log.RootIdentity == grant.RootIdentity && log.RootVersion == grant.RootVersion &&
         log.LibraryId == libraryId && !string.IsNullOrEmpty(log.RunId) && log.Scope == "full" &&
         log.Coverage == "complete" && string.IsNullOrEmpty(log.Error) &&
         log.FinishedAt is { } finished && finished >= log.StartedAt && log.StartedAt > after;

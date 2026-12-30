@@ -1234,7 +1234,7 @@ public sealed class MediaRssService : IMediaRssService
                 .OrderByDescending(l => l.Id).FirstOrDefaultAsync(ct);
             var receipt = await ReadReceiptAsync(c, ct);
             if (receipt != null && latest != null && latest.StartedAt >= ready &&
-                MediaTransferReceipt.IsVerifiedScan(latest, libraryId, receipt.Value.Task.EndTime!.Value))
+                MediaTransferReceipt.IsVerifiedScan(latest, libraryId, receipt.Value.Task.EndTime!.Value, receipt.Value.Payload.MediaTarget!))
             {
                 c.VerifiedRunId = latest.RunId;
                 await _db.SaveChangesAsync(ct);
@@ -1497,7 +1497,7 @@ public sealed class MediaRssService : IMediaRssService
             .ToDictionary(f => prefix + f.Relative, f => f.Size, StringComparer.Ordinal);
         var scan = await _db.MediaScanLogs.AsNoTracking().SingleOrDefaultAsync(l =>
             l.LibraryId == libraryId && l.RunId == c.VerifiedRunId, ct);
-        if (scan == null || !MediaTransferReceipt.IsVerifiedScan(scan, libraryId, receipt.Value.Task.EndTime!.Value))
+        if (scan == null || !MediaTransferReceipt.IsVerifiedScan(scan, libraryId, receipt.Value.Task.EndTime!.Value, receipt.Value.Payload.MediaTarget!))
         {
             await FailAsync(c, MediaRssReasons.IngestVerifyFailed, "scan receipt predates transfer", now, ct);
             return;
@@ -1516,7 +1516,7 @@ public sealed class MediaRssService : IMediaRssService
             var manifest = receipt.Value.Payload.Files.ToDictionary(f => prefix + f.Relative, f => f.Size, StringComparer.Ordinal);
             if (batch?.LibraryId == libraryId && (batch.State == "completed" ||
                 batch.State == "preview" && rows.Count > 0 && rows.All(r => r.State == "skipped" && r.Source == r.Target)) &&
-                MediaTransferReceipt.IsVerifiedScan(scan, libraryId, batch.UpdatedAt) &&
+                MediaTransferReceipt.IsVerifiedScan(scan, libraryId, batch.UpdatedAt, receipt.Value.Payload.MediaTarget!) &&
                 rows.All(r => manifest.TryGetValue(r.Source, out var size) && size == r.Size &&
                     roots.OwnsForMutation(libraryId, r.Target) &&
                     (r.State == "completed" || r.State == "skipped" && r.Source == r.Target)) &&

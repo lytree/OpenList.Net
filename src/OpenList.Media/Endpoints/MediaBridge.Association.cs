@@ -19,7 +19,7 @@ internal static partial class MediaBridgeEndpoints
     internal record Selection(string[] Paths, long? FileId = null, bool FilesOnly = false);
     internal record Confirmation(string PreviewId, string RequestId, string[] Paths);
     private record Candidate(string Path, long Size, long Stamp, string? Reason);
-    private record Plan(long Owner, long LibraryId, string Root, long? FileId, long? Revision,
+    private record Plan(long Owner, long LibraryId, string Root, string RootIdentity, long RootVersion, long? FileId, long? Revision,
         string? Original, Candidate[] Rows, MountScopeSnapshot Scope);
     private static readonly MemoryCache Plans = new(new MemoryCacheOptions { SizeLimit = 128 });
 
@@ -241,7 +241,7 @@ internal static partial class MediaBridgeEndpoints
         else rows = await InspectAsync(lib, input.Paths, old, db, mount, ct);
         var previewId = Guid.NewGuid().ToString("N");
         var expiresAt = DateTimeOffset.UtcNow.AddMinutes(5);
-        Plans.Set(previewId, new Plan(principal.ToUser().Id, id, lib.Path, old?.Id, old?.Revision, old?.Path, rows, scope),
+        Plans.Set(previewId, new Plan(principal.ToUser().Id, id, lib.Path, lib.RootIdentity, lib.RootVersion, old?.Id, old?.Revision, old?.Path, rows, scope),
             new MemoryCacheEntryOptions { Size = 1, AbsoluteExpiration = expiresAt });
         return Resp<object>.Ok(new { previewId, expiresAt, original = old?.Path, rows });
     }
@@ -268,7 +268,7 @@ internal static partial class MediaBridgeEndpoints
         var lib = await db.MediaLibraries.AsNoTracking().SingleOrDefaultAsync(l => l.Id == id, ct);
         if (lib is null) return Resp<object>.Fail("selection changed", RespCodes.Conflict);
         var old = plan.FileId == null ? null : await db.MediaFiles.SingleOrDefaultAsync(f => f.Id == plan.FileId, ct);
-        if (lib.Path != plan.Root || plan.FileId != null && (old == null || old.Path != plan.Original ||
+        if (lib.Path != plan.Root || lib.RootIdentity != plan.RootIdentity || lib.RootVersion != plan.RootVersion || plan.FileId != null && (old == null || old.Path != plan.Original ||
             old.Availability != MediaAvailability.Missing || old.Revision != plan.Revision))
             return Resp<object>.Fail("source changed", 409);
         var roots = await MediaActiveRootResolver.CaptureAsync(db, ct);

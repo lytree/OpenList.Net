@@ -6,6 +6,7 @@ using OpenList.Infrastructure.Data;
 using OpenList.Infrastructure.OfflineDownload;
 using OpenList.Infrastructure.Services;
 using OpenList.Infrastructure.TaskRecovery;
+using OpenList.Media.Domain;
 
 namespace OpenList.Media.Services;
 
@@ -42,9 +43,10 @@ internal sealed class MediaDownloadTargetGuard(IServiceScopeFactory scopes, Moun
             var db = scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
             lease = MediaRootOwnershipLease.TryRead(db) ?? throw new OfflineMediaTargetConflictException();
             var roots = await MediaActiveRootResolver.CaptureAsync(db, ct);
-            var root = libraryId == 0 && roots.IsOutsideAllRoots(path) ? ""
-                : libraryId > 0 && roots.OwnsSubtree(libraryId, path) ? roots.Resolve(path)!.Path
-                : throw new OfflineMediaTargetConflictException();
+            var root = libraryId > 0 ? roots.Resolve(path) : null;
+            if (libraryId == 0 ? !roots.IsOutsideAllRoots(path) :
+                root is null || !MediaRootPath.HasValidIdentity(root.Identity, root.Version) || !roots.OwnsSubtree(libraryId, path))
+                throw new OfflineMediaTargetConflictException();
             var configured = await ConfiguredAsync(db, path, ct);
             var snapshot = mount.CaptureScope(path, configured);
             var identity = mount.UploadIdentity(path);
@@ -52,7 +54,7 @@ internal sealed class MediaDownloadTargetGuard(IServiceScopeFactory scopes, Moun
                 !mount.CanUpload(path) || mount.Root.MountedPaths.Any(p =>
                     p.ToString() != path && MediaActiveRootResolver.ContainsIgnoringCase(path, p.ToString())))
                 throw new OfflineMediaTargetConflictException();
-            var target = new OfflineMediaTarget(libraryId, root, path, identity);
+            var target = new OfflineMediaTarget(libraryId, root?.Path ?? "", path, identity, root?.Identity, root?.Version ?? 0);
             if (expected != null && expected != target) throw new OfflineMediaTargetConflictException();
             var result = new Lease(scope, lease, db, mount, snapshot, target);
             await result.ValidateAsync(ct);
@@ -81,9 +83,8 @@ internal sealed class MediaDownloadTargetGuard(IServiceScopeFactory scopes, Moun
         public async Task ValidateAsync(CancellationToken ct)
         {
             var roots = await MediaActiveRootResolver.CaptureAsync(db, ct);
-            var ownerOk = authorization.LibraryId == 0 ? roots.IsOutsideAllRoots(authorization.TargetPath)
-                : roots.OwnsSubtree(authorization.LibraryId, authorization.TargetPath) &&
-                    roots.Resolve(authorization.TargetPath)?.Path == authorization.RootPath;
+            var ownerOk = roots.OwnsAuthorizedSubtree(authorization.LibraryId, authorization.TargetPath,
+                authorization.RootPath, authorization.RootIdentity, authorization.RootVersion);
             var configured = await ConfiguredAsync(db, authorization.TargetPath, ct);
             if (!ownerOk || mount.ValidateScope(snapshot, configured).State != MountScopeStates.Ok ||
                 mount.UploadIdentity(authorization.TargetPath) != authorization.MountIdentity ||

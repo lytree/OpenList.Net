@@ -67,7 +67,12 @@ export default defineComponent({
                 <UiAlert type="warning" title={tr("hint")} closable={false} />
                 {error.value && <UiAlert type="error" title={error.value} closable={false} />}
                 {state.value ? <>
-                  <div><strong>{tr("primary")}</strong> <span class="ol-mono">{state.value.primary.path}</span></div>
+                  <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
+                    <strong>{tr("primary")}</strong> <span class="ol-mono" style={{ flex: 1 }}>{state.value.primary.path}</span>
+                    {state.value.primary.valid === false
+                      ? <UiTag type="danger">{tr("identity_conflict")}</UiTag>
+                      : state.value.primary.version != null && <span title={state.value.primary.identity}><UiTag type="info">{tr("version")} {state.value.primary.version}</UiTag></span>}
+                  </div>
                   <div><strong>{tr("drafts")}</strong></div>
                   {paths.value.map(path => <div key={path} style={{ display: "flex", alignItems: "center", gap: "8px" }}>
                     <span class="ol-mono" style={{ flex: 1 }}>{path}</span>
@@ -91,7 +96,7 @@ export default defineComponent({
             </UiDialogBody>
             <UiDialogFooter>
               <UiButton disabled={busy.value} onClick={() => emit("close")}>{t("media.cancel")}</UiButton>
-              <UiButton type="primary" loading={busy.value} disabled={!state.value || busy.value || Boolean(input.value)} onClick={stage}>
+              <UiButton type="primary" loading={busy.value} disabled={!state.value || state.value.primary.valid === false || busy.value || Boolean(input.value)} onClick={stage}>
                 {tr(preview.value ? "confirm" : "preview")}
               </UiButton>
             </UiDialogFooter>

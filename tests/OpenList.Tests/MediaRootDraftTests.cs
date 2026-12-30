@@ -56,6 +56,19 @@ public class MediaRootDraftTests
         await Assert.That(before.GetProperty("drafts").GetArrayLength()).IsEqualTo(0);
         await Assert.That(before.GetProperty("primary").GetProperty("path").GetString()).IsEqualTo("/test/first");
         await Assert.That(before.GetProperty("canActivate").GetBoolean()).IsFalse();
+        var primary = before.GetProperty("primary");
+        var identity = primary.GetProperty("identity").GetString();
+        await Assert.That(MediaRootPath.HasValidIdentity(identity, primary.GetProperty("version").GetInt64())).IsTrue();
+        await Assert.That(first.TryGetProperty("rootIdentity", out _)).IsFalse(); // management-only
+        await Assert.That(primary.GetProperty("version").GetInt64()).IsEqualTo(1);
+        var oldVersion = await Api(root + "/preview", new { paths = new[] { "/test/versioned" } });
+        await Api($"media/manage/library/libraries/{id}/update", new { name = "Renamed" });
+        await Assert.That((await Api(root)).GetProperty("primary").GetProperty("version").GetInt64()).IsEqualTo(1);
+        await Api($"media/manage/library/libraries/{id}/update", new { include_regexes = ".*" });
+        var changedRoot = (await Api(root)).GetProperty("primary");
+        await Assert.That(changedRoot.GetProperty("identity").GetString()).IsEqualTo(identity);
+        await Assert.That(changedRoot.GetProperty("version").GetInt64()).IsEqualTo(2);
+        await Api(root + "/confirm", new { previewId = oldVersion.GetProperty("previewId").GetString(), requestId = Guid.NewGuid().ToString("N") }, 409);
         await Api(root + "/preview", new { paths = new[] { "/test/first/child" } }, 409);
         await Api(root + "/preview", new { paths = new[] { "/test/second" } }, 409);
         await Api(root + "/preview", new { paths = new[] { "/test/new", "/test/new/nested" } }, 400);
@@ -120,19 +133,33 @@ public class MediaRootDraftTests
         }
         long id;
         string previous;
+        string firstIdentity;
         await using (var db = Open())
         {
             previous = db.Database.GetMigrations().Last(m => m.EndsWith("_AddMediaLibraryScrapeRules", StringComparison.Ordinal));
             await db.GetService<IMigrator>().MigrateAsync(previous);
-            var lib = new MediaLibrary { Name = "Legacy root", Path = "/synthetic/primary", Private = true };
-            db.MediaLibraries.Add(lib);
-            await db.SaveChangesAsync();
-            id = lib.Id;
+            // The new model intentionally has fields absent from the older schema.
+            // Seed via the actual legacy columns rather than using a newer tracked entity.
+            var now = DateTimeOffset.UtcNow;
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO "x_media_libraries" ("Name","Path","Type","AutoScan","Private","CreatedBy","CreatedAt","UpdatedAt")
+                VALUES ({"Legacy root"},{"/synthetic/primary"},{2},{false},{true},{0L},{now},{now});
+                """);
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO "x_media_libraries" ("Name","Path","Type","AutoScan","Private","CreatedBy","CreatedAt","UpdatedAt")
+                VALUES ({"Another legacy root"},{"/synthetic/other"},{2},{false},{false},{0L},{now},{now});
+                """);
+            id = await db.Database.SqlQueryRaw<long>("SELECT \"Id\" AS \"Value\" FROM \"x_media_libraries\" WHERE \"Path\" = '/synthetic/primary'").SingleAsync();
         }
         await using (var db = Open())
         {
             await db.Database.MigrateAsync();
-            await Assert.That((await db.MediaLibraries.FindAsync(id))!.Path).IsEqualTo("/synthetic/primary");
+            var roots = await db.MediaLibraries.AsNoTracking().OrderBy(l => l.Id).ToListAsync();
+            var primary = roots.Single(l => l.Id == id);
+            firstIdentity = primary.RootIdentity;
+            await Assert.That(primary.Path).IsEqualTo("/synthetic/primary");
+            await Assert.That(roots.All(l => MediaRootPath.HasValidIdentity(l.RootIdentity, l.RootVersion))).IsTrue();
+            await Assert.That(roots.Select(l => l.RootIdentity).Distinct().Count()).IsEqualTo(2);
             await Assert.That(await db.MediaLibraryRootDrafts.CountAsync()).IsEqualTo(0);
             db.MediaLibraryRootDrafts.Add(new() { LibraryId = id, Path = "/synthetic/additional", CreatedAt = DateTimeOffset.UtcNow });
             await db.SaveChangesAsync();
@@ -143,10 +170,14 @@ public class MediaRootDraftTests
         {
             await Assert.That((await db.MediaLibraryRootDrafts.SingleAsync()).LibraryId).IsEqualTo(id);
             await db.GetService<IMigrator>().MigrateAsync(previous);
-            await Assert.That((await db.MediaLibraries.FindAsync(id))!.Private).IsTrue();
+            var legacyPrivate = await db.Database.SqlQueryRaw<bool>("SELECT \"Private\" AS \"Value\" FROM \"x_media_libraries\" WHERE \"Path\" = '/synthetic/primary'").SingleAsync();
+            await Assert.That(legacyPrivate).IsTrue();
             await db.Database.MigrateAsync();
             await Assert.That(await db.MediaLibraryRootDrafts.CountAsync()).IsEqualTo(0);
-            await Assert.That((await db.MediaLibraries.FindAsync(id))!.Path).IsEqualTo("/synthetic/primary");
+            var newRoot = await db.MediaLibraries.AsNoTracking().SingleAsync(l => l.Id == id);
+            await Assert.That(newRoot.Path).IsEqualTo("/synthetic/primary");
+            await Assert.That(MediaRootPath.HasValidIdentity(newRoot.RootIdentity, newRoot.RootVersion)).IsTrue();
+            await Assert.That(newRoot.RootIdentity).IsNotEqualTo(firstIdentity); // rollback removed the identity; no silent reuse
         }
         if (pg == null) File.Delete(sqlite);
         else

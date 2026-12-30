@@ -81,38 +81,40 @@ public sealed class MediaLibraryService : IMediaLibraryService
     public async Task<Resp> UpdateAsync(long id, UpdateMediaLibraryReq req, User user, CancellationToken ct = default)
     {
         if (!user.IsAdmin()) return Resp.Fail("permission denied", 403);
+        var mayChangeCoverage = req.Type is not null || req.IncludeRegexes is not null || req.ExcludeRegexes is not null;
+        using var rootLease = mayChangeCoverage ? MediaRootOwnershipLease.TryWrite(_db) : null;
+        if (mayChangeCoverage && rootLease == null) return Resp.Fail("library roots busy", 409);
         using var libraryLease = MediaLibraryLease.TryAcquire(_db, id);
         if (libraryLease is null) return Resp.Fail("library busy", RespCodes.Conflict);
         var lib = await _db.MediaLibraries.FindAsync([id], ct);
         if (lib is null) return Resp.Fail("library not found", RespCodes.NotFound);
 
+        var nextType = req.Type ?? lib.Type;
+        var nextInclude = req.IncludeRegexes is null ? lib.IncludeRegexes : MediaLibraryFilter.Normalize(req.IncludeRegexes);
+        var nextExclude = req.ExcludeRegexes is null ? lib.ExcludeRegexes : MediaLibraryFilter.Normalize(req.ExcludeRegexes);
+        if (!MediaLibraryFilter.TryCreate(nextInclude, nextExclude, lib.Path, out _, out var filterError))
+            return Resp.Fail(filterError!, RespCodes.BadRequest);
+        if (req.ScrapeRules is not null && MixedScrapeRules.Validate(req.ScrapeRules) is { } ruleError)
+            return Resp.Fail(ruleError, RespCodes.BadRequest);
+        var coverageChanged = nextType != lib.Type || nextInclude != lib.IncludeRegexes || nextExclude != lib.ExcludeRegexes;
+        if (coverageChanged)
+        {
+            if (!MediaRootPath.HasValidIdentity(lib.RootIdentity, lib.RootVersion) || lib.RootVersion == long.MaxValue ||
+                await MediaDownloadTargetGuard.BlocksDeletionAsync(_db, id, ct))
+                return Resp.Fail("root_conflict: effective root has pending or invalid authorization", 409);
+            lib.RootVersion++;
+        }
         if (req.Name is not null) lib.Name = req.Name.Trim();
-        if (req.Type is not null) lib.Type = req.Type.Value;
+        lib.Type = nextType;
         if (req.AutoScan is not null) lib.AutoScan = req.AutoScan.Value;
         if (req.Private is not null) lib.Private = req.Private.Value;
         if (req.MetadataLanguage is not null) lib.MetadataLanguage = req.MetadataLanguage;
-
-        // 名单字段：null = 不修改；空串 = 清除。写入前统一按「合并后的最终值」校验，
-        // 避免只改黑名单时把库里已有的非法白名单一起带进过滤器。
-        var nextInclude = req.IncludeRegexes is null
-            ? lib.IncludeRegexes
-            : MediaLibraryFilter.Normalize(req.IncludeRegexes);
-        var nextExclude = req.ExcludeRegexes is null
-            ? lib.ExcludeRegexes
-            : MediaLibraryFilter.Normalize(req.ExcludeRegexes);
-        if (!MediaLibraryFilter.TryCreate(nextInclude, nextExclude, lib.Path, out _, out var filterError))
-            return Resp.Fail(filterError!, RespCodes.BadRequest);
-        if (req.IncludeRegexes is not null) lib.IncludeRegexes = nextInclude;
-        if (req.ExcludeRegexes is not null) lib.ExcludeRegexes = nextExclude;
-        if (req.ScrapeRules is not null)
-        {
-            if (MixedScrapeRules.Validate(req.ScrapeRules) is { } ruleError)
-                return Resp.Fail(ruleError, RespCodes.BadRequest);
-            lib.ScrapeRulesJson = MixedScrapeRules.Serialize(req.ScrapeRules);
-        }
-
+        lib.IncludeRegexes = nextInclude;
+        lib.ExcludeRegexes = nextExclude;
+        if (req.ScrapeRules is not null) lib.ScrapeRulesJson = MixedScrapeRules.Serialize(req.ScrapeRules);
         lib.UpdatedAt = _time.GetUtcNow();
-        await _db.SaveChangesAsync(ct);
+        try { await _db.SaveChangesAsync(ct); }
+        catch (DbUpdateConcurrencyException) { return Resp.Fail("root_conflict: library root changed", 409); }
         return Resp.Ok();
     }
 

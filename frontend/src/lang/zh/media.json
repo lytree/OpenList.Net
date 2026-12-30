@@ -839,6 +839,8 @@
     "root_title": "存储根",
     "root_hint": "附加存储根目前仅保存草稿，不参与扫描、入库、整理、清理和播放。主根与现有内容不变。",
     "root_primary": "当前主根",
+    "root_version": "根版本",
+    "root_identity_conflict": "根身份待复核",
     "root_drafts": "待启用草稿",
     "root_conflict": "路径冲突",
     "root_remove": "移除草稿",

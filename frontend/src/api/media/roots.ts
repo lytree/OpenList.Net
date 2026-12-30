@@ -9,7 +9,7 @@ export interface RootDraft {
 }
 export interface RootDrafts {
   libraryId: number
-  primary: { key: string; path: string; active: true }
+  primary: { key: string; path: string; active: true; identity?: string; version?: number; valid?: boolean }
   drafts: RootDraft[]
   canActivate: false
 }

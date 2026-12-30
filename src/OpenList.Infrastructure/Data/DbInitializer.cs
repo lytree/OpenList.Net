@@ -204,6 +204,9 @@ public static class DbInitializer
             }
         }
 
+        // Compatibility fallback for older EnsureCreated databases that missed the root migration.
+        await PrimaryRootIdentitySchema.EnsureAsync(db, isPostgres, adoptingLegacy: false, ct);
+
         // 已删除功能的列（2026-11-16 移除多用户语义）。全新库由迁移 RemoveMultiUserColumns 删列，
         // 但两类旧库不会走那条迁移：① `EnsureCreated` 直建的库；② 被 `LegacySchemaAdopter`
         // 一次性盖上「全部迁移已应用」的库。它们仍留着这些列，而 `x_users.Role` / `Permission`

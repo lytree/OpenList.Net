@@ -43,6 +43,10 @@ public sealed class MediaLibrary
     public string Name { get; set; } = string.Empty;
     /// <summary>媒体库根路径（VFS 标准化绝对路径，例如 "/media/movies"）。</summary>
     public string Path { get; set; } = string.Empty;
+    /// <summary>Non-reusable identity of this primary root. The public library DTO deliberately hides it.</summary>
+    [JsonIgnore] public string RootIdentity { get; set; } = Guid.NewGuid().ToString("N");
+    /// <summary>Version of the effective primary-root indexing contract; independent of UI metadata.</summary>
+    [JsonIgnore] public long RootVersion { get; set; } = 1;
     /// <summary>媒体库类型。</summary>
     public MediaLibraryType Type { get; set; } = MediaLibraryType.Mixed;
     /// <summary>是否参与定时增量扫描。</summary>
@@ -102,6 +106,9 @@ public sealed class MediaLibrary
 public sealed class MediaScanLog
 {
     public string? RunId { get; set; }
+    /// <summary>Primary-root identity/version actually traversed; legacy logs deliberately remain null.</summary>
+    [JsonPropertyName("root_identity")] public string? RootIdentity { get; set; }
+    [JsonPropertyName("root_version")] public long? RootVersion { get; set; }
     public string? Scope { get; set; }
     public string? Coverage { get; set; }
     public string? FailureCode { get; set; }

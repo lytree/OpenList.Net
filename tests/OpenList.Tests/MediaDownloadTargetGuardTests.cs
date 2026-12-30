@@ -233,6 +233,7 @@ public class MediaDownloadTargetGuardTests
             await db.SaveChangesAsync();
             var start = transfer.EndTime!.Value.AddSeconds(1);
             db.MediaScanLogs.Add(new MediaScanLog { LibraryId = id, RunId = "qa-receipt-full", Scope = "full",
+                RootIdentity = auth!.RootIdentity, RootVersion = auth.RootVersion,
                 Coverage = "complete", StartedAt = start, FinishedAt = start.AddSeconds(1) });
             db.MediaFiles.Add(new MediaFile { ItemId = item.Id, Path = req.Path + "/sample.mp4", Size = 3,
                 Availability = MediaAvailability.Available, LastVerifiedRunId = "qa-receipt-full" });
@@ -275,6 +276,81 @@ public class MediaDownloadTargetGuardTests
     }
 
     [Test]
+    public async Task Persisted_Root_Version_Protects_Original_Grants_And_Actual_Scan_Proof()
+    {
+        await using var factory = new TestWebAppFactory();
+        using var client = factory.CreateClient();
+        await factory.SeedStorageAsync();
+        await factory.WriteFileAsync("version/show/sample.mp4", [1,2,3]);
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+        var libraries = scope.ServiceProvider.GetRequiredService<IMediaLibraryService>();
+        var guard = scope.ServiceProvider.GetRequiredService<IOfflineMediaTargetGuard>();
+        var actor = User.System("version-qa");
+        var response = await libraries.CreateAsync(new() { Name = "Root", Path = "/test/version", AutoScan = false }, actor);
+        await Assert.That(response.Code).IsEqualTo(200);
+        var id = response.Data!.Id;
+        OfflineMediaTarget old;
+        using (var grant = await guard.CaptureAsync(id, "/test/version/show", default)) old = grant.Authorization;
+        await Assert.That(MediaRootPath.HasValidIdentity(old.RootIdentity, old.RootVersion)).IsTrue();
+        await Assert.That(old.RootVersion).IsEqualTo(1L);
+        await Assert.That((await libraries.UpdateAsync(id, new() { Name = "Renamed" }, actor)).Code).IsEqualTo(200);
+        await using (var read = factory.Services.CreateAsyncScope())
+        {
+            var persisted = await read.ServiceProvider.GetRequiredService<OpenListDbContext>().MediaLibraries.AsNoTracking().SingleAsync(l => l.Id == id);
+            await Assert.That(persisted.RootIdentity).IsEqualTo(old.RootIdentity);
+            await Assert.That(persisted.RootVersion).IsEqualTo(old.RootVersion);
+        }
+
+        var pending = new BackgroundTask { Id = "root-version-pending", Type = TaskType.Aria2Down, State = TaskState.Pending,
+            Payload = TaskRecoveryJson.Serialize(new OfflineDownloadPayload { DestPath = old.TargetPath, MediaTarget = old }) };
+        db.BackgroundTasks.Add(pending);
+        await db.SaveChangesAsync();
+        await Assert.That((await libraries.UpdateAsync(id, new() { IncludeRegexes = ".*" }, actor)).Code).IsEqualTo(409);
+        pending.State = TaskState.Succeeded;
+        pending.EndTime = DateTimeOffset.UtcNow;
+        await db.SaveChangesAsync();
+        await Assert.That((await libraries.UpdateAsync(id, new() { IncludeRegexes = ".*" }, actor)).Code).IsEqualTo(200);
+        await Assert.ThrowsAsync<OfflineMediaTargetConflictException>(() => guard.AcquireAsync(pending.Id, old.TargetPath, old, default));
+        var legacy = old with { RootIdentity = null, RootVersion = 0 };
+        await Assert.ThrowsAsync<OfflineMediaTargetConflictException>(() => guard.AcquireAsync(pending.Id, old.TargetPath, legacy, default));
+        OfflineMediaTarget current;
+        using (var grant = await guard.CaptureAsync(id, old.TargetPath, default))
+        {
+            current = grant.Authorization;
+            await Assert.That(current.RootIdentity).IsEqualTo(old.RootIdentity);
+            await Assert.That(current.RootVersion).IsEqualTo(2L);
+        }
+
+        var scanner = scope.ServiceProvider.GetRequiredService<IMediaScanService>();
+        await Assert.That((await scanner.StartAsync(id, actor)).Code).IsEqualTo(200);
+        MediaScanLog? completed = null;
+        for (var i = 0; i < 200; i++)
+        {
+            using var read = factory.Services.CreateScope();
+            completed = await read.ServiceProvider.GetRequiredService<OpenListDbContext>().MediaScanLogs.AsNoTracking()
+                .Where(l => l.LibraryId == id && l.FinishedAt != null).OrderByDescending(l => l.Id).FirstOrDefaultAsync();
+            if (completed != null) break;
+            await Task.Delay(100);
+        }
+        await Assert.That(completed).IsNotNull();
+        await Assert.That(completed!.Coverage).IsEqualTo("complete");
+        await Assert.That(completed.RootIdentity).IsEqualTo(current.RootIdentity);
+        await Assert.That(completed.RootVersion).IsEqualTo(current.RootVersion);
+        await Assert.That(MediaTransferReceipt.IsVerifiedScan(completed, id, completed.StartedAt.AddSeconds(-1), current)).IsTrue();
+        await Assert.That(MediaTransferReceipt.IsVerifiedScan(completed, id, completed.StartedAt.AddSeconds(-1), old)).IsFalse();
+
+        // Explicit deletion/re-creation at the same path must never confer the prior root identity.
+        for (var i = 0; i < 50 && (await scanner.GetProgressAsync(id)).Data?.State == "running"; i++) await Task.Delay(100);
+        await Assert.That((await libraries.DeleteAsync(id, actor)).Code).IsEqualTo(200);
+        var recreated = (await libraries.CreateAsync(new() { Name = "Recreated", Path = "/test/version", AutoScan = false }, actor)).Data!;
+        using var replacement = await guard.CaptureAsync(recreated.Id, current.TargetPath, default);
+        await Assert.That(replacement.Authorization.RootIdentity).IsNotEqualTo(current.RootIdentity);
+        await Assert.That(replacement.Authorization.RootVersion).IsEqualTo(1L);
+        await Assert.That(await File.ReadAllBytesAsync(factory.ResolvePath("version/show/sample.mp4"))).IsEquivalentTo(new byte[] {1,2,3});
+    }
+
+    [Test]
     public async Task PersistedReservationsRoundTripOnConfiguredProvider()
     {
         var sqlite = Path.Combine(Path.GetTempPath(), $"qa-media-target-{Guid.NewGuid():N}.sqlite");
@@ -311,7 +387,7 @@ public class MediaDownloadTargetGuardTests
                     Payload = TaskRecoveryJson.Serialize(new OfflineTransferPayload
                     {
                         DestPath = "/qa/parent/movie",
-                        MediaTarget = new OfflineMediaTarget(library, "/qa/parent", "/qa/parent/movie", "synthetic")
+                        MediaTarget = new OfflineMediaTarget(library, "/qa/parent", "/qa/parent/movie", "synthetic", lib.RootIdentity, lib.RootVersion)
                     })
                 });
                 await db.SaveChangesAsync();

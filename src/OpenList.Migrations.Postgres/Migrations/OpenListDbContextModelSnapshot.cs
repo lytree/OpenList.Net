@@ -1514,6 +1514,16 @@ namespace OpenList.Migrations.Postgres.Migrations
                         .HasColumnType("boolean")
                         .HasJsonPropertyName("private");
 
+                    b.Property<string>("RootIdentity")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<long>("RootVersion")
+                        .IsConcurrencyToken()
+                        .HasColumnType("bigint");
+
                     b.Property<string>("ScrapeRulesJson")
                         .HasColumnType("text");
 
@@ -1533,6 +1543,9 @@ namespace OpenList.Migrations.Postgres.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("Path")
+                        .IsUnique();
+
+                    b.HasIndex("RootIdentity")
                         .IsUnique();
 
                     b.ToTable("x_media_libraries", (string)null);
@@ -2227,6 +2240,14 @@ namespace OpenList.Migrations.Postgres.Migrations
 
                     b.Property<int>("ReviewCount")
                         .HasColumnType("integer");
+
+                    b.Property<string>("RootIdentity")
+                        .HasColumnType("text")
+                        .HasJsonPropertyName("root_identity");
+
+                    b.Property<long?>("RootVersion")
+                        .HasColumnType("bigint")
+                        .HasJsonPropertyName("root_version");
 
                     b.Property<string>("RunId")
                         .HasColumnType("text");

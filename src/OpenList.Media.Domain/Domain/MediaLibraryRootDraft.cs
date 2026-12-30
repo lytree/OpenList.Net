@@ -15,6 +15,9 @@ public sealed class MediaLibraryRootDraft
 /// <summary>Canonical, ordinal VFS path boundaries shared by future root consumers.</summary>
 public static class MediaRootPath
 {
+    public static bool HasValidIdentity(string? identity, long version) =>
+        version > 0 && Guid.TryParseExact(identity, "N", out var id) && id != Guid.Empty;
+
     public static bool TryNormalize(string? path, out string normalized)
     {
         normalized = "";

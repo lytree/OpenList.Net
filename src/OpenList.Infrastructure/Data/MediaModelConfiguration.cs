@@ -27,6 +27,9 @@ internal static class MediaModelConfiguration
             e.ToTable(prefix + "media_libraries");
             e.HasKey(l => l.Id);
             e.HasIndex(l => l.Path).IsUnique();
+            e.Property(l => l.RootIdentity).HasMaxLength(32).IsConcurrencyToken();
+            e.HasIndex(l => l.RootIdentity).IsUnique();
+            e.Property(l => l.RootVersion).IsConcurrencyToken();
             e.Ignore(l => l.ScrapeRules);
         });
         b.Entity<MediaLibraryRootDraft>(e =>
