@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace OpenList.Media.Domain;
 
 public sealed class MediaOperation
@@ -10,6 +12,8 @@ public sealed class MediaOperation
     public long? FileId { get; set; }
     public string? Source { get; set; }
     public string? Target { get; set; }
+    /// <summary>Original preview root binding for file operations. Never backfill from current paths.</summary>
+    [JsonIgnore] public string? RootBindingJson { get; set; }
     public long Size { get; set; }
     public long Stamp { get; set; }
     public string? Error { get; set; }

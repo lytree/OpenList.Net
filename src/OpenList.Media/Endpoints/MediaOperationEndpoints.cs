@@ -118,9 +118,16 @@ internal static class MediaOperationEndpoints
         }
         if (!Safe(target) || !roots.OwnsForMutation(id, target) || !mount.Root.FileExists(new UPath(source)) || Occupied(mount, target))
             return Resp<MediaOperation>.Fail("Missing source or occupied target", 409);
-        var job = new MediaOperation { LibraryId = id, Kind = request.FileId is null ? "restore" : "rename",
+        var restore = request.FileId is null;
+        string[] libraryPaths = restore ? [target] : [source, target];
+        var binding = await MediaRootOperationBinding.CaptureAsync(db, mount, id, restore, libraryPaths, ct);
+        if (binding == null) return Resp<MediaOperation>.Fail(MediaRootOperationBinding.Conflict, 409);
+        var job = new MediaOperation { LibraryId = id, Kind = restore ? "restore" : "rename",
             Source = source, Target = target, FileId = request.FileId, State = "preview",
+            RootBindingJson = binding.Encode(),
             Size = mount.Root.GetFileLength(new UPath(source)), Stamp = mount.Root.GetLastWriteTime(new UPath(source)).Ticks };
+        if (!await MediaRootOperationBinding.MatchesAsync(db, mount, id, job.RootBindingJson, restore, libraryPaths, ct))
+            return Resp<MediaOperation>.Fail(MediaRootOperationBinding.Conflict, 409);
         db.Add(job);
         await db.SaveChangesAsync(ct);
         return Resp<MediaOperation>.Ok(job);
@@ -186,6 +193,11 @@ internal static class MediaOperationEndpoints
                 !await MediaRootOperationGuard.TrashSafeAsync(db, mount, roots, trash, ct)
                 : !roots.OwnsForMutation(job.LibraryId, job.Source!)))
             return Resp.Fail("Paths changed (root_conflict)", 409);
+        var restore = job.Kind == "restore";
+        string[] libraryPaths = restore ? [job.Target!] : [job.Source!, job.Target!];
+        Task<bool> BoundAsync(CancellationToken token) => MediaRootOperationBinding.MatchesAsync(
+            db, mount, job.LibraryId, job.RootBindingJson, restore, libraryPaths, token);
+        if (!await BoundAsync(ct)) return Resp.Fail(MediaRootOperationBinding.Conflict, 409);
         async Task<List<ConfiguredMount>> MountsAsync() => await db.Storages.AsNoTracking()
             .Where(s => !s.Disabled).Select(s => new ConfiguredMount(s.Id, s.MountPath)).ToListAsync(ct);
         var mounts = await MountsAsync();
@@ -205,29 +217,58 @@ internal static class MediaOperationEndpoints
         {
             dir += "/" + part;
             if (mount.Root.DirectoryExists(new UPath(dir))) continue;
+            if (!await BoundAsync(ct) ||
+                !(restore && undo ? MediaRootPath.Contains(trash, dir) : roots.OwnsForMutation(job.LibraryId, dir)))
+                return Resp.Fail(MediaRootOperationBinding.Conflict, 409);
             var created = await fs.MkdirAsync(dir, actor, ct);
             if (created.Code != 200) return created;
+            if (!await BoundAsync(CancellationToken.None)) return Resp.Fail(MediaRootOperationBinding.Conflict, 409);
         }
         mounts = await MountsAsync();
-        if (mount.ValidateScope(sourceScope, mounts).State != MountScopeStates.Ok ||
+        if (!await BoundAsync(ct) || mount.ValidateScope(sourceScope, mounts).State != MountScopeStates.Ok ||
             mount.ValidateScope(targetScope, mounts).State != MountScopeStates.Ok ||
             job.Kind == "restore" && !await MediaRootOperationGuard.TrashSafeAsync(db, mount, roots, trash, ct))
             return Resp.Fail("source_unavailable", 409);
         job.State = "running";
         job.Owner = MediaOperationRecovery.Owner;
         await db.SaveChangesAsync(ct);
-        var result = await fs.RenameAsync(from, to, actor, CancellationToken.None);
-        if (result.Code == 200)
+        Resp result;
+        if (!await BoundAsync(CancellationToken.None))
         {
-            if (file is not null) file.Path = to;
-            job.Stamp = mount.Root.GetLastWriteTime(new UPath(to)).Ticks;
-            job.State = undo ? "undone" : "completed";
-            job.Error = null;
+            result = Resp.Fail(MediaRootOperationBinding.Conflict, 409);
+            job.State = "interrupted";
+            job.Error = result.Message;
         }
         else
         {
-            job.State = undo ? "completed" : "failed";
-            job.Error = result.Message;
+            result = await fs.RenameAsync(from, to, actor, CancellationToken.None);
+            if (!await BoundAsync(CancellationToken.None))
+            {
+                result = Resp.Fail("root_conflict; move outcome requires manual verification", 409);
+                job.State = "interrupted";
+                job.Error = result.Message;
+            }
+            else if (result.Code == 200)
+            {
+                try
+                {
+                    job.Stamp = mount.Root.GetLastWriteTime(new UPath(to)).Ticks;
+                    if (file is not null) file.Path = to;
+                    job.State = undo ? "undone" : "completed";
+                    job.Error = null;
+                }
+                catch (Exception)
+                {
+                    result = Resp.Fail("move result requires manual verification", 409);
+                    job.State = "interrupted";
+                    job.Error = result.Message;
+                }
+            }
+            else
+            {
+                job.State = undo ? "completed" : "failed";
+                job.Error = result.Message;
+            }
         }
         job.Updated = DateTimeOffset.UtcNow;
         await db.SaveChangesAsync(CancellationToken.None);

@@ -21,7 +21,8 @@ public sealed partial class MediaCleanupService
     {
         public MissingTarget Target => new(TargetType, TargetId, Revision);
     }
-    private record Preview(long User, long Library, string Action, Row[] Rows, MountScopeSnapshot Scope);
+    private record Preview(long User, long Library, string Action, Row[] Rows, MountScopeSnapshot Scope,
+        string? RootBinding);
     private record Outcome(long TargetId, string Status, string? Reason = null);
     private static readonly MemoryCache Previews = new(new MemoryCacheOptions { SizeLimit = 256 });
     private static readonly SemaphoreSlim Decisions = new(1);
@@ -37,6 +38,8 @@ public sealed partial class MediaCleanupService
         var roots = await MediaActiveRootResolver.CaptureAsync(_db, ct);
         var latest = await _db.MediaScanLogs.AsNoTracking().Where(l => l.LibraryId == library)
             .OrderByDescending(l => l.Id).FirstOrDefaultAsync(ct);
+        var binding = await MediaRootOperationBinding.CaptureAsync(_db, _mount, library, false, [], ct);
+        var rootVerified = binding?.HasScanProof(latest) == true;
         foreach (var batch in items.Chunk(250))
         {
             var ids = batch.Select(i => i.Id).ToArray();
@@ -54,12 +57,13 @@ public sealed partial class MediaCleanupService
                     var affected = whole ? all : [f];
                     var owned = (!whole || roots.OwnsForMutation(library, item.DirectoryPath)) &&
                         affected.All(x => roots.OwnsForMutation(library, x.Path));
-                    var verified = latest is { Scope: "full", Coverage: "complete", RunId: not null }
-                        && affected.All(x => x.LastVerifiedRunId == latest.RunId);
+                    var verified = rootVerified && latest != null &&
+                        affected.All(x => x.LastVerifiedRunId == latest.RunId);
                     result.Add(new Row(whole ? "item" : "file", whole ? item.Id : f.Id,
                         whole ? all.Sum(x => x.Revision) : f.Revision, item.Id, whole ? item.DirectoryPath : f.Path,
                         f.LastVerifiedRunId, !owned ? "review" : verdict.Disposition.ToString().ToLowerInvariant(),
-                        !owned ? [.. verdict.Reasons, "root_conflict"] : verdict.Reasons,
+                        !owned ? [.. verdict.Reasons, "root_conflict"]
+                            : !rootVerified ? [.. verdict.Reasons, "root_proof_missing"] : verdict.Reasons,
                         !owned || !verified || verdict.Disposition == MediaRetentionDisposition.Protected ? [] : ["keep", "remove"],
                         whole ? all.Length : 1));
                     if (whole) break;
@@ -77,8 +81,13 @@ public sealed partial class MediaCleanupService
         return Resp<object>.Ok(new { total = rows.Count, content = rows.Skip((page - 1) * perPage).Take(perPage) });
     }
 
-    private async Task<List<ConfiguredMount>> MountsAsync(CancellationToken ct) =>
-        await _db.Storages.AsNoTracking().Where(s => !s.Disabled).Select(s => new ConfiguredMount(s.Id, s.MountPath)).ToListAsync(ct);
+    private async Task<List<ConfiguredMount>> MountsAsync(CancellationToken ct)
+    {
+        var rows = await _db.Storages.AsNoTracking().Where(s => !s.Disabled)
+            .Select(s => new { s.Id, s.MountPath, s.Driver, s.Addition }).ToListAsync(ct);
+        return rows.Select(s => new ConfiguredMount(s.Id, s.MountPath,
+            OpenList.Infrastructure.Services.MountService.ConfiguredIdentity(s.Id, s.MountPath, s.Driver, s.Addition))).ToList();
+    }
 
     internal async Task<Resp<object>> PreviewAsync(MissingRequest req, long user, CancellationToken ct)
     {
@@ -87,12 +96,13 @@ public sealed partial class MediaCleanupService
         var lib = await _db.MediaLibraries.AsNoTracking().SingleOrDefaultAsync(l => l.Id == req.LibraryId, ct);
         if (lib == null) return Resp<object>.Fail("library not found", 404);
         var scope = _mount.CaptureScope(lib.Path, await MountsAsync(ct));
+        var binding = await MediaRootOperationBinding.CaptureAsync(_db, _mount, req.LibraryId, false, [], ct);
         var rows = (await RowsAsync(req.LibraryId, null, ct)).Where(r => req.Targets.Contains(r.Target)).ToArray();
         if (rows.Length != req.Targets.Length || rows.Select(r => r.Disposition).Distinct().Count() != 1)
             return Resp<object>.Fail("selection changed", 409);
         var previewId = Guid.NewGuid().ToString("N");
         var expiresAt = DateTimeOffset.UtcNow.AddMinutes(5);
-        Previews.Set(previewId, new Preview(user, req.LibraryId, req.Action, rows, scope),
+        Previews.Set(previewId, new Preview(user, req.LibraryId, req.Action, rows, scope, binding?.Encode()),
             new MemoryCacheEntryOptions { Size = 1, AbsoluteExpiration = expiresAt });
         return Resp<object>.Ok(new { previewId, expiresAt, rows, executable = rows.Count(r => r.AllowedActions.Contains(req.Action)) });
     }
@@ -132,6 +142,8 @@ public sealed partial class MediaCleanupService
             foreach (var f in files.Where(f => f.Availability == MediaAvailability.Missing &&
                 roots.OwnsForMutation(req.LibraryId, f.Path)))
                 if (FileExists(f.Path)) restored.Add(f.Id);
+            var bound = await MediaRootOperationBinding.MatchesAsync(_db, _mount, req.LibraryId,
+                preview.RootBinding, false, [], ct);
             var readable = SourceRootExists(lib.Path) && preview.Scope.State == MountScopeStates.Ok &&
                 _mount.ValidateScope(preview.Scope, await MountsAsync(ct)).State == MountScopeStates.Ok;
             var current = await RowsAsync(req.LibraryId, ids, ct);
@@ -140,11 +152,15 @@ public sealed partial class MediaCleanupService
             {
                 var fresh = current.FirstOrDefault(r => r.Target == row.Target);
                 var affected = files.Where(f => f.ItemId == row.ItemId && (row.TargetType == "item" || f.Id == row.TargetId)).ToArray();
-                string? reason = fresh?.Reasons.Contains("root_conflict") == true ||
+                string? reason = !bound || fresh?.Reasons.Contains("root_conflict") == true ||
                     affected.Any(f => !roots.OwnsForMutation(req.LibraryId, f.Path)) ? "root_conflict"
                     : !readable ? "source_unavailable" : affected.Any(f => restored.Contains(f.Id)) ? "restored"
                     : fresh == null || fresh.Path != row.Path || fresh.LastVerifiedRunId != row.LastVerifiedRunId ? "changed"
                     : !fresh.AllowedActions.Contains(req.Action) || row.Disposition != fresh.Disposition ? "protected_or_stale" : null;
+                if (reason == null && !await MediaRootOperationBinding.MatchesAsync(_db, _mount, req.LibraryId,
+                    preview.RootBinding, false, affected.Select(f => f.Path).ToArray(), ct))
+                    reason = "root_conflict";
+                if (reason == null && affected.Any(f => FileExists(f.Path))) reason = "restored";
                 if (reason != null) { outcomes.Add(new(row.TargetId, "skipped", reason)); continue; }
                 await tx.CreateSavepointAsync("missing_row", ct);
                 try

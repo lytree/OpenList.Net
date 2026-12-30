@@ -14,7 +14,8 @@ public sealed partial class MediaCleanupService
 {
     private record CopyRow(long Id, long Revision, long Item, string Title, long Library, string Path, long Size, string? Trash);
     private record Verified(long User, CopyRow Keep, CopyRow Remove, string Signature, string Hash,
-        MountScopeSnapshot KeepScope, MountScopeSnapshot RemoveScope, DateTimeOffset Expires);
+        MountScopeSnapshot KeepScope, MountScopeSnapshot RemoveScope,
+        string KeepBinding, string RemoveBinding, DateTimeOffset Expires);
 
     private bool LocalCandidate(string path) => OperatingSystem.IsWindows() &&
         _mount.FindDriverForPath(path) is IFileSystemLocalPath { } driver &&
@@ -78,6 +79,19 @@ public sealed partial class MediaCleanupService
             if (!string.IsNullOrWhiteSpace(b.Trash) &&
                 !await MediaRootOperationGuard.TrashSafeAsync(_db, _mount, roots, b.Trash, ct))
                 return Resp<object>.Fail("unsafe trash directory",409);
+            var keepBinding = await MediaRootOperationBinding.CaptureAsync(_db, _mount, a.Library, false, [a.Path], ct);
+            var removeBinding = await MediaRootOperationBinding.CaptureAsync(_db, _mount, b.Library,
+                !string.IsNullOrWhiteSpace(b.Trash), [b.Path], ct);
+            if (keepBinding == null || removeBinding == null)
+                return Resp<object>.Fail(MediaRootOperationBinding.Conflict,409);
+            var keepBindingJson = keepBinding.Encode();
+            var removeBindingJson = removeBinding.Encode();
+            if (preview != null && (preview.KeepBinding != keepBindingJson || preview.RemoveBinding != removeBindingJson))
+                return Resp<object>.Fail(MediaRootOperationBinding.Conflict,409);
+            async Task<bool> Bound(CancellationToken token) =>
+                await MediaRootOperationBinding.MatchesAsync(_db, _mount, a.Library, keepBindingJson, false, [a.Path], token) &&
+                await MediaRootOperationBinding.MatchesAsync(_db, _mount, b.Library, removeBindingJson,
+                    !string.IsNullOrWhiteSpace(b.Trash), [b.Path], token);
             var mounts = await MountsAsync(ct);
             var sa = preview?.KeepScope ?? _mount.CaptureScope(a.Path,mounts);
             var sb = preview?.RemoveScope ?? _mount.CaptureScope(b.Path,mounts);
@@ -100,12 +114,12 @@ public sealed partial class MediaCleanupService
             if (hash != duplicate.Hash(ct) || preview != null && hash != preview.Hash)
                 return Resp<object>.Fail("全文校验不一致",409);
             mounts = await MountsAsync(ct);
-            if (!Valid()) throw new IOException();
+            if (!Valid() || !await Bound(ct)) return Resp<object>.Fail(MediaRootOperationBinding.Conflict,409);
             if (preview == null)
             {
                 var token = Guid.NewGuid().ToString("N");
                 var expires = DateTimeOffset.UtcNow.AddMinutes(5);
-                Previews.Set("copy:"+token,new Verified(user.Id,a,b,signature,hash,sa,sb,expires),
+                Previews.Set("copy:"+token,new Verified(user.Id,a,b,signature,hash,sa,sb,keepBindingJson,removeBindingJson,expires),
                     new MemoryCacheEntryOptions { Size = 1, AbsoluteExpiration = expires });
                 var unaffected = await _db.MediaFiles.Where(f => f.ItemId == b.Item && f.Id != b.Id).Select(f => f.Path).ToListAsync(ct);
                 return Resp<object>.Ok(new {token, keep = a, remove = b, unaffected, permanent = trash == null});
@@ -115,12 +129,16 @@ public sealed partial class MediaCleanupService
             if (file.Revision != b.Revision || file.Path != b.Path || file.ItemId != b.Item) throw new IOException();
             var dest = trash == null ? null : Path.Combine(trash,req.Token+"-"+Path.GetFileName(remove));
             var receipt = new MediaDecision { UserId = user.Id, RequestId = key,
-                Input = JsonSerializer.Serialize(new {a,b,hash}), Result = "review" };
+                Input = JsonSerializer.Serialize(new {a,b,hash,keepBinding=keepBindingJson,removeBinding=removeBindingJson}), Result = "review" };
             _db.Add(receipt);
             await _db.SaveChangesAsync(ct);
             Previews.Remove(key);
+            if (!await Bound(CancellationToken.None))
+                return Resp<object>.Fail(MediaRootOperationBinding.Conflict,409);
             duplicate.Remove(dest);
             duplicate.Dispose();
+            if (!await Bound(CancellationToken.None))
+                return Resp<object>.Fail("root_conflict; removal outcome requires manual verification",409);
             file.Availability = MediaAvailability.Missing;
             file.MissingSince = DateTimeOffset.UtcNow;
             file.Revision++;

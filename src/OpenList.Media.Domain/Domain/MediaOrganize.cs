@@ -26,6 +26,9 @@ public sealed class MediaOrganizeBatch
     /// <summary>生成计划时的范围快照（JSON，记录仅选中的条目 / 文件 id；空表示整库）。</summary>
     public string? ScopeJson { get; set; }
 
+    /// <summary>Original root and physical mount binding for this preview; old plans remain unbound.</summary>
+    [JsonIgnore] public string? RootBindingJson { get; set; }
+
     /// <summary>修订号：每次状态变化递增，确认 / 撤销必须带当前修订号。</summary>
     public int Revision { get; set; } = 1;
 

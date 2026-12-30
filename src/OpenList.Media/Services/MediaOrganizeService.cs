@@ -98,6 +98,9 @@ public sealed class MediaOrganizeService : IMediaOrganizeService
         var libRoot = NormalizeDir(lib.Path);
         if (!IsSafePath(lib.Path) || libRoot.Length == 0 && lib.Path != "/")
             return Resp<OrganizeBatchView>.Fail("invalid library path", RespCodes.BadRequest);
+        var binding = await MediaRootOperationBinding.CaptureAsync(_db, _mount, libraryId, false, [], ct);
+        if (binding == null) return Resp<OrganizeBatchView>.Fail(MediaRootOperationBinding.Conflict, RespCodes.Conflict);
+        var bindingJson = binding.Encode();
 
         // 范围：先校验请求里出现的 id 都属于该库（越权 / 不存在直接拒绝）。
         var candidates = await (
@@ -184,6 +187,10 @@ public sealed class MediaOrganizeService : IMediaOrganizeService
         await Gate.WaitAsync(ct);
         try
         {
+            if (!await MediaRootOperationBinding.MatchesAsync(_db, _mount, libraryId, bindingJson, false,
+                drafts.Where(d => d.State is "ready" or "skipped").SelectMany(d => d.Items)
+                    .SelectMany(i => new[] { i.Source, i.Target }).ToArray(), ct))
+                return Resp<OrganizeBatchView>.Fail(MediaRootOperationBinding.Conflict, RespCodes.Conflict);
             var now = DateTimeOffset.UtcNow;
             var previous = await _db.Set<MediaOrganizeBatch>()
                 .Where(b => b.LibraryId == libraryId && b.State == "preview").ToListAsync(ct);
@@ -209,6 +216,7 @@ public sealed class MediaOrganizeService : IMediaOrganizeService
                 Preset = preset,
                 Pattern = pattern,
                 ScopeJson = scopeJson,
+                RootBindingJson = bindingJson,
                 Revision = 1,
                 State = "preview",
                 CreatedAt = now,
@@ -666,6 +674,8 @@ public sealed class MediaOrganizeService : IMediaOrganizeService
 
             var lib = await _db.MediaLibraries.AsNoTracking().FirstOrDefaultAsync(l => l.Id == batch.LibraryId, ct);
             if (lib is null) return Resp<OrganizeBatchView>.Fail("library not found", RespCodes.NotFound);
+            if (!await BindingMatchesAsync(batch, [], ct))
+                return Resp<OrganizeBatchView>.Fail(MediaRootOperationBinding.Conflict, RespCodes.Conflict);
 
             var selectedIds = request.GroupIds.Distinct().ToHashSet();
             if (selectedIds.Any(id => groups.All(g => g.Id != id)))
@@ -707,6 +717,9 @@ public sealed class MediaOrganizeService : IMediaOrganizeService
                 await _db.SaveChangesAsync(ct);
 
                 var reason = await RecheckGroupAsync(group, groupItems, mediaFiles, roots, batch.LibraryId, ct);
+                if (reason == null && !await BindingMatchesAsync(batch,
+                    groupItems.SelectMany(i => new[] { i.Source, i.Target }).ToArray(), ct))
+                    reason = (MediaOrganizeReasons.OutOfBounds, MediaRootOperationBinding.Conflict);
                 if (reason is not null)
                 {
                     var (failReason, failDetail) = reason.Value;
@@ -726,17 +739,18 @@ public sealed class MediaOrganizeService : IMediaOrganizeService
                 }
 
                 // 建目标目录（幂等）；失败则整组不执行。
-                var mkdirError = await EnsureDirectoriesAsync(groupItems, ct);
+                var mkdirError = await EnsureDirectoriesAsync(batch, groupItems, ct);
                 if (mkdirError is not null)
                 {
                     group.State = "failed";
-                    group.Reason = MediaOrganizeReasons.MkdirFailed;
+                    group.Reason = mkdirError.StartsWith("root_conflict", StringComparison.Ordinal)
+                        ? MediaOrganizeReasons.OutOfBounds : MediaOrganizeReasons.MkdirFailed;
                     group.Detail = Truncate(mkdirError, 1024);
                     group.UpdatedAt = DateTimeOffset.UtcNow;
                     foreach (var item in groupItems)
                     {
                         item.State = "stopped";
-                        item.Error = MediaOrganizeReasons.MkdirFailed;
+                        item.Error = group.Reason;
                         item.UpdatedAt = DateTimeOffset.UtcNow;
                     }
                     await _db.SaveChangesAsync(ct);
@@ -758,14 +772,25 @@ public sealed class MediaOrganizeService : IMediaOrganizeService
                     item.UpdatedAt = DateTimeOffset.UtcNow;
                     await _db.SaveChangesAsync(ct); // 写入意图先落库，崩溃后据此对账
 
-                    var moved = await _fs.RenameAsync(item.Source, item.Target, Actor, CancellationToken.None);
+                    Resp moved;
+                    if (!await BindingMatchesAsync(batch, [item.Source, item.Target], CancellationToken.None))
+                        moved = Resp.Fail(MediaRootOperationBinding.Conflict, RespCodes.Conflict);
+                    else
+                    {
+                        moved = await _fs.RenameAsync(item.Source, item.Target, Actor, CancellationToken.None);
+                        // If a live mount changes during I/O, don't claim that the old indexed
+                        // source moved to this newly mounted destination. Preserve for review.
+                        if (!await BindingMatchesAsync(batch, [item.Source, item.Target], CancellationToken.None))
+                            moved = Resp.Fail("root_conflict; move outcome requires manual verification", RespCodes.Conflict);
+                    }
                     if (moved.Code != 200)
                     {
                         item.State = "failed";
                         item.Error = Truncate(string.IsNullOrWhiteSpace(moved.Message) ? MediaOrganizeReasons.UndoFailed : moved.Message, 300);
                         item.UpdatedAt = DateTimeOffset.UtcNow;
                         group.State = "failed";
-                        group.Reason = "move_failed";
+                        group.Reason = moved.Message?.StartsWith("root_conflict", StringComparison.Ordinal) == true
+                            ? MediaOrganizeReasons.OutOfBounds : "move_failed";
                         group.Detail = Truncate(moved.Message, 1024);
                         group.UpdatedAt = DateTimeOffset.UtcNow;
                         await _db.SaveChangesAsync(ct);
@@ -877,7 +902,10 @@ public sealed class MediaOrganizeService : IMediaOrganizeService
         return null;
     }
 
-    private async Task<string?> EnsureDirectoriesAsync(List<MediaOrganizeItem> items, CancellationToken ct)
+    private Task<bool> BindingMatchesAsync(MediaOrganizeBatch batch, IReadOnlyCollection<string> paths, CancellationToken ct) =>
+        MediaRootOperationBinding.MatchesAsync(_db, _mount, batch.LibraryId, batch.RootBindingJson, false, paths, ct);
+
+    private async Task<string?> EnsureDirectoriesAsync(MediaOrganizeBatch batch, List<MediaOrganizeItem> items, CancellationToken ct)
     {
         var dirs = items
             .Where(i => !string.IsNullOrEmpty(i.Target))
@@ -889,8 +917,10 @@ public sealed class MediaOrganizeService : IMediaOrganizeService
             if (string.IsNullOrEmpty(dir) || _mount.Root.DirectoryExists(new UPath(dir))) continue;
             try
             {
+                if (!await BindingMatchesAsync(batch, [dir], ct)) return MediaRootOperationBinding.Conflict;
                 var result = await _fs.MkdirAsync(dir, Actor, ct);
                 if (result.Code != 200) return result.Message;
+                if (!await BindingMatchesAsync(batch, [dir], CancellationToken.None)) return MediaRootOperationBinding.Conflict;
             }
             catch (Exception ex)
             {
@@ -952,6 +982,8 @@ public sealed class MediaOrganizeService : IMediaOrganizeService
             if (batch.Revision != request.Revision) return Resp<OrganizeBatchView>.Fail("revision mismatch", RespCodes.Conflict);
             if (batch.State is not ("completed" or "partial" or "undo_partial"))
                 return Resp<OrganizeBatchView>.Fail("batch cannot be undone in its current state", RespCodes.Conflict);
+            if (!await BindingMatchesAsync(batch, [], ct))
+                return Resp<OrganizeBatchView>.Fail(MediaRootOperationBinding.Conflict, RespCodes.Conflict);
 
             batch.State = "undoing";
             batch.Revision++;
@@ -979,6 +1011,8 @@ public sealed class MediaOrganizeService : IMediaOrganizeService
                     var blocked = !roots.OwnsForMutation(batch.LibraryId, item.Source) ||
                         !roots.OwnsForMutation(batch.LibraryId, item.Target)
                         ? MediaOrganizeReasons.OutOfBounds : UndoCheck(item, mediaFiles, allPaths);
+                    if (blocked == null && !await BindingMatchesAsync(batch, [item.Source, item.Target], ct))
+                        blocked = MediaOrganizeReasons.OutOfBounds;
                     if (blocked is not null)
                     {
                         item.State = "undo_blocked";
@@ -992,7 +1026,15 @@ public sealed class MediaOrganizeService : IMediaOrganizeService
                     item.UpdatedAt = DateTimeOffset.UtcNow;
                     await _db.SaveChangesAsync(ct); // 记录回滚意图
 
-                    var moved = await _fs.RenameAsync(item.Target, item.Source, Actor, CancellationToken.None);
+                    Resp moved;
+                    if (!await BindingMatchesAsync(batch, [item.Source, item.Target], CancellationToken.None))
+                        moved = Resp.Fail(MediaRootOperationBinding.Conflict, RespCodes.Conflict);
+                    else
+                    {
+                        moved = await _fs.RenameAsync(item.Target, item.Source, Actor, CancellationToken.None);
+                        if (!await BindingMatchesAsync(batch, [item.Source, item.Target], CancellationToken.None))
+                            moved = Resp.Fail("root_conflict; undo outcome requires manual verification", RespCodes.Conflict);
+                    }
                     if (moved.Code != 200)
                     {
                         item.State = "undo_blocked";
@@ -1093,6 +1135,7 @@ public sealed class MediaOrganizeService : IMediaOrganizeService
             {
                 using var libraryLease = MediaLibraryLease.TryAcquire(_db, batch.LibraryId);
                 if (libraryLease is null) throw new InvalidOperationException("library busy; defer organize recovery");
+                var batchBound = await BindingMatchesAsync(batch, [], ct);
                 var groups = await _db.Set<MediaOrganizeGroup>().Where(g => g.BatchId == batch.Id).OrderBy(g => g.Ordinal).ToListAsync(ct);
                 var items = await _db.Set<MediaOrganizeItem>().Where(i => i.BatchId == batch.Id).OrderBy(i => i.Id).ToListAsync(ct);
                 var fileIds = items.Where(i => i.FileId is not null).Select(i => i.FileId!.Value).Distinct().ToList();
@@ -1108,7 +1151,8 @@ public sealed class MediaOrganizeService : IMediaOrganizeService
                         {
                             if (item.State == "moving")
                             {
-                                if (roots.OwnsForMutation(batch.LibraryId, item.Source) &&
+                                if (batchBound && await BindingMatchesAsync(batch, [item.Source, item.Target], ct) &&
+                                    roots.OwnsForMutation(batch.LibraryId, item.Source) &&
                                     roots.OwnsForMutation(batch.LibraryId, item.Target) &&
                                     (item.Role != "video" || item.FileId is long vid &&
                                         mediaFiles.TryGetValue(vid, out var indexed) &&
@@ -1152,7 +1196,8 @@ public sealed class MediaOrganizeService : IMediaOrganizeService
                         foreach (var item in items.Where(i => i.GroupId == group.Id && i.State == "restoring"))
                         {
                             touched = true;
-                            if (roots.OwnsForMutation(batch.LibraryId, item.Source) &&
+                            if (batchBound && await BindingMatchesAsync(batch, [item.Source, item.Target], ct) &&
+                                roots.OwnsForMutation(batch.LibraryId, item.Source) &&
                                 roots.OwnsForMutation(batch.LibraryId, item.Target) &&
                                 (item.Role != "video" || item.FileId is long vid &&
                                         mediaFiles.TryGetValue(vid, out var indexed) &&
@@ -1197,7 +1242,8 @@ public sealed class MediaOrganizeService : IMediaOrganizeService
         {
             if (!_mount.Root.FileExists(new UPath(item.Target))) return false;
             if (_mount.Root.FileExists(new UPath(item.Source))) return false;
-            return _mount.Root.GetFileLength(new UPath(item.Target)) == item.Size;
+            return _mount.Root.GetFileLength(new UPath(item.Target)) == item.Size &&
+                _mount.Root.GetLastWriteTime(new UPath(item.Target)).ToUniversalTime().Ticks == item.Stamp;
         }
         catch (Exception)
         {
@@ -1211,7 +1257,8 @@ public sealed class MediaOrganizeService : IMediaOrganizeService
         {
             if (!_mount.Root.FileExists(new UPath(item.Source))) return false;
             if (_mount.Root.FileExists(new UPath(item.Target))) return false;
-            return _mount.Root.GetFileLength(new UPath(item.Source)) == item.Size;
+            return _mount.Root.GetFileLength(new UPath(item.Source)) == item.Size &&
+                _mount.Root.GetLastWriteTime(new UPath(item.Source)).ToUniversalTime().Ticks == item.Stamp;
         }
         catch (Exception)
         {

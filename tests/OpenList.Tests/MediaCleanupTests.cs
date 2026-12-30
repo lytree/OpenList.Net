@@ -36,7 +36,7 @@ public class MediaCleanupTests
     public async Task Unverified_Mount_And_Forged_Tickets_Cannot_Remove_Episodes()
     {
         using var h = new Harness();
-        var lib = await SeedLibraryAsync(h.Db);
+        var lib = await SeedLibraryAsync(h);
         await SeedItemAsync(h.Db, lib.Id, "A", "lib/a", ("1.mkv", 32, 120));
         await SeedItemAsync(h.Db, lib.Id, "B", "lib/b", ("1.mkv", 32, 120), ("2.mkv", 64, 120));
         var list = await h.Service.ListDuplicatesAsync(lib.Id, Admin);
@@ -54,7 +54,7 @@ public class MediaCleanupTests
     public async Task Review_Isolates_Row_Write_Failure()
     {
         using var h = new Harness();
-        var lib = await SeedLibraryAsync(h.Db);
+        var lib = await SeedLibraryAsync(h);
         var a = await SeedItemAsync(h.Db, lib.Id, "a", "lib/a", ("a.mkv", 1, 0));
         var b = await SeedItemAsync(h.Db, lib.Id, "b", "lib/b", ("b.mkv", 1, 0));
         a.Provenance = b.Provenance = MediaProvenance.Unknown;
@@ -79,7 +79,7 @@ public class MediaCleanupTests
     public async Task Review_Rechecks_Each_Row_And_Replays_Result()
     {
         using var h = new Harness();
-        var lib = await SeedLibraryAsync(h.Db);
+        var lib = await SeedLibraryAsync(h);
         var a = await SeedItemAsync(h.Db, lib.Id, "a", "lib/a", ("a.mkv", 1, 0));
         var b = await SeedItemAsync(h.Db, lib.Id, "b", "lib/b", ("b.mkv", 1, 0));
         var c = await SeedItemAsync(h.Db, lib.Id, "c", "lib/c", ("c.mkv", 1, 0));
@@ -104,10 +104,62 @@ public class MediaCleanupTests
     }
 
     [Test]
+    public async Task MissingAndOrphanCleanupRequireCurrentRootProofAndRejectOldPreview()
+    {
+        using var h = new Harness();
+        var lib = await SeedLibraryAsync(h);
+        var item = await SeedItemAsync(h.Db, lib.Id, "missing", "lib/missing", ("a.mkv", 3, 0));
+        item.Provenance = MediaProvenance.Unknown;
+        await h.Db.SaveChangesAsync();
+        var req = new MissingRequest(lib.Id, "remove", [new("item", item.Id, 0)]);
+        var first = await h.Service.PreviewAsync(req, Admin.Id, default);
+        var preview = System.Text.Json.JsonSerializer.SerializeToElement(first.Data);
+        await Assert.That(preview.GetProperty("executable").GetInt32()).IsEqualTo(1);
+        lib.RootVersion++;
+        await h.Db.SaveChangesAsync();
+        var result = await h.Service.ConfirmAsync(req with
+        {
+            PreviewId = preview.GetProperty("previewId").GetString(), RequestId = "old-root-review"
+        }, Admin.Id, new OpenList.Infrastructure.Backup.BackupMaintenanceGate(), default);
+        await Assert.That(result.Code).IsEqualTo(200);
+        await Assert.That(await h.Db.MediaItems.AnyAsync(i => i.Id == item.Id)).IsTrue();
+        var outcome = System.Text.Json.JsonSerializer.SerializeToElement(result.Data, System.Text.Json.JsonSerializerOptions.Web);
+        await Assert.That(outcome.GetProperty("rows")[0].GetProperty("reason").GetString()).IsEqualTo("root_conflict");
+        // Even if legacy identity/version fields are made to match, missing coverage is not proof.
+        var log = await h.Db.MediaScanLogs.SingleAsync(l => l.LibraryId == lib.Id);
+        log.RootVersion = lib.RootVersion;
+        log.RootCoverageJson = null;
+        item.Provenance = MediaProvenance.Automatic;
+        await h.Db.SaveChangesAsync();
+        var next = await h.Service.PreviewAsync(req, Admin.Id, default);
+        await Assert.That(System.Text.Json.JsonSerializer.SerializeToElement(next.Data).GetProperty("executable").GetInt32()).IsEqualTo(0);
+        await Assert.That((await h.Service.DeleteOrphansAsync([item.Id], Admin)).Code).IsEqualTo(409);
+        await Assert.That(await h.Db.MediaItems.AnyAsync(i => i.Id == item.Id)).IsTrue();
+    }
+
+    [Test]
+    public async Task SharedTrashCannotBeEmptiedByOneLibraryAndScheduledRetentionKeepsFreshFiles()
+    {
+        using var h = new Harness();
+        var lib = await SeedLibraryAsync(h, trash: "/test/trash");
+        await SeedLibraryAsync(h, path: "/test/priv", name: "other", trash: "/test/trash");
+        h.Memory.CreateDirectory(new UPath("/trash"));
+        h.Write("/test/trash/old.mkv", [1,2,3]);
+        h.Write("/test/trash/fresh.mkv", [4,5,6]);
+        h.Memory.SetLastWriteTime(new UPath("/trash/old.mkv"), DateTime.UtcNow.AddDays(-30));
+        await Assert.That((await h.Service.EmptyTrashAsync(lib.Id, Admin)).Code).IsEqualTo(409);
+        await Assert.That(h.Exists("/test/trash/old.mkv")).IsTrue();
+        await Assert.That(h.Exists("/test/trash/fresh.mkv")).IsTrue();
+        await Assert.That(await h.Service.PurgeTrashAsync(7)).IsEqualTo(1);
+        await Assert.That(h.Exists("/test/trash/old.mkv")).IsFalse();
+        await Assert.That(h.Exists("/test/trash/fresh.mkv")).IsTrue();
+    }
+
+    [Test]
     public async Task Orphans_Are_Items_Whose_Files_Are_All_Gone()
     {
         using var h = new Harness();
-        var lib = await SeedLibraryAsync(h.Db);
+        var lib = await SeedLibraryAsync(h);
         var alive = await SeedItemAsync(h.Db, lib.Id, "还在的", "lib/alive", ("a.mkv", 10, 0));
         var gone = await SeedItemAsync(h.Db, lib.Id, "文件没了的", "lib/gone", ("a.mkv", 10, 0), ("b.mkv", 20, 0));
         var empty = await SeedItemAsync(h.Db, lib.Id, "本来就没文件", "lib/empty");
@@ -132,8 +184,8 @@ public class MediaCleanupTests
     public async Task Orphans_Only_Look_At_Visible_Libraries()
     {
         using var h = new Harness();
-        var pub = await SeedLibraryAsync(h.Db, name: "公开库");
-        var priv = await SeedLibraryAsync(h.Db, path: "/test/priv", name: "私有库", @private: true);
+        var pub = await SeedLibraryAsync(h, name: "公开库");
+        var priv = await SeedLibraryAsync(h, path: "/test/priv", name: "私有库", @private: true);
         var pubItem = await SeedItemAsync(h.Db, pub.Id, "公开的", "lib/x", ("gone.mkv", 10, 0));
         var privItem = await SeedItemAsync(h.Db, priv.Id, "私有的", "priv/x", ("gone.mkv", 10, 0));
 
@@ -161,7 +213,7 @@ public class MediaCleanupTests
     public async Task Delete_Orphans_Removes_Eligible_Rows_But_Never_Touches_Files()
     {
         using var h = new Harness();
-        var lib = await SeedLibraryAsync(h.Db);
+        var lib = await SeedLibraryAsync(h);
         var item = await SeedItemAsync(h.Db, lib.Id, "孤儿", "lib/orphan", ("a.mkv", 10, 0));
         // 源文件确实缺失（未写入内存盘），同目录留有无关文件：清理只删库内行，不碰任何文件。
         h.Write("/test/lib/orphan/unrelated.txt", [1, 2, 3]);
@@ -178,7 +230,7 @@ public class MediaCleanupTests
     public async Task Delete_Orphans_Rejects_When_File_Is_Restored()
     {
         using var h = new Harness();
-        var lib = await SeedLibraryAsync(h.Db);
+        var lib = await SeedLibraryAsync(h);
         var item = await SeedItemAsync(h.Db, lib.Id, "恢复了", "lib/back", ("a.mkv", 10, 0));
         // 列清单之后文件重新出现：提交必须整批拒绝，不能按过期列表删行。
         h.Write("/test/lib/back/a.mkv", [1, 2, 3]);
@@ -199,7 +251,7 @@ public class MediaCleanupTests
     public async Task Delete_Orphans_Rejects_When_Source_Mount_Unavailable()
     {
         using var h = new Harness();
-        var lib = await SeedLibraryAsync(h.Db);
+        var lib = await SeedLibraryAsync(h);
         var item = await SeedItemAsync(h.Db, lib.Id, "孤儿", "lib/orphan", ("a.mkv", 10, 0));
         // 库根范围内存在已启用的配置挂载，但运行时并未成功挂上：
         // 无法证明「文件确实不存在」，清理确认必须整批拒绝。
@@ -229,7 +281,7 @@ public class MediaCleanupTests
     public async Task Delete_Orphans_Rejects_When_Personal_Data_Is_Added()
     {
         using var h = new Harness();
-        var lib = await SeedLibraryAsync(h.Db);
+        var lib = await SeedLibraryAsync(h);
         var item = await SeedItemAsync(h.Db, lib.Id, "刚被收藏", "lib/fav", ("a.mkv", 10, 0));
         h.Db.UserMediaStates.Add(new UserMediaState { UserId = Admin.Id, ItemId = item.Id, Favorite = true });
         await h.Db.SaveChangesAsync();
@@ -249,7 +301,7 @@ public class MediaCleanupTests
     public async Task Delete_Orphans_Rejects_Whole_Batch_When_Any_Item_Is_Not_Eligible()
     {
         using var h = new Harness();
-        var lib = await SeedLibraryAsync(h.Db);
+        var lib = await SeedLibraryAsync(h);
         var eligible = await SeedItemAsync(h.Db, lib.Id, "可清理", "lib/ok", ("a.mkv", 10, 0));
         var protectedItem = await SeedItemAsync(h.Db, lib.Id, "稍后看", "lib/later", ("b.mkv", 10, 0));
         h.Db.UserMediaStates.Add(new UserMediaState { UserId = Admin.Id, ItemId = protectedItem.Id, WatchLater = true });
@@ -267,7 +319,7 @@ public class MediaCleanupTests
     public async Task Orphans_List_Omits_Protected_Manual_And_Unknown_Provenance_Items()
     {
         using var h = new Harness();
-        var lib = await SeedLibraryAsync(h.Db);
+        var lib = await SeedLibraryAsync(h);
 
         var eligible = await SeedItemAsync(h.Db, lib.Id, "可清理", "lib/auto", ("a.mkv", 10, 0));
         var manualMeta = await SeedItemAsync(h.Db, lib.Id, "手改过", "lib/manual", ("a.mkv", 10, 0));
@@ -300,7 +352,7 @@ public class MediaCleanupTests
     public async Task Retention_Protects_Each_Single_Personal_Or_Manual_Evidence()
     {
         using var h = new Harness();
-        var lib = await SeedLibraryAsync(h.Db);
+        var lib = await SeedLibraryAsync(h);
         var cases = new List<(MediaItem Item, string Reason)>();
 
         async Task<MediaItem> Seed(string dir, Action<MediaItem>? configure = null)
@@ -408,7 +460,7 @@ public class MediaCleanupTests
     {
         using var h = new Harness();
         // 库根 /test/offline 在挂载上不存在（模拟来源离线/未挂载），条目下的文件自然 stat 不到。
-        var lib = await SeedLibraryAsync(h.Db, path: "/test/offline", name: "离线库");
+        var lib = await SeedLibraryAsync(h, path: "/test/offline", name: "离线库");
         var item = await SeedItemAsync(h.Db, lib.Id, "离线条目", "offline/x", ("a.mkv", 10, 0));
 
         var list = await h.Service.ListOrphansAsync(lib.Id, Admin);
@@ -425,7 +477,7 @@ public class MediaCleanupTests
     public async Task Empty_State_Rows_And_Manual_Match_Provenance()
     {
         using var h = new Harness();
-        var lib = await SeedLibraryAsync(h.Db);
+        var lib = await SeedLibraryAsync(h);
 
         // 空状态行（取消收藏后的全默认行）本身不触发保留，仍可进入旧清理清单。
         var canceled = await SeedItemAsync(h.Db, lib.Id, "取消收藏后", "lib/canceled", ("a.mkv", 10, 0));
@@ -458,7 +510,7 @@ public class MediaCleanupTests
     public async Task Delete_Orphans_Is_Idempotent_And_Rejects_Guests()
     {
         using var h = new Harness();
-        var lib = await SeedLibraryAsync(h.Db);
+        var lib = await SeedLibraryAsync(h);
         var item = await SeedItemAsync(h.Db, lib.Id, "孤儿", "lib/orphan", ("gone.mkv", 10, 0));
 
         await Assert.That((await h.Service.DeleteOrphansAsync([item.Id], Guest)).Code).IsEqualTo(403);
@@ -474,7 +526,7 @@ public class MediaCleanupTests
     public async Task Delete_Orphans_Clears_Related_Rows_And_Want_Backfill()
     {
         using var h = new Harness();
-        var lib = await SeedLibraryAsync(h.Db);
+        var lib = await SeedLibraryAsync(h);
         var item = await SeedItemAsync(h.Db, lib.Id, "孤儿", "lib/orphan", ("gone.mkv", 10, 0));
         var person = new MediaPerson { Name = "演员", TmdbId = "42" };
         h.Db.MediaPersons.Add(person);
@@ -502,7 +554,7 @@ public class MediaCleanupTests
     public async Task Metadata_Candidates_Include_Unverified_Content()
     {
         using var h = new Harness();
-        var lib = await SeedLibraryAsync(h.Db);
+        var lib = await SeedLibraryAsync(h);
         // 同一部片子被扫成两个条目，文件内容一致 → 应当成组。
         var a = await SeedItemAsync(h.Db, lib.Id, "甲", "lib/a", ("movie.mkv", 1024, 5400));
         var b = await SeedItemAsync(h.Db, lib.Id, "乙", "lib/b", ("movie.mkv", 1024, 5400));
@@ -527,7 +579,7 @@ public class MediaCleanupTests
     public async Task Duplicates_Do_Not_Group_Files_With_Different_Duration()
     {
         using var h = new Harness();
-        var lib = await SeedLibraryAsync(h.Db);
+        var lib = await SeedLibraryAsync(h);
         // 内容与大小都一样，但时长不同 —— 一个是正片一个是预告，不能算重复。
         await SeedItemAsync(h.Db, lib.Id, "正片", "lib/a", ("movie.mkv", 512, 5400));
         await SeedItemAsync(h.Db, lib.Id, "预告", "lib/b", ("movie.mkv", 512, 120));
@@ -544,7 +596,7 @@ public class MediaCleanupTests
     public async Task Reject_Legacy_Duplicate_Delete_With_Trash()
     {
         using var h = new Harness();
-        var lib = await SeedLibraryAsync(h.Db, trash: "/test/trash");
+        var lib = await SeedLibraryAsync(h, trash: "/test/trash");
         var keep = await SeedItemAsync(h.Db, lib.Id, "保留", "lib/keep", ("m.mkv", 256, 100));
         var dup = await SeedItemAsync(h.Db, lib.Id, "重复", "lib/dup", ("m.mkv", 256, 100));
         h.Write("/test/lib/keep/m.mkv", Filler(256, 1));
@@ -561,7 +613,7 @@ public class MediaCleanupTests
     public async Task Reject_Legacy_Duplicate_Delete_Without_Trash()
     {
         using var h = new Harness();
-        var lib = await SeedLibraryAsync(h.Db);
+        var lib = await SeedLibraryAsync(h);
         var dup = await SeedItemAsync(h.Db, lib.Id, "重复", "lib/dup", ("m.mkv", 128, 100));
         h.Write("/test/lib/dup/m.mkv", Filler(128, 2));
 
@@ -580,7 +632,7 @@ public class MediaCleanupTests
     public async Task Delete_Item_With_DeleteFiles_False_Only_Drops_Rows()
     {
         using var h = new Harness();
-        var lib = await SeedLibraryAsync(h.Db);
+        var lib = await SeedLibraryAsync(h);
         var item = await SeedItemAsync(h.Db, lib.Id, "条目", "lib/x", ("m.mkv", 32, 10));
         h.Write("/test/lib/x/m.mkv", Filler(32, 4));
 
@@ -595,7 +647,7 @@ public class MediaCleanupTests
     public async Task Delete_Item_With_Files_Already_Gone_Still_Removes_Row()
     {
         using var h = new Harness();
-        var lib = await SeedLibraryAsync(h.Db);
+        var lib = await SeedLibraryAsync(h);
         var item = await SeedItemAsync(h.Db, lib.Id, "条目", "lib/x", ("m.mkv", 32, 10));
 
         // deleteFiles = true，但文件早没了：不该卡在「删不掉」上。
@@ -609,7 +661,7 @@ public class MediaCleanupTests
     public async Task Empty_Trash_Clears_Contents_And_Keeps_The_Directory()
     {
         using var h = new Harness();
-        var lib = await SeedLibraryAsync(h.Db, trash: "/test/trash");
+        var lib = await SeedLibraryAsync(h, trash: "/test/trash");
         h.Write("/test/trash/old/a.mkv", Filler(8, 1));
         h.Write("/test/trash/old/b.mkv", Filler(8, 2));
 
@@ -627,7 +679,7 @@ public class MediaCleanupTests
     public async Task Empty_Trash_Requires_A_Configured_Directory()
     {
         using var h = new Harness();
-        var lib = await SeedLibraryAsync(h.Db);
+        var lib = await SeedLibraryAsync(h);
         var resp = await h.Service.EmptyTrashAsync(lib.Id, Admin);
         await Assert.That(resp.Code).IsEqualTo(400);
     }
@@ -636,7 +688,7 @@ public class MediaCleanupTests
     public async Task Empty_Trash_Refuses_Storage_Root_And_Unknown_Library()
     {
         using var h = new Harness();
-        var root = await SeedLibraryAsync(h.Db, name: "指到根", trash: "/");
+        var root = await SeedLibraryAsync(h, name: "指到根", trash: "/");
         await Assert.That((await h.Service.EmptyTrashAsync(root.Id, Admin)).Code).IsEqualTo(400);
         await Assert.That((await h.Service.EmptyTrashAsync(9999, Admin)).Code).IsEqualTo(404);
     }
@@ -645,7 +697,7 @@ public class MediaCleanupTests
     public async Task Purge_Trash_Deletes_Expired_Files_And_Empty_Directories()
     {
         using var h = new Harness();
-        await SeedLibraryAsync(h.Db, trash: "/test/trash");
+        await SeedLibraryAsync(h, trash: "/test/trash");
         h.Write("/test/trash/old/expired.mkv", Filler(8, 1));
         h.Write("/test/trash/old/fresh.mkv", Filler(8, 2));
         h.Write("/test/trash/deep/sub/expired.mkv", Filler(8, 3));
@@ -672,8 +724,8 @@ public class MediaCleanupTests
     public async Task Purge_Trash_Is_Disabled_At_Zero_And_Never_Touches_Storage_Root()
     {
         using var h = new Harness();
-        await SeedLibraryAsync(h.Db, trash: "/test/trash");
-        await SeedLibraryAsync(h.Db, path: "/test/root", name: "指到根", trash: "/");
+        await SeedLibraryAsync(h, trash: "/test/trash");
+        await SeedLibraryAsync(h, path: "/test/root", name: "指到根", trash: "/");
         h.Write("/test/trash/expired.mkv", Filler(8, 1));
         h.Write("/test/outside.mkv", Filler(8, 2));
         var old = DateTime.UtcNow.AddDays(-30);
@@ -694,11 +746,11 @@ public class MediaCleanupTests
     public async Task Nested_And_Case_Alias_Roots_Protect_Historical_Parent_Rows()
     {
         using var h = new Harness();
-        var parent = await SeedLibraryAsync(h.Db);
+        var parent = await SeedLibraryAsync(h);
         var old = await SeedItemAsync(h.Db, parent.Id, "historical", "lib/nested/x", ("a.mkv", 3, 0));
         var alias = await SeedItemAsync(h.Db, parent.Id, "alias", "lib/NESTED/y", ("b.mkv", 3, 0));
         var sibling = await SeedItemAsync(h.Db, parent.Id, "safe", "lib/nested-other", ("c.mkv", 3, 0));
-        await SeedLibraryAsync(h.Db, path: "/test/lib/nested", name: "child");
+        await SeedLibraryAsync(h, path: "/test/lib/nested", name: "child");
         var list = await h.Service.ListOrphansAsync(parent.Id, Admin);
         await Assert.That(list.Data!.Select(r => r.ItemId)).IsEquivalentTo(new[] { sibling.Id });
         await Assert.That((await h.Service.DeleteOrphansAsync([old.Id, sibling.Id], Admin)).Code).IsEqualTo(409);
@@ -714,13 +766,13 @@ public class MediaCleanupTests
     public async Task Missing_Review_Rechecks_Ownership_Changed_After_Preview()
     {
         using var h = new Harness();
-        var lib = await SeedLibraryAsync(h.Db);
+        var lib = await SeedLibraryAsync(h);
         var x = await SeedItemAsync(h.Db, lib.Id, "x", "lib/new-owner", ("gone.mkv", 1, 0));
         var request = new MissingRequest(lib.Id, "remove", [new("item", x.Id, 0)]);
         var preview = await h.Service.PreviewAsync(request, Admin.Id, default);
         var data = System.Text.Json.JsonSerializer.SerializeToElement(preview.Data);
         await Assert.That(data.GetProperty("executable").GetInt32()).IsEqualTo(1);
-        await SeedLibraryAsync(h.Db, path: "/test/lib/new-owner", name: "new owner");
+        await SeedLibraryAsync(h, path: "/test/lib/new-owner", name: "new owner");
         var result = await h.Service.ConfirmAsync(request with
         {
             PreviewId = data.GetProperty("previewId").GetString(), RequestId = "ownership-change"
@@ -734,8 +786,8 @@ public class MediaCleanupTests
     public async Task Trash_Overlapping_Any_Active_Root_Or_Mount_Is_Never_Used()
     {
         using var h = new Harness();
-        var lib = await SeedLibraryAsync(h.Db, trash: "/test/unsafe");
-        await SeedLibraryAsync(h.Db, path: "/test/unsafe/child", name: "child");
+        var lib = await SeedLibraryAsync(h, trash: "/test/unsafe");
+        await SeedLibraryAsync(h, path: "/test/unsafe/child", name: "child");
         var item = await SeedItemAsync(h.Db, lib.Id, "live", "lib/x", ("a.mkv", 3, 0));
         h.Write("/test/lib/x/a.mkv", [1, 2, 3]);
         h.Write("/test/unsafe/child/keep.mkv", [4, 5, 6]);
@@ -766,7 +818,7 @@ public class MediaCleanupTests
     public async Task Cleanup_Respects_Active_Reader_Writer_And_Library_Leases()
     {
         using var h = new Harness();
-        var lib = await SeedLibraryAsync(h.Db, trash: "/test/trash");
+        var lib = await SeedLibraryAsync(h, trash: "/test/trash");
         var item = await SeedItemAsync(h.Db, lib.Id, "live", "lib/x", ("a.mkv", 3, 0));
         h.Write("/test/lib/x/a.mkv", [1, 2, 3]);
         using (var rootRead = MediaRootOwnershipLease.TryRead(h.Db))
@@ -805,8 +857,9 @@ public class MediaCleanupTests
     }
 
     private static async Task<MediaLibrary> SeedLibraryAsync(
-        OpenListDbContext db, string path = "/test/lib", string name = "电影", bool @private = false, string? trash = null)
+        Harness h, string path = "/test/lib", string name = "电影", bool @private = false, string? trash = null)
     {
+        var db = h.Db;
         var lib = new MediaLibrary
         {
             Name = name,
@@ -819,7 +872,12 @@ public class MediaCleanupTests
         };
         db.MediaLibraries.Add(lib);
         await db.SaveChangesAsync();
-        db.MediaScanLogs.Add(new MediaScanLog { LibraryId = lib.Id, Scope = "full", Coverage = "complete", RunId = "seed" });
+        var binding = await MediaRootOperationBinding.CaptureAsync(db, h.Mount, lib.Id, false, [], default);
+        var proof = binding == null ? null : MediaRootCoverageProof.Encode([new($"primary:{lib.Id}", lib.Path,
+            lib.RootIdentity, lib.RootVersion, binding.RootConfigurationDigest, binding.RootRuntimeDigest)]);
+        db.MediaScanLogs.Add(new MediaScanLog { LibraryId = lib.Id, Scope = "full", Coverage = "complete", RunId = "seed",
+            StartedAt = Now.AddSeconds(-1), FinishedAt = Now, RootIdentity = lib.RootIdentity, RootVersion = lib.RootVersion,
+            RootCoverageJson = proof });
         await db.SaveChangesAsync();
         return lib;
     }
@@ -863,6 +921,16 @@ public class MediaCleanupTests
     }
 
     /// <summary>一整套替身：内存库 + 挂在 <c>/test</c> 的内存文件系统 + 被测服务。</summary>
+    private sealed class CleanupMemoryDriver(MemoryFileSystem memory) : OpenList.Core.Drivers.Base.DriverBase
+    {
+        public override string DriverName => "QA.Memory";
+        public override Task InitAsync(OpenList.Core.Drivers.DriverConfig config, CancellationToken ct = default)
+        {
+            System = memory;
+            return Task.CompletedTask;
+        }
+    }
+
     private sealed class Harness : IDisposable
     {
         private readonly SqliteConnection _conn;
@@ -876,8 +944,12 @@ public class MediaCleanupTests
             Db.Database.EnsureCreated();
 
             Memory = new MemoryFileSystem();
-            Mount = new MountService();
-            Mount.Root.Mount(new UPath("/test"), Memory);
+            Mount = new MountService(driverFactory: _ => new CleanupMemoryDriver(Memory));
+            var storage = new Storage { MountPath = "/test", Driver = "QA.Memory", Addition = "{}",
+                CreatedAt = Now, UpdatedAt = Now };
+            Db.Storages.Add(storage);
+            Db.SaveChanges();
+            Mount.LoadAsync(storage).GetAwaiter().GetResult();
             // 库根目录存在（清理只应在来源可访问时判定「文件缺失」）。
             Memory.CreateDirectory(new UPath("/lib"));
             Memory.CreateDirectory(new UPath("/priv"));
@@ -903,6 +975,7 @@ public class MediaCleanupTests
 
         public void Dispose()
         {
+            Mount.Dispose();
             Db.Dispose();
             _conn.Dispose();
         }

@@ -11,6 +11,7 @@ internal static class PrimaryRootIdentitySchema
     internal static async Task EnsureAsync(OpenListDbContext db, bool postgres, bool adoptingLegacy, CancellationToken ct)
     {
         const string libraries = "x_media_libraries", scans = "x_media_scan_logs";
+        const string operations = "x_media_operations", batches = "x_media_organize_batches";
         var hasLibraries = await DbInitializer.TableExistsAsync(db, libraries, postgres, ct);
         var hasScans = await DbInitializer.TableExistsAsync(db, scans, postgres, ct);
         var addIdentity = hasLibraries && !await DbInitializer.ColumnExistsAsync(db, libraries, "RootIdentity", postgres, ct);
@@ -18,7 +19,11 @@ internal static class PrimaryRootIdentitySchema
         var addScanIdentity = hasScans && !await DbInitializer.ColumnExistsAsync(db, scans, "RootIdentity", postgres, ct);
         var addScanVersion = hasScans && !await DbInitializer.ColumnExistsAsync(db, scans, "RootVersion", postgres, ct);
         var addRootCoverage = hasScans && !await DbInitializer.ColumnExistsAsync(db, scans, "RootCoverageJson", postgres, ct);
-        if (!hasLibraries && !hasScans) return;
+        var addOperationBinding = await DbInitializer.TableExistsAsync(db, operations, postgres, ct) &&
+            !await DbInitializer.ColumnExistsAsync(db, operations, "RootBindingJson", postgres, ct);
+        var addBatchBinding = await DbInitializer.TableExistsAsync(db, batches, postgres, ct) &&
+            !await DbInitializer.ColumnExistsAsync(db, batches, "RootBindingJson", postgres, ct);
+        if (!hasLibraries && !hasScans && !addOperationBinding && !addBatchBinding) return;
 
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         if (addIdentity)
@@ -44,6 +49,10 @@ internal static class PrimaryRootIdentitySchema
                 : """ALTER TABLE "x_media_scan_logs" ADD COLUMN "RootVersion" INTEGER NULL;""", ct);
         if (addRootCoverage)
             await db.Database.ExecuteSqlRawAsync("""ALTER TABLE "x_media_scan_logs" ADD COLUMN "RootCoverageJson" TEXT NULL;""", ct);
+        if (addOperationBinding)
+            await db.Database.ExecuteSqlRawAsync("""ALTER TABLE "x_media_operations" ADD COLUMN "RootBindingJson" TEXT NULL;""", ct);
+        if (addBatchBinding)
+            await db.Database.ExecuteSqlRawAsync("""ALTER TABLE "x_media_organize_batches" ADD COLUMN "RootBindingJson" TEXT NULL;""", ct);
         await tx.CommitAsync(ct);
     }
 }

@@ -170,12 +170,27 @@ public class MediaRootDraftTests
             db.MediaScanLogs.Add(new MediaScanLog { LibraryId = id, RunId = "root-coverage-migration",
                 RootIdentity = primary.RootIdentity, RootVersion = primary.RootVersion, Scope = "full",
                 Coverage = "complete", RootCoverageJson = proof });
+            var binding = new OpenList.Media.Services.MediaRootOperationBinding(1, id, primary.Path, primary.RootIdentity,
+                primary.RootVersion, new string('A',64), new string('B',64), null, null, null).Encode();
+            db.Add(new MediaOperation { LibraryId = id, Kind = "rename", State = "preview", RootBindingJson = binding });
+            db.Add(new MediaOrganizeBatch { LibraryId = id, State = "preview", RootBindingJson = binding });
             await db.SaveChangesAsync();
         }
         await using (var db = Open())
         {
             await Assert.That((await db.MediaLibraryRootDrafts.SingleAsync()).LibraryId).IsEqualTo(id);
             await Assert.That((await db.MediaScanLogs.SingleAsync(l => l.RunId == "root-coverage-migration")).RootCoverageJson).IsNotNull();
+            await Assert.That((await db.Set<MediaOperation>().AsNoTracking().SingleAsync()).RootBindingJson).IsNotNull();
+            await Assert.That((await db.Set<MediaOrganizeBatch>().AsNoTracking().SingleAsync()).RootBindingJson).IsNotNull();
+            var beforeBinding = db.Database.GetMigrations().Last(m => m.EndsWith("_RootCoverageProof", StringComparison.Ordinal));
+            await db.GetService<IMigrator>().MigrateAsync(beforeBinding);
+            await db.Database.MigrateAsync();
+            var legacyOperation = await db.Set<MediaOperation>().AsNoTracking().SingleAsync();
+            var legacyBatch = await db.Set<MediaOrganizeBatch>().AsNoTracking().SingleAsync();
+            await Assert.That(legacyOperation.State).IsEqualTo("preview");
+            await Assert.That(legacyOperation.RootBindingJson).IsNull();
+            await Assert.That(legacyBatch.State).IsEqualTo("preview");
+            await Assert.That(legacyBatch.RootBindingJson).IsNull();
             var beforeProof = db.Database.GetMigrations().Last(m => m.EndsWith("_PrimaryRootIdentityVersion", StringComparison.Ordinal));
             await db.GetService<IMigrator>().MigrateAsync(beforeProof);
             await db.Database.MigrateAsync();

@@ -137,6 +137,75 @@ public class MediaOrganizeBatchTests
     // ==================================================================
 
     [Test]
+    public async Task PreviewAndUndoRejectOldRootVersionUnboundPlanAndSameConfigurationRemount()
+    {
+        await using var factory = new TestWebAppFactory();
+        await factory.SeedStorageAsync();
+        var id = await SeedLibraryAsync(factory);
+        var (_, fileId) = await SeedVideoAsync(factory, id, "Sample", 2024, "lib/raw/Sample.1080p.mkv", [9, 8, 7]);
+        using var admin = await LoginAsync(factory);
+        async Task<JsonElement> Plan()
+        {
+            var response = await PlanAsync(admin, id, new { preset = "movie" });
+            await Assert.That(response.GetProperty("code").GetInt32()).IsEqualTo(200);
+            var data = response.GetProperty("data");
+            await Assert.That(data.TryGetProperty("rootBindingJson", out _)).IsFalse();
+            return data;
+        }
+        async Task<JsonElement> Confirm(JsonElement preview)
+            => await PostApiAsync(admin, $"media/manage/organize/batches/{preview.GetProperty("id").GetInt64()}/confirm",
+                new { revision = preview.GetProperty("revision").GetInt32(),
+                    groupIds = new[] { preview.GetProperty("groups")[0].GetProperty("id").GetInt64() } });
+        var originalPath = factory.ResolvePath("lib/raw/Sample.1080p.mkv");
+        var stale = await Plan();
+        await Assert.That((await BatchAsync(factory, stale.GetProperty("id").GetInt64())).RootBindingJson).IsNotNull();
+        var change = await PostApiAsync(admin, $"media/manage/library/libraries/{id}/update", new { include_regexes = ".*" });
+        await Assert.That(change.GetProperty("code").GetInt32()).IsEqualTo(200);
+        await Assert.That((await Confirm(stale)).GetProperty("code").GetInt32()).IsEqualTo(409);
+        await Assert.That(await File.ReadAllBytesAsync(originalPath)).IsEquivalentTo(new byte[] { 9, 8, 7 });
+
+        var old = await Plan();
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            var batch = await db.Set<MediaOrganizeBatch>().SingleAsync(b => b.Id == old.GetProperty("id").GetInt64());
+            batch.RootBindingJson = null; // simulate a retained pre-migration preview
+            await db.SaveChangesAsync();
+        }
+        await Assert.That((await Confirm(old)).GetProperty("code").GetInt32()).IsEqualTo(409);
+
+        var remount = await Plan();
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            var mount = scope.ServiceProvider.GetRequiredService<OpenList.Infrastructure.Services.MountService>();
+            var storage = await db.Storages.AsNoTracking().SingleAsync();
+            await mount.UnloadAsync(storage.MountPath);
+            await mount.LoadAsync(storage);
+        }
+        await Assert.That((await Confirm(remount)).GetProperty("code").GetInt32()).IsEqualTo(409);
+        await Assert.That(await File.ReadAllBytesAsync(originalPath)).IsEquivalentTo(new byte[] { 9, 8, 7 });
+
+        var fresh = await Plan();
+        var applied = await Confirm(fresh);
+        await Assert.That(applied.GetProperty("code").GetInt32()).IsEqualTo(200);
+        var completed = applied.GetProperty("data");
+        await Assert.That(completed.GetProperty("state").GetString()).IsEqualTo("completed");
+        var target = completed.GetProperty("groups")[0].GetProperty("items")[0].GetProperty("target").GetString()!;
+        var targetDisk = factory.ResolvePath(target["/test/".Length..]);
+        await Assert.That(await File.ReadAllBytesAsync(targetDisk)).IsEquivalentTo(new byte[] { 9, 8, 7 });
+        await Assert.That(File.Exists(originalPath)).IsFalse();
+
+        var another = await PostApiAsync(admin, $"media/manage/library/libraries/{id}/update", new { include_regexes = ".*mkv$" });
+        await Assert.That(another.GetProperty("code").GetInt32()).IsEqualTo(200);
+        var undo = await PostApiAsync(admin, $"media/manage/organize/batches/{fresh.GetProperty("id").GetInt64()}/undo",
+            new { revision = completed.GetProperty("revision").GetInt32() });
+        await Assert.That(undo.GetProperty("code").GetInt32()).IsEqualTo(409);
+        await Assert.That(await FilePathAsync(factory, fileId)).IsEqualTo(target);
+        await Assert.That(await File.ReadAllBytesAsync(targetDisk)).IsEquivalentTo(new byte[] { 9, 8, 7 });
+    }
+
+    [Test]
     public async Task Movie_Plan_Then_Confirm_Moves_Video_Subtitles_And_Nfo_And_Undo_Restores()
     {
         await using var factory = new TestWebAppFactory();

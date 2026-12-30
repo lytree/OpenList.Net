@@ -105,6 +105,10 @@ public class SchemaAdoptionTests
         reopened.MediaScanLogs.Add(new MediaScanLog { LibraryId = rootLibrary.Id, RunId = "coverage",
             RootIdentity = rootLibrary.RootIdentity, RootVersion = rootLibrary.RootVersion,
             Scope = "full", Coverage = "complete", RootCoverageJson = savedCoverage });
+        var savedBinding = new OpenList.Media.Services.MediaRootOperationBinding(1, rootLibrary.Id, rootLibrary.Path,
+            rootLibrary.RootIdentity, rootLibrary.RootVersion, new string('A',64), new string('B',64), null, null, null).Encode();
+        reopened.Add(new MediaOperation { LibraryId = rootLibrary.Id, Kind = "rename", State = "preview", RootBindingJson = savedBinding });
+        reopened.Add(new MediaOrganizeBatch { LibraryId = rootLibrary.Id, State = "preview", RootBindingJson = savedBinding });
         reopened.Add(new MediaDecision { UserId = 1, RequestId = "saved", Input = "{}", Result = "{}" });
         await reopened.SaveChangesAsync();
         var config = new DatabaseConfig { Type = pg == null ? "sqlite" : "postgres" };
@@ -113,6 +117,8 @@ public class SchemaAdoptionTests
         await backup.ExportAsync(archive, null);
         await reopened.Set<MediaDecision>().ExecuteDeleteAsync();
         await reopened.MediaLibraryRootDrafts.ExecuteDeleteAsync();
+        await reopened.Set<MediaOperation>().ExecuteUpdateAsync(s => s.SetProperty(l => l.RootBindingJson, (string?)null));
+        await reopened.Set<MediaOrganizeBatch>().ExecuteUpdateAsync(s => s.SetProperty(l => l.RootBindingJson, (string?)null));
         await reopened.MediaScanLogs.Where(l => l.RunId == "coverage").ExecuteUpdateAsync(s => s
             .SetProperty(l => l.RootCoverageJson, (string?)null));
         var replacementIdentity = Guid.NewGuid().ToString("N");
@@ -131,6 +137,8 @@ public class SchemaAdoptionTests
         await Assert.That(restoredRoot.RootVersion).IsEqualTo(7L);
         await Assert.That((await restored.MediaScanLogs.SingleAsync(l => l.RunId == "coverage")).RootCoverageJson).IsEqualTo(savedCoverage);
         await Assert.That((await restored.MediaScanLogs.SingleAsync(l => l.RunId == schema)).RootCoverageJson).IsNull();
+        await Assert.That((await restored.Set<MediaOperation>().SingleAsync()).RootBindingJson).IsEqualTo(savedBinding);
+        await Assert.That((await restored.Set<MediaOrganizeBatch>().SingleAsync()).RootBindingJson).IsEqualTo(savedBinding);
         await Assert.That((await restored.Set<MediaMaintenanceEvidence>().SingleAsync()).ItemId).IsEqualTo(item.Id);
         restored.Add(new MediaDecision { UserId = 1, RequestId = "after", Input = "{}", Result = "{}" });
         await restored.SaveChangesAsync();

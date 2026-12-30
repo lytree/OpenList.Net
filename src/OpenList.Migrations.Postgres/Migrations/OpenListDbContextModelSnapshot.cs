@@ -1631,6 +1631,9 @@ namespace OpenList.Migrations.Postgres.Migrations
                     b.Property<string>("Owner")
                         .HasColumnType("text");
 
+                    b.Property<string>("RootBindingJson")
+                        .HasColumnType("text");
+
                     b.Property<long>("Size")
                         .HasColumnType("bigint");
 
@@ -1688,6 +1691,9 @@ namespace OpenList.Migrations.Postgres.Migrations
                     b.Property<int>("Revision")
                         .IsConcurrencyToken()
                         .HasColumnType("integer");
+
+                    b.Property<string>("RootBindingJson")
+                        .HasColumnType("text");
 
                     b.Property<string>("ScopeJson")
                         .HasColumnType("text");

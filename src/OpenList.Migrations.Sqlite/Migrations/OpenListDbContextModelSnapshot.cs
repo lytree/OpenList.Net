@@ -1576,6 +1576,9 @@ namespace OpenList.Migrations.Sqlite.Migrations
                     b.Property<string>("Owner")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("RootBindingJson")
+                        .HasColumnType("TEXT");
+
                     b.Property<long>("Size")
                         .HasColumnType("INTEGER");
 
@@ -1631,6 +1634,9 @@ namespace OpenList.Migrations.Sqlite.Migrations
                     b.Property<int>("Revision")
                         .IsConcurrencyToken()
                         .HasColumnType("INTEGER");
+
+                    b.Property<string>("RootBindingJson")
+                        .HasColumnType("TEXT");
 
                     b.Property<string>("ScopeJson")
                         .HasColumnType("TEXT");
