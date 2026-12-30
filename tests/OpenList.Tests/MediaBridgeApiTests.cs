@@ -190,7 +190,7 @@ public class MediaBridgeApiTests
         await Assert.That(gap.GetProperty("state").GetString()).IsEqualTo("no_source");
         var job = new EpisodeDownload { LibraryId = id, ItemId = item, Season = 1, Episode = 2,
             RequestId = Guid.NewGuid().ToString("N"), UserId = (await context.Users.SingleAsync(u => u.Username == "profileTester")).Id,
-            Stage = "scan_failed", TaskId = "existing", TransferId = "uploaded" };
+            Stage = "scan_failed", TaskId = "existing", TransferId = "uploaded", TargetPath = "/test/Show" };
         context.Set<EpisodeDownload>().Add(job);
         await context.SaveChangesAsync();
         await Assert.That((await Api(episodePath + "/gaps"))[0].GetProperty("state").GetString()).IsEqualTo("in_flight");
@@ -238,7 +238,7 @@ public class MediaBridgeApiTests
 
         // Simulate exit after the downloader accepted the task, before TaskId was written.
         var lost = new EpisodeDownload { UserId = job.UserId, LibraryId = id, ItemId = item, Season = 2, Episode = 1,
-            ResourceRef = "fixture-reservation", RequestId = Guid.NewGuid().ToString("N") };
+            ResourceRef = "fixture-reservation", TargetPath = "/test/Show", RequestId = Guid.NewGuid().ToString("N") };
         context.Set<EpisodeDownload>().Add(lost);
         await context.SaveChangesAsync();
         await watcher.RefreshAsync(default);
@@ -255,5 +255,9 @@ public class MediaBridgeApiTests
         await Assert.That(lost.Stage).IsEqualTo("downloading");
         await Assert.That(lost.TaskId).IsEqualTo("recovered");
         await Assert.That(await context.BackgroundTasks.CountAsync(t => t.DedupeKey == lost.ResourceRef)).IsEqualTo(1);
+        await Api("media/manage/library/libraries", new { name = "Nested takeover", path = "/test/Show/subdir", type = 2, auto_scan = false });
+        await restarted.ServiceProvider.GetRequiredService<OpenList.Media.Services.EpisodeDownloadService>().RefreshAsync(default);
+        await context.Entry(lost).ReloadAsync();
+        await Assert.That(lost.Stage).IsEqualTo("root_conflict");
     }
 }

@@ -67,7 +67,7 @@ internal static partial class MediaBridgeEndpoints
         var offset = ((page ?? 1) - 1) * 100;
         var issues = new List<object>();
         var episodes = await db.Set<EpisodeDownload>().AsNoTracking().Where(j => j.LibraryId == id &&
-            (j.Stage == "review_task" || j.Stage.EndsWith("_failed"))).OrderByDescending(j => j.Id).Skip(offset).Take(100).ToListAsync(ct);
+            (j.Stage == "review_task" || j.Stage == "root_conflict" || j.Stage.EndsWith("_failed"))).OrderByDescending(j => j.Id).Skip(offset).Take(100).ToListAsync(ct);
         foreach (var j in episodes)
             issues.Add(new { kind = "episode", j.Id, j.ItemId, reason = j.Stage, taskId = j.TransferId ?? j.TaskId,
                 path = $"{j.TargetPath} · S{j.Season:D2}E{j.Episode:D2}" });

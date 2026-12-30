@@ -29,6 +29,9 @@ public sealed class DownloadRecoveryHandler : ITaskRecoveryHandler
             return TaskRecoveryOutcome.Unrecoverable(
                 "offline download parameters are missing or invalid; please re-initiate the download");
 
+        if (!await _support.IsMediaDestinationValidAsync(context.TaskId, p.DestPath, p.MediaTarget, null, ct))
+            return TaskRecoveryOutcome.NeedsConfirmation("root_conflict: media download destination changed");
+
         // No checkpoint at all: the task never started (queued in Pending when the server
         // stopped, or created but not scheduled). Nothing was submitted to the tool, so
         // starting the download from the persisted payload is safe and expected.

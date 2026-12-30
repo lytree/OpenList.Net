@@ -37,7 +37,8 @@ public sealed class MountService : IDisposable, IAsyncDisposable
     private readonly Dictionary<string, MountMeta> _mountMeta = new(StringComparer.OrdinalIgnoreCase);
     private long _generation;
 
-    internal string? UploadIdentity(string path) =>
+    /// <summary>Opaque stable identity of the currently mounted upload driver.</summary>
+    public string? UploadIdentity(string path) =>
         FindDriverForPath(path) is { } driver && _uploadIdentities.TryGetValue(driver, out var id) ? id : null;
 
     /// <summary>
@@ -553,7 +554,7 @@ public sealed class MountService : IDisposable, IAsyncDisposable
         if (configured.Count == 0) return [];
         return configured
             .Select(c => new ConfiguredMount(c.StorageId, NormalizePathString(c.MountPath)))
-            .Where(c => root == "/"
+            .Where(c => root == "/" || c.MountPath == "/"
                 || PathEquals(root, c.MountPath)
                 || root.StartsWith(c.MountPath + "/", StringComparison.OrdinalIgnoreCase)
                 || c.MountPath.StartsWith(root + "/", StringComparison.OrdinalIgnoreCase))

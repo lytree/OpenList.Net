@@ -4,6 +4,7 @@ using OpenList.Core.Configuration;
 using OpenList.Core.Interfaces;
 using OpenList.Core.Models;
 using OpenList.Infrastructure.Data;
+using OpenList.Infrastructure.TaskRecovery;
 using OpenList.Media.Domain;
 using OpenList.Media.Domain.Abstractions;
 using OpenList.Media.Services;
@@ -283,6 +284,7 @@ public class MediaFollowWantDownloadTests
         await Assert.That(row.Status).IsEqualTo(MediaDownloadStatus.Pending);
         await Assert.That(fs.CreatedDirs.Single()).IsEqualTo(row.TargetDirectory);
         await Assert.That(offline.Last!.Path).IsEqualTo(row.TargetDirectory);
+        await Assert.That(offline.Last.MediaLibraryId).IsEqualTo(libraryId);
     }
 
     [Test]
@@ -374,6 +376,71 @@ public class MediaFollowWantDownloadTests
 
         var linked = await ctx.MediaWants.AsNoTracking().SingleAsync();
         await Assert.That(linked.ItemId).IsNotNull();
+    }
+
+    [Test]
+    public async Task DownloadCannotClaimAnotherLibraryOrUnverifiedTransfer()
+    {
+        using var ctx = BuildContext();
+        var parent = await SeedLibraryAsync(ctx, "/lib");
+        var other = await SeedLibraryAsync(ctx, "/other");
+        var now = DateTimeOffset.UtcNow;
+        var want = new MediaWant { ExternalId = "900", MediaType = "movie", Title = "Sample", CreatedAt = now };
+        ctx.MediaWants.Add(want);
+        await ctx.SaveChangesAsync();
+        var row = new MediaDownload { WantId = want.Id, LibraryId = parent, TargetDirectory = "/lib/Sample",
+            Status = MediaDownloadStatus.Completed, TaskId = "download-900", CreatedAt = now.AddMinutes(-5), UpdatedAt = now };
+        ctx.MediaDownloads.Add(row);
+        await SeedItemAsync(ctx, other, "900", MediaLibraryType.Movie, "OtherCopy");
+        var svc = new MediaWantService(ctx);
+        await svc.LinkIngestedAsync();
+        await Assert.That(row.IngestedAt).IsNull();
+        await Assert.That(want.ItemId).IsNotNull(); // the wish itself may be globally satisfied
+
+        await SeedItemAsync(ctx, parent, "900", MediaLibraryType.Movie, "Sample");
+        var target = await ctx.MediaItems.SingleAsync(i => i.LibraryId == parent);
+        ctx.MediaFiles.Add(new() { ItemId = target.Id, Path = "/lib/Sample/movie.mp4", Size = 3,
+            Availability = MediaAvailability.Available, LastVerifiedRunId = "scan-new" });
+        ctx.MediaScanLogs.Add(new() { LibraryId = parent, RunId = "scan-new", Scope = "full", Coverage = "complete",
+            StartedAt = now.AddMinutes(-1), FinishedAt = now });
+        var transfer = new BackgroundTask
+        {
+            Id = "transfer-900", DedupeKey = "transfer:download-900", Type = TaskType.Aria2Transfer,
+            State = TaskState.Succeeded, EndTime = now.AddMinutes(-2),
+            Payload = TaskRecoveryJson.Serialize(new OfflineTransferPayload
+            {
+                DestPath = row.TargetDirectory, MediaTarget = new OfflineMediaTarget(parent, "/lib", row.TargetDirectory, "fake"),
+                Files = [new() { Relative = "movie.mp4", Size = 3 }]
+            })
+        };
+        ctx.BackgroundTasks.Add(transfer);
+        await ctx.SaveChangesAsync();
+        await svc.LinkIngestedAsync();
+        await Assert.That(row.IngestedAt).IsNull(); // succeeded flag without per-file transfer evidence is insufficient
+        ctx.TaskItems.Add(new() { TaskId = transfer.Id, RelativePath = "movie.mp4", Stage = "Completed", SourceSize = 3, DestinationSize = 3 });
+        await ctx.SaveChangesAsync();
+        await svc.LinkIngestedAsync();
+        await Assert.That(row.IngestedAt).IsNotNull();
+        await Assert.That(row.ItemId).IsEqualTo(target.Id);
+    }
+
+    [Test]
+    public async Task MediaDownloadSubmissionRejectsNestedTargetBeforeMkdirOrOfflineTask()
+    {
+        using var ctx = BuildContext();
+        var parent = await SeedLibraryAsync(ctx, "/lib");
+        await SeedLibraryAsync(ctx, "/lib/Sample/child");
+        var want = new MediaWant { ExternalId = "91", MediaType = "movie", Title = "Sample", CreatedAt = DateTimeOffset.UtcNow };
+        ctx.MediaWants.Add(want);
+        await ctx.SaveChangesAsync();
+        var fs = new FakeFileSystem();
+        var offline = new FakeOfflineDownload();
+        var svc = new MediaDownloadService(ctx, new MediaLibraryService(ctx), new MediaWantService(ctx), offline,
+            new FakeTaskService(), fs, new FakeScanService());
+        var result = await svc.SubmitAsync(new() { LibraryId = parent, WantId = want.Id, Url = "magnet:?x" }, Admin);
+        await Assert.That(result.Code).IsEqualTo(409);
+        await Assert.That(fs.CreatedDirs.Count).IsEqualTo(0);
+        await Assert.That(offline.Last).IsNull();
     }
 
     [Test]

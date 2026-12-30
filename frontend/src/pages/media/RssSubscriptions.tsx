@@ -133,6 +133,7 @@ const REASON_KEY: Record<string, string> = {
   ambiguous_in_flight: "media.rss_reason_ambiguous_in_flight",
   download_not_configured: "media.rss_reason_download_not_configured",
   staging_unavailable: "media.rss_reason_staging_unavailable",
+  root_conflict: "media.rss_reason_root_conflict",
   submit_unknown: "media.rss_reason_submit_unknown",
   submit_failed: "media.rss_reason_submit_failed",
   download_failed: "media.rss_reason_download_failed",
@@ -578,6 +579,7 @@ export default defineComponent({
       Boolean(sub?.download_tool && sub?.staging_directory)
 
     const canAct = (kind: "confirm" | "download" | "retry", row: RssCandidateView, sub: RssSubscriptionView | null) => {
+      if (row.reason === "root_conflict") return false
       const state = row.state ?? ""
       if (kind === "confirm") return state === "awaiting_confirmation"
       if (kind === "download") {

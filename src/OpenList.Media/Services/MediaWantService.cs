@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using OpenList.Core.Models;
 using OpenList.Infrastructure.Data;
+using OpenList.Infrastructure.TaskRecovery;
 using OpenList.Media.Domain;
 using OpenList.Media.Domain.Abstractions;
 
@@ -26,12 +27,14 @@ public sealed class MediaWantService : IMediaWantService
 
     private readonly OpenListDbContext _db;
     private readonly TimeProvider _time;
+    private readonly IOfflineMediaTargetGuard? _targets;
 
     /// <summary>创建想看服务实例。</summary>
-    public MediaWantService(OpenListDbContext db, TimeProvider? time = null)
+    public MediaWantService(OpenListDbContext db, TimeProvider? time = null, IOfflineMediaTargetGuard? targets = null)
     {
         _db = db;
         _time = time ?? TimeProvider.System;
+        _targets = targets;
     }
 
     /// <inheritdoc />
@@ -129,14 +132,22 @@ public sealed class MediaWantService : IMediaWantService
         var q = _db.MediaWants.Where(w => w.ItemId == null);
         if (wantId is not null) q = q.Where(w => w.Id == wantId.Value);
         var wants = await q.ToListAsync(ct);
-        if (wants.Count == 0) return 0;
+        if (wants.Count == 0)
+        {
+            await MediaDownloadEvidence.LinkVerifiedAsync(_db, wantId, _time.GetUtcNow(), _targets, ct);
+            return 0;
+        }
 
         var externalIds = wants.Select(w => w.ExternalId).Distinct().ToList();
         var items = await _db.MediaItems.AsNoTracking()
             .Where(i => i.TmdbId != null && externalIds.Contains(i.TmdbId))
             .Select(i => new ValueTuple<long, string, MediaLibraryType>(i.Id, i.TmdbId!, i.Type))
             .ToListAsync(ct);
-        if (items.Count == 0) return 0;
+        if (items.Count == 0)
+        {
+            await MediaDownloadEvidence.LinkVerifiedAsync(_db, wantId, _time.GetUtcNow(), _targets, ct);
+            return 0;
+        }
 
         var linked = 0;
         foreach (var want in wants)
@@ -149,21 +160,8 @@ public sealed class MediaWantService : IMediaWantService
         }
         if (linked > 0) await _db.SaveChangesAsync(ct);
 
-        // 下载记录也顺手标上「已入库」：轮询任务据此停止复查。
-        if (linked > 0)
-        {
-            var ids = wants.Where(w => w.ItemId != null).Select(w => w.Id).ToList();
-            var downloads = await _db.MediaDownloads
-                .Where(d => ids.Contains(d.WantId) && d.IngestedAt == null)
-                .ToListAsync(ct);
-            var now = _time.GetUtcNow();
-            foreach (var d in downloads)
-            {
-                d.IngestedAt = now;
-                d.ItemId ??= wants.First(w => w.Id == d.WantId).ItemId;
-            }
-            if (downloads.Count > 0) await _db.SaveChangesAsync(ct);
-        }
+        // A global wish can be satisfied by any library; a specific download cannot.
+        await MediaDownloadEvidence.LinkVerifiedAsync(_db, wantId, _time.GetUtcNow(), _targets, ct);
         return linked;
     }
 

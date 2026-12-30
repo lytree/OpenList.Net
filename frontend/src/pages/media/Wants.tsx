@@ -289,7 +289,7 @@ export default defineComponent({
                         ) : null}
                         {dl?.error ? (
                           <span class="ol-wants-error" title={dl.error}>
-                            {dl.error}
+                            {dl.error === "root_conflict" ? t("media.flow.root_conflict") : dl.error}
                           </span>
                         ) : null}
                       </div>

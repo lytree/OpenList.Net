@@ -43,6 +43,8 @@ public sealed class MediaLibraryService : IMediaLibraryService
         var existingPaths = await _db.MediaLibraries.AsNoTracking().Select(l => l.Path).ToListAsync(ct);
         if (existingPaths.Any(p => p.Equals(path, StringComparison.OrdinalIgnoreCase)))
             return Resp<MediaLibrary>.Fail("library path already exists", RespCodes.Conflict);
+        if (await MediaDownloadTargetGuard.BlocksCreationAsync(_db, path, ct))
+            return Resp<MediaLibrary>.Fail("root_conflict: pending media download destination", RespCodes.Conflict);
         var trashDirectories = await _db.MediaLibraries.AsNoTracking()
             .Where(l => l.TrashDirectory != null && l.TrashDirectory != "").Select(l => l.TrashDirectory!).ToListAsync(ct);
         if (trashDirectories.Any(t => MediaScanRootPlan.IsCanonicalPath(t) && t != "/" &&
@@ -124,6 +126,9 @@ public sealed class MediaLibraryService : IMediaLibraryService
         if (libraryLease is null) return Resp.Fail("library busy", RespCodes.Conflict);
         var lib = await _db.MediaLibraries.FindAsync([id], ct);
         if (lib is null) return Resp.Fail("library not found", RespCodes.NotFound);
+
+        if (await MediaDownloadTargetGuard.BlocksDeletionAsync(_db, id, ct))
+            return Resp.Fail("root_conflict: pending media download destination", RespCodes.Conflict);
 
         // 级联清理：条目 → 文件/创作者关联/个人状态 → 扫描历史 → 库本身。
         var libraryItems = _db.MediaItems.IgnoreQueryFilters().Where(i => i.LibraryId == id);

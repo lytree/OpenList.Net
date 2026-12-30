@@ -89,9 +89,9 @@ export default defineComponent({
         <select value={reason.value} onChange={e => reason.value = (e.target as HTMLSelectElement).value}>
           {["", ...new Set(issues.value.map(i => i.reason))].map(r => <option value={r}>{r || "*"}</option>)}
         </select>
-        {issues.value.filter(i => (!reason.value || i.reason === reason.value) && (!kind.value || i.kind === kind.value)).map(i => <div>{i.kind} #{i.id} · {i.path} · {i.reason}
+        {issues.value.filter(i => (!reason.value || i.reason === reason.value) && (!kind.value || i.kind === kind.value)).map(i => <div>{i.kind} #{i.id} · {i.path} · {i.reason === "root_conflict" ? t("media.flow.root_conflict") : i.reason}
           {i.itemId && <a href={`/media/item/${i.itemId}`}> · #{i.itemId} {i.taskId}</a>}
-          {i.reason !== "review_task" && <UiButton disabled={busy.value} onClick={() => void retry(i)}>{t("media.flow.retry")}</UiButton>}</div>)}
+          {i.reason !== "review_task" && i.reason !== "root_conflict" && <UiButton disabled={busy.value} onClick={() => void retry(i)}>{t("media.flow.retry")}</UiButton>}</div>)}
         {moreIssues.value && <UiButton onClick={() => void problems(issuePage.value + 1)}>+ 100</UiButton>}
       </details>
     </section>

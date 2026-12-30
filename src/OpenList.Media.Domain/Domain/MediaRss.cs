@@ -155,6 +155,7 @@ public static class MediaRssReasons
     public const string DownloadNotConfigured = "download_not_configured";
     public const string StagingUnavailable = "staging_unavailable";
     public const string SubmitUnknown = "submit_unknown";
+    public const string RootConflict = "root_conflict";
     public const string SubmitFailed = "submit_failed";
     public const string DownloadFailed = "download_failed";
     public const string DownloadCancelled = "download_cancelled";

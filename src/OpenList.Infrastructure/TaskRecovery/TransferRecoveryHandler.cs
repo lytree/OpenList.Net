@@ -25,21 +25,25 @@ public sealed class TransferRecoveryHandler : ITaskRecoveryHandler
 
     public bool CanHandle(TaskType type) => OfflineDownloadCatalog.IsTransferType(type);
 
-    public Task<TaskRecoveryOutcome> ReconcileAsync(TaskRecoveryContext context, CancellationToken ct = default)
+    public async Task<TaskRecoveryOutcome> ReconcileAsync(TaskRecoveryContext context, CancellationToken ct = default)
     {
         var p = TaskRecoveryJson.Deserialize<OfflineTransferPayload>(context.Payload);
         if (p is null)
-            return Task.FromResult(TaskRecoveryOutcome.Unrecoverable(
-                "transfer task parameters are missing or invalid; please re-initiate the download"));
+            return TaskRecoveryOutcome.Unrecoverable(
+                "transfer task parameters are missing or invalid; please re-initiate the download");
+
+        if (!await _support.IsMediaDestinationValidAsync(context.TaskId, p.DestPath, p.MediaTarget,
+            p.Files.Select(f => f.Relative), ct))
+            return TaskRecoveryOutcome.NeedsConfirmation("root_conflict: media transfer destination changed");
 
         if (p.Files.Count == 0)
         {
             if (!HasLocalFiles(p.WorkDir))
-                return Task.FromResult(TaskRecoveryOutcome.Unrecoverable(
-                    "temporary download files are gone; please re-initiate the download"));
-            return Task.FromResult(TaskRecoveryOutcome.Retry(
+                return TaskRecoveryOutcome.Unrecoverable(
+                    "temporary download files are gone; please re-initiate the download");
+            return TaskRecoveryOutcome.Retry(
                 _support.BuildTransferResumeWork(p, forceOverwrite: false),
-                "resuming transfer from remaining temp files"));
+                "resuming transfer from remaining temp files");
         }
 
         var root = _mount.Root;
@@ -62,8 +66,8 @@ public sealed class TransferRecoveryHandler : ITaskRecoveryHandler
 
             var target = new UPath(dest);
             if (!root.TryResolve(target, out _, out _))
-                return Task.FromResult(TaskRecoveryOutcome.RetryLater(
-                    $"destination storage for transfer is not mounted: {dest}"));
+                return TaskRecoveryOutcome.RetryLater(
+                    $"destination storage for transfer is not mounted: {dest}");
 
             var localExists = File.Exists(f.Local);
             long localSize = 0;
@@ -93,21 +97,21 @@ public sealed class TransferRecoveryHandler : ITaskRecoveryHandler
         }
 
         if (unrecoverable.Count > 0)
-            return Task.FromResult(TaskRecoveryOutcome.Unrecoverable(
-                "transfer cannot resume: " + string.Join("; ", unrecoverable.Take(3))));
+            return TaskRecoveryOutcome.Unrecoverable(
+                "transfer cannot resume: " + string.Join("; ", unrecoverable.Take(3)));
         // 只裁剪本次反序列化的副本，持久化清单仍保留全部文件供下一轮核对。
         p.Files = remaining;
         if (ambiguous.Count > 0)
-            return Task.FromResult(TaskRecoveryOutcome.NeedsConfirmation(
+            return TaskRecoveryOutcome.NeedsConfirmation(
                 "transfer state needs confirmation: " + string.Join("; ", ambiguous.Take(3)),
-                _support.BuildTransferResumeWork(p, forceOverwrite: true)));
+                _support.BuildTransferResumeWork(p, forceOverwrite: true));
         if (needsWork > 0)
         {
-            return Task.FromResult(TaskRecoveryOutcome.Retry(
+            return TaskRecoveryOutcome.Retry(
                 _support.BuildTransferResumeWork(p, forceOverwrite: false),
-                $"restart reconciliation: resuming transfer ({needsWork}/{total} file(s) remaining)"));
+                $"restart reconciliation: resuming transfer ({needsWork}/{total} file(s) remaining)");
         }
-        return Task.FromResult(TaskRecoveryOutcome.Completed("transfer destination verified after restart"));
+        return TaskRecoveryOutcome.Completed("transfer destination verified after restart");
     }
 
     private static string CombineVfsPath(string destPath, string relative)

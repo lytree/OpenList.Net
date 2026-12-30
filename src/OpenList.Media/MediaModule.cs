@@ -117,6 +117,7 @@ public static class MediaModule
         services.AddScoped<IMediaWantService, MediaWantService>();
         services.AddScoped<EpisodeDownloadService>();
         services.AddScoped<IMediaDownloadService, MediaDownloadService>();
+        services.AddSingleton<OpenList.Infrastructure.TaskRecovery.IOfflineMediaTargetGuard, MediaDownloadTargetGuard>();
         // RSS 订阅入库（0.9.4）：安全抓取、候选去重、自动下载 / 整理 / 扫描核对。
         services.AddSingleton<IRssHostResolver, SystemRssHostResolver>();
         services.AddScoped<IRssFeedFetcher, RssFeedFetcher>();

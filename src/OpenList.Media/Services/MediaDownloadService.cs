@@ -5,6 +5,7 @@ using OpenList.Core.Models;
 using OpenList.Infrastructure.Data;
 using OpenList.Infrastructure.OfflineDownload;
 using OpenList.Infrastructure.Services;
+using OpenList.Infrastructure.TaskRecovery;
 using OpenList.Media.Domain;
 using OpenList.Media.Domain.Abstractions;
 
@@ -44,6 +45,7 @@ public sealed class MediaDownloadService : IMediaDownloadService
     private readonly IMediaScanService _scans;
     private readonly TimeProvider _time;
     private readonly ILogger<MediaDownloadService>? _logger;
+    private readonly IOfflineMediaTargetGuard? _targets;
 
     /// <summary>创建下载服务实例。</summary>
     public MediaDownloadService(
@@ -55,7 +57,7 @@ public sealed class MediaDownloadService : IMediaDownloadService
         IFileSystemService fs,
         IMediaScanService scans,
         TimeProvider? time = null,
-        ILogger<MediaDownloadService>? logger = null)
+        ILogger<MediaDownloadService>? logger = null, IOfflineMediaTargetGuard? targets = null)
     {
         _db = db;
         _libraries = libraries;
@@ -66,6 +68,7 @@ public sealed class MediaDownloadService : IMediaDownloadService
         _scans = scans;
         _time = time ?? TimeProvider.System;
         _logger = logger;
+        _targets = targets;
     }
 
     /// <inheritdoc />
@@ -74,6 +77,8 @@ public sealed class MediaDownloadService : IMediaDownloadService
     {
         if (!user.IsAdmin()) return Resp<MediaDownload>.Fail("permission denied", RespCodes.Forbidden);
 
+        using var rootLease = MediaRootOwnershipLease.TryRead(_db);
+        if (rootLease == null) return Resp<MediaDownload>.Fail("root_conflict", 409);
         var want = await _db.MediaWants.FirstOrDefaultAsync(w => w.Id == req.WantId, ct);
         if (want is null) return Resp<MediaDownload>.Fail("want not found", RespCodes.NotFound);
         if (want.ItemId is not null)
@@ -88,7 +93,15 @@ public sealed class MediaDownloadService : IMediaDownloadService
             return Resp<MediaDownload>.Fail("url must be a magnet link or an http(s) url", RespCodes.BadRequest);
 
         var directory = BuildTargetDirectory(library.Path, want);
+        if (!await MediaDownloadTargetGuard.OwnsAsync(_db, library.Id, directory, ct))
+            return Resp<MediaDownload>.Fail("root_conflict", 409);
+        IOfflineMediaTargetLease? captured;
+        try { captured = _targets == null ? null : await _targets.CaptureAsync(library.Id, directory, ct); }
+        catch (OfflineMediaTargetConflictException ex) { return Resp<MediaDownload>.Fail(ex.Message, 409); }
+        using var targetLease = captured;
         var mk = await _fs.MkdirAsync(directory, user, ct);
+        try { if (targetLease != null) await targetLease.ValidateAsync(ct); }
+        catch (OfflineMediaTargetConflictException ex) { return Resp<MediaDownload>.Fail(ex.Message, 409); }
         // Conflict = 目录已经在（上一次下载留下的），对它接着下正是想要的行为。
         if (mk.Code != RespCodes.Ok && mk.Code != RespCodes.Conflict)
             return Resp<MediaDownload>.Fail($"failed to create target directory: {mk.Message}", mk.Code);
@@ -97,6 +110,8 @@ public sealed class MediaDownloadService : IMediaDownloadService
         {
             Urls = [url],
             Path = directory,
+            MediaLibraryId = library.Id,
+            MediaMountIdentity = targetLease?.Authorization.MountIdentity,
             Tool = req.Tool,
             // 下载完成后删临时文件：媒体库要的是产物，不是工具的工作目录。
             DeletePolicy = OfflineDownloadService.DeleteOnUploadSucceed,
@@ -259,8 +274,28 @@ public sealed class MediaDownloadService : IMediaDownloadService
         foreach (var row in pending)
         {
             if (now - row.UpdatedAt < ScanRetryInterval) continue;
-            // 超过窗口说明「扫了也进不来」，停手；否则这里的每行都会周期性触发全库扫描。
-            if (row.CompletedAt is { } done && now - done > ScanRetryWindow) continue;
+            var transfer = await MediaDownloadEvidence.CompletedTransferAsync(_db, row, ct);
+            if (transfer == null || now - transfer.Value.Task.EndTime!.Value > ScanRetryWindow) continue;
+            using var rootLease = MediaRootOwnershipLease.TryRead(_db);
+            if (rootLease == null) continue;
+            if (!await MediaDownloadTargetGuard.OwnsAsync(_db, row.LibraryId, row.TargetDirectory, ct))
+            {
+                row.Error = "root_conflict";
+                row.UpdatedAt = now;
+                touched = true;
+                continue;
+            }
+            IOfflineMediaTargetLease? captured;
+            try { captured = _targets == null ? null : await _targets.AcquireAsync(
+                transfer.Value.Task.Id, row.TargetDirectory, transfer.Value.Payload.MediaTarget, ct); }
+            catch (OfflineMediaTargetConflictException)
+            {
+                row.Error = "root_conflict";
+                row.UpdatedAt = now;
+                touched = true;
+                continue;
+            }
+            using var targetLease = captured;
             row.UpdatedAt = now;
             touched = true;
             if (!started.Add(row.LibraryId)) continue;

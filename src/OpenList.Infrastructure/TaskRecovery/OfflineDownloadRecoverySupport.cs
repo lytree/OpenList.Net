@@ -9,6 +9,9 @@ namespace OpenList.Infrastructure.TaskRecovery;
 /// </summary>
 public interface IOfflineDownloadRecoverySupport
 {
+    Task<bool> IsMediaDestinationValidAsync(string taskId, string path, OfflineMediaTarget? target,
+        IEnumerable<string>? relativePaths, CancellationToken ct) => Task.FromResult(true);
+
     Task<string> EnsureTransferTaskAsync(
         string toolKey, OfflineTransferPayload payload, string parentTaskId, CancellationToken ct = default);
 

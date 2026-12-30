@@ -6,6 +6,7 @@ using OpenList.Core.Models;
 using OpenList.Infrastructure.Data;
 using OpenList.Infrastructure.OfflineDownload;
 using OpenList.Infrastructure.Services;
+using OpenList.Infrastructure.TaskRecovery;
 using OpenList.Media.Domain;
 using OpenList.Media.Domain.Abstractions;
 
@@ -46,6 +47,7 @@ public sealed class MediaRssService : IMediaRssService
     private readonly IFileSystemService _fs;
     private readonly TimeProvider _time;
     private readonly ILogger<MediaRssService>? _logger;
+    private readonly IOfflineMediaTargetGuard? _targets;
 
     /// <summary>创建 RSS 订阅服务。</summary>
     public MediaRssService(
@@ -57,7 +59,7 @@ public sealed class MediaRssService : IMediaRssService
         IMediaScanService scans,
         IFileSystemService fs,
         TimeProvider? time = null,
-        ILogger<MediaRssService>? logger = null)
+        ILogger<MediaRssService>? logger = null, IOfflineMediaTargetGuard? targets = null)
     {
         _db = db;
         _fetcher = fetcher;
@@ -68,6 +70,7 @@ public sealed class MediaRssService : IMediaRssService
         _fs = fs;
         _time = time ?? TimeProvider.System;
         _logger = logger;
+        _targets = targets;
     }
 
     // ==================================================================
@@ -534,6 +537,10 @@ public sealed class MediaRssService : IMediaRssService
             var sub = await _db.MediaRssSubscriptions.FirstOrDefaultAsync(s => s.Id == candidate.SubscriptionId, ct);
             if (sub is null) return Resp<RssCandidateView>.Fail("subscription not found", RespCodes.NotFound);
 
+            if (candidate.Reason is MediaRssReasons.RootConflict or MediaRssReasons.SubmitUnknown ||
+                !string.IsNullOrEmpty(candidate.DownloadTaskId))
+                return Resp<RssCandidateView>.Fail(candidate.Reason == MediaRssReasons.RootConflict ? "root_conflict" :
+                    "check existing download in task center before retrying", RespCodes.Conflict);
             if (candidate.State is MediaRssCandidateStates.Downloading or MediaRssCandidateStates.Submitting
                 or MediaRssCandidateStates.Downloaded or MediaRssCandidateStates.Indexing or MediaRssCandidateStates.Organizing
                 or MediaRssCandidateStates.Organized or MediaRssCandidateStates.Scanning or MediaRssCandidateStates.Conflict
@@ -559,7 +566,8 @@ public sealed class MediaRssService : IMediaRssService
             await SubmitDownloadAsync(candidate, sub, ct);
             if (candidate.State is MediaRssCandidateStates.Downloading or MediaRssCandidateStates.Submitting)
                 return Resp<RssCandidateView>.Ok(ToCandidateView(candidate));
-            return Resp<RssCandidateView>.Fail(candidate.Error ?? "failed to submit download", RespCodes.BadRequest);
+            return Resp<RssCandidateView>.Fail(candidate.Error ?? "failed to submit download",
+                candidate.Reason == MediaRssReasons.RootConflict ? RespCodes.Conflict : RespCodes.BadRequest);
         }
         finally
         {
@@ -579,6 +587,11 @@ public sealed class MediaRssService : IMediaRssService
             var sub = await _db.MediaRssSubscriptions.FirstOrDefaultAsync(s => s.Id == candidate.SubscriptionId, ct);
             if (sub is null) return Resp<RssCandidateView>.Fail("subscription not found", RespCodes.NotFound);
             var now = _time.GetUtcNow();
+            using var rootLease = MediaRootOwnershipLease.TryRead(_db);
+            if (rootLease == null || candidate.Reason == MediaRssReasons.RootConflict ||
+                candidate.StageDirectory != null && !await MediaDownloadTargetGuard.OwnsAsync(
+                    _db, candidate.LibraryId ?? 0, candidate.StageDirectory, ct))
+                return Resp<RssCandidateView>.Fail("root_conflict", RespCodes.Conflict);
 
             switch (candidate.State)
             {
@@ -593,7 +606,7 @@ public sealed class MediaRssService : IMediaRssService
                     candidate.ScanStartedAt = null;
                     candidate.UpdatedAt = now;
                     await _db.SaveChangesAsync(ct);
-                    var libId = candidate.LibraryId ?? sub.LibraryId;
+                    var libId = candidate.LibraryId;
                     if (libId is long scanLib) await TriggerScanAsync(candidate, scanLib, ct);
                     return Resp<RssCandidateView>.Ok(ToCandidateView(candidate));
                 }
@@ -608,7 +621,7 @@ public sealed class MediaRssService : IMediaRssService
                     candidate.StableChecks = 1;
                     candidate.UpdatedAt = now;
                     await _db.SaveChangesAsync(ct);
-                    var libId = candidate.LibraryId ?? sub.LibraryId;
+                    var libId = candidate.LibraryId;
                     if (libId is long lib) await TriggerScanAsync(candidate, lib, ct);
                     return Resp<RssCandidateView>.Ok(ToCandidateView(candidate));
                 }
@@ -660,16 +673,19 @@ public sealed class MediaRssService : IMediaRssService
                             await _db.SaveChangesAsync(ct);
                             return Resp<RssCandidateView>.Ok(ToCandidateView(candidate));
                         }
+                        if (reason == MediaRssReasons.SubmitUnknown)
+                            return Resp<RssCandidateView>.Fail("submission result is unknown; check task center", RespCodes.Conflict);
                         if (string.IsNullOrWhiteSpace(sub.DownloadTool) || string.IsNullOrWhiteSpace(sub.StagingDirectory))
                             return Resp<RssCandidateView>.Fail("choose a download tool and staging directory first", RespCodes.BadRequest);
                         await SubmitDownloadAsync(candidate, sub, ct);
                         if (candidate.State is MediaRssCandidateStates.Downloading or MediaRssCandidateStates.Submitting)
                             return Resp<RssCandidateView>.Ok(ToCandidateView(candidate));
-                        return Resp<RssCandidateView>.Fail(candidate.Error ?? "failed to submit download", RespCodes.BadRequest);
+                        return Resp<RssCandidateView>.Fail(candidate.Error ?? "failed to submit download",
+                candidate.Reason == MediaRssReasons.RootConflict ? RespCodes.Conflict : RespCodes.BadRequest);
                     }
                     if (reason is MediaRssReasons.OrganizePlanFailed or MediaRssReasons.NotIndexed or MediaRssReasons.OrganizePartial)
                     {
-                        var libId = candidate.LibraryId ?? sub.LibraryId;
+                        var libId = candidate.LibraryId;
                         if (libId is null) return Resp<RssCandidateView>.Fail("library is not configured", RespCodes.BadRequest);
                         candidate.State = MediaRssCandidateStates.Indexing;
                         candidate.ScanPurpose = "index";
@@ -684,7 +700,7 @@ public sealed class MediaRssService : IMediaRssService
                     }
                     if (reason is MediaRssReasons.IngestVerifyFailed or MediaRssReasons.OrganizeConfirmFailed)
                     {
-                        var libId = candidate.LibraryId ?? sub.LibraryId;
+                        var libId = candidate.LibraryId;
                         if (libId is null) return Resp<RssCandidateView>.Fail("library is not configured", RespCodes.BadRequest);
                         candidate.State = MediaRssCandidateStates.Scanning;
                         candidate.ScanPurpose = "verify";
@@ -704,7 +720,8 @@ public sealed class MediaRssService : IMediaRssService
                     await SubmitDownloadAsync(candidate, sub, ct);
                     if (candidate.State is MediaRssCandidateStates.Downloading or MediaRssCandidateStates.Submitting)
                         return Resp<RssCandidateView>.Ok(ToCandidateView(candidate));
-                    return Resp<RssCandidateView>.Fail(candidate.Error ?? "failed to submit download", RespCodes.BadRequest);
+                    return Resp<RssCandidateView>.Fail(candidate.Error ?? "failed to submit download",
+                candidate.Reason == MediaRssReasons.RootConflict ? RespCodes.Conflict : RespCodes.BadRequest);
                 }
                 default:
                     return Resp<RssCandidateView>.Fail($"candidate cannot be retried in state {candidate.State}", RespCodes.Conflict);
@@ -830,6 +847,18 @@ public sealed class MediaRssService : IMediaRssService
     private async Task AdvanceCandidateAsync(MediaRssCandidate c, MediaRssSubscription sub, CancellationToken ct)
     {
         var now = _time.GetUtcNow();
+        using var rootLease = MediaRootOwnershipLease.TryRead(_db);
+        if (rootLease == null || c.Reason == MediaRssReasons.RootConflict) return;
+        if (c.StageDirectory != null && !await MediaDownloadTargetGuard.OwnsAsync(
+            _db, c.LibraryId ?? 0, c.StageDirectory, ct))
+        {
+            c.State = MediaRssCandidateStates.Conflict;
+            c.Reason = MediaRssReasons.RootConflict;
+            c.Error = "root_conflict";
+            c.UpdatedAt = now;
+            await _db.SaveChangesAsync(ct);
+            return;
+        }
         switch (c.State)
         {
             case MediaRssCandidateStates.Submitting:
@@ -925,7 +954,7 @@ public sealed class MediaRssService : IMediaRssService
             }
             case MediaRssCandidateStates.Indexing:
             {
-                var libId = c.LibraryId ?? sub.LibraryId;
+                var libId = c.LibraryId;
                 if (libId is null)
                 {
                     await FailAsync(c, MediaRssReasons.OrganizePlanFailed, "library is not configured", now, ct);
@@ -948,7 +977,7 @@ public sealed class MediaRssService : IMediaRssService
             }
             case MediaRssCandidateStates.Scanning:
             {
-                var libId = c.LibraryId ?? sub.LibraryId;
+                var libId = c.LibraryId;
                 if (libId is null)
                 {
                     await FailAsync(c, MediaRssReasons.IngestFailed, "library is not configured", now, ct);
@@ -963,7 +992,7 @@ public sealed class MediaRssService : IMediaRssService
             {
                 // 扫描失败仅重试扫描：间隔一段时间后自动重新触发，不重放下载 / 移动。
                 if (now - c.UpdatedAt < ScanRetryDelay) return;
-                var libId = c.LibraryId ?? sub.LibraryId;
+                var libId = c.LibraryId;
                 if (libId is null) return;
                 c.State = c.ScanPurpose == "index" ? MediaRssCandidateStates.Indexing : MediaRssCandidateStates.Scanning;
                 c.Reason = null;
@@ -1024,7 +1053,7 @@ public sealed class MediaRssService : IMediaRssService
         await _db.SaveChangesAsync(ct);
         if (c.StableChecks < 2) return; // 需要连续两次观察到相同的文件快照，确认写入已稳定。
 
-        var libId = c.LibraryId ?? sub.LibraryId;
+        var libId = c.LibraryId;
         if (sub.AutoOrganize)
         {
             if (libId is null)
@@ -1309,7 +1338,7 @@ public sealed class MediaRssService : IMediaRssService
 
     private async Task StartVerifyScanAsync(MediaRssCandidate c, MediaRssSubscription sub, DateTimeOffset now, CancellationToken ct)
     {
-        var libId = c.LibraryId ?? sub.LibraryId;
+        var libId = c.LibraryId;
         if (libId is null)
         {
             await FailAsync(c, MediaRssReasons.IngestFailed, "library is not configured", now, ct);
@@ -1455,6 +1484,26 @@ public sealed class MediaRssService : IMediaRssService
 
         var staging = NormalizeDir(sub.StagingDirectory);
         var stageDir = staging == "/" ? $"/rss-{c.Id}" : $"{staging}/rss-{c.Id}";
+        using var rootLease = MediaRootOwnershipLease.TryRead(_db);
+        var libraryId = sub.LibraryId ?? 0;
+        // A retry may not silently change the original target or staging configuration.
+        if (rootLease == null || (c.StageDirectory != null &&
+                (c.StageDirectory != stageDir || c.LibraryId != sub.LibraryId)) ||
+            !await MediaDownloadTargetGuard.OwnsAsync(_db, libraryId, staging, ct) ||
+            !await MediaDownloadTargetGuard.OwnsAsync(_db, libraryId, stageDir, ct))
+        {
+            await FailAsync(c, MediaRssReasons.RootConflict, "root_conflict", now, ct);
+            return false;
+        }
+        IOfflineMediaTargetLease? captured;
+        try { captured = _targets == null ? null : await _targets.CaptureAsync(libraryId, stageDir, ct); }
+        catch (OfflineMediaTargetConflictException ex)
+        {
+            await FailAsync(c, MediaRssReasons.RootConflict, ex.Message, now, ct);
+            return false;
+        }
+        using var targetLease = captured;
+        c.LibraryId = sub.LibraryId;
         c.DownloadTool = tool;
         c.StagingDirectory = staging;
         c.StageDirectory = stageDir;
@@ -1470,7 +1519,14 @@ public sealed class MediaRssService : IMediaRssService
         try
         {
             await EnsureDirectoryAsync(staging, ct);
+            if (targetLease != null) await targetLease.ValidateAsync(ct);
             await EnsureDirectoryAsync(stageDir, ct);
+            if (targetLease != null) await targetLease.ValidateAsync(ct);
+        }
+        catch (OfflineMediaTargetConflictException ex)
+        {
+            await FailAsync(c, MediaRssReasons.RootConflict, ex.Message, now, ct);
+            return false;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -1488,6 +1544,8 @@ public sealed class MediaRssService : IMediaRssService
             {
                 Urls = [url],
                 Path = stageDir,
+                MediaLibraryId = libraryId,
+                MediaMountIdentity = targetLease?.Authorization.MountIdentity,
                 Tool = tool,
                 DeletePolicy = OfflineDownloadService.DeleteOnUploadSucceed,
             }, SystemActor, ct);
@@ -1513,7 +1571,7 @@ public sealed class MediaRssService : IMediaRssService
                 return false;
             }
             c.State = MediaRssCandidateStates.Failed;
-            c.Reason = MediaRssReasons.SubmitFailed;
+            c.Reason = added.Message == "root_conflict" ? MediaRssReasons.RootConflict : MediaRssReasons.SubmitFailed;
             c.Error = Truncate(added.Message, MaxErrorLength);
             c.UpdatedAt = now;
             await _db.SaveChangesAsync(ct);
@@ -1557,30 +1615,25 @@ public sealed class MediaRssService : IMediaRssService
         return true;
     }
 
-    /// <summary>按提交 URL 查任务中心里可能已创建的任务（提交结果不明时禁止直接重投）。</summary>
+    /// <summary>Use the exact durable task key and target grant; URL alone is ambiguous.</summary>
     private async Task<TaskInfo?> FindSubmittedTaskAsync(MediaRssCandidate c, CancellationToken ct)
     {
-        var types = new[]
-        {
-            TaskType.OfflineDownload, TaskType.Aria2Down, TaskType.QbitDown,
-            TaskType.TransmissionDown, TaskType.ThunderDown, TaskType.Pan115Down, TaskType.PikPakDown,
-        };
-        foreach (var type in types)
-        {
-            foreach (var resp in new[] { await _tasks.UndoneAsync(type, ct), await _tasks.DoneAsync(type, ct) })
-            {
-                if (resp.Code != RespCodes.Ok || resp.Data is null) continue;
-                var matched = resp.Data.FirstOrDefault(t =>
-                    !string.IsNullOrEmpty(c.DownloadTaskId) && t.Id == c.DownloadTaskId);
-                if (matched is null && !string.IsNullOrWhiteSpace(c.EnclosureUrl))
-                {
-                    var url = c.EnclosureUrl.Trim();
-                    matched = resp.Data.FirstOrDefault(t => string.Equals(t.Name?.Trim(), url, StringComparison.OrdinalIgnoreCase));
-                }
-                if (matched is not null) return matched;
-            }
-        }
-        return null;
+        if (!OfflineDownloadCatalog.TryNormalize(c.DownloadTool, out var tool)) return null;
+        var type = OfflineDownloadCatalog.TypesFor(tool).Down;
+        if (!string.IsNullOrWhiteSpace(c.DownloadTaskId))
+            return (await _tasks.InfoAsync(type, c.DownloadTaskId, ct)).Data;
+        if (string.IsNullOrWhiteSpace(c.StageDirectory) || string.IsNullOrWhiteSpace(c.EnclosureUrl)) return null;
+        var key = OfflineDownloadService.DownloadKey(SystemActor.Id, tool, c.StageDirectory,
+            c.EnclosureUrl, c.LibraryId ?? 0);
+        var matches = await _db.BackgroundTasks.AsNoTracking().Where(t =>
+            t.Type == type && t.OwnerId == SystemActor.Id && t.DedupeKey == key).Take(2).ToListAsync(ct);
+        if (matches.Count != 1) return null;
+        var task = matches[0];
+        var payload = TaskRecoveryJson.Deserialize<OfflineDownloadPayload>(task.Payload);
+        if (payload?.MediaTarget is not { } grant || grant.LibraryId != (c.LibraryId ?? 0) ||
+            grant.TargetPath != c.StageDirectory || payload.DestPath != c.StageDirectory ||
+            payload.Url != c.EnclosureUrl.Trim() || payload.ToolKey != tool) return null;
+        return (await _tasks.InfoAsync(type, task.Id, ct)).Data;
     }
 
     // ==================================================================
@@ -1916,6 +1969,11 @@ public sealed class MediaRssService : IMediaRssService
             return result;
         }
 
+        if (staging != null && !await MediaDownloadTargetGuard.OwnsAsync(_db, library?.Id ?? 0, staging, ct))
+        {
+            result.Error = "root_conflict: staging directory crosses active media roots";
+            return result;
+        }
         return result;
     }
 

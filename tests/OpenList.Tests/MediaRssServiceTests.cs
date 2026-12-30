@@ -3,6 +3,8 @@ using OpenList.Core.Configuration;
 using OpenList.Core.Interfaces;
 using OpenList.Core.Models;
 using OpenList.Infrastructure.Data;
+using OpenList.Infrastructure.Services;
+using OpenList.Infrastructure.TaskRecovery;
 using OpenList.Media.Domain;
 using OpenList.Media.Domain.Abstractions;
 using OpenList.Media.Services;
@@ -464,7 +466,13 @@ public class MediaRssServiceTests
         await Assert.That(pending.Reason).IsEqualTo(MediaRssReasons.SubmitUnknown);
         await Assert.That(fed.Offline.Requests.Count).IsEqualTo(1);
 
-        // 任务中心里其实已经建好了该 URL 的任务。
+        // Same URL in a different resource directory must never be attached by name.
+        fed.Tasks.AddUndone(new TaskInfo { Id = "wrong-url-only", Type = TaskType.Aria2Down,
+            Name = enclosure, State = TaskState.Running });
+        await svc.ReconcileAsync();
+        await Assert.That((await CandidateAsync(ctx, candidateId)).State).IsEqualTo(MediaRssCandidateStates.Submitting);
+
+        // The exact guarded task is durable, independent of its UI display name.
         fed.Tasks.AddUndone(new TaskInfo
         {
             Id = "hidden-1",
@@ -472,6 +480,18 @@ public class MediaRssServiceTests
             Name = enclosure,
             State = TaskState.Running,
         });
+        fed.Tasks.Set("hidden-1", TaskState.Running);
+        ctx.BackgroundTasks.Add(new BackgroundTask
+        {
+            Id = "hidden-1", Type = TaskType.Aria2Down, State = TaskState.Running, OwnerId = User.SystemUserId,
+            DedupeKey = OfflineDownloadService.DownloadKey(User.SystemUserId, "aria2", pending.StageDirectory!, enclosure, 0),
+            Payload = TaskRecoveryJson.Serialize(new OfflineDownloadPayload
+            {
+                ToolKey = "aria2", Url = enclosure, DestPath = pending.StageDirectory!,
+                MediaTarget = new OfflineMediaTarget(0, "", pending.StageDirectory!, "synthetic")
+            })
+        });
+        await ctx.SaveChangesAsync();
         await svc.ReconcileAsync();
 
         var attached = await CandidateAsync(ctx, candidateId);
@@ -526,6 +546,18 @@ public class MediaRssServiceTests
             Name = enclosure,
             State = TaskState.Running,
         });
+        fed.Tasks.Set("hidden-9", TaskState.Running);
+        ctx.BackgroundTasks.Add(new BackgroundTask
+        {
+            Id = "hidden-9", Type = TaskType.Aria2Down, State = TaskState.Running, OwnerId = User.SystemUserId,
+            DedupeKey = OfflineDownloadService.DownloadKey(User.SystemUserId, "aria2", failed.StageDirectory!, enclosure, 0),
+            Payload = TaskRecoveryJson.Serialize(new OfflineDownloadPayload
+            {
+                ToolKey = "aria2", Url = enclosure, DestPath = failed.StageDirectory!,
+                MediaTarget = new OfflineMediaTarget(0, "", failed.StageDirectory!, "synthetic")
+            })
+        });
+        await ctx.SaveChangesAsync();
         var retried = await svc.RetryCandidateAsync(candidateId, Admin);
         await Assert.That(retried.Code).IsEqualTo(RespCodes.Ok);
         await Assert.That(retried.Data!.State).IsEqualTo(MediaRssCandidateStates.Downloading);
@@ -810,6 +842,7 @@ public class MediaRssServiceTests
         await Assert.That(manual.Data.StageDirectory).IsEqualTo($"/staging1/rss-{cand1}");
         await Assert.That(fed.Offline.Requests.Count).IsEqualTo(1);
         await Assert.That(fed.Offline.Requests[0].Path).IsEqualTo($"/staging1/rss-{cand1}");
+        await Assert.That(fed.Offline.Requests[0].MediaLibraryId).IsEqualTo(0L);
         // 已在途的候选不能重复手动下载。
         var again = await svc.DownloadCandidateAsync(cand1, Admin);
         await Assert.That(again.Code).IsEqualTo(RespCodes.Conflict);
@@ -843,6 +876,27 @@ public class MediaRssServiceTests
     // ------------------------------------------------------------------
     // 11. 下载完成但没有视频文件：超时判空
     // ------------------------------------------------------------------
+
+    [Test]
+    public async Task RootFreeRssCannotSubmitAfterNestedLibraryTakesStaging()
+    {
+        using var db = new TestDb();
+        using var ctx = db.NewContext();
+        var fed = new TestFeed();
+        var svc = fed.NewService(ctx);
+        var created = await svc.CreateAsync(SubRequest(tool: "aria2", staging: "/staging"), Admin);
+        await Assert.That(created.Code).IsEqualTo(200);
+        fed.Fetcher.Feed = new RssFetchResult("Demo", [It("Show.Name.S01E02.1080p.WEB-DL", "g-root", Enc("Show.Name.S01E02.1080p.WEB-DL"))]);
+        var check = await svc.CheckAsync(created.Data!.Id, apply: true, Admin);
+        var candidateId = check.Data!.Entries.Single().CandidateId!.Value;
+        var library = await new MediaLibraryService(ctx).CreateAsync(new() { Name = "New owner", Path = $"/staging/rss-{candidateId}/child" }, Admin);
+        await Assert.That(library.Code).IsEqualTo(200);
+        var rejected = await svc.DownloadCandidateAsync(candidateId, Admin);
+        await Assert.That(rejected.Code).IsNotEqualTo(200);
+        await Assert.That((await CandidateAsync(ctx, candidateId)).Reason).IsEqualTo(MediaRssReasons.RootConflict);
+        await Assert.That(fed.Offline.Requests.Count).IsEqualTo(0);
+        await Assert.That((await svc.RetryCandidateAsync(candidateId, Admin)).Code).IsEqualTo(409);
+    }
 
     [Test]
     public async Task Download_Empty_Fails_After_Timeout()

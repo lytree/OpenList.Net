@@ -28,7 +28,7 @@ internal sealed class EpisodeDownloadService(OpenListDbContext db, IResourceSear
         {
             j.Id, j.LibraryId, j.ItemId, j.Season, j.Episode, j.Stage, j.TaskId, j.TransferId, j.ExpectedRunId,
             j.Tool, j.Version, j.TargetPath, j.ReadyAt, j.UpdatedAt,
-            reason = j.Stage.EndsWith("_failed") || j.Stage == "review_task" ? j.Stage : null
+            reason = j.Stage.EndsWith("_failed") || j.Stage is "review_task" or "root_conflict" ? j.Stage : null
         });
     }
 
@@ -41,7 +41,7 @@ internal sealed class EpisodeDownloadService(OpenListDbContext db, IResourceSear
     {
         var path = item.DirectoryPath;
         var ownership = await MediaActiveRootResolver.CaptureAsync(db, ct);
-        return ownership.Resolve(path)?.LibraryId == item.LibraryId && (await GapsAsync(item.Id, db, ct, season, onlyEpisode: episode)).Data is List<Gap> gaps &&
+        return ownership.OwnsSubtree(item.LibraryId, path) && (await GapsAsync(item.Id, db, ct, season, onlyEpisode: episode)).Data is List<Gap> gaps &&
             gaps.Any(g => g.Season == season && g.Episode == episode && g.State == "no_source");
     }
 
@@ -80,18 +80,20 @@ internal sealed class EpisodeDownloadService(OpenListDbContext db, IResourceSear
                 return old != null && decision?.Input == fingerprint ? await GetAsync(old.Id, user, ct) : Conflict();
             if (!Choices.TryGetValue<Choice>(input.ResourceRef, out var c) || c == null || c.Owner != user.Id || c.Item != id ||
                 !OfflineDownloadCatalog.TryNormalize(input.Tool, out var key) || !OfflineDownloadCatalog.Accepts(key, c.Url)) return Conflict();
+            using var rootLease = MediaRootOwnershipLease.TryRead(db);
+            if (rootLease == null) return Conflict();
             var item = await db.MediaItems.AsNoTracking().SingleOrDefaultAsync(i => i.Id == id, ct);
             if (item == null || item.LibraryId != c.Library || item.DirectoryPath != c.Path ||
                 !await EligibleAsync(item, c.Season, c.Episode, ct)) return Conflict();
             var job = new EpisodeDownload { UserId = user.Id, ItemId = id, LibraryId = c.Library, TargetPath = c.Path,
                 RequestId = input.RequestId, Version = c.Version, Tool = key, Season = c.Season, Episode = c.Episode,
-                ResourceRef = OfflineDownloadService.DownloadKey(user.Id, key, c.Path, c.Url) };
+                ResourceRef = OfflineDownloadService.DownloadKey(user.Id, key, c.Path, c.Url, c.Library) };
             var receipt = new MediaDecision { UserId = user.Id, RequestId = input.RequestId, Input = fingerprint, Result = "{}" };
             db.Add(receipt);
             jobs.Add(job);
             try { await db.SaveChangesAsync(ct); }
             catch (DbUpdateException) { return Conflict(); }
-            var added = await offline.AddAsync(new OfflineDownloadReq { Tool = key, Path = c.Path, Urls = [c.Url],
+            var added = await offline.AddAsync(new OfflineDownloadReq { Tool = key, Path = c.Path, Urls = [c.Url], MediaLibraryId = c.Library,
                 DisplayName = $"Episode {id} S{c.Season:D2}E{c.Episode:D2}" }, user, ct);
             // A preflight rejection creates no task. An uncertain submission must stay reserved.
             if (added.Code is 400 or 403 or 404)
@@ -122,6 +124,9 @@ internal sealed class EpisodeDownloadService(OpenListDbContext db, IResourceSear
             var previous = await db.Set<MediaDecision>().SingleOrDefaultAsync(d => d.UserId == user.Id && d.RequestId == input.RequestId, ct);
             if (previous != null) return previous.Input == fingerprint ? await GetAsync(id, user, ct) : Conflict();
             if (j.Stage != input.Stage) return Conflict();
+            using var rootLease = MediaRootOwnershipLease.TryRead(db);
+            if (rootLease == null || !await MediaDownloadTargetGuard.OwnsAsync(db, j.LibraryId, j.TargetPath, ct))
+                return Resp<object>.Fail("root_conflict", 409);
             if (j.Stage == "scan_failed")
             {
                 j.ExpectedRunId = null;
@@ -155,7 +160,10 @@ internal sealed class EpisodeDownloadService(OpenListDbContext db, IResourceSear
                 j.Stage == "transferring" || j.Stage == "verifying" || j.Stage == "review_task").ToListAsync(ct);
             foreach (var j in jobs)
             {
-                var stage = await AdvanceAsync(j, ct);
+                using var rootLease = MediaRootOwnershipLease.TryRead(db);
+                if (rootLease == null) continue;
+                var stage = await MediaDownloadTargetGuard.OwnsAsync(db, j.LibraryId, j.TargetPath, ct)
+                    ? await AdvanceAsync(j, ct) : "root_conflict";
                 if (stage != j.Stage) j.UpdatedAt = DateTimeOffset.UtcNow;
                 j.Stage = stage;
                 await db.SaveChangesAsync(ct);
@@ -188,7 +196,10 @@ internal sealed class EpisodeDownloadService(OpenListDbContext db, IResourceSear
         if (transfer.State is TaskState.Errored or TaskState.Canceled) return "transfer_failed";
         if (transfer.State != TaskState.Succeeded) return "transferring";
         var payload = TaskRecoveryJson.Deserialize<OfflineTransferPayload>(transfer.Payload);
-        if (payload == null || payload.DestPath != j.TargetPath) return "review_task";
+        if (payload == null || payload.DestPath != j.TargetPath ||
+            payload.Files.Any(f => !OfflineMediaTargetPath.IsSafeRelative(f.Relative)) ||
+            payload.MediaTarget is { } auth && (auth.LibraryId != j.LibraryId || auth.TargetPath != j.TargetPath))
+            return "review_task";
         j.ReadyAt ??= DateTimeOffset.UtcNow;
         var log = await db.MediaScanLogs.AsNoTracking().Where(l => l.LibraryId == j.LibraryId &&
             (j.ExpectedRunId == null || l.RunId == j.ExpectedRunId)).OrderByDescending(l => l.Id).FirstOrDefaultAsync(ct);

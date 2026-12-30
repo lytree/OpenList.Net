@@ -50,6 +50,7 @@ public sealed class OfflineDownloadPayload
     public string DestPath { get; set; } = string.Empty;
     public int DeletePolicy { get; set; }
     public bool Streaming { get; set; }
+    public OfflineMediaTarget? MediaTarget { get; set; }
     public long OwnerId { get; set; }
 }
 
@@ -69,5 +70,6 @@ public sealed class OfflineTransferPayload
     public string DestPath { get; set; } = string.Empty;
     public int DeletePolicy { get; set; }
     public long OwnerId { get; set; }
+    public OfflineMediaTarget? MediaTarget { get; set; }
     public List<TransferFileEntry> Files { get; set; } = [];
 }

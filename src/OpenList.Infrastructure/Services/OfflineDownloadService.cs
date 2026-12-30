@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.EntityFrameworkCore;
+using OpenList.Infrastructure.Data;
 using OpenList.Core.Interfaces;
 using OpenList.Core.Models;
 using OpenList.Infrastructure.OfflineDownload;
@@ -53,10 +55,15 @@ public sealed class OfflineDownloadService : IOfflineDownloadService, IOfflineDo
     /// <summary>
     /// Stable key for reconciling a submitted task without storing its URL in the caller's journal.
     /// </summary>
-    public static string DownloadKey(long userId, string toolKey, string target, string url)
+    public static string DownloadKey(long userId, string toolKey, string target, string url, long? mediaLibraryId = null)
     {
-        var identity = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new
-            { Id = userId, toolKey, path = target.TrimEnd('/'), url = url.Trim() });
+        // Preserve old resource task identities. Media requests never reuse an unguarded
+        // resource task with the same URL and path.
+        var identity = mediaLibraryId is null
+            ? System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new
+                { Id = userId, toolKey, path = target.TrimEnd('/'), url = url.Trim() })
+            : System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new
+                { Id = userId, toolKey, path = target.TrimEnd('/'), url = url.Trim(), mediaLibraryId });
         return "download:" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(identity));
     }
 
@@ -78,6 +85,29 @@ public sealed class OfflineDownloadService : IOfflineDownloadService, IOfflineDo
         var (downType, _) = OfflineDownloadCatalog.TypesFor(toolKey);
         var isStreaming = toolKey == OfflineDownloadCatalog.SimpleHttp
             && req.DeletePolicy == UploadDownloadStream;
+
+        IOfflineMediaTargetLease? captured = null;
+        try
+        {
+            if (req.MediaLibraryId is { } libraryId)
+            {
+                using var policyScope = _scopes.CreateScope();
+                var policy = policyScope.ServiceProvider.GetService<IOfflineMediaTargetGuard>()
+                    ?? throw new OfflineMediaTargetConflictException();
+                captured = await policy.CaptureAsync(libraryId, req.Path, ct);
+                if (req.MediaMountIdentity != null && captured.Authorization.MountIdentity != req.MediaMountIdentity)
+                {
+                    captured.Dispose();
+                    captured = null;
+                    throw new OfflineMediaTargetConflictException();
+                }
+            }
+        }
+        catch (OfflineMediaTargetConflictException ex)
+        {
+            return Resp<OfflineDownloadResp>.Fail(ex.Message, RespCodes.Conflict);
+        }
+        using var authorization = captured;
 
         var listResp = await _fsFactory().ListAsync(new FsListReq { Path = req.Path, PerPage = 1 }, user, ct);
         if (listResp.Code != 200)
@@ -109,20 +139,63 @@ public sealed class OfflineDownloadService : IOfflineDownloadService, IOfflineDo
                 DestPath = req.Path,
                 DeletePolicy = req.DeletePolicy,
                 Streaming = isStreaming,
+                MediaTarget = authorization?.Authorization,
                 OwnerId = user.Id,
             };
             var options = new TaskCreateOptions
             {
                 Name = req.DisplayName ?? u,
-                DedupeKey = DownloadKey(user.Id, toolKey, req.Path, u),
+                DedupeKey = DownloadKey(user.Id, toolKey, req.Path, u, req.MediaLibraryId),
                 OwnerId = user.Id,
                 Payload = TaskRecoveryJson.Serialize(payload),
             };
+            if (authorization != null)
+            {
+                try { await authorization.ValidateAsync(ct); }
+                catch (OfflineMediaTargetConflictException ex) { return Resp<OfflineDownloadResp>.Fail(ex.Message, RespCodes.Conflict); }
+            }
             var tid = await _tasks.CreateAsync(downType, options, BuildDownloadWork(payload), ct);
+            // Dedupe may return a previous task. Its persisted destination authorization
+            // must match the new request; never attach a new media request to stale work.
+            if (payload.MediaTarget is not null)
+            {
+                using var verifyScope = _scopes.CreateScope();
+                var db = verifyScope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+                var existing = await db.BackgroundTasks.AsNoTracking().SingleOrDefaultAsync(t => t.Id == tid, ct);
+                var existingPayload = TaskRecoveryJson.Deserialize<OfflineDownloadPayload>(existing?.Payload);
+                if (existingPayload?.MediaTarget != payload.MediaTarget)
+                    return Resp<OfflineDownloadResp>.Fail("root_conflict", RespCodes.Conflict);
+            }
             tids.Add(tid);
         }
 
         return Resp<OfflineDownloadResp>.Ok(new OfflineDownloadResp { Tasks = tids });
+    }
+
+    private async Task<IOfflineMediaTargetLease?> AcquireMediaTargetAsync(string taskId, string path,
+        OfflineMediaTarget? target, CancellationToken ct)
+    {
+        using var scope = _scopes.CreateScope();
+        var policy = scope.ServiceProvider.GetService<IOfflineMediaTargetGuard>();
+        if (policy is null)
+        {
+            if (target != null) throw new OfflineMediaTargetConflictException();
+            return null;
+        }
+        return await policy.AcquireAsync(taskId, path, target, ct);
+    }
+
+    public async Task<bool> IsMediaDestinationValidAsync(string taskId, string path, OfflineMediaTarget? target,
+        IEnumerable<string>? relativePaths, CancellationToken ct)
+    {
+        try
+        {
+            using var lease = await AcquireMediaTargetAsync(taskId, path, target, ct);
+            if (lease != null && relativePaths != null) OfflineMediaTargetPath.ValidateRelativePaths(relativePaths);
+            if (lease != null) await lease.ValidateAsync(ct);
+            return true;
+        }
+        catch (OfflineMediaTargetConflictException) { return false; }
     }
 
     /// <summary>Temp root: setting <c>offline_download_temp_dir</c> or the system temp folder.</summary>
@@ -147,14 +220,19 @@ public sealed class OfflineDownloadService : IOfflineDownloadService, IOfflineDo
         var user = UserForOwner(p.OwnerId);
         if (p.Streaming)
         {
+            using var writeLease = await AcquireMediaTargetAsync(ctx.Id, p.DestPath, p.MediaTarget, cancel);
             // Mark the start before touching the network: a task with no checkpoint was
             // still queued when the process died and may safely be re-run from scratch.
             await ctx.CheckpointAsync(checkpoint: TaskRecoveryJson.Stage("Submitting")).ConfigureAwait(false);
-            await RunStreamingAsync(p.Url, p.DestPath, user, ctx, cancel).ConfigureAwait(false);
+            await RunStreamingAsync(p.Url, p.DestPath, user, ctx, cancel, writeLease).ConfigureAwait(false);
             await ctx.CheckpointAsync(checkpoint: TaskRecoveryJson.Stage("Completed")).ConfigureAwait(false);
             return;
         }
 
+        // For two-phase downloads, only the local work directory is written here.
+        // Recheck again before queuing the transfer and at every target write.
+        using (var preflight = await AcquireMediaTargetAsync(ctx.Id, p.DestPath, p.MediaTarget, cancel))
+            if (preflight != null) await preflight.ValidateAsync(cancel);
         Directory.CreateDirectory(p.WorkDir);
         var tool = await _toolFactory.ResolveAsync(p.ToolKey, cancel).ConfigureAwait(false)
             ?? throw new InvalidOperationException($"unknown offline download tool: {p.ToolKey}");
@@ -216,8 +294,14 @@ public sealed class OfflineDownloadService : IOfflineDownloadService, IOfflineDo
     private async Task FinalizeDownloadAsync(
         ITaskContext ctx, OfflineDownloadPayload p, IReadOnlyList<string> sources, CancellationToken cancel)
     {
+        using var targetLease = await AcquireMediaTargetAsync(ctx.Id, p.DestPath, p.MediaTarget, cancel);
         var transferPayload = BuildTransferPayload(p, sources)
             ?? throw new InvalidOperationException("no downloadable files found in the tool output directory");
+        if (targetLease != null)
+        {
+            OfflineMediaTargetPath.ValidateRelativePaths(transferPayload.Files.Select(f => f.Relative));
+            await targetLease.ValidateAsync(cancel);
+        }
         await ctx.CheckpointAsync(checkpoint: TaskRecoveryJson.Stage("Downloaded")).ConfigureAwait(false);
         await EnsureTransferTaskAsync(p.ToolKey, transferPayload, ctx.Id, cancel).ConfigureAwait(false);
         await ctx.CheckpointAsync(checkpoint: TaskRecoveryJson.Stage("TransferCreated")).ConfigureAwait(false);
@@ -229,6 +313,8 @@ public sealed class OfflineDownloadService : IOfflineDownloadService, IOfflineDo
         OfflineDownloadPayload payload, string externalId, bool alreadyComplete, OfflineDownloadStatus? status)
         => async (ctx, token) =>
         {
+            using (var preflight = await AcquireMediaTargetAsync(ctx.Id, payload.DestPath, payload.MediaTarget, token))
+                if (preflight != null) await preflight.ValidateAsync(token);
             var tool = await _toolFactory.ResolveAsync(payload.ToolKey, token).ConfigureAwait(false)
                 ?? throw new InvalidOperationException($"unknown offline download tool: {payload.ToolKey}");
             if (!tool.Enabled)
@@ -310,6 +396,7 @@ public sealed class OfflineDownloadService : IOfflineDownloadService, IOfflineDo
             DestPath = p.DestPath,
             DeletePolicy = p.DeletePolicy,
             OwnerId = p.OwnerId,
+            MediaTarget = p.MediaTarget,
             Files = files,
         };
     }
@@ -362,8 +449,9 @@ public sealed class OfflineDownloadService : IOfflineDownloadService, IOfflineDo
     /// </summary>
     private async Task RunStreamingAsync(
         string url, string destPath, User user,
-        ITaskContext progress, CancellationToken cancel)
+        ITaskContext progress, CancellationToken cancel, IOfflineMediaTargetLease? writeLease)
     {
+        if (writeLease != null) await writeLease.ValidateAsync(cancel);
         var client = _toolFactory.CreateStreamingClient();
         using var resp = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancel);
         if (!resp.IsSuccessStatusCode)
@@ -371,6 +459,11 @@ public sealed class OfflineDownloadService : IOfflineDownloadService, IOfflineDo
 
         var total = resp.Content.Headers.ContentLength ?? 0;
         var name = ResolveRemoteFileName(resp, url);
+        if (writeLease != null)
+        {
+            OfflineMediaTargetPath.ValidateRelativePaths([name]);
+            await writeLease.ValidateAsync(cancel);
+        }
         var dest = CombineVfsPath(destPath, name);
 
         var fs = _fsFactory();
@@ -385,7 +478,9 @@ public sealed class OfflineDownloadService : IOfflineDownloadService, IOfflineDo
         await using var src = await resp.Content.ReadAsStreamAsync(cancel);
         await using var counting = new CountingStream(src, n =>
             progress.Report(new TaskProgress { Current = n, Total = total }));
+        if (writeLease != null) await writeLease.ValidateAsync(cancel);
         var put = await fs.PutStreamAsync(dest, counting, user, cancel);
+        if (writeLease != null) await writeLease.ValidateAsync(cancel);
         if (put.Code != 200) throw new InvalidOperationException(put.Message);
         await progress.RecordItemAsync(name, ItemCompleted, counting.Total, counting.Total, null, cancel);
         progress.Report(new TaskProgress { Current = total > 0 ? total : counting.Total, Total = total });
@@ -402,6 +497,7 @@ public sealed class OfflineDownloadService : IOfflineDownloadService, IOfflineDo
         ITaskContext ctx, OfflineTransferPayload p, CancellationToken cancel,
         bool resume, bool forceOverwrite)
     {
+        using var writeLease = await AcquireMediaTargetAsync(ctx.Id, p.DestPath, p.MediaTarget, cancel);
         var fs = _fsFactory();
         var user = UserForOwner(p.OwnerId);
 
@@ -413,13 +509,20 @@ public sealed class OfflineDownloadService : IOfflineDownloadService, IOfflineDo
             files = collected.Select(x => new TransferFileEntry
             {
                 Local = x.Local,
-                Relative = x.Relative,
+                Relative = x.Relative.Replace('\\', '/'),
                 Size = SafeLength(x.Local),
             }).ToList();
         }
         if (files.Count == 0)
             throw new InvalidOperationException("no downloadable files found in the tool output directory");
 
+        // Validate the entire manifest before any write; this includes resumed/forced writes.
+        if (writeLease != null)
+        {
+            OfflineMediaTargetPath.ValidateRelativePaths(files.Select(f => f.Relative));
+            ValidateMediaLocalSources(p.WorkDir, files);
+            await writeLease.ValidateAsync(cancel);
+        }
         var failed = new List<string>();
         var done = 0;
         ctx.Report(new TaskProgress { Current = 0, Total = files.Count });
@@ -433,6 +536,7 @@ public sealed class OfflineDownloadService : IOfflineDownloadService, IOfflineDo
 
             try
             {
+                if (writeLease != null) await writeLease.ValidateAsync(cancel);
                 if (resume && !forceOverwrite)
                 {
                     var target = await fs.GetAsync(new FsGetReq { Path = dest }, user, cancel);
@@ -452,24 +556,49 @@ public sealed class OfflineDownloadService : IOfflineDownloadService, IOfflineDo
                 await ctx.RecordItemAsync(key, ItemWriting, entry.Size, null, null, cancel).ConfigureAwait(false);
 
                 await using var stream = File.OpenRead(entry.Local);
+                if (writeLease != null) await writeLease.ValidateAsync(cancel);
                 var put = await fs.PutStreamAsync(dest, stream, user, cancel);
+                if (writeLease != null) await writeLease.ValidateAsync(cancel);
                 if (put.Code != 200) throw new InvalidOperationException(put.Message);
 
                 await ctx.RecordItemAsync(key, ItemCompleted, entry.Size, entry.Size, null, cancel).ConfigureAwait(false);
                 done++;
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (ex is not (OperationCanceledException or OfflineMediaTargetConflictException))
             {
                 failed.Add($"{relative}: {ex.Message}");
             }
             ctx.Report(new TaskProgress { Current = done, Total = files.Count });
         }
 
+        if (writeLease != null) await writeLease.ValidateAsync(cancel);
         ApplyDeletePolicy(p.DeletePolicy, uploadSucceeded: failed.Count == 0, p.WorkDir);
 
         if (failed.Count > 0)
             throw new InvalidOperationException(
                 $"{failed.Count}/{files.Count} file(s) failed to transfer: " + string.Join("; ", failed.Take(5)));
+    }
+
+    private static void ValidateMediaLocalSources(string workDir, IEnumerable<TransferFileEntry> files)
+    {
+        if (string.IsNullOrWhiteSpace(workDir)) throw new OfflineMediaTargetConflictException();
+        var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(workDir));
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var prefix = root.EndsWith(Path.DirectorySeparatorChar) ? root : root + Path.DirectorySeparatorChar;
+        foreach (var file in files)
+        {
+            var path = Path.GetFullPath(file.Local);
+            if (!path.StartsWith(prefix, comparison) || !File.Exists(path))
+                throw new OfflineMediaTargetConflictException();
+            // Do not follow downloader-created links outside the temporary work area.
+            for (var current = path; ; current = Path.GetDirectoryName(current)!)
+            {
+                if ((File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)
+                    throw new OfflineMediaTargetConflictException();
+                if (current.Equals(root, comparison)) break;
+                if (!current.StartsWith(prefix, comparison)) throw new OfflineMediaTargetConflictException();
+            }
+        }
     }
 
     private static long SafeLength(string path)
