@@ -1,25 +1,23 @@
-import { ref, computed } from "vue"
+import { ref, computed, onScopeDispose } from "vue"
 import { UiButton, UiDialog, UiDialogBackdrop, UiDialogBody, UiDialogFooter, UiDialogHeader, UiDialogPopup, UiDialogPortal, UiDialogTitle, toast } from "~/ui"
-import { readMedia, requestKey, writeMedia } from "~/api/media/workflow"
+import { requestKey } from "~/api/media/workflow"
+import { mediaPreviewSelection, mediaConfirmSelection, mediaListRelinkCandidates, type MediaAssociationPreview, type MediaRelinkCandidates } from "~/api/media/association"
 import { t } from "~/i18n"
 import { humanSize } from "~/utils/format"
 
-type Row = { path: string; reason?: string; size: number }
-type Plan = { previewId: string; rows: Row[]; original?: string }
-type Choices = { original: string; choices: Row[]; incomplete: boolean }
-
 export function useMediaSelection(refresh: () => Promise<void>) {
-  const plan = ref<Plan>(), candidates = ref<Choices>()
+  const plan = ref<MediaAssociationPreview>(), candidates = ref<MediaRelinkCandidates>()
   const page = ref(1), selected = ref(new Set<string>()), busy = ref(false), open = ref(false)
   const custom = ref("")
   let library = 0, fileId: number | undefined, request = "", ticket = 0
   const visible = computed(() => plan.value?.rows.slice((page.value-1)*20,page.value*20) ?? [])
   function close() { ticket++; open.value = busy.value = false }
+  onScopeDispose(close)
   async function preview(id: number, paths: string[], file?: number) {
     const generation = ++ticket
     busy.value = true
     try {
-      const result = await writeMedia<Plan>(`libraries/${id}/selection/preview`, { paths, fileId: file, filesOnly: true })
+      const result = await mediaPreviewSelection(id, paths, file)
       if (generation !== ticket) return
       if (result.code !== 200 || !result.data) return toast.error(result.message)
       plan.value = result.data
@@ -39,7 +37,7 @@ export function useMediaSelection(refresh: () => Promise<void>) {
     custom.value = ""
     open.value = busy.value = true
     try {
-      const result = await readMedia<Choices>(`files/${file}/relink/candidates`)
+      const result = await mediaListRelinkCandidates(file)
       if (generation !== ticket) return
       if (result.code !== 200 || !result.data) return toast.warning(result.message)
       candidates.value = result.data
@@ -47,17 +45,19 @@ export function useMediaSelection(refresh: () => Promise<void>) {
   }
   async function submit() {
     if (busy.value || !plan.value || !selected.value.size) return
+    const generation = ++ticket
     busy.value = true
     request ||= requestKey()
     try {
-      const result = await writeMedia<{applied:string[]; skipped:string[]}>(`libraries/${library}/selection/confirm`, {
+      const result = await mediaConfirmSelection(library, {
         previewId:plan.value.previewId, requestId:request, paths:[...selected.value],
       })
+      if (generation !== ticket) return
       if (result.code !== 200 || !result.data) return toast.error(result.message)
       toast.info(t("media.flow.result",{count:result.data.applied.length,skipped:result.data.skipped.length}))
       close()
       await refresh()
-    } finally { busy.value = false }
+    } finally { if (generation === ticket) busy.value = false }
   }
   function dialog() {
     if (!open.value) return null

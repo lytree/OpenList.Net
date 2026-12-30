@@ -30,25 +30,30 @@ public class MediaBridgeApiTests
             return result.TryGetProperty("data", out var data) ? data : default;
         }
 
+        using (var anonymous = await client.PostAsJsonAsync("/api/media/manage/association/files/links", new { paths = new[] { "/test/file.mp4" } }))
+            await Assert.That((int)anonymous.StatusCode).IsEqualTo(401);
         var login = await Api("auth/login", new { username = "profileTester", password });
         client.DefaultRequestHeaders.TryAddWithoutValidation("Authorization", login.GetProperty("token").GetString());
         var library = await Api("media/libraries", new { name = "Test", path = "/test", type = 2, auto_scan = false });
         var id = library.GetProperty("id").GetInt64();
         var path = $"media/libraries/{id}";
+        var managedPath = $"media/manage/association/libraries/{id}";
         const string source = "/test/Show/Show.S01E01.mp4";
         await factory.WriteFileAsync("Show/Show.S01E01.mp4", [1,2,3]);
         var plan = await Api(path + "/selection/preview", new { paths = new[] { source, "/test/Show", "/elsewhere/x.mp4" } });
         await Assert.That(plan.GetProperty("rows")[1].GetProperty("reason").GetString()).IsEqualTo("outside_or_filtered");
         var request = new { previewId = plan.GetProperty("previewId").GetString(), requestId = "add-1", paths = new[] { source } };
-        await Api(path + "/selection/confirm", request);
+        await Api(managedPath + "/selection/confirm", request);
         await Api(path + "/selection/confirm", request);
         var links = await Api("media/files/links", new { paths = new[] { source } });
+        var managedLinks = await Api("media/manage/association/files/links", new { paths = new[] { source } });
+        await Assert.That(managedLinks.GetRawText()).IsEqualTo(links.GetRawText());
         var item = links[0].GetProperty("itemId").GetInt64();
         var file = links[0].GetProperty("fileId").GetInt64();
         var itemPath = $"media/items/{item}";
         var folder = await Api(path + "/selection/preview", new { paths = new[] { "/test/Show" }, filesOnly = true });
         await Assert.That(folder.GetProperty("rows")[0].GetProperty("reason").GetString()).IsEqualTo("outside_or_filtered");
-        var display = $"media/files/{file}/display";
+        var display = $"media/manage/association/files/{file}/display";
         var hide = new { libraryId = id, itemId = item, path = source, revision = links[0].GetProperty("revision").GetInt64(),
             hidden = true, requestId = "display-hide" };
         await Api(display, hide);
@@ -71,9 +76,9 @@ public class MediaBridgeApiTests
         var tag = await Api(itemPath + "/suggested-tag", new { name = "Drama" });
         var undo = await Api(itemPath + "/suggested-tag", new { name = "Drama", undoEvidenceId = tag.GetProperty("evidenceId").GetInt64() });
         await Assert.That(undo.GetProperty("tags").GetArrayLength()).IsEqualTo(0);
-        var candidates = await Api($"media/files/{file}/relink/candidates");
+        var candidates = await Api($"media/manage/association/files/{file}/relink/candidates");
         await Assert.That(candidates.GetProperty("choices")[0].GetProperty("path").GetString()).IsEqualTo(source);
-        var relink = await Api(path + "/selection/preview", new { paths = new[] { source }, fileId = file });
+        var relink = await Api(managedPath + "/selection/preview", new { paths = new[] { source }, fileId = file });
         await Api(path + "/selection/confirm", new { previewId = relink.GetProperty("previewId").GetString(), requestId = "link-1", paths = new[] { source } });
         await Assert.That((await Api(itemPath + "/files"))[0].GetProperty("id").GetInt64()).IsEqualTo(file);
         await using var isolated = factory.Services.CreateAsyncScope();

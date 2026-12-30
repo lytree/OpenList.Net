@@ -1,0 +1,79 @@
+import assert from "node:assert/strict"
+import { chromium } from "playwright"
+import { mkdtempSync, writeFileSync, readFileSync } from "node:fs"
+import { join } from "node:path"
+import { tmpdir } from "node:os"
+
+const { BASE, ADMIN_PASS, QA_ISOLATED } = process.env
+assert.equal(QA_ISOLATED, "1", "Requires a newly created isolated server")
+const uri = new URL(BASE)
+assert.equal(uri.hostname, "127.0.0.1")
+assert.notEqual(uri.port, "5244")
+assert(ADMIN_PASS)
+const root = mkdtempSync(join(tmpdir(), "openlist-management-"))
+const name = "QaManagement.S01E01.mp4"
+const bytes = Buffer.from([1, 2, 3, 4])
+writeFileSync(join(root,name),bytes)
+let token
+async function api(path, data) {
+  const res = await fetch(BASE+"/api/"+path,{method:data?"POST":"GET",headers:{"Content-Type":"application/json",Authorization:token??""},body:JSON.stringify(data)})
+  const body=await res.json()
+  assert.equal(body.code,200,path+" "+body.message)
+  return body.data
+}
+token=(await api("auth/login",{username:"admin",password:ADMIN_PASS})).token
+const mount="/qa-management-"+Date.now(), path=mount+"/"+name
+await api("admin/storage/create",{mount_path:mount,driver:"Local",addition:JSON.stringify({root_folder_path:root})})
+const library=await api("media/libraries",{name:"QA Management",path:mount,type:2,auto_scan:false,private:true})
+const canonical="media/manage/association/"
+const links=()=>api(canonical+"files/links",{paths:[path]})
+const browser=await chromium.launch({channel:"msedge",headless:true})
+try {
+  const page=await browser.newPage({locale:"en-US",viewport:{width:390,height:844}})
+  const errors=[]
+  page.on("pageerror",e=>errors.push(String(e)))
+  page.setDefaultTimeout(15000)
+  await page.addInitScript(t=>{localStorage.setItem("token",t);localStorage.setItem("lang","en");localStorage.setItem("files.showMedia","1")},token)
+  await page.goto(BASE+"/files?"+new URLSearchParams({path:mount}))
+  const row=page.locator('[data-result-path="'+path+'"]:visible').first()
+  await row.waitFor()
+  await row.locator(".ol-row-check").click()
+  await page.getByRole("button",{name:"Add to library",exact:true}).click()
+  await page.waitForURL("**/@manage/media-import")
+  assert.equal(new URL(page.url()).search,"")
+  await page.locator(".ol-media-management").waitFor()
+  assert.equal(await page.locator(".ol-media-management textarea").inputValue(),path)
+  assert.equal((await links()).length,0)
+  await page.locator(".ol-media-management [role=combobox]").click()
+  await page.getByRole("option",{name:"QA Management · "+mount}).click()
+  await page.getByRole("button",{name:"Preview intake",exact:true}).click()
+  await page.getByRole("dialog").waitFor()
+  assert.equal((await links()).length,0)
+  await page.getByRole("dialog").getByRole("button",{name:"Cancel",exact:true}).click()
+  assert.equal((await links()).length,0)
+  await page.getByRole("button",{name:"Preview intake",exact:true}).click()
+  await page.getByRole("dialog").locator("input[type=checkbox]").check()
+  await page.getByRole("dialog").getByRole("button",{name:/Add to library · 1/}).click()
+  await page.locator(".ol-media-management").getByText("Operation confirmed. Source files remain unchanged.",{exact:true}).waitFor()
+  const [linked]=await links()
+  assert(linked.fileId)
+  assert.deepEqual(readFileSync(join(root,name)),bytes)
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true)
+  await page.setViewportSize({width:1440,height:900})
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true)
+  await page.setViewportSize({width:390,height:844})
+  await page.getByRole("button",{name:"Return to source",exact:true}).click()
+  await page.waitForURL("**/files?*")
+  await row.locator(".ol-display-link").waitFor()
+  await row.locator(".ol-row-more").click()
+  await page.getByText("Hide in media library",{exact:true}).click()
+  await page.waitForURL("**/@manage/media-import")
+  assert.equal((await links())[0].hidden,false)
+  await page.getByRole("button",{name:"Hide in media library",exact:true}).click()
+  await page.locator(".ol-media-management").getByText("Operation confirmed. Source files remain unchanged.",{exact:true}).waitFor()
+  assert.equal((await links())[0].hidden,true)
+  assert.equal((await links())[0].fileId,linked.fileId)
+  assert.deepEqual(readFileSync(join(root,name)),bytes)
+  assert.deepEqual(errors,[])
+  console.log("PASS resource handoff, explicit preview/cancel, confirm, source return, visibility change, source integrity, responsive layouts and no page errors")
+} finally { await browser.close() }

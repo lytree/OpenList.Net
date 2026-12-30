@@ -75,9 +75,8 @@ import { humanSize, formatTime } from "~/utils/format"
 import { downloadLink, thunderLink } from "~/utils/link"
 import { pathDir, pathSegments } from "~/utils/path"
 import { useUserStore } from "~/stores/user"
-import { mediaListLibraries } from "~/api/media"
-import { useMediaSelection } from "~/components/MediaSelection"
-import { requestKey, writeMedia, type Link } from "~/api/media/workflow"
+import { mediaQueryFileLinks, type MediaAssociationLink as Link } from "~/api/media/association"
+import { stageMediaManagement, clearMediaManagement } from "~/composables/mediaManagementIntent"
 import { mediaSearchLocation } from "~/utils/mediaLinks"
 import { t } from "~/i18n"
 import type { Obj } from "~/api/types"
@@ -98,10 +97,7 @@ export default defineComponent({
     const user = useUserStore()
     const showMedia = ref(localStorage.getItem("files.showMedia") === "1")
     const associations = ref(new Map<string, Link>())
-    const selection = useMediaSelection(async () => {
-      if (!showMedia.value) showMedia.value = true
-      else await links()
-    })
+    const handoffBusy = ref(false)
     const linkFailed = ref(false)
     function mediaLabel(obj:Obj) {
       const hit = associations.value.get(files.objPath(obj))
@@ -121,16 +117,8 @@ export default defineComponent({
       if (!hit || !label || displayPending.has(hit.fileId)) return
       displayPending.add(hit.fileId)
       try {
-        if (!await confirm({
-          title: label, description: hit.path + " · " + t("ops.display_hint"),
-          confirmText: label, cancelText: t("global.cancel"),
-        })) return
-        const result = await writeMedia(`files/${hit.fileId}/display`, {
-          libraryId: hit.libraryId, itemId: hit.itemId, revision: hit.revision,
-          path: hit.path, hidden: !hit.hidden, requestId: requestKey(),
-        })
-        if (result.code !== 200) toast.error(result.message)
-        await links()
+        stageMediaManagement({ kind: "display", link: { ...hit }, returnTo: router.currentRoute.value.fullPath })
+        if (await router.push({ name: "manage-media-import" })) clearMediaManagement()
       } finally { displayPending.delete(hit.fileId) }
     }
     function openMedia(obj:Obj) {
@@ -149,7 +137,7 @@ export default defineComponent({
       if (!showMedia.value || !user.isLogin) return
       const paths = files.viewObjs.value.filter(o => !o.is_dir).map(o => files.objPath(o))
       for (let i = 0; i < paths.length; i += 100) {
-        const result = await writeMedia<Link[]>("files/links", { paths: paths.slice(i, i + 100) }).catch(() => null)
+        const result = await mediaQueryFileLinks(paths.slice(i, i + 100)).catch(() => null)
         if (ticket !== linkTicket) return
         if (!result || result.code !== 200) { linkFailed.value = true; continue }
         for (const link of result.data ?? []) associations.value.set(link.path, link)
@@ -169,11 +157,11 @@ export default defineComponent({
       if (ops.selected.value.some(o => o.is_dir)) return toast.warning(t("ops.files_only"))
       const paths = ops.selected.value.map(o => files.objPath(o))
       if (!paths.length || paths.length > 100) return toast.warning(t("media.flow.limit"))
-      const response = await mediaListLibraries()
-      const choices = (response.data ?? []).filter(lib => paths.some(p => p === lib.path || p.startsWith(lib.path.replace(/\/$/, "") + "/")))
-      if (!choices.length) return toast.warning(t("media.flow.no_library"))
-      const id = choices.length === 1 ? choices[0].id : Number(window.prompt(choices.map(l => l.id + " · " + l.name).join("\n")))
-      if (choices.some(l => l.id === id)) await selection.preview(id, paths)
+      if (handoffBusy.value) return
+      handoffBusy.value = true
+      stageMediaManagement({ kind: "import", paths, returnTo: router.currentRoute.value.fullPath })
+      try { if (await router.push({ name: "manage-media-import" })) clearMediaManagement() }
+      finally { handoffBusy.value = false }
     }
 
     /**
@@ -684,7 +672,6 @@ export default defineComponent({
       }}
       onDrop={(event: DragEvent) => void onDropFiles(event)}
     >
-      {selection.dialog()}
       <div class="ol-home-main">
       <div class="ol-home-nav">
           <div class={["ol-files-bar", files.state.value === "file" && "is-preview"]}>
@@ -915,7 +902,7 @@ export default defineComponent({
 
           {ops.selected.value.length > 0 && canManageResults.value && (
             <div class="ol-batch-bar" role="group" aria-label={t("ops.actions")}>
-              {user.isLogin && batchAction(t("media.flow.add"), Plus, () => void addSelection(), selection.busy.value)}
+              {user.isLogin && batchAction(t("media.flow.add"), Plus, () => void addSelection(), handoffBusy.value)}
               <span class="ol-batch-count" aria-live="polite">
                 {t("ops.selected_count", { count: ops.selected.value.length })}
               </span>

@@ -341,6 +341,20 @@
   "create": "Create",
   "cancel": "Cancel",
   "files": "Files",
+  "workbench": {
+    "title": "Media import workbench",
+    "description": "Manage file associations, intake previews and source repair centrally.",
+    "return_source": "Return to source",
+    "no_move": "Link references only. Source files are never copied, moved or deleted.",
+    "confirmed": "Operation confirmed. Source files remain unchanged.",
+    "invalid_path": "Enter valid absolute virtual file paths.",
+    "choose_library": "Choose a media library",
+    "files": "Resource files",
+    "file_hint": "One absolute virtual file path per line, up to 100; no recursive directory intake.",
+    "target": "Target media library",
+    "explicit_target": "Choose the target library first, then preview eligible files and conflicts. Cancelling does not write.",
+    "preview": "Preview intake"
+  },
   "flow": {
     "season": "Season (blank for all)",
     "partial": "Results may be incomplete",

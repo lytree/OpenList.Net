@@ -1,7 +1,7 @@
 import { http } from "../client"
 import type { Resp } from "../types"
 
-export type Link = { libraryId: number; revision: number; hidden: boolean; path: string; fileId: number; itemId: number; title: string; missing: boolean }
+export type { MediaAssociationLink as Link } from "./association"
 export type Gap = { season: number; episode: number; state: string; candidateId?: number; title?: string; jobId?: number; taskId?: string; reason?: string }
 export type Issue = { kind: string; id: number; path?: string; reason: string; itemId?: number; taskId?: string }
 export type Missing = { targetType: string; targetId: number; revision: number; path: string; fileCount: number; reasons: string[]; allowedActions: string[] }

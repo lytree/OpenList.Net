@@ -1,0 +1,10 @@
+.ol-media-management{display:flex;flex-direction:column;gap:12px;min-width:0}
+.ol-media-management-heading{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.ol-media-management-heading h2,.ol-media-management h3{margin:0;font-size:15px}
+.ol-media-management-heading p,.ol-media-management p{margin:6px 0;overflow-wrap:anywhere}
+.ol-media-management-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(280px,380px);gap:12px;align-items:start}
+.ol-media-management-grid>*{min-width:0}
+.ol-media-management .ui-input{width:100%;min-width:0}
+.ol-media-management-actions{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap}
+.ol-media-management-path{overflow-wrap:anywhere}
+@media(max-width:900px){.ol-media-management-grid{grid-template-columns:minmax(0,1fr)}}

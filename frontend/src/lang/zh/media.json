@@ -341,6 +341,20 @@
   "create": "创建",
   "cancel": "取消",
   "files": "文件",
+  "workbench": {
+    "title": "入库工作台",
+    "description": "在管理后台统一管理文件关联、入库预览及来源修复。",
+    "return_source": "返回来源",
+    "no_move": "仅关联文件，不复制、移动或删除原始文件。",
+    "confirmed": "处理已确认；原文件保持不变。",
+    "invalid_path": "请输入有效的完整虚拟路径。",
+    "choose_library": "请选择目标媒体库",
+    "files": "资源文件",
+    "file_hint": "每行一个完整虚拟文件路径，最多 100 个文件；不自动递归目录。",
+    "target": "目标媒体库",
+    "explicit_target": "先明确选择目标库，再预览有效文件及冲突；取消不写入。",
+    "preview": "生成入库预览"
+  },
   "flow": {
     "season": "季号（留空查看全部）",
     "partial": "候选列表可能不完整",

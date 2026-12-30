@@ -7,6 +7,7 @@
  */
 
 export * from "./media/types"
+export * from "./media/association"
 export * from "./media/libraries"
 export * from "./media/items"
 export * from "./media/states"

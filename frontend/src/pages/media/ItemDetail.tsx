@@ -48,7 +48,7 @@ import { fsGet } from "~/api/fs"
 import { adjacent, resolvePlayback } from "~/utils/mediaPlayback"
 import { downloadLink, thumbLink } from "~/utils/link"
 import { formatDuration, formatTime, humanSize } from "~/utils/format"
-import { useMediaSelection } from "~/components/MediaSelection"
+import { stageMediaManagement, clearMediaManagement } from "~/composables/mediaManagementIntent"
 import { fetchOfflineDownloadTools } from "~/api/fs"
 import { readMedia, writeMedia, requestKey, type Gap } from "~/api/media/workflow"
 import { pathDir } from "~/utils/path"
@@ -204,7 +204,6 @@ export default defineComponent({
       }
     })
 
-    const selection = useMediaSelection(load)
     const online = ref(false)
     const onlineTags = ref<string[]>([])
     onMounted(() => {
@@ -304,7 +303,6 @@ export default defineComponent({
       await checkGaps()
     }
     async function load() {
-      selection.close()
       onlineTags.value = []
       suggestions.value = []
       applied.value = null
@@ -1170,12 +1168,15 @@ export default defineComponent({
               {gap.state === "no_source" && <UiButton size="small" disabled={searching.value} onClick={() => void searchEpisode(gap)}>{t("media.flow.search_episode")}</UiButton>}
               {["download","retry"].includes(gap.state) && <UiButton size="small" onClick={() => void fill(gap)}>{t("media.flow." + gap.state)}</UiButton>}
             </div>)}
-            {selection.dialog()}
             {missingFiles.value.map(file => (
               <div class="ol-dialog-hint">
                 {t("media.missing_file")} · {file.name}
                 {user.isLogin && file.fileId && <UiButton size="small" onClick={async () => {
-                  if (file.fileId) await selection.relink(current.library_id, file.fileId)
+                  if (file.fileId) {
+                    stageMediaManagement({ kind: "relink", libraryId: current.library_id, fileId: file.fileId,
+                      returnTo: router.currentRoute.value.fullPath })
+                    if (await router.push({ name: "manage-media-import" })) clearMediaManagement()
+                  }
                 }}>{t("media.flow.relink")}</UiButton>}
                 {file.disposition && <span> · {t(`media.retention.${file.disposition}`)}
                   {file.reasons?.map(reason => <span> · {t(`media.retention.${reason}`)}</span>)}

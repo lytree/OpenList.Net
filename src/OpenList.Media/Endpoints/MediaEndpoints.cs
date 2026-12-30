@@ -40,7 +40,7 @@ public static class MediaEndpoints
             var http = context.HttpContext;
             // Keep the scan, repair and association endpoints on the full index.
             var path = http.Request.Path;
-            if ((HttpMethods.IsGet(http.Request.Method) && !path.StartsWithSegments("/api/media/libraries")
+            if ((!path.StartsWithSegments("/api/media/manage") && HttpMethods.IsGet(http.Request.Method) && !path.StartsWithSegments("/api/media/libraries")
                 && !path.StartsWithSegments("/api/media/cleanup") && !path.StartsWithSegments("/api/media/tasks"))
                 || path.StartsWithSegments("/api/media/items/query")
                 || path.StartsWithSegments("/api/media/playback"))

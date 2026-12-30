@@ -1,5 +1,6 @@
 {
   "sidemenu": {
+    "media-import": "入库工作台",
     "groups": {
       "overview": "控制台",
       "site": "资源管理",

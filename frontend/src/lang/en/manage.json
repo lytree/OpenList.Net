@@ -1,5 +1,6 @@
 {
   "sidemenu": {
+    "media-import": "Media import",
     "groups": {
       "overview": "Console",
       "site": "Resources",
