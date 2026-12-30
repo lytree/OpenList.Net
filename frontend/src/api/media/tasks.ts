@@ -54,6 +54,8 @@ export interface MediaScrapeStatus {
   batch_done: number
   /** 本轮累计失败条目数。 */
   failed: number
+  /** 整库自动刮削被禁用（如混合库未配置任何可刮削规则）。 */
+  scrape_disabled?: boolean
   /** 本轮最近一次失败的错误信息。 */
   error?: string | null
 }

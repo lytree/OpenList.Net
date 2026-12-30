@@ -17,6 +17,7 @@ import {
   mediaStopScan,
   mediaUpdateLibrary,
   type MediaLibrary,
+  type MixedScrapeRule,
   type MediaScanLog,
   type MediaScanTask,
   type MediaScrapeStatus,
@@ -62,6 +63,8 @@ interface LibraryForm {
   /** 白名单 / 黑名单：一行一个正则（相对库根路径匹配视频文件）。 */
   include: string
   exclude: string
+  /** 混合库自定义刮削规则（仅 type === Mixed 时展示与使用）。 */
+  scrapeRules: MixedScrapeRule[]
 }
 
 function emptyForm(): LibraryForm {
@@ -74,7 +77,12 @@ function emptyForm(): LibraryForm {
     language: "",
     include: "",
     exclude: "",
+    scrapeRules: [],
   }
+}
+
+function newScrapeRule(): MixedScrapeRule {
+  return { enabled: true, match: "prefix", pattern: "", provider: "tmdb", media_type: "" }
 }
 
 export default defineComponent({
@@ -154,7 +162,7 @@ export default defineComponent({
     /** 刮削按钮置灰条件：拿不到状态（无权限/首次加载）、正在跑、或没有待刮削条目。 */
     function scrapeDisabled(row: MediaLibrary): boolean {
       const status = scrapeOf(row)
-      return !status || status.running || status.pending === 0
+      return !status || status.running || status.pending === 0 || status.scrape_disabled === true
     }
 
     /** 置灰时给出原因，否则按钮是灰的又没有说明，只能靠猜。 */
@@ -162,6 +170,7 @@ export default defineComponent({
       const status = scrapeOf(row)
       if (!status) return t("media.manage.scrape")
       if (status.running) return t("media.manage.scrape_running")
+      if (status.scrape_disabled) return t("media.manage.scrape_disabled_mixed")
       if (status.pending === 0) return t("media.manage.scrape_nothing")
       return t("media.manage.scrape_hint", { count: status.pending })
     }
@@ -183,8 +192,13 @@ export default defineComponent({
         language: row.metadata_language ?? "",
         include: row.include_regexes ?? "",
         exclude: row.exclude_regexes ?? "",
+        scrapeRules: (row.scrape_rules ?? []).map((r) => ({ ...r, enabled: r.enabled !== false })),
       })
       dialogVisible.value = true
+    }
+
+    function updateScrapeRule(index: number, patch: Partial<MixedScrapeRule>) {
+      form.scrapeRules = form.scrapeRules.map((r, i) => (i === index ? { ...r, ...patch } : r))
     }
 
     async function onSave() {
@@ -196,6 +210,18 @@ export default defineComponent({
         toast.warning(t("media.path_required"))
         return
       }
+      if (form.scrapeRules.some((r) => !r.pattern.trim())) {
+        toast.warning(t("media.manage.scrape_rule_pattern_required"))
+        return
+      }
+      const scrapeRules: MixedScrapeRule[] = form.scrapeRules.map((r) => ({
+        ...(r.name?.trim() ? { name: r.name.trim() } : {}),
+        enabled: r.enabled !== false,
+        match: r.match,
+        pattern: r.pattern.trim(),
+        provider: r.provider,
+        ...(r.provider === "tmdb" && r.media_type ? { media_type: r.media_type } : { media_type: null }),
+      }))
       const payload = {
         name: form.name.trim(),
         type: form.type,
@@ -205,6 +231,8 @@ export default defineComponent({
         // 空串 = 清除名单；null/undefined 才是「不修改」，所以这里必须显式发送。
         include_regexes: form.include,
         exclude_regexes: form.exclude,
+        // 空数组 = 清空规则（混合库回到不刮削状态），同样必须显式发送。
+        scrape_rules: scrapeRules,
       }
       saving.value = true
       const resp = editing.value
@@ -682,6 +710,93 @@ export default defineComponent({
                       <UiSelectOption label={t("media.type_code")} value={3} />
                     </UiSelect>
                   </UiFormField>
+                  {form.type === 2 && (
+                    <UiFormField label={t("media.manage.field_scrape_rules")} description={t("media.manage.field_scrape_rules_hint")}>
+                      <div class="ol-field-col" style={{ width: "100%", display: "flex", flexDirection: "column", gap: "8px" }}>
+                        {form.scrapeRules.length === 0 && (
+                          <span class="ol-field-help">{t("media.manage.scrape_rule_empty")}</span>
+                        )}
+                        {form.scrapeRules.map((rule, idx) => (
+                          <div
+                            key={idx}
+                            style={{
+                              border: "1px solid var(--ol-border, #dcdfe6)",
+                              borderRadius: "6px",
+                              padding: "8px",
+                              display: "flex",
+                              flexDirection: "column",
+                              gap: "6px",
+                            }}
+                          >
+                            <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                              <UiSwitch
+                                modelValue={rule.enabled !== false}
+                                onUpdate:modelValue={(v: boolean | string | number) => updateScrapeRule(idx, { enabled: !!v })}
+                              />
+                              <UiInput
+                                modelValue={rule.name ?? ""}
+                                placeholder={t("media.manage.scrape_rule_name")}
+                                style={{ flex: "1", minWidth: "0" }}
+                                onUpdate:modelValue={(v: string) => updateScrapeRule(idx, { name: v })}
+                              />
+                              <UiButton
+                                size="small"
+                                variant="destructive"
+                                plain={true}
+                                onClick={() => (form.scrapeRules = form.scrapeRules.filter((_, i) => i !== idx))}
+                              >
+                                {t("media.delete")}
+                              </UiButton>
+                            </div>
+                            <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
+                              <UiSelect
+                                modelValue={rule.match}
+                                style={{ width: "112px", flexShrink: "0" }}
+                                onUpdate:modelValue={(v: string) => updateScrapeRule(idx, { match: v as MixedScrapeRule["match"] })}
+                              >
+                                <UiSelectOption label={t("media.manage.scrape_rule_match_prefix")} value="prefix" />
+                                <UiSelectOption label={t("media.manage.scrape_rule_match_contains")} value="contains" />
+                                <UiSelectOption label={t("media.manage.scrape_rule_match_regex")} value="regex" />
+                              </UiSelect>
+                              <UiInput
+                                modelValue={rule.pattern}
+                                placeholder={t("media.manage.scrape_rule_pattern")}
+                                style={{ flex: "1", minWidth: "160px" }}
+                                onUpdate:modelValue={(v: string) => updateScrapeRule(idx, { pattern: v })}
+                              />
+                              <UiSelect
+                                modelValue={rule.provider}
+                                style={{ width: "116px", flexShrink: "0" }}
+                                onUpdate:modelValue={(v: string) => updateScrapeRule(idx, { provider: v as MixedScrapeRule["provider"] })}
+                              >
+                                <UiSelectOption label={t("media.manage.scrape_rule_provider_tmdb")} value="tmdb" />
+                                <UiSelectOption label={t("media.manage.scrape_rule_provider_code")} value="code" />
+                                <UiSelectOption label={t("media.manage.scrape_rule_provider_none")} value="none" />
+                              </UiSelect>
+                            </div>
+                            {rule.provider === "tmdb" && (
+                              <UiSelect
+                                modelValue={rule.media_type || ""}
+                                onUpdate:modelValue={(v: string) => updateScrapeRule(idx, { media_type: v as MixedScrapeRule["media_type"] })}
+                              >
+                                <UiSelectOption label={t("media.manage.scrape_rule_media_auto")} value="" />
+                                <UiSelectOption label={t("media.manage.scrape_rule_media_movie")} value="movie" />
+                                <UiSelectOption label={t("media.manage.scrape_rule_media_tv")} value="tv" />
+                              </UiSelect>
+                            )}
+                          </div>
+                        ))}
+                        <div>
+                          <UiButton size="small" onClick={() => (form.scrapeRules = [...form.scrapeRules, newScrapeRule()])}>
+                            <UiIcon>
+                              <Plus />
+                            </UiIcon>
+                            {t("media.manage.scrape_rule_add")}
+                          </UiButton>
+                        </div>
+                      </div>
+                    </UiFormField>
+                  )}
                   <UiFormField label={t("media.manage.field_auto_scan")}>
                     <div class="ol-field-col">
                       <UiSwitch

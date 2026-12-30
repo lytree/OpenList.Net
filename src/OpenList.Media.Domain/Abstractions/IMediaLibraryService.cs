@@ -68,6 +68,9 @@ public sealed class CreateMediaLibraryReq
     /// <summary>扫描黑名单（一行一个正则，命中即排除，优先于白名单）。</summary>
     [JsonPropertyName("exclude_regexes")]
     public string? ExcludeRegexes { get; set; }
+    /// <summary>混合库自定义刮削规则（仅混合库自动刮削使用；空表示不刮削）。</summary>
+    [JsonPropertyName("scrape_rules")]
+    public MixedScrapeRule[]? ScrapeRules { get; set; }
 }
 
 /// <summary>更新媒体库请求。字段为 null 表示不修改。</summary>
@@ -92,6 +95,9 @@ public sealed class UpdateMediaLibraryReq
     /// <summary>扫描黑名单（一行一个正则）；null 表示不修改，空串表示清除。</summary>
     [JsonPropertyName("exclude_regexes")]
     public string? ExcludeRegexes { get; set; }
+    /// <summary>混合库自定义刮削规则；null 表示不修改，空数组表示清空（混合库不再刮削）。</summary>
+    [JsonPropertyName("scrape_rules")]
+    public MixedScrapeRule[]? ScrapeRules { get; set; }
 }
 
 /// <summary>媒体条目分页查询。</summary>

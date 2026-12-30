@@ -41,6 +41,8 @@ public sealed class MediaLibraryService : IMediaLibraryService
 
         if (!MediaLibraryFilter.TryCreate(req.IncludeRegexes, req.ExcludeRegexes, path, out _, out var filterError))
             return Resp<MediaLibrary>.Fail(filterError!, RespCodes.BadRequest);
+        if (MixedScrapeRules.Validate(req.ScrapeRules) is { } ruleError)
+            return Resp<MediaLibrary>.Fail(ruleError, RespCodes.BadRequest);
 
         var now = _time.GetUtcNow();
         var lib = new MediaLibrary
@@ -53,6 +55,7 @@ public sealed class MediaLibraryService : IMediaLibraryService
             MetadataLanguage = req.MetadataLanguage,
             IncludeRegexes = MediaLibraryFilter.Normalize(req.IncludeRegexes),
             ExcludeRegexes = MediaLibraryFilter.Normalize(req.ExcludeRegexes),
+            ScrapeRulesJson = MixedScrapeRules.Serialize(req.ScrapeRules),
             CreatedBy = user.Id,
             CreatedAt = now,
             UpdatedAt = now,
@@ -87,6 +90,12 @@ public sealed class MediaLibraryService : IMediaLibraryService
             return Resp.Fail(filterError!, RespCodes.BadRequest);
         if (req.IncludeRegexes is not null) lib.IncludeRegexes = nextInclude;
         if (req.ExcludeRegexes is not null) lib.ExcludeRegexes = nextExclude;
+        if (req.ScrapeRules is not null)
+        {
+            if (MixedScrapeRules.Validate(req.ScrapeRules) is { } ruleError)
+                return Resp.Fail(ruleError, RespCodes.BadRequest);
+            lib.ScrapeRulesJson = MixedScrapeRules.Serialize(req.ScrapeRules);
+        }
 
         lib.UpdatedAt = _time.GetUtcNow();
         await _db.SaveChangesAsync(ct);

@@ -7,11 +7,11 @@ namespace OpenList.Media.Domain;
 /// </summary>
 public enum MediaLibraryType : int
 {
-    /// <summary>电影库。</summary>
+    /// <summary>电影库（自动刮削恒走 TMDB movie 接口）。</summary>
     Movie = 0,
-    /// <summary>剧集库。</summary>
+    /// <summary>剧集库（自动刮削恒走 TMDB tv 接口）。</summary>
     TvShow = 1,
-    /// <summary>混合库（按目录结构自动判定）。</summary>
+    /// <summary>混合库（按目录结构判定条目类型；自动刮削仅走自定义 <see cref="MediaLibrary.ScrapeRules"/>，未命中规则不刮削）。</summary>
     Mixed = 2,
     /// <summary>番号库（条目按番号走来源链，不走 TMDB）。</summary>
     Code = 3,
@@ -25,6 +25,18 @@ public enum MediaLibraryType : int
 public sealed class MediaLibrary
 {
     [JsonIgnore] public string? SeriesFoldersJson { get; set; }
+    /// <summary>混合库自定义刮削规则的数据库存储 JSON（对 API 暴露结构化 <see cref="ScrapeRules"/>）。</summary>
+    [JsonIgnore] public string? ScrapeRulesJson { get; set; }
+    /// <summary>
+    /// 混合库自定义刮削规则（有序，首条命中生效；仅混合库自动刮削使用）。
+    /// 非持久化属性，EF 映射在 MediaModelConfiguration 中 Ignore。
+    /// </summary>
+    [JsonPropertyName("scrape_rules")]
+    public MixedScrapeRule[] ScrapeRules
+    {
+        get => MixedScrapeRules.Parse(ScrapeRulesJson);
+        set => ScrapeRulesJson = MixedScrapeRules.Serialize(value);
+    }
     /// <summary>媒体库主键。</summary>
     public long Id { get; set; }
     /// <summary>媒体库名称（展示用）。</summary>

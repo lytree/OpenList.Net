@@ -36,6 +36,20 @@ export interface MediaScrapeCandidate {
   }
 }
 
+/**
+ * 混合库自定义刮削规则（有序，首条命中生效）。
+ * 匹配相对库根路径（以 `/` 开头）；未配置或未命中规则时混合库不自动刮削。
+ */
+export interface MixedScrapeRule {
+  name?: string | null
+  enabled?: boolean
+  match: "prefix" | "contains" | "regex"
+  pattern: string
+  provider: "tmdb" | "code" | "none"
+  /** 仅 provider = tmdb 时生效：强制按电影或剧集检索；空表示跟随条目类型。 */
+  media_type?: "movie" | "tv" | "" | null
+}
+
 export interface MediaLibrary {
   id: number
   name: string
@@ -52,6 +66,8 @@ export interface MediaLibrary {
   include_regexes?: string | null
   /** 扫描黑名单：一行一个正则，命中即排除（优先于白名单）。 */
   exclude_regexes?: string | null
+  /** 混合库自定义刮削规则：仅混合库自动刮削使用，空数组 = 不刮削。 */
+  scrape_rules?: MixedScrapeRule[]
   created_by: number
   last_scan_at?: string | null
   /** 注意：实体的 CreatedAt/UpdatedAt 没有 [JsonPropertyName]，线上是 camelCase */

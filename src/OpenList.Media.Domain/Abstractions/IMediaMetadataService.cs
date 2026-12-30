@@ -12,7 +12,8 @@ public interface IMediaMetadataService
     /// <summary>
     /// 刮削单个条目（自动搜索最佳匹配并写回）。
     /// <paramref name="providerName"/> 显式指定 provider（如 <c>tmdb</c> / <c>code</c>）；
-    /// 省略时自动选择：条目已有番号且 code provider 已配置则走 code，否则走默认（TMDB）。
+    /// 省略时按所属库类型自动选择：Movie / TvShow 恒走 TMDB，Code 恒走番号来源链，
+    /// Mixed 按库上自定义刮削规则（<c>ScrapeRules</c>）路由，未命中规则或命中 none 规则时不刮削（返回 400）。
     /// <paramref name="fileId"/> 指定「只针对这一个视频文件」时，检索用的标题/年份/番号改从
     /// 文件名解析（目录名是「新建文件夹」这类垃圾名、文件名才靠谱时，这是唯一的修正入口）。
     /// </summary>
@@ -191,4 +192,7 @@ public sealed class MediaScrapeStatus
     public int Failed { get; set; }
     /// <summary>本轮最近一次失败的错误信息，可为空。</summary>
     public string? Error { get; set; }
+    /// <summary>整库自动刮削是否被禁用（混合库未配置任何可刮削规则时为 true，前端据此置灰按钮）。</summary>
+    [System.Text.Json.Serialization.JsonPropertyName("scrape_disabled")]
+    public bool ScrapeDisabled { get; set; }
 }

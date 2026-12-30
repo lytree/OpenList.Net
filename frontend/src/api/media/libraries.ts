@@ -1,6 +1,6 @@
 import { http } from "../client"
 import type { Resp } from "../types"
-import type { MediaLibrary, MediaLibraryType } from "./types"
+import type { MediaLibrary, MediaLibraryType, MixedScrapeRule } from "./types"
 
 // ---- 库 ------------------------------------------------------------------
 
@@ -18,6 +18,8 @@ export type CreateMediaLibraryReq = {
   /** 白名单/黑名单：一行一个正则；空串表示清除。 */
   include_regexes?: string
   exclude_regexes?: string
+  /** 混合库自定义刮削规则；空数组 = 混合库不再自动刮削。 */
+  scrape_rules?: MixedScrapeRule[]
 }
 
 export const mediaCreateLibrary = (req: CreateMediaLibraryReq): Promise<Resp<MediaLibrary>> =>
