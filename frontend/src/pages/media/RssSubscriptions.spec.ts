@@ -189,6 +189,10 @@ describe("RSS 订阅页签", () => {
     setLocale("en")
     for (const fn of Object.values(api)) fn.mockReset()
     routerPush.mockReset()
+    // These tests exercise RSS state/API transitions, not the global toast host.
+    // Isolate toast timers from the jsdom teardown (overlay.spec exercises rendering).
+    for (const method of ["success", "error", "warning", "info"] as const)
+      vi.spyOn(toast, method).mockReturnValue(0)
 
     api.listSubs.mockResolvedValue(ok([sub()]))
     api.libraries.mockResolvedValue(ok([{ id: 5, name: "Movies", path: "/lib" }]))
@@ -216,6 +220,7 @@ describe("RSS 订阅页签", () => {
   })
 
   afterEach(() => {
+    vi.restoreAllMocks()
     document.querySelectorAll('[data-slot="dialog-layer"]').forEach((el) => el.remove())
     document.body.innerHTML = ""
   })
@@ -282,12 +287,12 @@ describe("RSS 订阅页签", () => {
     const rows = wrapper.findAll(".ol-rss-candidate")
     expect(rows).toHaveLength(2)
 
-    // 失败候选：显示重试与手动下载，不显示确认。
+    // 提交结果不明：仅允许重试对账，不显示新下载或确认。
     const failedRow = rows[0]!
     expect(failedRow.text()).toContain("Failed")
     expect(failedRow.text()).toContain("Submission result unknown; check Task Center first")
     expect(findButton(failedRow.element, "Retry")).toBeTruthy()
-    expect(findButton(failedRow.element, "Download")).toBeTruthy()
+    expect(findButton(failedRow.element, "Download")).toBeFalsy()
     expect(findButton(failedRow.element, "Confirm")).toBeFalsy()
 
     // 等待确认候选：显示确认与手动下载。
@@ -313,6 +318,24 @@ describe("RSS 订阅页签", () => {
     await filter.trigger("click")
     await flush()
     expect(api.listCandidates).toHaveBeenLastCalledWith(1, 1, 20, "awaiting_confirmation")
+  })
+
+  it("missing transfer receipt shows only original-target recheck, never another download", async () => {
+    api.listCandidates.mockResolvedValue(ok({ total: 1, content: [
+      { ...candidateRows()[0], reason: "transfer_evidence_missing", error: "" },
+    ] }))
+    const wrapper = await mountPage()
+    findButtonPrefix(wrapper.element, "Candidates")!.click()
+    await flush()
+    const row = wrapper.find(".ol-rss-candidate")
+    expect(row.text()).toContain("Transfer receipt missing or inconsistent")
+    expect(findButton(row.element, "Download")).toBeFalsy()
+    const recheck = findButton(row.element, "Recheck original target")!
+    expect(recheck).toBeTruthy()
+    recheck.click()
+    await flush()
+    expect(api.retry).toHaveBeenCalledWith(2)
+    expect(api.download).not.toHaveBeenCalled()
   })
 
   it("新增订阅表单默认关闭自动下载与整理，校验地址并提交正确载荷", async () => {
@@ -371,12 +394,9 @@ describe("RSS 订阅页签", () => {
     expect(payload.name).toBeUndefined()
     expect(payload.library_id).toBeUndefined()
     expect(payload.download_tool).toBeUndefined()
-    // 弹层进入退场（150ms 后从 DOM 卸载）。
-    expect(
-      document.body
-        .querySelector('[data-slot="dialog-popup"]')
-        ?.getAttribute("data-state"),
-    ).toBe("closed")
+    // 弹层已开始退场；慢机器可能已完成 150ms 卸载，两种均是关闭。
+    const exitingPopup = document.body.querySelector('[data-slot="dialog-popup"]')
+    expect(exitingPopup === null || exitingPopup.getAttribute("data-state") === "closed").toBe(true)
     // 保存后重新加载订阅列表。
     expect(api.listSubs.mock.calls.length).toBeGreaterThan(1)
   })

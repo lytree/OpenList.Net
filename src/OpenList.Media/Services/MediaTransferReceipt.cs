@@ -76,6 +76,18 @@ internal static class MediaTransferReceipt
         else return false;
         if (grant == null || grant.LibraryId != libraryId || grant.TargetPath != path ||
             string.IsNullOrWhiteSpace(grant.MountIdentity)) return false;
+        if (OfflineDownloadCatalog.IsTransferType(task.Type))
+        {
+            if (task.DedupeKey is not { } key || !key.StartsWith("transfer:", StringComparison.Ordinal)) return false;
+            var parentId = key["transfer:".Length..];
+            var parent = await db.BackgroundTasks.AsNoTracking().SingleOrDefaultAsync(t => t.Id == parentId, ct);
+            if (parent != null)
+            {
+                var original = TaskRecoveryJson.Deserialize<OfflineDownloadPayload>(parent.Payload);
+                if (!OfflineDownloadCatalog.IsDownloadType(parent.Type) || parent.OwnerId != owner ||
+                    original?.MediaTarget != grant || original.OwnerId != owner || original.DestPath != path) return false;
+            }
+        }
         var roots = await MediaActiveRootResolver.CaptureAsync(db, ct);
         if (libraryId == 0 ? grant.RootPath != "" || !roots.IsOutsideAllRoots(path)
             : !roots.OwnsSubtree(libraryId, path) || roots.Resolve(path)?.Path != grant.RootPath) return false;

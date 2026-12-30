@@ -940,6 +940,46 @@ public class MediaRssServiceTests
     }
 
     [Test]
+    public async Task Scan_Progress_Alone_And_Unreceipted_Organize_Source_Are_Refused()
+    {
+        using var db = new TestDb();
+        using var ctx = db.NewContext();
+        var fed = new TestFeed();
+        var svc = fed.NewService(ctx);
+        var libraryId = await SeedLibraryAsync(ctx, "/lib");
+        var created = await svc.CreateAsync(SubRequest(autoDownload: true, tool: "aria2", staging: "/lib/staging",
+            autoOrganize: true, libraryId: libraryId), Admin);
+        fed.Fetcher.Feed = new RssFetchResult("Demo", [It("Show.Name.S01E02.1080p", "g", Enc("Show.Name.S01E02.1080p"))]);
+        var check = await svc.CheckAsync(created.Data!.Id, apply: true, Admin);
+        var id = check.Data!.Entries.Single().CandidateId!.Value;
+        var dir = $"/lib/staging/rss-{id}";
+        await SeedTransferAsync(ctx);
+        fed.Tasks.Set("task-1", TaskState.Succeeded);
+        await svc.ReconcileAsync();
+        fed.Fs.AddFile(dir, "Show.Name.S01E02.1080p.WEB-DL.mkv", 1000, fed.Time.UtcNow);
+        await svc.ReconcileAsync();
+        await svc.ReconcileAsync();
+        await Assert.That((await CandidateAsync(ctx, id)).State).IsEqualTo(MediaRssCandidateStates.Indexing);
+        await SeedItemAsync(ctx, libraryId, "Show Name", dir + "/Show.Name.S01E02.1080p.WEB-DL.mkv");
+        fed.Scans.State = "completed"; // no persisted full scan/coverage
+        await svc.ReconcileAsync();
+        await Assert.That((await CandidateAsync(ctx, id)).State).IsEqualTo(MediaRssCandidateStates.ScanFailed);
+        await Assert.That(fed.Organize.Plans.Count).IsEqualTo(0);
+        await Assert.That((await svc.RetryCandidateAsync(id, Admin)).Code).IsEqualTo(200);
+        await PersistScanAsync(ctx, fed, libraryId);
+        var actual = await ctx.MediaFiles.AsNoTracking().SingleAsync();
+        fed.Organize.Planner = (_, _) => new OrganizeBatchView { Id = 301, LibraryId = libraryId, Revision = 1,
+            State = "preview", ReadyGroups = 1, Groups = [new() { Id = 302, State = "ready", Items = [
+                new() { FileId = actual.Id, Role = "video", Source = dir + "/not-transferred.mp4",
+                    Target = "/lib/Show Name/output.mp4", Size = 1000, State = "pending" }
+            ] }] };
+        await svc.ReconcileAsync();
+        await Assert.That((await CandidateAsync(ctx, id)).Reason).IsEqualTo(MediaRssReasons.TransferEvidenceMissing);
+        await Assert.That(fed.Organize.ConfirmCalls).IsEqualTo(0);
+        await Assert.That(fed.Offline.Requests.Count).IsEqualTo(1);
+    }
+
+    [Test]
     public async Task Missing_Transfer_Receipt_Requires_Original_Recheck_Not_New_Download()
     {
         using var db = new TestDb();

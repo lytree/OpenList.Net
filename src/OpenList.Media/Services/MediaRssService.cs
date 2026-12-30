@@ -599,8 +599,19 @@ public sealed class MediaRssService : IMediaRssService
                 if (proof == null) return Resp<RssCandidateView>.Fail("original transfer receipt must be restored", 409);
                 try { using var current = await MediaTransferReceipt.AcquireAsync(_targets, proof.Value.Task, proof.Value.Payload, ct); }
                 catch (OfflineMediaTargetConflictException) { return Resp<RssCandidateView>.Fail("root_conflict", 409); }
-                if (candidate.OrganizeBatchId != null)
-                    return Resp<RssCandidateView>.Fail("review existing organize batch before retrying", 409);
+                if (candidate.OrganizeBatchId is long batchId)
+                {
+                    var batch = await _organize.GetAsync(batchId, SystemActor, ct);
+                    var plan = batch.Data;
+                    if (batch.Code != 200 || plan == null || !await OrganizeMappingMatchesAsync(candidate, plan, ct) ||
+                        !(plan.State == "completed" || plan.State == "preview" &&
+                            plan.Groups.Count > 0 && plan.Groups.All(g => g.State == "skipped" &&
+                            g.Items.All(i => i.State == "skipped" && i.Source == i.Target))))
+                        return Resp<RssCandidateView>.Fail("review existing organize batch before retrying", 409);
+                    candidate.Reason = candidate.Error = null;
+                    await StartVerifyScanAsync(candidate, sub, now, ct);
+                    return Resp<RssCandidateView>.Ok(ToCandidateView(candidate));
+                }
                 candidate.State = MediaRssCandidateStates.Downloaded;
                 candidate.Reason = candidate.Error = null;
                 candidate.StableChecks = 0;
@@ -609,6 +620,8 @@ public sealed class MediaRssService : IMediaRssService
                 await _db.SaveChangesAsync(ct);
                 return Resp<RssCandidateView>.Ok(ToCandidateView(candidate));
             }
+            if (candidate.Reason == MediaRssReasons.OrganizePartial)
+                return Resp<RssCandidateView>.Fail("review partially completed organize batch before retrying", 409);
             if (candidate.State is MediaRssCandidateStates.ScanFailed or MediaRssCandidateStates.Conflict ||
                 candidate.State == MediaRssCandidateStates.Failed && candidate.Reason is
                     MediaRssReasons.OrganizePlanFailed or MediaRssReasons.NotIndexed or MediaRssReasons.OrganizePartial or
@@ -1194,7 +1207,9 @@ public sealed class MediaRssService : IMediaRssService
         {
             var latest = await _db.MediaScanLogs.AsNoTracking().Where(l => l.LibraryId == libraryId)
                 .OrderByDescending(l => l.Id).FirstOrDefaultAsync(ct);
-            if (latest != null && MediaTransferReceipt.IsVerifiedScan(latest, libraryId, ready))
+            var receipt = await ReadReceiptAsync(c, ct);
+            if (receipt != null && latest != null && latest.StartedAt >= ready &&
+                MediaTransferReceipt.IsVerifiedScan(latest, libraryId, receipt.Value.Task.EndTime!.Value))
             {
                 c.VerifiedRunId = latest.RunId;
                 await _db.SaveChangesAsync(ct);

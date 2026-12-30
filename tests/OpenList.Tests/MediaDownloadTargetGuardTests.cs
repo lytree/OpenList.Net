@@ -1,4 +1,6 @@
 using Microsoft.EntityFrameworkCore;
+using System.Net.Http.Json;
+using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using OpenList.Core.Interfaces;
 using OpenList.Core.Models;
@@ -203,6 +205,40 @@ public class MediaDownloadTargetGuardTests
             await Assert.That(await MediaTransferReceipt.ReadAsync(db, parentId, id, req.Path, system.Id, default)).IsNotNull();
             await Assert.That(await File.ReadAllBytesAsync(factory.ResolvePath("media/show/sample.mp4"))).IsEquivalentTo(new byte[] { 1, 2, 3 });
             await Assert.That(fake.AddCalls).IsEqualTo(1);
+            var now = DateTimeOffset.UtcNow;
+            var want = new MediaWant { Title = "Synthetic", MediaType = "movie", ExternalId = "123456", CreatedAt = now };
+            db.MediaWants.Add(want);
+            await db.SaveChangesAsync();
+            var row = new MediaDownload { WantId = want.Id, LibraryId = id, TargetDirectory = req.Path,
+                TaskId = parentId, Tool = "aria2", Status = MediaDownloadStatus.Completed,
+                CreatedAt = now, UpdatedAt = now };
+            db.MediaDownloads.Add(row);
+            await db.SaveChangesAsync();
+            var pass = Guid.NewGuid().ToString("N");
+            await factory.SeedUserAsync("receiptQa", pass);
+            using var loginResponse = await client.PostAsJsonAsync("/api/auth/login", new { username = "receiptQa", password = pass });
+            var login = await loginResponse.Content.ReadFromJsonAsync<JsonElement>();
+            await Assert.That(login.GetProperty("code").GetInt32()).IsEqualTo(200);
+            client.DefaultRequestHeaders.TryAddWithoutValidation("Authorization", login.GetProperty("data").GetProperty("token").GetString());
+            async Task<JsonElement> ApiDownload()
+            {
+                var value = await client.GetFromJsonAsync<JsonElement>("/api/media/downloads");
+                await Assert.That(value.GetProperty("code").GetInt32()).IsEqualTo(200);
+                return value.GetProperty("data")[0];
+            }
+            await Assert.That((await ApiDownload()).GetProperty("phase").GetString()).IsEqualTo("awaiting_scan");
+            var item = new MediaItem { LibraryId = id, Title = "Synthetic", DirectoryPath = req.Path,
+                Type = MediaLibraryType.Movie, TmdbId = want.ExternalId };
+            db.MediaItems.Add(item);
+            await db.SaveChangesAsync();
+            var start = transfer.EndTime!.Value.AddSeconds(1);
+            db.MediaScanLogs.Add(new MediaScanLog { LibraryId = id, RunId = "qa-receipt-full", Scope = "full",
+                Coverage = "complete", StartedAt = start, FinishedAt = start.AddSeconds(1) });
+            db.MediaFiles.Add(new MediaFile { ItemId = item.Id, Path = req.Path + "/sample.mp4", Size = 3,
+                Availability = MediaAvailability.Available, LastVerifiedRunId = "qa-receipt-full" });
+            await db.SaveChangesAsync();
+            await scope.ServiceProvider.GetRequiredService<IMediaWantService>().LinkIngestedAsync(null, default);
+            await Assert.That((await ApiDownload()).GetProperty("phase").GetString()).IsEqualTo("ingested");
 
             var ordinary = await offline.AddAsync(new OfflineDownloadReq { Tool = "aria2", Path = req.Path, Urls = req.Urls }, system);
             await Assert.That(ordinary.Code).IsEqualTo(200);

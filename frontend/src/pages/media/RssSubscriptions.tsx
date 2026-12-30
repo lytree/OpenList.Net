@@ -580,11 +580,11 @@ export default defineComponent({
       Boolean(sub?.download_tool && sub?.staging_directory)
 
     const canAct = (kind: "confirm" | "download" | "retry", row: RssCandidateView, sub: RssSubscriptionView | null) => {
-      if (row.reason === "root_conflict" || row.reason === "transfer_evidence_missing") return kind === "retry"
+      if (row.reason === "root_conflict" || row.reason === "transfer_evidence_missing" || row.reason === "submit_unknown") return kind === "retry"
       const state = row.state ?? ""
       if (kind === "confirm") return state === "awaiting_confirmation"
       if (kind === "download") {
-        if (!canDownload(sub)) return false
+        if (!canDownload(sub) || row.download_task_id) return false
         return state === "pending" || state === "failed" || state === "awaiting_confirmation"
       }
       return (
