@@ -980,6 +980,104 @@ public class MediaRssServiceTests
     }
 
     [Test]
+    public async Task Cleared_Parent_Continues_Only_The_Original_Durable_Transfer()
+    {
+        using var db = new TestDb();
+        using var ctx = db.NewContext();
+        var fed = new TestFeed();
+        var svc = fed.NewService(ctx);
+        var libraryId = await SeedLibraryAsync(ctx, "/lib");
+        var created = await svc.CreateAsync(SubRequest(autoDownload: true, tool: "aria2",
+            staging: "/lib/staging", libraryId: libraryId), Admin);
+        fed.Fetcher.Feed = new RssFetchResult("Demo", [It("Show.Name.S01E02.1080p", "g", Enc("Show.Name.S01E02.1080p"))]);
+        var check = await svc.CheckAsync(created.Data!.Id, apply: true, Admin);
+        var id = check.Data!.Entries.Single().CandidateId!.Value;
+        await SeedTransferAsync(ctx, TaskState.Running);
+        // No parent row and no in-memory Info: the user cleared the parent task.
+        await svc.ReconcileAsync();
+        await Assert.That((await CandidateAsync(ctx, id)).State).IsEqualTo(MediaRssCandidateStates.Downloading);
+        var child = await ctx.BackgroundTasks.SingleAsync();
+        child.State = TaskState.Succeeded;
+        await ctx.SaveChangesAsync();
+        await svc.ReconcileAsync();
+        await Assert.That((await CandidateAsync(ctx, id)).State).IsEqualTo(MediaRssCandidateStates.Downloaded);
+        await Assert.That(fed.Offline.Requests.Count).IsEqualTo(1);
+        await Assert.That(fed.Tasks.Retries.Count).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task Cleared_Parent_Previous_Missing_State_Rechecks_Receipt_Without_Resubmission()
+    {
+        using var db = new TestDb();
+        using var ctx = db.NewContext();
+        var fed = new TestFeed();
+        var svc = fed.NewService(ctx);
+        var libraryId = await SeedLibraryAsync(ctx, "/lib");
+        var created = await svc.CreateAsync(SubRequest(autoDownload: true, tool: "aria2",
+            staging: "/lib/staging", libraryId: libraryId), Admin);
+        fed.Fetcher.Feed = new RssFetchResult("Demo", [It("Show.Name.S01E02.1080p", "g", Enc("Show.Name.S01E02.1080p"))]);
+        var check = await svc.CheckAsync(created.Data!.Id, apply: true, Admin);
+        var id = check.Data!.Entries.Single().CandidateId!.Value;
+        await svc.ReconcileAsync(); // missing both
+        await Assert.That((await CandidateAsync(ctx, id)).Reason).IsEqualTo(MediaRssReasons.TaskMissing);
+        await SeedTransferAsync(ctx);
+        var item = await ctx.TaskItems.SingleAsync();
+        item.DestinationSize--;
+        await ctx.SaveChangesAsync();
+        await Assert.That((await svc.RetryCandidateAsync(id, Admin)).Code).IsEqualTo(409);
+        await Assert.That((await CandidateAsync(ctx, id)).Reason).IsEqualTo(MediaRssReasons.TransferEvidenceMissing);
+        item.DestinationSize = item.SourceSize;
+        await ctx.SaveChangesAsync();
+        await Assert.That((await svc.RetryCandidateAsync(id, Admin)).Code).IsEqualTo(200);
+        var final = await CandidateAsync(ctx, id);
+        await Assert.That(final.State).IsEqualTo(MediaRssCandidateStates.Downloaded);
+        await Assert.That(final.DownloadedAt).IsNotNull();
+        await Assert.That(fed.Offline.Requests.Count).IsEqualTo(1);
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Durable_Parent_Terminal_State_Race_Is_Bounded(bool timeout)
+    {
+        using var db = new TestDb();
+        using var ctx = db.NewContext();
+        var fed = new TestFeed();
+        var svc = fed.NewService(ctx);
+        var libraryId = await SeedLibraryAsync(ctx, "/lib");
+        var created = await svc.CreateAsync(SubRequest(autoDownload: true, tool: "aria2",
+            staging: "/lib/staging", libraryId: libraryId), Admin);
+        fed.Fetcher.Feed = new RssFetchResult("Demo", [It("Show.Name.S01E02.1080p", "g", Enc("Show.Name.S01E02.1080p"))]);
+        var check = await svc.CheckAsync(created.Data!.Id, apply: true, Admin);
+        var id = check.Data!.Entries.Single().CandidateId!.Value;
+        await SeedTransferAsync(ctx);
+        var child = await ctx.BackgroundTasks.SingleAsync();
+        var grant = TaskRecoveryJson.Deserialize<OfflineTransferPayload>(child.Payload)!.MediaTarget!;
+        var parent = new BackgroundTask { Id = "task-1", Type = TaskType.Aria2Down,
+            OwnerId = User.SystemUserId, State = TaskState.Running,
+            Payload = TaskRecoveryJson.Serialize(new OfflineDownloadPayload {
+                OwnerId = User.SystemUserId, DestPath = grant.TargetPath, MediaTarget = grant }) };
+        ctx.BackgroundTasks.Add(parent);
+        await ctx.SaveChangesAsync();
+        fed.Tasks.Set("task-1", TaskState.Succeeded);
+        await svc.ReconcileAsync();
+        await Assert.That((await CandidateAsync(ctx, id)).State).IsEqualTo(MediaRssCandidateStates.Downloading);
+        if (timeout)
+        {
+            fed.Time.Advance(TimeSpan.FromMinutes(5));
+            await svc.ReconcileAsync();
+            await Assert.That((await CandidateAsync(ctx, id)).Reason).IsEqualTo(MediaRssReasons.TransferEvidenceMissing);
+        }
+        parent.State = TaskState.Succeeded;
+        parent.EndTime = fed.Time.UtcNow;
+        await ctx.SaveChangesAsync();
+        if (timeout) await Assert.That((await svc.RetryCandidateAsync(id, Admin)).Code).IsEqualTo(200);
+        else await svc.ReconcileAsync();
+        await Assert.That((await CandidateAsync(ctx, id)).State).IsEqualTo(MediaRssCandidateStates.Downloaded);
+        await Assert.That(fed.Offline.Requests.Count).IsEqualTo(1);
+    }
+
+    [Test]
     public async Task Missing_Transfer_Receipt_Requires_Original_Recheck_Not_New_Download()
     {
         using var db = new TestDb();

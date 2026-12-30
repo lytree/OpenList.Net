@@ -613,6 +613,7 @@ public sealed class MediaRssService : IMediaRssService
                     return Resp<RssCandidateView>.Ok(ToCandidateView(candidate));
                 }
                 candidate.State = MediaRssCandidateStates.Downloaded;
+                candidate.DownloadedAt = now;
                 candidate.Reason = candidate.Error = null;
                 candidate.StableChecks = 0;
                 candidate.StageSignature = null;
@@ -686,6 +687,10 @@ public sealed class MediaRssService : IMediaRssService
                             var type = MediaDownloadService.ResolveDownType(candidate.DownloadTool);
                             var child = await _db.BackgroundTasks.AsNoTracking()
                                 .SingleOrDefaultAsync(t => t.DedupeKey == "transfer:" + id, ct);
+                            if (child?.State == TaskState.Succeeded)
+                                return await PromoteDownloadedAsync(candidate, now, ct)
+                                    ? Resp<RssCandidateView>.Ok(ToCandidateView(candidate))
+                                    : Resp<RssCandidateView>.Fail("original transfer receipt or grant must be verified", 409);
                             var state = child?.State ?? (await _tasks.InfoAsync(type, id, ct)).Data?.State;
                             if (state is null || child is null && state == TaskState.Succeeded)
                                 return Resp<RssCandidateView>.Fail("check download and transfer in task center", RespCodes.Conflict);
@@ -954,75 +959,68 @@ public sealed class MediaRssService : IMediaRssService
                     return;
                 }
                 var type = MediaDownloadService.ResolveDownType(c.DownloadTool);
-                var info = await _tasks.InfoAsync(type, c.DownloadTaskId, ct);
-                if (info.Code != RespCodes.Ok || info.Data is null)
+                var id = c.DownloadTaskId;
+                var info = await _tasks.InfoAsync(type, id, ct);
+                var parent = await _db.BackgroundTasks.AsNoTracking().SingleOrDefaultAsync(t => t.Id == id, ct);
+                var transfer = await _db.BackgroundTasks.AsNoTracking()
+                    .SingleOrDefaultAsync(t => t.DedupeKey == "transfer:" + id, ct);
+
+                // The independent, durable child receipt survives clearing a completed parent.
+                // Never treat a missing in-memory parent as permission to submit again.
+                if (transfer != null)
                 {
-                    c.State = MediaRssCandidateStates.Failed;
-                    c.Reason = MediaRssReasons.TaskMissing;
-                    c.Error = "download task not found";
-                    c.UpdatedAt = now;
-                    await _db.SaveChangesAsync(ct);
+                    if (transfer.State != TaskState.Succeeded &&
+                        !await MediaTransferReceipt.CheckTaskGrantAsync(_db, _targets, transfer.Id,
+                        c.LibraryId ?? 0, c.StageDirectory ?? "", User.SystemUserId, ct))
+                    {
+                        await FailAsync(c, MediaRssReasons.TransferEvidenceMissing, "original transfer grant must be verified", now, ct);
+                        return;
+                    }
+                    if (transfer.State is TaskState.Pending or TaskState.Running or TaskState.Canceling) return;
+                    if (transfer.State != TaskState.Succeeded)
+                    {
+                        await FailAsync(c, transfer.Error == "root_conflict" ? MediaRssReasons.RootConflict :
+                            transfer.State == TaskState.Canceled ? MediaRssReasons.DownloadCancelled : MediaRssReasons.DownloadFailed,
+                            transfer.Error ?? "transfer failed or cancelled", now, ct);
+                        return;
+                    }
+                    // TaskService can expose success before its final parent state is persisted.
+                    // Briefly wait for the original parent condition, not for a fresh submission.
+                    if (parent?.State is TaskState.Pending or TaskState.Running or TaskState.Canceling ||
+                        parent == null && info.Data?.State is TaskState.Pending or TaskState.Running or TaskState.Canceling)
+                    {
+                        if (now - (transfer.EndTime ?? c.UpdatedAt) <= SubmitGrace) return;
+                        await FailAsync(c, MediaRssReasons.TransferEvidenceMissing,
+                            "download parent has not reached a consistent durable terminal state", now, ct);
+                        return;
+                    }
+                    await PromoteDownloadedAsync(c, now, ct);
                     return;
                 }
-                var task = info.Data;
-                switch (task.State)
+
+                var state = parent?.State ?? info.Data?.State;
+                switch (state)
                 {
                     case TaskState.Pending:
                     case TaskState.Running:
-                        return;
-                    case TaskState.Succeeded:
-                        // RSS 使用 DeleteOnUploadSucceed，所有工具均需等待独立转存任务。
-                        var transfer = await _db.BackgroundTasks.AsNoTracking()
-                            .SingleOrDefaultAsync(t => t.DedupeKey == "transfer:" + c.DownloadTaskId, ct);
-                        if (transfer?.State is TaskState.Pending or TaskState.Running or TaskState.Canceling) return;
-                        if (transfer?.State != TaskState.Succeeded)
-                        {
-                            await FailAsync(c, transfer is null ? MediaRssReasons.TaskMissing : MediaRssReasons.DownloadFailed,
-                                transfer?.Error ?? (transfer is null ? "transfer task missing" : "transfer failed or cancelled"), now, ct);
-                            return;
-                        }
-                        var proof = await ReadReceiptAsync(c, ct);
-                        if (proof == null)
-                        {
-                            await FailAsync(c, MediaRssReasons.TransferEvidenceMissing, "completed transfer receipt is missing or inconsistent", now, ct);
-                            return;
-                        }
-                        try
-                        {
-                            using var current = await MediaTransferReceipt.AcquireAsync(_targets, proof.Value.Task, proof.Value.Payload, ct);
-                        }
-                        catch (OfflineMediaTargetConflictException)
-                        {
-                            await FailAsync(c, MediaRssReasons.RootConflict, "root_conflict", now, ct);
-                            return;
-                        }
-                        c.State = MediaRssCandidateStates.Downloaded;
-                        c.Reason = null;
-                        c.Error = null;
-                        c.DownloadedAt = now;
-                        c.StageSignature = null;
-                        c.StableChecks = 0;
-                        c.UpdatedAt = now;
-                        await _db.SaveChangesAsync(ct);
-                        return;
-                    case TaskState.Errored:
-                        c.State = MediaRssCandidateStates.Failed;
-                        c.Reason = MediaRssReasons.DownloadFailed;
-                        c.Error = Truncate(task.Error ?? "download failed", MaxErrorLength);
-                        c.UpdatedAt = now;
-                        await _db.SaveChangesAsync(ct);
-                        return;
                     case TaskState.Canceling:
                         return;
+                    case TaskState.Succeeded:
+                        // Child creation and parent success persist separately. Bound the grace period.
+                        if (now - (parent?.EndTime ?? info.Data?.EndTime ?? c.UpdatedAt) <= SubmitGrace) return;
+                        await FailAsync(c, MediaRssReasons.TaskMissing, "transfer task missing; check task center", now, ct);
+                        return;
+                    case TaskState.Errored:
+                        await FailAsync(c, MediaRssReasons.DownloadFailed,
+                            parent?.Error ?? info.Data?.Error ?? "download failed", now, ct);
+                        return;
                     case TaskState.Canceled:
-                        c.State = MediaRssCandidateStates.Failed;
-                        c.Reason = MediaRssReasons.DownloadCancelled;
-                        c.Error = "download task was cancelled";
-                        c.UpdatedAt = now;
-                        await _db.SaveChangesAsync(ct);
+                        await FailAsync(c, MediaRssReasons.DownloadCancelled, "download task was cancelled", now, ct);
+                        return;
+                    default:
+                        await FailAsync(c, MediaRssReasons.TaskMissing, "download and transfer task not found", now, ct);
                         return;
                 }
-                return;
             }
             case MediaRssCandidateStates.Downloaded:
             {
@@ -1087,6 +1085,33 @@ public sealed class MediaRssService : IMediaRssService
                 return;
             }
         }
+    }
+
+    private async Task<bool> PromoteDownloadedAsync(MediaRssCandidate c, DateTimeOffset now, CancellationToken ct)
+    {
+        var proof = await ReadReceiptAsync(c, ct);
+        if (proof == null)
+        {
+            await FailAsync(c, MediaRssReasons.TransferEvidenceMissing, "completed transfer receipt is missing or inconsistent", now, ct);
+            return false;
+        }
+        try
+        {
+            using var current = await MediaTransferReceipt.AcquireAsync(_targets, proof.Value.Task, proof.Value.Payload, ct);
+        }
+        catch (OfflineMediaTargetConflictException)
+        {
+            await FailAsync(c, MediaRssReasons.RootConflict, "root_conflict", now, ct);
+            return false;
+        }
+        c.State = MediaRssCandidateStates.Downloaded;
+        c.Reason = c.Error = null;
+        c.DownloadedAt = now;
+        c.StageSignature = null;
+        c.StableChecks = 0;
+        c.UpdatedAt = now;
+        await _db.SaveChangesAsync(ct);
+        return true;
     }
 
     private async Task AdvanceDownloadedAsync(MediaRssCandidate c, MediaRssSubscription sub, DateTimeOffset now, CancellationToken ct)
