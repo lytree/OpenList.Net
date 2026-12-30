@@ -15,17 +15,19 @@
   -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
+    <RuntimeFrameworkVersion>$(OpenListMinimumRuntimeVersion)</RuntimeFrameworkVersion>
     <TargetFramework>net10.0</TargetFramework>
     <AssemblyName>openlist</AssemblyName>
     <RootNamespace>OpenList.Cli</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
+    <!-- Already required transitively by the authentication dependencies; set its safe minimum explicitly. -->
+    <FrameworkReference Include="Microsoft.AspNetCore.App" RuntimeFrameworkVersion="$(OpenListMinimumRuntimeVersion)" />
+  </ItemGroup>
+  <ItemGroup>
     <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" />
     <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
-    <!-- appsettings.json + OpenList__ 前缀环境变量，与 Server 的配置来源保持一致。 -->
-    <PackageReference Include="Microsoft.Extensions.Configuration" />
-    <PackageReference Include="Microsoft.Extensions.Configuration.Json" />
-    <PackageReference Include="Microsoft.Extensions.Configuration.EnvironmentVariables" />
+    <!-- Configuration / Json / EnvironmentVariables are supplied by the pinned shared framework. -->
     <!-- 子命令 / 参数 / 帮助文本的解析，避免手写 argv 分支。 -->
     <PackageReference Include="System.CommandLine" />
   </ItemGroup>

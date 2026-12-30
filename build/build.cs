@@ -1,5 +1,6 @@
 #!/usr/bin/env dotnet
 #:sdk Cake.Sdk@6.2.0
+#:package System.Security.Cryptography.Pkcs
 // Cake build script for OpenList.Net (project-based Cake.Sdk).
 //
 // Run a task:
@@ -371,13 +372,22 @@ void BuildRuntimeRoot(string destDir)
     // record of which versions the SDK picked for this RID.
     DotNetRestore(ServerProject, new DotNetRestoreSettings
     {
-        MSBuildSettings = new DotNetMSBuildSettings()
+        // Runtime staging needs only a single RID; serialize its restore to avoid
+        // competing runtime-pack cache and MSBuild nodes in constrained build hosts.
+        DisableParallel = true,
+        MSBuildSettings = new DotNetMSBuildSettings { MaxCpuCount = 1 }
             .WithProperty("RuntimeIdentifier", rid)
             .WithProperty("SelfContained", "true"),
     });
 
     var (coreVer, aspVer) = ReadRuntimePackVersions();
     Information($"Runtime packs: Microsoft.NETCore.App {coreVer}, Microsoft.AspNetCore.App {aspVer}");
+    // Do not ship the old vulnerable framework even if a caller accidentally uses an old restore.
+    var minimumPatchedRuntime = new System.Version(10, 0, 16);
+    if (!System.Version.TryParse(coreVer, out var coreVersion) || coreVersion < minimumPatchedRuntime ||
+        !System.Version.TryParse(aspVer, out var aspVersion) || aspVersion < minimumPatchedRuntime)
+        throw new InvalidOperationException(
+            $"Runtime packs must be at least {minimumPatchedRuntime} (CVE-2026-128145); restore with a patched SDK.");
 
     var nuget = NuGetPackagesRoot();
     var corePack = System.IO.Path.Combine(nuget, $"microsoft.netcore.app.runtime.{rid}", coreVer);

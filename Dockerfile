@@ -25,7 +25,7 @@ RUN mkdir -p /fe-out \
  && cp -a index.html favicon.svg assets ruffle /fe-out/
 
 # === Stage 2: Restore + publish .NET server ===
-FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+FROM mcr.microsoft.com/dotnet/sdk:10.0.405 AS build
 WORKDIR /src
 
 # Version build-args (forwarded by CI/release workflows, resolved from the git tag).
@@ -40,6 +40,7 @@ ARG SOURCE_REVISION_ID=unknown
 COPY OpenList.slnx .
 COPY Directory.Build.props .
 COPY Directory.Packages.props .
+COPY global.json .
 
 # Copy every csproj the server depends on, so `dotnet restore` can resolve the
 # project graph before the sources are copied — this keeps the restore layer
@@ -51,6 +52,8 @@ COPY Directory.Packages.props .
 COPY src/OpenList.Core/OpenList.Core.csproj src/OpenList.Core/
 COPY src/OpenList.Drivers/OpenList.Drivers.csproj src/OpenList.Drivers/
 COPY src/OpenList.Infrastructure/OpenList.Infrastructure.csproj src/OpenList.Infrastructure/
+COPY src/OpenList.Media.Domain/OpenList.Media.Domain.csproj src/OpenList.Media.Domain/
+COPY src/OpenList.Media/OpenList.Media.csproj src/OpenList.Media/
 COPY src/OpenList.Migrations.Sqlite/OpenList.Migrations.Sqlite.csproj src/OpenList.Migrations.Sqlite/
 COPY src/OpenList.Migrations.Postgres/OpenList.Migrations.Postgres.csproj src/OpenList.Migrations.Postgres/
 COPY src/OpenList.Server/OpenList.Server.csproj src/OpenList.Server/
@@ -73,7 +76,7 @@ RUN printf 'semver=%s\nassemblyVer=%s\nfileVer=%s\ninformationalVer=%s\nsha=%s\n
       > /app/publish/VERSION
 
 # === Stage 3: Runtime image ===
-FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
+FROM mcr.microsoft.com/dotnet/aspnet:10.0.16 AS runtime
 WORKDIR /app
 
 # ICU for globalization (upstream Dockerfile convention).

@@ -230,6 +230,35 @@ public class AuthEndpointsTests
     }
 
     [Test]
+    public async Task WebAuthn_Enabled_Begin_Flows_Keep_Options_And_Auth_Contract()
+    {
+        var (factory, client) = await SetupAsync();
+        await using (factory)
+        {
+            await factory.SetSettingAsync("webauthn_login_enabled", "true");
+            var login = await client.GetAsync("/api/authn/webauthn_begin_login");
+            var loginJson = (await login.Content.ReadFromJsonAsync<JsonDocument>())!.RootElement;
+            await Assert.That(loginJson.GetProperty("code").GetInt32()).IsEqualTo(200);
+            var loginData = loginJson.GetProperty("data");
+            await Assert.That(loginData.GetProperty("options").GetProperty("publicKey")
+                .GetProperty("challenge").GetString()).IsNotNull();
+            await Assert.That(loginData.GetProperty("session").GetString()).IsNotNull();
+
+            var unauthorized = await client.GetAsync("/api/authn/webauthn_begin_registration");
+            await Assert.That(unauthorized.StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
+            Authed(client, await LoginAsync(client));
+            var registration = await client.GetAsync("/api/authn/webauthn_begin_registration");
+            var registrationJson = (await registration.Content.ReadFromJsonAsync<JsonDocument>())!.RootElement;
+            await Assert.That(registrationJson.GetProperty("code").GetInt32()).IsEqualTo(200);
+            var registrationData = registrationJson.GetProperty("data");
+            var publicKey = registrationData.GetProperty("options").GetProperty("publicKey");
+            await Assert.That(publicKey.GetProperty("challenge").GetString()).IsNotNull();
+            await Assert.That(publicKey.GetProperty("user").GetProperty("name").GetString()).IsEqualTo("admin");
+            await Assert.That(registrationData.GetProperty("session").GetString()).IsNotNull();
+        }
+    }
+
+    [Test]
     public async Task TwoFA_Generate_Requires_Auth()
     {
         var (factory, client) = await SetupAsync();

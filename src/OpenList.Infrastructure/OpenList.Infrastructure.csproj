@@ -19,6 +19,9 @@
     <PackageReference Include="Mapster" />
     <PackageReference Include="Novell.Directory.Ldap.NETStandard" />
     <PackageReference Include="Fido2" />
+    <!-- Security overrides, shared transitively by server, CLI and other consumers. -->
+    <PackageReference Include="Microsoft.Bcl.Cryptography" />
+    <PackageReference Include="System.Formats.Cbor" />
     <PackageReference Include="PDFtoImage" />
     <!-- 显式引用 SkiaSharp 全家桶，只为把 PDFtoImage 的传递依赖从 3.119.1 顶到 3.119.4，
          与 Avalonia（桌面端）用同一份 managed + native（版本号见 Directory.Packages.props）。
