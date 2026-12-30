@@ -11,6 +11,46 @@ namespace OpenList.Tests;
 public class MediaBridgeApiTests
 {
     [Test]
+    public async Task Nested_Root_Change_Invalidates_Previous_Parent_Association_Selection()
+    {
+        await using var factory = new TestWebAppFactory();
+        using var client = factory.CreateClient();
+        await factory.SeedStorageAsync();
+        var password = Guid.NewGuid().ToString("N");
+        await factory.SeedUserAsync("rootLinkTester", password);
+        async Task<JsonElement> Api(string route, object body)
+        {
+            using var response = await client.PostAsJsonAsync("/api/" + route, body);
+            response.EnsureSuccessStatusCode();
+            var json = await response.Content.ReadFromJsonAsync<JsonElement>();
+            await Assert.That(json.GetProperty("code").GetInt32()).IsEqualTo(200);
+            return json.GetProperty("data");
+        }
+        var login = await Api("auth/login", new { username = "rootLinkTester", password });
+        client.DefaultRequestHeaders.TryAddWithoutValidation("Authorization", login.GetProperty("token").GetString());
+        var parent = await Api("media/manage/library/libraries", new { name = "Parent", path = "/test", type = 2, auto_scan = false });
+        var parentRoute = $"media/manage/association/libraries/{parent.GetProperty("id").GetInt64()}/selection";
+        const string source = "/test/nested/movie.mp4";
+        await factory.WriteFileAsync("nested/movie.mp4", [1, 2, 3]);
+        var before = await Api(parentRoute + "/preview", new { paths = new[] { source } });
+        await Assert.That(before.GetProperty("rows")[0].GetProperty("reason").ValueKind).IsEqualTo(JsonValueKind.Null);
+        var child = await Api("media/manage/library/libraries", new { name = "Child", path = "/test/nested", type = 2, auto_scan = false });
+        var stale = await Api(parentRoute + "/confirm", new { previewId = before.GetProperty("previewId").GetString(), requestId = "stale-parent", paths = new[] { source } });
+        await Assert.That(stale.GetProperty("applied").GetArrayLength()).IsEqualTo(0);
+        await Assert.That(stale.GetProperty("skipped")[0].GetString()).IsEqualTo(source);
+        var denied = await Api(parentRoute + "/preview", new { paths = new[] { source } });
+        await Assert.That(denied.GetProperty("rows")[0].GetProperty("reason").GetString()).IsEqualTo("outside_or_filtered");
+        var childRoute = $"media/manage/association/libraries/{child.GetProperty("id").GetInt64()}/selection";
+        var accepted = await Api(childRoute + "/preview", new { paths = new[] { source } });
+        var result = await Api(childRoute + "/confirm", new { previewId = accepted.GetProperty("previewId").GetString(), requestId = "child-only", paths = new[] { source } });
+        await Assert.That(result.GetProperty("applied")[0].GetString()).IsEqualTo(source);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+        var file = await db.MediaFiles.SingleAsync();
+        await Assert.That((await db.MediaItems.FindAsync(file.ItemId))!.LibraryId).IsEqualTo(child.GetProperty("id").GetInt64());
+    }
+
+    [Test]
     public async Task Selection_Relink_And_Tag_Undo_Keep_Identity()
     {
         await using var factory = new TestWebAppFactory();

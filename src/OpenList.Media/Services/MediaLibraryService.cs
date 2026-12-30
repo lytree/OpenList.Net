@@ -36,6 +36,10 @@ public sealed class MediaLibraryService : IMediaLibraryService
             return Resp<MediaLibrary>.Fail("path must be an absolute virtual path", RespCodes.BadRequest);
 
         var path = NormalizePath(req.Path);
+        if (!MediaScanRootPlan.IsCanonicalPath(path))
+            return Resp<MediaLibrary>.Fail("invalid virtual root path", RespCodes.BadRequest);
+        using var rootLease = MediaRootOwnershipLease.TryWrite(_db);
+        if (rootLease is null) return Resp<MediaLibrary>.Fail("library roots busy", RespCodes.Conflict);
         if (await _db.MediaLibraries.AnyAsync(l => l.Path == path, ct))
             return Resp<MediaLibrary>.Fail("library path already exists", RespCodes.Conflict);
 
@@ -69,6 +73,8 @@ public sealed class MediaLibraryService : IMediaLibraryService
     public async Task<Resp> UpdateAsync(long id, UpdateMediaLibraryReq req, User user, CancellationToken ct = default)
     {
         if (!user.IsAdmin()) return Resp.Fail("permission denied", 403);
+        using var libraryLease = MediaLibraryLease.TryAcquire(_db, id);
+        if (libraryLease is null) return Resp.Fail("library busy", RespCodes.Conflict);
         var lib = await _db.MediaLibraries.FindAsync([id], ct);
         if (lib is null) return Resp.Fail("library not found", RespCodes.NotFound);
 
@@ -106,6 +112,10 @@ public sealed class MediaLibraryService : IMediaLibraryService
     public async Task<Resp> DeleteAsync(long id, User user, CancellationToken ct = default)
     {
         if (!user.IsAdmin()) return Resp.Fail("permission denied", 403);
+        using var rootLease = MediaRootOwnershipLease.TryWrite(_db);
+        if (rootLease is null) return Resp.Fail("library roots busy", RespCodes.Conflict);
+        using var libraryLease = MediaLibraryLease.TryAcquire(_db, id);
+        if (libraryLease is null) return Resp.Fail("library busy", RespCodes.Conflict);
         var lib = await _db.MediaLibraries.FindAsync([id], ct);
         if (lib is null) return Resp.Fail("library not found", RespCodes.NotFound);
 

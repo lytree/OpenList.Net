@@ -66,6 +66,7 @@ public sealed class MediaScanService : IMediaScanService
         catch (ArgumentException) { return Resp.Fail("invalid scan root", RespCodes.BadRequest); }
 
         MediaLibraryLease? libraryLease;
+        MediaRootOwnershipLease? ownershipLease;
         IDisposable? lease;
         CancellationTokenSource cts;
         lock (_gate)
@@ -74,9 +75,16 @@ public sealed class MediaScanService : IMediaScanService
             lease = _maintenance?.TryEnterBackgroundOperation();
             if (_maintenance is not null && lease is null)
                 return Resp.Fail("database restore is in progress", RespCodes.Conflict);
+            ownershipLease = MediaRootOwnershipLease.TryRead(db);
+            if (ownershipLease is null)
+            {
+                lease?.Dispose();
+                return Resp.Fail("library roots busy", 409);
+            }
             libraryLease = MediaLibraryLease.TryAcquire(db, libraryId);
             if (libraryLease == null)
             {
+                ownershipLease.Dispose();
                 lease?.Dispose();
                 return Resp.Fail("library busy", 409);
             }
@@ -88,7 +96,7 @@ public sealed class MediaScanService : IMediaScanService
         {
             var job = await MediaOperationRecovery.BeginAsync(db, libraryId, "scan", ct);
             _ = Task.Run(() => RunAsync(libraryId, plan, lib.Type, lib.IncludeRegexes, lib.ExcludeRegexes,
-                lib.SeriesFoldersJson, cts.Token, lease, libraryLease, job), CancellationToken.None);
+                lib.SeriesFoldersJson, cts.Token, lease, libraryLease, ownershipLease, job), CancellationToken.None);
         }
         catch
         {
@@ -96,6 +104,7 @@ public sealed class MediaScanService : IMediaScanService
             _progress[libraryId].State = "failed";
             cts.Dispose();
             libraryLease.Dispose();
+            ownershipLease.Dispose();
             lease?.Dispose();
             throw;
         }
@@ -221,7 +230,7 @@ public sealed class MediaScanService : IMediaScanService
         MediaLibraryType libraryType,
         string? include, string? exclude, string? seriesFolders,
         CancellationToken ct,
-        IDisposable? maintenanceLease, MediaLibraryLease libraryLease, long job)
+        IDisposable? maintenanceLease, MediaLibraryLease libraryLease, MediaRootOwnershipLease ownershipLease, long job)
     {
         var progress = _progress[libraryId];
         var rootPath = plan.Roots[0].Path;
@@ -234,6 +243,7 @@ public sealed class MediaScanService : IMediaScanService
             var db = scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
             var fs = scope.ServiceProvider.GetRequiredService<IFileSystemService>();
 
+            var activeRoots = await MediaActiveRootResolver.CaptureAsync(db, ct);
             // Capture every planned root before scanning any. A draft root is not part of this plan.
             var mountScopes = new Dictionary<string, MountScopeSnapshot>(StringComparer.Ordinal);
             if (_mounts is not null)
@@ -263,13 +273,15 @@ public sealed class MediaScanService : IMediaScanService
                 var current = await db.MediaLibraries.AsNoTracking().SingleOrDefaultAsync(l => l.Id == libraryId, ct);
                 if (current is null || current.Path != rootPath || current.Type != libraryType
                     || current.IncludeRegexes != include || current.ExcludeRegexes != exclude
-                    || current.SeriesFoldersJson != seriesFolders)
+                    || current.SeriesFoldersJson != seriesFolders
+                    || !activeRoots.SameAs(await MediaActiveRootResolver.CaptureAsync(db, ct)))
                     throw new MediaScanIncompleteException(MediaScanFailureCodes.SourceChanged, rootPath);
             }
 
+            await ValidateLibrary();
             var batch = await MediaRootScanExecutor.ScanAsync(plan, db, fs, _scanner, libraryId, libraryType,
                 include, exclude, progress, _time, ct, ValidateRoot,
-                scope.ServiceProvider.GetService<OpenList.Infrastructure.Transcode.VideoTranscodeService>());
+                scope.ServiceProvider.GetService<OpenList.Infrastructure.Transcode.VideoTranscodeService>(), activeRoots);
             // Only a complete fixed-root plan may stage missing classifications. No save occurs
             // between classification and the final mount/configuration validation and successful log.
             await ValidateLibrary();
@@ -351,6 +363,7 @@ public sealed class MediaScanService : IMediaScanService
             finally
             {
                 libraryLease.Dispose();
+                ownershipLease.Dispose();
                 maintenanceLease?.Dispose();
                 if (_running.TryRemove(libraryId, out var cts)) cts.Dispose();
             }

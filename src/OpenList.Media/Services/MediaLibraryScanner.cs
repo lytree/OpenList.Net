@@ -93,10 +93,12 @@ public sealed class MediaLibraryScanner
         string path, List<MediaFileCandidate> sink, MediaScanProgress progress,
         CancellationToken ct, List<MediaSidecarCandidate>? sidecars = null,
         Func<IReadOnlyList<MediaFileCandidate>, CancellationToken, Task>? onBatch = null,
-        int batchSize = DefaultBatchSize, MediaLibraryFilter? filter = null)
+        int batchSize = DefaultBatchSize, MediaLibraryFilter? filter = null, Func<string, bool>? ownsPath = null)
     {
+        if (ownsPath is not null && !ownsPath(path))
+            throw new MediaScanIncompleteException(MediaScanFailureCodes.RootConflict, path);
         var evidence = new WalkEvidence();
-        await WalkDirectoryAsync(path, sink, progress, ct, sidecars, onBatch, batchSize, filter, evidence);
+        await WalkDirectoryAsync(path, sink, progress, ct, sidecars, onBatch, batchSize, filter, evidence, ownsPath);
         return evidence.ToCoverage();
     }
 
@@ -120,7 +122,7 @@ public sealed class MediaLibraryScanner
         string path, List<MediaFileCandidate> sink, MediaScanProgress progress,
         CancellationToken ct, List<MediaSidecarCandidate>? sidecars,
         Func<IReadOnlyList<MediaFileCandidate>, CancellationToken, Task>? onBatch,
-        int batchSize, MediaLibraryFilter? filter, WalkEvidence evidence)
+        int batchSize, MediaLibraryFilter? filter, WalkEvidence evidence, Func<string, bool>? ownsPath)
     {
         ct.ThrowIfCancellationRequested();
         progress.CurrentPath = path;
@@ -186,9 +188,12 @@ public sealed class MediaLibraryScanner
                 evidence.Entries++;
 
                 var childPath = path == "/" ? "/" + entry.Name : path.TrimEnd('/') + "/" + entry.Name;
+                // A nested active media library is a separate ownership boundary, even
+                // if the directory happens to be readable from the wider parent mount.
+                if (ownsPath is not null && !ownsPath(childPath)) continue;
                 if (entry.IsDir)
                 {
-                    await WalkDirectoryAsync(childPath, sink, progress, ct, sidecars, onBatch, batchSize, filter, evidence);
+                    await WalkDirectoryAsync(childPath, sink, progress, ct, sidecars, onBatch, batchSize, filter, evidence, ownsPath);
                     continue;
                 }
                 if (MediaNaming.IsVideoFile(entry.Name))
@@ -420,6 +425,7 @@ public sealed class MediaScanSession
 
     // Root-scoped scans protect cross-root historical associations instead of relinking them.
     private readonly bool _rootScoped;
+    private readonly Func<string, bool>? _ownsPath;
     private readonly HashSet<string> _foreignFilePaths;
     private readonly HashSet<string> _blockedItemDirs;
     private bool _completeCoverage;
@@ -434,7 +440,7 @@ public sealed class MediaScanSession
         OpenListDbContext db, IFileSystemService fs, long libraryId, string rootPath,
         MediaLibraryType libraryType,
         List<MediaItem> existingItems, List<MediaFile> existingFiles, SeriesFolders series, bool rootScoped = false,
-        HashSet<string>? foreignFilePaths = null, HashSet<string>? blockedItemDirs = null)
+        HashSet<string>? foreignFilePaths = null, HashSet<string>? blockedItemDirs = null, Func<string, bool>? ownsPath = null)
     {
         _db = db;
         _fs = fs;
@@ -443,6 +449,7 @@ public sealed class MediaScanSession
         _libraryType = libraryType;
         _series = series;
         _rootScoped = rootScoped;
+        _ownsPath = ownsPath;
         _foreignFilePaths = foreignFilePaths ?? new(StringComparer.Ordinal);
         _blockedItemDirs = blockedItemDirs ?? new(StringComparer.Ordinal);
         _itemsByDir = existingItems.ToDictionary(i => i.DirectoryPath, StringComparer.Ordinal);
@@ -478,8 +485,9 @@ public sealed class MediaScanSession
     /// <summary>Root-only indices; retain cross-boundary associations for conservative conflict detection.</summary>
     internal static async Task<MediaScanSession> CreateRootScopedAsync(
         OpenListDbContext db, IFileSystemService fs, long libraryId, string rootPath,
-        MediaLibraryType libraryType, CancellationToken ct = default)
+        MediaLibraryType libraryType, CancellationToken ct = default, Func<string, bool>? ownsPath = null)
     {
+        bool InScope(string path) => MediaScanRootPlan.Contains(rootPath, path) && (ownsPath?.Invoke(path) ?? true);
         var rules = await db.MediaLibraries.AsNoTracking().Where(l => l.Id == libraryId)
             .Select(l => l.SeriesFoldersJson).SingleOrDefaultAsync(ct);
         var prefix = rootPath == "/" ? "/" : rootPath + "/";
@@ -487,25 +495,27 @@ public sealed class MediaScanSession
         // even on providers/collations where StartsWith is case-insensitive.
         var candidates = await db.MediaItems.IgnoreQueryFilters().Where(i => i.LibraryId == libraryId &&
             (i.DirectoryPath == rootPath || i.DirectoryPath.StartsWith(prefix))).ToListAsync(ct);
-        var rootsItems = candidates.Where(i => MediaScanRootPlan.Contains(rootPath, i.DirectoryPath)).ToList();
+        var rootsItems = candidates.Where(i => InScope(i.DirectoryPath)).ToList();
         var ownedIds = rootsItems.Select(i => i.Id).ToHashSet();
         var allFiles = ownedIds.Count == 0 ? new List<MediaFile>() : await db.MediaFiles.IgnoreQueryFilters()
             .Where(f => ownedIds.Contains(f.ItemId)).ToListAsync(ct);
-        var mixedIds = allFiles.Where(f => !MediaScanRootPlan.Contains(rootPath, f.Path))
+        var mixedIds = allFiles.Where(f => !InScope(f.Path))
             .Select(f => f.ItemId).ToHashSet();
         var blockedDirs = rootsItems.Where(i => mixedIds.Contains(i.Id)).Select(i => i.DirectoryPath).ToHashSet(StringComparer.Ordinal);
         var filesInScope = await (from f in db.MediaFiles.IgnoreQueryFilters().AsNoTracking()
             join i in db.MediaItems.IgnoreQueryFilters().AsNoTracking() on f.ItemId equals i.Id
             where i.LibraryId == libraryId && (f.Path == rootPath || f.Path.StartsWith(prefix))
             select new { f.Path, f.ItemId }).ToListAsync(ct);
-        var foreign = filesInScope.Where(f => MediaScanRootPlan.Contains(rootPath, f.Path) &&
+        var foreign = filesInScope.Where(f => InScope(f.Path) &&
             (!ownedIds.Contains(f.ItemId) || mixedIds.Contains(f.ItemId))).Select(f => f.Path).ToHashSet(StringComparer.Ordinal);
         var items = rootsItems.Where(i => !mixedIds.Contains(i.Id)).ToList();
         var safeIds = items.Select(i => i.Id).ToHashSet();
-        var files = allFiles.Where(f => safeIds.Contains(f.ItemId) && MediaScanRootPlan.Contains(rootPath, f.Path)).ToList();
+        var files = allFiles.Where(f => safeIds.Contains(f.ItemId) && InScope(f.Path)).ToList();
         return new MediaScanSession(db, fs, libraryId, rootPath, libraryType, items, files,
-            new SeriesFolders(rootPath, rules), true, foreign, blockedDirs);
+            new SeriesFolders(rootPath, rules), true, foreign, blockedDirs, ownsPath);
     }
+
+    private bool InRootScope(string path) => MediaScanRootPlan.Contains(_rootPath, path) && (_ownsPath?.Invoke(path) ?? true);
 
     /// <summary>
     /// 写入一个批次：建立缺失条目并写文件记录。**不执行任何删除**（见类型注释）。
@@ -524,8 +534,8 @@ public sealed class MediaScanSession
             foreach (var file in batch)
             {
                 var directory = _series.Resolve(file.Path);
-                if (!MediaScanRootPlan.Contains(_rootPath, file.Path) ||
-                    !MediaScanRootPlan.Contains(_rootPath, directory) ||
+                if (!InRootScope(file.Path) ||
+                    !InRootScope(directory) ||
                     _foreignFilePaths.Contains(file.Path) || _blockedItemDirs.Contains(directory))
                     throw new MediaScanIncompleteException(MediaScanFailureCodes.RootConflict, _rootPath);
             }
@@ -610,8 +620,8 @@ public sealed class MediaScanSession
         ScanScope scope = ScanScope.Selection, WalkCoverage? coverage = null)
     {
         if (_rootScoped && (scope != ScanScope.Full || coverage is null || coverage.Directories < 1 ||
-            coverage.ExcludedPaths.Any(p => !MediaScanRootPlan.Contains(_rootPath, p)) ||
-            (sidecars?.Any(s => !MediaScanRootPlan.Contains(_rootPath, s.Path)) ?? false)))
+            coverage.ExcludedPaths.Any(p => !InRootScope(p)) ||
+            (sidecars?.Any(s => !InRootScope(s.Path)) ?? false)))
             throw new MediaScanIncompleteException(MediaScanFailureCodes.RootConflict, _rootPath);
         // 只有全库范围 + 完整覆盖证据才构成缺失判定基础；本轮仍只记录证据，不移除记录。
         if (scope == ScanScope.Full && coverage is not null)

@@ -26,25 +26,34 @@ token = (await api("auth/login", { username: "admin", password: ADMIN_PASS })).t
 const root = mkdtempSync(join(tmpdir(), "openlist-root-scan-"))
 mkdirSync(join(root, "primary"))
 mkdirSync(join(root, "draft"))
+mkdirSync(join(root, "primary", "nested"))
 const primary = join(root, "primary", "primary.mp4")
 const draft = join(root, "draft", "draft.mp4")
+const nested = join(root, "primary", "nested", "nested.mp4")
 const primaryBytes = Buffer.from([1, 2, 3, 4])
 const draftBytes = Buffer.from([5, 6, 7, 8])
+const nestedBytes = Buffer.from([9, 10, 11, 12])
 writeFileSync(primary, primaryBytes)
 writeFileSync(draft, draftBytes)
+writeFileSync(nested, nestedBytes)
 const mount = "/qa-scan-root-" + Date.now()
 await api("admin/storage/create", { mount_path: mount, driver: "Local", addition: JSON.stringify({ root_folder_path: root }) })
 const library = await api("media/manage/library/libraries", { name: "QA Root Scope", path: mount + "/primary", type: 2, auto_scan: false, private: true })
+const child = await api("media/manage/library/libraries", { name: "QA Nested Owner", path: mount + "/primary/nested", type: 2, auto_scan: false, private: true })
 const route = "media/manage/library/libraries/" + library.id
 const plan = await api(route + "/roots/preview", { paths: [mount + "/draft"] })
 await api(route + "/roots/confirm", { previewId: plan.previewId, requestId: randomUUID() })
-await api(route + "/scan", {})
-let progress
-for (let i = 0; i < 100; i++) {
-  progress = await api(route + "/scan")
-  if (progress.state !== "running") break
-  await new Promise(resolve => setTimeout(resolve, 200))
+async function scan(rootRoute) {
+  await api(rootRoute + "/scan", {})
+  let state
+  for (let i = 0; i < 150; i++) {
+    state = await api(rootRoute + "/scan")
+    if (state.state !== "running") return state
+    await new Promise(resolve => setTimeout(resolve, 200))
+  }
+  throw new Error("isolated scan did not settle")
 }
+const progress = await scan(route)
 assert.equal(progress.state, "completed")
 assert.equal(progress.coverage, "complete")
 assert.equal(progress.found, 1)
@@ -55,6 +64,14 @@ const logs = await api(route + "/scan/logs")
 assert.equal(logs[0].coverage, "complete")
 assert.equal(logs[0].missingCount, 0)
 assert.equal((await api(route + "/roots")).drafts[0].active, false)
+assert.equal((await api("media/items?library_id=" + child.id)).total, 0)
+const childProgress = await scan("media/manage/library/libraries/" + child.id)
+assert.equal(childProgress.state, "completed")
+assert.equal(childProgress.found, 1)
+const nestedItems = await api("media/items?library_id=" + child.id)
+assert.equal(nestedItems.total, 1)
+assert.equal(nestedItems.content[0].directory_path, mount + "/primary/nested/nested.mp4")
 assert.deepEqual(readFileSync(primary), primaryBytes)
 assert.deepEqual(readFileSync(draft), draftBytes)
-console.log("PASS actual isolated production scanner: only primary indexed, draft excluded, complete evidence, no source file changes")
+assert.deepEqual(readFileSync(nested), nestedBytes)
+console.log("PASS actual isolated production scanner: primary and nested root indexed by their own library, draft excluded, complete evidence, no source file changes")

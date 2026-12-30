@@ -80,8 +80,10 @@ internal static class MediaRootScanExecutor
         long libraryId, MediaLibraryType type, string? include, string? exclude,
         MediaScanProgress progress, TimeProvider time, CancellationToken ct,
         Func<MediaScanRoot, CancellationToken, Task>? validateRoot = null,
-        OpenList.Infrastructure.Transcode.VideoTranscodeService? video = null)
+        OpenList.Infrastructure.Transcode.VideoTranscodeService? video = null,
+        MediaActiveRootResolver? activeRoots = null)
     {
+        var ownership = (activeRoots ?? await MediaActiveRootResolver.CaptureAsync(db, ct)).WithPlan(libraryId, plan);
         var completed = new List<MediaRootScanBatch.CompletedRoot>();
         var addedBefore = 0;
         var updatedBefore = 0;
@@ -89,7 +91,10 @@ internal static class MediaRootScanExecutor
         {
             ct.ThrowIfCancellationRequested();
             var filter = MediaLibraryFilter.Create(include, exclude, root.Path);
-            var session = await MediaScanSession.CreateRootScopedAsync(db, fs, libraryId, root.Path, type, ct);
+            bool Owns(string path) => ownership.Owns(libraryId, root.Key, path);
+            if (!Owns(root.Path))
+                throw new MediaScanIncompleteException(MediaScanFailureCodes.RootConflict, root.Path);
+            var session = await MediaScanSession.CreateRootScopedAsync(db, fs, libraryId, root.Path, type, ct, Owns);
             var pending = new List<MediaFileCandidate>();
             var sidecars = new List<MediaSidecarCandidate>();
             var coverage = await scanner.WalkAsync(root.Path, pending, progress, ct, sidecars, async (batch, token) =>
@@ -97,7 +102,7 @@ internal static class MediaRootScanExecutor
                 var (added, updated) = await session.FlushAsync(batch, time.GetUtcNow(), token);
                 progress.Added = addedBefore + added;
                 progress.Updated = updatedBefore + updated;
-            }, filter: filter);
+            }, filter: filter, ownsPath: Owns);
             if (pending.Count > 0)
             {
                 var (added, updated) = await session.FlushAsync(pending, time.GetUtcNow(), ct);

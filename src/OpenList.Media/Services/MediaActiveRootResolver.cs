@@ -1,0 +1,54 @@
+using Microsoft.EntityFrameworkCore;
+using OpenList.Infrastructure.Data;
+using OpenList.Media.Domain;
+
+namespace OpenList.Media.Services;
+
+/// <summary>Immutable active-root ownership snapshot. Additional draft records are not active roots.</summary>
+internal sealed record ActiveMediaRoot(long LibraryId, string Key, string Path);
+
+internal sealed class MediaActiveRootResolver
+{
+    private readonly ActiveMediaRoot[] _roots;
+
+    private MediaActiveRootResolver(IEnumerable<ActiveMediaRoot> roots) =>
+        _roots = roots.OrderBy(r => r.LibraryId).ThenBy(r => r.Key, StringComparer.Ordinal).ToArray();
+
+    internal static async Task<MediaActiveRootResolver> CaptureAsync(OpenListDbContext db, CancellationToken ct)
+    {
+        var libraries = await db.MediaLibraries.AsNoTracking().Select(l => new { l.Id, l.Path }).ToListAsync(ct);
+        return new(libraries.Select(l => new ActiveMediaRoot(l.Id, $"primary:{l.Id}", l.Path)));
+    }
+
+    // The internal scanner's explicit plan is authoritative for the target library.
+    // Production constructs that plan from the primary only; tests can supply disjoint roots.
+    internal MediaActiveRootResolver WithPlan(long libraryId, MediaScanRootPlan plan) =>
+        new(_roots.Where(r => r.LibraryId != libraryId)
+            .Concat(plan.Roots.Select(r => new ActiveMediaRoot(libraryId, r.Key, r.Path))));
+
+    internal bool SameAs(MediaActiveRootResolver other) => _roots.SequenceEqual(other._roots);
+
+    internal ActiveMediaRoot? Resolve(string path)
+    {
+        if (!MediaScanRootPlan.IsCanonicalPath(path)) return null;
+        // Legacy overlapping primary roots retain deepest ownership. Equal-depth
+        // ambiguous ownership fails closed rather than choosing one library.
+        ActiveMediaRoot? best = null;
+        var ambiguous = false;
+        foreach (var root in _roots)
+        {
+            if (!MediaScanRootPlan.IsCanonicalPath(root.Path) || !MediaRootPath.Contains(root.Path, path)) continue;
+            if (best is null || root.Path.Length > best.Path.Length)
+            {
+                best = root;
+                ambiguous = false;
+            }
+            else if (root.Path.Length == best.Path.Length)
+                ambiguous = true;
+        }
+        return ambiguous ? null : best;
+    }
+
+    internal bool Owns(long libraryId, string rootKey, string path) =>
+        Resolve(path) is { } root && root.LibraryId == libraryId && root.Key == rootKey;
+}

@@ -40,12 +40,8 @@ internal sealed class EpisodeDownloadService(OpenListDbContext db, IResourceSear
     private async Task<bool> EligibleAsync(MediaItem item, int season, int episode, CancellationToken ct)
     {
         var path = item.DirectoryPath;
-        if (!path.StartsWith('/') || path.Contains("//") || path.Contains('\\') ||
-            path.Split('/').Any(p => p is "." or "..")) return false;
-        var roots = await db.MediaLibraries.AsNoTracking().Select(l => new { l.Id, l.Path }).ToListAsync(ct);
-        var library = roots.Where(l => (path.TrimEnd('/') + "/").StartsWith(l.Path.TrimEnd('/') + "/", StringComparison.Ordinal))
-            .OrderByDescending(l => l.Path.Length).FirstOrDefault();
-        return library?.Id == item.LibraryId && (await GapsAsync(item.Id, db, ct, season, onlyEpisode: episode)).Data is List<Gap> gaps &&
+        var ownership = await MediaActiveRootResolver.CaptureAsync(db, ct);
+        return ownership.Resolve(path)?.LibraryId == item.LibraryId && (await GapsAsync(item.Id, db, ct, season, onlyEpisode: episode)).Data is List<Gap> gaps &&
             gaps.Any(g => g.Season == season && g.Episode == episode && g.State == "no_source");
     }
 

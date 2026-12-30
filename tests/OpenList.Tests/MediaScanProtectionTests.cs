@@ -547,6 +547,82 @@ public class MediaScanProtectionTests
         });
     }
 
+    [Test]
+    public async Task Nested_Library_Uses_Deepest_Active_Owner_Not_Parent_Or_Draft()
+    {
+        using var h = new Harness();
+        var seed = await h.SeedLibraryAsync();
+        long childId = 0;
+        await h.WithDbAsync(async db =>
+        {
+            var child = new MediaLibrary { Name = "Child", Path = "/media/Nested", CreatedAt = Now, UpdatedAt = Now };
+            db.MediaLibraries.Add(child);
+            await db.SaveChangesAsync();
+            childId = child.Id;
+            await AddFileAsync(db, seed.LibraryId, "/media/Nested/History", "/media/Nested/History/old.mkv");
+            // A draft never steals ownership from an active root.
+            db.MediaLibraryRootDrafts.Add(new() { LibraryId = seed.LibraryId, Path = "/media/Old", CreatedAt = Now });
+            await db.SaveChangesAsync();
+            var owner = await MediaActiveRootResolver.CaptureAsync(db, default);
+            await Assert.That(owner.Resolve("/media/Nested/mkv")!.LibraryId).IsEqualTo(childId);
+            await Assert.That(owner.Resolve("/media/Nested2/mkv")!.LibraryId).IsEqualTo(seed.LibraryId);
+            await Assert.That(owner.Resolve("/media/Old/mkv")!.LibraryId).IsEqualTo(seed.LibraryId);
+        });
+        var nestedReads = 0;
+        h.Fs.On("/media", _ => Page(2, Dir("Old"), Dir("Nested")))
+            .On("/media/Old", _ => Page(1, Video("old.mkv")))
+            .On("/media/Nested", _ => { nestedReads++; return Page(1, Video("child.mkv")); });
+        await h.RunScanAsync(seed.LibraryId);
+        await Assert.That(nestedReads).IsEqualTo(0);
+        await h.WithDbAsync(async db =>
+        {
+            var history = await db.MediaFiles.SingleAsync(f => f.Path == "/media/Nested/History/old.mkv");
+            await Assert.That(history.Availability).IsEqualTo(MediaAvailability.Available);
+            await Assert.That(history.LastVerifiedRunId).IsNull();
+            await Assert.That(await db.MediaFiles.CountAsync(f => f.Path == "/media/Nested/child.mkv")).IsEqualTo(0);
+            await Assert.That((await db.MediaScanLogs.SingleAsync(l => l.LibraryId == seed.LibraryId)).MissingCount).IsEqualTo(0);
+        });
+        await h.RunScanAsync(childId);
+        await Assert.That(nestedReads).IsEqualTo(1);
+        await h.WithDbAsync(async db =>
+        {
+            var childFile = await db.MediaFiles.SingleAsync(f => f.Path == "/media/Nested/child.mkv");
+            await Assert.That((await db.MediaItems.FindAsync(childFile.ItemId))!.LibraryId).IsEqualTo(childId);
+            await Assert.That((await db.MediaScanLogs.SingleAsync(l => l.LibraryId == childId)).Coverage).IsEqualTo("complete");
+            await Assert.That((await db.MediaFiles.SingleAsync(f => f.Path == "/media/Nested/History/old.mkv")).LastVerifiedRunId).IsNull();
+        });
+    }
+
+    [Test]
+    public async Task Ownership_Lease_Shares_Readers_And_Prevents_Concurrent_Root_Changes()
+    {
+        using var h = new Harness();
+        var seed = await h.SeedLibraryAsync();
+        await h.WithDbAsync(async db =>
+        {
+            using (var first = MediaRootOwnershipLease.TryRead(db))
+            using (var second = MediaRootOwnershipLease.TryRead(db))
+            {
+                await Assert.That(first).IsNotNull();
+                await Assert.That(second).IsNotNull();
+                await Assert.That(MediaRootOwnershipLease.TryWrite(db)).IsNull();
+                var libraries = new MediaLibraryService(db);
+                var rejected = await libraries.CreateAsync(new CreateMediaLibraryReq { Name = "Blocked", Path = "/media/nested" }, Admin);
+                await Assert.That(rejected.Code).IsEqualTo(409);
+                await Assert.That((await libraries.DeleteAsync(seed.LibraryId, Admin)).Code).IsEqualTo(409);
+            }
+            using (var writer = MediaRootOwnershipLease.TryWrite(db))
+            {
+                await Assert.That(writer).IsNotNull();
+                await Assert.That(MediaRootOwnershipLease.TryRead(db)).IsNull();
+            }
+            var invalid = await new MediaLibraryService(db).CreateAsync(new CreateMediaLibraryReq { Name = "Invalid", Path = "/media/../outside" }, Admin);
+            await Assert.That(invalid.Code).IsEqualTo(400);
+            var created = await new MediaLibraryService(db).CreateAsync(new CreateMediaLibraryReq { Name = "Allowed", Path = "/media/nested", AutoScan = false }, Admin);
+            await Assert.That(created.Code).IsEqualTo(200);
+        });
+    }
+
     private static async Task AddFileAsync(OpenListDbContext db, long libraryId, string dir, string path)
     {
         var item = new MediaItem { LibraryId = libraryId, Title = "Fixture", DirectoryPath = dir,

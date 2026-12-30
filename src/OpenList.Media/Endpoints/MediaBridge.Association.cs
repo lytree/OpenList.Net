@@ -91,9 +91,8 @@ internal static partial class MediaBridgeEndpoints
     private static async Task<(string[] Paths, Candidate[] Skipped)> ExpandAsync(MediaLibrary lib, string[] input,
         OpenListDbContext db, MountService mount, CancellationToken ct)
     {
-        var other = await db.MediaLibraries.AsNoTracking().Where(l => l.Id != lib.Id).Select(l => l.Path).ToListAsync(ct);
-        var root = lib.Path.TrimEnd('/');
-        var nested = other.Where(s => s.StartsWith(root + "/", StringComparison.Ordinal)).ToArray();
+        var ownership = await MediaActiveRootResolver.CaptureAsync(db, ct);
+        var rootKey = $"primary:{lib.Id}";
         var pending = new Queue<string>(input.Select(p => p == "/" ? p : p.TrimEnd('/')));
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var videos = new List<string>();
@@ -104,9 +103,7 @@ internal static partial class MediaBridgeEndpoints
             if (!seen.Add(path)) continue;
             if (seen.Count > 20000 || videos.Count + skipped.Count >= 2000)
                 throw new InvalidDataException("selection_too_large");
-            if ((path != root && !path.StartsWith(root + "/", StringComparison.Ordinal)) ||
-                path.Contains('\\') || path.Contains("//") || path.Split('/').Any(part => part is "." or "..") ||
-                nested.Any(p => path == p || path.StartsWith(p.TrimEnd('/') + "/", StringComparison.Ordinal)))
+            if (!ownership.Owns(lib.Id, rootKey, path))
             {
                 skipped.Add(new(path, 0, 0, "outside_or_filtered"));
                 continue;
@@ -161,7 +158,7 @@ internal static partial class MediaBridgeEndpoints
     private static async Task<Candidate[]> InspectAsync(MediaLibrary lib, string[] paths, MediaFile? old,
         OpenListDbContext db, MountService mount, CancellationToken ct)
     {
-        var roots = await db.MediaLibraries.AsNoTracking().Select(l => new { l.Id, l.Path }).ToListAsync(ct);
+        var ownership = await MediaActiveRootResolver.CaptureAsync(db, ct);
         var filter = MediaLibraryFilter.Create(lib.IncludeRegexes, lib.ExcludeRegexes, lib.Path);
         var occupied = new HashSet<string>(StringComparer.Ordinal);
         foreach (var batch in paths.Chunk(400))
@@ -170,10 +167,8 @@ internal static partial class MediaBridgeEndpoints
         foreach (var path in paths.Distinct(StringComparer.Ordinal))
         {
             ct.ThrowIfCancellationRequested();
-            var root = roots.Where(r => path.StartsWith(r.Path.TrimEnd('/') + "/", StringComparison.Ordinal))
-                .OrderByDescending(r => r.Path.Length).FirstOrDefault();
-            if (root?.Id != lib.Id || path.Contains('\\') || !path.StartsWith('/') || path.Contains("//") ||
-                path.Split('/').Any(p => p is "." or "..") || !MediaNaming.IsVideoFile(path) || !filter.IsIncluded(path))
+            if (!ownership.Owns(lib.Id, $"primary:{lib.Id}", path) || path == lib.Path ||
+                !MediaNaming.IsVideoFile(path) || !filter.IsIncluded(path))
             { rows.Add(new(path, 0, 0, "outside_or_filtered")); continue; }
             if (occupied.Contains(path) && path != old?.Path)
             { rows.Add(new(path, 0, 0, "occupied")); continue; }
@@ -232,6 +227,8 @@ internal static partial class MediaBridgeEndpoints
         var owner = principal.ToUser().Id;
         using var maintenance = gate.TryEnterBackgroundOperation();
         if (maintenance == null) return Resp<object>.Fail("maintenance", 409);
+        using var ownershipLease = MediaRootOwnershipLease.TryRead(db);
+        if (ownershipLease is null) return Resp<object>.Fail("library roots busy", 409);
         using var lease = MediaLibraryLease.TryAcquire(db, id);
         if (lease == null) return Resp<object>.Fail("library busy", 409);
         if (input.Paths is not { Length: > 0 and <= 2000 } || input.RequestId is not { Length: > 0 and <= 100 } ||
