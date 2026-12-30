@@ -157,6 +157,17 @@ public static class DbInitializer
             ("x_metas", "WebdavManagement", "INTEGER NOT NULL DEFAULT 0", "INTEGER NOT NULL DEFAULT 0"),
             // 媒体条目：单源社区刮削结果存为候选等待人工确认（不落库、不写盘）。
             ("x_media_items", "CandidateJson", "TEXT NULL", "TEXT NULL"),
+            // Legacy EnsureCreated fallback: nullable bindings do not grant any
+            // additional-source access to preexisting catalog rows.
+            ("x_media_root_pilots", "CanonicalGeneration", "TEXT NULL", "character varying(32) NULL"),
+            ("x_media_items", "SourceRootDraftId", "INTEGER NULL", "bigint NULL"),
+            ("x_media_items", "SourceRootIdentity", "TEXT NULL", "character varying(32) NULL"),
+            ("x_media_items", "SourceRootVersion", "INTEGER NULL", "bigint NULL"),
+            ("x_media_items", "SourceRootGeneration", "TEXT NULL", "character varying(32) NULL"),
+            ("x_media_files", "SourceRootDraftId", "INTEGER NULL", "bigint NULL"),
+            ("x_media_files", "SourceRootIdentity", "TEXT NULL", "character varying(32) NULL"),
+            ("x_media_files", "SourceRootVersion", "INTEGER NULL", "bigint NULL"),
+            ("x_media_files", "SourceRootGeneration", "TEXT NULL", "character varying(32) NULL"),
         };
 
         foreach (var (table, column, sqliteDecl, pgDecl) in additions)
@@ -203,6 +214,12 @@ public static class DbInitializer
                 // Column may already exist (race) or table missing — ignore.
             }
         }
+
+        // Legacy schemas may have skipped the provider binding migration indexes.
+        if (await ColumnExistsAsync(db, "x_media_items", "SourceRootDraftId", isPostgres, ct))
+            await db.Database.ExecuteSqlRawAsync("""CREATE INDEX IF NOT EXISTS "IX_x_media_items_SourceRootDraftId" ON "x_media_items" ("SourceRootDraftId");""", ct);
+        if (await ColumnExistsAsync(db, "x_media_files", "SourceRootDraftId", isPostgres, ct))
+            await db.Database.ExecuteSqlRawAsync("""CREATE INDEX IF NOT EXISTS "IX_x_media_files_SourceRootDraftId" ON "x_media_files" ("SourceRootDraftId");""", ct);
 
         // Compatibility fallback for older EnsureCreated databases that missed the root migration.
         await PrimaryRootIdentitySchema.EnsureAsync(db, isPostgres, adoptingLegacy: false, ct);

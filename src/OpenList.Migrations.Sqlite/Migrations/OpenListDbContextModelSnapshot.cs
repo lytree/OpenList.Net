@@ -1137,12 +1137,28 @@ namespace OpenList.Migrations.Sqlite.Migrations
                     b.Property<long>("Size")
                         .HasColumnType("INTEGER");
 
+                    b.Property<long?>("SourceRootDraftId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("SourceRootGeneration")
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SourceRootIdentity")
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long?>("SourceRootVersion")
+                        .HasColumnType("INTEGER");
+
                     b.HasKey("Id");
 
                     b.HasIndex("ItemId");
 
                     b.HasIndex("Path")
                         .IsUnique();
+
+                    b.HasIndex("SourceRootDraftId");
 
                     b.HasIndex("ItemId", "Availability");
 
@@ -1315,6 +1331,20 @@ namespace OpenList.Migrations.Sqlite.Migrations
                         .HasColumnType("INTEGER")
                         .HasJsonPropertyName("series_id");
 
+                    b.Property<long?>("SourceRootDraftId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("SourceRootGeneration")
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SourceRootIdentity")
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long?>("SourceRootVersion")
+                        .HasColumnType("INTEGER");
+
                     b.Property<int>("Status")
                         .HasColumnType("INTEGER");
 
@@ -1349,6 +1379,8 @@ namespace OpenList.Migrations.Sqlite.Migrations
                     b.HasIndex("LibraryId");
 
                     b.HasIndex("SeriesId");
+
+                    b.HasIndex("SourceRootDraftId");
 
                     b.HasIndex("StudioId");
 
@@ -1901,6 +1933,10 @@ namespace OpenList.Migrations.Sqlite.Migrations
 
                     b.Property<long>("Bytes")
                         .HasColumnType("INTEGER");
+
+                    b.Property<string>("CanonicalGeneration")
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT");
 
                     b.Property<string>("ConfigurationDigest")
                         .IsRequired()

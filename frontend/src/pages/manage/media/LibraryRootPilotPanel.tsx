@@ -1,7 +1,7 @@
 import { defineComponent, onBeforeUnmount, onMounted, ref } from "vue"
 import { requestKey } from "~/api/media/workflow"
 import { mediaRootPilotStatus, mediaPreviewRootPilot, mediaConfirmRootPilot, mediaDisableRootPilot,
-  mediaListRootPilotFiles, type RootPilotStatus, type RootPilotPreview, type RootPilotPage } from "~/api/media/roots"
+  mediaListRootPilotFiles, mediaCanonicalizeRootPilot, mediaClearCanonicalRootPilot, type RootPilotStatus, type RootPilotPreview, type RootPilotPage } from "~/api/media/roots"
 import { t } from "~/i18n"
 import { humanSize } from "~/utils/format"
 import { UiAlert, UiButton, UiTag } from "~/ui"
@@ -16,6 +16,7 @@ export default defineComponent({
     const page = ref<RootPilotPage>()
     const busy = ref(false)
     const error = ref("")
+    const indexAction = ref<"canonical" | "clear">()
     let controller: AbortController | undefined
     let requestId = ""
     const tr = (key: string) => t("media.manage.root_pilot_" + key)
@@ -70,6 +71,17 @@ export default defineComponent({
       if (res.code !== 200 || !res.data) { error.value = res.message || tr("failed"); return }
       status.value = res.data; page.value = undefined; plan.value = undefined
     }) }
+    function changeCanonical() { const selected = indexAction.value; const generation = status.value?.generation
+      if (!selected || (selected === "canonical" && !generation)) return
+      return run(async signal => {
+        const res = selected === "canonical"
+          ? await mediaCanonicalizeRootPilot(props.libraryId, props.draftId, generation!, signal)
+          : await mediaClearCanonicalRootPilot(props.libraryId, props.draftId, signal)
+        if (signal.aborted) return
+        if (res.code !== 200 || !res.data) { error.value = res.message || tr("failed"); return }
+        status.value = res.data; indexAction.value = undefined
+      })
+    }
     return () => <section aria-label={tr("title")} style={{ border: "1px solid var(--ol-border)", borderRadius: "8px", padding: "10px", display: "grid", gap: "8px" }}>
       <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
         <strong>{tr("title")}</strong>
@@ -78,6 +90,12 @@ export default defineComponent({
       </div>
       <span class="ol-mono" style={{ overflowWrap: "anywhere" }}>{props.path}</span>
       <p class="ol-field-help">{tr("hint")}</p>
+      {status.value?.canonical && <UiTag type="success">{tr("canonical_ready")}</UiTag>}
+      {indexAction.value && <div role="group" aria-label={tr("canonical_confirm")}>
+        <p class="ol-field-help">{tr(indexAction.value === "canonical" ? "canonical_hint" : "clear_hint")}</p>
+        <UiButton type="primary" size="small" disabled={busy.value} onClick={changeCanonical}>{tr("canonical_confirm")}</UiButton>
+        <UiButton size="small" disabled={busy.value} onClick={() => indexAction.value = undefined}>{tr("cancel")}</UiButton>
+      </div>}
       {error.value && <UiAlert type="error" title={error.value} closable={false} />}
       {status.value?.status === "ready" && <div role="status">{t("media.manage.root_pilot_count", { files: status.value.fileCount ?? 0, size: humanSize(status.value.bytes ?? 0) })}</div>}
       {plan.value ? <div style={{ display: "grid", gap: "8px" }}>
@@ -89,7 +107,11 @@ export default defineComponent({
       </div> : <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
         <UiButton size="small" disabled={busy.value || !status.value} onClick={load}>{tr("reload")}</UiButton>
         {props.eligible && status.value?.status !== "restricted" && <UiButton size="small" disabled={busy.value || !status.value} onClick={preview}>{tr(status.value?.enabled ? "refresh" : "preview")}</UiButton>}
-        {status.value?.enabled && <UiButton size="small" disabled={busy.value} onClick={disable}>{tr("disable")}</UiButton>}
+        {status.value?.status === "ready" && !status.value.canonical && !indexAction.value &&
+          <UiButton size="small" disabled={busy.value} onClick={() => indexAction.value = "canonical"}>{tr("canonical_add")}</UiButton>}
+        {status.value?.status === "disabled" && status.value.canonicalRetained && !indexAction.value &&
+          <UiButton size="small" disabled={busy.value} onClick={() => indexAction.value = "clear"}>{tr("canonical_clear")}</UiButton>}
+        {status.value?.enabled && <UiButton size="small" disabled={busy.value || !!indexAction.value} onClick={disable}>{tr("disable")}</UiButton>}
       </div>}
       {page.value && !plan.value && <>
         <div style={{ display: "grid", gap: "4px", maxHeight: "240px", overflowY: "auto" }}>

@@ -104,7 +104,8 @@ internal static class LegacySchemaAdopter
             || m.Key.EndsWith("_MediaTextTerms", StringComparison.Ordinal)
             || m.Key.EndsWith("_IndexedModificationTime", StringComparison.Ordinal)
             || m.Key.EndsWith("_EpisodeDownloads", StringComparison.Ordinal)
-            || m.Key.EndsWith("_AddMediaLibraryScrapeRules", StringComparison.Ordinal)))
+            || m.Key.EndsWith("_AddMediaLibraryScrapeRules", StringComparison.Ordinal)
+            || m.Key.EndsWith("_AddCanonicalRootBinding", StringComparison.Ordinal)))
         {
             var migration = assembly.CreateMigration(protection.Value, db.Database.ProviderName!);
             foreach (var column in migration.UpOperations.OfType<AddColumnOperation>())

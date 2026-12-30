@@ -8,6 +8,7 @@ public sealed class MediaRootPilot
     public long OwnerId { get; set; }
     public bool Enabled { get; set; }
     public string Generation { get; set; } = "";
+    public string? CanonicalGeneration { get; set; }
     public string ReservationIdentity { get; set; } = "";
     public long ReservationVersion { get; set; }
     public string PrimaryIdentity { get; set; } = "";

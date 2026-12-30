@@ -80,7 +80,8 @@ export interface RootPilotStatus {
   indexedAt?: string | null
   fileCount?: number | null
   bytes?: number | null
-  canonical: false
+  canonical: boolean
+  canonicalRetained?: boolean
   readOnly: true
 }
 export interface RootPilotPreview {
@@ -118,3 +119,8 @@ export const mediaDisableRootPilot = (id: number, draftId: number, signal?: Abor
   http.post<RootPilotStatus>(pilot(id, draftId) + "/disable", {}, { signal })
 export const mediaListRootPilotFiles = (id: number, draftId: number, generation: string, page: number, perPage: number, signal?: AbortSignal) =>
   http.get<RootPilotPage>(pilot(id, draftId) + "/files", { params: { generation, page, perPage }, signal })
+
+export const mediaCanonicalizeRootPilot = (id: number, draftId: number, generation: string, signal?: AbortSignal) =>
+  http.post<RootPilotStatus>(pilot(id, draftId) + "/canonical", { generation }, { signal })
+export const mediaClearCanonicalRootPilot = (id: number, draftId: number, signal?: AbortSignal) =>
+  http.post<RootPilotStatus>(pilot(id, draftId) + "/canonical/clear", {}, { signal })

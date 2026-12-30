@@ -481,7 +481,7 @@ public sealed class MediaScanSession
         MediaLibraryType libraryType, CancellationToken ct = default)
     {
         var rules = await db.MediaLibraries.Where(l => l.Id == libraryId).Select(l => l.SeriesFoldersJson).SingleOrDefaultAsync(ct);
-        var existingItems = await db.MediaItems.IgnoreQueryFilters().Where(i => i.LibraryId == libraryId).ToListAsync(ct);
+        var existingItems = await db.MediaItems.IgnoreQueryFilters().Where(i => i.LibraryId == libraryId && i.SourceRootDraftId == null).ToListAsync(ct);
         var existingItemIds = existingItems.Select(i => i.Id).ToList();
         var existingFiles = existingItemIds.Count == 0
             ? new List<MediaFile>()

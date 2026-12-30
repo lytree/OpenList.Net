@@ -318,9 +318,15 @@ export default defineComponent({
       try {
         // 游客没有个人状态：`/media/items/{id}/state` 需要登录，跟着发只会拿到 401、
         // 被全局 401 处理踢回登录页 —— 所以游客只取公开的两份数据。
-        const [itemResp, filesResp, stateResp, tagsResp, fileStatesResp, missingResp] = await Promise.all([
-          mediaGetItem(itemId.value),
-          mediaListItemFiles(itemId.value),
+        const [itemResp, filesResp] = await Promise.all([mediaGetItem(itemId.value), mediaListItemFiles(itemId.value)])
+        if (ticket !== generation) return
+        item.value = itemResp.code === 200 ? itemResp.data : null
+        files.value = filesResp.code === 200 ? (filesResp.data ?? []) : []
+        if (item.value?.additional_read_only) {
+          missingFiles.value = []; state.value = null; itemTags.value = []; fileStates.value = {}; completed.clear()
+          return
+        }
+        const [stateResp, tagsResp, fileStatesResp, missingResp] = await Promise.all([
           user.isLogin ? mediaGetState(itemId.value) : Promise.resolve(null),
           mediaGetItemTags(itemId.value),
           user.isLogin ? mediaListItemFileStates(itemId.value) : Promise.resolve(null),
@@ -893,9 +899,21 @@ export default defineComponent({
     }
 
     return () => {
-      if (immersive.value) return renderImmersive()
       if (loading.value) return <div class="ol-media-detail">{t("global.loading")}</div>
       const current = item.value
+      if (current?.additional_read_only) return <div class="ol-media-detail">
+        <div class="ol-media-detail-top"><UiButton size="small" onClick={() => router.back()}>
+          <UiIcon><ArrowLeft /></UiIcon>{t("media.back_to_library")}</UiButton></div>
+        <h1>{current.title} <UiTag>{t("media.additional_source_readonly")}</UiTag></h1>
+        <p class="ol-field-help">{t("media.canonical_readonly_hint")}</p>
+        <div class="ol-field-help" style={{ overflowWrap: "anywhere" }}>{current.directory_path}</div>
+        {files.value.map(file => <div key={file.id} style={{ display: "flex", alignItems: "center", gap: "12px", padding: "12px 0", borderBottom: "1px solid var(--ol-border)", flexWrap: "wrap" }}>
+          <span style={{ minWidth: "0", flex: "1", overflowWrap: "anywhere" }}>{file.path.split("/").pop()}</span>
+          <span>{humanSize(file.size)}</span>
+          <a href={"/files?path=" + encodeURIComponent(file.path) + "&preview=video"}>{t("media.additional_source_open")}</a>
+        </div>)}
+      </div>
+      if (immersive.value) return renderImmersive()
       if (!current) {
         return (
           <div class="ol-media-detail">

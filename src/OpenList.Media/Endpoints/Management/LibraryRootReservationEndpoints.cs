@@ -38,12 +38,34 @@ internal static partial class LibraryRootDraftEndpoints
             state.Drafts.Any(r => r.Id != draft.Id && MediaRootReservations.Overlaps(r.Path, path)) ||
             await MediaDownloadTargetGuard.BlocksCreationAsync(db, path, ct)) return null;
 
-        // A reservation may not silently take over historical catalog records.
+        // A reservation never adopts historical or foreign rows. Once explicitly indexed,
+        // only exact bindings for this still-reserved root can coexist with its proof.
         var upper = path.ToUpperInvariant();
-        if (await db.MediaItems.IgnoreQueryFilters().AsNoTracking().AnyAsync(i =>
-                i.DirectoryPath.ToUpper() == upper || i.DirectoryPath.ToUpper().StartsWith(upper + "/"), ct) ||
-            await db.MediaFiles.AsNoTracking().AnyAsync(f =>
-                f.Path.ToUpper() == upper || f.Path.ToUpper().StartsWith(upper + "/"), ct)) return null;
+        var bound = draft.Reserved && MediaRootPath.HasValidIdentity(draft.ReservationIdentity, draft.ReservationVersion);
+        var items = db.MediaItems.IgnoreQueryFilters().AsNoTracking();
+        var files = db.MediaFiles.IgnoreQueryFilters().AsNoTracking();
+        if (await items.AnyAsync(i =>
+            (i.DirectoryPath.ToUpper() == upper || i.DirectoryPath.ToUpper().StartsWith(upper + "/")) &&
+            (!bound || i.LibraryId != draft.LibraryId || i.SourceRootDraftId != draft.Id ||
+             i.SourceRootIdentity != draft.ReservationIdentity || i.SourceRootVersion != draft.ReservationVersion ||
+             i.SourceRootGeneration == null), ct) ||
+            await files.AnyAsync(f =>
+                (f.Path.ToUpper() == upper || f.Path.ToUpper().StartsWith(upper + "/")) &&
+                (!bound || f.SourceRootDraftId != draft.Id || f.SourceRootIdentity != draft.ReservationIdentity ||
+                 f.SourceRootVersion != draft.ReservationVersion || f.SourceRootGeneration == null ||
+                 !items.Any(i => i.Id == f.ItemId && i.LibraryId == draft.LibraryId &&
+                   i.SourceRootDraftId == draft.Id && i.SourceRootIdentity == draft.ReservationIdentity &&
+                   i.SourceRootVersion == draft.ReservationVersion)), ct) ||
+            await items.AnyAsync(i => i.SourceRootDraftId == draft.Id &&
+                (!bound || i.LibraryId != draft.LibraryId || i.SourceRootIdentity != draft.ReservationIdentity ||
+                 i.SourceRootVersion != draft.ReservationVersion ||
+                 !(i.DirectoryPath == path || i.DirectoryPath.StartsWith(path + "/"))), ct) ||
+            await files.AnyAsync(f => f.SourceRootDraftId == draft.Id &&
+                (!bound || f.SourceRootIdentity != draft.ReservationIdentity || f.SourceRootVersion != draft.ReservationVersion ||
+                 !(f.Path == path || f.Path.StartsWith(path + "/"))), ct) ||
+            await files.AnyAsync(f => items.Any(i => i.Id == f.ItemId && i.SourceRootDraftId == draft.Id) &&
+                (f.SourceRootDraftId != draft.Id || f.SourceRootIdentity != draft.ReservationIdentity ||
+                 f.SourceRootVersion != draft.ReservationVersion), ct)) return null;
 
         var catalog = await MediaRootMountCatalog.LoadAsync(db, ct);
         if (!catalog.HasEnabledAncestor(path) || catalog.DisabledBoundary(path) is not null || catalog.HasConfiguredChild(path)) return null;
@@ -74,7 +96,7 @@ internal static partial class LibraryRootDraftEndpoints
         var draft = state.Drafts.SingleOrDefault(r => r.Id == draftId && r.LibraryId == id);
         if (draft == null || !state.Primary.Any(r => r.Id == id)) return Resp<object>.Fail("root draft not found", 404);
         if (!ValidAction(draft, input.Action)) return Resp<object>.Fail("reservation state changed", 409);
-        if (input.Action == "release" && await db.MediaRootPilots.AsNoTracking().AnyAsync(p => p.DraftId == draftId && p.Enabled, ct))
+        if (input.Action == "release" && (await db.MediaRootPilots.AsNoTracking().AnyAsync(p => p.DraftId == draftId && p.Enabled, ct) || await db.MediaItems.IgnoreQueryFilters().AnyAsync(i => i.SourceRootDraftId == draftId, ct) || await db.MediaFiles.IgnoreQueryFilters().AnyAsync(f => f.SourceRootDraftId == draftId, ct)))
             return Resp<object>.Fail("disable read-only pilot before releasing reservation", 409);
         ScopeProof? scope = null;
         if (input.Action == "reserve")
@@ -123,7 +145,7 @@ internal static partial class LibraryRootDraftEndpoints
                 plan.Snapshot != JsonSerializer.Serialize(state)) return Resp<object>.Fail("preview changed or expired", 409);
             var draft = state.Drafts.SingleOrDefault(r => r.Id == draftId && r.LibraryId == id);
             if (draft == null || !ValidAction(draft, plan.Action)) return Resp<object>.Fail("reservation state changed", 409);
-            if (plan.Action == "release" && await db.MediaRootPilots.AsNoTracking().AnyAsync(p => p.DraftId == draftId && p.Enabled, ct))
+            if (plan.Action == "release" && (await db.MediaRootPilots.AsNoTracking().AnyAsync(p => p.DraftId == draftId && p.Enabled, ct) || await db.MediaItems.IgnoreQueryFilters().AnyAsync(i => i.SourceRootDraftId == draftId, ct) || await db.MediaFiles.IgnoreQueryFilters().AnyAsync(f => f.SourceRootDraftId == draftId, ct)))
                 return Resp<object>.Fail("disable read-only pilot before releasing reservation", 409);
             if (plan.Action == "reserve")
             {

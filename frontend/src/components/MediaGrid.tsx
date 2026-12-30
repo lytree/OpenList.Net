@@ -153,6 +153,7 @@ export default defineComponent({
     onUnmounted(stopPreview)
 
     const statusTag = (item: MediaItem) => {
+      if (item.additional_read_only) return t("media.additional_source_readonly")
       if (item.status === MediaItemStatus.Pending) return t("media.status_pending")
       if (item.status === MediaItemStatus.Unmatched) return t("media.status_unmatched")
       return ""
@@ -191,9 +192,9 @@ export default defineComponent({
                   .join(" ")}
                 onClick={() => (props.selectable ? emit("select", item) : openItem(item))}
                 onContextmenu={(e: MouseEvent) => {
-                  if (!props.selectable) { e.preventDefault(); stopPreview(); actions.value = item }
+                  if (!props.selectable && !item.additional_read_only) { e.preventDefault(); stopPreview(); actions.value = item }
                 }}
-                onMouseenter={() => startPreview(item)}
+                onMouseenter={() => { if (!item.additional_read_only) startPreview(item) }}
                 onMouseleave={stopPreview}
               >
                 <div class="ol-media-poster">
@@ -259,7 +260,7 @@ export default defineComponent({
                       {props.removeLabel}
                     </span>
                   ) : null}
-                  {!props.selectable && <button type="button" class="ol-card-actions" aria-label={t("media.q_options")}
+                  {!props.selectable && !item.additional_read_only && <button type="button" class="ol-card-actions" aria-label={t("media.q_options")}
                     onClick={e => { e.stopPropagation(); stopPreview(); actions.value = item }}>•••</button>}
                   {show("rating") && item.rating && !props.removeLabel && !props.selectable ? <span class="ol-media-rating">★ {item.rating.toFixed(1)}</span> : null}
                   {duration > 0 && progress > 0 && <progress class="ol-watch-progress"
@@ -270,7 +271,7 @@ export default defineComponent({
                     </span>
                   ) : null}
                   {/* 选择模式下星标让位：同一张海报上「点星」与「点卡勾选」两种意图会互相误触。 */}
-                  {props.showFavorite && !props.selectable ? (
+                  {props.showFavorite && !props.selectable && !item.additional_read_only ? (
                     <span
                       class={fav ? "ol-media-fav is-on" : "ol-media-fav"}
                       title={fav ? t("media.unfavorite") : t("media.favorite")}
@@ -301,7 +302,7 @@ export default defineComponent({
                     {(year || duration > 0) && code ? <span class="ol-media-dot">·</span> : null}
                     {code ? <span class="ol-media-code">{code}</span> : null}
                   </span>
-                  {show("status") && statusTag(item) ? (
+                  {(show("status") || item.additional_read_only) && statusTag(item) ? (
                     <UiTag size="sm" type="warning">
                       {statusTag(item)}
                     </UiTag>

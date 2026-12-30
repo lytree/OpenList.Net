@@ -2,6 +2,9 @@ using Microsoft.Extensions.DependencyInjection;
 using OpenList.Infrastructure.Data;
 using OpenList.Core.Interfaces;
 using OpenList.Core.Models;
+using OpenList.Core.Security;
+using OpenList.Infrastructure.Services;
+using OpenList.Media.Services;
 
 namespace OpenList.Media.Endpoints;
 
@@ -52,7 +55,40 @@ public static class MediaEndpoints
                 var db = http.RequestServices.GetService<OpenListDbContext>();
                 if (db != null) db.FilterMediaDisplay = true;
             }
-            if (http.User.Identity?.IsAuthenticated == true) return await next(context);
+            if (http.User.Identity?.IsAuthenticated == true)
+            {
+                // Explicit allowlist: no state, scraper, management, external-client or
+                // other mutating endpoint receives additional-root catalog visibility.
+                var route = path.Value ?? "";
+                var read = (HttpMethods.IsGet(http.Request.Method) || HttpMethods.IsHead(http.Request.Method)) &&
+                    (route == "/api/media/items" || System.Text.RegularExpressions.Regex.IsMatch(route,
+                        @"^/api/media/items/[0-9]+(?:/files|/stream)?$"));
+                var query = HttpMethods.IsPost(http.Request.Method) && route == "/api/media/items/query";
+                var db = http.RequestServices.GetService<OpenListDbContext>();
+                var mount = http.RequestServices.GetService<MountService>();
+                var maintenance = http.RequestServices.GetService<IOperationMaintenanceGate>();
+                if ((read || query) && db is not null && mount is not null && maintenance is not null)
+                {
+                    using var permit = maintenance.TryEnterBackgroundOperation();
+                    using var rootLease = permit is null ? null : MediaRootOwnershipLease.TryRead(db);
+                    if (rootLease is not null)
+                    {
+                        db.ReadableAdditionalGenerations = await LibraryRootDraftEndpoints.ReadableCanonicalGenerationsAsync(
+                            http.User.ToUser().Id, db, mount, http.RequestAborted);
+                        var result = await next(context);
+                        // Stream performs its own exact file recheck before opening bytes.
+                        if (!route.EndsWith("/stream", StringComparison.Ordinal) && db.ReadableAdditionalGenerations.Length > 0)
+                        {
+                            var after = await LibraryRootDraftEndpoints.ReadableCanonicalGenerationsAsync(
+                                http.User.ToUser().Id, db, mount, http.RequestAborted);
+                            if (!db.ReadableAdditionalGenerations.SequenceEqual(after))
+                                return Results.Ok(Resp.Fail("additional source changed; refresh", 409));
+                        }
+                        return result;
+                    }
+                }
+                return await next(context);
+            }
 
             var access = http.RequestServices.GetService<IGuestAccessService>();
             if (access is null || await access.CanBrowseMediaAsync(http.RequestAborted))

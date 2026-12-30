@@ -202,15 +202,18 @@ internal static class ItemEndpoints
             HttpContext ctx,
             ClaimsPrincipal principal,
             IMediaLibraryService libraries,
-            MountService mount) =>
+            MountService mount, OpenListDbContext db, IOperationMaintenanceGate maintenance) =>
         {
             var filePath = ctx.Request.Query["file"].ToString();
             if (string.IsNullOrWhiteSpace(filePath)) return Results.BadRequest("file is required");
 
             var files = await libraries.ListItemFilesAsync(id, principal.ToUser(), ctx.RequestAborted);
             if (files.Code != 200 || files.Data is null) return Results.NotFound();
-            if (!files.Data.Any(f => string.Equals(f.Path, filePath, StringComparison.Ordinal)))
-                return Results.NotFound();
+            var selected = files.Data.FirstOrDefault(f => string.Equals(f.Path, filePath, StringComparison.Ordinal));
+            if (selected == null) return Results.NotFound();
+            if (selected.SourceRootDraftId != null)
+                return await LibraryRootDraftEndpoints.StreamCanonicalFileAsync(selected, id, ctx, principal,
+                    db, mount, maintenance, ctx.RequestAborted);
 
             var upath = new UPath(filePath);
             if (!mount.Root.FileExists(upath)) return Results.NotFound();

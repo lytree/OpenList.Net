@@ -33,7 +33,7 @@ internal static partial class LibraryRootDraftEndpoints
         if (!await db.MediaLibraries.AsNoTracking().AnyAsync(l => l.Id == id && l.Private, ct))
             return Resp<object>.Ok(Array.Empty<object>());
         var grants = await db.MediaRootPilots.AsNoTracking().Where(p => p.LibraryId == id &&
-            p.OwnerId == owner && p.Enabled).OrderBy(p => p.DraftId).Take(33).ToArrayAsync(ct);
+            p.OwnerId == owner && p.Enabled && (p.CanonicalGeneration == null || p.CanonicalGeneration != p.Generation)).OrderBy(p => p.DraftId).Take(33).ToArrayAsync(ct);
         if (grants.Length > 32) return Resp<object>.Fail("additional source state needs review", 409);
         var result = new List<object>();
         foreach (var grant in grants)

@@ -1,3 +1,4 @@
+using OpenList.Media.Endpoints;
 using Microsoft.EntityFrameworkCore;
 using OpenList.Core.Interfaces;
 using OpenList.Core.Models;
@@ -505,10 +506,15 @@ public sealed class MediaLibraryService : IMediaLibraryService
             .Where(f => f.ItemId == itemId && f.Availability != MediaAvailability.Missing)
             .OrderBy(f => f.Path)
             .ToListAsync(ct);
-        var readable = await MediaRootReadScope.CaptureAsync(_db, _mounts, ct);
-        if (!readable.AllowsOwnedMetadata(item.LibraryId, item.DirectoryPath))
-            return Resp<List<MediaFile>>.Fail("item not found", RespCodes.NotFound);
-        files = files.Where(f => readable.AllowsOwnedFile(item.LibraryId, f.Path)).ToList();
+        if (item.AdditionalReadOnly)
+            files = await LibraryRootDraftEndpoints.CanonicalFilesAsync(item, files, user.Id, _db, _mounts, ct);
+        else
+        {
+            var readable = await MediaRootReadScope.CaptureAsync(_db, _mounts, ct);
+            if (!readable.AllowsOwnedMetadata(item.LibraryId, item.DirectoryPath))
+                return Resp<List<MediaFile>>.Fail("item not found", RespCodes.NotFound);
+            files = files.Where(f => readable.AllowsOwnedFile(item.LibraryId, f.Path)).ToList();
+        }
         if (item.TypeBeforeGrouping.HasValue)
         {
             foreach (var file in files) SeriesFolders.Identify(file, item.DirectoryPath);
@@ -559,6 +565,7 @@ public sealed class MediaLibraryService : IMediaLibraryService
     /// </summary>
     public async Task<bool> CanSeeItemAsync(User user, MediaItem item, CancellationToken ct = default)
     {
+        if (item.AdditionalReadOnly) return await LibraryRootDraftEndpoints.CanReadCanonicalItemAsync(item, user.Id, _db, _mounts, ct);
         if (!IsPathVisible(user, item.DirectoryPath)) return false;
         if (_db.FilterMediaDisplay)
         {

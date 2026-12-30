@@ -363,6 +363,9 @@ public class MediaRootDraftTests
             }
             await Assert.That(pilotRefused).IsTrue();
             db.ChangeTracker.Clear();
+            // The newer empty binding migration may already have committed its downgrade.
+            // Return to the current model before verifying the preserved pilot rows.
+            await db.Database.MigrateAsync();
             var preservedPilot = await db.MediaRootPilots.SingleAsync();
             await Assert.That(preservedPilot.Enabled).IsTrue();
             await Assert.That((await db.MediaRootPilotFiles.SingleAsync()).RelativePath).IsEqualTo("sample.mp4");

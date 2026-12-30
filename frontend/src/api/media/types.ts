@@ -76,6 +76,7 @@ export interface MediaLibrary {
 }
 
 export interface MediaItem {
+  additional_read_only?: boolean
   card_title?: string
   id: number
   library_id: number

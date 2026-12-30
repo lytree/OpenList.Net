@@ -21,7 +21,7 @@ namespace OpenList.Media.Endpoints;
 internal static partial class LibraryRootDraftEndpoints
 {
     // First real activation is deliberately an independent, read-only private Local
-    // catalog. Never insert a MediaItem or MediaFile through these routes.
+    // catalog. Canonical read-only projection is a distinct explicit management operation.
     private const int PilotMaxFiles = 10000;
     private sealed record PilotPlan(long Owner, long LibraryId, long DraftId, string RootSnapshot,
         string Contract, string? PreviousGeneration, ScopeProof Scope);
@@ -69,7 +69,8 @@ internal static partial class LibraryRootDraftEndpoints
         indexedAt = details ? grant?.IndexedAt : null,
         fileCount = details ? grant?.FileCount : null,
         bytes = details ? grant?.Bytes : null,
-        canonical = false,
+        canonical = details && status == "ready" && grant is { Enabled: true, CanonicalGeneration: not null } && grant.CanonicalGeneration == grant.Generation,
+        canonicalRetained = details && grant?.CanonicalGeneration != null,
         readOnly = true,
     };
 
@@ -86,7 +87,7 @@ internal static partial class LibraryRootDraftEndpoints
             return Resp<object>.Fail("root draft not found", 404);
         var grant = await db.MediaRootPilots.AsNoTracking().SingleOrDefaultAsync(g => g.DraftId == draftId && g.LibraryId == id, ct);
         if (grant == null) return Resp<object>.Ok(PilotView(null, "not_indexed"));
-        if (!grant.Enabled) return Resp<object>.Ok(PilotView(grant, "disabled"));
+        if (!grant.Enabled) return Resp<object>.Ok(PilotView(grant, "disabled", grant.OwnerId == owner));
         if (grant.OwnerId != owner) return Resp<object>.Ok(PilotView(grant, "restricted"));
         var current = await CurrentPilotContext(id, draftId, db, mount, ct);
         return Resp<object>.Ok(PilotView(grant, current != null && PilotMatches(grant, current) ? "ready" : "requires_reindex", details: true));
@@ -259,7 +260,7 @@ internal static partial class LibraryRootDraftEndpoints
             var row = await db.MediaRootPilots.SingleOrDefaultAsync(g => g.DraftId == draftId && g.LibraryId == id, ct);
             if (row == null) return Resp<object>.Fail("pilot not found", 404);
             if (row.Enabled) { row.Enabled = false; row.Generation = Guid.NewGuid().ToString("N"); await db.SaveChangesAsync(ct); }
-            return Resp<object>.Ok(PilotView(row, "disabled"));
+            return Resp<object>.Ok(PilotView(row, "disabled", row.OwnerId == principal.ToUser().Id));
         }
         catch (DbUpdateException) { return Resp<object>.Fail("pilot changed; retry", 409); }
         finally { Gate.Release(); }

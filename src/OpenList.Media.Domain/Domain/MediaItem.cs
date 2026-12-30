@@ -41,6 +41,12 @@ public enum MediaItemStatus : int
 /// </summary>
 public sealed class MediaItem
 {
+    // Additional source records are canonical identities, but read-only until every consumer is migrated.
+    [JsonIgnore] public long? SourceRootDraftId { get; set; }
+    [JsonIgnore] public string? SourceRootIdentity { get; set; }
+    [JsonIgnore] public long? SourceRootVersion { get; set; }
+    [JsonIgnore] public string? SourceRootGeneration { get; set; }
+    [NotMapped, JsonPropertyName("additional_read_only")] public bool AdditionalReadOnly => SourceRootDraftId.HasValue;
     // 撤销归类时恢复原类型和原条目，保留手工资料、收藏及播放列表关联。
     [JsonIgnore] public MediaLibraryType? TypeBeforeGrouping { get; set; }
     [JsonIgnore] public bool Folded { get; set; }
@@ -156,6 +162,11 @@ public sealed class MediaItem
 /// </summary>
 public sealed class MediaFile
 {
+    // Additional source records are canonical identities, but read-only until every consumer is migrated.
+    [JsonIgnore] public long? SourceRootDraftId { get; set; }
+    [JsonIgnore] public string? SourceRootIdentity { get; set; }
+    [JsonIgnore] public long? SourceRootVersion { get; set; }
+    [JsonIgnore] public string? SourceRootGeneration { get; set; }
     [NotMapped, JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public int? Season { get; set; }
     [NotMapped, JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

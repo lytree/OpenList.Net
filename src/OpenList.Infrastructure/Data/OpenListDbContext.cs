@@ -72,6 +72,8 @@ public sealed class OpenListDbContext : DbContext
     /// <summary>媒体文件表。</summary>
     // Scoped to presentation queries. Background maintenance must retain all identities.
     public bool FilterMediaDisplay { get; set; }
+    // Only allowlisted read endpoints set this after verifying the active proof and owner.
+    public string[] ReadableAdditionalGenerations { get; set; } = [];
     public DbSet<MediaDisplaySuppression> MediaSuppressions => Set<MediaDisplaySuppression>();
     public DbSet<MediaFile> MediaFiles => Set<MediaFile>();
     /// <summary>创作者表。</summary>
@@ -140,15 +142,26 @@ public sealed class OpenListDbContext : DbContext
         // Presentation only: dormant reserved roots cannot expose old/imported catalog
         // records. An unreserved draft does not change visibility. Preserve full index
         // for admin reconciliation, and keep metadata-only items visible.
-        b.Entity<MediaFile>().HasQueryFilter(f => !FilterMediaDisplay ||
+        b.Entity<MediaFile>().HasQueryFilter(f =>
+            (f.SourceRootDraftId == null && f.SourceRootIdentity == null && f.SourceRootVersion == null &&
+             f.SourceRootGeneration == null && (!FilterMediaDisplay ||
             (!MediaSuppressions.Any(s => s.FileId == f.Id && s.ItemId == f.ItemId) &&
              !MediaLibraryRootDrafts.Any(r =>
                  (r.ReservationIdentity != null || r.ReservedAt != null || r.ReservedBy != null ||
                   r.ReservationConfigurationDigest != null || r.ReservationRuntimeDigest != null ||
                   r.ReservationPrimaryIdentity != null || r.ReservationPrimaryVersion != null) &&
                  (r.Path == "/" || f.Path.ToUpper() == r.Path.ToUpper() ||
-                  f.Path.ToUpper().StartsWith(r.Path.ToUpper() + "/")))));
-        b.Entity<MediaItem>().HasQueryFilter(i => !i.Folded && (!FilterMediaDisplay ||
+                  f.Path.ToUpper().StartsWith(r.Path.ToUpper() + "/")))))) ||
+            (FilterMediaDisplay && f.SourceRootDraftId != null && f.SourceRootIdentity != null &&
+             f.SourceRootVersion != null && f.SourceRootGeneration != null &&
+             ReadableAdditionalGenerations.Contains(f.SourceRootGeneration) &&
+             !MediaSuppressions.Any(s => s.FileId == f.Id && s.ItemId == f.ItemId) &&
+             MediaRootPilots.Any(p => p.DraftId == f.SourceRootDraftId && p.Enabled &&
+                 p.Generation == f.SourceRootGeneration && p.CanonicalGeneration == p.Generation &&
+                 p.ReservationIdentity == f.SourceRootIdentity && p.ReservationVersion == f.SourceRootVersion)));
+        b.Entity<MediaItem>().HasQueryFilter(i =>
+            (i.SourceRootDraftId == null && i.SourceRootIdentity == null && i.SourceRootVersion == null &&
+             i.SourceRootGeneration == null && (!i.Folded && (!FilterMediaDisplay ||
             (!MediaLibraryRootDrafts.Any(r =>
                  (r.ReservationIdentity != null || r.ReservedAt != null || r.ReservedBy != null ||
                   r.ReservationConfigurationDigest != null || r.ReservationRuntimeDigest != null ||
@@ -167,7 +180,17 @@ public sealed class OpenListDbContext : DbContext
                       r.ReservationConfigurationDigest != null || r.ReservationRuntimeDigest != null ||
                       r.ReservationPrimaryIdentity != null || r.ReservationPrimaryVersion != null) &&
                      (r.Path == "/" || f.Path.ToUpper() == r.Path.ToUpper() ||
-                      f.Path.ToUpper().StartsWith(r.Path.ToUpper() + "/"))))))));
+                      f.Path.ToUpper().StartsWith(r.Path.ToUpper() + "/"))))))))) ||
+            (!i.Folded && FilterMediaDisplay && i.SourceRootDraftId != null && i.SourceRootIdentity != null &&
+             i.SourceRootVersion != null && i.SourceRootGeneration != null &&
+             ReadableAdditionalGenerations.Contains(i.SourceRootGeneration) &&
+             MediaRootPilots.Any(p => p.DraftId == i.SourceRootDraftId && p.LibraryId == i.LibraryId && p.Enabled &&
+                 p.Generation == i.SourceRootGeneration && p.CanonicalGeneration == p.Generation &&
+                 p.ReservationIdentity == i.SourceRootIdentity && p.ReservationVersion == i.SourceRootVersion) &&
+             MediaFiles.IgnoreQueryFilters().Any(f => f.ItemId == i.Id && f.SourceRootDraftId == i.SourceRootDraftId &&
+                 f.SourceRootIdentity == i.SourceRootIdentity && f.SourceRootVersion == i.SourceRootVersion &&
+                 f.SourceRootGeneration == i.SourceRootGeneration &&
+                 !MediaSuppressions.Any(s => s.FileId == f.Id && s.ItemId == i.Id))));
         b.Entity<User>(e =>
         {
             e.ToTable(prefix + "users");

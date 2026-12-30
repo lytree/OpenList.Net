@@ -46,6 +46,7 @@ internal static class MediaModelConfiguration
             e.HasKey(r => r.DraftId);
             e.Property(r => r.DraftId).ValueGeneratedNever();
             e.Property(r => r.Generation).HasMaxLength(32).IsConcurrencyToken();
+            e.Property(r => r.CanonicalGeneration).HasMaxLength(32);
             e.Property(r => r.ReservationIdentity).HasMaxLength(32);
             e.Property(r => r.PrimaryIdentity).HasMaxLength(32);
             e.Property(r => r.ConfigurationDigest).HasMaxLength(64);
@@ -175,6 +176,9 @@ internal static class MediaModelConfiguration
         {
             e.ToTable(prefix + "media_items");
             e.HasKey(i => i.Id);
+            e.HasIndex(i => i.SourceRootDraftId);
+            e.Property(i => i.SourceRootIdentity).HasMaxLength(32);
+            e.Property(i => i.SourceRootGeneration).HasMaxLength(32);
             e.HasIndex(i => i.LibraryId);
             e.HasIndex(i => new { i.LibraryId, i.DirectoryPath }).IsUnique();
             e.HasIndex(i => i.TmdbId);
@@ -194,6 +198,9 @@ internal static class MediaModelConfiguration
         {
             e.ToTable(prefix + "media_files");
             e.HasKey(f => f.Id);
+            e.HasIndex(f => f.SourceRootDraftId);
+            e.Property(f => f.SourceRootIdentity).HasMaxLength(32);
+            e.Property(f => f.SourceRootGeneration).HasMaxLength(32);
             e.HasIndex(f => f.ItemId);
             e.HasIndex(f => new { f.ItemId, f.Availability });
             e.HasIndex(f => f.Path).IsUnique();

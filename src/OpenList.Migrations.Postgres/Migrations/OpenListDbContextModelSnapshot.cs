@@ -1174,12 +1174,28 @@ namespace OpenList.Migrations.Postgres.Migrations
                     b.Property<long>("Size")
                         .HasColumnType("bigint");
 
+                    b.Property<long?>("SourceRootDraftId")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("SourceRootGeneration")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<string>("SourceRootIdentity")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<long?>("SourceRootVersion")
+                        .HasColumnType("bigint");
+
                     b.HasKey("Id");
 
                     b.HasIndex("ItemId");
 
                     b.HasIndex("Path")
                         .IsUnique();
+
+                    b.HasIndex("SourceRootDraftId");
 
                     b.HasIndex("ItemId", "Availability");
 
@@ -1358,6 +1374,20 @@ namespace OpenList.Migrations.Postgres.Migrations
                         .HasColumnType("bigint")
                         .HasJsonPropertyName("series_id");
 
+                    b.Property<long?>("SourceRootDraftId")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("SourceRootGeneration")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<string>("SourceRootIdentity")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<long?>("SourceRootVersion")
+                        .HasColumnType("bigint");
+
                     b.Property<int>("Status")
                         .HasColumnType("integer");
 
@@ -1392,6 +1422,8 @@ namespace OpenList.Migrations.Postgres.Migrations
                     b.HasIndex("LibraryId");
 
                     b.HasIndex("SeriesId");
+
+                    b.HasIndex("SourceRootDraftId");
 
                     b.HasIndex("StudioId");
 
@@ -1968,6 +2000,10 @@ namespace OpenList.Migrations.Postgres.Migrations
 
                     b.Property<long>("Bytes")
                         .HasColumnType("bigint");
+
+                    b.Property<string>("CanonicalGeneration")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
 
                     b.Property<string>("ConfigurationDigest")
                         .IsRequired()
