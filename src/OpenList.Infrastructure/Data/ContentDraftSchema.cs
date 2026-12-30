@@ -15,7 +15,7 @@ internal static class ContentDraftSchema
         const string drafts = "x_media_content_drafts", rules = "x_media_content_draft_rules";
         if (!await DbInitializer.TableExistsAsync(db,"x_media_libraries",postgres,ct)) return;
         var missing = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var table in new[]{drafts,rules})
+        foreach (var table in new[]{drafts,rules,"x_media_content_projections","x_media_content_projection_rows"})
             if (!await DbInitializer.TableExistsAsync(db,table,postgres,ct)) missing.Add(table);
         if (missing.Count > 0)
         {
@@ -29,6 +29,7 @@ internal static class ContentDraftSchema
             await tx.CommitAsync(ct);
         }
         // Indexes are idempotent, including a legacy adoption that already had tables.
+        await db.Database.ExecuteSqlRawAsync("""CREATE INDEX IF NOT EXISTS "IX_x_media_content_projection_rows_LibraryId_FileId" ON "x_media_content_projection_rows" ("LibraryId","FileId");""",ct);
         await db.Database.ExecuteSqlRawAsync("""CREATE INDEX IF NOT EXISTS "IX_x_media_content_draft_rules_LibraryId_FileId" ON "x_media_content_draft_rules" ("LibraryId","FileId");""",ct);
         await db.Database.ExecuteSqlRawAsync("""CREATE INDEX IF NOT EXISTS "IX_x_media_content_draft_rules_LibraryId_RootDraftId_Scope" ON "x_media_content_draft_rules" ("LibraryId","RootDraftId","Scope");""",ct);
     }

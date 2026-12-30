@@ -7,6 +7,7 @@ import { mediaContentGradeStatus, mediaContentGradeFiles, mediaPreviewContentGra
   type GradeCommand, type GradeValues, type ContentGrade, type ContentVisibility, type ContentReview } from "~/api/media/contentGrade"
 import { requestKey } from "~/api/media/workflow"
 import { t } from "~/i18n"
+import MediaContentProjectionPanel from "./MediaContentProjectionPanel"
 import "./mediaManagement.scss"
 
 export default defineComponent({
@@ -135,6 +136,8 @@ export default defineComponent({
           {status.value.stale&&<UiTag type="danger">{tr("stale")}</UiTag>}
           {status.value.hasUnverifiedRules&&<UiTag type="warning">{tr("hidden")}</UiTag>}
         </div>
+        <MediaContentProjectionPanel key={libraryId.value} libraryId={libraryId.value!} revision={status.value.revision}
+          unavailable={status.value.stale||status.value.incomplete} externalBusy={busy.value}/>
         <div class="ol-media-management-grid">
           <UiCard shadow="never" style={{minWidth:0}}>
             <h3>{tr("rules")}</h3>

@@ -76,3 +76,47 @@ export const mediaPreviewContentGrade = (id: number, command: GradeCommand, sign
   http.post<GradePreview>(base(id)+"/preview",command,{signal})
 export const mediaConfirmContentGrade = (id: number, previewId: string, requestId: string, signal?: AbortSignal) =>
   http.post<GradeConfirmation>(base(id)+"/confirm",{previewId,requestId},{signal})
+
+
+export type ProjectionAudience = "public" | "authenticated" | "blocked"
+export interface ProjectionCounts {
+  draftRevision: number
+  itemCount: number
+  fileCount: number
+  publicItems: number
+  authenticatedItems: number
+  blockedItems: number
+  isCandidate: true
+  enforced: false
+}
+export interface ProjectionRow {
+  itemId: number
+  fileId: number
+  itemRevision: number
+  path?: string | null
+  candidate: ProjectionAudience
+  reason: string
+}
+export type ProjectionStatus = (ProjectionCounts & {projectionId: string; current: boolean; createdAt: string}) |
+  {projectionId: null; isCandidate: true; enforced: false}
+export interface ProjectionPreview extends ProjectionCounts {
+  previewId: string
+  samples: ProjectionRow[]
+}
+export interface ProjectionPage {
+  projectionId: string
+  page: number
+  perPage: number
+  total: number
+  content: ProjectionRow[]
+  isCandidate: true
+  enforced: false
+}
+export const mediaProjectionStatus = (id:number,signal?:AbortSignal) =>
+  http.get<ProjectionStatus>(base(id)+"/projection",{signal})
+export const mediaPreviewProjection = (id:number,expectedRevision:number,expectedProjectionId:string|null,signal?:AbortSignal) =>
+  http.post<ProjectionPreview>(base(id)+"/projection/preview",{expectedRevision,expectedProjectionId},{signal})
+export const mediaConfirmProjection = (id:number,previewId:string,requestId:string,signal?:AbortSignal) =>
+  http.post<ProjectionStatus>(base(id)+"/projection/confirm",{previewId,requestId},{signal})
+export const mediaProjectionRows = (id:number,projectionId:string,page:number,signal?:AbortSignal) =>
+  http.get<ProjectionPage>(base(id)+"/projection/rows",{params:{projectionId,page},signal})

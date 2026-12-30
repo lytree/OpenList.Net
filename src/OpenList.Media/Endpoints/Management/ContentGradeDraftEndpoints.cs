@@ -46,6 +46,10 @@ internal static partial class LibraryRootDraftEndpoints
         g.MapGet("/libraries/{id:long}/files", GradeFilesAsync);
         g.MapPost("/libraries/{id:long}/preview", GradePreviewAsync);
         g.MapPost("/libraries/{id:long}/confirm", GradeConfirmAsync);
+        g.MapGet("/libraries/{id:long}/projection", ProjectionStatusAsync);
+        g.MapGet("/libraries/{id:long}/projection/rows", ProjectionRowsAsync);
+        g.MapPost("/libraries/{id:long}/projection/preview", ProjectionPreviewAsync);
+        g.MapPost("/libraries/{id:long}/projection/confirm", ProjectionConfirmAsync);
     }
 
     private static string GradeProofDigest(GradeContext context) => Digest(JsonSerializer.Serialize(new

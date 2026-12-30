@@ -88,6 +88,31 @@ internal static class MediaModelConfiguration
             e.HasIndex(r => new { r.LibraryId, r.FileId });
             e.HasOne<MediaContentDraft>().WithMany().HasForeignKey(r => r.LibraryId).OnDelete(DeleteBehavior.Cascade);
         });
+        b.Entity<MediaContentProjection>(e =>
+        {
+            e.ToTable(prefix + "media_content_projections");
+            e.HasKey(r => r.LibraryId);
+            e.Property(r => r.LibraryId).ValueGeneratedNever();
+            e.Property(r => r.ProjectionId).HasMaxLength(32).IsConcurrencyToken();
+            e.Property(r => r.Fingerprint).HasMaxLength(64);
+            e.HasOne<MediaLibrary>().WithOne().HasForeignKey<MediaContentProjection>(r => r.LibraryId).OnDelete(DeleteBehavior.Cascade);
+        });
+        b.Entity<MediaContentProjectionRow>(e =>
+        {
+            e.ToTable(prefix + "media_content_projection_rows");
+            e.HasKey(r => new { r.LibraryId, r.ItemId, r.FileId });
+            e.Property(r => r.RootIdentity).HasMaxLength(32);
+            e.Property(r => r.Generation).HasMaxLength(32);
+            e.Property(r => r.Path).HasMaxLength(8192);
+            e.Property(r => r.Category).HasMaxLength(64);
+            e.Property(r => r.Grade).HasMaxLength(16);
+            e.Property(r => r.Visibility).HasMaxLength(16);
+            e.Property(r => r.Review).HasMaxLength(16);
+            e.Property(r => r.Candidate).HasMaxLength(16);
+            e.Property(r => r.Reason).HasMaxLength(32);
+            e.HasIndex(r => new { r.LibraryId, r.FileId });
+            e.HasOne<MediaContentProjection>().WithMany().HasForeignKey(r => r.LibraryId).OnDelete(DeleteBehavior.Cascade);
+        });
         b.Entity<MediaOperation>(e =>
         {
             e.ToTable(prefix + "media_operations");
