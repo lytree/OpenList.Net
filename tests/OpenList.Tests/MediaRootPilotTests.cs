@@ -92,6 +92,25 @@ public sealed class MediaRootPilotTests
         await Assert.That(page1.GetProperty("total").GetInt32()).IsEqualTo(2);
         await Assert.That(page1.GetProperty("content")[0].GetProperty("relativePath").GetString()).IsEqualTo("a.mp4");
         await Assert.That(page2.GetProperty("content")[0].GetProperty("relativePath").GetString()).IsEqualTo("b.mp4");
+        var browse="media/libraries/"+id+"/additional-sources";
+        var sources=await Api(browse);
+        await Assert.That(sources.GetArrayLength()).IsEqualTo(1);
+        await Assert.That(sources[0].GetProperty("generation").GetString()).IsEqualTo(gen);
+        await Assert.That((await Api(browse,client:other)).GetArrayLength()).IsEqualTo(0);
+        await Assert.That((await Api("media/libraries/"+pubId+"/additional-sources")).GetArrayLength()).IsEqualTo(0);
+        using(var anon=await guest.GetAsync("/api/"+browse)) await Assert.That((int)anon.StatusCode).IsEqualTo(401);
+        var browsePage=await Api(browse+"/"+draftId+"/files?generation="+gen+"&page=2&perPage=1");
+        await Assert.That(browsePage.GetProperty("content")[0].GetProperty("relativePath").GetString()).IsEqualTo("b.mp4");
+        await Api(browse+"/"+draftId+"/files?generation="+gen,code:409,client:other);
+        using(var range = new HttpRequestMessage(HttpMethod.Get,"/api/"+browse+"/"+draftId+"/"+gen+"/files/1/stream"))
+        {
+            range.Headers.Range = new RangeHeaderValue(0,1);
+            using var read=await admin.SendAsync(range);
+            await Assert.That(read.StatusCode).IsEqualTo(HttpStatusCode.PartialContent);
+            await Assert.That((await read.Content.ReadAsByteArrayAsync()).SequenceEqual(new byte[]{1,2})).IsTrue();
+        }
+        using(var deniedBrowse=await other.GetAsync("/api/"+browse+"/"+draftId+"/"+gen+"/files/1/stream"))
+            await Assert.That(deniedBrowse.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
         var stream="/api/"+pilot+"/"+gen+"/files/1/stream";
         using(var read=await admin.GetAsync(stream))
         {
@@ -145,6 +164,7 @@ public sealed class MediaRootPilotTests
         using(var restored=await admin.GetAsync("/api/"+pilot+"/"+freshGen+"/files/1/stream"))
             await Assert.That(restored.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
         await Api(pilot+"/disable",new {});
+        await Assert.That((await Api(browse)).GetArrayLength()).IsEqualTo(0);
         await Api(pilot+"/files?generation="+freshGen,code:409);
         using(var disabled=await admin.GetAsync("/api/"+pilot+"/"+freshGen+"/files/1/stream")) await Assert.That(disabled.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
         await Api(pilot+"/confirm",confirm,409);

@@ -10,13 +10,17 @@ token=(await api("auth/login",{username:"admin",password:ADMIN_PASS})).token
 const data=JSON.parse(readFileSync(QA_RESTART_FILE,"utf8"))
 const stale=data.generation, pilot=data.pilot, stream=g=>pilot+"/"+g+"/files/1/stream"
 assert.equal((await api(pilot)).status,"requires_reindex")
+const browse="media/libraries/"+data.libId+"/additional-sources"
+assert.deepEqual(await api(browse),[])
 await api(pilot+"/files?generation="+stale,undefined,409)
 assert.equal((await raw(stream(stale))).status,404)
 const p=await api(pilot+"/preview",{})
 const refreshed=await api(pilot+"/confirm",{previewId:p.previewId,requestId:randomUUID()})
 assert.equal(refreshed.status,"ready");assert.equal(refreshed.fileCount,505);assert.notEqual(refreshed.generation,stale)
+assert.equal((await api(browse))[0].generation,refreshed.generation)
 const r=await raw(stream(refreshed.generation));assert.equal(r.status,200);assert.deepEqual(Buffer.from(await r.arrayBuffer()),Buffer.from(data.bytes))
 await api(pilot+"/disable",{})
+assert.deepEqual(await api(browse),[])
 assert.equal((await raw(stream(refreshed.generation))).status,404)
 const release=await api(data.reservation+"/preview",{action:"release"})
 await api(data.reservation+"/confirm",{previewId:release.previewId,requestId:randomUUID()})

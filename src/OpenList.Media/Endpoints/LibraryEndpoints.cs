@@ -28,6 +28,7 @@ internal static class LibraryEndpoints
             Results.Ok(await libraries.GetAsync(id, principal.ToUser()))).AllowAnonymous();
 
         g.MapLibraryProfiles();
+        g.MapLibraryPilotBrowsing();
         return g;
     }
 }

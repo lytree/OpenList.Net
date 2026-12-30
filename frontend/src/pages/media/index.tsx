@@ -16,6 +16,7 @@ import {
   type UserMediaState,
 } from "~/api/media"
 import MediaGrid from "~/components/MediaGrid"
+import LibraryReadOnlySources from "~/pages/media/LibraryReadOnlySources"
 import { useScrollMemory } from "~/composables/useScrollMemory"
 import { useUserStore } from "~/stores/user"
 import { t } from "~/i18n"
@@ -584,6 +585,7 @@ export default defineComponent({
           ) : null}
         </div>
 
+        {user.isLogin && libraries.value.some(lib=>lib.id===libraryId.value&&lib.private) && <LibraryReadOnlySources key={libraryId.value} libraryId={libraryId.value} />}
         <div class="ol-media-toolbar ol-media-library-toolbar">
           <div class="ol-media-libs">
             <UiButton
