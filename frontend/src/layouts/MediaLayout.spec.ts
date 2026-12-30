@@ -81,6 +81,7 @@ describe("媒体外壳移动抽屉", () => {
 
   it("底栏我的打开抽屉，Escape 关闭并同步展开状态", async () => {
     const { wrapper } = await mountLayout()
+    expect(wrapper.find(".olm-footer").exists()).toBe(false)
     const mine = wrapper.get(".olm-dock button")
     await mine.trigger("click")
     expect(mine.attributes("aria-expanded")).toBe("true")

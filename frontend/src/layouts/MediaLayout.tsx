@@ -217,13 +217,6 @@ export default defineComponent({
             <RouterView />
           </main>
 
-          <footer class="olm-footer">
-            <span class="olm-footer-brand">{settings.siteTitle}</span>
-            {user.isLogin && <>
-              <span class="olm-footer-sep">·</span>
-              <RouterLink to="/@manage">{t("media.footer_manage")}</RouterLink>
-            </>}
-          </footer>
           <nav class="olm-dock" aria-label={t("media.nav_browse")}>
             <RouterLink to="/media" exactActiveClass="is-current">
               <UiIcon><HomeFilled /></UiIcon>{t("media.tab_home")}

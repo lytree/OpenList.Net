@@ -379,7 +379,8 @@
     "success": "Download completed"
   },
   "footer": {
-    "manage": "Manage"
+    "manage": "Manage",
+    "media": "Media library"
   },
   "search": {
     "search": "Search",

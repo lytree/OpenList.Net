@@ -102,6 +102,9 @@ export default defineComponent({
         </main>
 
         <footer class="ol-view-footer">
+          {(user.isLogin || settings.mediaGuestAccess) && (
+            <RouterLink to="/media">{t("home.footer.media")}</RouterLink>
+          )}
           <RouterLink to={user.isLogin ? "/@manage" : "/@login"}>
             {user.isLogin ? t("home.footer.manage") : t("login.login")}
           </RouterLink>

@@ -379,7 +379,8 @@
     "success": "下载完成"
   },
   "footer": {
-    "manage": "管理"
+    "manage": "管理",
+    "media": "媒体库"
   },
   "search": {
     "search": "搜索",
