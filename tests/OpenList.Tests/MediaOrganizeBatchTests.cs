@@ -156,12 +156,25 @@ public class MediaOrganizeBatchTests
             => await PostApiAsync(admin, $"media/manage/organize/batches/{preview.GetProperty("id").GetInt64()}/confirm",
                 new { revision = preview.GetProperty("revision").GetInt32(),
                     groupIds = new[] { preview.GetProperty("groups")[0].GetProperty("id").GetInt64() } });
+        async Task VerifyReview(JsonElement preview, bool required)
+        {
+            var bid = preview.GetProperty("id").GetInt64();
+            var detail = await GetApiAsync(admin, $"media/manage/organize/batches/{bid}");
+            await Assert.That(detail.GetProperty("code").GetInt32()).IsEqualTo(200);
+            await Assert.That(detail.GetProperty("data").GetProperty("reviewRequired").GetBoolean()).IsEqualTo(required);
+            var list = await GetApiAsync(admin, $"media/manage/organize/libraries/{id}/batches");
+            var row = list.GetProperty("data").EnumerateArray().Single(x => x.GetProperty("id").GetInt64() == bid);
+            await Assert.That(row.GetProperty("reviewRequired").GetBoolean()).IsEqualTo(required);
+            await Assert.That(row.TryGetProperty("rootBindingJson", out _)).IsFalse();
+        }
         var originalPath = factory.ResolvePath("lib/raw/Sample.1080p.mkv");
         var stale = await Plan();
+        await VerifyReview(stale, false);
         await Assert.That((await BatchAsync(factory, stale.GetProperty("id").GetInt64())).RootBindingJson).IsNotNull();
         var change = await PostApiAsync(admin, $"media/manage/library/libraries/{id}/update", new { include_regexes = ".*" });
         await Assert.That(change.GetProperty("code").GetInt32()).IsEqualTo(200);
         await Assert.That((await Confirm(stale)).GetProperty("code").GetInt32()).IsEqualTo(409);
+        await VerifyReview(stale, true);
         await Assert.That(await File.ReadAllBytesAsync(originalPath)).IsEquivalentTo(new byte[] { 9, 8, 7 });
 
         var old = await Plan();
@@ -173,6 +186,8 @@ public class MediaOrganizeBatchTests
             await db.SaveChangesAsync();
         }
         await Assert.That((await Confirm(old)).GetProperty("code").GetInt32()).IsEqualTo(409);
+        await VerifyReview(old, true);
+        await Assert.That((await BatchAsync(factory, old.GetProperty("id").GetInt64())).RootBindingJson).IsNull();
 
         var remount = await Plan();
         using (var scope = factory.Services.CreateScope())
@@ -184,9 +199,11 @@ public class MediaOrganizeBatchTests
             await mount.LoadAsync(storage);
         }
         await Assert.That((await Confirm(remount)).GetProperty("code").GetInt32()).IsEqualTo(409);
+        await VerifyReview(remount, true);
         await Assert.That(await File.ReadAllBytesAsync(originalPath)).IsEquivalentTo(new byte[] { 9, 8, 7 });
 
         var fresh = await Plan();
+        await VerifyReview(fresh, false);
         var applied = await Confirm(fresh);
         await Assert.That(applied.GetProperty("code").GetInt32()).IsEqualTo(200);
         var completed = applied.GetProperty("data");
@@ -201,6 +218,7 @@ public class MediaOrganizeBatchTests
         var undo = await PostApiAsync(admin, $"media/manage/organize/batches/{fresh.GetProperty("id").GetInt64()}/undo",
             new { revision = completed.GetProperty("revision").GetInt32() });
         await Assert.That(undo.GetProperty("code").GetInt32()).IsEqualTo(409);
+        await VerifyReview(fresh, true);
         await Assert.That(await FilePathAsync(factory, fileId)).IsEqualTo(target);
         await Assert.That(await File.ReadAllBytesAsync(targetDisk)).IsEquivalentTo(new byte[] { 9, 8, 7 });
     }

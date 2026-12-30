@@ -94,6 +94,8 @@ internal static class MediaRootScanExecutor
         foreach (var root in plan.Roots)
         {
             ct.ThrowIfCancellationRequested();
+            Task Validate(CancellationToken token) => validateRoot?.Invoke(root, token) ?? Task.CompletedTask;
+            await Validate(ct);
             var filter = MediaLibraryFilter.Create(include, exclude, root.Path);
             bool Owns(string path) => ownership.Owns(libraryId, root.Key, path);
             if (!Owns(root.Path))
@@ -103,12 +105,14 @@ internal static class MediaRootScanExecutor
             var sidecars = new List<MediaSidecarCandidate>();
             var coverage = await scanner.WalkAsync(root.Path, pending, progress, ct, sidecars, async (batch, token) =>
             {
+                await Validate(token);
                 var (added, updated) = await session.FlushAsync(batch, time.GetUtcNow(), token);
                 progress.Added = addedBefore + added;
                 progress.Updated = updatedBefore + updated;
-            }, filter: filter, ownsPath: Owns);
+            }, filter: filter, ownsPath: Owns, validateRead: Validate);
             if (pending.Count > 0)
             {
+                await Validate(ct);
                 var (added, updated) = await session.FlushAsync(pending, time.GetUtcNow(), ct);
                 progress.Added = addedBefore + added;
                 progress.Updated = updatedBefore + updated;
@@ -117,7 +121,7 @@ internal static class MediaRootScanExecutor
             if (coverage.IsEmpty && session.HasExistingRecords)
                 throw new MediaScanIncompleteException(MediaScanFailureCodes.UnverifiedEmpty, root.Path);
 
-            var changes = await session.FinalizeAsync(sidecars, time.GetUtcNow(), ct, video, ScanScope.Full, coverage);
+            var changes = await session.FinalizeAsync(sidecars, time.GetUtcNow(), ct, video, ScanScope.Full, coverage, Validate);
             completed.Add(new(root, session, filter, changes));
             addedBefore += changes.Added;
             updatedBefore += changes.Updated;

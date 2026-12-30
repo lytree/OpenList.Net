@@ -801,6 +801,85 @@ public class MediaScanProtectionTests
     }
 
     [Test]
+    [Arguments("/media/Old")]
+    [Arguments("/MEDIA")]
+    [Arguments("media/Old/")]
+    [Arguments("/")]
+    public async Task Disabled_Historical_Mount_Blocks_Scan_Before_Any_Read(string disabledPath)
+    {
+        using var h = new Harness();
+        var seed = await h.SeedLibraryAsync();
+        await h.WithDbAsync(async db =>
+        {
+            db.Storages.Add(new Storage { MountPath = disabledPath, Driver = "Local", Disabled = true, Addition = "{}" });
+            await db.SaveChangesAsync();
+        });
+        var reads = 0;
+        h.Fs.On("/media", _ => { reads++; return Page(1, Video("fallback.mkv")); });
+        await h.RunScanAsync(seed.LibraryId);
+        await Assert.That(reads).IsEqualTo(0);
+        await h.WithDbAsync(async db =>
+        {
+            var log = await db.MediaScanLogs.SingleAsync();
+            await Assert.That(log.FailureCode).IsEqualTo(MediaScanFailureCodes.SubmountMissing);
+            await Assert.That(log.Coverage).IsEqualTo("incomplete");
+            await Assert.That(log.RootCoverageJson).IsNull();
+            await Assert.That((await db.MediaLibraries.SingleAsync()).LastScanAt).IsEqualTo(Now);
+            await Assert.That(await db.MediaFiles.CountAsync()).IsEqualTo(1);
+            await Assert.That((await db.MediaFiles.SingleAsync()).LastVerifiedRunId).IsNull();
+            await Assert.That((await db.UserMediaStates.SingleAsync()).Favorite).IsTrue();
+        });
+    }
+
+    [Test]
+    public async Task Disabled_Same_Prefix_Sibling_Does_Not_Block_Scan()
+    {
+        using var h = new Harness();
+        var seed = await h.SeedLibraryAsync();
+        await h.WithDbAsync(async db =>
+        {
+            db.Storages.Add(new Storage { MountPath = "/media-other", Driver = "Local", Disabled = true, Addition = "{}" });
+            await db.SaveChangesAsync();
+        });
+        h.Fs.On("/media", _ => Page(1, Dir("Old"))).On("/media/Old", _ => Page(1, Video("old.mkv")));
+        await h.RunScanAsync(seed.LibraryId);
+        await h.WithDbAsync(async db =>
+        {
+            var log = await db.MediaScanLogs.SingleAsync();
+            await Assert.That(log.Coverage).IsEqualTo("complete");
+            await Assert.That(log.MissingCount).IsEqualTo(0);
+        });
+    }
+
+    [Test]
+    public async Task Mount_Disabled_During_Page_Read_Rejects_Fallback_Before_Flush()
+    {
+        using var h = new Harness();
+        var seed = await h.SeedLibraryAsync();
+        h.Fs.On("/media", _ =>
+        {
+            h.WithDbAsync(async db =>
+            {
+                db.Storages.Add(new Storage { MountPath = "/media/Old", Driver = "Local", Disabled = true, Addition = "{}" });
+                await db.SaveChangesAsync();
+            }).GetAwaiter().GetResult();
+            return Page(1, Video("fallback.mkv"));
+        });
+        await h.RunScanAsync(seed.LibraryId);
+        await h.WithDbAsync(async db =>
+        {
+            var log = await db.MediaScanLogs.SingleAsync();
+            await Assert.That(log.FailureCode).IsEqualTo(MediaScanFailureCodes.SubmountMissing);
+            await Assert.That(log.Added).IsEqualTo(0);
+            await Assert.That(log.Updated).IsEqualTo(0);
+            await Assert.That(log.MissingCount).IsEqualTo(0);
+            await Assert.That(await db.MediaFiles.CountAsync()).IsEqualTo(1);
+            await Assert.That((await db.MediaFiles.SingleAsync()).Path).IsEqualTo("/media/Old/old.mkv");
+            await Assert.That((await db.MediaFiles.SingleAsync()).LastVerifiedRunId).IsNull();
+        });
+    }
+
+    [Test]
     public async Task CaseAliasNestedRoot_IsNotVisited_AndHistoricalFilesStayUnchanged()
     {
         using var h = new Harness();

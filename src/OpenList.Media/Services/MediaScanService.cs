@@ -247,12 +247,14 @@ public sealed class MediaScanService : IMediaScanService
             var activeRoots = await MediaActiveRootResolver.CaptureAsync(db, ct);
             // Capture every planned root before scanning any. A draft root is not part of this plan.
             var mountScopes = new Dictionary<string, MountScopeSnapshot>(StringComparer.Ordinal);
-            if (_mounts is not null)
+            var catalog = await MediaRootMountCatalog.LoadAsync(db, ct);
+            foreach (var root in plan.Roots)
             {
-                var mounts = await LoadConfiguredMountsAsync(db, ct);
-                foreach (var root in plan.Roots)
+                if (catalog.DisabledBoundary(root.Path) is { } disabled)
+                    throw new MediaScanIncompleteException(MediaScanFailureCodes.SubmountMissing, disabled);
+                if (_mounts is not null)
                 {
-                    var snapshot = _mounts.CaptureScope(root.Path, mounts);
+                    var snapshot = _mounts.CaptureScope(root.Path, catalog.Enabled);
                     if (snapshot.State != MountScopeStates.Ok)
                         throw new MediaScanIncompleteException(MediaScanFailureCodes.SubmountMissing, snapshot.FailurePath ?? root.Path);
                     if (!MediaRootCoverageProof.ValidDigest(snapshot.ConfigurationDigest) ||
@@ -263,8 +265,11 @@ public sealed class MediaScanService : IMediaScanService
             }
             async Task ValidateRoot(MediaScanRoot root, CancellationToken token)
             {
+                var currentMounts = await MediaRootMountCatalog.LoadAsync(db, token);
+                if (currentMounts.DisabledBoundary(root.Path) is { } disabled)
+                    throw new MediaScanIncompleteException(MediaScanFailureCodes.SubmountMissing, disabled);
                 if (_mounts is null) return;
-                var validation = _mounts.ValidateScope(mountScopes[root.Key], await LoadConfiguredMountsAsync(db, token));
+                var validation = _mounts.ValidateScope(mountScopes[root.Key], currentMounts.Enabled);
                 if (validation.State != MountScopeStates.Ok)
                 {
                     var code = validation.State == MountScopeStates.SubmountMissing
@@ -377,17 +382,6 @@ public sealed class MediaScanService : IMediaScanService
                 if (_running.TryRemove(libraryId, out var cts)) cts.Dispose();
             }
         }
-    }
-
-    /// <summary>读取当前已启用的存储挂载配置（用于挂载范围核对）。</summary>
-    private static async Task<List<ConfiguredMount>> LoadConfiguredMountsAsync(OpenListDbContext db, CancellationToken ct)
-    {
-        var rows = await db.Storages.AsNoTracking()
-            .Where(s => !s.Disabled)
-            .Select(s => new { s.Id, s.MountPath, s.Driver, s.Addition })
-            .ToListAsync(ct);
-        return rows.Select(r => new ConfiguredMount(r.Id, r.MountPath,
-            OpenList.Infrastructure.Services.MountService.ConfiguredIdentity(r.Id, r.MountPath, r.Driver, r.Addition))).ToList();
     }
 
     /// <summary>失败/取消时尽力写入扫描历史（独立作用域，避免影响主流程异常）。</summary>

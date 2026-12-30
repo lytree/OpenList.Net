@@ -116,6 +116,29 @@ public class MountFileSystemVirtualDirTests
     }
 
     [Test]
+    public async Task Mounted_Child_Shadows_Underlying_Directory_Exactly_Once()
+    {
+        using var mount = new MountService();
+        var parent = new MemoryFileSystem();
+        parent.CreateDirectory("/nested");
+        parent.WriteAllBytes("/nested/fallback.mp4", [9]);
+        parent.CreateDirectory("/nested-other");
+        parent.WriteAllBytes("/own.txt", [1]);
+        var child = new MemoryFileSystem();
+        child.WriteAllBytes("/real.mp4", [2]);
+        mount.Root.Mount("/a", parent);
+        mount.Root.Mount("/a/Nested", child);
+        var svc = new FileSystemService(mount);
+        var listed = await svc.ListForScanAsync(new FsListReq { Path = "/a" }, TestUser);
+        await Assert.That(listed.Data!.Total).IsEqualTo(3);
+        await Assert.That(listed.Data.Content.Select(x => x.Name)).IsEquivalentTo(new[] { "Nested", "nested-other", "own.txt" });
+        var inside = await svc.ListForScanAsync(new FsListReq { Path = "/a/Nested" }, TestUser);
+        await Assert.That(inside.Data!.Content.Select(x => x.Name)).IsEquivalentTo(new[] { "real.mp4" });
+        await Assert.That(mount.Root.FileExists("/a/Nested/fallback.mp4")).IsFalse();
+        await Assert.That(parent.FileExists("/nested/fallback.mp4")).IsTrue();
+    }
+
+    [Test]
     public async Task Virtual_Directory_Rejects_Deletion()
     {
         var mount = new MountService();

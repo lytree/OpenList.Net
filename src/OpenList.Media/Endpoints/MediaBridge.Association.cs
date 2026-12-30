@@ -89,8 +89,24 @@ internal static partial class MediaBridgeEndpoints
         g.MapPost("/libraries/{id:long}/selection/confirm", ConfirmAsync);
     }
 
-    private static Task<List<ConfiguredMount>> Mounts(OpenListDbContext db, CancellationToken ct) =>
-        db.Storages.AsNoTracking().Where(s => !s.Disabled).Select(s => new ConfiguredMount(s.Id, s.MountPath)).ToListAsync(ct);
+    private static async Task<MountScopeSnapshot?> CaptureAssociationScopeAsync(string path, OpenListDbContext db,
+        MountService mount, CancellationToken ct)
+    {
+        var catalog = await MediaRootMountCatalog.LoadAsync(db, ct);
+        if (catalog.DisabledBoundary(path) is not null) return null;
+        var scope = mount.CaptureScope(path, catalog.Enabled);
+        return scope.State == MountScopeStates.Ok &&
+            MediaRootCoverageProof.ValidDigest(scope.ConfigurationDigest) &&
+            MediaRootCoverageProof.ValidDigest(scope.RuntimeDigest) ? scope : null;
+    }
+
+    private static async Task<bool> AssociationScopeMatchesAsync(MountScopeSnapshot scope, OpenListDbContext db,
+        MountService mount, CancellationToken ct)
+    {
+        var catalog = await MediaRootMountCatalog.LoadAsync(db, ct);
+        return catalog.DisabledBoundary(scope.RootPath) is null &&
+            mount.ValidateScope(scope, catalog.Enabled).State == MountScopeStates.Ok;
+    }
 
     // 目录和显式文件允许重叠。只沿本次选择向下枚举，不穿过嵌套库边界。
     private static async Task<(string[] Paths, Candidate[] Skipped)> ExpandAsync(MediaLibrary lib, string[] input,
@@ -161,13 +177,15 @@ internal static partial class MediaBridgeEndpoints
         var roots = await MediaActiveRootResolver.CaptureAsync(db, ct);
         if (!await OwnsRelinkSourceAsync(roots, db, source.library.Id, source.ItemId, source.Path, ct))
             return Resp<object>.Fail("root_conflict", 409);
-        var scope = mount.CaptureScope(source.library.Path, await Mounts(db, ct));
-        if (scope.State != MountScopeStates.Ok) return Resp<object>.Fail("source unavailable", 409);
+        var scope = await CaptureAssociationScopeAsync(source.library.Path, db, mount, ct);
+        if (scope is null) return Resp<object>.Fail("source unavailable", 409);
         try
         {
             var scan = await ExpandAsync(source.library, [source.library.Path], db, mount, ct);
             var old = await db.MediaFiles.AsNoTracking().SingleAsync(f => f.Id == fileId, ct);
             var checkedFiles = await InspectAsync(source.library, scan.Paths, old, db, mount, ct);
+            if (!await AssociationScopeMatchesAsync(scope, db, mount, ct))
+                return Resp<object>.Fail("mount changed", 409);
             var choices = checkedFiles.Where(c => c.Reason == null)
                 .OrderByDescending(c => c.Path == source.Path)
                 .ThenByDescending(c => Path.GetFileName(c.Path) == Path.GetFileName(source.Path))
@@ -225,8 +243,8 @@ internal static partial class MediaBridgeEndpoints
             if (!await OwnsRelinkSourceAsync(roots, db, id, old.ItemId, old.Path, ct))
                 return Resp<object>.Fail("root_conflict", 409);
         }
-        var scope = mount.CaptureScope(lib.Path, await Mounts(db, ct));
-        if (scope.State != MountScopeStates.Ok) return Resp<object>.Fail("source unavailable", 409);
+        var scope = await CaptureAssociationScopeAsync(lib.Path, db, mount, ct);
+        if (scope is null) return Resp<object>.Fail("source unavailable", 409);
         Candidate[] rows;
         if (old == null && !input.FilesOnly)
         {
@@ -239,6 +257,8 @@ internal static partial class MediaBridgeEndpoints
             catch (InvalidDataException) { return Resp<object>.Fail("selection_too_large", 400); }
         }
         else rows = await InspectAsync(lib, input.Paths, old, db, mount, ct);
+        if (!await AssociationScopeMatchesAsync(scope, db, mount, ct))
+            return Resp<object>.Fail("mount changed", 409);
         var previewId = Guid.NewGuid().ToString("N");
         var expiresAt = DateTimeOffset.UtcNow.AddMinutes(5);
         Plans.Set(previewId, new Plan(principal.ToUser().Id, id, lib.Path, lib.RootIdentity, lib.RootVersion, old?.Id, old?.Revision, old?.Path, rows, scope),
@@ -274,9 +294,11 @@ internal static partial class MediaBridgeEndpoints
         var roots = await MediaActiveRootResolver.CaptureAsync(db, ct);
         if (old != null && !await OwnsRelinkSourceAsync(roots, db, id, old.ItemId, old.Path, ct))
             return Resp<object>.Fail("root_conflict", 409);
+        if (!await AssociationScopeMatchesAsync(plan.Scope, db, mount, ct))
+            return Resp<object>.Fail("mount changed", 409);
         var current = await InspectAsync(lib, input.Paths, old, db, mount, ct);
         var accepted = current.Where(r => r.Reason == null && plan.Rows.Contains(r)).ToArray();
-        if (mount.ValidateScope(plan.Scope, await Mounts(db, ct)).State != MountScopeStates.Ok)
+        if (!await AssociationScopeMatchesAsync(plan.Scope, db, mount, ct))
             return Resp<object>.Fail("mount changed", 409);
         await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
         if (old != null && accepted.Length == 1)
@@ -318,6 +340,8 @@ internal static partial class MediaBridgeEndpoints
         }
         var result = new { applied = accepted.Select(r => r.Path).ToArray(), skipped = current.Except(accepted).Select(r => r.Path).ToArray() };
         db.Add(new MediaDecision { UserId = owner, RequestId = input.RequestId, Input = encoded, Result = JsonSerializer.Serialize(result) });
+        if (!await AssociationScopeMatchesAsync(plan.Scope, db, mount, ct))
+            return Resp<object>.Fail("mount changed", 409);
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
         Plans.Remove(input.PreviewId);

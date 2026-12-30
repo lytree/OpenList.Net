@@ -623,7 +623,15 @@ public sealed class MediaOrganizeService : IMediaOrganizeService
             .Where(i => ids.Contains(i.BatchId)).GroupBy(i => i.BatchId)
             .Select(x => new { x.Key, Count = x.Count() }).ToDictionaryAsync(x => x.Key, x => x.Count, ct);
         var byBatch = groups.GroupBy(g => g.BatchId).ToDictionary(g => g.Key, g => g.ToList());
-        var result = batches.Select(b => ToSummary(b, byBatch.GetValueOrDefault(b.Id) ?? [], itemCounts.GetValueOrDefault(b.Id))).ToList();
+        using var rootLease = MediaRootOwnershipLease.TryRead(_db);
+        var binding = rootLease != null && batches.Any(ReviewableBatch)
+            ? await MediaRootOperationBinding.CaptureAsync(_db, _mount, libraryId, false, [], ct) : null;
+        var result = batches.Select(b =>
+        {
+            var summary = ToSummary(b, byBatch.GetValueOrDefault(b.Id) ?? [], itemCounts.GetValueOrDefault(b.Id));
+            summary.ReviewRequired = ReviewableBatch(b) && binding?.EquivalentTo(b.RootBindingJson) != true;
+            return summary;
+        }).ToList();
         return Resp<List<OrganizeBatchSummary>>.Ok(result);
     }
 
@@ -633,8 +641,15 @@ public sealed class MediaOrganizeService : IMediaOrganizeService
         var data = await LoadAsync(batchId, ct);
         if (data is null) return Resp<OrganizeBatchView>.Fail("batch not found", RespCodes.NotFound);
         var (batchView, groupViews, itemViews) = data.Value;
-        return Resp<OrganizeBatchView>.Ok(ToView(batchView, groupViews, itemViews));
+        var view = ToView(batchView, groupViews, itemViews);
+        using var rootLease = MediaRootOwnershipLease.TryRead(_db);
+        view.ReviewRequired = ReviewableBatch(batchView) &&
+            (rootLease is null || !await BindingMatchesAsync(batchView, [], ct));
+        return Resp<OrganizeBatchView>.Ok(view);
     }
+
+    private static bool ReviewableBatch(MediaOrganizeBatch batch) =>
+        batch.State is "preview" or "completed" or "partial" or "undo_partial" or "failed" or "interrupted";
 
     private async Task<(MediaOrganizeBatch Batch, List<MediaOrganizeGroup> Groups, List<MediaOrganizeItem> Items)?> LoadAsync(long batchId, CancellationToken ct)
     {

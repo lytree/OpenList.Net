@@ -93,12 +93,13 @@ public sealed class MediaLibraryScanner
         string path, List<MediaFileCandidate> sink, MediaScanProgress progress,
         CancellationToken ct, List<MediaSidecarCandidate>? sidecars = null,
         Func<IReadOnlyList<MediaFileCandidate>, CancellationToken, Task>? onBatch = null,
-        int batchSize = DefaultBatchSize, MediaLibraryFilter? filter = null, Func<string, bool>? ownsPath = null)
+        int batchSize = DefaultBatchSize, MediaLibraryFilter? filter = null, Func<string, bool>? ownsPath = null,
+        Func<CancellationToken, Task>? validateRead = null)
     {
         if (ownsPath is not null && !ownsPath(path))
             throw new MediaScanIncompleteException(MediaScanFailureCodes.RootConflict, path);
         var evidence = new WalkEvidence();
-        await WalkDirectoryAsync(path, sink, progress, ct, sidecars, onBatch, batchSize, filter, evidence, ownsPath);
+        await WalkDirectoryAsync(path, sink, progress, ct, sidecars, onBatch, batchSize, filter, evidence, ownsPath, validateRead);
         return evidence.ToCoverage();
     }
 
@@ -122,7 +123,8 @@ public sealed class MediaLibraryScanner
         string path, List<MediaFileCandidate> sink, MediaScanProgress progress,
         CancellationToken ct, List<MediaSidecarCandidate>? sidecars,
         Func<IReadOnlyList<MediaFileCandidate>, CancellationToken, Task>? onBatch,
-        int batchSize, MediaLibraryFilter? filter, WalkEvidence evidence, Func<string, bool>? ownsPath)
+        int batchSize, MediaLibraryFilter? filter, WalkEvidence evidence, Func<string, bool>? ownsPath,
+        Func<CancellationToken, Task>? validateRead)
     {
         ct.ThrowIfCancellationRequested();
         progress.CurrentPath = path;
@@ -136,6 +138,7 @@ public sealed class MediaLibraryScanner
         while (true)
         {
             ct.ThrowIfCancellationRequested();
+            if (validateRead is not null) await validateRead(ct);
             Resp<FsListResp> resp;
             try
             {
@@ -150,6 +153,8 @@ public sealed class MediaLibraryScanner
                 _mounts?.RecordAccess(path, false, ClassifyAccessFailure(ex));
                 throw;
             }
+            // Never consume a page returned after a root mount changed or became disabled.
+            if (validateRead is not null) await validateRead(ct);
             if (resp.Code != 200 || resp.Data is null)
             {
                 _mounts?.RecordAccess(path, false, ClassifyAccessFailure(resp.Code));
@@ -193,7 +198,7 @@ public sealed class MediaLibraryScanner
                 if (ownsPath is not null && !ownsPath(childPath)) continue;
                 if (entry.IsDir)
                 {
-                    await WalkDirectoryAsync(childPath, sink, progress, ct, sidecars, onBatch, batchSize, filter, evidence, ownsPath);
+                    await WalkDirectoryAsync(childPath, sink, progress, ct, sidecars, onBatch, batchSize, filter, evidence, ownsPath, validateRead);
                     continue;
                 }
                 if (MediaNaming.IsVideoFile(entry.Name))
@@ -269,13 +274,16 @@ public sealed class MediaLibraryScanner
     /// <summary>用条目目录里的 NFO 与图片建立初始元数据；目录里两者都没有时不改动条目。</summary>
     internal static async Task ApplySidecarsAsync(
         IFileSystemService fs, OpenListDbContext db, MediaItem item, string rootPath,
-        List<string> nfoPaths, List<string> imagePaths, DateTimeOffset now, CancellationToken ct)
+        List<string> nfoPaths, List<string> imagePaths, DateTimeOffset now, CancellationToken ct,
+        Func<CancellationToken, Task>? validateRead = null)
     {
         var nfoPath = nfoPaths.Count > 0 ? MediaNaming.SelectNfoPath(item.DirectoryPath, rootPath, nfoPaths) : null;
         MediaNfo? nfo = null;
         if (nfoPath is not null)
         {
+            if (validateRead is not null) await validateRead(ct);
             var read = await fs.ReadFileAsync(nfoPath, MaxSidecarBytes, ScannerUser, ct);
+            if (validateRead is not null) await validateRead(ct);
             nfo = read.Code == 200 && read.Data is not null
                 ? MediaNfoReader.Parse(System.Text.Encoding.UTF8.GetString(read.Data))
                 : null;
@@ -617,7 +625,8 @@ public sealed class MediaScanSession
     public async Task<ScanChanges> FinalizeAsync(
         IReadOnlyList<MediaSidecarCandidate>? sidecars, DateTimeOffset now, CancellationToken ct = default,
         OpenList.Infrastructure.Transcode.VideoTranscodeService? video = null,
-        ScanScope scope = ScanScope.Selection, WalkCoverage? coverage = null)
+        ScanScope scope = ScanScope.Selection, WalkCoverage? coverage = null,
+        Func<CancellationToken, Task>? validateRead = null)
     {
         if (_rootScoped && (scope != ScanScope.Full || coverage is null || coverage.Directories < 1 ||
             coverage.ExcludedPaths.Any(p => !InRootScope(p)) ||
@@ -643,8 +652,10 @@ public sealed class MediaScanSession
             {
                 ct.ThrowIfCancellationRequested();
                 if (!_itemsByDir.TryGetValue(dir, out var item)) continue;
-                await MediaLibraryScanner.ApplySidecarsAsync(_fs, _db, item, _rootPath, nfoPaths, imagePaths, now, ct);
+                if (validateRead is not null) await validateRead(ct);
+                await MediaLibraryScanner.ApplySidecarsAsync(_fs, _db, item, _rootPath, nfoPaths, imagePaths, now, ct, validateRead);
             }
+            if (validateRead is not null) await validateRead(ct);
             await _db.SaveChangesAsync(ct);
         }
 
@@ -657,7 +668,9 @@ public sealed class MediaScanSession
             foreach (var item in _itemsByDir.Values)
             {
                 if (!firstFiles.TryGetValue(item.Id, out var file)) continue;
+                if (validateRead is not null) await validateRead(ct);
                 await LibraryExtraction.ExtractAsync(_db, _fs, item, file, fields, profile.Revision, true, profile.Offline, ct, video);
+                if (validateRead is not null) await validateRead(ct);
                 await _db.SaveChangesAsync(ct);
             }
         }

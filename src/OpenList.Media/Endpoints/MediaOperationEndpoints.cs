@@ -22,9 +22,7 @@ internal static class MediaOperationEndpoints
 
     internal static void MapOrganizeOperations(this RouteGroupBuilder g)
     {
-        g.MapGet("/libraries/{id:long}/operations", async (long id, OpenListDbContext db, CancellationToken ct) =>
-            Resp<object>.Ok(await db.Set<MediaOperation>().AsNoTracking().Where(j => j.LibraryId == id)
-                .OrderByDescending(j => j.Id).Take(100).ToListAsync(ct)));
+        g.MapGet("/libraries/{id:long}/operations", ListOperations);
         g.MapPost("/operations/{id:long}/{action}", Control);
         g.MapPost("/libraries/{id:long}/preview", Preview);
         g.MapPost("/libraries/{id:long}/trash", async (long id, TrashInput input, OpenListDbContext db, MountService mount,
@@ -78,6 +76,36 @@ internal static class MediaOperationEndpoints
             }
             return Resp<object>.Ok(new { directory = lib?.TrashDirectory, paths });
         });
+    }
+
+    private static async Task<Resp<object>> ListOperations(long id, OpenListDbContext db, MountService mount, CancellationToken ct)
+    {
+        var rows = await db.Set<MediaOperation>().AsNoTracking().Where(j => j.LibraryId == id)
+            .OrderByDescending(j => j.Id).Take(100).ToListAsync(ct);
+        static bool Reviewable(MediaOperation row) => row.Kind is "rename" or "restore" &&
+            row.State is "preview" or "failed" or "completed" or "interrupted";
+        using var rootLease = MediaRootOwnershipLease.TryRead(db);
+        var roots = rootLease is null ? null : await MediaActiveRootResolver.CaptureAsync(db, ct);
+        var rename = roots != null && rows.Any(r => r.Kind == "rename" && Reviewable(r))
+            ? await MediaRootOperationBinding.CaptureAsync(db, mount, id, false, [], ct) : null;
+        var restore = roots != null && rows.Any(r => r.Kind == "restore" && Reviewable(r))
+            ? await MediaRootOperationBinding.CaptureAsync(db, mount, id, true, [], ct) : null;
+        bool RequiresReview(MediaOperation row)
+        {
+            if (!Reviewable(row)) return false;
+            if (row.State == "interrupted" || roots is null || !Safe(row.Source) || !Safe(row.Target) ||
+                !roots.OwnsForMutation(id, row.Target!)) return true;
+            if (row.Kind == "rename")
+                return !roots.OwnsForMutation(id, row.Source!) || rename?.EquivalentTo(row.RootBindingJson) != true;
+            return restore?.EquivalentTo(row.RootBindingJson) != true || restore.TrashPath is not { } trash ||
+                !row.Source!.StartsWith(trash + "/", StringComparison.Ordinal) || row.Source[trash.Length..] != row.Target;
+        }
+        // Only report current review eligibility; never fill, refresh or return historical grants.
+        return Resp<object>.Ok(rows.Select(row => new
+        {
+            row.Id, row.LibraryId, row.Owner, row.Kind, row.State, row.FileId, row.Source, row.Target,
+            row.Size, row.Stamp, row.Error, row.Updated, reviewRequired = RequiresReview(row)
+        }).ToArray());
     }
 
     private static bool Safe(string? path) => MediaScanRootPlan.IsCanonicalPath(path) && path != "/" &&

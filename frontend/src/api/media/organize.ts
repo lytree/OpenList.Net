@@ -62,6 +62,7 @@ export interface OrganizeBatch {
   conflictGroups: number
   skippedGroups: number
   itemCount: number
+  reviewRequired?: boolean
   groups: OrganizeGroup[]
 }
 
@@ -79,6 +80,7 @@ export interface OrganizeBatchSummary {
   conflictGroups: number
   skippedGroups: number
   itemCount: number
+  reviewRequired?: boolean
 }
 
 /** 预设默认模板（与后端 `MediaOrganizeNaming` 一致）。 */
@@ -145,6 +147,7 @@ export interface MediaOperation {
   size: number
   stamp: number
   error?: string | null
+  reviewRequired?: boolean
   updated: string
 }
 

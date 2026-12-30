@@ -299,14 +299,15 @@ export default defineComponent({
 
     async function confirmBatchGroups(groupIds: number[]) {
       const current = batch.value
-      if (!current || batchBusy.value || groupIds.length === 0) return
+      if (!current || current.reviewRequired || batchBusy.value || groupIds.length === 0) return
       batchBusy.value = true
       batchError.value = ""
       try {
         const resp = await mediaConfirmOrganize(current.id, current.revision, groupIds)
         if (resp.code !== 200 || !resp.data) {
-          batchError.value = resp.message
-          return toast.error(resp.message)
+          if (resp.message.includes("root_conflict")) batch.value = { ...current, reviewRequired: true }
+          batchError.value = current.reviewRequired || resp.message.includes("root_conflict") ? t("media.organize_review_hint") : resp.message
+          return toast.error(batchError.value)
         }
         batch.value = resp.data
         toast.success(t("media.organize_batch.done"))
@@ -318,14 +319,15 @@ export default defineComponent({
 
     async function undoBatch() {
       const current = batch.value
-      if (!current || batchUndoBusy.value) return
+      if (!current || current.reviewRequired || batchUndoBusy.value) return
       batchUndoBusy.value = true
       batchError.value = ""
       try {
         const resp = await mediaUndoOrganize(current.id, current.revision)
         if (resp.code !== 200 || !resp.data) {
-          batchError.value = resp.message
-          return toast.error(resp.message)
+          if (resp.message.includes("root_conflict")) batch.value = { ...current, reviewRequired: true }
+          batchError.value = current.reviewRequired || resp.message.includes("root_conflict") ? t("media.organize_review_hint") : resp.message
+          return toast.error(batchError.value)
         }
         batch.value = resp.data
         toast.success(t("media.organize_batch.undone"))
@@ -363,6 +365,7 @@ export default defineComponent({
     /** 按任务类型与状态给出可执行动作（与后端 Control 的状态机一致）。 */
     function operationActions(op: MediaOperation): string[] {
       if (op.kind === "rename" || op.kind === "restore") {
+        if (op.reviewRequired) return op.state === "preview" ? ["review", "cancel"] : ["review"]
         if (op.state === "preview") return ["apply", "cancel"]
         if (op.state === "failed") return ["apply"]
         if (op.state === "completed") return ["undo"]
@@ -374,12 +377,35 @@ export default defineComponent({
       return []
     }
 
+    async function reviewCurrent(op?: MediaOperation) {
+      // The original record is deliberately not passed to the new preview.
+      // The administrator selects the current actual file or current trash entry again.
+      if (op?.kind === "restore" && (op.state === "preview" || op.state === "failed")) {
+        await loadSelected()
+        document.getElementById("ol-current-trash")?.scrollIntoView?.({ block: "start" })
+        return
+      }
+      closeBatch()
+      await router.push("/@manage/media-items")
+    }
+
     async function operate(op: MediaOperation, action: string) {
       if (opBusy.value !== null) return
+      if (action === "review") {
+        await reviewCurrent(op)
+        return
+      }
       opBusy.value = op.id
       try {
         const resp = await mediaControlOperation(op.id, action)
-        if (resp.code !== 200) return toast.error(resp.message)
+        if (resp.code !== 200) {
+          if (resp.message.includes("root_conflict")) {
+            toast.error(t("media.organize_review_hint"))
+            await loadSelected()
+            return
+          }
+          return toast.error(resp.message)
+        }
         toast.success(t("media.cleanup.operation_done"))
         await Promise.all([load(), loadSelected()])
       } finally {
@@ -558,7 +584,7 @@ export default defineComponent({
           )}
 
           {/* ---------- 回收站 ---------- */}
-          <h3 class="ol-manage-h3">{t("media.cleanup.trash")}</h3>
+          <h3 id="ol-current-trash" class="ol-manage-h3">{t("media.cleanup.trash")}</h3>
           {!currentLibrary.value ? (
             <p class="ol-field-help">{t("media.cleanup.select_library_hint")}</p>
           ) : (
@@ -630,7 +656,9 @@ export default defineComponent({
                 {{
                   default: ({ row }) => {
                     const op = row as MediaOperation
-                    return <span title={op.error || undefined}>{op.state}</span>
+                    return op.reviewRequired
+                      ? <span title={t("media.organize_review_hint")}><UiTag size="small" type="warning">{t("media.organize_review_required")}</UiTag></span>
+                      : <span title={op.error || undefined}>{op.state}</span>
                   },
                 }}
               </VexColumn>
@@ -659,7 +687,7 @@ export default defineComponent({
                             loading={opBusy.value === op.id}
                             onClick={() => void operate(op, action)}
                           >
-                            {t("media.cleanup.op_" + action)}
+                            {action === "review" ? t("media.organize_review_action") : t("media.cleanup.op_" + action)}
                           </UiButton>
                         ))}
                       </div>
@@ -698,7 +726,7 @@ export default defineComponent({
                     const item = row as OrganizeBatchSummary
                     return (
                       <span title={item.error || undefined}>
-                        {item.state}
+                        {item.reviewRequired ? t("media.organize_review_required") : item.state}
                         {item.error ? ` · ${item.error}` : ""}
                       </span>
                     )
@@ -751,6 +779,7 @@ export default defineComponent({
           onConfirmGroups={(ids: number[]) => void confirmBatchGroups(ids)}
           onUndoBatch={() => void undoBatch()}
           onCancelBatch={() => void cancelBatchPlan()}
+          onReviewCurrent={() => void reviewCurrent()}
           onCancel={closeBatch}
         />
       </div>

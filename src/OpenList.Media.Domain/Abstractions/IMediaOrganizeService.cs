@@ -90,6 +90,7 @@ public sealed class OrganizeBatchView
     public int ConflictGroups { get; set; }
     public int SkippedGroups { get; set; }
     public int ItemCount { get; set; }
+    public bool ReviewRequired { get; set; }
     public List<OrganizeGroupView> Groups { get; set; } = [];
 }
 
@@ -109,6 +110,7 @@ public sealed class OrganizeBatchSummary
     public int ConflictGroups { get; set; }
     public int SkippedGroups { get; set; }
     public int ItemCount { get; set; }
+    public bool ReviewRequired { get; set; }
 }
 
 /// <summary>整理计划里的一个组（一个视频 + 同版本字幕 / NFO）。</summary>

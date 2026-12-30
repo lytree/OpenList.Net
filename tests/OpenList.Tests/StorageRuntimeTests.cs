@@ -445,16 +445,27 @@ public class StorageRuntimeTests
         });
         await h.RunScanAsync(lib.Id);
 
-        var okProgress = (await h.Service.GetProgressAsync(lib.Id)).Data!;
-        await Assert.That(okProgress.State).IsEqualTo("completed");
-        await Assert.That(okProgress.Added).IsEqualTo(1);
+        // Disabling a historically configured mount cannot establish full coverage.
+        var blocked = (await h.Service.GetProgressAsync(lib.Id)).Data!;
+        await Assert.That(blocked.State).IsEqualTo("failed");
+        await Assert.That(blocked.FailureCode).IsEqualTo(MediaScanFailureCodes.SubmountMissing);
+        await Assert.That(blocked.Added).IsEqualTo(0);
         await h.WithDbAsync(async db =>
         {
             var row = await db.MediaLibraries.SingleAsync();
-            await Assert.That(row.LastScanAt).IsNotEqualTo(Now);
+            await Assert.That(row.LastScanAt).IsEqualTo(Now);
             var log = await db.MediaScanLogs.OrderByDescending(l => l.Id).FirstAsync();
-            await Assert.That(log.Error).IsNull();
+            await Assert.That(log.Coverage).IsEqualTo("incomplete");
+            await Assert.That(log.RootCoverageJson).IsNull();
+            await Assert.That(await db.MediaFiles.CountAsync()).IsEqualTo(1);
         });
+
+        // A separate root that does not intersect the disabled boundary remains usable.
+        var independent = await h.SeedLibraryAsync("/a", withItem: false);
+        await h.RunScanAsync(independent.Id);
+        var okProgress = (await h.Service.GetProgressAsync(independent.Id)).Data!;
+        await Assert.That(okProgress.State).IsEqualTo("completed");
+        await Assert.That(okProgress.Added).IsEqualTo(1);
     }
 
     [Test]

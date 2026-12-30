@@ -236,6 +236,7 @@ async function mountBatchDialog(
     onPresetChange: vi.fn(),
     onPatternChange: vi.fn(),
     onRegenerate: vi.fn(),
+    onReviewCurrent: vi.fn(),
   }
   const props: Record<string, unknown> = {
     open: true,
@@ -348,5 +349,21 @@ describe("OrganizePreviewDialog 批量整理模式", () => {
     await flush()
     expect(handlers.onUndoBatch).toHaveBeenCalledTimes(1)
     expect(handlers.onCancelBatch).not.toHaveBeenCalled()
+  })
+})
+
+describe("Stale batch root review", () => {
+  it.each(["preview", "completed", "partial", "undo_partial"])("does not execute history in %s state", async (state) => {
+    const handlers = await mountBatchDialog({ batch: { ...BATCH, state, reviewRequired: true }, editor: false })
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain(t("media.organize_review_hint"))
+    expect(document.querySelector(".ol-organize-batch-group input")).toBeNull()
+    const labels = [...document.querySelectorAll<HTMLButtonElement>('[data-slot="dialog-footer"] button')].map(b=>b.textContent?.trim())
+    expect(labels).not.toContain(t("media.organize_batch.undo"))
+    expect(labels).not.toContain(t("media.organize_batch.confirm_count", { count: 1 }))
+    footerButton(t("media.organize_review_action")).click()
+    await flush()
+    expect(handlers.onReviewCurrent).toHaveBeenCalledTimes(1)
+    expect(handlers.onUndoBatch).not.toHaveBeenCalled()
+    expect(handlers.onConfirmGroups).not.toHaveBeenCalled()
   })
 })

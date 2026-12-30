@@ -47,7 +47,7 @@ internal sealed class MediaDownloadTargetGuard(IServiceScopeFactory scopes, Moun
             if (libraryId == 0 ? !roots.IsOutsideAllRoots(path) :
                 root is null || !MediaRootPath.HasValidIdentity(root.Identity, root.Version) || !roots.OwnsSubtree(libraryId, path))
                 throw new OfflineMediaTargetConflictException();
-            var configured = await ConfiguredAsync(db, path, ct);
+            var configured = await ConfiguredAsync(db, path, root?.Path, ct);
             var snapshot = mount.CaptureScope(path, configured);
             var identity = mount.UploadIdentity(path);
             if (snapshot.State != MountScopeStates.Ok || string.IsNullOrEmpty(identity) ||
@@ -71,16 +71,14 @@ internal sealed class MediaDownloadTargetGuard(IServiceScopeFactory scopes, Moun
 
     // A transfer target is a single actual upload mount; reject configured nested mounts,
     // including disabled/offline mounts, to avoid an arbitrary downloaded child crossing one.
-    private static async Task<List<ConfiguredMount>> ConfiguredAsync(OpenListDbContext db, string path, CancellationToken ct)
+    private static async Task<ConfiguredMount[]> ConfiguredAsync(OpenListDbContext db, string path, string? rootPath, CancellationToken ct)
     {
-        var rows = await db.Storages.AsNoTracking()
-            .Select(s => new { s.Id, s.MountPath, s.Disabled, s.Driver, s.Addition }).ToListAsync(ct);
-        if (!rows.Any(s => !s.Disabled && MediaActiveRootResolver.ContainsIgnoringCase(s.MountPath, path)) ||
-            rows.Any(s => !s.MountPath.Equals(path, StringComparison.OrdinalIgnoreCase) &&
-                MediaActiveRootResolver.ContainsIgnoringCase(path, s.MountPath)))
+        var catalog = await MediaRootMountCatalog.LoadAsync(db, ct);
+        if (!catalog.HasEnabledAncestor(path) || catalog.HasConfiguredChild(path) ||
+            catalog.DisabledBoundary(path) is not null ||
+            rootPath is { Length: > 0 } && catalog.DisabledBoundary(rootPath) is not null)
             throw new OfflineMediaTargetConflictException();
-        return rows.Where(s => !s.Disabled).Select(s => new ConfiguredMount(s.Id, s.MountPath,
-            MountService.ConfiguredIdentity(s.Id, s.MountPath, s.Driver, s.Addition))).ToList();
+        return catalog.Enabled;
     }
 
     private sealed class Lease(IServiceScope scope, MediaRootOwnershipLease rootsLease, OpenListDbContext db,
@@ -94,7 +92,7 @@ internal sealed class MediaDownloadTargetGuard(IServiceScopeFactory scopes, Moun
             var roots = await MediaActiveRootResolver.CaptureAsync(db, ct);
             var ownerOk = roots.OwnsAuthorizedSubtree(authorization.LibraryId, authorization.TargetPath,
                 authorization.RootPath, authorization.RootIdentity, authorization.RootVersion);
-            var configured = await ConfiguredAsync(db, authorization.TargetPath, ct);
+            var configured = await ConfiguredAsync(db, authorization.TargetPath, authorization.LibraryId > 0 ? authorization.RootPath : null, ct);
             if (!ownerOk || mount.ValidateScope(snapshot, configured).State != MountScopeStates.Ok ||
                 rootScope != null && mount.ValidateScope(rootScope, configured).State != MountScopeStates.Ok ||
                 mount.UploadIdentity(authorization.TargetPath) != authorization.MountIdentity ||

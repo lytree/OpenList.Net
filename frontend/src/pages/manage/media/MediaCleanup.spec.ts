@@ -34,10 +34,11 @@ const api = vi.hoisted(() => ({
 }))
 
 const toastMock = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }))
+const routerPush = vi.hoisted(() => vi.fn())
 
 vi.mock("vue-router", () => ({
   useRoute: () => ({ query: {} }),
-  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
+  useRouter: () => ({ push: routerPush, replace: vi.fn() }),
 }))
 
 vi.mock("~/api/media", async (importOriginal) => {
@@ -290,6 +291,7 @@ beforeEach(() => {
   api.undoOrganize.mockReset()
   toastMock.success.mockReset()
   toastMock.error.mockReset()
+  routerPush.mockReset()
 })
 
 afterEach(() => {
@@ -454,5 +456,38 @@ describe("MediaCleanup 批量整理记录", () => {
     await settle()
     expect(popups().some((node) => node.querySelector(".ol-organize-batch"))).toBe(false)
     expect(api.listOrganizeBatches).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe("Historical operation review", () => {
+  it("blocks stale rename undo and routes to fresh current selection without replay", async () => {
+    api.listOperations.mockResolvedValue({
+      code: 200, message: "success", data: [{ ...PREVIEW, kind: "rename", state: "completed", reviewRequired: true }],
+    })
+    const page = await mountAndSelectLibrary()
+    expect(page.text()).toContain(t("media.organize_review_required"))
+    const labels = page.findAll("button").map(b => b.text().trim())
+    expect(labels).not.toContain(t("media.cleanup.op_undo"))
+    clickButton(page.element, t("media.organize_review_action"))
+    await flushPromises()
+    expect(routerPush).toHaveBeenCalledWith("/@manage/media-items")
+    expect(api.controlOperation).not.toHaveBeenCalled()
+    expect(api.previewOrganize).not.toHaveBeenCalled()
+  })
+
+  it("stale restore still requires choosing an actual current trash entry again", async () => {
+    api.listOperations.mockResolvedValue({
+      code: 200, message: "success", data: [{ ...PREVIEW, reviewRequired: true }],
+    })
+    const page = await mountAndSelectLibrary()
+    expect(page.findAll("button").map(b => b.text().trim())).not.toContain(t("media.cleanup.op_apply"))
+    clickButton(page.element, t("media.organize_review_action"))
+    await flushPromises()
+    await settle()
+    expect(api.previewOrganize).not.toHaveBeenCalled()
+    expect(api.controlOperation).not.toHaveBeenCalled()
+    await page.find(".ol-cleanup-trash-row button").trigger("click")
+    await flushPromises()
+    expect(api.previewOrganize).toHaveBeenCalledWith(LIBRARY.id, { trashPath: TRASH_PATH })
   })
 })

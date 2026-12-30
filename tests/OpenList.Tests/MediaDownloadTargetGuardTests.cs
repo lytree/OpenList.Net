@@ -112,6 +112,43 @@ public class MediaDownloadTargetGuardTests
     }
 
     [Test]
+    public async Task Historical_Disabled_Boundary_Invalidates_Live_Grant_And_New_Media_Target()
+    {
+        await using var factory = new TestWebAppFactory();
+        using var client = factory.CreateClient();
+        await factory.SeedStorageAsync();
+        await factory.WriteFileAsync("media/safe/keep.mp4", [1, 2, 3]);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+        var guard = scope.ServiceProvider.GetRequiredService<IOfflineMediaTargetGuard>();
+        var lib = await scope.ServiceProvider.GetRequiredService<IMediaLibraryService>()
+            .CreateAsync(new() { Name = "QA", Path = "/test/media", AutoScan = false }, User.System("qa"));
+        await Assert.That(lib.Code).IsEqualTo(200);
+        long id = lib.Data!.Id;
+        var sibling = new Storage { MountPath = "/test/media-other", Driver = "Local", Disabled = true, Addition = "{}" };
+        db.Storages.Add(sibling);
+        await db.SaveChangesAsync();
+        using (var lease = await guard.CaptureAsync(id, "/test/media/safe", default))
+        {
+            await lease.ValidateAsync(default);
+            // The disabled sibling inside the authorized ROOT (not the target's own
+            // subtree) invalidates its root-level proof too.
+            db.Storages.Add(new Storage { MountPath = "/test/media/history", Driver = "Local", Disabled = true, Addition = "{}" });
+            await db.SaveChangesAsync();
+            await Assert.ThrowsAsync<OfflineMediaTargetConflictException>(() => lease.ValidateAsync(default));
+        }
+        await Assert.ThrowsAsync<OfflineMediaTargetConflictException>(async () =>
+        {
+            using var refused = await guard.CaptureAsync(id, "/test/media/safe", default);
+        });
+        await Assert.ThrowsAsync<OfflineMediaTargetConflictException>(async () =>
+        {
+            using var refused = await guard.CaptureAsync(0, "/test/media-other/fallback", default);
+        });
+        await Assert.That(File.ReadAllBytes(factory.ResolvePath("media/safe/keep.mp4")).SequenceEqual(new byte[] { 1, 2, 3 })).IsTrue();
+    }
+
+    [Test]
     public async Task RootFreeStagingReservationAndJsonBoundary()
     {
         await using var factory = new TestWebAppFactory();

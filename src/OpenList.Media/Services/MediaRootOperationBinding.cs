@@ -18,6 +18,13 @@ internal sealed record MediaRootOperationBinding(
 
     internal string Encode() => JsonSerializer.Serialize(this);
 
+    internal bool EquivalentTo(string? json)
+    {
+        if (json is not { Length: > 0 and <= 4096 }) return false;
+        try { return JsonSerializer.Deserialize<MediaRootOperationBinding>(json) == this; }
+        catch (JsonException) { return false; }
+    }
+
     internal static async Task<MediaRootOperationBinding?> CaptureAsync(
         OpenListDbContext db, MountService mount, long libraryId, bool includeTrash,
         IReadOnlyCollection<string> libraryPaths, CancellationToken ct)
@@ -31,19 +38,9 @@ internal sealed record MediaRootOperationBinding(
             root.Identity != lib.RootIdentity || root.Version != lib.RootVersion ||
             libraryPaths.Any(path => !roots.OwnsForMutation(libraryId, path))) return null;
 
-        var rows = await db.Storages.AsNoTracking().Select(s => new
-        {
-            s.Id, s.MountPath, s.Driver, s.Addition, s.Disabled
-        }).ToListAsync(ct);
-        // A disabled historical child or ancestor is not equivalent to the current parent
-        // mount. Conservative refusal prevents fallback into the wrong underlying directory.
-        bool HasDisabledBoundary(string path) => rows.Any(s => s.Disabled &&
-            (MediaActiveRootResolver.ContainsIgnoringCase(path, s.MountPath) ||
-                MediaActiveRootResolver.ContainsIgnoringCase(s.MountPath, path)));
-        if (HasDisabledBoundary(root.Path)) return null;
-        var configured = rows.Where(s => !s.Disabled).Select(s => new ConfiguredMount(s.Id, s.MountPath,
-            MountService.ConfiguredIdentity(s.Id, s.MountPath, s.Driver, s.Addition))).ToArray();
-        var source = mount.CaptureScope(root.Path, configured);
+        var catalog = await MediaRootMountCatalog.LoadAsync(db, ct);
+        if (catalog.DisabledBoundary(root.Path) is not null) return null;
+        var source = mount.CaptureScope(root.Path, catalog.Enabled);
         if (!HasProof(source)) return null;
 
         string? trash = null;
@@ -51,9 +48,9 @@ internal sealed record MediaRootOperationBinding(
         if (includeTrash)
         {
             trash = lib.TrashDirectory;
-            if (string.IsNullOrEmpty(trash) || HasDisabledBoundary(trash) ||
+            if (string.IsNullOrEmpty(trash) || catalog.DisabledBoundary(trash) is not null ||
                 !await MediaRootOperationGuard.TrashSafeAsync(db, mount, roots, trash, ct)) return null;
-            trashScope = mount.CaptureScope(trash, configured);
+            trashScope = mount.CaptureScope(trash, catalog.Enabled);
             if (!HasProof(trashScope)) return null;
         }
         return new(1, libraryId, root.Path, root.Identity!, root.Version,

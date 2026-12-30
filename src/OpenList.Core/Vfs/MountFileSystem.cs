@@ -300,10 +300,17 @@ public sealed class MountFileSystem : FileSystem
         }
 
         var emitted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        // A configured child mount has a single visible VFS identity even when the
+        // parent filesystem has a same-name underlying directory. Prefer the canonical
+        // virtual child name, and never expose its shadowed physical entry as a file.
+        var virtualChildren = searchOption == SearchDepth.TopDirectoryOnly
+            ? EnumerateVirtualChildNames(path).Select(name => path.Combine(name)).ToArray()
+            : [];
+        var shadowed = virtualChildren.Select(p => p.FullName).ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (var child in fs.EnumeratePaths(rel, searchPattern, searchOption, searchTarget))
         {
             var item = MapMountedChild(path, rel, child);
-            if (emitted.Add(item.FullName)) yield return item;
+            if (!shadowed.Contains(item.FullName) && emitted.Add(item.FullName)) yield return item;
         }
 
         // 子挂载点也要补进列表：/a 处已有存储、又在其下挂了 /a/b 时，
@@ -312,10 +319,10 @@ public sealed class MountFileSystem : FileSystem
         if (searchTarget == SearchTarget.File || searchOption != SearchDepth.TopDirectoryOnly)
             yield break;
 
-        foreach (var name in EnumerateVirtualChildNames(path))
+        foreach (var child in virtualChildren)
         {
-            if (MatchesPattern(name, searchPattern) && emitted.Add(name))
-                yield return path.Combine(name);
+            if (MatchesPattern(child.GetName(), searchPattern) && emitted.Add(child.FullName))
+                yield return child;
         }
     }
 

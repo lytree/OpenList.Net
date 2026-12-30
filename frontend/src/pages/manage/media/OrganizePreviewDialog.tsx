@@ -58,6 +58,7 @@ export default defineComponent({
     onConfirmGroups: { type: Function as PropType<(groupIds: number[]) => void>, default: undefined },
     onUndoBatch: { type: Function as PropType<() => void>, default: undefined },
     onCancelBatch: { type: Function as PropType<() => void>, default: undefined },
+    onReviewCurrent: { type: Function as PropType<() => void>, default: undefined },
   },
   setup(props) {
     const selectedIds = ref<Set<number>>(new Set())
@@ -66,7 +67,7 @@ export default defineComponent({
     function resetSelection() {
       const batch = props.batch
       selectedIds.value = new Set(
-        batch && batch.state === "preview"
+        batch && !batch.reviewRequired && batch.state === "preview"
           ? batch.groups.filter((group) => group.state === "ready").map((group) => group.id)
           : [],
       )
@@ -80,7 +81,7 @@ export default defineComponent({
     )
 
     function toggleGroup(group: OrganizeGroup) {
-      if (group.state !== "ready") return
+      if (props.batch?.reviewRequired || group.state !== "ready") return
       const next = new Set(selectedIds.value)
       if (next.has(group.id)) next.delete(group.id)
       else next.add(group.id)
@@ -131,15 +132,16 @@ export default defineComponent({
 
     const undoable = computed(() => {
       const state = props.batch?.state
-      return state === "completed" || state === "partial" || state === "undo_partial"
+      return !props.batch?.reviewRequired && (state === "completed" || state === "partial" || state === "undo_partial")
     })
 
     function renderBatchBody() {
       const batch = props.batch
-      const editable = props.editor && (!batch || batch.state === "preview")
+      const editable = props.editor && (!batch || (!batch.reviewRequired && batch.state === "preview"))
       return (
         <div class="ol-dialog-stack ol-organize-batch">
           <div class="ol-dialog-hint">{t("media.organize_batch.hint")}</div>
+          {batch?.reviewRequired && <div class="ol-organize-batch-error" role="alert">{t("media.organize_review_hint")}</div>}
 
           {editable && (
             <div class="ol-organize-batch-editor">
@@ -224,7 +226,7 @@ export default defineComponent({
               ) : (
                 <div class="ol-organize-batch-groups">
                   {visibleGroups.value.map((group) => {
-                    const selectable = batch.state === "preview" && group.state === "ready"
+                    const selectable = !batch.reviewRequired && batch.state === "preview" && group.state === "ready"
                     return (
                       <div
                         key={group.id}
@@ -286,6 +288,21 @@ export default defineComponent({
 
     function renderBatchFooter() {
       const batch = props.batch
+      if (batch?.reviewRequired) {
+        return (
+          <>
+            <UiButton disabled={props.busy || props.undoBusy} onClick={() => props.onCancel?.()}>
+              {t("global.close")}
+            </UiButton>
+            {batch.state === "preview" && <UiButton disabled={props.busy} onClick={() => props.onCancelBatch?.()}>
+              {t("media.organize_batch.cancel")}
+            </UiButton>}
+            {props.onReviewCurrent && <UiButton type="primary" onClick={() => props.onReviewCurrent?.()}>
+              {t("media.organize_review_action")}
+            </UiButton>}
+          </>
+        )
+      }
       if (batch && batch.state === "preview") {
         return (
           <>
