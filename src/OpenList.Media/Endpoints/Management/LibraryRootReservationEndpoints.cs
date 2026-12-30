@@ -74,6 +74,8 @@ internal static partial class LibraryRootDraftEndpoints
         var draft = state.Drafts.SingleOrDefault(r => r.Id == draftId && r.LibraryId == id);
         if (draft == null || !state.Primary.Any(r => r.Id == id)) return Resp<object>.Fail("root draft not found", 404);
         if (!ValidAction(draft, input.Action)) return Resp<object>.Fail("reservation state changed", 409);
+        if (input.Action == "release" && await db.MediaRootPilots.AsNoTracking().AnyAsync(p => p.DraftId == draftId && p.Enabled, ct))
+            return Resp<object>.Fail("disable read-only pilot before releasing reservation", 409);
         ScopeProof? scope = null;
         if (input.Action == "reserve")
         {
@@ -121,6 +123,8 @@ internal static partial class LibraryRootDraftEndpoints
                 plan.Snapshot != JsonSerializer.Serialize(state)) return Resp<object>.Fail("preview changed or expired", 409);
             var draft = state.Drafts.SingleOrDefault(r => r.Id == draftId && r.LibraryId == id);
             if (draft == null || !ValidAction(draft, plan.Action)) return Resp<object>.Fail("reservation state changed", 409);
+            if (plan.Action == "release" && await db.MediaRootPilots.AsNoTracking().AnyAsync(p => p.DraftId == draftId && p.Enabled, ct))
+                return Resp<object>.Fail("disable read-only pilot before releasing reservation", 409);
             if (plan.Action == "reserve")
             {
                 var scope = await GetReservationProofAsync(state, draft, db, mount, ct);

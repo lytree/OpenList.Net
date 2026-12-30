@@ -94,6 +94,11 @@ public sealed class MediaLibraryService : IMediaLibraryService
         var lib = await _db.MediaLibraries.FindAsync([id], ct);
         if (lib is null) return Resp.Fail("library not found", RespCodes.NotFound);
 
+        // A private read-only pilot is a current, positive access grant. Do not
+        // allow a public/private round trip to silently re-enable an old grant.
+        if (req.Private == false && await _db.MediaRootPilots.AsNoTracking().AnyAsync(p => p.LibraryId == id && p.Enabled, ct))
+            return Resp.Fail("disable read-only pilot before making the library public", 409);
+
         var nextType = req.Type ?? lib.Type;
         var nextInclude = req.IncludeRegexes is null ? lib.IncludeRegexes : MediaLibraryFilter.Normalize(req.IncludeRegexes);
         var nextExclude = req.ExcludeRegexes is null ? lib.ExcludeRegexes : MediaLibraryFilter.Normalize(req.ExcludeRegexes);

@@ -434,6 +434,14 @@ public sealed class FullBackupService
                     insert.CommandText = $"INSERT INTO {table.QualifiedName} ({string.Join(", ", columns.Select(c => BackupTable.Quote(c.Name)))}) VALUES ({string.Join(", ", columns.Select((_, i) => $"@p{i}"))})";
                     if (BackupSchema.ShortName(table.Name).Equals("tasks", StringComparison.OrdinalIgnoreCase))
                         NormalizeInterruptedTaskRow(row, columns, tasksToReview);
+                    // Preserve the derived catalog but never resurrect a read grant from a backup,
+                    // even when a restore occurs within the same mount runtime epoch.
+                    if (BackupSchema.ShortName(table.Name).Equals("media_root_pilots", StringComparison.OrdinalIgnoreCase))
+                    {
+                        row["Enabled"] = false;
+                        row["Generation"] = Guid.NewGuid().ToString("N");
+                        if (inserted == 0) warnings.Add("Additional-root read-only indexes require a new explicit reindex after restore.");
+                    }
                     for (var i = 0; i < columns.Count; i++)
                         BackupSchema.AddParameter(insert, $"@p{i}", row.GetValueOrDefault(columns[i].Name), columns[i]);
                     await insert.ExecuteNonQueryAsync(ct);

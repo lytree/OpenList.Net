@@ -106,6 +106,8 @@ public static class BackupSchema
             ["authn_credentials"] = 5,
             ["media_libraries"] = 10,
             ["media_library_root_drafts"] = 19,
+            ["media_root_pilots"] = 20,
+            ["media_root_pilot_files"] = 21,
             ["media_persons"] = 11,
             ["media_studios"] = 12,
             ["media_series"] = 13,

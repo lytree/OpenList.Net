@@ -63,6 +63,8 @@ public sealed class OpenListDbContext : DbContext
     /// <summary>媒体库表。</summary>
     public DbSet<MediaLibrary> MediaLibraries => Set<MediaLibrary>();
     public DbSet<MediaLibraryRootDraft> MediaLibraryRootDrafts => Set<MediaLibraryRootDraft>();
+    public DbSet<MediaRootPilot> MediaRootPilots => Set<MediaRootPilot>();
+    public DbSet<MediaRootPilotFile> MediaRootPilotFiles => Set<MediaRootPilotFile>();
     /// <summary>媒体库扫描历史表。</summary>
     public DbSet<MediaScanLog> MediaScanLogs => Set<MediaScanLog>();
     /// <summary>媒体条目表。</summary>

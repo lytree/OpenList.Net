@@ -341,6 +341,38 @@ public class MediaRootDraftTests
             reservationRow.ReservedAt = DateTimeOffset.UtcNow;
             reservationRow.ReservedBy = 1;
             await db.SaveChangesAsync();
+            var pilot = new MediaRootPilot { DraftId = reservationRow.Id, LibraryId = id, OwnerId = 1, Enabled = true,
+                Generation = Guid.NewGuid().ToString("N"), ReservationIdentity = reservationRow.ReservationIdentity!,
+                ReservationVersion = 1, PrimaryIdentity = firstIdentity, PrimaryVersion = 1,
+                ConfigurationDigest = new string('A',64), RuntimeDigest = new string('B',64), ContractDigest = new string('C',64),
+                FileCount = 1, Bytes = 2, IndexedAt = DateTimeOffset.UtcNow };
+            db.MediaRootPilots.Add(pilot);
+            db.MediaRootPilotFiles.Add(new MediaRootPilotFile { DraftId = reservationRow.Id, Ordinal = 1, RelativePath = "sample.mp4", Size = 2 });
+            await db.SaveChangesAsync();
+            var restoreOrder = BackupSchema.OrderForRestore(BackupSchema.Included(db)).Select(t => t.Name).ToList();
+            await Assert.That(restoreOrder.IndexOf("x_media_root_pilots") > restoreOrder.IndexOf("x_media_library_root_drafts")).IsTrue();
+            await Assert.That(restoreOrder.IndexOf("x_media_root_pilot_files") > restoreOrder.IndexOf("x_media_root_pilots")).IsTrue();
+            var beforePilot = db.Database.GetMigrations().Last(m => m.EndsWith("_AdditionalRootReservation", StringComparison.Ordinal));
+            bool pilotRefused = false;
+            try { await db.GetService<IMigrator>().MigrateAsync(beforePilot); }
+            catch (System.Data.Common.DbException ex)
+            {
+                pilotRefused = ex is Npgsql.PostgresException pgPilot && pgPilot.SqlState == "P0001" &&
+                    pgPilot.MessageText.Contains("Disable additional-root pilots", StringComparison.Ordinal) ||
+                    ex is Microsoft.Data.Sqlite.SqliteException sqlitePilot && sqlitePilot.SqliteErrorCode == 19;
+            }
+            await Assert.That(pilotRefused).IsTrue();
+            db.ChangeTracker.Clear();
+            var preservedPilot = await db.MediaRootPilots.SingleAsync();
+            await Assert.That(preservedPilot.Enabled).IsTrue();
+            await Assert.That((await db.MediaRootPilotFiles.SingleAsync()).RelativePath).IsEqualTo("sample.mp4");
+            preservedPilot.Enabled = false;
+            await db.SaveChangesAsync();
+            db.ChangeTracker.Clear();
+            await db.GetService<IMigrator>().MigrateAsync(beforePilot);
+            await db.Database.MigrateAsync();
+            await Assert.That(await db.MediaRootPilots.CountAsync()).IsEqualTo(0);
+            await Assert.That(await db.MediaRootPilotFiles.CountAsync()).IsEqualTo(0);
             var beforeReservation = db.Database.GetMigrations().Last(m => m.EndsWith("_RootOperationBinding", StringComparison.Ordinal));
             bool refused = false;
             try { await db.GetService<IMigrator>().MigrateAsync(beforeReservation); }

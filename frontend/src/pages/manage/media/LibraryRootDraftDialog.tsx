@@ -1,5 +1,6 @@
 import { computed, defineComponent, onBeforeUnmount, onMounted, ref } from "vue"
 import FolderPickerDialog from "~/components/FolderPickerDialog"
+import LibraryRootPilotPanel from "~/pages/manage/media/LibraryRootPilotPanel"
 import { requestKey } from "~/api/media/workflow"
 import { mediaConfirmRootDrafts, mediaListRootDrafts, mediaPreviewRootDrafts, mediaPreviewRootReservation, mediaConfirmRootReservation, type RootDrafts, type RootDraftPreview, type RootReservationPreview, type RootDraft, mediaInspectRoots, mediaLatestRootInspection, type RootInspectionReport } from "~/api/media/roots"
 import { t } from "~/i18n"
@@ -12,6 +13,7 @@ export default defineComponent({
   emits: ["close"],
   setup(props, { emit }) {
     const state = ref<RootDrafts>()
+    const pilotSelected = ref<RootDraft>()
     const paths = ref<string[]>([])
     const input = ref("")
     const busy = ref(false)
@@ -30,7 +32,7 @@ export default defineComponent({
       paths.value.length === state.value.drafts.length && paths.value.every(p => state.value?.drafts.some(d => d.path === p)))
     const tr = (key: string) => t("media.manage.root_" + key)
     function resetReservation() { reservation.value = undefined; reservationRequest.value = "" }
-    function invalidate() { preview.value = undefined; requestId.value = ""; resetReservation(); inspection.value = null; inspectionEmpty.value = false }
+    function invalidate() { preview.value = undefined; requestId.value = ""; resetReservation(); inspection.value = null; inspectionEmpty.value = false; pilotSelected.value = undefined }
     function change(next: string[]) { paths.value = next; invalidate() }
     function accept(data: RootDrafts) { state.value = data; change(data.drafts.map(root => root.path)) }
     async function load() {
@@ -50,7 +52,7 @@ export default defineComponent({
       input.value = ""
     }
     async function previewReservation(draft: RootDraft) {
-      if (!unchanged.value || busy.value || reservation.value || (!draft.reserved && (draft.conflict || state.value?.primary.valid === false))) return
+      if (!unchanged.value || busy.value || reservation.value || pilotSelected.value || (!draft.reserved && (draft.conflict || state.value?.primary.valid === false))) return
       busy.value = true; error.value = ""
       try {
         const res = await mediaPreviewRootReservation(props.id, draft.id, draft.reserved ? "release" : "reserve")
@@ -71,7 +73,7 @@ export default defineComponent({
       finally { busy.value = false }
     }
     async function inspect(latest = false) {
-      if (busy.value || !state.value || !unchanged.value || reservation.value || (!latest && !state.value.drafts.some(d => d.reserved))) return
+      if (busy.value || !state.value || !unchanged.value || reservation.value || pilotSelected.value || (!latest && !state.value.drafts.some(d => d.reserved))) return
       const ctl = new AbortController(); inspectionController = ctl
       error.value = ""; inspection.value = null; inspectionEmpty.value = false; busy.value = true; inspectionRunning.value = true
       try {
@@ -127,10 +129,12 @@ export default defineComponent({
                       <span class="ol-mono" style={{ flex: 1 }}>{path}</span>
                       {draft?.conflict && <UiTag type="warning">{tr("conflict")}</UiTag>}
                       {draft?.reserved && <UiTag type="info">{tr("reserved")}</UiTag>}
-                      {draft && <UiButton size="small" disabled={busy.value || !unchanged.value || !!reservation.value || (!draft.reserved && (draft.conflict || state.value?.primary.valid === false))} onClick={() => void previewReservation(draft)}>{tr(draft.reserved ? "reservation_release" : "reservation_reserve")}</UiButton>}
+                      {draft && <UiButton size="small" disabled={busy.value || !unchanged.value || !!reservation.value || !!pilotSelected.value || (!draft.reserved && (draft.conflict || state.value?.primary.valid === false))} onClick={() => void previewReservation(draft)}>{tr(draft.reserved ? "reservation_release" : "reservation_reserve")}</UiButton>}
                       <UiButton size="small" disabled={busy.value || !!draft?.reserved || !!reservation.value} onClick={() => change(paths.value.filter(p => p !== path))}>{tr("remove")}</UiButton>
+                      {draft?.reserved && draft.pilotEligible !== undefined && <UiButton size="small" disabled={busy.value || !unchanged.value || !!reservation.value} onClick={() => pilotSelected.value = pilotSelected.value?.id === draft.id ? undefined : draft}>{tr("pilot_title")}</UiButton>}
                     </div>
                   })}
+                  {pilotSelected.value && <LibraryRootPilotPanel key={pilotSelected.value.id} libraryId={props.id} draftId={pilotSelected.value.id} path={pilotSelected.value.path} eligible={pilotSelected.value.pilotEligible} onClose={() => pilotSelected.value = undefined} />}
                   {reservation.value && <div aria-label={tr("reservation_review")} style={{ borderTop: "1px solid var(--ol-border)", paddingTop: "8px" }}>
                     <strong>{tr(reservation.value.action === "reserve" ? "reservation_reserve" : "reservation_release")}</strong>
                     <p class="ol-mono">{reservation.value.path}</p>
@@ -172,7 +176,7 @@ export default defineComponent({
               <UiButton disabled={busy.value && !inspectionRunning.value} onClick={() => inspectionRunning.value ? cancelInspection() : reservation.value ? resetReservation() : emit("close")}>{inspectionRunning.value ? tr("inspection_cancel") : t("media.cancel")}</UiButton>
               {reservation.value
                 ? <UiButton type="primary" loading={busy.value} disabled={busy.value} onClick={() => void confirmReservation()}>{tr("reservation_confirm")}</UiButton>
-                : <UiButton type="primary" loading={busy.value} disabled={!state.value || state.value.primary.valid === false || busy.value || Boolean(input.value)} onClick={stage}>
+                : <UiButton type="primary" loading={busy.value} disabled={!state.value || state.value.primary.valid === false || busy.value || !!pilotSelected.value || Boolean(input.value)} onClick={stage}>
                     {tr(preview.value ? "confirm" : "preview")}
                   </UiButton>}
             </UiDialogFooter>

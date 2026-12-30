@@ -40,6 +40,27 @@ internal static class MediaModelConfiguration
             e.HasIndex(r => r.LibraryId);
             e.HasOne<MediaLibrary>().WithMany().HasForeignKey(r => r.LibraryId).OnDelete(DeleteBehavior.Cascade);
         });
+        b.Entity<MediaRootPilot>(e =>
+        {
+            e.ToTable(prefix + "media_root_pilots");
+            e.HasKey(r => r.DraftId);
+            e.Property(r => r.DraftId).ValueGeneratedNever();
+            e.Property(r => r.Generation).HasMaxLength(32).IsConcurrencyToken();
+            e.Property(r => r.ReservationIdentity).HasMaxLength(32);
+            e.Property(r => r.PrimaryIdentity).HasMaxLength(32);
+            e.Property(r => r.ConfigurationDigest).HasMaxLength(64);
+            e.Property(r => r.RuntimeDigest).HasMaxLength(64);
+            e.Property(r => r.ContractDigest).HasMaxLength(64);
+            e.HasIndex(r => r.LibraryId);
+            e.HasOne<MediaLibraryRootDraft>().WithOne().HasForeignKey<MediaRootPilot>(r => r.DraftId).OnDelete(DeleteBehavior.Cascade);
+        });
+        b.Entity<MediaRootPilotFile>(e =>
+        {
+            e.ToTable(prefix + "media_root_pilot_files");
+            e.HasKey(r => new { r.DraftId, r.Ordinal });
+            e.Property(r => r.RelativePath).HasMaxLength(8192);
+            e.HasOne<MediaRootPilot>().WithMany().HasForeignKey(r => r.DraftId).OnDelete(DeleteBehavior.Cascade);
+        });
         b.Entity<MediaOperation>(e =>
         {
             e.ToTable(prefix + "media_operations");

@@ -18,7 +18,7 @@ internal static partial class LibraryRootDraftEndpoints
 {
     internal record DraftInput(string[]? Paths);
     internal record Confirmation(string PreviewId, string RequestId);
-    private record Root(long Id, string Path, string Identity, long Version, string? TrashDirectory);
+    private record Root(long Id, string Path, string Identity, long Version, string? TrashDirectory, bool Private);
     private record Draft(long Id, long LibraryId, string Path, string? ReservationIdentity, long ReservationVersion,
         string? ReservationConfigurationDigest, string? ReservationRuntimeDigest, string? ReservationPrimaryIdentity,
         long? ReservationPrimaryVersion, DateTimeOffset? ReservedAt, long? ReservedBy)
@@ -41,11 +41,17 @@ internal static partial class LibraryRootDraftEndpoints
         g.MapPost("/libraries/{id:long}/roots/{draftId:long}/reservation/confirm", ConfirmReservationAsync);
         g.MapPost("/libraries/{id:long}/roots/inspection", InspectRootsAsync);
         g.MapGet("/libraries/{id:long}/roots/inspection/latest", LatestRootInspectionAsync);
+        g.MapGet("/libraries/{id:long}/roots/{draftId:long}/pilot", PilotStatusAsync);
+        g.MapPost("/libraries/{id:long}/roots/{draftId:long}/pilot/preview", PreviewPilotAsync);
+        g.MapPost("/libraries/{id:long}/roots/{draftId:long}/pilot/confirm", ConfirmPilotAsync);
+        g.MapPost("/libraries/{id:long}/roots/{draftId:long}/pilot/disable", DisablePilotAsync);
+        g.MapGet("/libraries/{id:long}/roots/{draftId:long}/pilot/files", ListPilotFilesAsync);
+        g.MapMethods("/libraries/{id:long}/roots/{draftId:long}/pilot/{generation}/files/{ordinal:int}/stream", ["GET", "HEAD"], StreamPilotFileAsync);
     }
 
     private static async Task<Snapshot> ReadAsync(OpenListDbContext db, CancellationToken ct)
     {
-        var primary = await db.MediaLibraries.AsNoTracking().OrderBy(l => l.Id).Select(l => new Root(l.Id, l.Path, l.RootIdentity, l.RootVersion, l.TrashDirectory)).ToArrayAsync(ct);
+        var primary = await db.MediaLibraries.AsNoTracking().OrderBy(l => l.Id).Select(l => new Root(l.Id, l.Path, l.RootIdentity, l.RootVersion, l.TrashDirectory, l.Private)).ToArrayAsync(ct);
         var drafts = await db.MediaLibraryRootDrafts.AsNoTracking().OrderBy(r => r.Id).Select(r => new Draft(r.Id, r.LibraryId, r.Path, r.ReservationIdentity,
             r.ReservationVersion, r.ReservationConfigurationDigest, r.ReservationRuntimeDigest, r.ReservationPrimaryIdentity,
             r.ReservationPrimaryVersion, r.ReservedAt, r.ReservedBy)).ToArrayAsync(ct);
@@ -71,7 +77,8 @@ internal static partial class LibraryRootDraftEndpoints
         {
             id = r.Id, path = r.Path, active = false, conflict = Conflicts(r.Path, id, state),
             reserved = r.Reserved, reservationVersion = r.ReservationVersion,
-            reservedAt = r.ReservedAt
+            reservedAt = r.ReservedAt,
+            pilotEligible = root.Private && r.Reserved && MediaRootPath.HasValidIdentity(r.ReservationIdentity, r.ReservationVersion)
         }).ToArray(),
         canActivate = false
         };
