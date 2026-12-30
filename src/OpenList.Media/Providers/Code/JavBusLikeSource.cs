@@ -28,6 +28,9 @@ public abstract partial class JavBusLikeSource(IHttpClientFactory httpFactory, I
     public abstract bool Accepts(CodeKind kind);
 
     /// <inheritdoc />
+    public abstract CodeSourceTier Tier { get; }
+
+    /// <inheritdoc />
     public virtual Task<bool> IsAvailableAsync(CancellationToken ct = default) => Task.FromResult(true);
 
     /// <inheritdoc />
@@ -100,7 +103,10 @@ public sealed class JavBusSource(IHttpClientFactory httpFactory, ICodeSourceOpti
     protected override string DefaultBaseUrl => "https://www.javbus.com";
 
     /// <inheritdoc />
-    public override bool Accepts(CodeKind kind) => kind is CodeKind.Censored or CodeKind.Amateur or CodeKind.Uncensored;
+    public override bool Accepts(CodeKind kind) => kind is CodeKind.Censored or CodeKind.Amateur or CodeKind.Uncensored or CodeKind.Unsure;
+
+    /// <inheritdoc />
+    public override CodeSourceTier Tier => CodeSourceTier.Fallback;
 }
 
 /// <summary>AVSOX：无码为主（无码片商不出封套时，它常是唯一的封面来源）。</summary>
@@ -121,4 +127,7 @@ public sealed class AvsoxSource(IHttpClientFactory httpFactory, ICodeSourceOptio
 
     /// <inheritdoc />
     public override bool Accepts(CodeKind kind) => kind == CodeKind.Uncensored;
+
+    /// <inheritdoc />
+    public override CodeSourceTier Tier => CodeSourceTier.Community;
 }

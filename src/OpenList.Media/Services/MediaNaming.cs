@@ -271,6 +271,11 @@ internal static partial class MediaNaming
         if (fc2.Success)
             return fc2.Groups["ppv"].Success ? $"FC2-PPV-{fc2.Groups["n"].Value}" : $"FC2-{fc2.Groups["n"].Value}";
 
+        // 无码日期式番号（123123-001 / 123123_001，一本道与カリビアンコム共用）：
+        // 没有字母段，上面几条都认不出；归一成连字符形态，供 1pondo 等无码来源查询。
+        var dated = DatedUncensoredRegex().Match(name);
+        if (dated.Success) return $"{dated.Groups["d"].Value}-{dated.Groups["n"].Value}";
+
         var plain = PlainCodeRegex().Match(name);
         if (plain.Success && !LooksLikeYear(plain.Groups["n"].Value))
             return Format(plain.Groups["l"].Value, plain.Groups["n"].Value);
@@ -310,6 +315,10 @@ internal static partial class MediaNaming
     /// <summary>字母数字连写：MIDE883、abp123。</summary>
     [GeneratedRegex(@"\b(?<l>[A-Za-z]{2,8})(?<n>\d{3,7})\b")]
     private static partial Regex JoinedCodeRegex();
+
+    /// <summary>无码日期式番号：123123-001 / 123123_001。</summary>
+    [GeneratedRegex(@"(?<!\d)(?<d>\d{6})[-_](?<n>\d{2,4})(?!\d)")]
+    private static partial Regex DatedUncensoredRegex();
 
     [GeneratedRegex(@"(?i)(season\s*\d+|第\s*[0-9一二三四五六七八九十]+\s*季|s\d{1,2})")]
     private static partial Regex SeasonRegex();

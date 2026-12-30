@@ -17,6 +17,15 @@ public interface IMetadataProvider
     Task<List<MetadataSearchResult>> SearchAsync(string title, int? year, MediaLibraryType type, string language, CancellationToken ct = default);
     /// <summary>按 provider 条目 id 取完整元数据（含创作者）。</summary>
     Task<MediaMetadata?> GetAsync(string providerId, MediaLibraryType type, string language, CancellationToken ct = default);
+
+    /// <summary>
+    /// 带本机线索取详情（<paramref name="hints"/> 为文件名、路径、条目标题等）。
+    /// 目前只有番号域用得上：用来把「有码形状」再分成素人 / 国产欧美 / 读错号，
+    /// 并决定无码链上要不要问一本道。默认实现忽略线索，直接走四参版本。
+    /// </summary>
+    Task<MediaMetadata?> GetAsync(
+        string providerId, MediaLibraryType type, string language, IReadOnlyList<string>? hints, CancellationToken ct = default)
+        => GetAsync(providerId, type, language, ct);
     /// <summary>下载图片（海报/背景图/头像）为字节流。返回 null 表示失败。</summary>
     Task<byte[]?> GetImageAsync(string imagePath, CancellationToken ct = default);
 }
@@ -77,6 +86,18 @@ public sealed class MediaMetadata
     /// null 表示不表态 —— 由 <c>IMediaMetadataService</c> 按原有口径（标题相似度）计算。
     /// </summary>
     public double? Confidence { get; set; }
+}
+
+/// <summary>
+/// 待人工确认的刮削候选（单源社区结果不落库，先存这一份快照）。
+/// 由 <c>MediaItem.CandidateJson</c> 持久化，管理台复核页展示后决定通过（写库）或拒绝（丢弃）。
+/// </summary>
+public sealed class MediaScrapeCandidate
+{
+    /// <summary>产出这份候选的 provider 名（通常为 <c>code</c>）。</summary>
+    public string Provider { get; set; } = string.Empty;
+    /// <summary>候选元数据快照（含置信度、来源 id、字段、人物）。</summary>
+    public MediaMetadata Metadata { get; set; } = new();
 }
 
 /// <summary>元数据中的创作者。</summary>

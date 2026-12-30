@@ -941,7 +941,15 @@
     "title_required": "Title cannot be empty",
     "year_invalid": "Year must be between 1800 and 2200",
     "rating_invalid": "Rating must be between 0 and 10",
-    "saved": "Saved - later scrapes will not overwrite these fields"
+    "saved": "Saved - later scrapes will not overwrite these fields",
+    "candidate": "Candidate",
+    "candidate_title": "Candidate title",
+    "candidate_source": "Source",
+    "approve": "Approve",
+    "reject": "Reject",
+    "approved": "Candidate approved and applied",
+    "rejected": "Candidate rejected",
+    "candidate_hint": "Single community source only - not applied yet. Review the candidate and approve or reject it."
   },
   "footer_manage": "Manage",
   "goto_files": "Files",

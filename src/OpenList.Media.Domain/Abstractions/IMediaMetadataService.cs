@@ -43,6 +43,12 @@ public interface IMediaMetadataService
     Task<Resp<List<MediaScrapeSource>>> ListScrapeSourcesAsync(User user, CancellationToken ct = default);
     /// <summary>用人工指定的 provider 条目 id 修正匹配并写回。</summary>
     Task<Resp<MediaItem>> MatchItemAsync(long itemId, string providerId, User user, CancellationToken ct = default);
+
+    /// <summary>
+    /// 通过待确认的刮削候选：把 <see cref="MediaItem.CandidateJson"/> 里的候选快照正式写入条目、
+    /// 写回 NFO 与图片，置信度记 1（人工确认），状态置为已匹配。
+    /// </summary>
+    Task<Resp<MediaItem>> ApproveCandidateAsync(long itemId, User user, CancellationToken ct = default);
     /// <summary>
     /// 批量刮削库内所有待处理条目（后台任务化，立即返回）。
     /// 同一库同时只允许一轮：已在跑时返回 409，没有待刮削条目时返回 400。

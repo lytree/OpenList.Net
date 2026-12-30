@@ -27,6 +27,11 @@ public enum MediaItemStatus : int
     Unmatched = 2,
     /// <summary>已忽略（用户标记不再刮削）。</summary>
     Ignored = 3,
+    /// <summary>
+    /// 候选（番号来源链只拿到单源社区结果，置信度低于复核阈值）：
+    /// 元数据未写入条目、未写盘，只存 <see cref="MediaItem.CandidateJson"/> 等待人工通过或拒绝。
+    /// </summary>
+    Candidate = 4,
 }
 
 /// <summary>
@@ -40,6 +45,11 @@ public sealed class MediaItem
     [JsonIgnore] public MediaLibraryType? TypeBeforeGrouping { get; set; }
     [JsonIgnore] public bool Folded { get; set; }
     [JsonIgnore] public string? ScrapeIssue { get; set; }
+    /// <summary>
+    /// 待确认的刮削候选（JSON，<see cref="Abstractions.MediaScrapeCandidate"/>）。
+    /// 只有 <see cref="MediaItemStatus.Candidate"/> 状态有值；通过后清空。
+    /// </summary>
+    [JsonIgnore] public string? CandidateJson { get; set; }
     [JsonIgnore] public Abstractions.MediaProvenance Provenance { get; set; }
     [JsonIgnore] public long Revision { get; set; }
     [System.ComponentModel.DataAnnotations.Schema.NotMapped]
@@ -122,6 +132,13 @@ public sealed class MediaItem
     /// <summary>刮削匹配置信度（0–1）；人工匹配为 1，自动匹配按标题相似度计算，空表示未知。</summary>
     [JsonPropertyName("match_confidence")]
     public double? MatchConfidence { get; set; }
+    /// <summary>待确认候选的只读视图（不映射成列），管理台复核页据此展示与通过/拒绝。</summary>
+    [NotMapped]
+    [JsonPropertyName("candidate")]
+    public Abstractions.MediaScrapeCandidate? Candidate
+        => string.IsNullOrWhiteSpace(CandidateJson)
+            ? null
+            : System.Text.Json.JsonSerializer.Deserialize<Abstractions.MediaScrapeCandidate>(CandidateJson);
     /// <summary>刮削匹配状态。</summary>
     public MediaItemStatus Status { get; set; } = MediaItemStatus.Pending;
     /// <summary>条目根目录（VFS 标准化绝对路径）。同一库内唯一。</summary>

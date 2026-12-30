@@ -29,6 +29,14 @@ export const mediaCorrectItem = (
 ): Promise<Resp<MediaItem>> =>
   http.post<MediaItem>(`/media/manage/review/items/${itemId}/correct`, req) as Promise<Resp<MediaItem>>
 
+/** 通过待确认的刮削候选：正式写库并写回 NFO/图片。 */
+export const mediaApproveCandidate = (itemId: number): Promise<Resp<MediaItem>> =>
+  http.post<MediaItem>(`/media/manage/review/items/${itemId}/approve`, {}) as Promise<Resp<MediaItem>>
+
+/** 拒绝待确认的刮削候选：丢弃候选快照，条目置为未匹配。 */
+export const mediaRejectCandidate = (itemId: number): Promise<Resp<MediaItem>> =>
+  http.post<MediaItem>(`/media/manage/review/items/${itemId}/reject`, {}) as Promise<Resp<MediaItem>>
+
 /** 批量人工修正：把同一组字段修正应用到选中条目。 */
 export const mediaBatchCorrectItems = (
   itemIds: number[],

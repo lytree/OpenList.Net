@@ -1248,6 +1248,9 @@ namespace OpenList.Migrations.Sqlite.Migrations
                         .HasColumnType("TEXT")
                         .HasJsonPropertyName("backdrop_path");
 
+                    b.Property<string>("CandidateJson")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("Code")
                         .HasMaxLength(64)
                         .HasColumnType("TEXT")

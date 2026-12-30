@@ -69,6 +69,14 @@ public class MediaCodeDomainTests
     }
 
     [Test]
+    public async Task ExtractCode_Dated_Uncensored_Form()
+    {
+        await Assert.That(MediaNaming.ExtractCode("112312_478")).IsEqualTo("112312-478");
+        await Assert.That(MediaNaming.ExtractCode("040221-001.mp4")).IsEqualTo("040221-001");
+        await Assert.That(MediaNaming.ExtractCode("Some.Movie.2024.1080p")).IsNull();
+    }
+
+    [Test]
     public async Task ExtractCode_Rejects_Years_And_NonCodes()
     {
         await Assert.That(MediaNaming.ExtractCode("Blade2049")).IsNull();

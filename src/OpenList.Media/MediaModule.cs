@@ -92,7 +92,11 @@ public static class MediaModule
         // 番号域：provider 只做「番号 → 元数据」的壳，真正的查询由来源链按番号形态分发。
         // 新增一个站 = 新增一个 ICodeSource 实现（链的注册是一行），顺序在 CodeSourceChain.Routes。
         services.AddScoped<ICodeSourceOptions, SettingCodeSourceOptions>();
+        // 失败记忆必须跨请求存活（单例）：同一进程内的批量刮削共用一个 MISS/冷却账本。
+        services.AddSingleton<CodeMissMemory>();
         services.AddScoped<ICodeSource, R18DevSource>();
+        services.AddScoped<ICodeSource, OnePondoSource>();
+        services.AddScoped<ICodeSource, Fc2Source>();
         services.AddScoped<ICodeSource, JavBusSource>();
         services.AddScoped<ICodeSource, JavDbSource>();
         services.AddScoped<ICodeSource, AvsoxSource>();

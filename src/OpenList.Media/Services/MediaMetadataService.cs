@@ -107,6 +107,7 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
             ScrapeOutcomeKind.Success => Resp<MediaItem>.Ok(item),
             ScrapeOutcomeKind.Unmatched or ScrapeOutcomeKind.NoCode
                 => Resp<MediaItem>.Fail(outcome.Message, RespCodes.NotFound),
+            ScrapeOutcomeKind.Skipped => Resp<MediaItem>.Fail(outcome.Message, RespCodes.BadRequest),
             ScrapeOutcomeKind.NoDetail => Resp<MediaItem>.Fail(outcome.Message, 502),
             _ => Resp<MediaItem>.Fail(outcome.Message, RespCodes.BadRequest),
         };
@@ -188,6 +189,8 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
                             ScrapeOutcomeKind.Unmatched => "unmatched",
                             ScrapeOutcomeKind.NoCode => "no_code",
                             ScrapeOutcomeKind.NotConfigured => "not_configured",
+                            // 这类番号不参与自动刮削（MIB / 国产欧美 / 认不出）：原因已由 ScrapeOneAsync 写好。
+                            ScrapeOutcomeKind.Skipped => item.ScrapeIssue,
                             _ => "provider_error",
                         };
                         await db.SaveChangesAsync(token);
@@ -200,6 +203,11 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
                             // 但不推熔断：冷门条目连撞几条不该把整批停掉。
                             case ScrapeOutcomeKind.Unmatched or ScrapeOutcomeKind.NoCode:
                                 run?.RecordMiss();
+                                run?.RecordNote(outcome.Message);
+                                break;
+                            // 按类型跳过的番号（没有内置来源）不算失败，也不推熔断。
+                            case ScrapeOutcomeKind.Skipped:
+                                run?.RecordSuccess();
                                 run?.RecordNote(outcome.Message);
                                 break;
                             default:
@@ -364,6 +372,7 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
         var (searchTitle, searchYear) = SearchHint(item, file);
 
         string? providerId;
+        IReadOnlyList<string>? codeHints = null;
         if (isCode)
         {
             // 番号 provider 没有"搜索候选"：番号即 id。
@@ -374,6 +383,22 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
                 item.UpdatedAt = time.GetUtcNow();
                 await db.SaveChangesAsync(ct);
                 return new ScrapeOutcome(ScrapeOutcomeKind.NoCode, "no code found for item");
+            }
+
+            // 番号类型单独处理：韩国 MIB、国产/欧美、认不出的番号没有内置来源，
+            // 直接记原因不发起任何请求（配了自定义 API 时仍交给链问它）。
+            codeHints = CodeHints(item, file);
+            var kind = CodeClassifier.Classify(providerId, codeHints);
+            var skip = CodeKindPolicy.SkipReason(kind);
+            if (skip is not null && !await HasCustomCodeApiAsync(settings, ct))
+            {
+                item.Status = MediaItemStatus.Unmatched;
+                item.ScrapeIssue = skip;
+                item.UpdatedAt = time.GetUtcNow();
+                await db.SaveChangesAsync(ct);
+                return new ScrapeOutcome(
+                    ScrapeOutcomeKind.Skipped,
+                    $"{skip}: {providerId} ({CodeKindPolicy.DisplayName(kind)})");
             }
         }
         else
@@ -390,14 +415,14 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
             providerId = best.Id;
         }
 
-        var meta = await provider.GetAsync(providerId, item.Type, language, ct);
+        var meta = await provider.GetAsync(providerId, item.Type, language, codeHints, ct);
         if (meta is null)
         {
             // 番号域的「查不到」几乎都不是网络抖动：要么站上没有，要么这家站把详情页锁了。
             // 把可操作的原因带回前端，比一句 502 metadata detail unavailable 有用得多。
             if (isCode)
             {
-                var hint = CodeClassifier.Classify(providerId) == CodeKind.Fc2
+                var hint = CodeClassifier.Classify(providerId, codeHints) == CodeKind.Fc2
                     ? $"no metadata found for {providerId} (JavDB serves FC2 details only to signed-in users; set {CodeSourceKeys.Cookie(JavDbSource.SourceName)} to scrape the full page)"
                     : $"no metadata found for {providerId}";
                 return new ScrapeOutcome(ScrapeOutcomeKind.NoDetail, hint);
@@ -408,9 +433,30 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
         // 番号来源链会把「几家来源说的一致」算成置信度放进 meta.Confidence；
         // 没表态时（TMDB）仍按标题相似度，code 单源的老口径 1.0 只作最后兜底。
         var confidence = meta.Confidence ?? (isCode ? 1.0 : TitleSimilarity(searchTitle, meta.Title));
+
+        // 番号来源只有单源社区结果（置信度低于复核阈值）：不落库、不写盘，存成候选等人工确认。
+        // 对齐 Peach「只有一家来源不自动落库、进候选队列」；官方单源（0.85）仍直接落库。
+        if (isCode && confidence < CandidateThreshold)
+        {
+            item.CandidateJson = JsonSerializer.Serialize(new MediaScrapeCandidate
+            {
+                Provider = provider.Name,
+                Metadata = meta,
+            });
+            item.Status = MediaItemStatus.Candidate;
+            item.MatchConfidence = Math.Clamp(confidence, 0, 1);
+            item.ScrapeIssue = null;
+            item.UpdatedAt = time.GetUtcNow();
+            await db.SaveChangesAsync(ct);
+            return new ScrapeOutcome(ScrapeOutcomeKind.Success, string.Empty);
+        }
+
         await ApplyCoreAsync(db, fs, provider, time, item, meta, overwrite, confidence, ct);
         return new ScrapeOutcome(ScrapeOutcomeKind.Success, string.Empty);
     }
+
+    /// <summary>单源社区结果进入候选队列的置信度阈值（与复核页默认阈值一致）。</summary>
+    private const double CandidateThreshold = 0.75;
 
     /// <summary>
     /// 选择刮削 provider：显式指定优先（未知名字返回 null）；省略时若条目已有番号
@@ -463,6 +509,30 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
             ?? MediaNaming.ExtractCode(item.Title);
     }
 
+    /// <summary>
+    /// 番号刮削的本机线索（文件名、完整路径、条目目录、标题）：给分类器判断
+    /// 素人前缀（<c>259LUXU-688</c>）、国产/欧美体系与读错号，也决定要不要问一本道。
+    /// </summary>
+    private static IReadOnlyList<string> CodeHints(MediaItem item, MediaFile? file)
+    {
+        var hints = new List<string>(4);
+        if (file is not null && !string.IsNullOrWhiteSpace(file.Path))
+        {
+            hints.Add(file.Path[(file.Path.LastIndexOf('/') + 1)..]);
+            hints.Add(file.Path);
+        }
+        if (!string.IsNullOrWhiteSpace(item.DirectoryPath)) hints.Add(item.DirectoryPath);
+        if (!string.IsNullOrWhiteSpace(item.Title)) hints.Add(item.Title);
+        return hints;
+    }
+
+    /// <summary>有没有配置自定义番号 JSON API（配了以后它对所有番号类型都生效）。</summary>
+    private static async Task<bool> HasCustomCodeApiAsync(ISettingService settings, CancellationToken ct)
+    {
+        var resp = await settings.GetAsync(CodeSourceKeys.CustomApiUrl, ct);
+        return resp.Code == 200 && !string.IsNullOrWhiteSpace(resp.Data?.Value);
+    }
+
     [GeneratedRegex(@"^(movie|video|sample|index|main|title|cd\d?|part\d?|disc\d?)$", RegexOptions.IgnoreCase)]
     private static partial Regex GenericFileNameRegex();
 
@@ -477,6 +547,8 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
         NoDetail,
         /// <summary>番号源要求番号，但条目与文件名里都解析不出。</summary>
         NoCode,
+        /// <summary>按番号类型跳过：该类型没有内置来源（韩国 MIB / 国产欧美 / 认不出的番号）。</summary>
+        Skipped,
         /// <summary>provider 未配置。</summary>
         NotConfigured,
         /// <summary>provider 名不存在。</summary>
@@ -505,6 +577,42 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
         _db.Add(new MediaMaintenanceEvidence { ItemId = item.Id, Kind = "manual_match" });
         item.Provenance = MediaProvenance.Manual;
         await ApplyCoreAsync(_db, _fs, _provider, _time, item, meta, overwrite: true, 1.0, ct);
+        return Resp<MediaItem>.Ok(item);
+    }
+
+    /// <inheritdoc />
+    public async Task<Resp<MediaItem>> ApproveCandidateAsync(long itemId, User user, CancellationToken ct = default)
+    {
+        if (!user.IsAdmin()) return Resp<MediaItem>.Fail("permission denied", 403);
+        var item = await _db.MediaItems.FirstOrDefaultAsync(i => i.Id == itemId, ct);
+        if (item is null) return Resp<MediaItem>.Fail("item not found", RespCodes.NotFound);
+        if (!await _libraries.CanSeeItemAsync(user, item, ct))
+            return Resp<MediaItem>.Fail("item not found", RespCodes.NotFound);
+        if (string.IsNullOrWhiteSpace(item.CandidateJson))
+            return Resp<MediaItem>.Fail("no candidate to approve", RespCodes.BadRequest);
+
+        MediaScrapeCandidate? candidate;
+        try
+        {
+            candidate = JsonSerializer.Deserialize<MediaScrapeCandidate>(item.CandidateJson);
+        }
+        catch (JsonException)
+        {
+            candidate = null;
+        }
+        if (candidate is null) return Resp<MediaItem>.Fail("candidate is corrupted", RespCodes.BadRequest);
+
+        var provider = _providers.FirstOrDefault(p =>
+                string.Equals(p.Name, candidate.Provider, StringComparison.OrdinalIgnoreCase))
+            ?? _codeProvider ?? _provider;
+
+        // 人工确认即覆盖：字段所有权仍记 provider（后续人工修正可用 manual 覆盖它），
+        // 置信度记 1（人确认过），并写回 NFO 与图片。
+        item.CandidateJson = null;
+        item.ScrapeIssue = null;
+        item.Provenance = MediaProvenance.Manual;
+        _db.Add(new MediaMaintenanceEvidence { ItemId = item.Id, Kind = "candidate_approved" });
+        await ApplyCoreAsync(_db, _fs, provider, _time, item, candidate.Metadata, overwrite: true, 1.0, ct);
         return Resp<MediaItem>.Ok(item);
     }
 
@@ -623,6 +731,7 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
                             ScrapeOutcomeKind.Unmatched => "unmatched",
                             ScrapeOutcomeKind.NoCode => "no_code",
                             ScrapeOutcomeKind.NotConfigured => "not_configured",
+                            ScrapeOutcomeKind.Skipped => item.ScrapeIssue,
                             _ => "provider_error",
                         };
                         await db.SaveChangesAsync(token);
@@ -632,6 +741,8 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
                             // provider 正常响应、只是没有匹配项 —— 这不算失败，
                             // 否则冷门库连撞 5 条不匹配就会被误伤熔断。
                             case ScrapeOutcomeKind.Unmatched:
+                            // 按类型跳过的番号（没有内置来源）：不算失败，不推熔断。
+                            case ScrapeOutcomeKind.Skipped:
                                 run?.RecordSuccess();
                                 break;
                             // 没配置不是站点错误，只留一条说明（保持 Pending，配好后重跑即可）。

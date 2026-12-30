@@ -1291,6 +1291,9 @@ namespace OpenList.Migrations.Postgres.Migrations
                         .HasColumnType("text")
                         .HasJsonPropertyName("backdrop_path");
 
+                    b.Property<string>("CandidateJson")
+                        .HasColumnType("text");
+
                     b.Property<string>("Code")
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)")

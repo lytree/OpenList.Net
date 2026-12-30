@@ -941,7 +941,15 @@
     "title_required": "标题不能为空",
     "year_invalid": "年份需在 1800–2200 之间",
     "rating_invalid": "评分需在 0–10 之间",
-    "saved": "已保存，后续刮削不会覆盖这些字段"
+    "saved": "已保存，后续刮削不会覆盖这些字段",
+    "candidate": "候选",
+    "candidate_title": "候选标题",
+    "candidate_source": "来源",
+    "approve": "通过",
+    "reject": "拒绝",
+    "approved": "已通过候选并写入元数据",
+    "rejected": "已拒绝候选",
+    "candidate_hint": "该条目是单源社区结果，尚未写入；请核对候选后通过或拒绝"
   },
   "footer_manage": "管理台",
   "goto_files": "文件管理",

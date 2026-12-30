@@ -47,12 +47,24 @@ public sealed class CodeMetadataProvider(CodeSourceChain chain, IHttpClientFacto
     }
 
     /// <inheritdoc />
-    public async Task<MediaMetadata?> GetAsync(
+    public Task<MediaMetadata?> GetAsync(
         string providerId, MediaLibraryType type, string language, CancellationToken ct = default)
+        => GetAsync(providerId, type, language, null, ct);
+
+    /// <inheritdoc />
+    public async Task<MediaMetadata?> GetAsync(
+        string providerId, MediaLibraryType type, string language, IReadOnlyList<string>? hints, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(providerId)) return null;
 
-        var outcome = await chain.LookupAsync(providerId, ct);
+        // 韩国 MIB、国产/欧美、认不出的番号：内置来源一家都不问（自定义 API 仍可在链里接住）。
+        if (!CodeKindPolicy.HasBuiltinSources(CodeClassifier.Classify(providerId, hints)))
+        {
+            var names = await chain.ActiveSourceNamesAsync(ct);
+            if (!names.Contains(CustomApiCodeSource.SourceName, StringComparer.OrdinalIgnoreCase)) return null;
+        }
+
+        var outcome = await chain.LookupAsync(providerId, hints, ct);
         if (outcome is null) return null;
 
         var merged = outcome.Merged;
