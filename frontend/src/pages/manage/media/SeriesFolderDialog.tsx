@@ -52,7 +52,7 @@ export default defineComponent({
         })
         if (res.code !== 200) {
           preview.value = undefined
-          toast.error(res.message)
+          toast.error(res.message === "root_conflict" ? t("media.retention.root_conflict") : res.message)
           if (res.code === 409) await load()
         } else if (!preview.value) {
           preview.value = res.data

@@ -28,6 +28,9 @@ internal sealed class MediaActiveRootResolver
 
     internal bool SameAs(MediaActiveRootResolver other) => _roots.SequenceEqual(other._roots);
 
+    // Stable preview binding; drafts do not affect actual ownership.
+    internal ActiveMediaRoot[] Snapshot() => _roots.ToArray();
+
     internal ActiveMediaRoot? Resolve(string path)
     {
         if (!MediaScanRootPlan.IsCanonicalPath(path)) return null;
@@ -61,6 +64,12 @@ internal sealed class MediaActiveRootResolver
             (matches.Length == 1 || matches[1].Path.Length < exact.Path.Length);
     }
 
+    // Downloaders can write arbitrary descendants, not just the directory itself.
+    internal bool OwnsSubtree(long libraryId, string path) =>
+        OwnsForMutation(libraryId, path) &&
+        _roots.All(r => MediaScanRootPlan.IsCanonicalPath(r.Path) &&
+            (r.LibraryId == libraryId || !ContainsIgnoringCase(path, r.Path)));
+
     internal bool IsOutsideAllRoots(string path) =>
         MediaScanRootPlan.IsCanonicalPath(path) && path != "/" &&
         _roots.All(r => MediaScanRootPlan.IsCanonicalPath(r.Path) &&
@@ -71,5 +80,5 @@ internal sealed class MediaActiveRootResolver
         path.StartsWith(root + "/", StringComparison.OrdinalIgnoreCase);
 
     internal bool Owns(long libraryId, string rootKey, string path) =>
-        Resolve(path) is { } root && root.LibraryId == libraryId && root.Key == rootKey;
+        OwnsForMutation(libraryId, path) && Resolve(path) is { } root && root.Key == rootKey;
 }

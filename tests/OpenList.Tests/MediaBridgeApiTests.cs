@@ -51,6 +51,61 @@ public class MediaBridgeApiTests
     }
 
     [Test]
+    public async Task HistoricalSourceCannotRelinkOrChangeDisplayAfterChildRootTakeover()
+    {
+        await using var factory = new TestWebAppFactory();
+        using var client = factory.CreateClient();
+        await factory.SeedStorageAsync();
+        var password = Guid.NewGuid().ToString("N");
+        await factory.SeedUserAsync("rootRelinkTester", password);
+        async Task<JsonElement> Api(string path, object? body = null, int expected = 200)
+        {
+            using var response = body == null ? await client.GetAsync("/api/" + path) : await client.PostAsJsonAsync("/api/" + path, body);
+            response.EnsureSuccessStatusCode();
+            var json = await response.Content.ReadFromJsonAsync<JsonElement>();
+            await Assert.That(json.GetProperty("code").GetInt32()).IsEqualTo(expected);
+            return json.TryGetProperty("data", out var data) ? data : default;
+        }
+        var login = await Api("auth/login", new { username = "rootRelinkTester", password });
+        client.DefaultRequestHeaders.TryAddWithoutValidation("Authorization", login.GetProperty("token").GetString());
+        var parent = await Api("media/manage/library/libraries", new { name = "Parent", path = "/test", type = 2, auto_scan = false });
+        var id = parent.GetProperty("id").GetInt64();
+        var route = $"media/manage/association/libraries/{id}/selection";
+        const string oldPath = "/test/nested/old.mp4", newPath = "/test/nested-other/replacement.mp4";
+        await factory.WriteFileAsync("nested/old.mp4", [4, 5, 6]);
+        await factory.WriteFileAsync("nested-other/replacement.mp4", [4, 5, 6]);
+        var initial = await Api(route + "/preview", new { paths = new[] { oldPath } });
+        await Api(route + "/confirm", new { previewId = initial.GetProperty("previewId").GetString(), requestId = "seed", paths = new[] { oldPath } });
+        var links = await Api("media/manage/association/files/links", new { paths = new[] { oldPath } });
+        var fileId = links[0].GetProperty("fileId").GetInt64();
+        var itemId = links[0].GetProperty("itemId").GetInt64();
+        var revision = links[0].GetProperty("revision").GetInt64();
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            var file = await db.MediaFiles.SingleAsync(f => f.Id == fileId);
+            file.Availability = MediaAvailability.Missing;
+            db.UserMediaFileStates.Add(new() { UserId = 1, FileId = fileId, ItemId = itemId, PositionSeconds = 88 });
+            await db.SaveChangesAsync();
+        }
+        var preview = await Api(route + "/preview", new { paths = new[] { newPath }, fileId });
+        await Assert.That(preview.GetProperty("rows")[0].GetProperty("reason").ValueKind).IsEqualTo(JsonValueKind.Null);
+        await Api("media/manage/library/libraries", new { name = "Child Alias", path = "/test/NESTED", type = 2, auto_scan = false });
+        await Api(route + "/confirm", new { previewId = preview.GetProperty("previewId").GetString(), requestId = "deny-relink", paths = new[] { newPath } }, 409);
+        await Api(route + "/preview", new { paths = new[] { newPath }, fileId }, 409);
+        await Api($"media/manage/association/files/{fileId}/relink/candidates", expected: 409);
+        await Api($"media/manage/association/files/{fileId}/display", new { libraryId = id, itemId, path = oldPath, revision, hidden = true, requestId = "deny-display" }, 409);
+        await using var check = factory.Services.CreateAsyncScope();
+        var current = check.ServiceProvider.GetRequiredService<OpenListDbContext>();
+        var original = await current.MediaFiles.SingleAsync(f => f.Id == fileId);
+        await Assert.That(original.Path).IsEqualTo(oldPath);
+        await Assert.That(original.ItemId).IsEqualTo(itemId);
+        await Assert.That(original.Availability).IsEqualTo(MediaAvailability.Missing);
+        await Assert.That(await current.MediaSuppressions.CountAsync()).IsEqualTo(0);
+        await Assert.That((await current.UserMediaFileStates.SingleAsync(f => f.FileId == fileId)).PositionSeconds).IsEqualTo(88L);
+    }
+
+    [Test]
     public async Task Selection_Relink_And_Tag_Undo_Keep_Identity()
     {
         await using var factory = new TestWebAppFactory();

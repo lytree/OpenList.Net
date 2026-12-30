@@ -33,6 +33,8 @@ internal static partial class MediaBridgeEndpoints
             return Resp<object>.Fail("invalid request", 400);
         using var maintenance = gate.TryEnterBackgroundOperation();
         if (maintenance == null) return Resp<object>.Fail("maintenance", 409);
+        using var rootLease = MediaRootOwnershipLease.TryRead(db);
+        if (rootLease == null) return Resp<object>.Fail("library roots busy", 409);
         using var lease = MediaLibraryLease.TryAcquire(db, input.LibraryId);
         if (lease == null) return Resp<object>.Fail("library busy", 409);
 
@@ -47,6 +49,9 @@ internal static partial class MediaBridgeEndpoints
         var file = await db.MediaFiles.SingleOrDefaultAsync(f => f.Id == fileId && f.ItemId == input.ItemId &&
             f.Path == input.Path && db.MediaItems.Any(i => i.Id == f.ItemId && i.LibraryId == input.LibraryId), ct);
         if (file == null || file.Revision != input.Revision) return Resp<object>.Fail("selection changed", 409);
+        var ownerRoots = await MediaActiveRootResolver.CaptureAsync(db, ct);
+        if (!ownerRoots.OwnsForMutation(input.LibraryId, file.Path))
+            return Resp<object>.Fail("root_conflict", 409);
         var row = await db.MediaSuppressions.SingleOrDefaultAsync(s => s.FileId == fileId, ct);
         if (row != null && (row.ItemId != file.ItemId || row.LibraryId != input.LibraryId))
             return Resp<object>.Fail("association changed", 409);
@@ -131,14 +136,31 @@ internal static partial class MediaBridgeEndpoints
         return (videos.ToArray(), skipped.ToArray());
     }
 
+    // The old identity is just as important as the new destination. A historic row
+    // in a newly independent child library must not be repurposed by its former parent.
+    private static async Task<bool> OwnsRelinkSourceAsync(MediaActiveRootResolver roots,
+        OpenListDbContext db, long libraryId, long itemId, string sourcePath, CancellationToken ct)
+    {
+        if (!roots.OwnsForMutation(libraryId, sourcePath)) return false;
+        var directory = await db.MediaItems.IgnoreQueryFilters().AsNoTracking()
+            .Where(i => i.Id == itemId && i.LibraryId == libraryId).Select(i => i.DirectoryPath).SingleOrDefaultAsync(ct);
+        if (directory == null || !roots.OwnsForMutation(libraryId, directory)) return false;
+        var paths = await db.MediaFiles.IgnoreQueryFilters().AsNoTracking()
+            .Where(f => f.ItemId == itemId).Select(f => f.Path).ToListAsync(ct);
+        return paths.All(p => roots.OwnsForMutation(libraryId, p));
+    }
+
     private static async Task<Resp<object>> RelinkCandidatesAsync(long fileId, OpenListDbContext db, MountService mount, CancellationToken ct)
     {
         var source = await (from f in db.MediaFiles.AsNoTracking()
                             join item in db.MediaItems on f.ItemId equals item.Id
                             join library in db.MediaLibraries on item.LibraryId equals library.Id
                             where f.Id == fileId && f.Availability == MediaAvailability.Missing
-                            select new { f.Path, f.Size, library }).SingleOrDefaultAsync(ct);
+                            select new { f.Path, f.Size, f.ItemId, library }).SingleOrDefaultAsync(ct);
         if (source == null) return Resp<object>.Fail("missing record changed", 409);
+        var roots = await MediaActiveRootResolver.CaptureAsync(db, ct);
+        if (!await OwnsRelinkSourceAsync(roots, db, source.library.Id, source.ItemId, source.Path, ct))
+            return Resp<object>.Fail("root_conflict", 409);
         var scope = mount.CaptureScope(source.library.Path, await Mounts(db, ct));
         if (scope.State != MountScopeStates.Ok) return Resp<object>.Fail("source unavailable", 409);
         try
@@ -199,6 +221,9 @@ internal static partial class MediaBridgeEndpoints
             old = await db.MediaFiles.AsNoTracking().SingleOrDefaultAsync(f => f.Id == input.FileId &&
                 f.Availability == MediaAvailability.Missing && db.MediaItems.Any(i => i.Id == f.ItemId && i.LibraryId == id), ct);
             if (old == null) return Resp<object>.Fail("missing record changed", 409);
+            var roots = await MediaActiveRootResolver.CaptureAsync(db, ct);
+            if (!await OwnsRelinkSourceAsync(roots, db, id, old.ItemId, old.Path, ct))
+                return Resp<object>.Fail("root_conflict", 409);
         }
         var scope = mount.CaptureScope(lib.Path, await Mounts(db, ct));
         if (scope.State != MountScopeStates.Ok) return Resp<object>.Fail("source unavailable", 409);
@@ -246,6 +271,9 @@ internal static partial class MediaBridgeEndpoints
         if (lib.Path != plan.Root || plan.FileId != null && (old == null || old.Path != plan.Original ||
             old.Availability != MediaAvailability.Missing || old.Revision != plan.Revision))
             return Resp<object>.Fail("source changed", 409);
+        var roots = await MediaActiveRootResolver.CaptureAsync(db, ct);
+        if (old != null && !await OwnsRelinkSourceAsync(roots, db, id, old.ItemId, old.Path, ct))
+            return Resp<object>.Fail("root_conflict", 409);
         var current = await InspectAsync(lib, input.Paths, old, db, mount, ct);
         var accepted = current.Where(r => r.Reason == null && plan.Rows.Contains(r)).ToArray();
         if (mount.ValidateScope(plan.Scope, await Mounts(db, ct)).State != MountScopeStates.Ok)
@@ -256,6 +284,8 @@ internal static partial class MediaBridgeEndpoints
             var item = await db.MediaItems.SingleAsync(i => i.Id == old.ItemId && i.LibraryId == id, ct);
             var series = new SeriesFolders(lib.Path, lib.SeriesFoldersJson);
             var dir = series.Resolve(accepted[0].Path);
+            if (!roots.OwnsForMutation(id, dir))
+                return Resp<object>.Fail("root_conflict", 409);
             if (dir != item.DirectoryPath)
             {
                 if (await db.MediaFiles.AnyAsync(f => f.ItemId == item.Id && f.Id != old.Id, ct)
@@ -274,9 +304,17 @@ internal static partial class MediaBridgeEndpoints
         }
         else if (accepted.Length > 0)
         {
-            var session = await MediaScanSession.CreateAsync(db, fs, id, lib.Path, lib.Type, ct);
-            await session.FlushAsync(accepted.Select(r => new MediaFileCandidate(r.Path, r.Size,
-                new DateTimeOffset(r.Stamp, TimeSpan.Zero))).ToList(), DateTimeOffset.UtcNow, ct);
+            var session = await MediaScanSession.CreateRootScopedAsync(db, fs, id, lib.Path, lib.Type, ct,
+                path => roots.Owns(id, $"primary:{id}", path));
+            try
+            {
+                await session.FlushAsync(accepted.Select(r => new MediaFileCandidate(r.Path, r.Size,
+                    new DateTimeOffset(r.Stamp, TimeSpan.Zero))).ToList(), DateTimeOffset.UtcNow, ct);
+            }
+            catch (MediaScanIncompleteException ex) when (ex.Code == MediaScanFailureCodes.RootConflict)
+            {
+                return Resp<object>.Fail("root_conflict", 409);
+            }
         }
         var result = new { applied = accepted.Select(r => r.Path).ToArray(), skipped = current.Except(accepted).Select(r => r.Path).ToArray() };
         db.Add(new MediaDecision { UserId = owner, RequestId = input.RequestId, Input = encoded, Result = JsonSerializer.Serialize(result) });

@@ -799,4 +799,34 @@ public class MediaScanProtectionTests
             _conn.Dispose();
         }
     }
+
+    [Test]
+    public async Task CaseAliasNestedRoot_IsNotVisited_AndHistoricalFilesStayUnchanged()
+    {
+        using var h = new Harness();
+        var seed = await h.SeedLibraryAsync();
+        await h.WithDbAsync(async db =>
+        {
+            db.MediaLibraries.Add(new MediaLibrary { Name = "Child", Path = "/media/NESTED", CreatedAt = Now, UpdatedAt = Now });
+            await db.SaveChangesAsync();
+            await AddFileAsync(db, seed.LibraryId, "/media/Nested/History", "/media/Nested/History/old.mkv");
+            var owner = await MediaActiveRootResolver.CaptureAsync(db, default);
+            await Assert.That(owner.Owns(seed.LibraryId, $"primary:{seed.LibraryId}", "/media/Nested")).IsFalse();
+            await Assert.That(owner.Owns(seed.LibraryId, $"primary:{seed.LibraryId}", "/media/Nested-other")).IsTrue();
+        });
+        var nestedReads = 0;
+        h.Fs.On("/media", _ => Page(2, Dir("Nested"), Dir("Nested-other")))
+            .On("/media/Nested", _ => { nestedReads++; return Page(1, Video("foreign.mkv")); })
+            .On("/media/Nested-other", _ => Page(1, Video("allowed.mkv")));
+        await h.RunScanAsync(seed.LibraryId);
+        await Assert.That(nestedReads).IsEqualTo(0);
+        await h.WithDbAsync(async db =>
+        {
+            var history = await db.MediaFiles.SingleAsync(f => f.Path == "/media/Nested/History/old.mkv");
+            await Assert.That(history.Availability).IsEqualTo(MediaAvailability.Available);
+            await Assert.That(history.LastVerifiedRunId).IsNull();
+            await Assert.That(await db.MediaFiles.CountAsync(f => f.Path == "/media/Nested-other/allowed.mkv")).IsEqualTo(1);
+            await Assert.That(await db.MediaFiles.CountAsync(f => f.Path == "/media/Nested/foreign.mkv")).IsEqualTo(0);
+        });
+    }
 }

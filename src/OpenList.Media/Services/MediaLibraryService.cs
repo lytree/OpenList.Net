@@ -40,7 +40,8 @@ public sealed class MediaLibraryService : IMediaLibraryService
             return Resp<MediaLibrary>.Fail("invalid virtual root path", RespCodes.BadRequest);
         using var rootLease = MediaRootOwnershipLease.TryWrite(_db);
         if (rootLease is null) return Resp<MediaLibrary>.Fail("library roots busy", RespCodes.Conflict);
-        if (await _db.MediaLibraries.AnyAsync(l => l.Path == path, ct))
+        var existingPaths = await _db.MediaLibraries.AsNoTracking().Select(l => l.Path).ToListAsync(ct);
+        if (existingPaths.Any(p => p.Equals(path, StringComparison.OrdinalIgnoreCase)))
             return Resp<MediaLibrary>.Fail("library path already exists", RespCodes.Conflict);
         var trashDirectories = await _db.MediaLibraries.AsNoTracking()
             .Where(l => l.TrashDirectory != null && l.TrashDirectory != "").Select(l => l.TrashDirectory!).ToListAsync(ct);

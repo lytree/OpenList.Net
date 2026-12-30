@@ -3,6 +3,7 @@ using OpenList.Core.Configuration;
 using OpenList.Core.Models;
 using OpenList.Infrastructure.Data;
 using OpenList.Media.Domain;
+using OpenList.Media.Domain.Abstractions;
 using OpenList.Media.Services;
 
 namespace OpenList.Tests;
@@ -119,5 +120,58 @@ public class SeriesFolderTests
         await Apply(db, "/TV", true);
         await Assert.That(await db.MediaItems.CountAsync()).IsEqualTo(2);
         await Assert.That(await db.MediaFiles.CountAsync()).IsEqualTo(4);
+    }
+
+    [Test]
+    public async Task NestedOwnerInvalidatesGroupingPreviewWithoutChangingHistory()
+    {
+        await using var db = await CreateAsync();
+        await Scan(db, "Show/Season 02/EP03.mp4", "Show/01.mp4", "Show-other/01.mp4");
+        var episode = await db.MediaFiles.SingleAsync(f => f.Path.EndsWith("EP03.mp4"));
+        var fileId = episode.Id;
+        var originalItem = episode.ItemId;
+        db.UserMediaFileStates.Add(new() { UserId = 1, FileId = fileId, ItemId = originalItem, PositionSeconds = 98 });
+        await db.SaveChangesAsync();
+        var preview = await SeriesFolderRules.ChangeAsync(db, 1, new("/TV/Show", true), default);
+        await Assert.That(preview.Code).IsEqualTo(200);
+        await Assert.That(episode.Episode).IsNull();
+        db.MediaLibraries.Add(new MediaLibrary { Id = 2, Path = "/TV/Show/Season 02", Name = "Child" });
+        await db.SaveChangesAsync();
+        var stale = await SeriesFolderRules.ChangeAsync(db, 1, new("/TV/Show", true, preview.Data!.Version), default);
+        await Assert.That(stale.Code).IsEqualTo(409);
+        await Assert.That(stale.Message).IsEqualTo("root_conflict");
+        await Assert.That((await SeriesFolderRules.ChangeAsync(db, 1, new("/TV/Show/Season 02", true), default)).Code).IsEqualTo(409);
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+        var unchanged = await db.MediaFiles.SingleAsync(f => f.Id == fileId);
+        await Assert.That(unchanged.ItemId).IsEqualTo(originalItem);
+        await Assert.That(unchanged.Episode).IsNull();
+        await Assert.That((await db.UserMediaFileStates.SingleAsync()).PositionSeconds).IsEqualTo(98L);
+        await Assert.That((await db.MediaLibraries.FindAsync(1L))!.SeriesFoldersJson).IsNull();
+        await Apply(db, "/TV/Show-other", true);
+    }
+
+    [Test]
+    public async Task AliasAndMixedItemAreBlocked_AndRootLeaseSerializesRuleChanges()
+    {
+        await using var db = await CreateAsync();
+        await Scan(db, "Show/01.mp4", "Show/Season 02/EP03.mp4");
+        await Apply(db, "/TV/Show", true);
+        db.MediaLibraries.Add(new MediaLibrary { Id = 2, Path = "/TV/Show/SEASON 02", Name = "Child" });
+        await db.SaveChangesAsync();
+        var owner = await MediaActiveRootResolver.CaptureAsync(db, default);
+        await Assert.That(owner.OwnsForMutation(1, "/TV/Show/Season 02/EP03.mp4")).IsFalse();
+        await Assert.That(owner.OwnsSubtree(1, "/TV/Show")).IsFalse();
+        await Assert.That(owner.OwnsSubtree(1, "/TV/Show-other")).IsTrue();
+        await Assert.That((await SeriesFolderRules.ChangeAsync(db, 1, new("/TV/Show", false), default)).Message).IsEqualTo("root_conflict");
+        using (var writer = MediaRootOwnershipLease.TryWrite(db))
+        {
+            await Assert.That(writer).IsNotNull();
+            await Assert.That((await SeriesFolderRules.ChangeAsync(db, 1, new("/TV/Other", true), default)).Code).IsEqualTo(409);
+        }
+        var denied = await new MediaLibraryService(db).CreateAsync(new CreateMediaLibraryReq
+            { Name = "Alias", Path = "/tv/show/season 02" }, User.System("test"));
+        await Assert.That(denied.Code).IsEqualTo(409);
+        await Assert.That(await db.MediaLibraries.CountAsync()).IsEqualTo(2);
     }
 }
