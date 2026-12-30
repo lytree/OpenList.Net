@@ -509,6 +509,8 @@ internal static class ClientMediaEndpoints
         {
             MediaLibraryType.Movie => "movies",
             MediaLibraryType.TvShow => "tvshows",
+            // 番号库在 Jellyfin 客户端侧按电影集展示（单片、非剧集）
+            MediaLibraryType.Code => "movies",
             _ => "mixed",
         },
         IsFolder = true,
@@ -668,7 +670,12 @@ internal static class ClientMediaEndpoints
         var episodes = false;
         foreach (var token in SplitCsv(include))
         {
-            if (token.Equals("Movie", StringComparison.OrdinalIgnoreCase)) types.Add(MediaLibraryType.Movie);
+            if (token.Equals("Movie", StringComparison.OrdinalIgnoreCase))
+            {
+                types.Add(MediaLibraryType.Movie);
+                // 番号条目在客户端侧就是电影形态，请求 Movie 时一并返回
+                types.Add(MediaLibraryType.Code);
+            }
             else if (token.Equals("Series", StringComparison.OrdinalIgnoreCase) || token.Equals("TvShow", StringComparison.OrdinalIgnoreCase))
                 types.Add(MediaLibraryType.TvShow);
             else if (token.Equals("Episode", StringComparison.OrdinalIgnoreCase)) episodes = true;

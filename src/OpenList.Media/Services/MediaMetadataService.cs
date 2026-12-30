@@ -459,8 +459,8 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
     private const double CandidateThreshold = 0.75;
 
     /// <summary>
-    /// 选择刮削 provider：显式指定优先（未知名字返回 null）；省略时若条目已有番号
-    /// 且 code provider 已配置则走 code，否则走默认（TMDB）。
+    /// 选择刮削 provider：显式指定优先（未知名字返回 null）；省略时番号库恒走 code，
+    /// 其余库若条目已有番号且 code provider 已配置则走 code，否则走默认（TMDB）。
     /// </summary>
     private static async Task<IMetadataProvider?> PickProviderAsync(
         IMetadataProvider[] providers, MediaItem item, string? providerName, MediaFile? file, CancellationToken ct)
@@ -473,6 +473,9 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
             return string.Equals(providerName.Trim(), "code", StringComparison.OrdinalIgnoreCase) ? code
                 : string.Equals(providerName.Trim(), fallback.Name, StringComparison.OrdinalIgnoreCase) ? fallback
                 : null;
+        // 番号库不看有没有解析出番号：统一交给 code provider（解析不出会按 NoCode 记原因），
+        // 避免番号库条目被 TMDB 按标题误配。
+        if (code is not null && item.Type == MediaLibraryType.Code) return code;
         if (code is not null && !string.IsNullOrWhiteSpace(CodeForSearch(item, file)) && await code.IsConfiguredAsync(ct))
             return code;
         return fallback;

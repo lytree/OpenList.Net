@@ -679,6 +679,7 @@ export default defineComponent({
                       <UiSelectOption label={t("media.type_movie")} value={0} />
                       <UiSelectOption label={t("media.type_tv")} value={1} />
                       <UiSelectOption label={t("media.type_mixed")} value={2} />
+                      <UiSelectOption label={t("media.type_code")} value={3} />
                     </UiSelect>
                   </UiFormField>
                   <UiFormField label={t("media.manage.field_auto_scan")}>

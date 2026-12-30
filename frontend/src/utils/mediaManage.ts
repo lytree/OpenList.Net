@@ -33,13 +33,15 @@ export function scanTagType(
   }
 }
 
-/** 媒体库类型 → i18n 键尾（media.json 的 type_movie / type_tv / type_mixed）。 */
+/** 媒体库类型 → i18n 键尾（media.json 的 type_movie / type_tv / type_mixed / type_code）。 */
 export function libraryTypeKey(type: number): string {
   switch (type) {
     case 0:
       return "movie"
     case 1:
       return "tv"
+    case 3:
+      return "code"
     default:
       return "mixed"
   }

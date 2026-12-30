@@ -257,6 +257,27 @@ public class MediaScrapeTargetTests
         await Assert.That(saved.ScrapeIssue).IsEqualTo("korean_mib_unsupported");
     }
 
+    [Test]
+    public async Task Code_Library_Routes_To_Code_Provider_Without_Tmdb_Search()
+    {
+        using var h = new Harness(includeCode: true);
+        var lib = await h.SeedLibraryAsync();
+        var item = await h.SeedItemAsync(lib.Id, "My Custom Clip");
+        item.Type = MediaLibraryType.Code;
+        await h.Db.SaveChangesAsync();
+        await h.SeedFileAsync(item.Id, "/media/movies/clip/clip.mkv");
+
+        var resp = await h.Service.ScrapeItemAsync(item.Id, Admin);
+
+        // 番号库不退回 TMDB：解析不出番号时直接按 NoCode 记原因。
+        await Assert.That(resp.Code).IsEqualTo(404);
+        await Assert.That(h.Provider.Searches).Count().IsEqualTo(0);
+        await Assert.That(h.Code.Calls).IsEqualTo(0);
+        h.Db.ChangeTracker.Clear();
+        var saved = await h.Db.MediaItems.FirstAsync(i => i.Id == item.Id);
+        await Assert.That(saved.Status).IsEqualTo(MediaItemStatus.Unmatched);
+    }
+
     private sealed class Harness : IDisposable
     {
         private readonly SqliteConnection _conn;

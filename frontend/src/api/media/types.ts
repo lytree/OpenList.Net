@@ -3,6 +3,8 @@ export enum MediaLibraryType {
   Movie = 0,
   TvShow = 1,
   Mixed = 2,
+  /** 番号库：条目按番号走来源链，不走 TMDB。 */
+  Code = 3,
 }
 
 /** 刮削匹配状态。 */

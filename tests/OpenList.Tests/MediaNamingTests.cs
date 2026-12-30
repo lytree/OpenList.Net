@@ -99,6 +99,8 @@ public class MediaNamingTests
         // 显式声明的库类型不被目录名覆盖。
         await Assert.That(MediaNaming.ResolveItemType(MediaLibraryType.Movie, "/lib", "/lib/Show/Season 1"))
             .IsEqualTo(MediaLibraryType.Movie);
+        await Assert.That(MediaNaming.ResolveItemType(MediaLibraryType.Code, "/lib", "/lib/Show/Season 1"))
+            .IsEqualTo(MediaLibraryType.Code);
     }
 
     [Test]

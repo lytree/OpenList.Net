@@ -1246,7 +1246,7 @@ export default defineComponent({
 
           <aside class="ol-mist-detail-aside" ref={detailMeta} tabindex={-1}>
             <div class="ol-media-section-title">{t("media.detail_metadata")}</div>
-            <dl class="ol-mist-media-facts"><dt>{t("media.choose_type")}</dt><dd>{t(current.type === MediaLibraryType.Movie ? "media.type_movie" : current.type === MediaLibraryType.TvShow ? "media.type_tv" : "media.type_mixed")}</dd>{current.year && <><dt>{t("media.filter_year")}</dt><dd>{current.year}</dd></>}{current.metadata_provider && <><dt>{t("media.choose_source")}</dt><dd>{current.metadata_provider}</dd></>}<dt>{t("media.files")}</dt><dd>{files.value.length}</dd></dl>
+            <dl class="ol-mist-media-facts"><dt>{t("media.choose_type")}</dt><dd>{t(current.type === MediaLibraryType.Movie ? "media.type_movie" : current.type === MediaLibraryType.TvShow ? "media.type_tv" : current.type === MediaLibraryType.Code ? "media.type_code" : "media.type_mixed")}</dd>{current.year && <><dt>{t("media.filter_year")}</dt><dd>{current.year}</dd></>}{current.metadata_provider && <><dt>{t("media.choose_source")}</dt><dd>{current.metadata_provider}</dd></>}<dt>{t("media.files")}</dt><dd>{files.value.length}</dd></dl>
             <ItemFields key={current.id} id={current.id} library={current.library_id} />
             <div class="ol-media-detail-foot">
             <span>{t("media.last_scan")}: {formatTime(current.updatedAt)}</span>
