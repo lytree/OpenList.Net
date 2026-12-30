@@ -60,6 +60,10 @@ public sealed class MediaScanService : IMediaScanService
         var db = scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
         var lib = await db.MediaLibraries.AsNoTracking().FirstOrDefaultAsync(l => l.Id == libraryId, ct);
         if (lib is null) return Resp.Fail("library not found", RespCodes.NotFound);
+        MediaScanRootPlan plan;
+        // Draft configuration is deliberately not a source of active traversal roots.
+        try { plan = MediaScanRootPlan.Primary(libraryId, lib.Path); }
+        catch (ArgumentException) { return Resp.Fail("invalid scan root", RespCodes.BadRequest); }
 
         MediaLibraryLease? libraryLease;
         IDisposable? lease;
@@ -83,10 +87,8 @@ public sealed class MediaScanService : IMediaScanService
         try
         {
             var job = await MediaOperationRecovery.BeginAsync(db, libraryId, "scan", ct);
-            // 名单在启动时编译一次：旧库里即使残留非法正则也会退化为「不过滤」，
-            // 真正的校验发生在库的创建/更新入口。
-            var filter = MediaLibraryFilter.Create(lib.IncludeRegexes, lib.ExcludeRegexes, lib.Path);
-            _ = Task.Run(() => RunAsync(libraryId, lib.Path, lib.Type, filter, lib.IncludeRegexes, lib.ExcludeRegexes, cts.Token, lease, libraryLease, job), CancellationToken.None);
+            _ = Task.Run(() => RunAsync(libraryId, plan, lib.Type, lib.IncludeRegexes, lib.ExcludeRegexes,
+                lib.SeriesFoldersJson, cts.Token, lease, libraryLease, job), CancellationToken.None);
         }
         catch
         {
@@ -215,15 +217,14 @@ public sealed class MediaScanService : IMediaScanService
     /// </summary>
     private async Task RunAsync(
         long libraryId,
-        string rootPath,
+        MediaScanRootPlan plan,
         MediaLibraryType libraryType,
-        MediaLibraryFilter filter, string? include, string? exclude,
+        string? include, string? exclude, string? seriesFolders,
         CancellationToken ct,
         IDisposable? maintenanceLease, MediaLibraryLease libraryLease, long job)
     {
         var progress = _progress[libraryId];
-        var pending = new List<MediaFileCandidate>();
-        var sidecars = new List<MediaSidecarCandidate>();
+        var rootPath = plan.Roots[0].Path;
         var log = new MediaScanLog { RunId = progress.RunId, Scope = "full", LibraryId = libraryId, StartedAt = _time.GetUtcNow() };
 
         try
@@ -233,74 +234,49 @@ public sealed class MediaScanService : IMediaScanService
             var db = scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
             var fs = scope.ServiceProvider.GetRequiredService<IFileSystemService>();
 
-            // 扫描前核对挂载范围：范围内所有已启用的配置挂载（尤其是虚拟根下的子挂载）
-            // 必须处于有效挂载状态，否则本轮扫描不成立。抓取代次快照供收尾前复核。
-            MountScopeSnapshot? mountScope = null;
+            // Capture every planned root before scanning any. A draft root is not part of this plan.
+            var mountScopes = new Dictionary<string, MountScopeSnapshot>(StringComparer.Ordinal);
             if (_mounts is not null)
             {
-                mountScope = _mounts.CaptureScope(rootPath, await LoadConfiguredMountsAsync(db, ct));
-                if (mountScope.State != MountScopeStates.Ok)
-                    throw new MediaScanIncompleteException(
-                        MediaScanFailureCodes.SubmountMissing, mountScope.FailurePath ?? rootPath);
+                var mounts = await LoadConfiguredMountsAsync(db, ct);
+                foreach (var root in plan.Roots)
+                {
+                    var snapshot = _mounts.CaptureScope(root.Path, mounts);
+                    if (snapshot.State != MountScopeStates.Ok)
+                        throw new MediaScanIncompleteException(MediaScanFailureCodes.SubmountMissing, snapshot.FailurePath ?? root.Path);
+                    mountScopes.Add(root.Key, snapshot);
+                }
             }
-
-            var session = await MediaScanSession.CreateAsync(db, fs, libraryId, rootPath, libraryType, ct);
-
-            // 遍历失败（非 200 / 空载荷 / 缺页 / 重复页 / 总数漂移）会抛出
-            // MediaScanIncompleteException 并在此中止：已落库的新增批次保留，
-            // 但不会执行收尾、不会移除旧记录，也不会推进 LastScanAt。
-            var coverage = await _scanner.WalkAsync(rootPath, pending, progress, ct, sidecars, async (batch, token) =>
+            async Task ValidateRoot(MediaScanRoot root, CancellationToken token)
             {
-                var (added, updated) = await session.FlushAsync(batch, _time.GetUtcNow(), token);
-                // 实时刷新进度，让管理台看到"边遍历边落库"的推进。
-                progress.Added = added;
-                progress.Updated = updated;
-            }, filter: filter);
-
-            // 尾部不足一批的剩余文件也要落库。
-            if (pending.Count > 0)
-            {
-                var (added, updated) = await session.FlushAsync(pending, _time.GetUtcNow(), ct);
-                progress.Added = added;
-                progress.Updated = updated;
-            }
-
-            // 收尾前复核挂载范围：遍历期间出现重载/卸载/路径归属变化或子挂载丢失时，
-            // 本轮不得进入收尾，保留旧记录且不推进 LastScanAt。
-            if (_mounts is not null && mountScope is not null)
-            {
-                var validation = _mounts.ValidateScope(mountScope, await LoadConfiguredMountsAsync(db, ct));
+                if (_mounts is null) return;
+                var validation = _mounts.ValidateScope(mountScopes[root.Key], await LoadConfiguredMountsAsync(db, token));
                 if (validation.State != MountScopeStates.Ok)
                 {
                     var code = validation.State == MountScopeStates.SubmountMissing
-                        ? MediaScanFailureCodes.SubmountMissing
-                        : MediaScanFailureCodes.SourceChanged;
-                    throw new MediaScanIncompleteException(code, validation.Path ?? rootPath);
+                        ? MediaScanFailureCodes.SubmountMissing : MediaScanFailureCodes.SourceChanged;
+                    throw new MediaScanIncompleteException(code, validation.Path ?? root.Path);
                 }
             }
-
-            // 目录读取成功但整棵树一个条目都没有：驱动可能把离线折算成了空列表。
-            // 无法区分「真的空目录」与「伪成功空盘」时记录 unverified_empty，禁止据此清理。
-            if (coverage.IsEmpty && session.HasExistingRecords)
-                throw new MediaScanIncompleteException(MediaScanFailureCodes.UnverifiedEmpty, rootPath);
-
-            // 只有完整遍历结束才做收尾（sidecar + 覆盖证据；当前阶段不再自动移除记录）。
-            var changes = await session.FinalizeAsync(
-                sidecars, _time.GetUtcNow(), ct,
-                scope.ServiceProvider.GetService<OpenList.Infrastructure.Transcode.VideoTranscodeService>(),
-                ScanScope.Full, coverage);
-
-            await session.ClassifyAsync(log, _time.GetUtcNow(), filter, ct);
-            if (_mounts is not null && mountScope is not null)
+            async Task ValidateLibrary()
             {
-                var latest = _mounts.ValidateScope(mountScope, await LoadConfiguredMountsAsync(db, ct));
-                if (latest.State != MountScopeStates.Ok)
-                    throw new MediaScanIncompleteException(MediaScanFailureCodes.SourceChanged, latest.Path ?? rootPath);
+                var current = await db.MediaLibraries.AsNoTracking().SingleOrDefaultAsync(l => l.Id == libraryId, ct);
+                if (current is null || current.Path != rootPath || current.Type != libraryType
+                    || current.IncludeRegexes != include || current.ExcludeRegexes != exclude
+                    || current.SeriesFoldersJson != seriesFolders)
+                    throw new MediaScanIncompleteException(MediaScanFailureCodes.SourceChanged, rootPath);
             }
-            var current = await db.MediaLibraries.AsNoTracking().SingleOrDefaultAsync(l => l.Id == libraryId, ct);
-            if (current is null || current.Path != rootPath || current.Type != libraryType
-                || current.IncludeRegexes != include || current.ExcludeRegexes != exclude)
-                throw new MediaScanIncompleteException(MediaScanFailureCodes.SourceChanged, rootPath);
+
+            var batch = await MediaRootScanExecutor.ScanAsync(plan, db, fs, _scanner, libraryId, libraryType,
+                include, exclude, progress, _time, ct, ValidateRoot,
+                scope.ServiceProvider.GetService<OpenList.Infrastructure.Transcode.VideoTranscodeService>());
+            // Only a complete fixed-root plan may stage missing classifications. No save occurs
+            // between classification and the final mount/configuration validation and successful log.
+            await ValidateLibrary();
+            await batch.ClassifyAsync(log, _time.GetUtcNow(), ct);
+            foreach (var root in plan.Roots) await ValidateRoot(root, ct);
+            await ValidateLibrary();
+            var changes = batch.Changes;
             log.Coverage = "complete";
             log.Added = changes.Added;
             log.Updated = changes.Updated;

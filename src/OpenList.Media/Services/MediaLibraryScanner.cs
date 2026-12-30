@@ -179,6 +179,8 @@ public sealed class MediaLibraryScanner
             foreach (var entry in entries)
             {
                 ct.ThrowIfCancellationRequested();
+                if (!string.IsNullOrEmpty(entry.Name) && (entry.Name is "." or ".." || entry.Name.Contains('/') || entry.Name.Contains('\\') || entry.Name.Any(char.IsControl)))
+                    throw new MediaScanIncompleteException(MediaScanFailureCodes.InvalidEntry, path);
                 if (string.IsNullOrWhiteSpace(entry.Name) || !names.Add(entry.Name))
                     throw new MediaScanIncompleteException(MediaScanFailureCodes.DuplicatePage, path, $"page {page}");
                 evidence.Entries++;
@@ -416,16 +418,23 @@ public sealed class MediaScanSession
     /// <summary>库规则排除但仍存在于来源的视频路径（不得按缺失处理）。</summary>
     private readonly HashSet<string> _excludedPaths = new(StringComparer.Ordinal);
 
+    // Root-scoped scans protect cross-root historical associations instead of relinking them.
+    private readonly bool _rootScoped;
+    private readonly HashSet<string> _foreignFilePaths;
+    private readonly HashSet<string> _blockedItemDirs;
+    private bool _completeCoverage;
+
     private int _added;
     private int _updated;
 
     /// <summary>扫描开始时库里是否已有记录（用于识别「看似成功的空盘」）。</summary>
-    public bool HasExistingRecords => _existingItemIds.Count > 0;
+    public bool HasExistingRecords => _existingItemIds.Count > 0 || _foreignFilePaths.Count > 0 || _blockedItemDirs.Count > 0;
 
     private MediaScanSession(
         OpenListDbContext db, IFileSystemService fs, long libraryId, string rootPath,
         MediaLibraryType libraryType,
-        List<MediaItem> existingItems, List<MediaFile> existingFiles, SeriesFolders series)
+        List<MediaItem> existingItems, List<MediaFile> existingFiles, SeriesFolders series, bool rootScoped = false,
+        HashSet<string>? foreignFilePaths = null, HashSet<string>? blockedItemDirs = null)
     {
         _db = db;
         _fs = fs;
@@ -433,6 +442,9 @@ public sealed class MediaScanSession
         _rootPath = rootPath;
         _libraryType = libraryType;
         _series = series;
+        _rootScoped = rootScoped;
+        _foreignFilePaths = foreignFilePaths ?? new(StringComparer.Ordinal);
+        _blockedItemDirs = blockedItemDirs ?? new(StringComparer.Ordinal);
         _itemsByDir = existingItems.ToDictionary(i => i.DirectoryPath, StringComparer.Ordinal);
         _filesByPath = existingFiles.ToDictionary(f => f.Path, StringComparer.Ordinal);
         _existingItemIds = existingItems.Select(i => i.Id).ToList();
@@ -463,6 +475,38 @@ public sealed class MediaScanSession
             new SeriesFolders(rootPath, rules));
     }
 
+    /// <summary>Root-only indices; retain cross-boundary associations for conservative conflict detection.</summary>
+    internal static async Task<MediaScanSession> CreateRootScopedAsync(
+        OpenListDbContext db, IFileSystemService fs, long libraryId, string rootPath,
+        MediaLibraryType libraryType, CancellationToken ct = default)
+    {
+        var rules = await db.MediaLibraries.AsNoTracking().Where(l => l.Id == libraryId)
+            .Select(l => l.SeriesFoldersJson).SingleOrDefaultAsync(ct);
+        var prefix = rootPath == "/" ? "/" : rootPath + "/";
+        // SQL narrows the candidates; the ordinal, segment-bounded check is authoritative
+        // even on providers/collations where StartsWith is case-insensitive.
+        var candidates = await db.MediaItems.IgnoreQueryFilters().Where(i => i.LibraryId == libraryId &&
+            (i.DirectoryPath == rootPath || i.DirectoryPath.StartsWith(prefix))).ToListAsync(ct);
+        var rootsItems = candidates.Where(i => MediaScanRootPlan.Contains(rootPath, i.DirectoryPath)).ToList();
+        var ownedIds = rootsItems.Select(i => i.Id).ToHashSet();
+        var allFiles = ownedIds.Count == 0 ? new List<MediaFile>() : await db.MediaFiles.IgnoreQueryFilters()
+            .Where(f => ownedIds.Contains(f.ItemId)).ToListAsync(ct);
+        var mixedIds = allFiles.Where(f => !MediaScanRootPlan.Contains(rootPath, f.Path))
+            .Select(f => f.ItemId).ToHashSet();
+        var blockedDirs = rootsItems.Where(i => mixedIds.Contains(i.Id)).Select(i => i.DirectoryPath).ToHashSet(StringComparer.Ordinal);
+        var filesInScope = await (from f in db.MediaFiles.IgnoreQueryFilters().AsNoTracking()
+            join i in db.MediaItems.IgnoreQueryFilters().AsNoTracking() on f.ItemId equals i.Id
+            where i.LibraryId == libraryId && (f.Path == rootPath || f.Path.StartsWith(prefix))
+            select new { f.Path, f.ItemId }).ToListAsync(ct);
+        var foreign = filesInScope.Where(f => MediaScanRootPlan.Contains(rootPath, f.Path) &&
+            (!ownedIds.Contains(f.ItemId) || mixedIds.Contains(f.ItemId))).Select(f => f.Path).ToHashSet(StringComparer.Ordinal);
+        var items = rootsItems.Where(i => !mixedIds.Contains(i.Id)).ToList();
+        var safeIds = items.Select(i => i.Id).ToHashSet();
+        var files = allFiles.Where(f => safeIds.Contains(f.ItemId) && MediaScanRootPlan.Contains(rootPath, f.Path)).ToList();
+        return new MediaScanSession(db, fs, libraryId, rootPath, libraryType, items, files,
+            new SeriesFolders(rootPath, rules), true, foreign, blockedDirs);
+    }
+
     /// <summary>
     /// 写入一个批次：建立缺失条目并写文件记录。**不执行任何删除**（见类型注释）。
     /// 返回本轮累计的 (新增条目数, 新增/更新文件数)，便于调用方实时刷新进度。
@@ -474,6 +518,18 @@ public sealed class MediaScanSession
         IReadOnlyList<MediaFileCandidate> batch, DateTimeOffset now, CancellationToken ct = default)
     {
         if (batch.Count == 0) return (_added, _updated);
+        if (_rootScoped)
+        {
+            // Validate the whole batch before creating or mutating any rows.
+            foreach (var file in batch)
+            {
+                var directory = _series.Resolve(file.Path);
+                if (!MediaScanRootPlan.Contains(_rootPath, file.Path) ||
+                    !MediaScanRootPlan.Contains(_rootPath, directory) ||
+                    _foreignFilePaths.Contains(file.Path) || _blockedItemDirs.Contains(directory))
+                    throw new MediaScanIncompleteException(MediaScanFailureCodes.RootConflict, _rootPath);
+            }
+        }
 
         var groups = batch
             .GroupBy(f => _series.Resolve(f.Path), StringComparer.Ordinal)
@@ -553,6 +609,10 @@ public sealed class MediaScanSession
         OpenList.Infrastructure.Transcode.VideoTranscodeService? video = null,
         ScanScope scope = ScanScope.Selection, WalkCoverage? coverage = null)
     {
+        if (_rootScoped && (scope != ScanScope.Full || coverage is null || coverage.Directories < 1 ||
+            coverage.ExcludedPaths.Any(p => !MediaScanRootPlan.Contains(_rootPath, p)) ||
+            (sidecars?.Any(s => !MediaScanRootPlan.Contains(_rootPath, s.Path)) ?? false)))
+            throw new MediaScanIncompleteException(MediaScanFailureCodes.RootConflict, _rootPath);
         // 只有全库范围 + 完整覆盖证据才构成缺失判定基础；本轮仍只记录证据，不移除记录。
         if (scope == ScanScope.Full && coverage is not null)
         {
@@ -591,12 +651,15 @@ public sealed class MediaScanSession
                 await _db.SaveChangesAsync(ct);
             }
         }
+        _completeCoverage = scope == ScanScope.Full && coverage is { Directories: > 0 };
         return new ScanChanges(_added, _updated, removed);
     }
 
     // 保留变更交由调用方与成功日志、LastScanAt 一起提交。
     internal async Task ClassifyAsync(MediaScanLog log, DateTimeOffset now, MediaLibraryFilter filter, CancellationToken ct)
     {
+        if (_rootScoped && !_completeCoverage)
+            throw new MediaScanIncompleteException(MediaScanFailureCodes.RootConflict, _rootPath);
         var verdicts = new Dictionary<long, MediaRetentionVerdict>();
         await MediaRetentionPolicy.EvaluateAsync(_db, _itemsByDir.Values.ToList(), _seenPaths.Contains,
             ct: ct, fileVerdicts: verdicts);

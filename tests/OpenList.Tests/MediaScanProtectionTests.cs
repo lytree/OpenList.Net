@@ -360,6 +360,204 @@ public class MediaScanProtectionTests
         });
     }
 
+    [Test]
+    public async Task Root_Plan_Rejects_Overlap_And_Directory_Escape()
+    {
+        await Assert.ThrowsAsync<ArgumentException>(() => Task.FromResult(MediaScanRootPlan.Create(
+            [new("primary:1", "/media"), new("other", "/media/sub")])));
+        await Assert.ThrowsAsync<ArgumentException>(() => Task.FromResult(MediaScanRootPlan.Create(
+            [new("same", "/media"), new("same", "/other")])));
+        var fs = new ScriptedFs().On("/media", _ => Page(1, [Dir("../outside")]));
+        var failure = await Assert.ThrowsAsync<MediaScanIncompleteException>(() =>
+            new MediaLibraryScanner(fs).WalkAsync("/media", [], new MediaScanProgress(), default));
+        await Assert.That(failure!.Code).IsEqualTo(MediaScanFailureCodes.InvalidEntry);
+        await Assert.That(failure.Path).IsEqualTo("/media");
+    }
+
+    [Test]
+    public async Task Multi_Root_Core_Classifies_Only_Completed_Roots_And_Preserves_Identities()
+    {
+        using var h = new Harness();
+        var seed = await h.SeedLibraryAsync();
+        await h.WithDbAsync(async db =>
+        {
+            await AddFileAsync(db, seed.LibraryId, "/media2/Same", "/media2/Same/same.mkv");
+            await AddFileAsync(db, seed.LibraryId, "/media23/Untouched", "/media23/Untouched/old.mkv");
+        });
+        h.Fs.On("/media", _ => Page(1, Dir("Same")))
+            .On("/media/Same", _ => Page(1, Video("same.mkv")))
+            .On("/media2", _ => Page(1, Dir("Same")))
+            .On("/media2/Same", _ => Page(1, Video("same.mkv")));
+        var plan = MediaScanRootPlan.Create([new("primary:1", "/media"), new("explicit:2", "/media2")]);
+        var progress = new MediaScanProgress();
+        await h.WithDbAsync(async db =>
+        {
+            var before = await db.MediaFiles.AsNoTracking().SingleAsync(f => f.Path == "/media2/Same/same.mkv");
+            var outside = await db.MediaFiles.AsNoTracking().SingleAsync(f => f.Path.StartsWith("/media23/"));
+            var batch = await MediaRootScanExecutor.ScanAsync(plan, db, h.Fs, new MediaLibraryScanner(h.Fs),
+                seed.LibraryId, MediaLibraryType.Mixed, null, null, progress, TimeProvider.System, default);
+            await Assert.That(batch.Changes.Added).IsEqualTo(1);
+            await Assert.That(batch.Changes.Removed).IsEqualTo(0);
+            await Assert.That(progress.Found).IsEqualTo(2);
+            var log = new MediaScanLog { RunId = "multi-complete", LibraryId = seed.LibraryId, Scope = "full", Coverage = "complete" };
+            await batch.ClassifyAsync(log, Now, default);
+            await db.SaveChangesAsync();
+            await Assert.That(log.MissingCount).IsEqualTo(1);
+            await Assert.That(log.ProtectedCount).IsEqualTo(1);
+            var missing = await db.MediaFiles.FindAsync(seed.FileId);
+            await Assert.That(missing!.Availability).IsEqualTo(MediaAvailability.Missing);
+            await Assert.That(missing.LastVerifiedRunId).IsEqualTo("multi-complete");
+            var second = await db.MediaFiles.SingleAsync(f => f.Path == before.Path);
+            await Assert.That(second.Id).IsEqualTo(before.Id);
+            await Assert.That(second.ItemId).IsEqualTo(before.ItemId);
+            await Assert.That(second.Availability).IsEqualTo(MediaAvailability.Available);
+            await Assert.That(second.LastVerifiedRunId).IsEqualTo("multi-complete");
+            var third = await db.MediaFiles.FindAsync(outside.Id);
+            await Assert.That(third!.Availability).IsEqualTo(MediaAvailability.Available);
+            await Assert.That(third.LastVerifiedRunId).IsEqualTo(outside.LastVerifiedRunId);
+            await Assert.That(third.Revision).IsEqualTo(outside.Revision);
+            await Assert.That(await db.MediaItems.CountAsync(i => i.DirectoryPath.EndsWith("/Same"))).IsEqualTo(2);
+            await Assert.That((await db.UserMediaStates.SingleAsync()).Favorite).IsTrue();
+        });
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Second_Root_Failure_Or_Unverified_Empty_Never_Classifies_First(bool empty)
+    {
+        using var h = new Harness();
+        var seed = await h.SeedLibraryAsync();
+        await h.WithDbAsync(async db => { await AddFileAsync(db, seed.LibraryId, "/second/Old", "/second/Old/old.mkv"); });
+        h.Fs.On("/media", _ => Page(1, Video("new.mkv")));
+        h.Fs.On("/second", _ => empty ? Page(0) : Resp<FsListResp>.Fail("offline", RespCodes.NotFound));
+        var plan = MediaScanRootPlan.Create([new("primary:1", "/media"), new("explicit:2", "/second")]);
+        await h.WithDbAsync(async db =>
+        {
+            var failure = await Assert.ThrowsAsync<MediaScanIncompleteException>(() =>
+                MediaRootScanExecutor.ScanAsync(plan, db, h.Fs, new MediaLibraryScanner(h.Fs),
+                    seed.LibraryId, MediaLibraryType.Mixed, null, null, new MediaScanProgress(), TimeProvider.System, default));
+            await Assert.That(failure!.Code).IsEqualTo(empty ? MediaScanFailureCodes.UnverifiedEmpty : MediaScanFailureCodes.ReadFailed);
+            await Assert.That(failure.Path).IsEqualTo("/second");
+        });
+        await h.WithDbAsync(async db =>
+        {
+            await Assert.That(await db.MediaFiles.AnyAsync(f => f.Path == "/media/new.mkv")).IsTrue();
+            await Assert.That(await db.MediaFiles.CountAsync(f => f.Availability == MediaAvailability.Missing)).IsEqualTo(0);
+            await Assert.That(await db.MediaFiles.CountAsync(f => f.LastVerifiedRunId != null)).IsEqualTo(0);
+            await Assert.That((await db.MediaLibraries.SingleAsync()).LastScanAt).IsEqualTo(Now);
+            await Assert.That((await db.UserMediaStates.SingleAsync()).Favorite).IsTrue();
+        });
+    }
+
+    [Test]
+    public async Task Production_Scan_Does_Not_Traverse_Drafts_Or_Classify_Outside_Root()
+    {
+        using var h = new Harness();
+        var seed = await h.SeedLibraryAsync();
+        await h.WithDbAsync(async db =>
+        {
+            await AddFileAsync(db, seed.LibraryId, "/media-other/Old", "/media-other/Old/old.mkv");
+            db.MediaLibraryRootDrafts.Add(new() { LibraryId = seed.LibraryId, Path = "/media-other", CreatedAt = Now });
+            await db.SaveChangesAsync();
+        });
+        var draftRead = false;
+        h.Fs.On("/media", _ => Page(1, Dir("Old")))
+            .On("/media/Old", _ => Page(1, Video("old.mkv")))
+            .On("/media-other", _ => { draftRead = true; return Page(1, Video("unwanted.mkv")); });
+        await h.RunScanAsync(seed.LibraryId);
+        await Assert.That(draftRead).IsFalse();
+        await h.WithDbAsync(async db =>
+        {
+            var files = await db.MediaFiles.OrderBy(f => f.Path).ToArrayAsync();
+            await Assert.That(files.Length).IsEqualTo(2);
+            var outside = files.Single(f => f.Path.StartsWith("/media-other/"));
+            await Assert.That(outside.Availability).IsEqualTo(MediaAvailability.Available);
+            await Assert.That(outside.LastVerifiedRunId).IsNull();
+            await Assert.That((await db.MediaScanLogs.SingleAsync()).MissingCount).IsEqualTo(0);
+            await Assert.That((await db.MediaLibraries.SingleAsync()).Path).IsEqualTo("/media");
+        });
+    }
+
+    [Test]
+    public async Task Cross_Root_Association_Is_Not_Reassigned_Or_Marked_Missing()
+    {
+        using var h = new Harness();
+        var seed = await h.SeedLibraryAsync();
+        await h.WithDbAsync(async db =>
+        {
+            (await db.MediaFiles.FindAsync(seed.FileId))!.Availability = MediaAvailability.Available;
+            db.MediaFiles.Add(new MediaFile { ItemId = seed.ItemId, Path = "/other/Old/linked.mkv", Size = 10, CreatedAt = Now,
+                Availability = MediaAvailability.Available });
+            await db.SaveChangesAsync();
+        });
+        h.Fs.On("/media", _ => Page(1, Dir("Old"))).On("/media/Old", _ => Page(1, Video("old.mkv")));
+        await h.RunScanAsync(seed.LibraryId);
+        await h.WithDbAsync(async db =>
+        {
+            var log = await db.MediaScanLogs.SingleAsync();
+            await Assert.That(log.FailureCode).IsEqualTo(MediaScanFailureCodes.RootConflict);
+            await Assert.That(log.Coverage).IsEqualTo("incomplete");
+            await Assert.That((await db.MediaLibraries.SingleAsync()).LastScanAt).IsEqualTo(Now);
+            await Assert.That(await db.MediaItems.CountAsync()).IsEqualTo(1);
+            await Assert.That(await db.MediaFiles.CountAsync(f => f.ItemId == seed.ItemId && f.Availability == MediaAvailability.Available)).IsEqualTo(2);
+            await Assert.That((await db.UserMediaStates.SingleAsync()).Favorite).IsTrue();
+        });
+    }
+
+    [Test]
+    public async Task Cancellation_And_Generation_Change_Prevent_Complete_Proof()
+    {
+        using var h = new Harness();
+        var seed = await h.SeedLibraryAsync();
+        var plan = MediaScanRootPlan.Create([new("primary:1", "/media"), new("explicit:2", "/second")]);
+        h.Fs.On("/media", _ => Page(1, Video("new.mkv"))).On("/second", _ => Page(1, Video("new.mkv")));
+        await h.WithDbAsync(async db =>
+        {
+            using var cts = new CancellationTokenSource();
+            var validationCount = 0;
+            await Assert.ThrowsAsync<OperationCanceledException>(() =>
+                MediaRootScanExecutor.ScanAsync(plan, db, h.Fs, new MediaLibraryScanner(h.Fs),
+                    seed.LibraryId, MediaLibraryType.Mixed, null, null, new MediaScanProgress(), TimeProvider.System, cts.Token,
+                    (_, token) =>
+                    {
+                        if (++validationCount == 2) cts.Cancel();
+                        token.ThrowIfCancellationRequested();
+                        return Task.CompletedTask;
+                    }));
+        });
+        await h.WithDbAsync(async db =>
+        {
+            var checks = 0;
+            var failure = await Assert.ThrowsAsync<MediaScanIncompleteException>(() =>
+                MediaRootScanExecutor.ScanAsync(plan, db, h.Fs, new MediaLibraryScanner(h.Fs),
+                    seed.LibraryId, MediaLibraryType.Mixed, null, null, new MediaScanProgress(), TimeProvider.System, default,
+                    (root, _) =>
+                    {
+                        if (++checks == 3) throw new MediaScanIncompleteException(MediaScanFailureCodes.SourceChanged, root.Path);
+                        return Task.CompletedTask;
+                    }));
+            await Assert.That(failure!.Code).IsEqualTo(MediaScanFailureCodes.SourceChanged);
+        });
+        await h.WithDbAsync(async db =>
+        {
+            await Assert.That(await db.MediaFiles.CountAsync(f => f.Availability == MediaAvailability.Missing)).IsEqualTo(0);
+            await Assert.That(await db.MediaFiles.CountAsync(f => f.LastVerifiedRunId != null)).IsEqualTo(0);
+            await Assert.That((await db.MediaLibraries.SingleAsync()).LastScanAt).IsEqualTo(Now);
+        });
+    }
+
+    private static async Task AddFileAsync(OpenListDbContext db, long libraryId, string dir, string path)
+    {
+        var item = new MediaItem { LibraryId = libraryId, Title = "Fixture", DirectoryPath = dir,
+            Type = MediaLibraryType.Movie, CreatedAt = Now, UpdatedAt = Now };
+        db.MediaItems.Add(item);
+        await db.SaveChangesAsync();
+        db.MediaFiles.Add(new MediaFile { ItemId = item.Id, Path = path, Size = 10, CreatedAt = Now,
+            Availability = MediaAvailability.Available });
+        await db.SaveChangesAsync();
+    }
+
     // ------------------------------------------------------------------
     // 帮助方法与替身
     // ------------------------------------------------------------------

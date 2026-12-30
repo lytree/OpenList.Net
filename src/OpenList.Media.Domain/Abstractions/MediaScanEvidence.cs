@@ -32,6 +32,10 @@ public static class MediaScanFailureCodes
     public const string SourceChanged = "source_changed";
     /// <summary>虚拟根下的子挂载缺失或未成功挂载。</summary>
     public const string SubmountMissing = "submount_missing";
+    /// <summary>目录返回了非单段文件名，无法安全限定扫描范围。</summary>
+    public const string InvalidEntry = "invalid_entry";
+    /// <summary>扫描证据或既有文件关联跨越明确的根边界。</summary>
+    public const string RootConflict = "root_conflict";
 }
 
 /// <summary>
