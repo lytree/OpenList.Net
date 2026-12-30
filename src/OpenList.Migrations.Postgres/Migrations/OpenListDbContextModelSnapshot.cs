@@ -1514,6 +1514,9 @@ namespace OpenList.Migrations.Postgres.Migrations
                         .HasColumnType("boolean")
                         .HasJsonPropertyName("private");
 
+                    b.Property<string>("ScrapeRulesJson")
+                        .HasColumnType("text");
+
                     b.Property<string>("SeriesFoldersJson")
                         .HasColumnType("text");
 

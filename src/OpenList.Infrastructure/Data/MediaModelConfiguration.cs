@@ -27,6 +27,7 @@ internal static class MediaModelConfiguration
             e.ToTable(prefix + "media_libraries");
             e.HasKey(l => l.Id);
             e.HasIndex(l => l.Path).IsUnique();
+            e.Ignore(l => l.ScrapeRules);
         });
         b.Entity<MediaOperation>(e =>
         {

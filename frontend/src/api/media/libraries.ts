@@ -1,6 +1,6 @@
 import { http } from "../client"
 import type { Resp } from "../types"
-import type { MediaLibrary, MediaLibraryType } from "./types"
+import type { MediaLibrary, MediaLibraryType, MixedScrapeRule } from "./types"
 
 // ---- 库 ------------------------------------------------------------------
 
@@ -18,6 +18,8 @@ export type CreateMediaLibraryReq = {
   /** 白名单/黑名单：一行一个正则；空串表示清除。 */
   include_regexes?: string
   exclude_regexes?: string
+  /** 混合库自定义刮削规则；空数组 = 混合库不再自动刮削。 */
+  scrape_rules?: MixedScrapeRule[]
 }
 
 export const mediaCreateLibrary = (req: CreateMediaLibraryReq): Promise<Resp<MediaLibrary>> =>
@@ -127,6 +129,8 @@ export interface MediaScrapeStatus {
   batch_done: number
   /** 本轮累计失败条目数。 */
   failed: number
+  /** 整库自动刮削被禁用（如混合库未配置任何可刮削规则）。 */
+  scrape_disabled?: boolean
   /** 本轮最近一次失败的错误信息。 */
   error?: string | null
 }

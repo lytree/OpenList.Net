@@ -1465,6 +1465,9 @@ namespace OpenList.Migrations.Sqlite.Migrations
                         .HasColumnType("INTEGER")
                         .HasJsonPropertyName("private");
 
+                    b.Property<string>("ScrapeRulesJson")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("SeriesFoldersJson")
                         .HasColumnType("TEXT");
 

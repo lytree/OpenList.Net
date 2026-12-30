@@ -98,7 +98,7 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
             return Resp<MediaItem>.Fail("scraping is disabled for all files of this item", RespCodes.BadRequest);
 
         var outcome = await ScrapeOneAsync(
-            _db, _fs, _providers, _settings, _time, item, providerName, file,
+            _db, _fs, _providers, _settings, _time, item, library, providerName, file,
             await ResolveLanguageAsync(library, ct),
             overwrite: !string.Equals(item.MetadataProvider, "local", StringComparison.OrdinalIgnoreCase), ct);
 
@@ -159,8 +159,8 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
                 var providers = sp.GetServices<IMetadataProvider>().ToArray();
                 var settings = sp.GetRequiredService<ISettingService>();
 
-                // 一批可能跨库（媒体首页/搜索页都能勾选），语言按条目所属库解析。
-                var languages = await MediaLanguagesAsync(db, allowed, token);
+                // 一批可能跨库（媒体首页/搜索页都能勾选），语言与自动路由都按条目所属库决定。
+                var libraries = await MediaLibrariesByIdAsync(db, allowed, token);
                 var fallback = await ResolveLanguageAsync(settings, null, token);
 
                 foreach (var id in allowed)
@@ -176,13 +176,18 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
                         continue;
                     }
 
-                    var language = languages.TryGetValue(item.LibraryId, out var own) && !string.IsNullOrWhiteSpace(own)
-                        ? own
+                    if (!libraries.TryGetValue(item.LibraryId, out var itemLibrary))
+                    {
+                        run?.RecordDone();
+                        continue;
+                    }
+                    var language = !string.IsNullOrWhiteSpace(itemLibrary.MetadataLanguage)
+                        ? itemLibrary.MetadataLanguage
                         : fallback;
                     try
                     {
                         var outcome = await ScrapeOneAsync(
-                            db, fs, providers, settings, _time, item, name, null, language, overwrite: true, token);
+                            db, fs, providers, settings, _time, item, itemLibrary, name, null, language!, overwrite: true, token);
                         item.ScrapeIssue = outcome.Kind switch
                         {
                             ScrapeOutcomeKind.Success => null,
@@ -205,7 +210,7 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
                                 run?.RecordMiss();
                                 run?.RecordNote(outcome.Message);
                                 break;
-                            // 按类型跳过的番号（没有内置来源）不算失败，也不推熔断。
+                            // 按类型跳过的番号（没有内置来源）与混合库规则跳过：不算失败，也不推熔断。
                             case ScrapeOutcomeKind.Skipped:
                                 run?.RecordSuccess();
                                 run?.RecordNote(outcome.Message);
@@ -315,20 +320,19 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
         return sites;
     }
 
-    /// <summary>批量语言解析：一次取本批涉及的全部库，避免逐条回表。</summary>
-    private static async Task<Dictionary<long, string?>> MediaLanguagesAsync(
+    /// <summary>批量库信息解析：一次取本批涉及的全部库，避免逐条回表（语言、混合库规则、库类型都要用）。</summary>
+    private static async Task<Dictionary<long, MediaLibrary>> MediaLibrariesByIdAsync(
         OpenListDbContext db, IReadOnlyList<long> itemIds, CancellationToken ct)
     {
-        var rows = await db.MediaItems.AsNoTracking()
+        var libraryIds = await db.MediaItems.AsNoTracking()
             .Where(i => itemIds.Contains(i.Id))
-            .Select(i => new { i.LibraryId })
+            .Select(i => i.LibraryId)
             .Distinct()
             .ToListAsync(ct);
-        var libraryIds = rows.Select(r => r.LibraryId).ToList();
-        return await db.MediaLibraries.AsNoTracking()
+        var rows = await db.MediaLibraries.AsNoTracking()
             .Where(l => libraryIds.Contains(l.Id))
-            .Select(l => new { l.Id, l.MetadataLanguage })
-            .ToDictionaryAsync(x => x.Id, x => x.MetadataLanguage, ct);
+            .ToListAsync(ct);
+        return rows.ToDictionary(l => l.Id);
     }
 
     /// <summary>任一 provider 可用即视为「可以刮削」（番号库不需要 TMDB key）。</summary>
@@ -346,6 +350,11 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
     /// 连错误文案都在漂移；现在只剩一处，行为差异由参数表达（<paramref name="file"/> 指定检索线索、
     /// <paramref name="overwrite"/> 决定是覆盖还是只补缺）。
     /// </para>
+    /// <para>
+    /// 自动选源按<strong>所属库类型</strong>（<paramref name="library"/>）而不是条目类型/番号猜测：
+    /// Movie / TvShow 恒走 TMDB；Code 恒走番号链；Mixed 只走自定义规则，未命中或 none 规则不刮削。
+    /// 显式 <paramref name="providerName"/>（人工指定 tmdb / code）始终优先。
+    /// </para>
     /// </summary>
     private static async Task<ScrapeOutcome> ScrapeOneAsync(
         OpenListDbContext db,
@@ -354,6 +363,7 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
         ISettingService settings,
         TimeProvider time,
         MediaItem item,
+        MediaLibrary library,
         string? providerName,
         MediaFile? file,
         string language,
@@ -362,9 +372,52 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
     {
         if (await db.Set<LibraryProfile>().AnyAsync(p => p.LibraryId == item.LibraryId && p.Offline, ct))
             return new ScrapeOutcome(ScrapeOutcomeKind.NotConfigured, "Offline library");
-        var provider = await PickProviderAsync(providers, item, providerName, file, ct);
+
+        string targetName;
+        var searchType = item.Type;
+        if (!string.IsNullOrWhiteSpace(providerName))
+        {
+            targetName = providerName.Trim();
+            if (!providers.Any(p => string.Equals(p.Name, targetName, StringComparison.OrdinalIgnoreCase)))
+                return new ScrapeOutcome(ScrapeOutcomeKind.UnknownProvider, $"unknown metadata provider '{providerName}'");
+        }
+        else if (library.Type is MediaLibraryType.Movie or MediaLibraryType.TvShow)
+        {
+            // 电影库 / 剧集库固定走 TMDB（即使文件名看起来像番号也不再自动改走番号源）。
+            targetName = "tmdb";
+            searchType = library.Type;
+        }
+        else if (library.Type == MediaLibraryType.Code)
+        {
+            // 番号库恒走番号来源链，解析不出番号记 NoCode，不退回 TMDB。
+            targetName = "code";
+        }
+        else
+        {
+            // 混合库：只按自定义刮削规则路由；未命中规则或命中 none 规则时不刮削（不改状态、不发请求）。
+            var rule = MixedScrapeRules.Match(library.ScrapeRules, library.Path, item.DirectoryPath, file?.Path);
+            if (!MixedScrapeRules.IsScrapingRule(rule))
+            {
+                return new ScrapeOutcome(ScrapeOutcomeKind.Skipped, rule is null
+                    ? "no matching scrape rule in mixed library (item not scraped)"
+                    : "skipped by mixed library scrape rule (provider none)");
+            }
+
+            targetName = rule!.Provider;
+            if (string.Equals(rule.Provider, "tmdb", StringComparison.OrdinalIgnoreCase))
+            {
+                searchType = rule.MediaType switch
+                {
+                    "tv" => MediaLibraryType.TvShow,
+                    "movie" => MediaLibraryType.Movie,
+                    _ => item.Type == MediaLibraryType.TvShow ? MediaLibraryType.TvShow : MediaLibraryType.Movie,
+                };
+            }
+        }
+
+        var provider = providers.FirstOrDefault(p => string.Equals(p.Name, targetName, StringComparison.OrdinalIgnoreCase));
         if (provider is null)
-            return new ScrapeOutcome(ScrapeOutcomeKind.UnknownProvider, $"unknown metadata provider '{providerName}'");
+            return new ScrapeOutcome(ScrapeOutcomeKind.UnknownProvider, $"metadata provider '{targetName}' is not available");
         if (!await provider.IsConfiguredAsync(ct))
             return new ScrapeOutcome(ScrapeOutcomeKind.NotConfigured, ProviderHint(provider.Name));
 
@@ -403,7 +456,7 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
         }
         else
         {
-            var results = await provider.SearchAsync(searchTitle, searchYear, item.Type, language, ct);
+            var results = await provider.SearchAsync(searchTitle, searchYear, searchType, language, ct);
             var best = PickBest(searchTitle, searchYear, results);
             if (best is null)
             {
@@ -415,7 +468,7 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
             providerId = best.Id;
         }
 
-        var meta = await provider.GetAsync(providerId, item.Type, language, codeHints, ct);
+        var meta = await provider.GetAsync(providerId, searchType, language, codeHints, ct);
         if (meta is null)
         {
             // 番号域的「查不到」几乎都不是网络抖动：要么站上没有，要么这家站把详情页锁了。
@@ -457,29 +510,6 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
 
     /// <summary>单源社区结果进入候选队列的置信度阈值（与复核页默认阈值一致）。</summary>
     private const double CandidateThreshold = 0.75;
-
-    /// <summary>
-    /// 选择刮削 provider：显式指定优先（未知名字返回 null）；省略时番号库恒走 code，
-    /// 其余库若条目已有番号且 code provider 已配置则走 code，否则走默认（TMDB）。
-    /// </summary>
-    private static async Task<IMetadataProvider?> PickProviderAsync(
-        IMetadataProvider[] providers, MediaItem item, string? providerName, MediaFile? file, CancellationToken ct)
-    {
-        var fallback = providers.FirstOrDefault(p => string.Equals(p.Name, "tmdb", StringComparison.OrdinalIgnoreCase))
-            ?? providers[0];
-        var code = providers.FirstOrDefault(p => string.Equals(p.Name, "code", StringComparison.OrdinalIgnoreCase));
-
-        if (!string.IsNullOrWhiteSpace(providerName))
-            return string.Equals(providerName.Trim(), "code", StringComparison.OrdinalIgnoreCase) ? code
-                : string.Equals(providerName.Trim(), fallback.Name, StringComparison.OrdinalIgnoreCase) ? fallback
-                : null;
-        // 番号库不看有没有解析出番号：统一交给 code provider（解析不出会按 NoCode 记原因），
-        // 避免番号库条目被 TMDB 按标题误配。
-        if (code is not null && item.Type == MediaLibraryType.Code) return code;
-        if (code is not null && !string.IsNullOrWhiteSpace(CodeForSearch(item, file)) && await code.IsConfiguredAsync(ct))
-            return code;
-        return fallback;
-    }
 
     /// <summary>
     /// 检索线索：点名了某个视频文件就以**文件名**为准。
@@ -550,7 +580,7 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
         NoDetail,
         /// <summary>番号源要求番号，但条目与文件名里都解析不出。</summary>
         NoCode,
-        /// <summary>按番号类型跳过：该类型没有内置来源（韩国 MIB / 国产欧美 / 认不出的番号）。</summary>
+        /// <summary>跳过刮削：番号按类型没有内置来源，或混合库未命中可刮削规则 / 命中 none 规则。</summary>
         Skipped,
         /// <summary>provider 未配置。</summary>
         NotConfigured,
@@ -627,18 +657,50 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
         if (library is null) return Resp.Fail("library not found", RespCodes.NotFound);
         if (await _db.Set<LibraryProfile>().AnyAsync(p => p.LibraryId == libraryId && p.Offline, ct))
             return Resp.Fail("Offline library", RespCodes.BadRequest);
-        // 番号库不需要 TMDB key：只要任意一个 provider 能用就允许开跑，
-        // 具体哪条走哪家由循环里的 per-item 选择决定。
+        // 开跑前按库类型检查真正会用的来源：Movie/TvShow 只看 TMDB，Code 只看番号链；
+        // Mixed 先看有没有启用且非 none 的规则，再看规则涉及来源是否至少有一家可用。
         var tmdbReady = await _provider.IsConfiguredAsync(ct);
         var codeReady = _codeProvider is not null && await _codeProvider.IsConfiguredAsync(ct);
-        if (!tmdbReady && !codeReady)
-            return Resp.Fail(
-                "metadata provider is not configured (set media_tmdb_api_key or enable a code source)",
-                RespCodes.BadRequest);
+        var isMixed = library.Type == MediaLibraryType.Mixed;
+        switch (library.Type)
+        {
+            case MediaLibraryType.Movie or MediaLibraryType.TvShow when !tmdbReady:
+                return Resp.Fail(ProviderHint("tmdb"), RespCodes.BadRequest);
+            case MediaLibraryType.Code when !codeReady:
+                return Resp.Fail(ProviderHint("code"), RespCodes.BadRequest);
+            case MediaLibraryType.Mixed:
+            {
+                var rules = library.ScrapeRules;
+                if (!MixedScrapeRules.HasActiveRules(rules))
+                    return Resp.Fail(
+                        "mixed library scraping is disabled (configure at least one enabled tmdb/code scrape rule first)",
+                        RespCodes.BadRequest);
+                var needTmdb = rules.Any(r => r is { Enabled: true } && string.Equals(r.Provider, "tmdb", StringComparison.Ordinal));
+                var needCode = rules.Any(r => r is { Enabled: true } && string.Equals(r.Provider, "code", StringComparison.Ordinal));
+                if (!((needTmdb && tmdbReady) || (needCode && codeReady)))
+                    return Resp.Fail(
+                        "metadata provider for mixed scrape rules is not configured (set media_tmdb_api_key or enable a code source)",
+                        RespCodes.BadRequest);
+                break;
+            }
+        }
 
-        var startPending = await _db.MediaItems
-            .CountAsync(i => i.LibraryId == libraryId && i.Status == MediaItemStatus.Pending
-                && _db.MediaFiles.Any(f => f.ItemId == i.Id && f.ScrapeEnabled), ct);
+        int startPending;
+        if (isMixed)
+        {
+            // SQL 表达不了自定义规则匹配，取出候选目录路径在内存里按规则数一遍（只取路径列，开销很小）。
+            var pendingDirs = await _db.MediaItems.AsNoTracking()
+                .Where(i => i.LibraryId == libraryId && i.Status == MediaItemStatus.Pending
+                    && _db.MediaFiles.Any(f => f.ItemId == i.Id && f.ScrapeEnabled))
+                .Select(i => i.DirectoryPath).ToListAsync(ct);
+            startPending = pendingDirs.Count(dir => IsMixedScrapeTarget(library, dir));
+        }
+        else
+        {
+            startPending = await _db.MediaItems
+                .CountAsync(i => i.LibraryId == libraryId && i.Status == MediaItemStatus.Pending
+                    && _db.MediaFiles.Any(f => f.ItemId == i.Id && f.ScrapeEnabled), ct);
+        }
 
         // 空批次早退：没有待刮削条目时启动一轮「什么都不做」的任务，界面会显示
         // 「已在刮削」却永远不动。管理台据此把按钮置灰，这里是服务端兜底。
@@ -655,9 +717,7 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
         catch { _scrape.End(libraryId); throw; }
 
         // 后台批量刮削：每条之间留出间隔，避免触发 provider 频率限制。
-        // provider 按条目挑：有条目番号且番号来源可用 → code（单条刮削同款规则），
-        // 其余走默认 TMDB。此前整批固定走 TMDB，番号库（FC2 / 有码）永远匹配不到、
-        // 50 条一口气全被标成 Unmatched，看起来就像「FC2 刮削失败」。
+        // provider 路由与单条刮削完全一致（ScrapeOneAsync 按库类型 / 混合库规则挑源）。
         _ = Task.Run(async () =>
         {
             // 本轮的中止令牌：管理员可通过 POST /libraries/{id}/scrape/cancel 停掉整批。
@@ -691,12 +751,8 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
                         {
                             token.ThrowIfCancellationRequested();
                             cursor = candidate.Id;
-                            if (!tmdbReady && string.IsNullOrWhiteSpace(CodeForSearch(candidate, null)))
-                            {
-                                candidate.ScrapeIssue = "not_configured";
-                                run?.RecordNote("not_configured");
-                                continue;
-                            }
+                            // 混合库只把命中可刮削规则的条目放进本批；未命中 / none 规则保持原样，不占批次名额。
+                            if (isMixed && !IsMixedScrapeTarget(library, candidate.DirectoryPath)) continue;
                             if (db.Entry(candidate).State == EntityState.Detached) db.Attach(candidate);
                             yield return candidate;
                             if (--remaining == 0) yield break;
@@ -722,11 +778,9 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
 
                     try
                     {
-                        // provider 按条目挑（由 ScrapeOneAsync 内的自动规则决定）：
-                        // 有条目番号且番号来源可用 → code，其余走默认 TMDB。此前整批固定走 TMDB，
-                        // 番号库（FC2 / 有码）永远匹配不到、50 条一口气全被标成 Unmatched。
+                        // provider 由 ScrapeOneAsync 按所属库类型与混合库自定义规则决定。
                         var outcome = await ScrapeOneAsync(
-                            db, fs, providers, settings, _time, item, null, null, language,
+                            db, fs, providers, settings, _time, item, library, null, null, language,
                             overwrite: true, token);
                         item.ScrapeIssue = outcome.Kind switch
                         {
@@ -750,7 +804,7 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
                                 break;
                             // 没配置不是站点错误，只留一条说明（保持 Pending，配好后重跑即可）。
                             case ScrapeOutcomeKind.NotConfigured:
-                                run?.RecordNote($"{outcome.Message}; items without a code were skipped");
+                                run?.RecordNote(outcome.Message);
                                 break;
                             default:
                                 run?.RecordFailure(outcome.Message);
@@ -768,6 +822,8 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
                             .ExecuteUpdateAsync(u => u.SetProperty(i => i.ScrapeIssue, reason), token);
                         run?.RecordFailure(ex.Message);
                     }
+                    // 混合库进度按「已处理条数」推进（库内未命中规则的 Pending 不在本批分母里，不能用差值推算）。
+                    run?.RecordDone();
                     await Task.Delay(250, token);
                 }
             }
@@ -849,15 +905,23 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
                 Matched = CountOf(MediaItemStatus.Matched),
                 Running = running,
                 // 批次数只在运行中有意义：结束后 pending 还会被别的路径改动，
-                // 继续算差值会让进度在界面上倒着走。
+                // 继续算差值会让进度在界面上倒着走。混合库分母是规则过滤后的本批条数，进度用已处理计数。
                 BatchSize = running ? run!.BatchSize : 0,
-                BatchDone = running ? run!.DoneOf(pending) : 0,
+                BatchDone = running
+                    ? lib.Type == MediaLibraryType.Mixed ? Math.Min(run!.Done, run.BatchSize) : run!.DoneOf(pending)
+                    : 0,
                 Failed = run?.Failed ?? 0,
                 Error = run?.Error,
+                ScrapeDisabled = lib.Type == MediaLibraryType.Mixed && !MixedScrapeRules.HasActiveRules(lib.ScrapeRules),
             });
         }
         return Resp<List<MediaScrapeStatus>>.Ok(result);
     }
+
+    /// <summary>混合库条目目录是否命中「启用且 provider 非 none」的刮削规则。</summary>
+    private static bool IsMixedScrapeTarget(MediaLibrary library, string itemDirectoryPath)
+        => MixedScrapeRules.IsScrapingRule(
+            MixedScrapeRules.Match(library.ScrapeRules, library.Path, itemDirectoryPath));
 
     /// <inheritdoc />
     public async Task<Resp<List<MediaItemPersonCredit>>> ListItemCreditsAsync(long itemId, User user, CancellationToken ct = default)
