@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using OpenList.Core.Interfaces;
 using OpenList.Core.Models;
 using OpenList.Infrastructure.Data;
+using OpenList.Infrastructure.Services;
 
 using OpenList.Media.Domain;
 using OpenList.Media.Domain.Abstractions;
@@ -20,15 +21,17 @@ public sealed class SubtitleService : ISubtitleService
     private readonly IMediaLibraryService _libraries;
     private readonly IFileSystemService _fs;
     private readonly IEnumerable<ISubtitleProvider> _providers;
+    private readonly MountService? _mounts;
 
     /// <summary>创建字幕服务实例。</summary>
     public SubtitleService(OpenListDbContext db, IMediaLibraryService libraries, IFileSystemService fs,
-        IEnumerable<ISubtitleProvider> providers)
+        IEnumerable<ISubtitleProvider> providers, MountService? mounts = null)
     {
         _db = db;
         _libraries = libraries;
         _fs = fs;
         _providers = providers;
+        _mounts = mounts;
     }
 
     /// <inheritdoc />
@@ -59,7 +62,9 @@ public sealed class SubtitleService : ISubtitleService
         if (!user.IsAdmin())
             return Resp<string>.Fail("permission denied", 403);
 
-        var file = await _db.MediaFiles.AsNoTracking().Where(f => f.ItemId == itemId).OrderBy(f => f.Path).FirstOrDefaultAsync(ct);
+        var readable = await MediaRootReadScope.CaptureAsync(_db, _mounts, ct);
+        var files = await _db.MediaFiles.AsNoTracking().Where(f => f.ItemId == itemId).OrderBy(f => f.Path).ToListAsync(ct);
+        var file = files.FirstOrDefault(f => readable.AllowsOwnedFile(item.LibraryId, f.Path));
         if (file is null) return Resp<string>.Fail("no media file for this item", RespCodes.NotFound);
 
         var provider = _providers.FirstOrDefault(p => p.Name == InferProvider(candidate));
@@ -73,6 +78,9 @@ public sealed class SubtitleService : ISubtitleService
         var lang = string.IsNullOrWhiteSpace(candidate.Language) ? "und" : candidate.Language.ToLowerInvariant();
         var path = $"{dir}/{baseName}.{lang}.{candidate.Format}";
 
+        using var rootLease = MediaRootOwnershipLease.TryRead(_db);
+        if (rootLease is null || !(await MediaRootReadScope.CaptureAsync(_db, _mounts, ct)).AllowsOwnedFile(item.LibraryId, path))
+            return Resp<string>.Fail("source unavailable", RespCodes.NotFound);
         try
         {
             using var ms = new MemoryStream(bytes);
@@ -116,6 +124,8 @@ public sealed class SubtitleService : ISubtitleService
             .Where(f => f.ItemId == itemId)
             .OrderBy(f => f.Path)
             .ToListAsync(ct);
+        var readable = await MediaRootReadScope.CaptureAsync(_db, _mounts, ct);
+        files = files.Where(f => readable.AllowsOwnedFile(item.LibraryId, f.Path)).ToList();
         if (files.Count == 0) return Resp<List<ItemSubtitleFile>>.Ok([]);
 
         var result = new List<ItemSubtitleFile>();
@@ -125,7 +135,7 @@ public sealed class SubtitleService : ISubtitleService
             var entries = await ListDirectoryAsync(dir, ct);
             foreach (var entry in entries)
             {
-                if (entry.IsDir) continue;
+                if (entry.IsDir || !readable.AllowsOwnedFile(item.LibraryId, JoinPath(dir, entry.Name))) continue;
                 var extension = Path.GetExtension(entry.Name);
                 if (!SubtitleExtensions.Contains(extension)) continue;
 
@@ -168,7 +178,10 @@ public sealed class SubtitleService : ISubtitleService
             .Where(f => f.ItemId == itemId)
             .Select(f => f.Path)
             .ToListAsync(ct);
-        var allowedDirs = files
+        var readable = await MediaRootReadScope.CaptureAsync(_db, _mounts, ct);
+        if (!readable.AllowsOwnedFile(item.LibraryId, normalized))
+            return Resp<byte[]>.Fail("subtitle not found", RespCodes.NotFound);
+        var allowedDirs = files.Where(f => readable.AllowsOwnedFile(item.LibraryId, f))
             .Select(DirectoryOf)
             .ToHashSet(StringComparer.Ordinal);
         if (!allowedDirs.Contains(DirectoryOf(normalized)) || !SubtitleExtensions.Contains(Path.GetExtension(normalized)))

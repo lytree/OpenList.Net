@@ -135,11 +135,37 @@ public sealed class OpenListDbContext : DbContext
             e.HasOne<MediaFile>().WithOne().HasForeignKey<MediaDisplaySuppression>(x => x.FileId)
                 .OnDelete(DeleteBehavior.Cascade);
         });
+        // Presentation only: dormant reserved roots cannot expose old/imported catalog
+        // records. An unreserved draft does not change visibility. Preserve full index
+        // for admin reconciliation, and keep metadata-only items visible.
         b.Entity<MediaFile>().HasQueryFilter(f => !FilterMediaDisplay ||
-            !MediaSuppressions.Any(s => s.FileId == f.Id && s.ItemId == f.ItemId));
+            (!MediaSuppressions.Any(s => s.FileId == f.Id && s.ItemId == f.ItemId) &&
+             !MediaLibraryRootDrafts.Any(r =>
+                 (r.ReservationIdentity != null || r.ReservedAt != null || r.ReservedBy != null ||
+                  r.ReservationConfigurationDigest != null || r.ReservationRuntimeDigest != null ||
+                  r.ReservationPrimaryIdentity != null || r.ReservationPrimaryVersion != null) &&
+                 (r.Path == "/" || f.Path.ToUpper() == r.Path.ToUpper() ||
+                  f.Path.ToUpper().StartsWith(r.Path.ToUpper() + "/")))));
         b.Entity<MediaItem>().HasQueryFilter(i => !i.Folded && (!FilterMediaDisplay ||
-            !MediaSuppressions.Any(s => s.ItemId == i.Id && s.LibraryId == i.LibraryId) ||
-            MediaFiles.Any(f => f.ItemId == i.Id)));
+            (!MediaLibraryRootDrafts.Any(r =>
+                 (r.ReservationIdentity != null || r.ReservedAt != null || r.ReservedBy != null ||
+                  r.ReservationConfigurationDigest != null || r.ReservationRuntimeDigest != null ||
+                  r.ReservationPrimaryIdentity != null || r.ReservationPrimaryVersion != null) &&
+                 (r.Path == "/" || i.DirectoryPath.ToUpper() == r.Path.ToUpper() ||
+                  i.DirectoryPath.ToUpper().StartsWith(r.Path.ToUpper() + "/"))) &&
+             MediaLibraries.Any(l => l.Id == i.LibraryId &&
+                 (l.Path == "/" || i.DirectoryPath == l.Path || i.DirectoryPath.StartsWith(l.Path + "/"))) &&
+             (!MediaFiles.IgnoreQueryFilters().Any(f => f.ItemId == i.Id) ||
+              MediaFiles.IgnoreQueryFilters().Any(f => f.ItemId == i.Id &&
+                 !MediaSuppressions.Any(s => s.FileId == f.Id && s.ItemId == f.ItemId) &&
+                 MediaLibraries.Any(l => l.Id == i.LibraryId &&
+                     (l.Path == "/" || f.Path == l.Path || f.Path.StartsWith(l.Path + "/"))) &&
+                 !MediaLibraryRootDrafts.Any(r =>
+                     (r.ReservationIdentity != null || r.ReservedAt != null || r.ReservedBy != null ||
+                      r.ReservationConfigurationDigest != null || r.ReservationRuntimeDigest != null ||
+                      r.ReservationPrimaryIdentity != null || r.ReservationPrimaryVersion != null) &&
+                     (r.Path == "/" || f.Path.ToUpper() == r.Path.ToUpper() ||
+                      f.Path.ToUpper().StartsWith(r.Path.ToUpper() + "/"))))))));
         b.Entity<User>(e =>
         {
             e.ToTable(prefix + "users");

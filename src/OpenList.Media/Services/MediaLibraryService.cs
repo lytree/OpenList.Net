@@ -500,6 +500,10 @@ public sealed class MediaLibraryService : IMediaLibraryService
             .Where(f => f.ItemId == itemId && f.Availability != MediaAvailability.Missing)
             .OrderBy(f => f.Path)
             .ToListAsync(ct);
+        var readable = await MediaRootReadScope.CaptureAsync(_db, _mounts, ct);
+        if (!readable.AllowsOwnedMetadata(item.LibraryId, item.DirectoryPath))
+            return Resp<List<MediaFile>>.Fail("item not found", RespCodes.NotFound);
+        files = files.Where(f => readable.AllowsOwnedFile(item.LibraryId, f.Path)).ToList();
         if (item.TypeBeforeGrouping.HasValue)
         {
             foreach (var file in files) SeriesFolders.Identify(file, item.DirectoryPath);
@@ -551,6 +555,11 @@ public sealed class MediaLibraryService : IMediaLibraryService
     public async Task<bool> CanSeeItemAsync(User user, MediaItem item, CancellationToken ct = default)
     {
         if (!IsPathVisible(user, item.DirectoryPath)) return false;
+        if (_db.FilterMediaDisplay)
+        {
+            var readable = await MediaRootReadScope.CaptureAsync(_db, _mounts, ct);
+            if (!readable.AllowsOwnedMetadata(item.LibraryId, item.DirectoryPath)) return false;
+        }
         // 已登录用户不需要再查库：CanSeeLibrary 对登录态恒真，省掉一次往返。
         if (user.Id != 0) return true;
         var lib = await _db.MediaLibraries.AsNoTracking().FirstOrDefaultAsync(l => l.Id == item.LibraryId, ct);

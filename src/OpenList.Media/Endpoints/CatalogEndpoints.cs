@@ -87,7 +87,7 @@ internal static class CatalogEndpoints
             var user = principal.ToUser();
             var person = await metadata.GetPersonAsync(id, user, ctx.RequestAborted);
             if (person.Code != 200 || person.Data is null) return Results.NotFound();
-            return await MediaImages.ServeAsync(person.Data.Person.ProfilePath, user, fs, ctx.RequestAborted);
+            return await MediaImages.ServeAsync(person.Data.Person.ProfilePath, user, fs, ctx, ctx.RequestAborted);
         }).AllowAnonymous();
 
         // ---------- 片商/系列聚合（番号域） ----------

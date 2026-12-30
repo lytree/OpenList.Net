@@ -1,5 +1,9 @@
 using OpenList.Core.Interfaces;
 using OpenList.Core.Models;
+using Microsoft.Extensions.DependencyInjection;
+using OpenList.Infrastructure.Data;
+using OpenList.Infrastructure.Services;
+using OpenList.Media.Services;
 
 namespace OpenList.Media.Endpoints;
 
@@ -39,11 +43,14 @@ internal static class MediaImages
 
     /// <summary>把一条图片路径变成响应。<paramref name="path"/> 可空（返回 404）。</summary>
     internal static async Task<IResult> ServeAsync(
-        string? path, User user, IFileSystemService fs, CancellationToken ct = default)
+        string? path, User user, IFileSystemService fs, HttpContext ctx, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(path)) return Results.NotFound();
         if (IsRemote(path)) return Results.Redirect(path, permanent: false);
 
+        var db = ctx.RequestServices.GetRequiredService<OpenListDbContext>();
+        var readable = await MediaRootReadScope.CaptureAsync(db, ctx.RequestServices.GetService<MountService>(), ct);
+        if (!readable.AllowsFile(path)) return Results.NotFound();
         var read = await fs.ReadFileAsync(path, MaxBytes, user, ct);
         if (read.Code != 200 || read.Data is null) return Results.NotFound();
         return Results.File(read.Data, ContentTypeOf(path));

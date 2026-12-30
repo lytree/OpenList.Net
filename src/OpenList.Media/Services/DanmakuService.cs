@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using OpenList.Core.Interfaces;
 using OpenList.Core.Models;
 using OpenList.Infrastructure.Data;
+using OpenList.Infrastructure.Services;
 using OpenList.Media.Domain;
 using OpenList.Media.Domain.Abstractions;
 
@@ -42,15 +43,17 @@ public sealed class DanmakuService : IDanmakuService
     private readonly IMediaLibraryService _libraries;
     private readonly IFileSystemService _fs;
     private readonly IHttpClientFactory _http;
+    private readonly MountService? _mounts;
 
     /// <summary>创建弹幕服务实例。</summary>
     public DanmakuService(OpenListDbContext db, IMediaLibraryService libraries, IFileSystemService fs,
-        IHttpClientFactory http)
+        IHttpClientFactory http, MountService? mounts = null)
     {
         _db = db;
         _libraries = libraries;
         _fs = fs;
         _http = http;
+        _mounts = mounts;
     }
 
     /// <inheritdoc />
@@ -66,6 +69,8 @@ public sealed class DanmakuService : IDanmakuService
             .Where(f => f.ItemId == itemId)
             .OrderBy(f => f.Path)
             .ToListAsync(ct);
+        var readable = await MediaRootReadScope.CaptureAsync(_db, _mounts, ct);
+        files = files.Where(f => readable.AllowsOwnedFile(item.LibraryId, f.Path)).ToList();
         if (files.Count == 0) return Resp<List<ItemDanmakuFile>>.Ok([]);
 
         var result = new List<ItemDanmakuFile>();
@@ -74,7 +79,7 @@ public sealed class DanmakuService : IDanmakuService
             var videos = files.Where(f => string.Equals(DirectoryOf(f.Path), dir, StringComparison.Ordinal)).ToList();
             foreach (var entry in await ListDirectoryAsync(dir, ct))
             {
-                if (entry.IsDir) continue;
+                if (entry.IsDir || !readable.AllowsOwnedFile(item.LibraryId, JoinPath(dir, entry.Name))) continue;
                 var extension = Path.GetExtension(entry.Name);
                 if (!Extensions.Contains(extension)) continue;
 
@@ -114,7 +119,10 @@ public sealed class DanmakuService : IDanmakuService
             .Where(f => f.ItemId == itemId)
             .Select(f => f.Path)
             .ToListAsync(ct);
-        var allowedDirs = files.Select(DirectoryOf).ToHashSet(StringComparer.Ordinal);
+        var readable = await MediaRootReadScope.CaptureAsync(_db, _mounts, ct);
+        if (!readable.AllowsOwnedFile(item.LibraryId, normalized))
+            return Resp<byte[]>.Fail("danmaku not found", RespCodes.NotFound);
+        var allowedDirs = files.Where(f => readable.AllowsOwnedFile(item.LibraryId, f)).Select(DirectoryOf).ToHashSet(StringComparer.Ordinal);
         if (!allowedDirs.Contains(DirectoryOf(normalized))
             || !Extensions.Contains(Path.GetExtension(normalized)))
             return Resp<byte[]>.Fail("danmaku not found", RespCodes.NotFound);
@@ -200,7 +208,10 @@ public sealed class DanmakuService : IDanmakuService
             .Where(f => f.ItemId == itemId)
             .Select(f => f.Path)
             .ToListAsync(ct);
-        if (files.Count == 0) return Resp<string>.Fail("no media file for this item", RespCodes.NotFound);
+        var readable = await MediaRootReadScope.CaptureAsync(_db, _mounts, ct);
+        files = files.Where(f => readable.AllowsOwnedFile(item.LibraryId, f)).ToList();
+        if (files.Count == 0 || !string.IsNullOrWhiteSpace(videoPath) && !files.Contains(videoPath.Trim(), StringComparer.Ordinal))
+            return Resp<string>.Fail("no media file for this item", RespCodes.NotFound);
 
         // 正在播的那个文件优先（多文件条目里弹幕必须挂在对应那一集上），
         // 没传或者不在清单里就退回字典序第一个。
@@ -217,6 +228,9 @@ public sealed class DanmakuService : IDanmakuService
         if (fetched.Code != 200 || fetched.Data is null) return fetched;
 
         // 用调用者身份写盘：没有写权限的账号在这一步被 IFileSystemService 拦住。
+        using var rootLease = MediaRootOwnershipLease.TryRead(_db);
+        if (rootLease is null || !(await MediaRootReadScope.CaptureAsync(_db, _mounts, ct)).AllowsOwnedFile(item.LibraryId, path))
+            return Resp<string>.Fail("source unavailable", RespCodes.NotFound);
         using var ms = new MemoryStream(Encoding.UTF8.GetBytes(fetched.Data));
         var written = await _fs.PutStreamAsync(path, ms, user, ct);
         if (written.Code != 200) return Resp<string>.Fail(written.Message, written.Code);

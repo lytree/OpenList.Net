@@ -936,7 +936,7 @@ internal static class ClientMediaEndpoints
         var backdrop = kind.Equals("Backdrop", StringComparison.OrdinalIgnoreCase);
         var path = backdrop ? item.BackdropPath ?? item.PosterPath : item.PosterPath;
         if (string.IsNullOrEmpty(path)) return Results.NotFound();
-        return await MediaImages.ServeAsync(path, user, fs, ct);
+        return await MediaImages.ServeAsync(path, user, fs, ctx, ct);
     }
 
     // ------------------------------------------------------------------ 播放信息 / 流
@@ -951,7 +951,9 @@ internal static class ClientMediaEndpoints
             var file = await db.MediaFiles.AsNoTracking().Where(f => f.Availability != MediaAvailability.Missing).FirstOrDefaultAsync(f => f.Id == fileId, ct);
             if (file is null) return (null, null);
             var owner = (await libs.GetItemAsync(file.ItemId, user, ct)).Data;
-            return owner is null ? (null, null) : (owner, file);
+            if (owner is null) return (null, null);
+            var visible = (await libs.ListItemFilesAsync(owner.Id, user, ct)).Data;
+            return visible?.Any(f => f.Id == file.Id) == true ? (owner, file) : (null, null);
         }
         var itemId = Parse(id, 'c');
         if (itemId <= 0) return (null, null);

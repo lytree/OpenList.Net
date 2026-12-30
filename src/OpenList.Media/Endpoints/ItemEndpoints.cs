@@ -48,17 +48,24 @@ internal static class ItemEndpoints
             lock (tickets) tickets[user.Id] = (code, DateTimeOffset.UtcNow.AddSeconds(60), request);
             return Results.Ok(Resp<string>.Ok(code.ToString("N")));
         });
-        g.MapPost("/playback/mpv/consume", (MpvCode request, HttpContext ctx, ClaimsPrincipal principal) =>
+        g.MapPost("/playback/mpv/consume", async (MpvCode request, HttpContext ctx, ClaimsPrincipal principal,
+            IMediaLibraryService libraries, CancellationToken ct) =>
         {
             var user = principal.ToUser();
             if (user.Id <= 0 || !Local(ctx)) return Results.StatusCode(403);
+            PlaybackSelection target;
             lock (tickets)
             {
                 if (!tickets.TryGetValue(user.Id, out var ticket) || ticket.Code != request.Code ||
                     DateTimeOffset.UtcNow >= ticket.Expires) return Results.NotFound();
                 tickets.Remove(user.Id);
-                return Results.Ok(Resp<long[]>.Ok([ticket.Target.ItemId, ticket.Target.FileId]));
+                target = ticket.Target;
             }
+            // A handoff code is one-time, not cached file authorization.
+            var files = await libraries.ListItemFilesAsync(target.ItemId, user, ct);
+            if (files.Data?.Any(f => f.Id == target.FileId && f.Availability != MediaAvailability.Missing) != true)
+                return Results.NotFound();
+            return Results.Ok(Resp<long[]>.Ok([target.ItemId, target.FileId]));
         });
 
         g.MapPost("/playback/resolve", async (PlaybackSelection request, ClaimsPrincipal principal, IMediaLibraryService libraries,
@@ -88,8 +95,10 @@ internal static class ItemEndpoints
             var user = principal.ToUser();
             if (item is null || !await libraries.CanSeeItemAsync(user, item, ct))
                 return Results.Ok(Resp<PlaybackLocation>.Ok(Empty()));
-            var firstFileId = await db.MediaFiles.AsNoTracking().Where(f => f.Availability != MediaAvailability.Missing).Where(f => f.ItemId == item.Id)
-                .OrderBy(f => f.Path).Select(f => f.Id).FirstOrDefaultAsync(ct);
+            var available = (await libraries.ListItemFilesAsync(item.Id, user, ct)).Data;
+            if (available?.Any(f => f.Id == file.Id) != true)
+                return Results.Ok(Resp<PlaybackLocation>.Ok(Empty()));
+            var firstFileId = available.OrderBy(f => f.Path, StringComparer.Ordinal).Select(f => f.Id).FirstOrDefault();
             long progress = 0;
             List<UserMediaFileState> rows = [];
             if (ctx.User.Identity?.IsAuthenticated == true)
@@ -286,7 +295,7 @@ internal static class ItemEndpoints
             var path = kind.Equals("backdrop", StringComparison.OrdinalIgnoreCase)
                 ? item.Data.BackdropPath
                 : item.Data.PosterPath;
-            return await MediaImages.ServeAsync(path, user, fs, ctx.RequestAborted);
+            return await MediaImages.ServeAsync(path, user, fs, ctx, ctx.RequestAborted);
         }).AllowAnonymous();
 
         // GET /api/media/items/{id}/credits — 创作者列表
