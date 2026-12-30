@@ -21,7 +21,9 @@ public sealed class TestWebAppFactory : WebApplicationFactory<Program>
 {
     private readonly bool _contentRuntime;
     public TestWebAppFactory() { }
-    internal TestWebAppFactory(bool contentRuntime) { _contentRuntime=contentRuntime; }
+    private readonly Action<IServiceCollection>? _testServices;
+    internal TestWebAppFactory(bool contentRuntime,Action<IServiceCollection>? testServices=null)
+    { _contentRuntime=contentRuntime;_testServices=testServices; }
     private readonly string _tempDir = Path.Combine(Path.GetTempPath(), "OpenListTest_" + Guid.NewGuid().ToString("N"));
     private readonly string _dbFile = Path.Combine(Path.GetTempPath(), "OpenListTest_" + Guid.NewGuid().ToString("N") + ".db");
 
@@ -38,6 +40,7 @@ public sealed class TestWebAppFactory : WebApplicationFactory<Program>
 
         if(_contentRuntime)
             builder.ConfigureTestServices(s=>s.Replace(ServiceDescriptor.Singleton(new ContentPublicationRuntime(true))));
+        if(_testServices!=null)builder.ConfigureTestServices(_testServices);
         builder.UseEnvironment("Development");
         builder.UseDefaultServiceProvider(o =>
         {

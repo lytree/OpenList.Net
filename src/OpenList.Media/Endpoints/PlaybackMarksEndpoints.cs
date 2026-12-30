@@ -17,6 +17,8 @@ internal static class PlaybackMarksEndpoints
     {
         g.MapGet("/files/{id:long}/bookmarks", async (long id, ClaimsPrincipal principal, OpenListDbContext db, CancellationToken ct) =>
         {
+            if(db.FilterContentDisplay&&!await db.MediaFiles.AnyAsync(f=>f.Id==id&&db.MediaItems.Any(i=>i.Id==f.ItemId),ct))
+                return Resp<MarksInput>.Fail("File missing",404);
             var row = await db.Set<PlaybackMarks>().FindAsync([principal.ToUser().Id, id], ct);
             return Resp<MarksInput>.Ok(row is null ? new([], 0, 0, 0) :
                 new(JsonSerializer.Deserialize<double[]>(row.Marks) ?? [], row.Intro, row.Outro, row.Version));
@@ -26,7 +28,8 @@ internal static class PlaybackMarksEndpoints
             if (input.Marks is null || input.Marks.Length > 500 || input.Marks.Append(input.Intro).Append(input.Outro)
                 .Any(n => !double.IsFinite(n) || n < 0 || n > 604800)) return Resp<int>.Fail("Invalid time", 400);
             var uid = principal.ToUser().Id;
-            if (!await db.MediaFiles.AnyAsync(f => f.Id == id, ct)) return Resp<int>.Fail("File missing", 404);
+            if (!await db.MediaFiles.AnyAsync(f => f.Id == id && (!db.FilterContentDisplay||db.MediaItems.Any(i=>i.Id==f.ItemId)), ct))
+                return Resp<int>.Fail("File missing", 404);
             var row = await db.Set<PlaybackMarks>().FindAsync([uid, id], ct);
             if (row is null) db.Add(row = new PlaybackMarks { UserId = uid, FileId = id });
             if (row.Version != input.Version) return Resp<int>.Fail("Bookmarks changed", 409);

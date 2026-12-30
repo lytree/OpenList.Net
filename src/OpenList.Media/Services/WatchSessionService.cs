@@ -59,6 +59,20 @@ public sealed class WatchSessionService : IWatchSessionService
 
         var item = await _db.MediaItems.AsNoTracking().FirstOrDefaultAsync(i => i.Id == req.ItemId, ct);
         if (item is null) return Resp<MediaWatchSession>.Fail("item not found", RespCodes.NotFound);
+        var protectedItem=ContentPersonalScope.Protected(_db,item);
+        if(_db.FilterContentDisplay)
+        {
+            // A legacy item cannot be used to smuggle a protected or unrelated
+            // file id into its personal state. Protected sessions bind an exact file.
+            if(protectedItem&&!req.FileId.HasValue)
+                return Resp<MediaWatchSession>.Fail("file not found",RespCodes.NotFound);
+            if(req.FileId is long claim)
+            {
+                var current=await _libraries.ListItemFilesAsync(item.Id,user,ct);
+                if(current.Code!=200||current.Data?.Any(f=>f.Id==claim)!=true)
+                    return Resp<MediaWatchSession>.Fail("file not found",RespCodes.NotFound);
+            }
+        }
         if (item.AdditionalReadOnly)
         {
             var current = await _libraries.ListItemFilesAsync(item.Id, user, ct);
@@ -78,7 +92,7 @@ public sealed class WatchSessionService : IWatchSessionService
         // The token is scoped to one canonical file. A reused or finished token cannot
         // authorize a different file or item even when the same account owns both.
         if (session != null && (session.ItemId != req.ItemId ||
-            item.AdditionalReadOnly && session.FileId != req.FileId))
+            (item.AdditionalReadOnly||protectedItem) && session.FileId != req.FileId))
             return Resp<MediaWatchSession>.Fail("token already used for another item or file", RespCodes.BadRequest);
 
         if (session != null && session.SourceRootGeneration != item.SourceRootGeneration)
@@ -163,6 +177,11 @@ public sealed class WatchSessionService : IWatchSessionService
                 .FirstOrDefaultAsync(s => s.UserId == user.Id && s.FileId == fileId, ct);
             // 起播那一发上报的位置是「这一集从哪开始」，不是「看到了哪」：对着一个已有进度的
             // 文件点开播放器、几秒后关掉，不该把续播点抹成 0。收尾信号（closing）才无条件采纳。
+            if(protectedItem&&fileState!=null&&fileState.ItemId!=req.ItemId)
+            {
+                _db.ChangeTracker.Clear();
+                return Resp<MediaWatchSession>.Fail("file state source changed",409);
+            }
             var position = req.PositionSeconds;
             if (!req.Closing && position == 0 && fileState?.PositionSeconds > 0)
                 position = fileState.PositionSeconds;
@@ -246,6 +265,8 @@ public sealed class WatchSessionService : IWatchSessionService
             .Where(i => itemIds.Contains(i.Id))
             .ToListAsync(ct);
         var visible = items.Where(i => _libraries.CanSeeItem(user, i)).ToDictionary(i => i.Id);
+        sessions=await ContentPersonalScope.FilterSessionsAsync(_db,sessions,visible.Values,ct);
+        foreach(var item in visible.Values)MediaLibraryService.MaskUnauditedArt(_db,item);
 
         // 条目级度量（播放次数、最远/离开比例、拖动、划水）取状态表而不是窗口内的会话：
         // 它们是「这部片我看成什么样了」，切 7 天 / 30 天不该让续播点和划水判定跟着变。
@@ -259,7 +280,7 @@ public sealed class WatchSessionService : IWatchSessionService
             .GroupBy(s => s.ItemId)
             .Select(g =>
             {
-                var state = states.GetValueOrDefault(g.Key);
+                var state = ContentPersonalScope.Protected(_db,visible[g.Key])?null:states.GetValueOrDefault(g.Key);
                 return new WatchHistoryEntry
                 {
                     ItemId = g.Key,
@@ -302,12 +323,12 @@ public sealed class WatchSessionService : IWatchSessionService
 
         // 统计同样按可见性过滤：别人库里的会话不该出现在我的时长曲线里
         var itemIds = sessions.Select(s => s.ItemId).Distinct().ToList();
-        var visible = itemIds.Count == 0
+        var visibleItems = itemIds.Count == 0
             ? []
             : (await _db.MediaItems.AsNoTracking().Where(i => itemIds.Contains(i.Id)).ToListAsync(ct))
-                .Where(i => _libraries.CanSeeItem(user, i))
-                .Select(i => i.Id)
-                .ToHashSet();
+                .Where(i => _libraries.CanSeeItem(user, i)).ToList();
+        sessions=await ContentPersonalScope.FilterSessionsAsync(_db,sessions,visibleItems,ct);
+        var visible=visibleItems.Select(i=>i.Id).ToHashSet();
 
         var perDay = sessions
             .Where(s => visible.Contains(s.ItemId))

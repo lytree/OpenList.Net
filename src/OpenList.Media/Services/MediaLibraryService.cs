@@ -564,10 +564,12 @@ public sealed class MediaLibraryService : IMediaLibraryService
         (!_db.FilterContentDisplay||!_db.ContentProtectedLibraries.Contains(library.Id)||_db.ContentReadableLibraries.Contains(library.Id));
 
     /// <summary>判断条目路径是否在用户根目录范围内（单用户产品下恒可见）。</summary>
-    public bool CanSeeItem(User user, MediaItem item) => item.AdditionalReadOnly
-        ? user.Id > 0 && user.Id == _db.ReadableAdditionalOwnerId && _db.FilterMediaDisplay &&
-            item.SourceRootGeneration is string generation && _db.ReadableAdditionalGenerations.Contains(generation)
-        : IsPathVisible(user, item.DirectoryPath);
+    public bool CanSeeItem(User user, MediaItem item) =>
+        (!_db.FilterContentDisplay||!_db.ContentProtectedLibraries.Contains(item.LibraryId)||_db.ContentReadableItems.Contains(item.Id)) &&
+        (item.AdditionalReadOnly
+            ? user.Id > 0 && user.Id == _db.ReadableAdditionalOwnerId && _db.FilterMediaDisplay &&
+                item.SourceRootGeneration is string generation && _db.ReadableAdditionalGenerations.Contains(generation)
+            : IsPathVisible(user,item.DirectoryPath));
 
     /// <summary>
     /// 条目级可见性：库可见性与路径可见性都要满足。

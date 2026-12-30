@@ -1,3 +1,6 @@
+using System.Data;
+using System.Data.Common;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using OpenList.Infrastructure.Data;
 using OpenList.Core.Interfaces;
@@ -33,6 +36,25 @@ public static class MediaEndpoints
 {
     /// <summary>注册 <c>/api/media</c> 路由组（整体需登录，只读浏览端点匿名，匿名是否放行看设置）。</summary>
     private static readonly object PublicationScopeKey=new();
+    private static bool IsAuditedPersonalRead(HttpRequest request)
+    {
+        var path=request.Path.Value??"";
+        var get=HttpMethods.IsGet(request.Method)||HttpMethods.IsHead(request.Method);
+        return get&&(path is "/api/media/favorites" or "/api/media/in-progress" or "/api/media/watch-later" or
+            "/api/media/flagged" or "/api/media/unseen" or "/api/media/taste" or "/api/media/watch/history" or
+            "/api/media/watch/stats" or "/api/media/playlists" ||
+            System.Text.RegularExpressions.Regex.IsMatch(path,@"^/api/media/(?:items/[0-9]+/(?:state|file-states)|files/[0-9]+/bookmarks|playlists/[0-9]+)$"))||
+            HttpMethods.IsPost(request.Method)&&path=="/api/media/items/states";
+    }
+
+    private static bool IsAuditedPersonalWrite(HttpRequest request)
+    {
+        var path=request.Path.Value??"";
+        return HttpMethods.IsPost(request.Method)&&(path is "/api/media/watch/report" or "/api/media/playlists" or
+            "/api/media/playlists/add"||System.Text.RegularExpressions.Regex.IsMatch(path,
+            @"^/api/media/(?:items/[0-9]+/(?:state|progress/clear)|files/[0-9]+/(?:state|bookmarks)|playlists/[0-9]+/(?:update|delete|items(?:/remove|/reorder)?))$"));
+    }
+
     private static bool IsAuditedContentRead(HttpRequest request)
     {
         var path=request.Path.Value??"";
@@ -71,14 +93,59 @@ public static class MediaEndpoints
         try{scope=await LibraryRootDraftEndpoints.CaptureContentReadScopeAsync(http.User.ToUser(),db,mount,http.RequestAborted);}
         catch(Exception ex) when(ex is not OperationCanceledException){return Results.Ok(Resp.Fail("content visibility unavailable",409));}
         if(scope.ProtectedLibraries.Length==0)return await next(context);
-        if(!IsAuditedContentRead(http.Request))return Results.Ok(Resp.Fail("content consumer not enabled",409));
+        var personalRead=IsAuditedPersonalRead(http.Request);
+        var personalWrite=IsAuditedPersonalWrite(http.Request);
+        if(!IsAuditedContentRead(http.Request)&&!personalRead&&!personalWrite)
+            return Results.Ok(Resp.Fail("content consumer not enabled",409));
+        if((personalRead||personalWrite)&&http.User.UserId() is not >0)
+            return Results.Unauthorized();
         db.FilterMediaDisplay=true;
         scope.Apply(db);
         http.Items[PublicationScopeKey]=scope;
+        if(personalWrite)return await RunContentPersonalWriteAsync(context,next,db,scope);
         var result=await next(context);
         if((http.Request.Path.Value??"").EndsWith("/stream",StringComparison.Ordinal))return result;
         if(!await VerifyContentReadBeforeBytesAsync(http))return Results.Ok(Resp.Fail("content visibility changed; refresh",409));
         return result;
+    }
+
+    // Every experimental personal write, including multi-SaveChanges playlist
+    // operations, is kept uncommitted until a fresh independent read of current
+    // source/ACL/publication evidence succeeds. A failed business response is
+    // rolled back too (e.g. create-list-and-add an inaccessible item).
+    private static async Task<object?> RunContentPersonalWriteAsync(EndpointFilterInvocationContext context,
+        EndpointFilterDelegate next,OpenListDbContext db,ContentReadScope prior)
+    {
+        var http=context.HttpContext;
+        try
+        {
+            await using var tx=await db.Database.BeginTransactionAsync(IsolationLevel.Serializable,http.RequestAborted);
+            var result=await next(context);
+            var response=result is IValueHttpResult value?value.Value:result;
+            if(response is not Resp business||business.Code!=RespCodes.Ok)
+            {
+                await tx.RollbackAsync(http.RequestAborted);db.ChangeTracker.Clear();
+                return result;
+            }
+            await using(var verification=http.RequestServices.GetRequiredService<IServiceScopeFactory>().CreateAsyncScope())
+            {
+                var fresh=await LibraryRootDraftEndpoints.CaptureContentReadScopeAsync(http.User.ToUser(),
+                    verification.ServiceProvider.GetRequiredService<OpenListDbContext>(),
+                    verification.ServiceProvider.GetRequiredService<MountService>(),http.RequestAborted);
+                if(fresh.Digest!=prior.Digest)
+                {
+                    await tx.RollbackAsync(http.RequestAborted);db.ChangeTracker.Clear();
+                    return Results.Ok(Resp.Fail("content visibility changed; refresh",409));
+                }
+            }
+            await tx.CommitAsync(http.RequestAborted);
+            return result;
+        }
+        catch(Exception ex) when(ex is DbException or DbUpdateException or InvalidOperationException)
+        {
+            db.ChangeTracker.Clear();
+            return Results.Ok(Resp.Fail("content visibility or personal state changed; refresh",409));
+        }
     }
 
     public static IEndpointRouteBuilder MapMediaApi(this IEndpointRouteBuilder app)
@@ -122,6 +189,13 @@ public static class MediaEndpoints
                 var personalWrite = post && (route == "/api/media/watch/report" ||
                     System.Text.RegularExpressions.Regex.IsMatch(route, @"^/api/media/(?:items/[0-9]+/(?:state|progress/clear)|files/[0-9]+/state)$"));
                 var db = http.RequestServices.GetService<OpenListDbContext>();
+                // Additional sources for the newly audited personal routes are
+                // only exposed inside the explicit isolated content experiment.
+                if(db?.FilterContentDisplay==true)
+                {
+                    read|=IsAuditedPersonalRead(http.Request);
+                    personalWrite|=IsAuditedPersonalWrite(http.Request);
+                }
                 var mount = http.RequestServices.GetService<MountService>();
                 var maintenance = http.RequestServices.GetService<IOperationMaintenanceGate>();
                 if ((read || query || personalWrite) && db is not null && mount is not null && maintenance is not null)

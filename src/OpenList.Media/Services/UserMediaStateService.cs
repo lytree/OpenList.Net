@@ -102,7 +102,7 @@ public sealed class UserMediaStateService : IUserMediaStateService
         {
             state.Watched = watched;
             List<long> fileIds;
-            if (item.AdditionalReadOnly)
+            if (item.AdditionalReadOnly || ContentPersonalScope.Protected(_db,item))
             {
                 var current = await _libraries.ListItemFilesAsync(itemId, user, ct);
                 if (current.Code != 200 || current.Data == null)
@@ -117,6 +117,11 @@ public sealed class UserMediaStateService : IUserMediaStateService
                 .ToDictionaryAsync(f => f.FileId, ct);
             foreach (var id in fileIds)
             {
+                if(ContentPersonalScope.Protected(_db,item)&&existing.TryGetValue(id,out var former)&&former.ItemId!=itemId)
+                {
+                    _db.ChangeTracker.Clear();
+                    return Resp<UserMediaState>.Fail("file state source changed",409);
+                }
                 var file = UserMediaFileStateService.Fold(_db, existing.GetValueOrDefault(id), user.Id,
                     itemId, id, 0, null, watched, _time.GetUtcNow());
                 file.Watched = watched;
@@ -183,9 +188,11 @@ public sealed class UserMediaStateService : IUserMediaStateService
 
         var p = Math.Max(1, page);
         var size = Math.Clamp(perPage, 1, 200);
+        var pageItems=unseen.Skip((p - 1) * size).Take(size).ToList();
+        foreach(var item in pageItems)MediaLibraryService.MaskUnauditedArt(_db,item);
         return Resp<PageResp<MediaItem>>.Ok(new PageResp<MediaItem>
         {
-            Content = unseen.Skip((p - 1) * size).Take(size).ToList(),
+            Content = pageItems,
             Total = unseen.Count,
         });
     }
@@ -204,6 +211,7 @@ public sealed class UserMediaStateService : IUserMediaStateService
             .Where(s => s.UserId == user.Id)
             .ToListAsync(ct);
 
+        sessions=await ContentPersonalScope.FilterSessionsAsync(_db,sessions,rows.Select(r=>r.Item),ct);
         var cutoff = TasteWindow.Cutoff(days, _time.GetUtcNow());
         var sessionWindows = sessions
             .GroupBy(s => s.ItemId)
@@ -231,7 +239,7 @@ public sealed class UserMediaStateService : IUserMediaStateService
             TotalWatchSeconds = visible.Sum(r =>
                 sessionWindows.TryGetValue(r.Item.Id, out var w) && w.HasAny
                     ? w.WatchedSeconds
-                    : r.State.ProgressSeconds),
+                    : ContentPersonalScope.Protected(_db,r.Item)?0:r.State.ProgressSeconds),
         };
 
         // 类型权重：收藏 +2、看过 +1、高分（≥8）+2。
@@ -273,7 +281,7 @@ public sealed class UserMediaStateService : IUserMediaStateService
                 {
                     PersonId = g.Key.Id,
                     Name = g.Key.Name,
-                    ProfilePath = g.Key.ProfilePath,
+                    ProfilePath = _db.FilterContentDisplay?null:g.Key.ProfilePath,
                     Weight = g.Sum(x => itemWeights.GetValueOrDefault(x.ItemId)),
                 })
                 .OrderByDescending(p => p.Weight)
@@ -302,9 +310,11 @@ public sealed class UserMediaStateService : IUserMediaStateService
         var visible = items.Where(i => _libraries.CanSeeItem(user, i)).ToList();
         var p = Math.Max(1, page);
         var size = Math.Clamp(perPage, 1, 200);
+        var pageItems=visible.Skip((p - 1) * size).Take(size).ToList();
+        foreach(var item in pageItems)MediaLibraryService.MaskUnauditedArt(_db,item);
         return Resp<PageResp<MediaItem>>.Ok(new PageResp<MediaItem>
         {
-            Content = visible.Skip((p - 1) * size).Take(size).ToList(),
+            Content = pageItems,
             Total = visible.Count,
         });
     }

@@ -49,7 +49,7 @@ public sealed class UserMediaFileStateService : IUserMediaFileStateService
         var states = await _db.UserMediaFileStates.AsNoTracking()
             .Where(s => s.UserId == user.Id && s.ItemId == itemId)
             .ToListAsync(ct);
-        if (item.AdditionalReadOnly)
+        if (item.AdditionalReadOnly || ContentPersonalScope.Protected(_db,item))
         {
             if (!await _libraries.CanSeeItemAsync(user, item, ct))
                 return Resp<List<UserMediaFileState>>.Fail("item not found", RespCodes.NotFound);
@@ -75,7 +75,7 @@ public sealed class UserMediaFileStateService : IUserMediaFileStateService
 
         var item = await _db.MediaItems.AsNoTracking().FirstOrDefaultAsync(i => i.Id == file.ItemId, ct);
         if (item is null) return Resp<UserMediaFileState>.Fail("item not found", RespCodes.NotFound);
-        if (item.AdditionalReadOnly)
+        if (item.AdditionalReadOnly || ContentPersonalScope.Protected(_db,item))
         {
             var current = await _libraries.ListItemFilesAsync(item.Id, user, ct);
             if (current.Code != 200 || current.Data?.Any(f => f.Id == fileId) != true)
@@ -93,6 +93,8 @@ public sealed class UserMediaFileStateService : IUserMediaFileStateService
 
         var state = await _db.UserMediaFileStates
             .FirstOrDefaultAsync(s => s.UserId == user.Id && s.FileId == fileId, ct);
+        if(ContentPersonalScope.Protected(_db,item)&&state!=null&&state.ItemId!=file.ItemId)
+            return Resp<UserMediaFileState>.Fail("file state source changed",409);
         state ??= AddNew(_db, user.Id, file.ItemId, fileId);
 
         // 显式写回是「整段覆盖」语义：传了才改，没传保持原值。

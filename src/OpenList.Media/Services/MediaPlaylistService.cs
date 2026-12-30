@@ -60,6 +60,11 @@ public sealed class MediaPlaylistService : IMediaPlaylistService
             .OrderBy(i => i.PlaylistId).ThenBy(i => i.Position)
             .Select(i => new { i.PlaylistId, i.ItemId })
             .ToListAsync(ct);
+        if(_db.FilterContentDisplay)
+        {
+            var allowed=await VisibleIdsAsync(members.Select(m=>m.ItemId),user,ct);
+            members=members.Where(m=>allowed.Contains(m.ItemId)).ToList();
+        }
         var grouped = members
             .GroupBy(m => m.PlaylistId)
             .ToDictionary(g => g.Key, g => g.Select(x => x.ItemId).ToList());
@@ -78,7 +83,7 @@ public sealed class MediaPlaylistService : IMediaPlaylistService
                     {
                         Id = i.Id,
                         Title = i.Title,
-                        PosterPath = i.PosterPath,
+                        PosterPath = _db.FilterContentDisplay&&_db.ContentProtectedLibraries.Contains(i.LibraryId)?null:i.PosterPath,
                     })
                     .ToListAsync(ct))
                 .ToDictionary(p => p.Id);
@@ -166,6 +171,11 @@ public sealed class MediaPlaylistService : IMediaPlaylistService
 
         var itemIds = await _db.MediaPlaylistItems.AsNoTracking()
             .Where(i => i.PlaylistId == id).OrderBy(i => i.Position).Select(i => i.ItemId).ToListAsync(ct);
+        if(_db.FilterContentDisplay)
+        {
+            var allowed=await VisibleIdsAsync(itemIds,user,ct);
+            itemIds=itemIds.Where(allowed.Contains).ToList();
+        }
         return Resp<MediaPlaylistSummary>.Ok(ToSummary(playlist, itemIds));
     }
 
@@ -191,6 +201,8 @@ public sealed class MediaPlaylistService : IMediaPlaylistService
         var item = await _db.MediaItems.AsNoTracking().FirstOrDefaultAsync(i => i.Id == itemId, ct);
         if (item is null) return Resp<MediaPlaylistDetail>.Fail("item not found", RespCodes.NotFound);
         if (!_libraries.CanSeeItem(user, item)) return Resp<MediaPlaylistDetail>.Fail("permission denied", 403);
+        if(_db.FilterContentDisplay&&!await _libraries.CanSeeItemAsync(user,item,ct))
+            return Resp<MediaPlaylistDetail>.Fail("item not found",RespCodes.NotFound);
 
         var exists = await _db.MediaPlaylistItems.AnyAsync(i => i.PlaylistId == id && i.ItemId == itemId, ct);
         if (!exists)
@@ -218,6 +230,8 @@ public sealed class MediaPlaylistService : IMediaPlaylistService
         var playlist = await FindOwnedAsync(id, user.Id, ct);
         if (playlist is null) return Resp<MediaPlaylistDetail>.Fail("playlist not found", RespCodes.NotFound);
 
+        if(_db.FilterContentDisplay&&!(await VisibleIdsAsync([itemId],user,ct)).Contains(itemId))
+            return Resp<MediaPlaylistDetail>.Fail("item not found",RespCodes.NotFound);
         var member = await _db.MediaPlaylistItems
             .FirstOrDefaultAsync(i => i.PlaylistId == id && i.ItemId == itemId, ct);
         if (member is null) return Resp<MediaPlaylistDetail>.Ok(await BuildDetailAsync(playlist, user, ct));
@@ -243,8 +257,24 @@ public sealed class MediaPlaylistService : IMediaPlaylistService
         var current = members.OrderBy(m => m.Position).Select(m => m.ItemId).ToList();
 
         // 只认确实在列表里的 id；重复项只取第一次出现。
-        var wanted = itemIds.Where(x => current.Contains(x)).Distinct().ToList();
-        var ordered = wanted.Concat(current.Where(x => !wanted.Contains(x))).ToList();
+        List<long> ordered;
+        if(_db.FilterContentDisplay)
+        {
+            // Reorder only the currently visible slots. Hidden members keep
+            // their exact ordinal and are never returned or removed by guessing.
+            var allowed=await VisibleIdsAsync(current,user,ct);
+            if(itemIds.Any(i=>!allowed.Contains(i)))
+                return Resp<MediaPlaylistDetail>.Fail("item not found",RespCodes.NotFound);
+            var wanted=itemIds.Distinct().ToList();
+            var visibleOrder=wanted.Concat(current.Where(i=>allowed.Contains(i)&&!wanted.Contains(i))).ToArray();
+            int index=0;
+            ordered=current.Select(i=>allowed.Contains(i)?visibleOrder[index++]:i).ToList();
+        }
+        else
+        {
+            var wanted=itemIds.Where(x=>current.Contains(x)).Distinct().ToList();
+            ordered=wanted.Concat(current.Where(x=>!wanted.Contains(x))).ToList();
+        }
 
         // 先整体挪到高位区间：直接原位赋值会撞上 UNIQUE(PlaylistId, Position)。
         var byItem = members.ToDictionary(m => m.ItemId);
@@ -255,6 +285,14 @@ public sealed class MediaPlaylistService : IMediaPlaylistService
         await _db.SaveChangesAsync(ct);
 
         return Resp<MediaPlaylistDetail>.Ok(await BuildDetailAsync(playlist, user, ct));
+    }
+
+    private async Task<HashSet<long>> VisibleIdsAsync(IEnumerable<long> ids,User user,CancellationToken ct)
+    {
+        var requested=ids.Distinct().ToArray();
+        if(requested.Length==0)return [];
+        var rows=await _db.MediaItems.AsNoTracking().Where(i=>requested.Contains(i.Id)).ToListAsync(ct);
+        return rows.Where(i=>_libraries.CanSeeItem(user,i)).Select(i=>i.Id).ToHashSet();
     }
 
     /// <summary>按 id 取列表并校验归属；不属于该用户时返回 null。</summary>
@@ -291,6 +329,7 @@ public sealed class MediaPlaylistService : IMediaPlaylistService
         var items = await _db.MediaItems.AsNoTracking()
             .Where(i => itemIds.Contains(i.Id))
             .ToListAsync(ct);
+        foreach(var item in items)MediaLibraryService.MaskUnauditedArt(_db,item);
         var byId = items.ToDictionary(i => i.Id);
 
         return new MediaPlaylistDetail
