@@ -303,6 +303,7 @@ public sealed class MediaLibraryService : IMediaLibraryService
             q = q.Where(i => i.Year.HasValue && yearFilter.Contains(i.Year.Value));
         async Task Decorate(List<MediaItem> page)
         {
+            foreach(var item in page) MaskUnauditedArt(_db,item);
             if (profile is null || page.Count == 0) return;
             var template = LibraryExtraction.Preferences(profile).Card;
             var keys = rules.Where(r => r.Visible && r.Placement is "card" or "both").Select(r => r.Key).ToArray();
@@ -490,7 +491,16 @@ public sealed class MediaLibraryService : IMediaLibraryService
         // 猜 id 的枚举者就能据此把私有库的规模摸出来（与图片端点同一口径）。
         if (!await CanSeeItemAsync(user, item, ct))
             return Resp<MediaItem>.Fail("item not found", RespCodes.NotFound);
+        MaskUnauditedArt(_db,item);
         return Resp<MediaItem>.Ok(item);
+    }
+
+    // Art consumers and signed image URLs are not yet audited for publication.
+    // Only the experimental protected DTO is masked; legacy stays unchanged.
+    internal static void MaskUnauditedArt(OpenListDbContext db,MediaItem item)
+    {
+        if(!db.FilterContentDisplay||!db.ContentProtectedLibraries.Contains(item.LibraryId))return;
+        item.PosterPath=null;item.BackdropPath=null;
     }
 
     /// <inheritdoc />
@@ -550,7 +560,8 @@ public sealed class MediaLibraryService : IMediaLibraryService
     /// 从任何一条聚合口径里看到私有库的影子（例如「题材计数里多出 12 条私有条目」）。
     /// </para>
     /// </summary>
-    public bool CanSeeLibrary(User user, MediaLibrary library) => !library.Private || user.Id != 0;
+    public bool CanSeeLibrary(User user, MediaLibrary library) => (!library.Private || user.Id != 0) &&
+        (!_db.FilterContentDisplay||!_db.ContentProtectedLibraries.Contains(library.Id)||_db.ContentReadableLibraries.Contains(library.Id));
 
     /// <summary>判断条目路径是否在用户根目录范围内（单用户产品下恒可见）。</summary>
     public bool CanSeeItem(User user, MediaItem item) => item.AdditionalReadOnly
@@ -568,6 +579,8 @@ public sealed class MediaLibraryService : IMediaLibraryService
     /// </summary>
     public async Task<bool> CanSeeItemAsync(User user, MediaItem item, CancellationToken ct = default)
     {
+        if (_db.FilterContentDisplay && _db.ContentProtectedLibraries.Contains(item.LibraryId) &&
+            !_db.ContentReadableItems.Contains(item.Id)) return false;
         if (item.AdditionalReadOnly) return await LibraryRootDraftEndpoints.CanReadCanonicalItemAsync(item, user.Id, _db, _mounts, ct);
         if (!IsPathVisible(user, item.DirectoryPath)) return false;
         if (_db.FilterMediaDisplay)

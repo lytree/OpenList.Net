@@ -1,5 +1,8 @@
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using OpenList.Media.Endpoints;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -16,6 +19,9 @@ namespace OpenList.Tests;
 /// </summary>
 public sealed class TestWebAppFactory : WebApplicationFactory<Program>
 {
+    private readonly bool _contentRuntime;
+    public TestWebAppFactory() { }
+    internal TestWebAppFactory(bool contentRuntime) { _contentRuntime=contentRuntime; }
     private readonly string _tempDir = Path.Combine(Path.GetTempPath(), "OpenListTest_" + Guid.NewGuid().ToString("N"));
     private readonly string _dbFile = Path.Combine(Path.GetTempPath(), "OpenListTest_" + Guid.NewGuid().ToString("N") + ".db");
 
@@ -30,6 +36,8 @@ public sealed class TestWebAppFactory : WebApplicationFactory<Program>
         Environment.SetEnvironmentVariable("OpenList__FTP__Enable", "false");
         Environment.SetEnvironmentVariable("OpenList__SFTP__Enable", "false");
 
+        if(_contentRuntime)
+            builder.ConfigureTestServices(s=>s.Replace(ServiceDescriptor.Singleton(new ContentPublicationRuntime(true))));
         builder.UseEnvironment("Development");
         builder.UseDefaultServiceProvider(o =>
         {

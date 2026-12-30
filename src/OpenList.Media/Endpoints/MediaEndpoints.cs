@@ -32,9 +32,60 @@ namespace OpenList.Media.Endpoints;
 public static class MediaEndpoints
 {
     /// <summary>注册 <c>/api/media</c> 路由组（整体需登录，只读浏览端点匿名，匿名是否放行看设置）。</summary>
+    private static readonly object PublicationScopeKey=new();
+    private static bool IsAuditedContentRead(HttpRequest request)
+    {
+        var path=request.Path.Value??"";
+        var get=HttpMethods.IsGet(request.Method)||HttpMethods.IsHead(request.Method);
+        return get&&(path is "/api/media/items" or "/api/media/libraries" or "/api/media/home" or
+            "/api/media/stats" or "/api/media/facets" or "/api/media/search" ||
+            System.Text.RegularExpressions.Regex.IsMatch(path,@"^/api/media/(?:items/[0-9]+(?:/files|/stream)?|libraries/[0-9]+)$"))||
+            HttpMethods.IsPost(request.Method)&&path=="/api/media/items/query";
+    }
+
+    internal static async Task<bool> VerifyContentReadBeforeBytesAsync(HttpContext http)
+    {
+        if(!http.Items.TryGetValue(PublicationScopeKey,out var value)||value is not ContentReadScope prior)return true;
+        try
+        {
+            var next=await LibraryRootDraftEndpoints.CaptureContentReadScopeAsync(http.User.ToUser(),
+                http.RequestServices.GetRequiredService<OpenListDbContext>(),http.RequestServices.GetRequiredService<MountService>(),http.RequestAborted);
+            return next.Digest==prior.Digest;
+        }
+        catch(Exception ex) when (ex is not OperationCanceledException){return false;}
+    }
+
+    private static async ValueTask<object?> ContentPublicationFilterAsync(EndpointFilterInvocationContext context,EndpointFilterDelegate next)
+    {
+        var http=context.HttpContext;
+        var gate=http.RequestServices.GetService<ContentPublicationRuntime>();
+        if(gate?.IsolatedEnabled!=true||http.Request.Path.StartsWithSegments("/api/media/manage"))
+            return await next(context);
+        var db=http.RequestServices.GetRequiredService<OpenListDbContext>();
+        var mount=http.RequestServices.GetRequiredService<MountService>();
+        var maintenance=http.RequestServices.GetRequiredService<IOperationMaintenanceGate>();
+        using var permit=maintenance.TryEnterBackgroundOperation();
+        using var lease=permit==null?null:MediaRootOwnershipLease.TryRead(db);
+        if(lease==null)return Results.Ok(Resp.Fail("content visibility unavailable",409));
+        ContentReadScope scope;
+        try{scope=await LibraryRootDraftEndpoints.CaptureContentReadScopeAsync(http.User.ToUser(),db,mount,http.RequestAborted);}
+        catch(Exception ex) when(ex is not OperationCanceledException){return Results.Ok(Resp.Fail("content visibility unavailable",409));}
+        if(scope.ProtectedLibraries.Length==0)return await next(context);
+        if(!IsAuditedContentRead(http.Request))return Results.Ok(Resp.Fail("content consumer not enabled",409));
+        db.FilterMediaDisplay=true;
+        scope.Apply(db);
+        http.Items[PublicationScopeKey]=scope;
+        var result=await next(context);
+        if((http.Request.Path.Value??"").EndsWith("/stream",StringComparison.Ordinal))return result;
+        if(!await VerifyContentReadBeforeBytesAsync(http))return Results.Ok(Resp.Fail("content visibility changed; refresh",409));
+        return result;
+    }
+
     public static IEndpointRouteBuilder MapMediaApi(this IEndpointRouteBuilder app)
     {
         var g = app.MapGroup("/api/media").WithTags("Media").RequireAuthorization();
+
+        g.AddEndpointFilter(ContentPublicationFilterAsync);
 
         // 访客开关：关掉之后整个媒体域对未登录用户就是 401（含海报端点），
         // 前端路由守卫读同一个设置，两边口径一致。

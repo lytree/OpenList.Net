@@ -109,6 +109,8 @@ public static class BackupSchema
             ["media_content_draft_rules"] = 18,
             ["media_content_projections"] = 17,
             ["media_content_projection_rows"] = 18,
+            ["media_content_publications"] = 17,
+            ["media_content_published_rows"] = 18,
             ["media_library_root_drafts"] = 19,
             ["media_root_pilots"] = 20,
             ["media_root_pilot_files"] = 21,

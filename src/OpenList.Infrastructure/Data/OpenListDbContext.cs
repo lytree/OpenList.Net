@@ -69,6 +69,15 @@ public sealed class OpenListDbContext : DbContext
     public DbSet<MediaContentDraftRule> MediaContentDraftRules => Set<MediaContentDraftRule>();
     public DbSet<MediaContentProjection> MediaContentProjections => Set<MediaContentProjection>();
     public DbSet<MediaContentProjectionRow> MediaContentProjectionRows => Set<MediaContentProjectionRow>();
+    public DbSet<MediaContentPublication> MediaContentPublications => Set<MediaContentPublication>();
+    public DbSet<MediaContentPublishedRow> MediaContentPublishedRows => Set<MediaContentPublishedRow>();
+    // Request-scoped, never set for background management. The internal
+    // experimental consumer cannot be enabled by production configuration.
+    public bool FilterContentDisplay { get; set; }
+    public long[] ContentProtectedLibraries { get; set; } = [];
+    public long[] ContentReadableItems { get; set; } = [];
+    public long[] ContentReadableLibraries { get; set; } = [];
+    public long[] ContentReadableFiles { get; set; } = [];
     /// <summary>媒体库扫描历史表。</summary>
     public DbSet<MediaScanLog> MediaScanLogs => Set<MediaScanLog>();
     /// <summary>媒体条目表。</summary>
@@ -147,7 +156,7 @@ public sealed class OpenListDbContext : DbContext
         // Presentation only: dormant reserved roots cannot expose old/imported catalog
         // records. An unreserved draft does not change visibility. Preserve full index
         // for admin reconciliation, and keep metadata-only items visible.
-        b.Entity<MediaFile>().HasQueryFilter(f =>
+        b.Entity<MediaFile>().HasQueryFilter(f => (
             (f.SourceRootDraftId == null && f.SourceRootIdentity == null && f.SourceRootVersion == null &&
              f.SourceRootGeneration == null && (!FilterMediaDisplay ||
             (!MediaSuppressions.Any(s => s.FileId == f.Id && s.ItemId == f.ItemId) &&
@@ -163,8 +172,11 @@ public sealed class OpenListDbContext : DbContext
              !MediaSuppressions.Any(s => s.FileId == f.Id && s.ItemId == f.ItemId) &&
              MediaRootPilots.Any(p => p.DraftId == f.SourceRootDraftId && p.OwnerId == ReadableAdditionalOwnerId && p.Enabled &&
                  p.Generation == f.SourceRootGeneration && p.CanonicalGeneration == p.Generation &&
-                 p.ReservationIdentity == f.SourceRootIdentity && p.ReservationVersion == f.SourceRootVersion)));
-        b.Entity<MediaItem>().HasQueryFilter(i =>
+                 p.ReservationIdentity == f.SourceRootIdentity && p.ReservationVersion == f.SourceRootVersion))) &&
+            (!FilterContentDisplay ||
+             !MediaItems.IgnoreQueryFilters().Any(i => i.Id == f.ItemId && ContentProtectedLibraries.Contains(i.LibraryId)) ||
+             ContentReadableFiles.Contains(f.Id)));
+        b.Entity<MediaItem>().HasQueryFilter(i => (
             (i.SourceRootDraftId == null && i.SourceRootIdentity == null && i.SourceRootVersion == null &&
              i.SourceRootGeneration == null && (!i.Folded && (!FilterMediaDisplay ||
             (!MediaLibraryRootDrafts.Any(r =>
@@ -195,7 +207,8 @@ public sealed class OpenListDbContext : DbContext
              MediaFiles.IgnoreQueryFilters().Any(f => f.ItemId == i.Id && f.SourceRootDraftId == i.SourceRootDraftId &&
                  f.SourceRootIdentity == i.SourceRootIdentity && f.SourceRootVersion == i.SourceRootVersion &&
                  f.SourceRootGeneration == i.SourceRootGeneration &&
-                 !MediaSuppressions.Any(s => s.FileId == f.Id && s.ItemId == i.Id))));
+                 !MediaSuppressions.Any(s => s.FileId == f.Id && s.ItemId == i.Id)))) &&
+            (!FilterContentDisplay || !ContentProtectedLibraries.Contains(i.LibraryId) || ContentReadableItems.Contains(i.Id)));
         b.Entity<User>(e =>
         {
             e.ToTable(prefix + "users");

@@ -226,6 +226,23 @@ internal static class ClientMediaEndpoints
 
         var root = app.MapGroup("/jellyfin").AllowAnonymous();
         root.AddEndpointFilter(LogRequest);
+        root.AddEndpointFilter(async (context,next) =>
+        {
+            var services=context.HttpContext.RequestServices;
+            if(services.GetService<ContentPublicationRuntime>()?.IsolatedEnabled==true)
+            {
+                try
+                {
+                    var db=services.GetRequiredService<OpenListDbContext>();
+                    using var lease=MediaRootOwnershipLease.TryRead(db);
+                    if(lease==null||await db.MediaContentPublications.AsNoTracking()
+                        .AnyAsync(context.HttpContext.RequestAborted))return Results.StatusCode(503);
+                    return await next(context);
+                }
+                catch(Exception ex) when(ex is not OperationCanceledException){return Results.StatusCode(503);}
+            }
+            return await next(context);
+        });
 
         // ---- 公共端点（无需令牌）----
         root.MapGet("/System/Info/Public", () => Json(ServerInfo()));

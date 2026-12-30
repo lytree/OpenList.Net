@@ -76,6 +76,7 @@ public static class MediaModule
             return handler;
         });
 
+        services.AddSingleton(new OpenList.Media.Endpoints.ContentPublicationRuntime(false));
         services.AddScoped<IMediaLibraryService, MediaLibraryService>();
         services.AddScoped<IMediaCatalogService, MediaCatalogService>();
         services.AddScoped<IMediaMetadataService, MediaMetadataService>();

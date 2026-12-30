@@ -1,0 +1,229 @@
+using System.Data;
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using OpenList.Core.Models;
+using OpenList.Core.Security;
+using OpenList.Infrastructure.Data;
+using OpenList.Infrastructure.Services;
+using OpenList.Media.Domain;
+using OpenList.Media.Services;
+using OpenList.Vfs;
+
+namespace OpenList.Media.Endpoints;
+
+// No production config setting, constructor is internal, and the default
+// registration is disabled. Only isolated integration tests replace it.
+// No HTTP route can create or activate a publication.
+internal sealed record ContentPublicationRuntime(bool IsolatedEnabled);
+
+internal sealed record ContentReadScope(long[] ProtectedLibraries,long[] VisibleLibraries,long[] Items,long[] Files,string Digest)
+{
+    internal void Apply(OpenListDbContext db)
+    {
+        db.FilterContentDisplay=ProtectedLibraries.Length>0;
+        db.ContentProtectedLibraries=ProtectedLibraries;
+        db.ContentReadableItems=Items;
+        db.ContentReadableLibraries=VisibleLibraries;
+        db.ContentReadableFiles=Files;
+    }
+}
+
+internal static partial class LibraryRootDraftEndpoints
+{
+    private const int RuntimeMaxLibraries=64;
+    private const int RuntimeMaxFiles=1000; // actual file-stat proof budget in isolated rollout
+    private const int RuntimeMaxRows=20000;
+    private const int RuntimeMaxMetas=4096;
+
+    private static string PublicationDigest(MediaContentPublication header,MediaContentPublishedRow[] rows)
+        => Digest(JsonSerializer.Serialize(new {header.LibraryId,header.PublicationId,header.Revision,header.DraftRevision,
+            header.OwnerId,header.PrimaryIdentity,header.PrimaryVersion,header.SourceProof,header.ItemCount,header.FileCount,rows}));
+
+    private static long? SourceWriteTicks(MountService mount,string? path,long? size)
+    {
+        if(path==null||size==null||!MediaScanRootPlan.IsCanonicalPath(path)||
+            mount.FindDriverForPath(path)?.GetType().FullName!="OpenList.Drivers.Local.LocalDriver"||
+            !MediaCleanupService.NoLocalLink(mount,path,true))return null;
+        try
+        {
+            var upath=new UPath(path);
+            if(!mount.Root.FileExists(upath))return null;
+            var entry=mount.Root.GetFileEntry(upath);
+            return entry.Length==size?entry.LastWriteTime.ToUniversalTime().Ticks:null;
+        }
+        catch(IOException){return null;}
+        catch(UnauthorizedAccessException){return null;}
+        catch(NotSupportedException){return null;}
+    }
+
+    // Internal, initial-only freeze; deliberately no activation endpoint and
+    // no mutable pointer to a replaceable draft/candidate.
+    internal static async Task<string?> FreezeContentPublicationAsync(long owner,long id,string projectionId,
+        OpenListDbContext db,MountService mount,CancellationToken ct)
+    {
+        if(owner<=0||!Guid.TryParseExact(projectionId,"N",out _))return null;
+        using var roots=MediaRootOwnershipLease.TryWrite(db);
+        if(roots==null)return null;
+        using var lease=MediaLibraryLease.TryAcquire(db,id);
+        if(lease==null)return null;
+        await using var tx=await db.Database.BeginTransactionAsync(IsolationLevel.Serializable,ct);
+        try
+        {
+            if(await db.MediaContentPublications.AnyAsync(p=>p.LibraryId==id,ct))return null;
+            var prior=await db.MediaContentProjections.AsNoTracking().SingleOrDefaultAsync(p=>p.LibraryId==id,ct);
+            if(prior==null||prior.OwnerId!=owner||prior.ProjectionId!=projectionId||prior.FileCount>RuntimeMaxFiles)return null;
+            var build=await BuildProjectionAsync(owner,id,prior.DraftRevision,db,mount,ct);
+            if(build.Files>RuntimeMaxFiles||!await SnapshotMatchesAsync(prior,build,db,ct))return null;
+            var context=await GradeContextAsync(id,owner,db,mount,ct);
+            if(context==null||context.Incomplete||context.Draft?.Revision!=prior.DraftRevision)return null;
+            var items=await db.MediaItems.IgnoreQueryFilters().AsNoTracking().Where(i=>i.LibraryId==id)
+                .OrderBy(i=>i.Id).Select(i=>new ProjectionItem(i.Id,i.Revision,i.Folded,i.DirectoryPath,i.SourceRootDraftId,
+                    i.SourceRootIdentity,i.SourceRootVersion,i.SourceRootGeneration)).Take(ProjectionMaxItems+1).ToDictionaryAsync(i=>i.Id,ct);
+            var header=new MediaContentPublication{LibraryId=id,PublicationId=Guid.NewGuid().ToString("N"),Revision=1,
+                DraftRevision=prior.DraftRevision,OwnerId=owner,PrimaryIdentity=context.Library.RootIdentity,
+                PrimaryVersion=context.Library.RootVersion,SourceProof=GradeProofDigest(context),CreatedAt=DateTimeOffset.UtcNow,
+                ItemCount=build.Items,FileCount=build.Files};
+            var rows=new List<MediaContentPublishedRow>(build.Rows.Length);
+            foreach(var r in build.Rows)
+            {
+                if(!items.TryGetValue(r.ItemId,out var item)||item.Revision!=r.ItemRevision)return null;
+                var row=new MediaContentPublishedRow{LibraryId=id,ItemId=r.ItemId,FileId=r.FileId,ItemRevision=r.ItemRevision,
+                    FileRevision=r.FileRevision,Size=r.Size,RootDraftId=r.RootDraftId,RootIdentity=r.RootIdentity,
+                    RootVersion=r.RootVersion,Generation=r.Generation,Path=r.Path,Audience=r.Candidate};
+                if(r.FileId==0)
+                {
+                    row.Path=item.DirectoryPath;row.RootDraftId=item.RootDraftId;row.RootIdentity=item.RootIdentity;
+                    row.RootVersion=item.RootVersion;row.Generation=item.Generation;
+                }
+                else if(row.Audience!="blocked")
+                {
+                    row.SourceWriteTicksUtc=SourceWriteTicks(mount,row.Path,row.Size);
+                    if(row.SourceWriteTicksUtc==null)return null;
+                }
+                rows.Add(row);
+            }
+            var evidence=rows.ToArray();
+            header.EvidenceDigest=PublicationDigest(header,evidence);
+            db.MediaContentPublications.Add(header);
+            db.MediaContentPublishedRows.AddRange(evidence);
+            await db.SaveChangesAsync(ct);
+            var final=await BuildProjectionAsync(owner,id,prior.DraftRevision,db,mount,ct);
+            var verified=await GradeContextAsync(id,owner,db,mount,ct);
+            if(final.Fingerprint!=build.Fingerprint||verified==null||GradeProofDigest(verified)!=header.SourceProof||
+                evidence.Any(r=>r.FileId!=0&&r.Audience!="blocked"&&SourceWriteTicks(mount,r.Path,r.Size)!=r.SourceWriteTicksUtc))
+                return null;
+            await tx.CommitAsync(ct);
+            return header.PublicationId;
+        }
+        catch(GradeFault){return null;}
+        catch(DbUpdateException){return null;}
+    }
+
+    private static bool AudienceAllows(string audience,User user)=>audience=="public"||
+        audience=="authenticated"&&user.Id>0;
+
+    private static bool ItemMatches(MediaContentPublishedRow row,ProjectionItem item)=>
+        row.FileId==0&&row.ItemRevision==item.Revision&&row.Path==item.DirectoryPath&&
+        row.RootDraftId==item.RootDraftId&&row.RootIdentity==item.RootIdentity&&row.RootVersion==item.RootVersion&&
+        row.Generation==item.Generation&&!item.Folded;
+
+    private static bool FileMatches(MediaContentPublishedRow row,GradeFile file,GradeRoot root,ProjectionItem item)=>
+        row.FileId==file.Id&&row.ItemId==file.ItemId&&row.ItemRevision==item.Revision&&row.FileRevision==file.Revision&&
+        row.Path==file.Path&&row.Size==file.Size&&file.Availability==MediaAvailability.Available&&
+        row.RootDraftId==root.DraftId&&row.RootIdentity==root.Identity&&row.RootVersion==root.Version&&row.Generation==root.Generation&&
+        (root.DraftId==0?file.RootDraftId==null&&file.RootIdentity==null&&file.RootVersion==null&&file.Generation==null:
+            file.RootDraftId==root.DraftId&&file.RootIdentity==root.Identity&&file.RootVersion==root.Version&&file.Generation==root.Generation);
+
+    // Reassess the publication against the current source, indexed membership,
+    // exact file stamp, library ceiling, and live resource meta ACL.
+    internal static async Task<ContentReadScope> CaptureContentReadScopeAsync(User user,OpenListDbContext db,
+        MountService mount,CancellationToken ct)
+    {
+        var pubs=await db.MediaContentPublications.AsNoTracking().OrderBy(p=>p.LibraryId).Take(RuntimeMaxLibraries+1).ToArrayAsync(ct);
+        if(pubs.Length>RuntimeMaxLibraries||pubs.Sum(p=>(long)Math.Max(0,p.FileCount))>RuntimeMaxFiles||pubs.Sum(p=>(long)Math.Max(0,p.ItemCount)+Math.Max(0,p.FileCount))>RuntimeMaxRows)
+            throw new InvalidOperationException("content publication scope exceeds rollout limits");
+        var libs=pubs.Select(p=>p.LibraryId).ToArray();
+        if(libs.Length==0)return new(libs,[],[],[],"none");
+        var metas=await db.Metas.AsNoTracking().OrderBy(m=>m.Id).Take(RuntimeMaxMetas+1).ToArrayAsync(ct);
+        if(metas.Length>RuntimeMaxMetas)throw new InvalidOperationException("resource ACL scope exceeds rollout limits");
+        // Do not infer access from a failed meta read. This direct DB query
+        // deliberately avoids FileAccessService's empty-list fault fallback.
+        bool ResourceAllows(string path)=>MediaScanRootPlan.IsCanonicalPath(path)&&
+            MetaAccess.CanAccess(user,MetaAccess.FindNearest(metas,path),path,null);
+        if(user.Disabled||user.Id<0||(user.Id>0&&!await db.Users.AsNoTracking().AnyAsync(u=>u.Id==user.Id&&!u.Disabled,ct)))
+            return new(libs,[],[],[],"denied");
+        var visibleLibraries=new HashSet<long>();
+        var readableItems=new HashSet<long>();
+        var readableFiles=new HashSet<long>();
+        var readable=await MediaRootReadScope.CaptureAsync(db,mount,ct);
+        foreach(var pub in pubs)
+        {
+            if(pub.OwnerId<=0||pub.PrimaryVersion<=0||pub.Revision!=1||pub.ItemCount<0||pub.FileCount<0||
+                pub.ItemCount>ProjectionMaxItems||pub.FileCount>RuntimeMaxFiles)continue;
+            GradeContext? context;
+            try{context=await GradeContextAsync(pub.LibraryId,pub.OwnerId,db,mount,ct);}
+            catch(GradeFault){continue;}
+            if(context==null||context.Incomplete||context.Library.RootIdentity!=pub.PrimaryIdentity||
+                context.Library.RootVersion!=pub.PrimaryVersion||GradeProofDigest(context)!=pub.SourceProof||
+                (context.Library.Private&&user.Id==0)||!ResourceAllows(context.Library.Path))continue;
+            var snapshot=await db.MediaContentPublishedRows.AsNoTracking().Where(r=>r.LibraryId==pub.LibraryId)
+                .OrderBy(r=>r.ItemId).ThenBy(r=>r.FileId).Take(pub.ItemCount+pub.FileCount+1).ToArrayAsync(ct);
+            if(snapshot.Length!=pub.ItemCount+pub.FileCount||snapshot.Count(r=>r.FileId==0)!=pub.ItemCount||
+                PublicationDigest(pub,snapshot)!=pub.EvidenceDigest)continue;
+            var items=await db.MediaItems.IgnoreQueryFilters().AsNoTracking().Where(i=>i.LibraryId==pub.LibraryId)
+                .OrderBy(i=>i.Id).Select(i=>new ProjectionItem(i.Id,i.Revision,i.Folded,i.DirectoryPath,i.SourceRootDraftId,
+                    i.SourceRootIdentity,i.SourceRootVersion,i.SourceRootGeneration)).Take(ProjectionMaxItems+1).ToArrayAsync(ct);
+            if(items.Length>ProjectionMaxItems)continue;
+            var files=await (from f in db.MediaFiles.IgnoreQueryFilters().AsNoTracking()
+                             join i in db.MediaItems.IgnoreQueryFilters().AsNoTracking() on f.ItemId equals i.Id
+                             where i.LibraryId==pub.LibraryId orderby f.Id
+                             select new GradeFile(f.Id,f.ItemId,f.Path,f.Revision,f.Size,f.Availability,f.SourceRootDraftId,
+                                 f.SourceRootIdentity,f.SourceRootVersion,f.SourceRootGeneration))
+                .Take(RuntimeMaxFiles+1).ToArrayAsync(ct);
+            if(files.Length>RuntimeMaxFiles)continue;
+            var suppressions=await (from h in db.MediaSuppressions.AsNoTracking()
+                                    join f in db.MediaFiles.IgnoreQueryFilters().AsNoTracking() on h.FileId equals f.Id
+                                    join i in db.MediaItems.IgnoreQueryFilters().AsNoTracking() on f.ItemId equals i.Id
+                                    where i.LibraryId==pub.LibraryId&&h.ItemId==i.Id
+                                    select h.FileId).Take(RuntimeMaxFiles+1).ToArrayAsync(ct);
+            if(suppressions.Length>RuntimeMaxFiles)continue;
+            var hidden=suppressions.ToHashSet();
+            var currentByItem=files.ToLookup(f=>f.ItemId);
+            var frozenByItem=snapshot.ToLookup(r=>r.ItemId);
+            foreach(var item in items)
+            {
+                var frozen=frozenByItem[item.Id].ToArray();
+                var itemRow=frozen.SingleOrDefault(r=>r.FileId==0);
+                if(itemRow==null||!ItemMatches(itemRow,item)||!AudienceAllows(itemRow.Audience,user)||
+                    !ResourceAllows(item.DirectoryPath))continue;
+                var draftId=item.RootDraftId.GetValueOrDefault();
+                var source=context.Roots.SingleOrDefault(r=>r.DraftId==draftId);
+                if(source==null||(draftId==0?
+                    item.RootIdentity!=null||item.RootVersion!=null||item.Generation!=null||
+                        !readable.AllowsOwnedMetadata(pub.LibraryId,item.DirectoryPath):
+                    user.Id!=pub.OwnerId||item.RootIdentity!=source.Identity||item.RootVersion!=source.Version||
+                        item.Generation!=source.Generation||!MediaScanRootPlan.Contains(source.Path,item.DirectoryPath)))continue;
+                var current=currentByItem[item.Id].ToArray();
+                var frozenFiles=frozen.Where(r=>r.FileId!=0).ToDictionary(r=>r.FileId);
+                if(current.Length==0||current.Length!=frozenFiles.Count)continue;
+                bool allowed=true;
+                foreach(var file in current)
+                {
+                    if(!frozenFiles.TryGetValue(file.Id,out var row)||!FileMatches(row,file,source,item)||
+                        !AudienceAllows(row.Audience,user)||hidden.Contains(file.Id)||!ResourceAllows(file.Path)||
+                        !MediaScanRootPlan.Contains(source.Path,file.Path)||
+                        (draftId==0&&!readable.AllowsOwnedFile(pub.LibraryId,file.Path))||
+                        row.SourceWriteTicksUtc==null||SourceWriteTicks(mount,file.Path,file.Size)!=row.SourceWriteTicksUtc)
+                    {allowed=false;break;}
+                }
+                if(!allowed)continue;
+                visibleLibraries.Add(pub.LibraryId);
+                readableItems.Add(item.Id);
+                foreach(var file in current)readableFiles.Add(file.Id);
+            }
+        }
+        var ids=readableItems.Order().ToArray();var fs=readableFiles.Order().ToArray();
+        var visible=visibleLibraries.Order().ToArray();
+        return new(libs,visible,ids,fs,Digest(JsonSerializer.Serialize(new {pubs=pubs.Select(p=>new {p.LibraryId,p.PublicationId,p.EvidenceDigest}),visible,ids,fs})));
+    }
+}

@@ -99,7 +99,7 @@ public sealed class MediaCatalogService : IMediaCatalogService
                 Id = p.Id,
                 Name = p.Name,
                 TmdbId = p.TmdbId,
-                ProfilePath = p.ProfilePath,
+                ProfilePath = _db.FilterContentDisplay ? null : p.ProfilePath,
                 ItemCount = aggregate[p.Id].ItemCount,
                 Roles = aggregate[p.Id].Roles,
             })
@@ -342,7 +342,7 @@ public sealed class MediaCatalogService : IMediaCatalogService
                 Id = p.Id,
                 Name = p.Name,
                 TmdbId = p.TmdbId,
-                ProfilePath = p.ProfilePath,
+                ProfilePath = _db.FilterContentDisplay ? null : p.ProfilePath,
                 ItemCount = aggregate[p.Id].Count,
                 Roles = aggregate[p.Id].Roles,
             })
@@ -542,6 +542,7 @@ public sealed class MediaCatalogService : IMediaCatalogService
         var query = _db.MediaItems.AsNoTracking();
         if (libraryId is not null) query = query.Where(i => i.LibraryId == libraryId);
         var items = await query.ToListAsync(ct);
+        foreach(var item in items)MediaLibraryService.MaskUnauditedArt(_db,item);
 
         var visibleLibIds = (await LoadVisibleLibrariesAsync(user, ct)).Select(l => l.Id).ToHashSet();
         return items
