@@ -43,6 +43,8 @@ public static class MediaEndpoints
             if ((!path.StartsWithSegments("/api/media/manage") && HttpMethods.IsGet(http.Request.Method) && !path.StartsWithSegments("/api/media/libraries"))
                 || path.StartsWithSegments("/api/media/manage/review/queue")
                 || path.StartsWithSegments("/api/media/manage/tasks/scrape")
+                || (HttpMethods.IsGet(http.Request.Method) && (path.StartsWithSegments("/api/media/manage/scrape")
+                    || path.StartsWithSegments("/api/media/manage/rss")))
                 || path.StartsWithSegments("/api/media/items/query")
                 || path.StartsWithSegments("/api/media/playback"))
             {
@@ -71,7 +73,6 @@ public static class MediaEndpoints
         g.MapCatalogEndpoints();   // facets / stats / home / persons
         g.MapCatalogBatch();
         g.MapFollowEndpoints();    // 关注更新流 / 想看 / 下载
-        g.MapRssEndpoints();       // RSS 订阅入库（0.9.4）
         g.MapResourceSearchEndpoints(); // 找资源：按关键词搜索引站
         g.MapMediaBridge();
         g.MapMediaManagement();    // canonical administrator routes

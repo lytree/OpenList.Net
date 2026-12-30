@@ -706,7 +706,7 @@ export default defineComponent({
 
     // 刮削已收口到管理台（`/@manage/media-items`）：客户访问界面只负责看和播，
     // 元数据维护是管理动作。需要恢复时把这块 state / 函数与下面对应按钮一并加回，
-    // `ScrapeDialog` 与 `/media/items/{id}/scrape` 接口都还在。
+    // `ScrapeDialog` 与 `/media/manage/scrape/items/{id}/run` 接口都还在。
 
     // ---- 加入播放列表 ------------------------------------------------------
 

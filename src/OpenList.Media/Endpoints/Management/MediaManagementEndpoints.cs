@@ -18,6 +18,8 @@ internal static class MediaManagementEndpoints
         organize.MapOrganizeOperations();
         organize.MapOrganizeBatches();
         manage.MapGroup("/tasks").MapMediaTaskEndpoints();
+        ScrapeManagementEndpoints.MapScrapeManagement(manage.MapGroup("/scrape"));
+        manage.MapGroup("/rss").MapRssEndpoints();
         TagEndpoints.MapTagManagement(manage.MapGroup("/tagging"));
     }
 }

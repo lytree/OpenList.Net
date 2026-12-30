@@ -47,7 +47,7 @@ import { formatTime, humanSize } from "~/utils/format"
 import { t } from "~/i18n"
 
 /**
- * RSS 订阅入库 —— 嵌在 `/media/follow` 的「RSS 订阅」页签里。
+ * RSS 订阅入库 —— 管理台 `/@manage/media-rss`，媒体关注页只保留跳转入口。
  *
  * 流程：订阅配置（地址 / 关键词 / 下载与整理开关）→ 试读（只读）或检查并应用
  * （落候选、按需自动提交下载）→ 候选按状态推进（下载 → 文件稳定 → 自动整理 →

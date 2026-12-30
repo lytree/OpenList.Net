@@ -141,7 +141,88 @@ public class MediaManagementMigrationApiTests
     }
 
     [Test]
-    public async Task All_62_Migrated_Management_Routes_Have_No_Legacy_Alias()
+    public async Task Scrape_And_Rss_Administration_Use_Canonical_Routes_Without_External_Fetch()
+    {
+        await using var factory = new TestWebAppFactory();
+        using var admin = factory.CreateClient();
+        await factory.SeedStorageAsync();
+        var password = Guid.NewGuid().ToString("N");
+        await factory.SeedUserAsync("scrapeRssTester", password);
+
+        async Task<JsonElement> Api(HttpMethod method, string route, object? body = null, int code = 200)
+        {
+            using var request = new HttpRequestMessage(method, "/api/" + route)
+            { Content = body is null ? null : JsonContent.Create(body) };
+            using var response = await admin.SendAsync(request);
+            response.EnsureSuccessStatusCode();
+            var result = await response.Content.ReadFromJsonAsync<JsonElement>();
+            await Assert.That(result.GetProperty("code").GetInt32()).IsEqualTo(code);
+            return result.TryGetProperty("data", out var data) ? data : default;
+        }
+
+        var login = await Api(HttpMethod.Post, "auth/login", new { username = "scrapeRssTester", password });
+        admin.DefaultRequestHeaders.TryAddWithoutValidation("Authorization", login.GetProperty("token").GetString());
+        var library = await Api(HttpMethod.Post, "media/manage/library/libraries", new
+        { name = "Scrape fixture", path = "/test", type = 2, auto_scan = false });
+        var libraryId = library.GetProperty("id").GetInt64();
+        long itemId, fileId;
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            var item = new MediaItem { LibraryId = libraryId, Title = "Fixture", DirectoryPath = "/test/synthetic" };
+            db.MediaItems.Add(item);
+            await db.SaveChangesAsync();
+            itemId = item.Id;
+            var file = new MediaFile { ItemId = itemId, Path = "/test/synthetic/fixture.mp4", ScrapeEnabled = true };
+            db.MediaFiles.Add(file);
+            await db.SaveChangesAsync();
+            fileId = file.Id;
+        }
+
+        const string scrape = "media/manage/scrape";
+        var fileRoute = $"{scrape}/items/{itemId}/files/{fileId}";
+        await Assert.That((await Api(HttpMethod.Get, scrape + "/providers")).ValueKind).IsEqualTo(JsonValueKind.Array);
+        await Api(HttpMethod.Post, fileRoute + "/enabled?enabled=false", new { });
+        await Api(HttpMethod.Post, $"{scrape}/items/{itemId}/run", new { }, code: 400);
+        await Api(HttpMethod.Post, scrape + "/items", new { item_ids = Array.Empty<long>() }, code: 400);
+        await Api(HttpMethod.Get, scrape + "/runs/nonexistent", code: 404);
+        var readFiles = await Api(HttpMethod.Get, $"media/items/{itemId}/files");
+        await Assert.That(readFiles[0].GetProperty("scrape_enabled").GetBoolean()).IsFalse();
+        using (var retired = await admin.PostAsJsonAsync($"/api/media/items/{itemId}/files/{fileId}/scrape?enabled=true", new { }))
+            await Assert.That((int)retired.StatusCode).IsEqualTo(404);
+        await Assert.That((await Api(HttpMethod.Get, $"media/items/{itemId}/files"))[0].GetProperty("scrape_enabled").GetBoolean()).IsFalse();
+        await Api(HttpMethod.Post, fileRoute + "/enabled?enabled=true", new { });
+        await Assert.That((await Api(HttpMethod.Get, $"media/items/{itemId}/files"))[0].GetProperty("scrape_enabled").GetBoolean()).IsTrue();
+
+        const string subscriptions = "media/manage/rss/subscriptions";
+        var sub = await Api(HttpMethod.Post, subscriptions, new
+        { name = "Offline RSS fixture", url = "https://feed.example/rss", enabled = false, auto_download = false });
+        var subId = sub.GetProperty("id").GetInt64();
+        var route = subscriptions + "/" + subId;
+        await Assert.That(sub.GetProperty("enabled").GetBoolean()).IsFalse();
+        await Assert.That(sub.GetProperty("auto_download").GetBoolean()).IsFalse();
+        await Assert.That((await Api(HttpMethod.Get, subscriptions)).EnumerateArray()
+            .Any(s => s.GetProperty("id").GetInt64() == subId)).IsTrue();
+        await Api(HttpMethod.Put, route, new
+        { name = "Updated offline fixture", url = "https://feed.example/rss", enabled = false, auto_download = false });
+        await Assert.That((await Api(HttpMethod.Get, route)).GetProperty("name").GetString()).IsEqualTo("Updated offline fixture");
+        await Assert.That((await Api(HttpMethod.Get, route + "/candidates")).GetProperty("total").GetInt32()).IsEqualTo(0);
+        using (var retired = await admin.DeleteAsync($"/api/media/rss/subscriptions/{subId}"))
+            await Assert.That((int)retired.StatusCode).IsEqualTo(404);
+        await Assert.That((await Api(HttpMethod.Get, route)).GetProperty("id").GetInt64()).IsEqualTo(subId);
+        await Api(HttpMethod.Delete, route);
+        await Api(HttpMethod.Get, route, code: 404);
+
+        using var guest = factory.CreateClient();
+        foreach (var path in new[] { scrape + "/providers", subscriptions })
+        {
+            using var denied = await guest.GetAsync("/api/" + path);
+            await Assert.That((int)denied.StatusCode).IsEqualTo(401);
+        }
+    }
+
+    [Test]
+    public async Task All_80_Migrated_Management_Routes_Have_No_Legacy_Alias()
     {
         await using var factory = new TestWebAppFactory();
         using var client = factory.CreateClient();
@@ -150,7 +231,7 @@ public class MediaManagementMigrationApiTests
                 .Select(method => (Path: "/" + (route.RoutePattern.RawText ?? "").TrimStart('/'), Method: method, Route: route)))
             .ToArray();
         var canonical = endpoints.Where(e => e.Path.StartsWith("/api/media/manage/", StringComparison.Ordinal)).ToArray();
-        await Assert.That(canonical.Length).IsEqualTo(62);
+        await Assert.That(canonical.Length).IsEqualTo(80);
         foreach (var entry in canonical)
         {
             var alias = entry.Path;
@@ -179,6 +260,22 @@ public class MediaManagementMigrationApiTests
                     tasks + "/scrape" => "/api/media/scrape/tasks",
                     _ => entry.Path.Replace(tasks, "/api/media/tasks", StringComparison.Ordinal),
                 };
+            const string scrape = "/api/media/manage/scrape";
+            const string rss = "/api/media/manage/rss";
+            if (entry.Path.StartsWith(scrape + "/", StringComparison.Ordinal))
+            {
+                alias = entry.Path.StartsWith(scrape + "/items", StringComparison.Ordinal)
+                    ? entry.Path.Replace(scrape, "/api/media", StringComparison.Ordinal)
+                    : entry.Path.Replace(scrape, "/api/media/scrape", StringComparison.Ordinal);
+                if (alias == "/api/media/items")
+                    alias += "/scrape";
+                else if (alias.EndsWith("/enabled", StringComparison.Ordinal))
+                    alias = alias[..^"/enabled".Length] + "/scrape";
+                else if (alias.EndsWith("/run", StringComparison.Ordinal))
+                    alias = alias[..^"/run".Length] + (alias.Contains("/files/", StringComparison.Ordinal) ? "/scrape/run" : "/scrape");
+            }
+            else if (entry.Path.StartsWith(rss + "/", StringComparison.Ordinal))
+                alias = entry.Path.Replace(rss, "/api/media/rss", StringComparison.Ordinal);
             var matches = endpoints.Where(e => e.Path == alias && e.Method == entry.Method).ToArray();
             await Assert.That(matches.Length).IsEqualTo(0);
             await Assert.That(entry.Route.Metadata.GetMetadata<IAllowAnonymous>() is null).IsTrue();

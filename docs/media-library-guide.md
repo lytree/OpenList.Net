@@ -263,9 +263,9 @@
 | 触发 / 停止 / 查看扫描 | `POST .../libraries/{id}/scan`、`POST .../libraries/{id}/scan/stop`、`GET .../libraries/{id}/scan`、`GET .../libraries/{id}/scan/logs` |
 | 整库刮削 / 取消 | `POST .../libraries/{id}/scrape`、`POST .../libraries/{id}/scrape/cancel` |
 | 各库刮削状态 | `GET /api/media/manage/tasks/scrape` |
-| 可用刮削源与配置状态 | `GET /api/media/scrape/providers` |
-| 单条 / 选中 / 按文件刮削 | `POST /api/media/items/{id}/scrape?provider=`、`POST /api/media/items/scrape`、`POST /api/media/items/{id}/files/{fileId}/scrape/run`；进度 `GET /api/media/scrape/runs/{key}` |
-| 文件「参与刮削」开关 | `POST /api/media/items/{id}/files/{fileId}/scrape?enabled=true\|false` |
+| 可用刮削源与配置状态 | `GET /api/media/manage/scrape/providers` |
+| 单条 / 选中 / 按文件刮削 | `POST /api/media/manage/scrape/items/{id}/run?provider=`、`POST /api/media/manage/scrape/items`、`POST /api/media/manage/scrape/items/{id}/files/{fileId}/run`；进度 `GET /api/media/manage/scrape/runs/{key}` |
+| 文件「参与刮削」开关 | `POST /api/media/manage/scrape/items/{id}/files/{fileId}/enabled?enabled=true\|false` |
 | 人工复核队列 / 修正 | `GET /api/media/manage/review/queue?threshold=0.75`、`POST /api/media/manage/review/items/{id}/correct`、`POST /api/media/manage/review/items/correct/batch` |
 
 ---

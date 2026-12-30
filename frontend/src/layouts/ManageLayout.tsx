@@ -76,6 +76,7 @@ const GROUPS: ModuleGroup[] = [
   ] },
   { key: "automation", items: [
     { key: "tasks", path: "/@manage/tasks", icon: List },
+    { key: "media-rss", path: "/@manage/media-rss", icon: Collection },
   ] },
   { key: "connections", items: [
     { key: "ftp", path: "/@manage/settings?group=10", icon: Setting },

@@ -101,3 +101,13 @@ M4：两数据库迁移、授权和信息泄漏矩阵、资源/媒体跨端联�
 - 累计 62 条规范管理路由，按真实路由清单逐一验证旧别名数量为零；回归验证以隔离测试数据库、合成文件为准。
 
 本批云端验收（Windows 暂离线）：基于远端 4843d88，.NET 构建 0 错误；真实路由/权限与退役检查 2/2、整理预览与应用/撤销 5/5、批量整理 14/14、隐私 7/7，共 28/28。前端常规并发首轮出现三项超时/连带选择异常，以两个 worker、15 秒用例超时全量复跑 78 文件 589/589，TypeScript 和生产构建通过。独立 SQLite 回环服务实际返回新回收站配置/清单、任务、整理批次 HTTP 200，退役旧读取 404，访客 401；无真实文件、AI 或外部刮削。浏览器验收脚本已新增，由于云端 Chromium 二进制缺失、Playwright 浏览器官方下载 403 且浏览器无法访问隔离回环，实际 UI 联验待本机补跑，不能计为通过。现有 NuGet 恢复报告两个既有依赖的漏洞警告（Microsoft.Bcl.Cryptography 10.0.2、System.Formats.Cbor 9.0.0），未在本模块变更依赖。
+
+## 第七批：条目刮削与 RSS 订阅管理
+
+- 管理员 `/api/media/manage/scrape` 7 条：GET providers、runs/{key}；POST items（选中批量）、items/{id}/run、items/{id}/files/{fileId}/run、items/{id}/files/{fileId}/enabled、items/{id}/match。刮削源、provider、文件参与开关参数、批次轮询、服务校验均维持。整库刮削仍在库管理组，公开条目/文件读取不变。
+- 管理员 `/api/media/manage/rss` 11 条：POST preview；GET/POST subscriptions；GET/PUT/DELETE subscriptions/{id}；POST subscriptions/{id}/check（apply 不变）；GET subscriptions/{id}/candidates；POST candidates/{id}/confirm、download、retry。原 CRUD 动词与试读、确认、下载/重试责任边界不变，不默认启动订阅或下载。
+- 前端拆分 scrape.ts 独立类型化调用，RSS 使用已有 rss.ts；将既有 RSS 配置组件移至管理台独立入口 /@manage/media-rss，媒体关注页面仅保留快捷跳转，不内嵌配置；所有已迁移旧 HTTP 方法无别名，保留旧 GET/POST 仅限未迁移或公开/播放业务。管理员 GET 的既有展示索引过滤保持。累计 80 条统一管理路由。本批不变更数据库、文件、真实 RSS 或在线刮削配置。
+
+本批验收（Windows 仍离线，基于第六批 a6164a4 在云端继续）：.NET 编译 0 错误；管理接口与真实路由 3/3、刮削目标 9/9、刮削协调器 13/13、RSS 服务 14/14、RSS 读取器 6/6、媒体隐私 7/7，共 52/52。RSS 集成测试只创建暂停的合成订阅，验证 CRUD、空候选、旧 DELETE 不删除、匿名 401；刮削集成仅验证源清单、参与开关、空批次与无记录轮询，不触发在线刮削。前端 79 文件 591/591，随后新增关注页跳转两例通过，合计 80 文件 593 个独立用例；最新 TypeScript 和生产构建成功。实际回环15347隔离SQLite服务 API-only 验收通过；真实浏览器脚本 verify-management-scrape-rss.mjs 待Windows补跑，不将API-only算作UI验收。未推送或部署。
+
+依赖审计另行处理：NuGet 恢复中，Microsoft.IdentityModel.Tokens 8.23.0 间接引入 Microsoft.Bcl.Cryptography 10.0.2，Fido2 4.2.0 间接引入 System.Formats.Cbor 9.0.0。微软官方拒绝服务公告（https://github.com/advisories/GHSA-jhxf-6qff-p2jg、https://github.com/advisories/GHSA-vmv3-wvjp-wqpj）分别列出 10.0.16 和 9.0.24 为对应修复版本；还需验证发布包实际 .NET runtime 版本。本批不改变依赖或已部署服务。

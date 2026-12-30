@@ -147,17 +147,17 @@ export interface RssCandidateView {
 
 /** 试读订阅地址（只读：不写候选、不下载）。 */
 export const mediaRssPreview = (req: RssPreviewRequest): Promise<Resp<RssPreviewResult>> =>
-  http.post<RssPreviewResult>("/media/rss/preview", req) as Promise<Resp<RssPreviewResult>>
+  http.post<RssPreviewResult>("/media/manage/rss/preview", req) as Promise<Resp<RssPreviewResult>>
 
 /** 订阅列表。 */
 export const mediaListRssSubscriptions = (): Promise<Resp<RssSubscriptionView[]>> =>
-  http.get<RssSubscriptionView[]>("/media/rss/subscriptions") as Promise<
+  http.get<RssSubscriptionView[]>("/media/manage/rss/subscriptions") as Promise<
     Resp<RssSubscriptionView[]>
   >
 
 /** 单个订阅。 */
 export const mediaGetRssSubscription = (id: number): Promise<Resp<RssSubscriptionView>> =>
-  http.get<RssSubscriptionView>(`/media/rss/subscriptions/${id}`) as Promise<
+  http.get<RssSubscriptionView>(`/media/manage/rss/subscriptions/${id}`) as Promise<
     Resp<RssSubscriptionView>
   >
 
@@ -165,7 +165,7 @@ export const mediaGetRssSubscription = (id: number): Promise<Resp<RssSubscriptio
 export const mediaCreateRssSubscription = (
   req: RssSubscriptionRequest,
 ): Promise<Resp<RssSubscriptionView>> =>
-  http.post<RssSubscriptionView>("/media/rss/subscriptions", req) as Promise<
+  http.post<RssSubscriptionView>("/media/manage/rss/subscriptions", req) as Promise<
     Resp<RssSubscriptionView>
   >
 
@@ -174,20 +174,20 @@ export const mediaUpdateRssSubscription = (
   id: number,
   req: RssSubscriptionRequest,
 ): Promise<Resp<RssSubscriptionView>> =>
-  http.put<RssSubscriptionView>(`/media/rss/subscriptions/${id}`, req) as Promise<
+  http.put<RssSubscriptionView>(`/media/manage/rss/subscriptions/${id}`, req) as Promise<
     Resp<RssSubscriptionView>
   >
 
 /** 删除订阅及候选记录（不删除已下载文件与任务中心任务）。 */
 export const mediaDeleteRssSubscription = (id: number): Promise<Resp<unknown>> =>
-  http.delete(`/media/rss/subscriptions/${id}`) as Promise<Resp<unknown>>
+  http.delete(`/media/manage/rss/subscriptions/${id}`) as Promise<Resp<unknown>>
 
 /** 检查订阅：`apply=false` 只读试跑，`apply=true` 写候选并推进游标（开启自动下载时提交下载）。 */
 export const mediaCheckRssSubscription = (
   id: number,
   apply: boolean,
 ): Promise<Resp<RssCheckResult>> =>
-  http.post<RssCheckResult>(`/media/rss/subscriptions/${id}/check`, undefined, {
+  http.post<RssCheckResult>(`/media/manage/rss/subscriptions/${id}/check`, undefined, {
     params: { apply },
   }) as Promise<Resp<RssCheckResult>>
 
@@ -198,24 +198,24 @@ export const mediaListRssCandidates = (
   perPage = 20,
   state?: string,
 ): Promise<Resp<Page<RssCandidateView>>> =>
-  http.get<Page<RssCandidateView>>(`/media/rss/subscriptions/${subscriptionId}/candidates`, {
+  http.get<Page<RssCandidateView>>(`/media/manage/rss/subscriptions/${subscriptionId}/candidates`, {
     params: { page, per_page: perPage, state: state || undefined },
   }) as Promise<Resp<Page<RssCandidateView>>>
 
 /** 确认「等待确认」的候选。 */
 export const mediaConfirmRssCandidate = (id: number): Promise<Resp<RssCandidateView>> =>
-  http.post<RssCandidateView>(`/media/rss/candidates/${id}/confirm`, {}) as Promise<
+  http.post<RssCandidateView>(`/media/manage/rss/candidates/${id}/confirm`, {}) as Promise<
     Resp<RssCandidateView>
   >
 
 /** 手动下载命中候选（需订阅已配置下载工具与暂存目录）。 */
 export const mediaDownloadRssCandidate = (id: number): Promise<Resp<RssCandidateView>> =>
-  http.post<RssCandidateView>(`/media/rss/candidates/${id}/download`, {}) as Promise<
+  http.post<RssCandidateView>(`/media/manage/rss/candidates/${id}/download`, {}) as Promise<
     Resp<RssCandidateView>
   >
 
 /** 重试候选（扫描失败只重试扫描；提交不明先查任务中心）。 */
 export const mediaRetryRssCandidate = (id: number): Promise<Resp<RssCandidateView>> =>
-  http.post<RssCandidateView>(`/media/rss/candidates/${id}/retry`, {}) as Promise<
+  http.post<RssCandidateView>(`/media/manage/rss/candidates/${id}/retry`, {}) as Promise<
     Resp<RssCandidateView>
   >

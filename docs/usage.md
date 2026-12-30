@@ -111,7 +111,8 @@ dotnet run build/build.cs -- --target=Package --app=desktop --rid=win-x64
 | 详情 / 播放 | `/media/item/:id`、`/media/play/:id` | 作品详情、选集、版本切换、播放器 |
 | 人物 / 片商 / 系列 | `/media/persons`、`/media/studios`、`/media/series` | 维度列表与详情 |
 | 个人栏目 | `/media/watch-later`、`/history`、`/favorites`、`/playlists`、`/flagged`、`/unseen`、`/taste`、`/wants` | 需登录 |
-| 关注更新 | `/media/follow` | 更新流与「RSS 订阅」页签 |
+| 关注更新 | `/media/follow` | 关注更新流、已关注；登录后可快捷进入管理台 RSS 订阅 |
+| RSS 订阅管理 | `/@manage/media-rss` | 管理员订阅配置、试读、候选确认与重试 |
 
 ### 3.2 文件门面 `/files`
 
@@ -304,7 +305,7 @@ dotnet run build/build.cs -- --target=Package --app=desktop --rid=win-x64
 ### 6.4 关注更新与 RSS 订阅
 
 - 「关注更新」展示人物 / 系列 / 搜索条件的新增条目，检查间隔由 `media_follow_check_interval_hours` 控制（0 为仅手动）。
-- 「RSS 订阅」页签（需登录管理员）支持新增 / 编辑 / 删除 / 暂停订阅：订阅地址、检查间隔（5–10080 分钟）、包含 / 排除关键词、下载工具与暂存目录、自动整理目标媒体库与模板。
+- 管理台「RSS 订阅」（`/@manage/media-rss`，需登录管理员）支持新增 / 编辑 / 删除 / 暂停订阅：订阅地址、检查间隔（5–10080 分钟）、包含 / 排除关键词、下载工具与暂存目录、自动整理目标媒体库与模板。
 - 默认只记录候选并提示，不下载、不移动；可先「试读」查看命中、重复、已入库、排除原因与等待确认条目，再决定是否应用。
 - 去重按条目 GUID / 规范化链接，并与库内库存和在途候选比对（同版本记重复，不同版本允许作为新版本）。
 - 自动整理在文件稳定（两次快照一致）后执行，冲突会暂停等待处理；未开启自动整理时文件保留在暂存目录。

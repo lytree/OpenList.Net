@@ -35,7 +35,7 @@ export interface ScrapeTarget {
 /**
  * 刮削源选择框（详情页单条 / 列表页选中批次共用）。
  *
- * 「能选哪些源」由 `GET /media/scrape/providers` 回答，不在前端写死：
+ * 「能选哪些源」由 `GET /media/manage/scrape/providers` 回答，不在前端写死：
  * TMDB 要 api key、番号域要至少启用一家来源，未配置的源必须**置灰 + 说明**，
  * 而不是让用户选完再吃一个 400。默认选中「自动」——它有明确规则（有条目番号走番号源，
  * 否则 TMDB），比让不懂 provider 的用户随便挑一个更靠谱。
