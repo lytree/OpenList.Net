@@ -176,6 +176,8 @@
 | `/api/fs/playback` | 资源库播放决策 |
 | `/api/media/files/{id}` | 时间轴、章节、书签 |
 | `/api/media/manage/library/libraries` | 管理员库 CRUD、系列目录、扫描及整库刮削（公开 GET /api/media/libraries 保留） |
+| `/api/media/manage/organize` | 整理计划、单项预览、确认/取消/撤销、回收站设置和恢复 |
+| `/api/media/manage/tasks` | 跨库管理员扫描、刮削状态及取消/重试 |
 | `/api/media/manage/profile/libraries/{id}/profile` | 媒体库配置 |
 | `/api/media/manage/profile/items/{id}/fields` | 自定义字段 |
 | `/api/media/manage/profile/libraries/{id}/sources` | 刮削来源 |

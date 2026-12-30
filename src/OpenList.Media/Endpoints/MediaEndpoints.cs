@@ -40,9 +40,9 @@ public static class MediaEndpoints
             var http = context.HttpContext;
             // Keep the scan, repair and association endpoints on the full index.
             var path = http.Request.Path;
-            if ((!path.StartsWithSegments("/api/media/manage") && HttpMethods.IsGet(http.Request.Method) && !path.StartsWithSegments("/api/media/libraries")
-                && !path.StartsWithSegments("/api/media/tasks"))
+            if ((!path.StartsWithSegments("/api/media/manage") && HttpMethods.IsGet(http.Request.Method) && !path.StartsWithSegments("/api/media/libraries"))
                 || path.StartsWithSegments("/api/media/manage/review/queue")
+                || path.StartsWithSegments("/api/media/manage/tasks/scrape")
                 || path.StartsWithSegments("/api/media/items/query")
                 || path.StartsWithSegments("/api/media/playback"))
             {
@@ -61,17 +61,15 @@ public static class MediaEndpoints
         });
 
         app.MapClientMedia();
-        g.MapOperations();
-        g.MapOrganizeBatches();    // 批量整理：计划 / 确认 / 撤销
+        g.MapPlaybackMarks();      // 个人书签：保留原 API
         g.MapLibraryEndpoints();   // 库 CRUD + 扫描
         g.MapItemEndpoints();      // 条目查询 + 刮削
         g.MapSuggestions();
         g.MapStateEndpoints();     // 收藏 / 看过 / 稍后 / 标记 / 口味
         g.MapWatchEndpoints();     // 观看会话：心跳上报 / 历史 / 逐日时长
         g.MapPlaylistEndpoints();  // 用户私有播放列表
-        g.MapCatalogEndpoints();   // facets / stats / home / persons / tasks
+        g.MapCatalogEndpoints();   // facets / stats / home / persons
         g.MapCatalogBatch();
-        g.MapMediaTaskEndpoints(); // 任务中心：取消 / 重试扫描与整库刮削
         g.MapFollowEndpoints();    // 关注更新流 / 想看 / 下载
         g.MapRssEndpoints();       // RSS 订阅入库（0.9.4）
         g.MapResourceSearchEndpoints(); // 找资源：按关键词搜索引站

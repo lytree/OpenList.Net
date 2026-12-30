@@ -262,7 +262,7 @@
 | 创建 / 更新 / 删除媒体库 | `POST /api/media/manage/library/libraries`、`POST .../libraries/{id}/update`、`POST .../libraries/{id}/delete` |
 | 触发 / 停止 / 查看扫描 | `POST .../libraries/{id}/scan`、`POST .../libraries/{id}/scan/stop`、`GET .../libraries/{id}/scan`、`GET .../libraries/{id}/scan/logs` |
 | 整库刮削 / 取消 | `POST .../libraries/{id}/scrape`、`POST .../libraries/{id}/scrape/cancel` |
-| 各库刮削状态 | `GET /api/media/scrape/tasks` |
+| 各库刮削状态 | `GET /api/media/manage/tasks/scrape` |
 | 可用刮削源与配置状态 | `GET /api/media/scrape/providers` |
 | 单条 / 选中 / 按文件刮削 | `POST /api/media/items/{id}/scrape?provider=`、`POST /api/media/items/scrape`、`POST /api/media/items/{id}/files/{fileId}/scrape/run`；进度 `GET /api/media/scrape/runs/{key}` |
 | 文件「参与刮削」开关 | `POST /api/media/items/{id}/files/{fileId}/scrape?enabled=true\|false` |

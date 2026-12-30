@@ -92,3 +92,12 @@ M4：两数据库迁移、授权和信息泄漏矩阵、资源/媒体跨端联�
 - 前端媒体库、系列目录、任务中心、缺失审校及库级刮削操作使用新管理接口；脚本与路由库存测试同步。未迁移的跨库任务、条目级刮削、整理、播放协议保持原状。
 - 累计 47 条规范管理路由，退役旧别名 47 条（以真实 route endpoint 集合校验），没有兼容副本。本批仍不变更数据库结构、真实索引、源文件或正式服务。
 - 本批验收：47 条规范路由与旧 47 路由方法组合零映射通过，匿名扫描状态 401、旧路径 404/405、公开浏览保持；前端 586/586、TypeScript 与生产构建全部通过，隔离 SQLite 的真实 Edge 管理页面改名、扫描、状态日志及源文件字节验证通过。
+
+## 第六批：整理与回收站操作、跨库任务
+
+- 管理员 `/api/media/manage/organize`（11 条）：`GET /libraries/{id}/operations`、`POST /operations/{id}/{action}`、`POST /libraries/{id}/preview`、`GET/POST /libraries/{id}/trash`；批量计划 `POST /libraries/{id}/plan`、列表 `GET /libraries/{id}/batches`、详情 `GET /batches/{id}`、确认/取消/撤销 `POST /batches/{id}/{confirm|cancel|undo}`。
+- 管理员 `/api/media/manage/tasks`（4 条）：`GET /scan`、`GET /scrape`、`POST /{taskKey}/cancel`、`POST /{taskKey}/retry`。原刮削状态查询的展示索引过滤不变。
+- 前端整理与任务类型化调用分别归 organize.ts 与 tasks.ts；旧 HTTP 方法退役，公开浏览、个人书签（仍为 /api/media/files/{id}/bookmarks）、播放协议不变；移动、回收站、并发和任务控制业务不变，不新建数据库迁移。
+- 累计 62 条规范管理路由，按真实路由清单逐一验证旧别名数量为零；回归验证以隔离测试数据库、合成文件为准。
+
+本批云端验收（Windows 暂离线）：基于远端 4843d88，.NET 构建 0 错误；真实路由/权限与退役检查 2/2、整理预览与应用/撤销 5/5、批量整理 14/14、隐私 7/7，共 28/28。前端常规并发首轮出现三项超时/连带选择异常，以两个 worker、15 秒用例超时全量复跑 78 文件 589/589，TypeScript 和生产构建通过。独立 SQLite 回环服务实际返回新回收站配置/清单、任务、整理批次 HTTP 200，退役旧读取 404，访客 401；无真实文件、AI 或外部刮削。浏览器验收脚本已新增，由于云端 Chromium 二进制缺失、Playwright 浏览器官方下载 403 且浏览器无法访问隔离回环，实际 UI 联验待本机补跑，不能计为通过。现有 NuGet 恢复报告两个既有依赖的漏洞警告（Microsoft.Bcl.Cryptography 10.0.2、System.Formats.Cbor 9.0.0），未在本模块变更依赖。

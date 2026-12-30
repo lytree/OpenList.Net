@@ -81,7 +81,7 @@ async function mount(mountPath, rootFolder) {
   log(`mount ${mountPath} -> ${rootFolder} (${readBack.data?.total ?? 0} entries, readable)`)
 }
 
-/** 幂等建媒体库并等待扫描结束（扫描是 fire-and-forget，用 /media/tasks 判终止）。 */
+/** 幂等建媒体库并等待扫描结束（扫描是 fire-and-forget，用 /media/manage/tasks/scan 判终止）。 */
 async function library(name, vfsPath) {
   const libraries = expectOk(await api("get", "/media/libraries"), "media/libraries")
   for (const lib of libraries ?? []) {
@@ -97,7 +97,7 @@ async function library(name, vfsPath) {
   expectOk(await api("post", `/media/manage/library/libraries/${created.id}/scan`), "libraries/scan")
 
   for (let i = 0; i < 600; i += 1) {
-    const tasks = expectOk(await api("get", "/media/tasks"), "media/tasks")
+    const tasks = expectOk(await api("get", "/media/manage/tasks/scan"), "media/manage/tasks/scan")
     const task = (tasks ?? []).find((t) => t.library_id === created.id)
     if (task && !task.is_running && task.state !== "idle") {
       if (task.state !== "completed") throw new Error(`scan ended as ${task.state}`)

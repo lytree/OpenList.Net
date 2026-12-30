@@ -8,7 +8,7 @@ namespace OpenList.Media.Endpoints;
 /// <summary>
 /// 媒体任务中心的行内操作：取消 / 重试。
 /// <para>
-/// 任务中心（<c>GET /api/media/tasks</c> 与 <c>GET /api/media/scrape/tasks</c>）只回答
+/// 任务中心（<c>GET /api/media/manage/tasks/scan</c> 与 <c>GET /api/media/manage/tasks/scrape</c>）只回答
 /// 「跑到哪了」；这里补上「让它停 / 再跑一次」。两类任务的运行态分别由
 /// <see cref="IMediaScanService"/>（单例 + CancellationTokenSource）与
 /// <see cref="IMediaMetadataService"/>（<c>MediaScrapeCoordinator</c>）持有，
@@ -24,8 +24,21 @@ internal static class MediaTaskEndpoints
     /// <summary>挂载任务操作端点。</summary>
     internal static RouteGroupBuilder MapMediaTaskEndpoints(this RouteGroupBuilder g)
     {
-        // POST /api/media/tasks/{taskKey}/cancel — 取消一轮扫描或整库刮削
-        g.MapPost("/tasks/{taskKey}/cancel", async (
+        // GET /api/media/manage/tasks/scan — 跨库扫描任务（常驻任务卡）
+        // 扫描任务属于管理面（管理台「任务」页在用），不对外开放。
+        g.MapGet("/scan", async (ClaimsPrincipal principal, IMediaScanService scans) =>
+            Results.Ok(await scans.ListTasksAsync(principal.ToUser())));
+
+        // GET /api/media/manage/tasks/scrape — 各库刮削状态（管理台「整库刮削」按钮的数据源）
+        //
+        // 与 GET /media/manage/tasks/scan（扫描任务）分开而不是合并：扫描状态回答「文件发现了多少」，
+        // 刮削状态回答「元数据还差多少」，两者的生命周期与轮询用途都不同。
+        // 与库级刮削控制保持独立，以跨库状态聚合响应任务中心。
+        g.MapGet("/scrape", async (ClaimsPrincipal principal, IMediaMetadataService metadata) =>
+            Results.Ok(await metadata.ListScrapeTasksAsync(principal.ToUser())));
+
+        // POST /api/media/manage/tasks/{taskKey}/cancel — 取消一轮扫描或整库刮削
+        g.MapPost("/{taskKey}/cancel", async (
             string taskKey,
             ClaimsPrincipal principal,
             IMediaScanService scans,
@@ -45,11 +58,11 @@ internal static class MediaTaskEndpoints
             return Results.Ok(resp);
         });
 
-        // POST /api/media/tasks/{taskKey}/retry — 重新开始一轮扫描 / 整库刮削
+        // POST /api/media/manage/tasks/{taskKey}/retry — 重新开始一轮扫描 / 整库刮削
         //
         // 扫描重试是「重新遍历」（增量落库保证不会重复入库）；刮削重试只消费剩余 Pending，
         // 与「整库刮削」按钮同一语义。两者已在跑时由服务层回 409。
-        g.MapPost("/tasks/{taskKey}/retry", async (
+        g.MapPost("/{taskKey}/retry", async (
             string taskKey,
             ClaimsPrincipal principal,
             IMediaScanService scans,

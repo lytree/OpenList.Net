@@ -91,26 +91,26 @@ export const mediaPlanOrganize = (
   libraryId: number,
   req: OrganizePlanReq,
 ): Promise<Resp<OrganizeBatch>> =>
-  http.post<OrganizeBatch>(`/media/libraries/${libraryId}/organize/plan`, req) as Promise<
+  http.post<OrganizeBatch>(`/media/manage/organize/libraries/${libraryId}/plan`, req) as Promise<
     Resp<OrganizeBatch>
   >
 
 export const mediaListOrganizeBatches = (
   libraryId: number,
 ): Promise<Resp<OrganizeBatchSummary[]>> =>
-  http.get<OrganizeBatchSummary[]>(`/media/libraries/${libraryId}/organize/batches`) as Promise<
+  http.get<OrganizeBatchSummary[]>(`/media/manage/organize/libraries/${libraryId}/batches`) as Promise<
     Resp<OrganizeBatchSummary[]>
   >
 
 export const mediaGetOrganizeBatch = (id: number): Promise<Resp<OrganizeBatch>> =>
-  http.get<OrganizeBatch>(`/media/organize/batches/${id}`) as Promise<Resp<OrganizeBatch>>
+  http.get<OrganizeBatch>(`/media/manage/organize/batches/${id}`) as Promise<Resp<OrganizeBatch>>
 
 export const mediaConfirmOrganize = (
   id: number,
   revision: number,
   groupIds: number[],
 ): Promise<Resp<OrganizeBatch>> =>
-  http.post<OrganizeBatch>(`/media/organize/batches/${id}/confirm`, {
+  http.post<OrganizeBatch>(`/media/manage/organize/batches/${id}/confirm`, {
     revision,
     groupIds,
   }) as Promise<Resp<OrganizeBatch>>
@@ -119,11 +119,72 @@ export const mediaCancelOrganize = (
   id: number,
   revision: number,
 ): Promise<Resp<OrganizeBatch>> =>
-  http.post<OrganizeBatch>(`/media/organize/batches/${id}/cancel`, { revision }) as Promise<
+  http.post<OrganizeBatch>(`/media/manage/organize/batches/${id}/cancel`, { revision }) as Promise<
     Resp<OrganizeBatch>
   >
 
 export const mediaUndoOrganize = (id: number, revision: number): Promise<Resp<OrganizeBatch>> =>
-  http.post<OrganizeBatch>(`/media/organize/batches/${id}/undo`, { revision }) as Promise<
+  http.post<OrganizeBatch>(`/media/manage/organize/batches/${id}/undo`, { revision }) as Promise<
     Resp<OrganizeBatch>
   >
+
+// ======================================================================
+// 整理任务 / 回收站操作记录 / 移动恢复
+// ======================================================================
+
+/** 一条整理或后台任务记录（扫描 / 刮削 / 重命名 / 回收站恢复）。 */
+export interface MediaOperation {
+  id: number
+  libraryId: number
+  owner?: string | null
+  kind: string
+  state: string
+  fileId?: number | null
+  source?: string | null
+  target?: string | null
+  size: number
+  stamp: number
+  error?: string | null
+  updated: string
+}
+
+/** 回收站目录与文件清单（`GET /media/manage/organize/libraries/{id}/trash`）。 */
+export interface TrashListing {
+  directory?: string | null
+  paths: string[]
+}
+
+/** 整理预览入参：`fileId + name` 为重命名，`trashPath` 为从回收站恢复。 */
+export interface OrganizePreviewReq {
+  fileId?: number
+  name?: string
+  trashPath?: string
+}
+
+export const mediaListOperations = (libraryId: number): Promise<Resp<MediaOperation[]>> =>
+  http.get<MediaOperation[]>(`/media/manage/organize/libraries/${libraryId}/operations`) as Promise<
+    Resp<MediaOperation[]>
+  >
+
+/** 创建整理预览（state=preview）；还需调用 `mediaControlOperation(id, "apply")` 才真正移动。 */
+export const mediaPreviewOrganize = (
+  libraryId: number,
+  req: OrganizePreviewReq,
+): Promise<Resp<MediaOperation>> =>
+  http.post<MediaOperation>(`/media/manage/organize/libraries/${libraryId}/preview`, req) as Promise<
+    Resp<MediaOperation>
+  >
+
+/** 控制整理任务：apply / cancel / undo / pause / resume / retry。 */
+export const mediaControlOperation = (id: number, action: string): Promise<Resp<unknown>> =>
+  http.post(`/media/manage/organize/operations/${id}/${action}`, {}) as Promise<Resp<unknown>>
+
+export const mediaGetTrash = (libraryId: number): Promise<Resp<TrashListing>> =>
+  http.get<TrashListing>(`/media/manage/organize/libraries/${libraryId}/trash`) as Promise<Resp<TrashListing>>
+
+/** 设置某个库的回收站目录（必须位于库目录之外）。 */
+export const mediaSetTrashDirectory = (
+  libraryId: number,
+  directory: string,
+): Promise<Resp<unknown>> =>
+  http.post(`/media/manage/organize/libraries/${libraryId}/trash`, { directory }) as Promise<Resp<unknown>>

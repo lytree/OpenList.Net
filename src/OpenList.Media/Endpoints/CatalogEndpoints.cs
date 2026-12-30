@@ -50,11 +50,6 @@ internal static class CatalogEndpoints
             return Results.Ok(await catalog.SearchAsync(MediaQuery.Text(ctx.Request.Query, "q"), limit, principal.ToUser()));
         }).AllowAnonymous();
 
-        // GET /api/media/tasks — 跨库扫描任务（常驻任务卡）
-        // 扫描任务属于管理面（管理台「任务」页在用），不对外开放。
-        g.MapGet("/tasks", async (ClaimsPrincipal principal, IMediaScanService scans) =>
-            Results.Ok(await scans.ListTasksAsync(principal.ToUser())));
-
         // ---------- 创作者聚合 ----------
 
         // GET /api/media/persons?keyword=&role=&page=&per_page= — 创作者列表（按条目数降序）

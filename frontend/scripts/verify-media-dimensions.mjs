@@ -168,7 +168,7 @@ const libId = lib.data?.id
 await api("post", `/media/manage/library/libraries/${libId}/scan`, {})
 let scanState = ""
 for (let i = 0; i < 80; i++) {
-  const tasks = await api("get", "/media/tasks")
+  const tasks = await api("get", "/media/manage/tasks/scan")
   const task = (tasks.data ?? []).find((t) => t.library_id === libId)
   scanState = task?.state ?? ""
   if (scanState === "completed" || scanState === "failed") break

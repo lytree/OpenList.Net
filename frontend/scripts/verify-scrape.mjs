@@ -96,7 +96,7 @@ check("触发扫描", scan.code === 200, scan.message)
 
 let finalState = ""
 for (let i = 0; i < 600; i++) {
-  const tasksResp = await api("get", "/media/tasks")
+  const tasksResp = await api("get", "/media/manage/tasks/scan")
   const t = (tasksResp.data ?? []).find((x) => x.library_id === fullId)
   if (t && !t.is_running && t.state !== "idle") {
     finalState = t.state
@@ -107,7 +107,7 @@ for (let i = 0; i < 600; i++) {
 check("扫描完成", finalState === "completed", finalState)
 
 // ---------- 3. 刮削状态契约（API） ----------
-const statusResp = await api("get", "/media/scrape/tasks")
+const statusResp = await api("get", "/media/manage/tasks/scrape")
 check("状态端点 200", statusResp.code === 200, statusResp.message)
 const full = (statusResp.data ?? []).find((s) => s.library_id === fullId)
 const empty = (statusResp.data ?? []).find((s) => s.library_id === emptyId)
@@ -133,7 +133,7 @@ check(
   scrapeResp.message ?? "",
 )
 
-const afterFail = await api("get", "/media/scrape/tasks")
+const afterFail = await api("get", "/media/manage/tasks/scrape")
 const fullAfter = (afterFail.data ?? []).find((s) => s.library_id === fullId)
 // 启动失败不能把守卫留在里面：否则这一库会永远显示「正在刮削」且再也点不动
 check("启动失败没留下运行态", fullAfter?.running === false, `running=${fullAfter?.running}`)
@@ -230,7 +230,7 @@ const runningPayload = {
     },
   ],
 }
-await page.route("**/api/media/scrape/tasks", (route) =>
+await page.route("**/api/media/manage/tasks/scrape", (route) =>
   route.fulfill({
     status: 200,
     contentType: "application/json",
@@ -259,7 +259,7 @@ check(
   (await rowFull.locator(".ol-manage-scrape.is-loading").count()) === 1,
 )
 
-await page.unroute("**/api/media/scrape/tasks")
+await page.unroute("**/api/media/manage/tasks/scrape")
 // 回到真实状态：进度条消失、按钮恢复可用
 await page.waitForTimeout(3200)
 check("解开拦截后退回真实状态", (await rowFull.locator(".el-progress").count()) === 0)

@@ -112,7 +112,7 @@ public class MediaOrganizeBatchTests
     }
 
     private static async Task<JsonElement> PlanAsync(HttpClient admin, long libraryId, object body)
-        => await PostApiAsync(admin, $"media/libraries/{libraryId}/organize/plan", body);
+        => await PostApiAsync(admin, $"media/manage/organize/libraries/{libraryId}/plan", body);
 
     private static async Task<string?> FilePathAsync(TestWebAppFactory factory, long fileId)
     {
@@ -198,7 +198,7 @@ public class MediaOrganizeBatchTests
         await Assert.That(File.Exists(factory.ResolvePath("lib/raw/A.1080p.mkv"))).IsTrue();
         await Assert.That(Directory.Exists(factory.ResolvePath("lib/片名 (2024)"))).IsFalse();
 
-        var confirmed = await PostApiAsync(admin, $"media/organize/batches/{batchId}/confirm",
+        var confirmed = await PostApiAsync(admin, $"media/manage/organize/batches/{batchId}/confirm",
             new { revision, groupIds = new[] { group.GetProperty("id").GetInt64() } });
         await Assert.That(confirmed.GetProperty("code").GetInt32()).IsEqualTo(200);
         var done = confirmed.GetProperty("data");
@@ -228,16 +228,16 @@ public class MediaOrganizeBatchTests
         }
 
         // 重复确认：同一修订号与最新修订号都必须被拒绝，且不产生额外移动。
-        var replayOld = await PostApiAsync(admin, $"media/organize/batches/{batchId}/confirm",
+        var replayOld = await PostApiAsync(admin, $"media/manage/organize/batches/{batchId}/confirm",
             new { revision, groupIds = new[] { group.GetProperty("id").GetInt64() } });
         await Assert.That(replayOld.GetProperty("code").GetInt32()).IsEqualTo(409);
-        var replayNew = await PostApiAsync(admin, $"media/organize/batches/{batchId}/confirm",
+        var replayNew = await PostApiAsync(admin, $"media/manage/organize/batches/{batchId}/confirm",
             new { revision = afterConfirmRevision, groupIds = new[] { group.GetProperty("id").GetInt64() } });
         await Assert.That(replayNew.GetProperty("code").GetInt32()).IsEqualTo(409);
         await Assert.That(File.Exists(factory.ResolvePath("lib/片名 (2024)/片名 (2024) - 1080p.mkv"))).IsTrue();
 
         // 撤销：逆序移回原路径并恢复媒体文件路径，文件 ID 与个人状态保持。
-        var undone = await PostApiAsync(admin, $"media/organize/batches/{batchId}/undo",
+        var undone = await PostApiAsync(admin, $"media/manage/organize/batches/{batchId}/undo",
             new { revision = afterConfirmRevision });
         await Assert.That(undone.GetProperty("code").GetInt32()).IsEqualTo(200);
         var undoneData = undone.GetProperty("data");
@@ -367,7 +367,7 @@ public class MediaOrganizeBatchTests
         // 冲突组不能被确认；且计划未创建任何目标目录。
         var conflictGroupId = GroupByReason(batch, "missing_source").GetProperty("id").GetInt64();
         var rejected = await PostApiAsync(admin,
-            $"media/organize/batches/{batch.GetProperty("id").GetInt64()}/confirm",
+            $"media/manage/organize/batches/{batch.GetProperty("id").GetInt64()}/confirm",
             new { revision = batch.GetProperty("revision").GetInt32(), groupIds = new[] { conflictGroupId } });
         await Assert.That(rejected.GetProperty("code").GetInt32()).IsEqualTo(409);
         await Assert.That(Directory.Exists(factory.ResolvePath("lib/已占用 (2020)"))).IsTrue();
@@ -457,7 +457,7 @@ public class MediaOrganizeBatchTests
         // 预览后修改了第二个源文件（大小变化）→ 只拒绝该组，第一组照常执行。
         await factory.WriteFileAsync("lib/two/b.mkv", new byte[] { 5, 6, 7, 8, 9, 10 });
         var confirmed = await PostApiAsync(admin,
-            $"media/organize/batches/{batch.GetProperty("id").GetInt64()}/confirm",
+            $"media/manage/organize/batches/{batch.GetProperty("id").GetInt64()}/confirm",
             new
             {
                 revision = batch.GetProperty("revision").GetInt32(),
@@ -495,12 +495,12 @@ public class MediaOrganizeBatchTests
         var chosen = groups.First(g => g.GetProperty("label").GetString()!.Contains("选中"));
 
         // 错误修订号：拒绝，不移动。
-        var stale = await PostApiAsync(admin, $"media/organize/batches/{batchId}/confirm",
+        var stale = await PostApiAsync(admin, $"media/manage/organize/batches/{batchId}/confirm",
             new { revision = revision + 99, groupIds = new[] { chosen.GetProperty("id").GetInt64() } });
         await Assert.That(stale.GetProperty("code").GetInt32()).IsEqualTo(409);
         await Assert.That(File.Exists(factory.ResolvePath("lib/one/a.mkv"))).IsTrue();
 
-        var confirmed = await PostApiAsync(admin, $"media/organize/batches/{batchId}/confirm",
+        var confirmed = await PostApiAsync(admin, $"media/manage/organize/batches/{batchId}/confirm",
             new { revision, groupIds = new[] { chosen.GetProperty("id").GetInt64() } });
         await Assert.That(confirmed.GetProperty("code").GetInt32()).IsEqualTo(200);
         var done = confirmed.GetProperty("data");
@@ -527,10 +527,10 @@ public class MediaOrganizeBatchTests
         var third = regeneratedAgain.GetProperty("data");
         await Assert.That(third.GetProperty("id").GetInt64()).IsNotEqualTo(secondId);
         await Assert.That((await BatchAsync(factory, secondId)).State).IsEqualTo("superseded");
-        var confirmSuperseded = await PostApiAsync(admin, $"media/organize/batches/{secondId}/confirm",
+        var confirmSuperseded = await PostApiAsync(admin, $"media/manage/organize/batches/{secondId}/confirm",
             new { revision = second.GetProperty("revision").GetInt32(), groupIds = new[] { chosen.GetProperty("id").GetInt64() } });
         await Assert.That(confirmSuperseded.GetProperty("code").GetInt32()).IsEqualTo(409);
-        var confirmOld = await PostApiAsync(admin, $"media/organize/batches/{batchId}/confirm",
+        var confirmOld = await PostApiAsync(admin, $"media/manage/organize/batches/{batchId}/confirm",
             new { revision = done.GetProperty("revision").GetInt32(), groupIds = new[] { untouched.GetProperty("id").GetInt64() } });
         await Assert.That(confirmOld.GetProperty("code").GetInt32()).IsEqualTo(409);
     }
@@ -547,12 +547,12 @@ public class MediaOrganizeBatchTests
         var planned = await PlanAsync(admin, libId, new { preset = "movie" });
         var batch = planned.GetProperty("data");
         var batchId = batch.GetProperty("id").GetInt64();
-        var cancelled = await PostApiAsync(admin, $"media/organize/batches/{batchId}/cancel",
+        var cancelled = await PostApiAsync(admin, $"media/manage/organize/batches/{batchId}/cancel",
             new { revision = batch.GetProperty("revision").GetInt32() });
         await Assert.That(cancelled.GetProperty("code").GetInt32()).IsEqualTo(200);
         await Assert.That(cancelled.GetProperty("data").GetProperty("state").GetString()).IsEqualTo("cancelled");
         var groupId = batch.GetProperty("groups")[0].GetProperty("id").GetInt64();
-        var confirm = await PostApiAsync(admin, $"media/organize/batches/{batchId}/confirm",
+        var confirm = await PostApiAsync(admin, $"media/manage/organize/batches/{batchId}/confirm",
             new { revision = cancelled.GetProperty("data").GetProperty("revision").GetInt32(), groupIds = new[] { groupId } });
         await Assert.That(confirm.GetProperty("code").GetInt32()).IsEqualTo(409);
         await Assert.That(File.Exists(factory.ResolvePath("lib/one/a.mkv"))).IsTrue();
@@ -576,7 +576,7 @@ public class MediaOrganizeBatchTests
         var batch = planned.GetProperty("data");
         var batchId = batch.GetProperty("id").GetInt64();
         var groups = batch.GetProperty("groups").EnumerateArray().ToList();
-        var confirmed = await PostApiAsync(admin, $"media/organize/batches/{batchId}/confirm",
+        var confirmed = await PostApiAsync(admin, $"media/manage/organize/batches/{batchId}/confirm",
             new
             {
                 revision = batch.GetProperty("revision").GetInt32(),
@@ -589,7 +589,7 @@ public class MediaOrganizeBatchTests
         // 原路径被新文件占用 → 撤销受阻 source_occupied。
         await factory.WriteFileAsync("lib/two/b.mkv", new byte[] { 7, 7, 7 });
 
-        var undone = await PostApiAsync(admin, $"media/organize/batches/{batchId}/undo",
+        var undone = await PostApiAsync(admin, $"media/manage/organize/batches/{batchId}/undo",
             new { revision = confirmed.GetProperty("data").GetProperty("revision").GetInt32() });
         await Assert.That(undone.GetProperty("code").GetInt32()).IsEqualTo(200);
         var data = undone.GetProperty("data");
@@ -734,7 +734,7 @@ public class MediaOrganizeBatchTests
 
         var planned = await PlanAsync(admin, libId, new { preset = "movie" });
         var batchId = planned.GetProperty("data").GetProperty("id").GetInt64();
-        var listed = await GetApiAsync(admin, $"media/libraries/{libId}/organize/batches");
+        var listed = await GetApiAsync(admin, $"media/manage/organize/libraries/{libId}/batches");
         await Assert.That(listed.GetProperty("code").GetInt32()).IsEqualTo(200);
         var rows = listed.GetProperty("data").EnumerateArray().ToList();
         await Assert.That(rows.Count).IsEqualTo(1);
@@ -742,7 +742,7 @@ public class MediaOrganizeBatchTests
         await Assert.That(rows[0].GetProperty("readyGroups").GetInt32()).IsEqualTo(1);
         await Assert.That(rows[0].GetProperty("itemCount").GetInt32()).IsEqualTo(1);
 
-        var detail = await GetApiAsync(admin, $"media/organize/batches/{batchId}");
+        var detail = await GetApiAsync(admin, $"media/manage/organize/batches/{batchId}");
         await Assert.That(detail.GetProperty("code").GetInt32()).IsEqualTo(200);
         await Assert.That(detail.GetProperty("data").GetProperty("groups").GetArrayLength()).IsEqualTo(1);
     }

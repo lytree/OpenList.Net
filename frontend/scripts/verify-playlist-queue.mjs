@@ -177,7 +177,7 @@ check("建库", lib.code === 200 && libId > 0, JSON.stringify(lib.message ?? "")
 await api("post", `/media/manage/library/libraries/${libId}/scan`, {})
 let scanState = ""
 for (let i = 0; i < 80; i++) {
-  const task = ((await api("get", "/media/tasks")).data ?? []).find((t) => t.library_id === libId)
+  const task = ((await api("get", "/media/manage/tasks/scan")).data ?? []).find((t) => t.library_id === libId)
   scanState = task?.state ?? ""
   if (scanState === "completed" || scanState === "failed") break
   await page.waitForTimeout(250)

@@ -72,6 +72,36 @@ public class MediaManagementMigrationApiTests
             await Assert.That((int)publicList.StatusCode).IsEqualTo(200);
         }
 
+        var organizeLibrary = $"media/manage/organize/libraries/{libraryId}";
+        await Assert.That((await Api(organizeLibrary + "/operations")).ValueKind).IsEqualTo(JsonValueKind.Array);
+        await Assert.That((await Api(organizeLibrary + "/batches")).ValueKind).IsEqualTo(JsonValueKind.Array);
+        await Assert.That((await Api(organizeLibrary + "/trash")).GetProperty("paths").GetArrayLength()).IsEqualTo(0);
+        await Assert.That((await Api("media/manage/tasks/scan")).EnumerateArray()
+            .Any(t => t.GetProperty("library_id").GetInt64() == libraryId)).IsTrue();
+        await Assert.That((await Api("media/manage/tasks/scrape")).EnumerateArray()
+            .Any(t => t.GetProperty("library_id").GetInt64() == libraryId)).IsTrue();
+        foreach (var path in new[] { oldLibrary + "/operations", oldLibrary + "/trash",
+            oldLibrary + "/organize/batches", "media/organize/batches/1", "media/tasks", "media/scrape/tasks" })
+        {
+            using var retired = await client.GetAsync("/api/" + path);
+            await Assert.That((int)retired.StatusCode).IsEqualTo(404);
+        }
+        foreach (var path in new[] { oldLibrary + "/organize/preview", oldLibrary + "/organize/plan",
+            oldLibrary + "/trash", "media/operations/1/apply", "media/organize/batches/1/confirm",
+            "media/organize/batches/1/cancel", "media/organize/batches/1/undo",
+            "media/tasks/scan:1/cancel", "media/tasks/scan:1/retry" })
+        {
+            using var retired = await client.PostAsJsonAsync("/api/" + path, new { });
+            await Assert.That((int)retired.StatusCode).IsEqualTo(404);
+        }
+        using (var guest = factory.CreateClient())
+        {
+            using var schedule = await guest.GetAsync("/api/media/manage/tasks/scrape");
+            await Assert.That((int)schedule.StatusCode).IsEqualTo(401);
+            using var trash = await guest.GetAsync("/api/" + organizeLibrary + "/trash");
+            await Assert.That((int)trash.StatusCode).IsEqualTo(401);
+        }
+
         long itemId;
         await using (var scope = factory.Services.CreateAsyncScope())
         {
@@ -111,7 +141,7 @@ public class MediaManagementMigrationApiTests
     }
 
     [Test]
-    public async Task All_47_Migrated_Management_Routes_Have_No_Legacy_Alias()
+    public async Task All_62_Migrated_Management_Routes_Have_No_Legacy_Alias()
     {
         await using var factory = new TestWebAppFactory();
         using var client = factory.CreateClient();
@@ -120,7 +150,7 @@ public class MediaManagementMigrationApiTests
                 .Select(method => (Path: "/" + (route.RoutePattern.RawText ?? "").TrimStart('/'), Method: method, Route: route)))
             .ToArray();
         var canonical = endpoints.Where(e => e.Path.StartsWith("/api/media/manage/", StringComparison.Ordinal)).ToArray();
-        await Assert.That(canonical.Length).IsEqualTo(47);
+        await Assert.That(canonical.Length).IsEqualTo(62);
         foreach (var entry in canonical)
         {
             var alias = entry.Path;
@@ -129,6 +159,26 @@ public class MediaManagementMigrationApiTests
             alias = alias.Replace("/api/media/manage/cleanup", "/api/media/cleanup", StringComparison.Ordinal)
                 .Replace("/api/media/manage/review/queue", "/api/media/review", StringComparison.Ordinal)
                 .Replace("/api/media/manage/review/", "/api/media/", StringComparison.Ordinal);
+            const string organize = "/api/media/manage/organize";
+            const string tasks = "/api/media/manage/tasks";
+            if (entry.Path.StartsWith(organize + "/libraries/", StringComparison.Ordinal))
+            {
+                alias = entry.Path.Replace(organize, "/api/media", StringComparison.Ordinal);
+                if (alias.EndsWith("/preview", StringComparison.Ordinal) || alias.EndsWith("/plan", StringComparison.Ordinal)
+                    || alias.EndsWith("/batches", StringComparison.Ordinal))
+                    alias = alias.Insert(alias.LastIndexOf('/'), "/organize");
+            }
+            else if (entry.Path.StartsWith(organize + "/batches/", StringComparison.Ordinal))
+                alias = entry.Path.Replace(organize, "/api/media/organize", StringComparison.Ordinal);
+            else if (entry.Path.StartsWith(organize + "/operations/", StringComparison.Ordinal))
+                alias = entry.Path.Replace(organize, "/api/media", StringComparison.Ordinal);
+            else if (entry.Path.StartsWith(tasks + "/", StringComparison.Ordinal))
+                alias = entry.Path switch
+                {
+                    tasks + "/scan" => "/api/media/tasks",
+                    tasks + "/scrape" => "/api/media/scrape/tasks",
+                    _ => entry.Path.Replace(tasks, "/api/media/tasks", StringComparison.Ordinal),
+                };
             var matches = endpoints.Where(e => e.Path == alias && e.Method == entry.Method).ToArray();
             await Assert.That(matches.Length).IsEqualTo(0);
             await Assert.That(entry.Route.Metadata.GetMetadata<IAllowAnonymous>() is null).IsTrue();

@@ -8,8 +8,8 @@ using OpenList.Media.Domain;
 namespace OpenList.Tests;
 
 /// <summary>
-/// 整理预览端点（<c>POST /api/media/libraries/{id}/organize/preview</c>）与执行控制
-/// （<c>POST /api/media/operations/{id}/{action}</c>）。
+/// 整理预览端点（<c>POST /api/media/manage/organize/libraries/{id}/preview</c>）与执行控制
+/// （<c>POST /api/media/manage/organize/operations/{id}/{action}</c>）。
 /// <para>
 /// 前端重命名与回收站恢复都走「先预览、确认后再 apply」两步。这里钉住三步契约：
 /// 预览只落 <c>preview</c> 记录且**不移动文件**、取消后文件原样不动且不能再执行、
@@ -123,7 +123,7 @@ public class MediaOrganizePreviewApiTests
         var (libId, _, fileId) = await SeedLibraryAsync(factory);
         var admin = await LoginAdminAsync(factory);
 
-        var resp = await PostApiAsync(admin, $"media/libraries/{libId}/organize/preview",
+        var resp = await PostApiAsync(admin, $"media/manage/organize/libraries/{libId}/preview",
             new { fileId, name = "新名字" });
 
         await Assert.That(resp.GetProperty("code").GetInt32()).IsEqualTo(200);
@@ -150,11 +150,11 @@ public class MediaOrganizePreviewApiTests
         var (libId, _, fileId) = await SeedLibraryAsync(factory);
         var admin = await LoginAdminAsync(factory);
 
-        var preview = await PostApiAsync(admin, $"media/libraries/{libId}/organize/preview",
+        var preview = await PostApiAsync(admin, $"media/manage/organize/libraries/{libId}/preview",
             new { fileId, name = "新名字" });
         var opId = preview.GetProperty("data").GetProperty("id").GetInt64();
 
-        var applied = await PostApiAsync(admin, $"media/operations/{opId}/apply", new { });
+        var applied = await PostApiAsync(admin, $"media/manage/organize/operations/{opId}/apply", new { });
 
         await Assert.That(applied.GetProperty("code").GetInt32()).IsEqualTo(200);
         await Assert.That(File.Exists(factory.ResolvePath("lib/movie.mkv"))).IsFalse();
@@ -163,7 +163,7 @@ public class MediaOrganizePreviewApiTests
         await Assert.That((await OperationAsync(factory, opId)).State).IsEqualTo("completed");
 
         // 撤销后文件与数据库路径一起回到原处。
-        var undone = await PostApiAsync(admin, $"media/operations/{opId}/undo", new { });
+        var undone = await PostApiAsync(admin, $"media/manage/organize/operations/{opId}/undo", new { });
 
         await Assert.That(undone.GetProperty("code").GetInt32()).IsEqualTo(200);
         await Assert.That(File.Exists(factory.ResolvePath("lib/movie.mkv"))).IsTrue();
@@ -179,18 +179,18 @@ public class MediaOrganizePreviewApiTests
         var (libId, _, fileId) = await SeedLibraryAsync(factory);
         var admin = await LoginAdminAsync(factory);
 
-        var preview = await PostApiAsync(admin, $"media/libraries/{libId}/organize/preview",
+        var preview = await PostApiAsync(admin, $"media/manage/organize/libraries/{libId}/preview",
             new { fileId, name = "取消的名字" });
         var opId = preview.GetProperty("data").GetProperty("id").GetInt64();
 
-        var cancelled = await PostApiAsync(admin, $"media/operations/{opId}/cancel", new { });
+        var cancelled = await PostApiAsync(admin, $"media/manage/organize/operations/{opId}/cancel", new { });
         await Assert.That(cancelled.GetProperty("code").GetInt32()).IsEqualTo(200);
         await Assert.That((await OperationAsync(factory, opId)).State).IsEqualTo("cancelled");
         await Assert.That(File.Exists(factory.ResolvePath("lib/movie.mkv"))).IsTrue();
         await Assert.That(File.Exists(factory.ResolvePath("lib/取消的名字.mkv"))).IsFalse();
 
         // 已取消的预览不能再 apply（状态机拒绝，文件也不动）。
-        var apply = await PostApiAsync(admin, $"media/operations/{opId}/apply", new { });
+        var apply = await PostApiAsync(admin, $"media/manage/organize/operations/{opId}/apply", new { });
         await Assert.That(apply.GetProperty("code").GetInt32()).IsEqualTo(409);
         await Assert.That(File.Exists(factory.ResolvePath("lib/取消的名字.mkv"))).IsFalse();
     }
@@ -209,7 +209,7 @@ public class MediaOrganizePreviewApiTests
         await factory.WriteFileAsync("trash/test/lib/ep.mkv", new byte[] { 9, 8, 7 });
         var admin = await LoginAdminAsync(factory);
 
-        var preview = await PostApiAsync(admin, $"media/libraries/{libId}/organize/preview",
+        var preview = await PostApiAsync(admin, $"media/manage/organize/libraries/{libId}/preview",
             new { trashPath = "/test/trash/test/lib/ep.mkv" });
 
         await Assert.That(preview.GetProperty("code").GetInt32()).IsEqualTo(200);
@@ -221,7 +221,7 @@ public class MediaOrganizePreviewApiTests
         await Assert.That(File.Exists(factory.ResolvePath("trash/test/lib/ep.mkv"))).IsTrue();
         await Assert.That(File.Exists(factory.ResolvePath("lib/ep.mkv"))).IsFalse();
 
-        var applied = await PostApiAsync(admin, $"media/operations/{op.GetProperty("id").GetInt64()}/apply", new { });
+        var applied = await PostApiAsync(admin, $"media/manage/organize/operations/{op.GetProperty("id").GetInt64()}/apply", new { });
 
         await Assert.That(applied.GetProperty("code").GetInt32()).IsEqualTo(200);
         await Assert.That(File.Exists(factory.ResolvePath("lib/ep.mkv"))).IsTrue();
@@ -243,15 +243,15 @@ public class MediaOrganizePreviewApiTests
         await factory.WriteFileAsync("trash/outside.mkv", new byte[] { 1 });
         var admin = await LoginAdminAsync(factory);
 
-        var slashName = await PostApiAsync(admin, $"media/libraries/{libId}/organize/preview",
+        var slashName = await PostApiAsync(admin, $"media/manage/organize/libraries/{libId}/preview",
             new { fileId, name = "bad/name" });
-        var missingFile = await PostApiAsync(admin, $"media/libraries/{libId}/organize/preview",
+        var missingFile = await PostApiAsync(admin, $"media/manage/organize/libraries/{libId}/preview",
             new { fileId = 999999L, name = "新名字" });
-        var occupied = await PostApiAsync(admin, $"media/libraries/{libId}/organize/preview",
+        var occupied = await PostApiAsync(admin, $"media/manage/organize/libraries/{libId}/preview",
             new { fileId, name = "taken" });
-        var outsideTrash = await PostApiAsync(admin, $"media/libraries/{libId}/organize/preview",
+        var outsideTrash = await PostApiAsync(admin, $"media/manage/organize/libraries/{libId}/preview",
             new { trashPath = "/test/other/x.mkv" });
-        var outsideLibrary = await PostApiAsync(admin, $"media/libraries/{libId}/organize/preview",
+        var outsideLibrary = await PostApiAsync(admin, $"media/manage/organize/libraries/{libId}/preview",
             new { trashPath = "/test/trash/outside.mkv" });
 
         await Assert.That(slashName.GetProperty("code").GetInt32()).IsEqualTo(400);

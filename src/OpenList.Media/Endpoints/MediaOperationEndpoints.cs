@@ -1,5 +1,4 @@
 using System.Security.Claims;
-using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using OpenList.Core.Interfaces;
@@ -17,42 +16,17 @@ namespace OpenList.Media.Endpoints;
 
 internal static class MediaOperationEndpoints
 {
-    internal sealed record MarksInput(double[] Marks, double Intro, double Outro, int Version);
     internal sealed record MoveInput(long? FileId, string? Name, string? TrashPath);
     internal sealed record TrashInput(string Directory);
     private static readonly SemaphoreSlim Gate = new(1);
 
-    internal static void MapOperations(this RouteGroupBuilder g)
+    internal static void MapOrganizeOperations(this RouteGroupBuilder g)
     {
-        g.MapGet("/files/{id:long}/bookmarks", async (long id, ClaimsPrincipal principal, OpenListDbContext db, CancellationToken ct) =>
-        {
-            var row = await db.Set<PlaybackMarks>().FindAsync([principal.ToUser().Id, id], ct);
-            return Resp<MarksInput>.Ok(row is null ? new([], 0, 0, 0) :
-                new(JsonSerializer.Deserialize<double[]>(row.Marks) ?? [], row.Intro, row.Outro, row.Version));
-        });
-        g.MapPost("/files/{id:long}/bookmarks", async (long id, MarksInput input, ClaimsPrincipal principal, OpenListDbContext db, CancellationToken ct) =>
-        {
-            if (input.Marks is null || input.Marks.Length > 500 || input.Marks.Append(input.Intro).Append(input.Outro)
-                .Any(n => !double.IsFinite(n) || n < 0 || n > 604800)) return Resp<int>.Fail("Invalid time", 400);
-            var uid = principal.ToUser().Id;
-            if (!await db.MediaFiles.AnyAsync(f => f.Id == id, ct)) return Resp<int>.Fail("File missing", 404);
-            var row = await db.Set<PlaybackMarks>().FindAsync([uid, id], ct);
-            if (row is null) db.Add(row = new PlaybackMarks { UserId = uid, FileId = id });
-            if (row.Version != input.Version) return Resp<int>.Fail("Bookmarks changed", 409);
-            row.Marks = JsonSerializer.Serialize(input.Marks.Distinct());
-            row.Intro = input.Intro;
-            row.Outro = input.Outro;
-            row.Version++;
-            try { await db.SaveChangesAsync(ct); }
-            catch (DbUpdateException) { return Resp<int>.Fail("Bookmarks changed", 409); }
-            return Resp<int>.Ok(row.Version);
-        });
-
         g.MapGet("/libraries/{id:long}/operations", async (long id, OpenListDbContext db, CancellationToken ct) =>
             Resp<object>.Ok(await db.Set<MediaOperation>().AsNoTracking().Where(j => j.LibraryId == id)
                 .OrderByDescending(j => j.Id).Take(100).ToListAsync(ct)));
         g.MapPost("/operations/{id:long}/{action}", Control);
-        g.MapPost("/libraries/{id:long}/organize/preview", Preview);
+        g.MapPost("/libraries/{id:long}/preview", Preview);
         g.MapPost("/libraries/{id:long}/trash", async (long id, TrashInput input, OpenListDbContext db, CancellationToken ct) =>
         {
             var library = await db.MediaLibraries.FindAsync([id], ct);

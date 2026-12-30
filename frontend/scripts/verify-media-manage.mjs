@@ -105,7 +105,7 @@ await row.getByTitle("Scan", { exact: true }).click()
 let sawRunning = false
 let finalState = ""
 for (let i = 0; i < 600; i++) {
-  const tasksResp = await api("get", "/media/tasks")
+  const tasksResp = await api("get", "/media/manage/tasks/scan")
   const t = (tasksResp.data ?? []).find((x) => x.library_id === created.id)
   if (t?.is_running) sawRunning = true
   if (t && !t.is_running && t.state !== "idle") {

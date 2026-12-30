@@ -84,7 +84,7 @@ const libraryId = createdLib.data?.id
 await api("post", `/media/manage/library/libraries/${libraryId}/scan`, {})
 let scanState = ""
 for (let i = 0; i < 600; i++) {
-  const tasks = await api("get", "/media/tasks")
+  const tasks = await api("get", "/media/manage/tasks/scan")
   const task = (tasks.data ?? []).find((t) => t.library_id === libraryId)
   if (task && !task.is_running && task.state !== "idle") {
     scanState = task.state
@@ -102,7 +102,7 @@ check("接口 library_count = 1", stats.library_count === 1, `library_count=${st
 check("接口 by_genre 含 Comedy/Drama", JSON.stringify(stats.by_genre ?? []).includes("Comedy") &&
   JSON.stringify(stats.by_genre ?? []).includes("Drama"), JSON.stringify(stats.by_genre ?? []))
 
-const scrapeResp = await api("get", "/media/scrape/tasks")
+const scrapeResp = await api("get", "/media/manage/tasks/scrape")
 const libStatus = (scrapeResp.data ?? []).find((s) => s.library_id === libraryId)
 check("库已匹配 1 条", libStatus?.matched === 1, `matched=${libStatus?.matched}`)
 check("库待刮削 1 条", libStatus?.pending === 1, `pending=${libStatus?.pending}`)

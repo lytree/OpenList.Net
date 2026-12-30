@@ -41,13 +41,13 @@ import { t } from "~/i18n"
  *
  * 后端契约要点（都以 C# 为真源，别想当然）：
  * 1. 库 CRUD / 触发扫描 / 触发刮削均仅管理员可用；扫描进度 `GET /media/manage/library/libraries/{id}/scan`
- *    仅管理员可读（挂在库 id 粒度上）。行内状态徽标统一走跨库的 `GET /media/tasks`
+ *    仅管理员可读（挂在库 id 粒度上）。行内状态徽标统一走跨库的 `GET /media/manage/tasks/scan`
  *    —— 一次取回全部库的运行进度 + 最近结果，避免逐行轮询。
  * 2. 重复触发同库扫描返回 409（Resp.code != 200），按普通失败提示即可，不需要特殊分支。
  *    刮削同理，但多一种码：400 + 「no pending items」表示没有待刮削条目（按钮此时已置灰，
  *    走到这里是并发竞态），409 表示已有一轮在跑。
  * 3. 删除库会连带删条目/文件/个人状态，确认文案必须说清楚。
- * 4. 整库刮削是 fire-and-forget：POST 立即返回，进度靠轮询 `GET /media/scrape/tasks`。
+ * 4. 整库刮削是 fire-and-forget：POST 立即返回，进度靠轮询 `GET /media/manage/tasks/scrape`。
  *    它只吃 Pending 条目、单轮上限 2000、每条间隔 250ms；Unmatched 不会被再次触碰
  *    （重试只能逐条走详情页），所以两个计数必须分开显示。
  */

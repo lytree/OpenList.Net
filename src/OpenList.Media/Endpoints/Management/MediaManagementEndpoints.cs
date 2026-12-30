@@ -14,6 +14,10 @@ internal static class MediaManagementEndpoints
         LibraryProfileEndpoints.MapProfileManagement(manage.MapGroup("/profile"));
         CleanupEndpoints.MapCleanupRoutes(manage.MapGroup("/cleanup"));
         ReviewEndpoints.MapReviewRoutes(manage.MapGroup("/review"));
+        var organize = manage.MapGroup("/organize");
+        organize.MapOrganizeOperations();
+        organize.MapOrganizeBatches();
+        manage.MapGroup("/tasks").MapMediaTaskEndpoints();
         TagEndpoints.MapTagManagement(manage.MapGroup("/tagging"));
     }
 }
