@@ -13,6 +13,8 @@ public enum MediaLibraryType : int
     TvShow = 1,
     /// <summary>混合库（按目录结构自动判定）。</summary>
     Mixed = 2,
+    /// <summary>番号库（条目按番号走来源链，不走 TMDB）。</summary>
+    Code = 3,
 }
 
 /// <summary>

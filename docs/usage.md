@@ -479,6 +479,7 @@ openlist version
 | [media-library-guide.md](media-library-guide.md) | 添加媒体库与元数据刮削：建库、扫描、刮削源、整库 / 单条刮削、人工复核与排障 |
 | [media-workflow-verification.md](media-workflow-verification.md) | 入库、重联、缺集、清理与验证边界 |
 | [code-source-chain.md](code-source-chain.md) | 番号来源链 |
+| [media-scrape-logic.md](media-scrape-logic.md) | 电影 / 剧集 / 番号 / 混合四种媒体库类型的刮削逻辑 |
 | [media-backend-architecture.md](media-backend-architecture.md) | 媒体域后端架构 |
 | [media-management-modularity-plan.md](media-management-modularity-plan.md) | 0.15.0 管理接口拆分与迁移 |
 | [../CHANGELOG.md](../CHANGELOG.md) | 版本变更记录 |

@@ -242,6 +242,7 @@
   "type_movie": "电影",
   "type_tv": "剧集",
   "type_mixed": "混合",
+  "type_code": "番号",
   "status_pending": "待刮削",
   "status_matched": "已匹配",
   "status_unmatched": "未匹配",

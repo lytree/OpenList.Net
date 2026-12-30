@@ -242,6 +242,7 @@
   "type_movie": "Movies",
   "type_tv": "TV Shows",
   "type_mixed": "Mixed",
+  "type_code": "Codes",
   "status_pending": "Pending",
   "status_matched": "Matched",
   "status_unmatched": "Unmatched",
