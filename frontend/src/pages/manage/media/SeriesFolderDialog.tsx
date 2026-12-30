@@ -22,7 +22,7 @@ export default defineComponent({
   },
   emits: ["close", "changed"],
   setup(props, { emit }) {
-    const url = "/media/libraries/" + props.id + "/series-folders"
+    const url = "/media/manage/library/libraries/" + props.id + "/series-folders"
     const paths = ref<string[]>([])
     const path = ref("")
     const picker = ref(false)

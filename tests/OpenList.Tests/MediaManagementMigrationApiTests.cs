@@ -42,8 +42,36 @@ public class MediaManagementMigrationApiTests
 
         var login = await Api("auth/login", new { username = "migrationTester", password });
         client.DefaultRequestHeaders.TryAddWithoutValidation("Authorization", login.GetProperty("token").GetString());
-        var library = await Api("media/libraries", new { name = "Migration", path = "/test", type = 2, auto_scan = false });
+        var library = await Api("media/manage/library/libraries", new { name = "Migration", path = "/test", type = 2, auto_scan = false });
         var libraryId = library.GetProperty("id").GetInt64();
+        var managedLibrary = $"media/manage/library/libraries/{libraryId}";
+        var oldLibrary = $"media/libraries/{libraryId}";
+        await Api(managedLibrary + "/update", new { name = "Migration updated" });
+
+        await Assert.That((await Api(oldLibrary)).GetProperty("name").GetString()).IsEqualTo("Migration updated");
+        await Assert.That((await Api(managedLibrary + "/series-folders")).ValueKind).IsEqualTo(JsonValueKind.Array);
+        await Assert.That((await Api(managedLibrary + "/scan")).GetProperty("state").GetString()).IsEqualTo("idle");
+        await Assert.That((await Api(managedLibrary + "/scan/logs")).ValueKind).IsEqualTo(JsonValueKind.Array);
+        foreach (var suffix in new[] { "/series-folders", "/scan", "/scan/logs" })
+        {
+            using var retired = await client.GetAsync("/api/" + oldLibrary + suffix);
+            await Assert.That((int)retired.StatusCode is 404 or 405).IsTrue();
+        }
+        foreach (var suffix in new[] { "/update", "/delete", "/series-folders", "/scan", "/scan/stop", "/scrape", "/scrape/cancel" })
+        {
+            using var retired = await client.PostAsJsonAsync("/api/" + oldLibrary + suffix, new { });
+            await Assert.That((int)retired.StatusCode is 404 or 405).IsTrue();
+        }
+        using (var retired = await client.PostAsJsonAsync("/api/media/libraries", new { name = "must-not-create", path = "/test", type = 2 }))
+            await Assert.That((int)retired.StatusCode is 404 or 405).IsTrue();
+        using (var guest = factory.CreateClient())
+        {
+            using var scan = await guest.GetAsync("/api/" + managedLibrary + "/scan");
+            await Assert.That((int)scan.StatusCode).IsEqualTo(401);
+            using var publicList = await guest.GetAsync("/api/media/libraries");
+            await Assert.That((int)publicList.StatusCode).IsEqualTo(200);
+        }
+
         long itemId;
         await using (var scope = factory.Services.CreateAsyncScope())
         {
@@ -83,7 +111,7 @@ public class MediaManagementMigrationApiTests
     }
 
     [Test]
-    public async Task All_36_Migrated_Management_Routes_Have_No_Legacy_Alias()
+    public async Task All_47_Migrated_Management_Routes_Have_No_Legacy_Alias()
     {
         await using var factory = new TestWebAppFactory();
         using var client = factory.CreateClient();
@@ -92,11 +120,11 @@ public class MediaManagementMigrationApiTests
                 .Select(method => (Path: "/" + (route.RoutePattern.RawText ?? "").TrimStart('/'), Method: method, Route: route)))
             .ToArray();
         var canonical = endpoints.Where(e => e.Path.StartsWith("/api/media/manage/", StringComparison.Ordinal)).ToArray();
-        await Assert.That(canonical.Length).IsEqualTo(36);
+        await Assert.That(canonical.Length).IsEqualTo(47);
         foreach (var entry in canonical)
         {
             var alias = entry.Path;
-            foreach (var group in new[] { "association", "profile", "tagging" })
+            foreach (var group in new[] { "association", "profile", "tagging", "library" })
                 alias = alias.Replace("/api/media/manage/" + group, "/api/media", StringComparison.Ordinal);
             alias = alias.Replace("/api/media/manage/cleanup", "/api/media/cleanup", StringComparison.Ordinal)
                 .Replace("/api/media/manage/review/queue", "/api/media/review", StringComparison.Ordinal)

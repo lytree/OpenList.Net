@@ -34,7 +34,7 @@ public class MediaBridgeApiTests
             await Assert.That((int)anonymous.StatusCode).IsEqualTo(401);
         var login = await Api("auth/login", new { username = "profileTester", password });
         client.DefaultRequestHeaders.TryAddWithoutValidation("Authorization", login.GetProperty("token").GetString());
-        var library = await Api("media/libraries", new { name = "Test", path = "/test", type = 2, auto_scan = false });
+        var library = await Api("media/manage/library/libraries", new { name = "Test", path = "/test", type = 2, auto_scan = false });
         var id = library.GetProperty("id").GetInt64();
         var path = $"media/libraries/{id}";
         var managedPath = $"media/manage/association/libraries/{id}";

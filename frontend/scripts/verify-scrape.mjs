@@ -50,7 +50,7 @@ page.on("console", (msg) => {
   const url = msg.location()?.url ?? ""
   // 「点了刮削、后端答 400 provider 未配置」是预期内的业务拒绝；
   // 浏览器会为 4xx 资源单独记一条 console error，不算页面缺陷。
-  if (url.includes("/media/libraries/") && url.endsWith("/scrape")) return
+  if (url.includes("/media/manage/library/libraries/") && url.endsWith("/scrape")) return
   errors.push(`${msg.text()} @ ${url}`)
 })
 page.on("pageerror", (e) => errors.push(String(e)))
@@ -76,13 +76,13 @@ log("mount:", mount.code, mount.code === 200 ? "" : mount.message)
 const libs0 = await api("get", "/media/libraries")
 for (const lib of libs0.data ?? []) {
   if (lib.name === LIB_FULL || lib.name === LIB_EMPTY) {
-    await api("post", `/media/libraries/${lib.id}/delete`, {})
+    await api("post", `/media/manage/library/libraries/${lib.id}/delete`, {})
     log("cleaned leftover library", lib.id, lib.name)
   }
 }
 
 const mkLib = async (name, path, type) => {
-  const resp = await api("post", "/media/libraries", { name, path, type, auto_scan: false })
+  const resp = await api("post", "/media/manage/library/libraries", { name, path, type, auto_scan: false })
   if (resp.code !== 200) throw new Error(`create library ${name}: ${resp.message}`)
   return resp.data.id
 }
@@ -91,7 +91,7 @@ const emptyId = await mkLib(LIB_EMPTY, "/e2e/Empty Lib", 0)
 log("libraries:", fullId, emptyId)
 
 // ---------- 2. 扫描 A 库（条目落成 Pending） ----------
-const scan = await api("post", `/media/libraries/${fullId}/scan`, {})
+const scan = await api("post", `/media/manage/library/libraries/${fullId}/scan`, {})
 check("触发扫描", scan.code === 200, scan.message)
 
 let finalState = ""
@@ -124,7 +124,7 @@ check("未运行时 batch_done = 0", full?.batch_done === 0, `batch_done=${full?
 check("B 库 pending = 0", empty?.pending === 0, `pending=${empty?.pending}`)
 
 // ---------- 4. 未配置 provider 时的报错透传 ----------
-const scrapeResp = await api("post", `/media/libraries/${fullId}/scrape`, {})
+const scrapeResp = await api("post", `/media/manage/library/libraries/${fullId}/scrape`, {})
 check("未配置 TMDB 时返回 400", scrapeResp.code === 400, `code=${scrapeResp.code}`)
 // 文案要点出该配哪个设置项，否则用户只知道「失败」
 check(

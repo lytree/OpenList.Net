@@ -86,15 +86,15 @@ async function library(name, vfsPath) {
   const libraries = expectOk(await api("get", "/media/libraries"), "media/libraries")
   for (const lib of libraries ?? []) {
     if (lib.name === name) {
-      expectOk(await api("post", `/media/libraries/${lib.id}/delete`), "libraries/delete")
+      expectOk(await api("post", `/media/manage/library/libraries/${lib.id}/delete`), "libraries/delete")
       log(`removed stale library ${name}`)
     }
   }
   const created = expectOk(
-    await api("post", "/media/libraries", { name, path: vfsPath, type: 2, auto_scan: false }),
+    await api("post", "/media/manage/library/libraries", { name, path: vfsPath, type: 2, auto_scan: false }),
     "libraries/create",
   )
-  expectOk(await api("post", `/media/libraries/${created.id}/scan`), "libraries/scan")
+  expectOk(await api("post", `/media/manage/library/libraries/${created.id}/scan`), "libraries/scan")
 
   for (let i = 0; i < 600; i += 1) {
     const tasks = expectOk(await api("get", "/media/tasks"), "media/tasks")

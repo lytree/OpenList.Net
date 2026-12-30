@@ -21,22 +21,22 @@ export type CreateMediaLibraryReq = {
 }
 
 export const mediaCreateLibrary = (req: CreateMediaLibraryReq): Promise<Resp<MediaLibrary>> =>
-  http.post<MediaLibrary>("/media/libraries", req) as Promise<Resp<MediaLibrary>>
+  http.post<MediaLibrary>("/media/manage/library/libraries", req) as Promise<Resp<MediaLibrary>>
 
 export const mediaUpdateLibrary = (
   id: number,
   req: Partial<CreateMediaLibraryReq>,
 ): Promise<Resp<MediaLibrary>> =>
-  http.post<MediaLibrary>(`/media/libraries/${id}/update`, req) as Promise<Resp<MediaLibrary>>
+  http.post<MediaLibrary>(`/media/manage/library/libraries/${id}/update`, req) as Promise<Resp<MediaLibrary>>
 
 export const mediaDeleteLibrary = (id: number): Promise<Resp<unknown>> =>
-  http.post(`/media/libraries/${id}/delete`, {}) as Promise<Resp<unknown>>
+  http.post(`/media/manage/library/libraries/${id}/delete`, {}) as Promise<Resp<unknown>>
 
 export const mediaScanLibrary = (id: number): Promise<Resp<unknown>> =>
-  http.post(`/media/libraries/${id}/scan`, {}) as Promise<Resp<unknown>>
+  http.post(`/media/manage/library/libraries/${id}/scan`, {}) as Promise<Resp<unknown>>
 
 export const mediaStopScan = (id: number): Promise<Resp<unknown>> =>
-  http.post(`/media/libraries/${id}/scan/stop`, {}) as Promise<Resp<unknown>>
+  http.post(`/media/manage/library/libraries/${id}/scan/stop`, {}) as Promise<Resp<unknown>>
 
 /** 扫描状态快照 / 跨库任务卡的公共字段（state: idle/running/completed/failed/cancelled）。 */
 export interface MediaScanStats {
@@ -46,7 +46,7 @@ export interface MediaScanStats {
   removed: number
 }
 
-/** 扫描进度快照（`GET /libraries/{id}/scan`，无需登录校验 —— 后端以库 id 为粒度）。 */
+/** 扫描进度快照（`GET /media/manage/library/libraries/{id}/scan`，仅管理员 —— 后端以库 id 为粒度）。 */
 export type MediaScanProgress = MediaScanStats & {
   state: string
   current_path?: string | null
@@ -81,10 +81,10 @@ export type MediaScanTask = MediaScanStats & {
 }
 
 export const mediaGetScanProgress = (id: number): Promise<Resp<MediaScanProgress>> =>
-  http.get<MediaScanProgress>(`/media/libraries/${id}/scan`) as Promise<Resp<MediaScanProgress>>
+  http.get<MediaScanProgress>(`/media/manage/library/libraries/${id}/scan`) as Promise<Resp<MediaScanProgress>>
 
 export const mediaListScanLogs = (id: number, limit = 20): Promise<Resp<MediaScanLog[]>> =>
-  http.get<MediaScanLog[]>(`/media/libraries/${id}/scan/logs`, {
+  http.get<MediaScanLog[]>(`/media/manage/library/libraries/${id}/scan/logs`, {
     params: { limit },
   }) as Promise<Resp<MediaScanLog[]>>
 

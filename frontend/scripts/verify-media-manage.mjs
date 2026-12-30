@@ -53,7 +53,7 @@ log("mount:", mount.code, mount.code === 200 ? "" : mount.message)
 const libs0 = await api("get", "/media/libraries")
 for (const lib of libs0.data ?? []) {
   if (lib.name === LIB_NAME || lib.name === LIB_RENAMED) {
-    await api("post", `/media/libraries/${lib.id}/delete`, {})
+    await api("post", `/media/manage/library/libraries/${lib.id}/delete`, {})
     log("cleaned leftover library", lib.id, lib.name)
   }
 }

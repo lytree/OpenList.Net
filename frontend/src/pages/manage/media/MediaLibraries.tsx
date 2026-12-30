@@ -40,8 +40,8 @@ import { t } from "~/i18n"
  * 媒体库管理台（M4 · manage）。
  *
  * 后端契约要点（都以 C# 为真源，别想当然）：
- * 1. 库 CRUD / 触发扫描 / 触发刮削需要登录；扫描进度 `GET /libraries/{id}/scan`
- *    无鉴权（挂在库 id 粒度上）。行内状态徽标统一走跨库的 `GET /media/tasks`
+ * 1. 库 CRUD / 触发扫描 / 触发刮削均仅管理员可用；扫描进度 `GET /media/manage/library/libraries/{id}/scan`
+ *    仅管理员可读（挂在库 id 粒度上）。行内状态徽标统一走跨库的 `GET /media/tasks`
  *    —— 一次取回全部库的运行进度 + 最近结果，避免逐行轮询。
  * 2. 重复触发同库扫描返回 409（Resp.code != 200），按普通失败提示即可，不需要特殊分支。
  *    刮削同理，但多一种码：400 + 「no pending items」表示没有待刮削条目（按钮此时已置灰，

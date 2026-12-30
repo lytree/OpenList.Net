@@ -24,7 +24,7 @@ it("预览后修改目录必须重新预览，保存携带对应版本", async (
   try {
     await flushPromises()
     await click("预览撤销")
-    expect(api.post).toHaveBeenCalledWith("/media/libraries/2/series-folders", { path: "/TV/旧剧", enabled: false })
+    expect(api.post).toHaveBeenCalledWith("/media/manage/library/libraries/2/series-folders", { path: "/TV/旧剧", enabled: false })
     const input = document.querySelector("input")!
     input.value = "/TV/新剧"
     input.dispatchEvent(new Event("input", { bubbles: true }))
@@ -32,7 +32,7 @@ it("预览后修改目录必须重新预览，保存携带对应版本", async (
     await click("预览归类")
     expect(document.body.textContent).toContain("S1E1")
     await click("归为一部剧")
-    expect(api.post).toHaveBeenLastCalledWith("/media/libraries/2/series-folders", { path: "/TV/新剧", enabled: true, version: "v1" })
+    expect(api.post).toHaveBeenLastCalledWith("/media/manage/library/libraries/2/series-folders", { path: "/TV/新剧", enabled: true, version: "v1" })
     expect(wrapper.emitted("changed")).toHaveLength(1)
   } finally {
     wrapper.unmount()

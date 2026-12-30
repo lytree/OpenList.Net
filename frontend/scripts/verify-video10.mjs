@@ -53,8 +53,8 @@ try {
   await until("server",()=>fetch(base+"/ping").then(r=>r.ok).catch(()=>false))
   token = (await api("/auth/login",{username:"admin",password:pass})).token
   await api("/admin/storage/create",{mount_path:"/test",driver:"Local",addition:JSON.stringify({root_folder_path:root,transcode:true})})
-  const lib = await api("/media/libraries",{name:"Video10",path:"/test",type:2,auto_scan:false})
-  const scan = "/media/libraries/"+lib.id+"/scan"
+  const lib = await api("/media/manage/library/libraries",{name:"Video10",path:"/test",type:2,auto_scan:false})
+  const scan = "/media/manage/library/libraries/"+lib.id+"/scan"
   await api(scan,{})
   await until("scan",async()=> (await api(scan)).state==="completed")
   browser = await chromium.launch({channel:"msedge",args:["--autoplay-policy=no-user-gesture-required"]})

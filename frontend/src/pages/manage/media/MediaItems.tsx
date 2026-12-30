@@ -72,7 +72,7 @@ const STATUS_FILTERS: Array<{ value: "" | MediaItemStatus; labelKey: string }> =
  * 现在统一收到这里：客户访问界面只负责看和播，元数据维护是管理动作。
  *
  * 三个粒度都能在这一页完成：
- *   · 整库 —— 回媒体库页点行内 ✨（`/media/libraries/{id}/scrape`，后台跑）；
+ *   · 整库 —— 回媒体库页点行内 ✨（`/media/manage/library/libraries/{id}/scrape`，后台跑）；
  *   · 单条 —— 本页行内「刮削」（`/media/items/{id}/scrape`，同步返回结果）；
  *   · 单文件 —— 文件面板里「刮削此视频」（`.../files/{fid}/scrape/run`，按文件名搜）。
  *

@@ -68,11 +68,11 @@ if (!mounted) {
 const libs = await api("get", "/media/libraries")
 for (const lib of libs.data ?? []) {
   if (lib.name === LIB) {
-    await api("post", `/media/libraries/${lib.id}/delete`, {})
+    await api("post", `/media/manage/library/libraries/${lib.id}/delete`, {})
     log("清理残留库", lib.id)
   }
 }
-const createdLib = await api("post", "/media/libraries", {
+const createdLib = await api("post", "/media/manage/library/libraries", {
   name: LIB,
   path: "/e2e",
   type: 0,
@@ -81,7 +81,7 @@ const createdLib = await api("post", "/media/libraries", {
 check("建媒体库", createdLib.code === 200, createdLib.message)
 const libraryId = createdLib.data?.id
 
-await api("post", `/media/libraries/${libraryId}/scan`, {})
+await api("post", `/media/manage/library/libraries/${libraryId}/scan`, {})
 let scanState = ""
 for (let i = 0; i < 600; i++) {
   const tasks = await api("get", "/media/tasks")

@@ -33,8 +33,8 @@ try {
   }
   writeFileSync(join(folder,"metadata.json"), JSON.stringify({ details: { title: "TestSubject" } }))
   await api("/admin/storage/create", { mount_path: mount, driver:"Local", addition: JSON.stringify({ root_folder_path:root, transcode:true }) })
-  const lib = await api("/media/libraries", { name:mount, path:mount, type:2, auto_scan:false })
-  const url = "/media/libraries/" + lib.id
+  const lib = await api("/media/manage/library/libraries", { name:mount, path:mount, type:2, auto_scan:false })
+  const url = "/media/manage/library/libraries/" + lib.id
   const profileUrl = "/media/manage/profile/libraries/" + lib.id
   const fields = [
     { key:"subject",label:"Subject",type:"text",source:"json",selector:"details.title",guest:true },

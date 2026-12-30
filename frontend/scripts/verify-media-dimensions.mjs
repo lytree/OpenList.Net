@@ -143,7 +143,7 @@ log("mount:", mount.code, mount.code === 200 ? "" : mount.message)
 // 清残留库（按名字）
 for (const lib of (await api("get", "/media/libraries")).data ?? []) {
   if (lib.name === LIB_NAME) {
-    await api("post", `/media/libraries/${lib.id}/delete`, {})
+    await api("post", `/media/manage/library/libraries/${lib.id}/delete`, {})
     log("cleaned leftover library", lib.id)
   }
 }
@@ -156,7 +156,7 @@ for (const playlist of (await api("get", "/media/playlists")).data ?? []) {
 }
 
 // ---------- 2. 建库 + 扫描 ----------
-const lib = await api("post", "/media/libraries", {
+const lib = await api("post", "/media/manage/library/libraries", {
   name: LIB_NAME,
   path: "/e2e",
   type: 2,
@@ -165,7 +165,7 @@ const lib = await api("post", "/media/libraries", {
 check("建库", lib.code === 200 && lib.data?.id > 0, JSON.stringify(lib.message ?? ""))
 const libId = lib.data?.id
 
-await api("post", `/media/libraries/${libId}/scan`, {})
+await api("post", `/media/manage/library/libraries/${libId}/scan`, {})
 let scanState = ""
 for (let i = 0; i < 80; i++) {
   const tasks = await api("get", "/media/tasks")

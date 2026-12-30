@@ -24,7 +24,7 @@ async function api(path, data) {
 token=(await api("auth/login",{username:"admin",password:ADMIN_PASS})).token
 const mount="/qa-management-"+Date.now(), path=mount+"/"+name
 await api("admin/storage/create",{mount_path:mount,driver:"Local",addition:JSON.stringify({root_folder_path:root})})
-const library=await api("media/libraries",{name:"QA Management",path:mount,type:2,auto_scan:false,private:true})
+const library=await api("media/manage/library/libraries",{name:"QA Management",path:mount,type:2,auto_scan:false,private:true})
 const canonical="media/manage/association/"
 const links=()=>api(canonical+"files/links",{paths:[path]})
 const browser=await chromium.launch({channel:"msedge",headless:true})
@@ -125,6 +125,37 @@ try {
   assert.equal((await fieldReply.json()).code,200)
   const publicFields=await api("media/items/"+linked.itemId+"/fields")
   assert.equal(publicFields.find(x=>x.key==="qa").value,"Verified canonical write")
+  await page.goto(BASE+"/@manage/media")
+  const libRow=page.locator(".vxe-body--row").filter({hasText:"QA Management"}).first()
+  await libRow.waitFor()
+  const libraryEndpoint="/api/media/manage/library/libraries/"+library.id
+  await page.locator('[title="Edit"] button:visible').first().click()
+  const libraryDialog=page.getByRole("dialog")
+  await libraryDialog.locator("input").first().fill("QA Management renamed")
+  const [libraryWrite]=await Promise.all([
+    page.waitForResponse(r=>r.request().method()==="POST" && new URL(r.url()).pathname===libraryEndpoint+"/update"),
+    libraryDialog.getByRole("button",{name:"Save",exact:true}).click(),
+  ])
+  assert.equal((await libraryWrite.json()).code,200)
+  assert.equal((await api("media/libraries/"+library.id)).name,"QA Management renamed")
+  const renamed=page.locator(".vxe-body--row").filter({hasText:"QA Management renamed"}).first()
+  await renamed.waitFor()
+  const [scanRequest]=await Promise.all([
+    page.waitForResponse(r=>r.request().method()==="POST" && new URL(r.url()).pathname===libraryEndpoint+"/scan"),
+    page.locator('[title="Scan"] button:visible').first().click(),
+  ])
+  assert.equal((await scanRequest.json()).code,200)
+  let scanState
+  for(let i=0;i<80;i++) {
+    scanState=await api("media/manage/library/libraries/"+library.id+"/scan")
+    if(scanState.state==="completed" || scanState.state==="failed") break
+    await page.waitForTimeout(250)
+  }
+  assert.equal(scanState.state,"completed")
+  assert((await api("media/manage/library/libraries/"+library.id+"/scan/logs")).length>0)
+  assert.deepEqual(readFileSync(join(root,name)),bytes)
+  const oldScan=await page.request.get(BASE+"/api/media/libraries/"+library.id+"/scan",{headers})
+  assert.equal(oldScan.status(),404)
   assert.deepEqual(errors,[])
-  console.log("PASS resource handoff, explicit preview/cancel, confirm, source return, visibility change, source integrity, responsive layouts, embedded processing policy, canonical cleanup/review/tagging/field-write network, retired route 404/405 and no page errors")
+  console.log("PASS resource handoff, explicit preview/cancel, confirm, source return, visibility change, source integrity, responsive layouts, embedded processing policy, canonical cleanup/review/tagging/field-write and library update/scan/logs network, retired route 404/405 and no page errors")
 } finally { await browser.close() }

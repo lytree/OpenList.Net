@@ -24,7 +24,7 @@ token = (await api("auth/login",{username:"admin",password:ADMIN_PASS})).token
 const mount = "/fixture-"+Date.now()
 const path = mount+"/"+name
 await api("admin/storage/create",{mount_path:mount,driver:"Local",addition:JSON.stringify({root_folder_path:root})})
-const lib = await api("media/libraries",{name:mount.slice(1),path:mount,type:2,auto_scan:false})
+const lib = await api("media/manage/library/libraries",{name:mount.slice(1),path:mount,type:2,auto_scan:false})
 const selection = "media/manage/association/libraries/"+lib.id+"/selection/"
 const preview = await api(selection+"preview",{paths:[mount]})
 await api(selection+"confirm",{paths:[path],previewId:preview.previewId,requestId:crypto.randomUUID()})

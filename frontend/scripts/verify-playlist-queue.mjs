@@ -155,7 +155,7 @@ for (const storage of (await api("get", "/admin/storage/list")).data?.content ??
   if (storage.mount_path === "/e2e") await api("post", `/admin/storage/delete?id=${storage.id}`, {})
 }
 for (const lib of (await api("get", "/media/libraries")).data ?? []) {
-  if (lib.name === LIB_NAME) await api("post", `/media/libraries/${lib.id}/delete`, {})
+  if (lib.name === LIB_NAME) await api("post", `/media/manage/library/libraries/${lib.id}/delete`, {})
 }
 for (const playlist of (await api("get", "/media/playlists")).data ?? []) {
   if (playlist.name === PL_NAME) await api("post", `/media/playlists/${playlist.id}/delete`, {})
@@ -170,11 +170,11 @@ const mount = await api("post", "/admin/storage/create", {
 check("挂载 /e2e", mount.code === 200, JSON.stringify(mount.message ?? ""))
 
 // ---------- 2. 建库 + 扫描 + 建播放列表 ----------
-const lib = await api("post", "/media/libraries", { name: LIB_NAME, path: "/e2e", type: 2, auto_scan: false })
+const lib = await api("post", "/media/manage/library/libraries", { name: LIB_NAME, path: "/e2e", type: 2, auto_scan: false })
 const libId = lib.data?.id
 check("建库", lib.code === 200 && libId > 0, JSON.stringify(lib.message ?? ""))
 
-await api("post", `/media/libraries/${libId}/scan`, {})
+await api("post", `/media/manage/library/libraries/${libId}/scan`, {})
 let scanState = ""
 for (let i = 0; i < 80; i++) {
   const task = ((await api("get", "/media/tasks")).data ?? []).find((t) => t.library_id === libId)

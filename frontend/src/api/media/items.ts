@@ -119,7 +119,7 @@ export const mediaGetScrapeRun = (runKey: string): Promise<Resp<MediaScrapeRunSt
   ) as Promise<Resp<MediaScrapeRunStatus>>
 
 export const mediaScrapeLibrary = (id: number): Promise<Resp<unknown>> =>
-  http.post(`/media/libraries/${id}/scrape`, {}) as Promise<Resp<unknown>>
+  http.post(`/media/manage/library/libraries/${id}/scrape`, {}) as Promise<Resp<unknown>>
 
 /**
  * 中止正在跑的一轮整库刮削。
@@ -128,7 +128,7 @@ export const mediaScrapeLibrary = (id: number): Promise<Resp<unknown>> =>
  * 已刮削的条目都已落库，中断后重新点「刮削」会从剩余的 Pending 继续。
  */
 export const mediaCancelScrape = (id: number): Promise<Resp<unknown>> =>
-  http.post(`/media/libraries/${id}/scrape/cancel`, {}) as Promise<Resp<unknown>>
+  http.post(`/media/manage/library/libraries/${id}/scrape/cancel`, {}) as Promise<Resp<unknown>>
 
 export * from "./review"
 
