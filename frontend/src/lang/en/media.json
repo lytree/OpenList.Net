@@ -581,6 +581,7 @@
   "play_reason_audio_codec_unsupported": "Audio codec not supported",
   "play_reason_audio_channels_unsupported": "Audio channels not supported",
   "play_reason_video_hdr_unsupported": "HDR video not supported",
+  "play_reason_video_interlaced": "Interlaced video requires deinterlacing for web playback (original fallback when transcoding is disabled)",
   "play_reason_video_resolution_too_high": "Resolution too high",
   "play_reason_bitrate_too_high": "Bitrate too high",
   "play_reason_remux_container_unsupported": "Remux container not supported",

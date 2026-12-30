@@ -68,7 +68,7 @@ export function detectPlaybackCapabilities(
   const videoCodecs = VIDEO_CODEC_PROBES.filter(([, type]) => canPlay(type)).map(([name]) => name)
   const audioCodecs = AUDIO_CODEC_PROBES.filter(([, type]) => canPlay(type)).map(([name]) => name)
 
-  const capabilities: PlaybackCapabilitiesRequest = {}
+  const capabilities: PlaybackCapabilitiesRequest = { requires_progressive_video: true }
   if (containers.length > 0) capabilities.containers = containers
   if (videoCodecs.length > 0) capabilities.video_codecs = videoCodecs
   if (audioCodecs.length > 0) capabilities.audio_codecs = audioCodecs

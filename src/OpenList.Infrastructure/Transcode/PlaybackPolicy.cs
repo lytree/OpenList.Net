@@ -43,6 +43,9 @@ public sealed record PlaybackCapabilities
     /// <summary>是否支持 HDR（PQ / HLG / Dolby Vision）直出。</summary>
     public bool SupportsHdr { get; init; }
 
+    /// <summary>浏览器要求逐行视频；原生客户端可继续直接解码交错源。</summary>
+    public bool RequiresProgressiveVideo { get; init; }
+
     /// <summary>选中的音轨（ffprobe 的绝对流下标）；空表示用源默认轨。</summary>
     public int? SelectedAudioStream { get; init; }
 
@@ -56,6 +59,7 @@ public sealed record PlaybackCapabilities
         VideoCodecs = ["h264", "vp8", "vp9", "av1"],
         AudioCodecs = ["aac", "mp3", "opus", "vorbis", "flac"],
         MaxChannels = 2,
+        RequiresProgressiveVideo = true,
     };
 }
 
@@ -209,6 +213,7 @@ public static class PlaybackPolicy
     {
         if (video is null) return null;
         if (!supportedCodecs.Contains(video.Codec)) return "video-codec-unsupported";
+        if (video.IsInterlaced && capabilities.RequiresProgressiveVideo) return "video-interlaced";
         if (video.IsHdr && !capabilities.SupportsHdr) return "video-hdr-unsupported";
         if (capabilities.MaxWidth > 0 || capabilities.MaxHeight > 0)
         {

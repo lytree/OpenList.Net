@@ -123,6 +123,7 @@ public static class FsEndpoints
                 MaxHeight = req.MaxHeight ?? 0,
                 MaxChannels = req.MaxChannels ?? 0,
                 SupportsHdr = req.SupportsHdr ?? false,
+                RequiresProgressiveVideo = req.RequiresProgressiveVideo ?? defaults.RequiresProgressiveVideo,
                 SelectedAudioStream = req.AudioStream,
                 SelectedSubtitleStream = req.SubtitleStream,
             };
@@ -573,6 +574,7 @@ public static class FsEndpoints
                 Width = v.DisplaySize.Width,
                 Height = v.DisplaySize.Height,
                 Fps = v.Fps,
+                FieldOrder = v.FieldOrder,
                 BitDepth = v.BitDepth,
                 Hdr = v.IsHdr,
                 DolbyVision = v.IsDolbyVision,
@@ -681,6 +683,9 @@ public sealed class PlaybackPlanReq
     [JsonPropertyName("supports_hdr")]
     public bool? SupportsHdr { get; set; }
 
+    [JsonPropertyName("requires_progressive_video")]
+    public bool? RequiresProgressiveVideo { get; set; }
+
     /// <summary>选中的音轨（ffprobe 绝对流下标）；不传用默认轨。</summary>
     [JsonPropertyName("audio_stream")]
     public int? AudioStream { get; set; }
@@ -730,6 +735,7 @@ public sealed class PlaybackStreamData
     public int? Width { get; init; }
     public int? Height { get; init; }
     public double? Fps { get; init; }
+    public string? FieldOrder { get; init; }
     public int? BitDepth { get; init; }
     public bool? Hdr { get; init; }
     public bool? DolbyVision { get; init; }

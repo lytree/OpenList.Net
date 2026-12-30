@@ -23,6 +23,10 @@ public sealed record MediaVideoStream(
     bool IsDolbyVision,
     double? Bitrate)
 {
+    /// <summary>ffprobe 场序；只有明确 tt/bb/tb/bt 才判定交错，未知值不触发转码。</summary>
+    public string? FieldOrder { get; init; }
+    public bool IsInterlaced => MediaNaming.IsInterlacedFieldOrder(FieldOrder);
+
     /// <summary>方形像素下的显示尺寸（已考虑旋转与像素宽高比）。</summary>
     public VideoGeometry.FrameSize DisplaySize
         => VideoGeometry.DisplaySize(Width, Height, Rotation, SampleAspect);
@@ -78,6 +82,9 @@ public sealed record MediaInfo(
 /// <summary>容器 / 编码名称归一化（客户端能力与探测结果两边都过这里，比较才稳定）。</summary>
 public static class MediaNaming
 {
+    public static bool IsInterlacedFieldOrder(string? fieldOrder)
+        => fieldOrder?.Trim().ToLowerInvariant() is "tt" or "bb" or "tb" or "bt";
+
     /// <summary>
     /// 把 ffprobe 的 <c>format_name</c>（逗号分隔别名串）归一为稳定容器名。
     /// <para>
@@ -257,7 +264,7 @@ public static class MediaProbeParser
                             ReadString(stream, "pix_fmt"),
                             isHdr,
                             dolbyVision,
-                            ReadDouble(stream, "bit_rate")));
+                            ReadDouble(stream, "bit_rate")) { FieldOrder = ReadString(stream, "field_order") });
                         break;
 
                     case "audio":

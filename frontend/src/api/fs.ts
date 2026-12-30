@@ -65,6 +65,8 @@ export interface PlaybackCapabilitiesRequest {
   max_channels?: number
   /** 是否支持 HDR 直出。 */
   supports_hdr?: boolean
+  /** Web 播放器要求逐行画面，交错源走反交错转码。 */
+  requires_progressive_video?: boolean
   /** 选中的音轨（ffprobe 绝对流下标）。 */
   audio_stream?: number
   /** 选中的字幕轨（ffprobe 绝对流下标）。 */
@@ -80,6 +82,7 @@ export interface PlaybackStreamInfo {
   width?: number | null
   height?: number | null
   fps?: number | null
+  fieldOrder?: string | null
   bitDepth?: number | null
   hdr?: boolean | null
   dolbyVision?: boolean | null

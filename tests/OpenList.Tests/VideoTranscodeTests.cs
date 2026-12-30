@@ -11,6 +11,23 @@ namespace OpenList.Tests;
 /// </summary>
 public class VideoTranscodeTests
 {
+    [Test]
+    public async Task Interlaced_TranscodePreservesBothFields_AndOnlyChangesKnownInterlacedSources()
+    {
+        var probe = new VideoProbe(30, 1920, 1080, Fps: 30000d / 1001) { FieldOrder = "tt" };
+        var period = HlsLayout.SegmentSecondsFor(probe.OutputFps);
+        var plan = new VideoTranscodePlan("synthetic.mp4", "ffmpeg", VideoQualities.Find("720p")!, 30, probe, "qa", period);
+        var args = VideoTranscodeService.BuildSessionArguments(plan, 0, 1, "qa");
+        await Assert.That(probe.OutputFps).IsCloseTo(60000d / 1001, 0.0001);
+        await Assert.That(ArgsAt(args, "-vf")!).Contains("bwdif=mode=send_field:parity=auto:deint=interlaced,scale=");
+        var sub = VideoTranscodeService.BuildSessionArguments(plan with { SubtitleIndex = 0 }, 0, 1, "qa");
+        await Assert.That(ArgsAt(sub, "-filter_complex")!).Contains("[deint][0:s:0]overlay");
+        var progressive = probe with { FieldOrder = "progressive" };
+        var ordinary = VideoTranscodeService.BuildSessionArguments(plan with { Probe = progressive }, 0, 1, "qa");
+        await Assert.That(progressive.OutputFps).IsCloseTo(probe.Fps, 0.0001);
+        await Assert.That(ArgsAt(ordinary, "-vf")!).DoesNotContain("bwdif");
+    }
+
     // ---- 档位 ----
 
     [Test]

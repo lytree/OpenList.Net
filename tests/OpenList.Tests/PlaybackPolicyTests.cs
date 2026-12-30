@@ -111,6 +111,34 @@ public class PlaybackPolicyTests
         await Assert.That(MediaNaming.NormalizeContainerAlias("mov")).IsEqualTo("mp4");
     }
 
+    [Test]
+    public async Task Interlaced_OnlyBrowserRequiresProgressive_AndMountSwitchIsRespected()
+    {
+        const string json = """
+        {"format":{"format_name":"mp4","duration":"10"},"streams":[
+        {"index":0,"codec_type":"video","codec_name":"h264","width":1920,"height":1080,"avg_frame_rate":"30000/1001","field_order":"tt"},
+        {"index":1,"codec_type":"audio","codec_name":"aac","channels":2}]}
+        """;
+        var media = MediaProbeParser.Parse(json, "sample.mp4")!;
+        await Assert.That(media.PrimaryVideo!.FieldOrder).IsEqualTo("tt");
+        await Assert.That(media.PrimaryVideo.IsInterlaced).IsTrue();
+        var web = PlaybackPolicy.Decide(media, PlaybackCapabilities.BrowserDefault, AllResources);
+        await Assert.That(web.Mode).IsEqualTo(PlaybackMode.VideoTranscode);
+        await Assert.That(web.Available).IsTrue();
+        await Assert.That(web.Reasons).Contains("video-interlaced");
+        var unavailable = PlaybackPolicy.Decide(media, PlaybackCapabilities.BrowserDefault, new(false, false, false));
+        await Assert.That(unavailable.Available).IsFalse();
+        await Assert.That(unavailable.Reasons).Contains("video-interlaced");
+        var local = PlaybackPolicy.Decide(media, PlaybackCapabilities.BrowserDefault with { RequiresProgressiveVideo = false }, AllResources);
+        await Assert.That(local.Mode).IsEqualTo(PlaybackMode.DirectPlay);
+        foreach (var value in new[] { "progressive", "unknown", "" })
+        {
+            var ordinary = MediaProbeParser.Parse(json.Replace("tt", value), "sample.mp4")!;
+            await Assert.That(ordinary.PrimaryVideo!.IsInterlaced).IsFalse();
+            await Assert.That(PlaybackPolicy.Decide(ordinary, PlaybackCapabilities.BrowserDefault, AllResources).Mode).IsEqualTo(PlaybackMode.DirectPlay);
+        }
+    }
+
     // ---- 播放决策矩阵 ----
 
     [Test]
