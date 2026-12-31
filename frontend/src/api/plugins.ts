@@ -34,6 +34,7 @@ export interface PluginCapabilityDescriptor {
   contractVersion: string
   configSchemaVersion: number
   implemented: boolean
+  dispatchAvailable?: boolean
 }
 
 export interface PluginDescriptor {
@@ -54,6 +55,11 @@ export interface PluginDescriptor {
   sdkRange?: string | null
   targetFramework?: string | null
   runtimeIds?: string[] | null
+  dispatchAvailable?: boolean
+  dispatchQuiesced?: boolean
+  activeDispatchCount?: number
+  completedDispatchCount?: number
+  failedDispatchCount?: number
   capabilities: PluginCapabilityDescriptor[]
   legacyAliases: string[]
   settings: PluginSettingField[]

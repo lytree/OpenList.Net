@@ -318,8 +318,8 @@ public sealed class PluginInstaller
             case "disable":
                 if (!descriptor.Enabled)
                     throw new PluginHostException(PluginHostErrorCode.Conflict, "插件已处于停用状态。");
-                affects.Add("停用后保留挂载配置、作品、关联与设置。");
-                affects.Add("插件提供的能力来源将标记不可用，相关写入暂停执行。");
+                affects.Add("确认后立即阻止新宿主调用，保留原设置、作品数据和资源关联。");
+                affects.Add("已接收的调用和已打开的流可自然结束；不强行卸载程序集。重新启用需重启服务。");
                 break;
 
             case "rollback":
@@ -340,6 +340,8 @@ public sealed class PluginInstaller
                 }
 
             case "uninstall":
+                if (descriptor.ActiveVersion != null)
+                    throw new PluginHostException(PluginHostErrorCode.Conflict, "请先停用并重启服务，避免卸载仍可能被已接收调用使用的程序集。");
                 if (descriptor.Source == "preinstalled" || descriptor.Official && descriptor.Source == "preinstalled")
                     throw new PluginHostException(PluginHostErrorCode.Conflict, "预装插件不能卸载，只能停用。");
                 if (entry is null)
@@ -451,7 +453,8 @@ public sealed class PluginInstaller
                     entry.Enabled = false;
                     entry.PendingVersion = null;
                 });
-                message = "插件已停用，重启服务后生效；配置与业务数据已保留。";
+                _host.QuiesceDispatch(descriptor.Id);
+                message = "已停用新宿主调用；已接收的调用和已打开的流可完成，设置与业务记录保留；重新启用须重启。";
                 break;
 
             case "rollback":
@@ -477,7 +480,10 @@ public sealed class PluginInstaller
                 break;
 
             case "uninstall":
+                if (descriptor.ActiveVersion != null)
+                    throw new PluginHostException(PluginHostErrorCode.Conflict, "请先停用并重启服务，避免卸载仍可能被已接收调用使用的程序集。");
                 _stateStore.Mutate(state => state.Plugins.Remove(descriptor.Id));
+                _host.QuiesceDispatch(descriptor.Id);
                 TryDeleteDirectory(Path.Combine(_options.DataDirectory, "packages", descriptor.Id));
                 message = "插件已卸载，配置已保留；重启服务后不再加载。";
                 break;

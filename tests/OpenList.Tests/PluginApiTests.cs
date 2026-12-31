@@ -1,3 +1,5 @@
+using System.Net;
+using Microsoft.AspNetCore.Hosting;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text;
@@ -135,6 +137,12 @@ public class PluginApiTests
             try
             {
                 await using var factory = new TestWebAppFactory();
+                var browserScript = Environment.GetEnvironmentVariable("OPENLIST_PLUGIN_DISPATCH_EDGE_SCRIPT");
+                if (!string.IsNullOrWhiteSpace(browserScript))
+                {
+                    if (!OperatingSystem.IsWindows() || !File.Exists(browserScript)) throw new InvalidOperationException("invalid Edge script");
+                    factory.UseKestrel(k => k.Listen(IPAddress.Loopback, 0));
+                }
                 using var client = factory.CreateClient();
 
                 // 未登录访问被拒绝。
@@ -176,6 +184,8 @@ public class PluginApiTests
                 await Assert.That(ro.GetProperty("source").GetString()).IsEqualTo("preinstalled");
                 await Assert.That(ro.GetProperty("activeVersion").GetString()).IsEqualTo("1.0.0");
                 await Assert.That(ro.GetProperty("capabilities")[0].GetProperty("implemented").GetBoolean()).IsTrue();
+                await Assert.That(ro.GetProperty("dispatchAvailable").GetBoolean()).IsTrue();
+                await Assert.That(ro.GetProperty("capabilities")[0].GetProperty("dispatchAvailable").GetBoolean()).IsTrue();
                 var sc = plugins.Single(p => p.GetProperty("id").GetString() == "official.offline-scraper");
                 await Assert.That(sc.GetProperty("status").GetString()).IsEqualTo("loaded");
 
@@ -313,11 +323,40 @@ public class PluginApiTests
                 var scraper = listFinal.GetProperty("data").GetProperty("plugins").EnumerateArray()
                     .Single(p => p.GetProperty("id").GetString() == "official.offline-scraper");
                 await Assert.That(scraper.GetProperty("enabled").GetBoolean()).IsFalse();
+                await Assert.That(scraper.GetProperty("dispatchAvailable").GetBoolean()).IsFalse();
+                await Assert.That(scraper.GetProperty("dispatchQuiesced").GetBoolean()).IsTrue();
+                await Assert.That(scraper.GetProperty("capabilities")[0].GetProperty("implemented").GetBoolean()).IsTrue();
+                await Assert.That(scraper.GetProperty("capabilities")[0].GetProperty("dispatchAvailable").GetBoolean()).IsFalse();
                 await Assert.That(scraper.GetProperty("requiresRestart").GetBoolean()).IsTrue();
 
                 // 不存在的插件返回 404（业务码，HTTP 200）。
                 var missing = await PostApi("/api/admin/plugins/no.such.plugin/actions", new { action = "disable" });
                 await Assert.That(missing.GetProperty("code").GetInt32()).IsEqualTo(404);
+                if (!string.IsNullOrWhiteSpace(browserScript))
+                {
+                    var address = client.BaseAddress!;
+                    await Assert.That(address.IsLoopback && address.Port != 5244 && address.Port != 8787).IsTrue();
+                    var psi = new System.Diagnostics.ProcessStartInfo("node")
+                    {
+                        UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true,
+                        RedirectStandardError = true, WorkingDirectory = Path.GetDirectoryName(browserScript)!
+                    };
+                    psi.ArgumentList.Add(browserScript); psi.ArgumentList.Add(address.GetLeftPart(UriPartial.Authority));
+                    var token = client.DefaultRequestHeaders.GetValues("Authorization").Single();
+                    psi.Environment["OPENLIST_PLUGIN_DISPATCH_EDGE_TOKEN"] = token;
+                    using var process = System.Diagnostics.Process.Start(psi) ?? throw new InvalidOperationException("Edge runner unavailable");
+                    var stdout = process.StandardOutput.ReadToEndAsync();
+                    var stderr = process.StandardError.ReadToEndAsync();
+                    using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+                    try { await process.WaitForExitAsync(timeout.Token); }
+                    catch (OperationCanceledException) { process.Kill(entireProcessTree: true); throw; }
+                    var output = (await stdout).Replace(token, "[synthetic token redacted]");
+                    var error = (await stderr).Replace(token, "[synthetic token redacted]");
+                    Console.WriteLine(output);
+                    if (process.ExitCode != 0) throw new InvalidOperationException("isolated Edge plugin dispatch failed: " + error);
+                    await Assert.That(output.Contains("PASS actual re-enable requires restart; old dispatch remains blocked")).IsTrue();
+                }
+
             }
             finally
             {

@@ -410,15 +410,22 @@ export default defineComponent({
                   )}
                   {plugin.sdkRange && <span>SDK {plugin.sdkRange}</span>}
                 </div>
+                {plugin.dispatchQuiesced && <UiTag size="small" type="warning">{t("plugins.dispatch_quiesced")}</UiTag>}
+                {plugin.dispatchAvailable && <UiTag size="small" type="success">{t("plugins.dispatch_ready")}</UiTag>}
                 {plugin.capabilities.length > 0 && (
                   <div class="ol-plugins-caps">
                     {plugin.capabilities.map((cap) => (
-                      <UiTag key={`${cap.type}:${cap.providerId}`} size="small" type={cap.implemented ? "success" : "info"}>
-                        {cap.type}/{cap.providerId} · v{cap.contractVersion}
+                      <UiTag key={`${cap.type}:${cap.providerId}`} size="small" type={cap.dispatchAvailable ? "success" : cap.implemented ? "warning" : "info"}>
+                        {cap.type}/{cap.providerId} · v{cap.contractVersion} · {t(cap.dispatchAvailable ? "plugins.capability_ready" : cap.implemented ? "plugins.capability_blocked" : "plugins.capability_declared")}
                       </UiTag>
                     ))}
                   </div>
                 )}
+                {(plugin.dispatchAvailable || plugin.dispatchQuiesced) && <div class="ol-plugins-meta" title={t("plugins.dispatch_scope")}>
+                  <span>{t("plugins.dispatch_counts")}</span><span>{t("plugins.dispatch_active")}: {plugin.activeDispatchCount ?? 0}</span>
+                  <span>{t("plugins.dispatch_completed")}: {plugin.completedDispatchCount ?? 0}</span>
+                  <span>{t("plugins.dispatch_failed")}: {plugin.failedDispatchCount ?? 0}</span>
+                </div>}
                 {plugin.errorMessage && (
                   <UiAlert
                     type="error"
@@ -460,15 +467,15 @@ export default defineComponent({
                   </UiButton>
                 )}
                 {plugin.source !== "preinstalled" && (
-                  <UiButton
+                  <span title={plugin.activeVersion ? t("plugins.uninstall_active_blocked") : undefined}><UiButton
                     size="small"
                     type="danger"
                     loading={busy.value === `${plugin.id}:uninstall`}
-                    disabled={!!unresolved.value || uploadBusy.value || retryBusy.value || (!!busy.value && busy.value !== `${plugin.id}:uninstall`)}
+                    disabled={!!plugin.activeVersion || !!unresolved.value || uploadBusy.value || retryBusy.value || (!!busy.value && busy.value !== `${plugin.id}:uninstall`)}
                     onClick={() => void runAction(plugin, "uninstall")}
                   >
                     {t("plugins.action_uninstall")}
-                  </UiButton>
+                  </UiButton></span>
                 )}
                 {plugin.settings.length > 0 && (
                   <UiButton size="small" onClick={() => void openSettings(plugin)}>

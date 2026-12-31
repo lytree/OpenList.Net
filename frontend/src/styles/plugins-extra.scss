@@ -6,7 +6,7 @@
 
 .ol-plugins-sub {
   margin: 0 0 8px;
-  color: var(--ol-text-color-secondary, #606266);
+  color: var(--ol-text-secondary);
   font-size: 13px;
 }
 
@@ -57,7 +57,7 @@
   flex-wrap: wrap;
   gap: 10px;
   font-size: 12px;
-  color: var(--ol-text-color-secondary, #606266);
+  color: var(--ol-text-secondary);
 }
 
 .ol-plugins-mono {
@@ -110,7 +110,7 @@
 
 .ol-plugins-field-help {
   font-size: 12px;
-  color: var(--ol-text-color-secondary, #909399);
+  color: var(--ol-text-secondary);
 }
 
 .ol-plugins-input {

@@ -40,6 +40,7 @@ public sealed class PluginCapabilityDescriptor
     public int ConfigSchemaVersion { get; init; }
     /// <summary>清单声明的能力是否由已加载的入口类型实现。</summary>
     public bool Implemented { get; init; }
+    public bool DispatchAvailable { get; init; }
 }
 
 /// <summary>插件对外描述（运行版本、待生效版本、兼容性、脱敏错误）。</summary>
@@ -59,6 +60,11 @@ public sealed class PluginDescriptor
     public string? ErrorCode { get; init; }
     public string? ErrorMessage { get; init; }
     public bool RequiresRestart { get; init; }
+    public bool DispatchAvailable { get; init; }
+    public bool DispatchQuiesced { get; init; }
+    public long ActiveDispatchCount { get; init; }
+    public long CompletedDispatchCount { get; init; }
+    public long FailedDispatchCount { get; init; }
     public string? SdkRange { get; init; }
     public string? TargetFramework { get; init; }
     public IReadOnlyList<string>? RuntimeIds { get; init; }
@@ -90,12 +96,18 @@ public sealed class PluginStorageProvider
     public string PluginId => _descriptor.Id;
     public string ProviderId { get; }
     public string PluginVersion => _descriptor.ActiveVersion ?? string.Empty;
+    internal bool DispatchAvailable => _host.IsDispatchAvailable(_descriptor);
 
     /// <summary>以实例配置打开挂载会话。</summary>
-    public Task<IStorageMountSession> OpenMountAsync(string instanceId, string rootPath, CancellationToken ct = default)
+    public async Task<IStorageMountSession> OpenMountAsync(string instanceId, string rootPath, CancellationToken ct = default)
     {
         var context = _host.CreateInvocationContext(_descriptor.Id, instanceId, ct);
-        return _plugin.OpenMountAsync(new StorageMountRequest { Context = context, RootPath = rootPath }, ct);
+        return await _host.DispatchAsync(_descriptor, async () =>
+        {
+            var session = await _plugin.OpenMountAsync(new StorageMountRequest { Context = context, RootPath = rootPath }, ct);
+            try { return GuardedStorageSession.Wrap(_host, _descriptor, session); }
+            catch { await session.DisposeAsync(); throw; }
+        }, ct);
     }
 }
 
@@ -108,7 +120,7 @@ public sealed class PluginScraperProvider
     internal PluginScraperProvider(PluginHost host, IScraperPlugin plugin, PluginDescriptor descriptor, string providerId)
     {
         _host = host;
-        Plugin = plugin;
+        Plugin = new GuardedScraper(host, descriptor, plugin);
         _descriptor = descriptor;
         ProviderId = providerId;
     }
@@ -116,6 +128,7 @@ public sealed class PluginScraperProvider
     public string PluginId => _descriptor.Id;
     public string ProviderId { get; }
     public string PluginVersion => _descriptor.ActiveVersion ?? string.Empty;
+    internal bool DispatchAvailable => _host.IsDispatchAvailable(_descriptor);
 
     /// <summary>底层刮削插件实例；调用方用 <see cref="CreateContext"/> 构造带实例配置的请求上下文。</summary>
     public IScraperPlugin Plugin { get; }
@@ -128,7 +141,7 @@ public sealed class PluginScraperProvider
 /// 插件宿主：启动时读取启用清单、加载与注册插件，并对外提供注册表与诊断。
 /// 进程内加载只解决依赖隔离，不隔离恶意代码或进程崩溃；只适用于可信插件。
 /// </summary>
-public sealed class PluginHost : IAsyncDisposable
+public sealed partial class PluginHost : IAsyncDisposable
 {
     private sealed class LoadedPlugin
     {
@@ -776,7 +789,10 @@ public sealed class PluginHost : IAsyncDisposable
         var removed = original.Source == "external" && entry is null;
         var enabled = !removed && (entry?.Enabled ?? true);
         var pending = entry?.PendingVersion;
-        var requiresRestart = removed || entry is not null &&
+        var available = IsDispatchAvailable(original, state);
+        var counter = Counter(original.Id);
+        var quiesced = Volatile.Read(ref counter.Quiesced) != 0;
+        var requiresRestart = quiesced || removed || entry is not null &&
                               ((!entry.Enabled) ||
                                (entry.PendingVersion is not null &&
                                 !string.Equals(entry.PendingVersion, original.ActiveVersion, StringComparison.OrdinalIgnoreCase)) ||
@@ -794,14 +810,24 @@ public sealed class PluginHost : IAsyncDisposable
             PendingVersion = pending,
             PreviousVersion = entry?.PreviousVersion ?? original.PreviousVersion,
             Enabled = enabled,
-            Status = enabled ? original.Status : PluginRuntimeStatus.Disabled,
+            Status = !enabled ? PluginRuntimeStatus.Disabled : quiesced ? PluginRuntimeStatus.PendingRestart : original.Status,
+            DispatchAvailable = available,
+            DispatchQuiesced = quiesced,
+            ActiveDispatchCount = Interlocked.Read(ref counter.Active),
+            CompletedDispatchCount = Interlocked.Read(ref counter.Completed),
+            FailedDispatchCount = Interlocked.Read(ref counter.Failed),
             ErrorCode = original.ErrorCode,
             ErrorMessage = original.ErrorMessage,
             RequiresRestart = requiresRestart,
             SdkRange = original.SdkRange,
             TargetFramework = original.TargetFramework,
             RuntimeIds = original.RuntimeIds,
-            Capabilities = original.Capabilities,
+            Capabilities = original.Capabilities.Select(cap => new PluginCapabilityDescriptor
+            {
+                Type = cap.Type, ProviderId = cap.ProviderId, ContractVersion = cap.ContractVersion,
+                ConfigSchemaVersion = cap.ConfigSchemaVersion, Implemented = cap.Implemented,
+                DispatchAvailable = available && cap.Implemented,
+            }).ToArray(),
             LegacyAliases = original.LegacyAliases,
             Settings = original.Settings,
             InstalledVersions = InstalledVersionsFor(original.Id),
@@ -855,7 +881,7 @@ public sealed class PluginHost : IAsyncDisposable
         return new PluginInvocationContext
         {
             InstanceId = normalized,
-            Settings = snapshot.Values,
+            Settings = SnapshotSettings(snapshot.Values),
             ConfigurationRevision = snapshot.Revision,
             CancellationToken = ct,
         };
@@ -863,11 +889,11 @@ public sealed class PluginHost : IAsyncDisposable
 
     /// <summary>查找云盘提供方。</summary>
     public bool TryGetStorageProvider(string providerId, out PluginStorageProvider provider)
-        => _storageProviders.TryGetValue(providerId, out provider!);
+        => _storageProviders.TryGetValue(providerId, out provider!) && provider.DispatchAvailable;
 
     /// <summary>查找刮削提供方。</summary>
     public bool TryGetScraperProvider(string providerId, out PluginScraperProvider provider)
-        => _scraperProviders.TryGetValue(providerId, out provider!);
+        => _scraperProviders.TryGetValue(providerId, out provider!) && provider.DispatchAvailable;
 
     internal bool IsPreinstalledPluginId(string pluginId)
         => DiscoverPreinstalledManifests().Any(p => p.Manifest is not null &&
@@ -916,6 +942,7 @@ public sealed class PluginHost : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        Interlocked.Exchange(ref _dispatchDisposed, 1);
         foreach (var loaded in _loaded.Values)
         {
             try { loaded.Context.Unload(); }

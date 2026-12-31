@@ -644,6 +644,10 @@ public class PluginHostTests
                 Id = "external.sample",
                 Settings = [new PluginSettingField { Key = "note", Kind = PluginSettingKind.String }],
             }, new Dictionary<string, JsonElement> { ["note"] = Json("keep-me") }, 0);
+            var rejectedUninstall = false;
+            try { installer.PreviewAction("external.sample", "uninstall"); }
+            catch (PluginHostException ex) { rejectedUninstall = ex.Code == PluginHostErrorCode.Conflict; }
+            await Assert.That(rejectedUninstall).IsTrue();
             var disablePreview = installer.PreviewAction("external.sample", "disable");
             await Assert.That(disablePreview.Affects.Any(a => a.Contains("保留"))).IsTrue();
             installer.ConfirmAction(disablePreview.PreviewId, "req-disable-1");
@@ -988,5 +992,118 @@ public class PluginHostTests
         try { await store.ReadAsync("settings.sample", "../escape"); }
         catch (PluginHostException ex) { invalidInstance = ex.Code == PluginHostErrorCode.InvalidRequest; }
         await Assert.That(invalidInstance).IsTrue();
+    }
+
+
+    private sealed class GuardFixtureWriteMove : IStorageWriteSession, IStorageMoveSession
+    {
+        public int Writes, Moves;
+        public string? StableStorageId => "synthetic-only";
+        public Task<StorageListResult> ListAsync(StorageListRequest request, CancellationToken ct) => Task.FromResult(new StorageListResult());
+        public Task<StorageObjectInfo> StatAsync(string path, CancellationToken ct) => Task.FromResult(new StorageObjectInfo { Path = path });
+        public Task<Stream> OpenReadAsync(string path, long? offset, long? length, CancellationToken ct) => Task.FromResult<Stream>(new MemoryStream([1]));
+        public Task<StorageWriteResult> WriteAsync(StorageWriteRequest request, CancellationToken ct)
+        { Writes++; return Task.FromResult(new StorageWriteResult { Outcome = StorageWriteOutcome.Created }); }
+        public Task<StorageMoveResult> MoveAsync(StorageMoveRequest request, CancellationToken ct)
+        { Moves++; return Task.FromResult(new StorageMoveResult { Moved = true }); }
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    [Test]
+    public async Task Loaded_Provider_And_Retained_Sessions_Hot_Disable_Without_Revival_Or_Forced_Abort()
+    {
+        using var ws = new TempWorkspace();
+        ws.InstallPreinstalledSample("official.readonly-storage", "readonly-storage", ReadOnlyAssembly);
+        ws.InstallPreinstalledSample("official.offline-scraper", "offline-scraper", ScraperAssembly,
+            BuildScraperManifest("official.offline-scraper", "1.0.0", "offline-sample"));
+        const string storageId = "official.readonly-storage", scraperId = "official.offline-scraper";
+        await using var host = ws.NewHost();
+        await host.LoadAsync();
+        var installer = NewInstaller(host, out _, out _);
+        var storage = host.StorageProviders["readonly-sample"];
+        var scraper = host.ScraperProviders["offline-sample"];
+        var initial = host.Find(storageId)!;
+        var fixture = new GuardFixtureWriteMove();
+        await using var writeMove = GuardedStorageSession.Wrap(host, initial, fixture);
+        await Assert.That(writeMove is IStorageWriteSession && writeMove is IStorageMoveSession).IsTrue();
+        await ((IStorageWriteSession)writeMove).WriteAsync(new StorageWriteRequest { Path="/synthetic" }, default);
+        await ((IStorageMoveSession)writeMove).MoveAsync(new StorageMoveRequest { SourcePath="/synthetic", DestinationPath="/synthetic-2" }, default);
+        await Assert.That(initial.DispatchAvailable).IsTrue();
+        await Assert.That(initial.Capabilities.Single().DispatchAvailable).IsTrue();
+        await using var session = await storage.OpenMountAsync("default", "/");
+        await using var stream = await session.OpenReadAsync("/README.txt", null, null, default);
+        var ctx = scraper.CreateContext();
+        await Assert.That(ctx.Settings is System.Collections.ObjectModel.ReadOnlyDictionary<string, string?>).IsTrue();
+        async Task Denied(Func<Task> perform)
+        {
+            var rejected = false;
+            try { await perform(); }
+            catch (PluginException ex) { rejected = ex.Kind == PluginErrorKind.TemporarilyUnavailable && !ex.Retryable; }
+            await Assert.That(rejected).IsTrue();
+        }
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var inflight = host.DispatchAsync(initial, async () =>
+        {
+            entered.SetResult();
+            await release.Task;
+            return 1;
+        }, default);
+        await entered.Task;
+        try
+        {
+            var disabled = installer.PreviewAction(storageId, "disable");
+            installer.ConfirmAction(disabled.PreviewId, "hot-disable-storage");
+            var current = host.Find(storageId)!;
+            await Assert.That(current.DispatchQuiesced).IsTrue();
+            await Assert.That(current.DispatchAvailable).IsFalse();
+            await Assert.That(current.Capabilities.Single().Implemented).IsTrue();
+            await Assert.That(current.Capabilities.Single().DispatchAvailable).IsFalse();
+            await Assert.That(current.ActiveDispatchCount).IsEqualTo(1);
+            await Assert.That(host.TryGetStorageProvider("readonly-sample", out _)).IsFalse();
+            await Denied(() => storage.OpenMountAsync("default", "/"));
+            await Denied(() => session.StatAsync("/README.txt", default));
+            await Denied(() => session.ListAsync(new StorageListRequest { ParentPath = "/" }, default));
+            await Denied(() => session.OpenReadAsync("/README.txt", null, null, default));
+            await Denied(() => ((IStorageWriteSession)writeMove).WriteAsync(new StorageWriteRequest { Path="/synthetic" }, default));
+            await Denied(() => ((IStorageMoveSession)writeMove).MoveAsync(new StorageMoveRequest { SourcePath="/synthetic", DestinationPath="/synthetic-2" }, default));
+            await Assert.That(fixture.Writes).IsEqualTo(1);
+            await Assert.That(fixture.Moves).IsEqualTo(1);
+            // Previously granted read stream is allowed to drain without invoking a fresh plugin call.
+            using var reader = new StreamReader(stream, leaveOpen: true);
+            await Assert.That((await reader.ReadToEndAsync()).Contains("read-only storage sample", StringComparison.OrdinalIgnoreCase)).IsTrue();
+            await Assert.That(session is IStorageWriteSession).IsFalse();
+            await Assert.That(session is IStorageMoveSession).IsFalse();
+            var enable = installer.PreviewAction(storageId, "enable");
+            installer.ConfirmAction(enable.PreviewId, "hot-enable-storage");
+            await Assert.That(host.Find(storageId)!.Status).IsEqualTo(PluginRuntimeStatus.PendingRestart);
+            await Denied(() => storage.OpenMountAsync("default", "/"));
+            await Assert.That(host.TryGetStorageProvider("readonly-sample", out _)).IsFalse();
+            // The unrelated scraper remains available until its own admin-confirmed disable.
+            await Assert.That(host.TryGetScraperProvider("offline-sample", out _)).IsTrue();
+            await scraper.Plugin.SearchAsync(new ScraperSearchRequest { Context = ctx, Title = "OpenList Plugin Sample", Year = 2027 }, default);
+            var disableScraper = installer.PreviewAction(scraperId, "disable");
+            installer.ConfirmAction(disableScraper.PreviewId, "hot-disable-scraper");
+            await Denied(() => scraper.Plugin.SearchAsync(new ScraperSearchRequest { Context = ctx, Title = "OpenList Plugin Sample" }, default));
+            await Denied(() => scraper.Plugin.GetDetailsAsync(new ScraperDetailsRequest { Context = ctx, Source = "offline-sample", SourceId = "sample-1" }, default));
+            await Denied(() => scraper.Plugin.OpenArtworkAsync(new ScraperArtworkRequest { Context=ctx, Source="offline-sample", SourceId="sample-1", ArtworkId="poster" }, default));
+            await Assert.That(host.TryGetScraperProvider("offline-sample", out _)).IsFalse();
+        }
+        finally { release.TrySetResult(); }
+        await Assert.That(await inflight).IsEqualTo(1);
+        var finished = host.Find(storageId)!;
+        await Assert.That(finished.ActiveDispatchCount).IsEqualTo(0);
+        await Assert.That(finished.CompletedDispatchCount).IsEqualTo(5);
+        await Assert.That(finished.FailedDispatchCount).IsEqualTo(0);
+        await using var restarted = ws.NewHost();
+        await restarted.LoadAsync();
+        await Assert.That(restarted.Find(storageId)!.DispatchAvailable).IsTrue();
+        await Assert.That(restarted.TryGetStorageProvider("readonly-sample", out var newStorage)).IsTrue();
+        await using var newSession = await newStorage.OpenMountAsync("default", "/");
+        await Assert.That((await newSession.StatAsync("/README.txt", default)).Size).IsGreaterThan(0);
+        await Assert.That(restarted.TryGetScraperProvider("offline-sample", out _)).IsFalse();
+        // A corrupted state cannot silently revive currently loaded dispatch.
+        File.WriteAllText(Path.Combine(ws.DataDir, "plugins-state.json"), "{ invalid");
+        await Denied(() => newSession.StatAsync("/README.txt", default));
     }
 }
