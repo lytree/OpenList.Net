@@ -90,6 +90,9 @@ public sealed class MediaContentPublicationState
     public long Revision { get; set; }
     public long Epoch { get; set; }
     public bool Active { get; set; }
+    // Revocation is irreversible for this publication revision. A subsequent
+    // publication must have independent evidence and a new identity.
+    public bool Revoked { get; set; }
     public string ArchiveDigest { get; set; } = "";
     public long UpdatedBy { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }

@@ -63,6 +63,9 @@ public sealed class MediaContentPublicationTests
         var published=await LibraryRootDraftEndpoints.FreezeContentPublicationAsync(actor,id,candidate,db,mount,default,transport,large);
         await Assert.That(published).IsNotNull();
         await Assert.That(await LibraryRootDraftEndpoints.FreezeContentPublicationAsync(actor,id,candidate,db,mount,default,transport,large)).IsNull();
+        var header=await db.MediaContentPublications.AsNoTracking().SingleAsync(h=>h.LibraryId==id);
+        var state=await db.MediaContentPublicationStates.AsNoTracking().SingleAsync(s=>s.LibraryId==id);
+        await Assert.That(await LibraryRootDraftEndpoints.VerifyArchivedPublicationAsync(db,header,state,default)).IsTrue();
         return published!;
     }
 
@@ -2380,9 +2383,18 @@ public sealed class MediaContentPublicationTests
             using var archive=JsonDocument.Parse(history.ArchiveJson);
             await Assert.That(archive.RootElement.GetProperty("header").GetProperty("PublicationId").GetString()).IsEqualTo(publication);
             await Assert.That(archive.RootElement.GetProperty("rows").GetArrayLength()).IsEqualTo(header.ItemCount+header.FileCount);
+            var originalArchive=history.ArchiveJson;
             history.ArchiveJson="{}";
             await Assert.ThrowsAsync<InvalidOperationException>(async ()=>await db.SaveChangesAsync());
             db.ChangeTracker.Clear();
+            // Direct SQL fault injection is not a production API. Activation
+            // must reject even if the current serving rows are still intact.
+            await db.MediaContentPublicationHistories.Where(h=>h.LibraryId==id)
+                .ExecuteUpdateAsync(h=>h.SetProperty(p=>p.ArchiveJson,"{}"));
+            await Assert.That(await LibraryRootDraftEndpoints.VerifyArchivedPublicationAsync(db,header,state,default)).IsFalse();
+            await db.MediaContentPublicationHistories.Where(h=>h.LibraryId==id)
+                .ExecuteUpdateAsync(h=>h.SetProperty(p=>p.ArchiveJson,originalArchive));
+            await Assert.That(await LibraryRootDraftEndpoints.VerifyArchivedPublicationAsync(db,header,state,default)).IsTrue();
             var oldest=db.Database.GetMigrations().Last(m=>m.EndsWith("_AddContentLargePlaybackManifest",StringComparison.Ordinal));
             bool refused=false;
             try{await db.GetService<IMigrator>().MigrateAsync(oldest);}
@@ -2410,6 +2422,28 @@ public sealed class MediaContentPublicationTests
             var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
             await db.MediaContentPublicationStates.Where(s=>s.LibraryId==id)
                 .ExecuteUpdateAsync(s=>s.SetProperty(p=>p.ArchiveDigest,new string('0',64)));
+        }
+        await Denied();
+
+        await using(var scope=factory.Services.CreateAsyncScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            await db.MediaContentPublicationStates.Where(s=>s.LibraryId==id)
+                .ExecuteUpdateAsync(s=>s.SetProperty(p=>p.ArchiveDigest,archiveDigest));
+            var state=await db.MediaContentPublicationStates.SingleAsync(s=>s.LibraryId==id);
+            var expectation=new PublicationLifecycleExpectation(id,state.PublicationId,state.Revision,state.Epoch,state.Active,
+                state.Revoked,state.ArchiveDigest,actor);
+            await Assert.That(LibraryRootDraftEndpoints.ApplyPublicationTransition(state,expectation,actor,"revoke",false,DateTimeOffset.UtcNow)).IsTrue();
+            await db.SaveChangesAsync();
+            await Assert.That(state.Revoked&&!state.Active&&state.Epoch==4).IsTrue();
+            var prior=db.Database.GetMigrations().Last(m=>m.EndsWith("_AddContentPublicationLifecycle",StringComparison.Ordinal));
+            bool refused=false;
+            try{await db.GetService<IMigrator>().MigrateAsync(prior);}
+            catch(System.Data.Common.DbException ex){refused=ex is Npgsql.PostgresException pg&&pg.SqlState=="P0001"&&
+                pg.MessageText.Contains("Clear content publication revocation")||ex is Microsoft.Data.Sqlite.SqliteException sqlite&&sqlite.SqliteErrorCode==19;}
+            await Assert.That(refused).IsTrue();
+            await db.Database.MigrateAsync();
+            await Assert.That((await db.MediaContentPublicationStates.AsNoTracking().SingleAsync(s=>s.LibraryId==id)).Revoked).IsTrue();
         }
         await Denied();
         await using(var scope=factory.Services.CreateAsyncScope())

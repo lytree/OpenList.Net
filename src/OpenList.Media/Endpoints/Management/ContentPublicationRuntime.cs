@@ -241,7 +241,7 @@ internal static partial class LibraryRootDraftEndpoints
         var readable=await MediaRootReadScope.CaptureAsync(db,mount,ct);
         foreach(var pub in pubs)
         {
-            if(!pointers.TryGetValue(pub.LibraryId,out var state)||!state.Active||state.Epoch<=0||
+            if(!pointers.TryGetValue(pub.LibraryId,out var state)||!state.Active||state.Revoked||state.Epoch<=0||
                 state.PublicationId!=pub.PublicationId||state.Revision!=pub.Revision||state.UpdatedBy<=0||
                 !histories.TryGetValue(pub.LibraryId,out var history)||history.PublicationId!=pub.PublicationId||
                 history.OwnerId!=pub.OwnerId||history.PublicationDigest!=pub.EvidenceDigest||
@@ -324,6 +324,6 @@ internal static partial class LibraryRootDraftEndpoints
         var spriteHints=sprites.GroupBy(a=>a.FileId).Where(g=>g.Count()==1).Select(g=>g.Single()).OrderBy(a=>a.FileId).ToArray();
         var transportHints=transport.GroupBy(a=>a.FileId).Where(g=>g.Count()==1).Select(g=>g.Single()).OrderBy(a=>a.FileId).ToArray();
         var largeHints=largePlayback.GroupBy(a=>a.FileId).Where(g=>g.Count()==1).Select(g=>g.Single()).OrderBy(a=>a.FileId).ToArray();
-        return new(libs,visible,ids,fs,Digest(JsonSerializer.Serialize(new {libs,pubs=pubs.Select(p=>new {p.LibraryId,p.PublicationId,p.EvidenceDigest}),states=states.Select(s=>new {s.LibraryId,s.PublicationId,s.Revision,s.Epoch,s.Active,s.ArchiveDigest}),visible,ids,fs,art,tracks,personArt,spriteHints,transportHints,largeHints}))) {Artwork=art,Sidecars=tracks,PersonArtwork=personArt,Sprites=spriteHints,Transport=transportHints,LargePlayback=largeHints};
+        return new(libs,visible,ids,fs,Digest(JsonSerializer.Serialize(new {libs,pubs=pubs.Select(p=>new {p.LibraryId,p.PublicationId,p.EvidenceDigest}),states=states.Select(s=>new {s.LibraryId,s.PublicationId,s.Revision,s.Epoch,s.Active,s.Revoked,s.ArchiveDigest}),visible,ids,fs,art,tracks,personArt,spriteHints,transportHints,largeHints}))) {Artwork=art,Sidecars=tracks,PersonArtwork=personArt,Sprites=spriteHints,Transport=transportHints,LargePlayback=largeHints};
     }
 }
