@@ -73,7 +73,7 @@ public static partial class PluginManifestValidator
         {
             if (cap is null) { issues.Add(new PluginIssue("capability.invalid", "能力不能为 null。")); continue; }
             var type = (cap.Type ?? string.Empty).Trim().ToLowerInvariant();
-            if (string.IsNullOrEmpty(type) || cap.Type != cap.Type.Trim())
+            if (string.IsNullOrEmpty(type) || cap.Type is null || cap.Type != cap.Type.Trim())
                 issues.Add(new PluginIssue("capability.type", "能力 type 缺失或含前后空白。"));
             else if (ReservedCapabilities.Contains(type))
                 issues.Add(new PluginIssue("capability.notReleased", $"能力类型 '{type}' 在首期 SDK 中尚未发布契约。"));

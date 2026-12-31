@@ -5,7 +5,7 @@
 # also runs scripts/copy-ruffle.mjs, which stages the Ruffle WASM runtime (~28 MB) into
 # public/ruffle — that directory is gitignored, so it only ever exists after a build.
 FROM node:24-alpine AS frontend-build
-ARG PNPM_VERSION=12.15.0
+ARG PNPM_VERSION=12.25.1
 WORKDIR /fe
 RUN npm i -g pnpm@${PNPM_VERSION}
 
@@ -57,18 +57,29 @@ COPY src/OpenList.Media/OpenList.Media.csproj src/OpenList.Media/
 COPY src/OpenList.Migrations.Sqlite/OpenList.Migrations.Sqlite.csproj src/OpenList.Migrations.Sqlite/
 COPY src/OpenList.Migrations.Postgres/OpenList.Migrations.Postgres.csproj src/OpenList.Migrations.Postgres/
 COPY src/OpenList.Server/OpenList.Server.csproj src/OpenList.Server/
+COPY src/OpenList.Plugin.Abstractions/OpenList.Plugin.Abstractions.csproj src/OpenList.Plugin.Abstractions/
+COPY src/OpenList.Plugin.Storage/OpenList.Plugin.Storage.csproj src/OpenList.Plugin.Storage/
+COPY src/OpenList.Plugin.Scraper/OpenList.Plugin.Scraper.csproj src/OpenList.Plugin.Scraper/
+COPY src/OpenList.Plugin.Hosting/OpenList.Plugin.Hosting.csproj src/OpenList.Plugin.Hosting/
+COPY plugins/official/ReadOnlyStorage/OpenList.Plugin.Official.ReadOnlyStorage.csproj plugins/official/ReadOnlyStorage/
+COPY plugins/official/OfflineScraper/OpenList.Plugin.Official.OfflineScraper.csproj plugins/official/OfflineScraper/
 RUN dotnet restore src/OpenList.Server/OpenList.Server.csproj
 
 # Copy source and publish. MSBuild version props are forwarded so the assemblies
 # carry the tag-derived metadata (visible via file properties / dotnet --version).
 COPY src/ src/
+COPY plugins/official/ plugins/official/
 RUN dotnet publish src/OpenList.Server/OpenList.Server.csproj \
       -c Release -o /app/publish \
       -p:Version="$VERSION" \
       -p:AssemblyVersion="$ASSEMBLY_VERSION" \
       -p:FileVersion="$FILE_VERSION" \
       -p:InformationalVersion="$INFORMATIONAL_VERSION" \
-      -p:SourceRevisionId="$SOURCE_REVISION_ID"
+      -p:SourceRevisionId="$SOURCE_REVISION_ID" \
+ && test -s /app/publish/plugins/official/readonly-storage/plugin.json \
+ && test -s /app/publish/plugins/official/readonly-storage/OpenList.Plugin.Official.ReadOnlyStorage.dll \
+ && test -s /app/publish/plugins/official/offline-scraper/plugin.json \
+ && test -s /app/publish/plugins/official/offline-scraper/OpenList.Plugin.Official.OfflineScraper.dll
 
 # Persist build metadata alongside the binary for runtime build-info display.
 RUN printf 'semver=%s\nassemblyVer=%s\nfileVer=%s\ninformationalVer=%s\nsha=%s\n' \

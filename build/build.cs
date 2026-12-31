@@ -462,6 +462,23 @@ void FetchFrontend(string ver, string dest)
 //
 // `--frontend-dist=<upstream tarball>` is the one case where the source is already a clean dist —
 // it has no public/ beside it, so there the whole directory *is* the output.
+// Independent plugin DLLs must remain outside the single-file apphost.
+// Copy only the shipped official tree, never the persistent plugins data directory.
+void CopyOfficialPluginOut(string serverPublish, string appDirectory)
+{
+    foreach (var (folder, assembly) in new[]
+    {
+        ("readonly-storage", "OpenList.Plugin.Official.ReadOnlyStorage.dll"),
+        ("offline-scraper", "OpenList.Plugin.Official.OfflineScraper.dll"),
+    })
+    {
+        var source = $"{serverPublish}/plugins/official/{folder}";
+        if (!FileExists($"{source}/plugin.json") || !FileExists($"{source}/{assembly}"))
+            throw new InvalidOperationException($"Preinstalled plugin package missing: {folder} in {serverPublish}");
+        CopyTree(source, $"{appDirectory}/plugins/official/{folder}");
+    }
+}
+
 void CopyFrontendOut(string dest)
 {
     var src = FeOutDir();
@@ -555,6 +572,7 @@ void WriteReadme(string bundleRoot)
     })
     .Concat(new[]
     {
+        "  app/plugins/official/ Preinstalled independent plugin DLLs and manifests",
         "  frontend/        OpenList SPA (Vue 3, built from this repo)",
         "  run.sh / run.bat Launcher that sets OpenList__DistDir and starts the server",
         "  README.txt       This file",
@@ -617,6 +635,7 @@ void WriteDesktopReadme(string bundleRoot)
         $"  {"shared/",-26} Shared .NET runtime (frameworks) — used by all three exes",
         $"  {feLabel,-26} OpenList SPA (Vue 3, built from this repo)",
         $"  {"config/",-26} Editable settings (appsettings.json)",
+        $"  {"plugins/official/",-26} Preinstalled independent plugin DLLs and manifests",
         "",
         "Each executable is single-file and framework-dependent: the assemblies it needs are",
         "inside the exe, and the .NET runtime is the one shared copy in host/ + shared/",
@@ -950,6 +969,7 @@ Task("Bundle")
 
         var suffix = ExeSuffix();
         CopyFile($"{output}/publish/OpenList.Server{suffix}", $"{bundleRoot}/OpenList.Server{suffix}");
+        CopyOfficialPluginOut($"{output}/publish", bundleRoot);
         CopyFile($"{output}/publish-desktop/OpenList.Desktop{suffix}", $"{bundleRoot}/OpenList.Desktop{suffix}");
         CopyFile($"{output}/publish-cli/openlist{suffix}", $"{bundleRoot}/openlist{suffix}");
         // appsettings.json 进 config/：根目录只放可执行文件和运行时布局，而配置又要可编辑
@@ -981,6 +1001,7 @@ Task("Bundle")
             // runtime layout (host/ + shared/) staged next to app/ and cli/ — `..` from both.
             var suffix = ExeSuffix();
             CopyFile($"{output}/publish/OpenList.Server{suffix}", $"{bundleRoot}/app/OpenList.Server{suffix}");
+            CopyOfficialPluginOut($"{output}/publish", $"{bundleRoot}/app");
             CopyFile($"{output}/publish/appsettings.json", $"{bundleRoot}/app/appsettings.json");
             CopyFile($"{output}/publish/VERSION", $"{bundleRoot}/app/VERSION");
             CopyFile($"{output}/publish-cli/openlist{suffix}", $"{bundleRoot}/cli/openlist{suffix}");

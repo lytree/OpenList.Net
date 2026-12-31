@@ -2,6 +2,7 @@ import { defineComponent, onMounted, ref } from "vue"
 import { UiAlert, UiButton, UiCard, UiEmpty, UiIcon, UiTag, confirm, toast } from "~/ui"
 import { Refresh, Upload } from "~/ui/icons"
 import { t, locale } from "~/i18n"
+import { getToken } from "~/api/client"
 import {
   confirmPluginAction,
   confirmPluginInstall,
@@ -36,6 +37,11 @@ export default defineComponent({
     const busy = ref("")
     const uploadBusy = ref(false)
     const fileInput = ref<HTMLInputElement | null>(null)
+    type PendingCommand =
+      | { kind: "install"; pluginId: string; previewId: string; requestId: string; session: string }
+      | { kind: "action"; pluginId: string; action: string; previewId: string; requestId: string; session: string }
+    const unresolved = ref<PendingCommand | null>(null)
+    const retryBusy = ref(false)
 
     const editing = ref<string | null>(null)
     const settingsForm = ref<PluginSettingsForm | null>(null)
@@ -76,11 +82,55 @@ export default defineComponent({
       return text === key ? status : text
     }
 
+    // A lost/5xx response is not evidence of rejection. Keep the exact
+    // approved tuple and let the user retry that same request ID, not a new
+    // mutation. The authoritative list remains independently refreshable.
+    async function finishCommand(command: PendingCommand) {
+      if (command.session !== getToken()) {
+        unresolved.value = null
+        toast.error(t("plugins.session_changed"))
+        await load()
+        return
+      }
+      try {
+        const response = command.kind === "install"
+          ? await confirmPluginInstall(command.previewId, command.requestId)
+          : await confirmPluginAction(command.pluginId, command.action, command.previewId, command.requestId)
+        if (response.code === 200 && response.data) {
+          unresolved.value = null
+          toast.success(response.data.message || t("plugins.action_done"))
+          if (editing.value === command.pluginId) await closeSettings()
+          await load()
+          return
+        }
+        if (response.code === undefined || response.code === -1 || response.code >= 500 ||
+            response.code === 200) {
+          unresolved.value = command
+          toast.error(t("plugins.confirm_unknown"))
+          await load()
+          return
+        }
+        unresolved.value = null
+        toast.error(response.message || t("plugins.action_failed"))
+        await load()
+      } catch {
+        unresolved.value = command
+        toast.error(t("plugins.confirm_unknown"))
+      }
+    }
+
+    async function retryCommand() {
+      if (!unresolved.value || retryBusy.value || busy.value || uploadBusy.value) return
+      retryBusy.value = true
+      try { await finishCommand(unresolved.value) }
+      finally { retryBusy.value = false }
+    }
+
     async function onFileSelected(event: Event) {
       const input = event.target as HTMLInputElement
       const file = input.files?.[0]
       input.value = ""
-      if (!file) return
+      if (!file || unresolved.value || busy.value || uploadBusy.value) return
       uploadBusy.value = true
       try {
         const resp = await previewPluginInstall(file)
@@ -107,22 +157,20 @@ export default defineComponent({
           title: t("plugins.install_confirm"),
           description: lines.join("\n"),
           danger: false,
+          confirmText: t("global.confirm"),
+          cancelText: t("global.cancel"),
         })
         if (!ok) return
-        const confirmed = await confirmPluginInstall(preview.previewId, newRequestId())
-        if (confirmed.code !== 200 || !confirmed.data) {
-          toast.error(confirmed.message || t("plugins.install_failed"))
-          return
-        }
-        toast.success(confirmed.data.message || t("plugins.installed_pending_restart"))
-        await load()
+        const command: PendingCommand = { kind: "install", pluginId: preview.pluginId,
+          previewId: preview.previewId, requestId: newRequestId(), session: getToken() }
+        await finishCommand(command)
       } finally {
         uploadBusy.value = false
       }
     }
 
     async function runAction(plugin: PluginDescriptor, action: string, version?: string) {
-      if (busy.value) return
+      if (busy.value || uploadBusy.value || unresolved.value || retryBusy.value) return
       busy.value = `${plugin.id}:${action}`
       try {
         const previewResp = await previewPluginAction(plugin.id, action, version)
@@ -140,16 +188,13 @@ export default defineComponent({
           title: t("plugins.action_confirm"),
           description,
           danger: action === "uninstall" || action === "rollback",
+          confirmText: t("global.confirm"),
+          cancelText: t("global.cancel"),
         })
         if (!ok) return
-        const confirmed = await confirmPluginAction(plugin.id, action, preview.previewId, newRequestId())
-        if (confirmed.code !== 200 || !confirmed.data) {
-          toast.error(confirmed.message || t("plugins.action_failed"))
-          return
-        }
-        toast.success(confirmed.data.message || t("plugins.action_done"))
-        await load()
-        if (editing.value === plugin.id) await closeSettings()
+        const command: PendingCommand = { kind: "action", pluginId: plugin.id, action,
+          previewId: preview.previewId, requestId: newRequestId(), session: getToken() }
+        await finishCommand(command)
       } finally {
         busy.value = ""
       }
@@ -186,7 +231,7 @@ export default defineComponent({
 
     async function saveSettings() {
       const form = settingsForm.value
-      if (!form || busy.value) return
+      if (!form || busy.value || unresolved.value || uploadBusy.value || retryBusy.value) return
       busy.value = `settings:${form.pluginId}`
       try {
         const resp = await savePluginSettings(form.pluginId, form.instanceId, settingsValues.value, form.revision, lang())
@@ -285,6 +330,7 @@ export default defineComponent({
                 size="small"
                 type="primary"
                 loading={uploadBusy.value}
+                disabled={!!unresolved.value || !!busy.value || retryBusy.value}
                 onClick={() => fileInput.value?.click()}
               >
                 <UiIcon>
@@ -306,6 +352,14 @@ export default defineComponent({
           )}
           {overview.value?.skipExternal && (
             <UiAlert type="info" showIcon={true} closable={false} title={t("plugins.skip_external_active")} />
+          )}
+          {unresolved.value && (
+            <div class="ol-plugins-unresolved" role="status">
+              <UiAlert type="warning" closable={false} title={t("plugins.confirm_unknown")} />
+              <UiButton size="small" type="primary" loading={retryBusy.value} onClick={() => void retryCommand()}>
+                {t("plugins.retry_same_request")}
+              </UiButton>
+            </div>
           )}
           {error.value && (
             <UiAlert type="error" showIcon={true} closable={false} title={error.value} />
@@ -379,6 +433,7 @@ export default defineComponent({
                   <UiButton
                     size="small"
                     loading={busy.value === `${plugin.id}:disable`}
+                    disabled={!!unresolved.value || uploadBusy.value || retryBusy.value || (!!busy.value && busy.value !== `${plugin.id}:disable`)}
                     onClick={() => void runAction(plugin, "disable")}
                   >
                     {t("plugins.action_disable")}
@@ -388,6 +443,7 @@ export default defineComponent({
                     size="small"
                     type="primary"
                     loading={busy.value === `${plugin.id}:enable`}
+                    disabled={!!unresolved.value || uploadBusy.value || retryBusy.value || (!!busy.value && busy.value !== `${plugin.id}:enable`)}
                     onClick={() => void runAction(plugin, "enable")}
                   >
                     {t("plugins.action_enable")}
@@ -397,6 +453,7 @@ export default defineComponent({
                   <UiButton
                     size="small"
                     loading={busy.value === `${plugin.id}:rollback`}
+                    disabled={!!unresolved.value || uploadBusy.value || retryBusy.value || (!!busy.value && busy.value !== `${plugin.id}:rollback`)}
                     onClick={() => void runAction(plugin, "rollback", plugin.previousVersion ?? undefined)}
                   >
                     {t("plugins.action_rollback")}
@@ -407,6 +464,7 @@ export default defineComponent({
                     size="small"
                     type="danger"
                     loading={busy.value === `${plugin.id}:uninstall`}
+                    disabled={!!unresolved.value || uploadBusy.value || retryBusy.value || (!!busy.value && busy.value !== `${plugin.id}:uninstall`)}
                     onClick={() => void runAction(plugin, "uninstall")}
                   >
                     {t("plugins.action_uninstall")}
@@ -445,6 +503,7 @@ export default defineComponent({
                         size="small"
                         type="primary"
                         loading={busy.value === `settings:${plugin.id}`}
+                        disabled={!!unresolved.value || uploadBusy.value || retryBusy.value}
                         onClick={() => void saveSettings()}
                       >
                         {t("plugins.save")}

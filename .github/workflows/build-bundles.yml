@@ -66,7 +66,7 @@ jobs:
       # pnpm is pinned by frontend/package.json → packageManager. Installing it
       # explicitly (instead of corepack) keeps the version identical to local dev.
       - name: Install pnpm
-        run: npm i -g pnpm@12.15.0
+        run: npm i -g pnpm@12.25.1
       - name: Install dependencies
         working-directory: frontend
         run: pnpm install --frozen-lockfile
@@ -177,6 +177,7 @@ jobs:
           fi
           # content files the exe cannot swallow (and that this bundle does not use)
           rm -f "$BUNDLE/app/appsettings.Development.json" "$BUNDLE/app/web.config"
+          node scripts/verify-plugin-bundle.mjs "$BUNDLE/app"
           {
             echo "semver=$SEMVER"
             echo "assemblyVer=$ASM_VER"
@@ -269,6 +270,7 @@ jobs:
 
           Layout:
             app/             OpenList.Server (single exe) + appsettings.json + VERSION
+            app/plugins/official/  Preinstalled independent plugin DLLs and manifests
             cli/             openlist (single exe) — password recovery, storage admin
             host/            Shared .NET runtime (hostfxr) — used by app/ and cli/
             shared/          Shared .NET runtime (frameworks) — used by app/ and cli/
@@ -451,6 +453,11 @@ jobs:
           mv ".stage/cli/openlist${suffix}" .
           mkdir -p config
           mv .stage/server/appsettings.json config/
+          # Official plugins are independent DLLs, not part of the single-file
+          # apphost. Keep the shipped tree before cleaning the staging area.
+          mkdir -p plugins
+          mv .stage/server/plugins/official plugins/
+          node ../scripts/verify-plugin-bundle.mjs .
           rm -rf .stage
 
       # One runtime for all three executables (desktop + server + cli).
@@ -494,9 +501,11 @@ jobs:
             shared/                 Shared .NET runtime (frameworks) — used by all three exes
             frontend/               OpenList SPA (Vue 3, built from this repo)
             config/                 Editable settings (appsettings.json)
+            plugins/official/       Preinstalled independent plugin DLLs and manifests
 
           The three executables are single-file: the assemblies they need are inside each exe,
-          nothing else has to sit beside them. The runtime is the shared copy in host/ + shared/,
+          independently installed official plugins remain in plugins/official/.
+          The runtime is the shared copy in host/ + shared/,
           found through AppHostRelativeDotNet — copy a bare exe elsewhere and it will not run.
 
           Run:

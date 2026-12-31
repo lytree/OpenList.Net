@@ -26,6 +26,22 @@
     every publish path clean — Cake, `dotnet publish` in CI, and the Dockerfile alike. Build
     output is untouched; this target only runs for `dotnet publish`.
   -->
+  <!-- The .NET 10 SDK's publish apphost incremental target keys its output on
+       the intermediate assembly and host template, not AppHostRelativeDotNet.
+       Server bundles use '..' and desktop-root bundles use '.', so separate
+       the two generated host files to prevent a stale apphost from a prior
+       publish silently searching the wrong directory. Ordinary dev builds
+       and non-AppRelative publishes are unchanged. -->
+  <Target Name="OpenListChoosePublishAppHostLayout"
+          BeforeTargets="_CreateAppHostForPublish"
+          Condition="'$(AppHostDotNetSearch)' == 'AppRelative' and ('$(AppHostRelativeDotNet)' == '.' or '$(AppHostRelativeDotNet)' == '..')">
+    <PropertyGroup>
+      <_OpenListAppHostLayout Condition="'$(AppHostRelativeDotNet)' == '.'">root</_OpenListAppHostLayout>
+      <_OpenListAppHostLayout Condition="'$(AppHostRelativeDotNet)' == '..'">parent</_OpenListAppHostLayout>
+      <AppHostForPublishIntermediatePath>$([System.IO.Path]::GetFullPath('$(IntermediateOutputPath)apphost_publish_$(_OpenListAppHostLayout)$(_NativeExecutableExtension)'))</AppHostForPublishIntermediatePath>
+    </PropertyGroup>
+  </Target>
+
   <Target Name="StripPdbsFromPublish" AfterTargets="ComputeFilesToPublish">
     <ItemGroup>
       <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="'%(ResolvedFileToPublish.Extension)' == '.pdb'" />
