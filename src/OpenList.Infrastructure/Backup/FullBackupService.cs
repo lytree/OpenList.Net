@@ -413,6 +413,7 @@ public sealed class FullBackupService
             var ordered = BackupSchema.OrderForRestore(schemas);
             var publicationGuard = await PublicationRestoreGuard.CaptureAsync(_db, ct);
             var renameExecutionGuard = await RenameExecutionRestoreGuard.CaptureAsync(_db, ct);
+            var resourceGraphGuard = await ResourceGraphRestoreGuard.CaptureAsync(_db, ct);
             var publicationRestoreTime = _time.GetUtcNow();
 
             foreach (var table in ordered.Reverse())
@@ -462,6 +463,7 @@ public sealed class FullBackupService
                 warnings.Add("Restored publication evidence is inactive; a fresh explicit activation is required. Revoked publications and immutable history remain protected.");
             if (await renameExecutionGuard.VerifyCompletedAsync(_db, ct))
                 warnings.Add("Restored rename execution quarantine remains disabled; manual review is required. No execution is resumed.");
+            await resourceGraphGuard.VerifyAsync(_db, ct);
             await ResetSequencesAsync(connection, transaction.GetDbTransaction(), ct);
             await transaction.CommitAsync(ct);
             committed = true;

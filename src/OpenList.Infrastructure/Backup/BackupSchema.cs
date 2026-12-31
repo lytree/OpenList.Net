@@ -150,6 +150,17 @@ public static class BackupSchema
             ["backup_runs"] = 36,
             ["jellyfin_clients"] = 38,
             ["tasks"] = 40,
+            ["resource_catalog"] = 41,
+            ["resource_native_identities"] = 42,
+            ["resource_location_history"] = 42,
+            ["resource_discovery_candidates"] = 42,
+            ["media_work_ownership"] = 42,
+            ["media_library_item_links"] = 43,
+            ["media_playback_units"] = 43,
+            ["media_file_resource_links"] = 44,
+            ["media_library_source_links"] = 45,
+            ["media_unit_progress"] = 45,
+            ["resource_graph_receipts"] = 46,
         };
         return tables
             .OrderBy(t => priority.GetValueOrDefault(ShortName(t.Name), 50))

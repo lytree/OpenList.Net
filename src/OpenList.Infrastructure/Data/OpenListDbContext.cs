@@ -46,6 +46,9 @@ public sealed class OpenListDbContext : DbContext
     {
         if(ChangeTracker.Entries<MediaContentPublicationHistory>().Any(e=>e.State is EntityState.Modified or EntityState.Deleted))
             throw new InvalidOperationException("publication history is append-only");
+        if(ChangeTracker.Entries<ResourceLocationHistory>().Any(e=>e.State is EntityState.Modified or EntityState.Deleted)
+            || ChangeTracker.Entries<ResourceGraphReceipt>().Any(e=>e.State is EntityState.Modified or EntityState.Deleted))
+            throw new InvalidOperationException("resource graph audit history is append-only");
     }
 
     public override async Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
@@ -334,5 +337,6 @@ public sealed class OpenListDbContext : DbContext
         });
         // 媒体域映射单独归档（表名/索引/列宽集中在 Infrastructure，领域实体不沾 EF 特性）。
         MediaModelConfiguration.Apply(b, prefix);
+        ResourceWorkGraphConfiguration.Apply(b, prefix);
     }
 }

@@ -1,0 +1,295 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
+using OpenList.Core.Configuration;
+using OpenList.Core.Models;
+using OpenList.Infrastructure.Data;
+using OpenList.Infrastructure.Backup;
+using OpenList.Infrastructure.ResourceGraph;
+using OpenList.Infrastructure.Services;
+using OpenList.Media.Domain;
+
+namespace OpenList.Tests;
+
+public sealed class ResourceWorkGraphTests
+{
+    private static readonly DateTimeOffset Now = new(2027, 1, 1, 0, 0, 0, TimeSpan.Zero);
+
+    private static async Task RejectAsync<T>(Func<Task> action) where T : Exception
+    {
+        Exception? failure = null;
+        try { await action(); }
+        catch (Exception ex) { failure = ex; }
+        await Assert.That(failure is T).IsTrue();
+    }
+
+    [Test]
+    public async Task Additive_Graph_Preserves_Legacy_Ids_And_Explicit_Unit_And_Library_Sources()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        long itemId, file1, file2, file3, library1, library2, storageId, storageId2;
+        string identity, identity2;
+        await using (var old = fixture.Open())
+        {
+            var previous = old.Database.GetMigrations().TakeWhile(x => !x.EndsWith("_ResourceWorkGraphFoundation")).Last();
+            await old.GetService<IMigrator>().MigrateAsync(previous);
+            var stor = new Storage { MountPath = "/fixture", Driver = "Local", Addition = "{}", CreatedAt = Now, UpdatedAt = Now, Modified = Now };
+            var mirror = new Storage { MountPath = "/fixture/library/work/mirror", Driver = "Local", Addition = "{}", CreatedAt = Now, UpdatedAt = Now, Modified = Now };
+            var a = new MediaLibrary { Name = "Primary", Path = "/fixture/library", CreatedAt = Now, UpdatedAt = Now };
+            var b = new MediaLibrary { Name = "Secondary", Path = "/other/library", CreatedAt = Now, UpdatedAt = Now };
+            old.AddRange(stor, mirror, a, b);
+            await old.SaveChangesAsync();
+            storageId = stor.Id; storageId2 = mirror.Id; library1 = a.Id; library2 = b.Id;
+            identity = MountService.ConfiguredIdentity(storageId, stor.MountPath, stor.Driver, stor.Addition);
+            identity2 = MountService.ConfiguredIdentity(storageId2, mirror.MountPath, mirror.Driver, mirror.Addition);
+            var item = new MediaItem { LibraryId = library1, Title = "Synthetic work", DirectoryPath = "/fixture/library/work", Revision = 7,
+                CreatedAt = Now, UpdatedAt = Now };
+            old.Add(item); await old.SaveChangesAsync();
+            itemId = item.Id;
+            MediaFile File(string name) => new() { ItemId = itemId, Path = "/fixture/library/work/" + name,
+                Size = 1024, Availability = MediaAvailability.Available, Revision = 9, CreatedAt = Now };
+            var f1 = File("one.mp4"); var f2 = File("mirror/two.mp4"); var f3 = File("different.mp4");
+            old.AddRange(f1, f2, f3); await old.SaveChangesAsync();
+            file1 = f1.Id; file2 = f2.Id; file3 = f3.Id;
+            old.AddRange(new UserMediaState { UserId = 18, ItemId = itemId, Favorite = true, UpdatedAt = Now },
+                new UserMediaFileState { UserId = 18, ItemId = itemId, FileId = file1, PositionSeconds = 350, DurationSeconds = 1000,
+                    AudioTrack = "a0", SubtitleTrack = "s0", LastPlayedAt = Now, UpdatedAt = Now },
+                new UserMediaFileState { UserId = 19, ItemId = itemId, FileId = file1, PositionSeconds = 15, UpdatedAt = Now },
+                new UserMediaFileState { UserId = 18, ItemId = itemId, FileId = file3, PositionSeconds = 84, UpdatedAt = Now });
+            await old.SaveChangesAsync();
+        }
+        await using (var fresh = fixture.Open())
+        {
+            await fresh.Database.MigrateAsync();
+            await Assert.That(await fresh.Set<ResourceCatalogEntry>().CountAsync()).IsEqualTo(0);
+            await Assert.That(await fresh.MediaFiles.CountAsync()).IsEqualTo(3);
+            await Assert.That(await fresh.UserMediaFileStates.CountAsync()).IsEqualTo(3);
+            await Assert.That((await fresh.UserMediaStates.SingleAsync()).Favorite).IsTrue();
+        }
+        ConfirmLegacyAssociation Command(long id, string name, Guid? unit = null, long? revision = null) =>
+            new(Guid.NewGuid(), 5, itemId, 7, id, 9, library1,
+                new LegacyAssociationObservation(name.StartsWith("mirror/", StringComparison.Ordinal) ? storageId2 : storageId, name.StartsWith("mirror/", StringComparison.Ordinal) ? identity2 : identity, "/fixture/library/work/" + name, 1024), unit, revision);
+
+        var first = Command(file1, "one.mp4");
+        AssociationResult source1;
+        await using (var db = fixture.Open())
+        {
+            var service = new ResourceGraphFoundation(db);
+            await RejectAsync<InvalidOperationException>(() => service.ConfirmLegacyAssociationAsync(first with { ExpectedFileRevision = 8 }));
+            source1 = await service.ConfirmLegacyAssociationAsync(first);
+            await Assert.That(source1.FileId).IsEqualTo(file1);
+            await Assert.That(source1.ItemId).IsEqualTo(itemId);
+            await Assert.That(await service.ConfirmLegacyAssociationAsync(first)).IsEqualTo(source1);
+            await RejectAsync<InvalidOperationException>(() => service.ConfirmLegacyAssociationAsync(first with { ActorId = 6 }));
+            await RejectAsync<InvalidOperationException>(() => service.ConfirmLegacyAssociationAsync(first with { RequestId = Guid.NewGuid() }));
+            await Assert.That(await db.Set<ResourceCatalogEntry>().CountAsync()).IsEqualTo(1);
+        }
+        AssociationResult source2, source3;
+        await using (var db = fixture.Open())
+        {
+            var service = new ResourceGraphFoundation(db);
+            var third = Command(file3, "different.mp4", source1.UnitId, 1);
+            await RejectAsync<InvalidOperationException>(() => service.ConfirmLegacyAssociationAsync(third));
+            var second = Command(file2, "mirror/two.mp4", source1.UnitId, 1);
+            await RejectAsync<InvalidOperationException>(() => service.ConfirmLegacyAssociationAsync(second with
+                { Observation = second.Observation with { StorageIdentity = "changed" } }));
+            source2 = await service.ConfirmLegacyAssociationAsync(second);
+            await Assert.That(source2.UnitId).IsEqualTo(source1.UnitId);
+            await Assert.That(source2.ResourceId != source1.ResourceId).IsTrue();
+            source3 = await service.ConfirmLegacyAssociationAsync(Command(file3, "different.mp4"));
+            await Assert.That(source3.UnitId != source1.UnitId).IsTrue();
+            var membership = new ConfirmLibraryMembership(Guid.NewGuid(), 5, itemId, 1, library2, [file1]);
+            await RejectAsync<InvalidOperationException>(() => service.ConfirmMembershipAsync(membership with { FileIds = [long.MaxValue] }));
+            var included = await service.ConfirmMembershipAsync(membership);
+            await Assert.That(included.OwnershipRevision).IsEqualTo(2);
+            await Assert.That(await service.ConfirmMembershipAsync(membership)).IsEqualTo(included);
+        }
+        await using (var db = fixture.Open())
+        {
+            await Assert.That((await db.Set<ResourceCatalogEntry>().SingleAsync(x => x.Id == source1.ResourceId)).StorageId).IsEqualTo(storageId);
+            await Assert.That((await db.Set<ResourceCatalogEntry>().SingleAsync(x => x.Id == source2.ResourceId)).StorageId).IsEqualTo(storageId2);
+            await Assert.That(await db.Set<MediaLibraryItemLink>().CountAsync()).IsEqualTo(2);
+            await Assert.That(await db.Set<MediaLibrarySourceLink>().CountAsync(x => x.LibraryId == library1)).IsEqualTo(3);
+            await Assert.That(await db.Set<MediaLibrarySourceLink>().CountAsync(x => x.LibraryId == library2)).IsEqualTo(1);
+            await Assert.That((await db.Set<MediaLibrarySourceLink>().SingleAsync(x => x.LibraryId == library2)).FileId).IsEqualTo(file1);
+            await Assert.That((await db.Set<MediaWorkOwnership>().SingleAsync()).PrimaryLibraryId).IsEqualTo(library1);
+            await Assert.That((await db.Set<MediaUnitProgress>().SingleAsync(x => x.UserId == 18 && x.UnitId == source1.UnitId)).PositionSeconds).IsEqualTo(350L);
+            await Assert.That((await db.Set<MediaUnitProgress>().SingleAsync(x => x.UserId == 19 && x.UnitId == source2.UnitId)).PositionSeconds).IsEqualTo(15L);
+            await Assert.That((await db.Set<MediaUnitProgress>().SingleAsync(x => x.UserId == 18 && x.UnitId == source3.UnitId)).PositionSeconds).IsEqualTo(84L);
+            await Assert.That((await db.UserMediaFileStates.SingleAsync(x => x.UserId == 18 && x.FileId == file1)).AudioTrack).IsEqualTo("a0");
+            await Assert.That((await db.UserMediaStates.SingleAsync()).Favorite).IsTrue();
+            await Assert.That((await db.MediaItems.SingleAsync()).LibraryId).IsEqualTo(library1);
+            await Assert.That(await db.MediaFiles.CountAsync()).IsEqualTo(3);
+            await Assert.That(await db.UserMediaFileStates.CountAsync()).IsEqualTo(3);
+            await Assert.That(await db.Set<ResourceGraphReceipt>().CountAsync()).IsEqualTo(4);
+            var audit = await db.Set<ResourceLocationHistory>().FirstAsync();
+            audit.CurrentPath = "/changed";
+            await RejectAsync<InvalidOperationException>(() => db.SaveChangesAsync());
+        }
+    }
+
+    [Test]
+    public async Task Relational_Constraints_Prevent_Cross_Work_Source_And_Duplicate_Resource_And_Archive_Rebindings()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var resource = Guid.NewGuid();
+        var unit = Guid.NewGuid();
+        await using (var db = fixture.Open())
+        {
+            await db.Database.MigrateAsync();
+            await DbInitializer.MigrateSchemaAsync(db, db.Database.IsNpgsql(), default);
+            db.AddRange(new MediaWorkOwnership { ItemId = 11, PrimaryLibraryId = 3 },
+                new MediaWorkOwnership { ItemId = 12, PrimaryLibraryId = 3 },
+                new ResourceCatalogEntry { Id = resource, StorageId = 1, StorageIdentity = "S", CurrentPath = "/qa/one", ActivePathDigest = "P" },
+                new MediaPlaybackUnit { Id = unit, ItemId = 11 },
+                new MediaLibraryItemLink { LibraryId = 3, ItemId = 11 },
+                new MediaLibraryItemLink { LibraryId = 3, ItemId = 12 },
+                new MediaFileResourceLink { FileId = 21, ItemId = 11, UnitId = unit, ResourceId = resource });
+            await db.SaveChangesAsync();
+        }
+        await using (var db = fixture.Open())
+        {
+            db.Add(new ResourceCatalogEntry { Id = Guid.NewGuid(), StorageId = 1, StorageIdentity = "S", CurrentPath = "/qa/one", ActivePathDigest = "P" });
+            await RejectAsync<DbUpdateException>(() => db.SaveChangesAsync());
+        }
+        await using (var db = fixture.Open())
+        {
+            db.Add(new MediaLibrarySourceLink { LibraryId = 3, ItemId = 12, FileId = 21 });
+            await RejectAsync<DbUpdateException>(() => db.SaveChangesAsync());
+        }
+        await using (var db = fixture.Open())
+        {
+            db.Add(new MediaFileResourceLink { FileId = 22, ItemId = 11, UnitId = unit, ResourceId = resource });
+            await RejectAsync<DbUpdateException>(() => db.SaveChangesAsync());
+        }
+        await using (var db = fixture.Open())
+        {
+            db.Add(new MediaFileResourceLink { FileId = 23, ItemId = 12, UnitId = unit, ResourceId = resource });
+            await RejectAsync<DbUpdateException>(() => db.SaveChangesAsync());
+        }
+        await using (var db = fixture.Open())
+        {
+            await Assert.That(await db.Set<MediaFileResourceLink>().CountAsync()).IsEqualTo(1);
+            await Assert.That(await db.Set<ResourceCatalogEntry>().CountAsync()).IsEqualTo(1);
+            await Assert.That(await db.Set<MediaLibrarySourceLink>().CountAsync()).IsEqualTo(0);
+        }
+    }
+
+    [Test]
+    public async Task Full_Backup_Restores_Graph_Keys_Evidence_And_Foreign_Key_Order()
+    {
+        await using var source = await Fixture.CreateAsync();
+        await using var target = await Fixture.CreateAsync();
+        var resource = Guid.NewGuid();
+        var unit = Guid.NewGuid();
+        var operation = Guid.NewGuid();
+        const string phrase = "synthetic graph archive phrase";
+        await using (var db = source.Open())
+        {
+            await db.Database.MigrateAsync();
+            await DbInitializer.MigrateSchemaAsync(db, db.Database.IsNpgsql(), default);
+            db.Add(new User { Id = 7, Username = "admin", PasswordHash = "synthetic-hash", CreatedAt = Now, UpdatedAt = Now });
+            db.AddRange(new ResourceCatalogEntry { Id = resource, StorageId = 1, StorageIdentity = "scope", CurrentPath = "/qa/one", ActivePathDigest = "path" },
+                new ResourceNativeIdentity { ResourceId = resource, Driver = "synthetic", ScopeDigest = "scope", NativeObjectDigest = "object" },
+                new ResourceLocationHistory { ResourceId = resource, OperationId = operation, CurrentPath = "/qa/one", Result = "initial-observation", RecordedAt = Now },
+                new ResourceDiscoveryCandidate { ResourceId = resource, LibraryId = 3, ScopeDigest = "scan", ObservedRevision = 1 },
+                new MediaWorkOwnership { ItemId = 11, PrimaryLibraryId = 3 },
+                new MediaLibraryItemLink { LibraryId = 3, ItemId = 11 },
+                new MediaPlaybackUnit { Id = unit, ItemId = 11 },
+                new MediaFileResourceLink { FileId = 21, ItemId = 11, UnitId = unit, ResourceId = resource },
+                new MediaLibrarySourceLink { LibraryId = 3, ItemId = 11, FileId = 21 },
+                new MediaUnitProgress { UserId = 7, UnitId = unit, PositionSeconds = 123, UpdatedAt = Now },
+                new ResourceGraphReceipt { RequestId = operation, ActorId = 7, Fingerprint = "receipt", ResultJson = "{}", RecordedAt = Now });
+            await db.SaveChangesAsync();
+        }
+        byte[] archive;
+        await using (var db = source.Open())
+        {
+            var service = new FullBackupService(db, source.Config, new BackupMaintenanceGate(), TimeProvider.System);
+            using var ms = new MemoryStream();
+            var manifest = await service.ExportAsync(ms, phrase);
+            await Assert.That(manifest.Tables.Count(x => x.Name.StartsWith("x_resource_", StringComparison.Ordinal) && x.Rows > 0)).IsEqualTo(5);
+            archive = ms.ToArray();
+        }
+        await using (var db = target.Open())
+        {
+            await db.Database.MigrateAsync();
+            await DbInitializer.MigrateSchemaAsync(db, db.Database.IsNpgsql(), default);
+            // Existing target has synthetic administrator, and none of the graph evidence.
+            db.Add(new User { Id = 7, Username = "admin", PasswordHash = "synthetic-hash", CreatedAt = Now, UpdatedAt = Now });
+            await db.SaveChangesAsync();
+            var service = new FullBackupService(db, target.Config, new BackupMaintenanceGate(), TimeProvider.System);
+            using var previewArchive = new MemoryStream(archive, writable: false);
+            await Assert.That((await service.PreviewAsync(previewArchive, phrase)).CanRestore).IsTrue();
+            var safety = Path.Combine(Path.GetTempPath(), "resource-graph-backup-" + Guid.NewGuid().ToString("N"));
+            using var restoreArchive = new MemoryStream(archive, writable: false);
+            await service.RestoreAsync(restoreArchive, phrase, safety);
+        }
+        await using (var db = target.Open())
+        {
+            await Assert.That((await db.Set<ResourceCatalogEntry>().SingleAsync()).Id).IsEqualTo(resource);
+            await Assert.That((await db.Set<ResourceNativeIdentity>().SingleAsync()).ResourceId).IsEqualTo(resource);
+            await Assert.That((await db.Set<ResourceLocationHistory>().SingleAsync()).OperationId).IsEqualTo(operation);
+            await Assert.That((await db.Set<ResourceDiscoveryCandidate>().SingleAsync()).ResourceId).IsEqualTo(resource);
+            await Assert.That((await db.Set<MediaWorkOwnership>().SingleAsync()).PrimaryLibraryId).IsEqualTo(3);
+            await Assert.That((await db.Set<MediaLibraryItemLink>().SingleAsync()).ItemId).IsEqualTo(11);
+            await Assert.That((await db.Set<MediaPlaybackUnit>().SingleAsync()).Id).IsEqualTo(unit);
+            await Assert.That((await db.Set<MediaFileResourceLink>().SingleAsync()).ResourceId).IsEqualTo(resource);
+            await Assert.That((await db.Set<MediaLibrarySourceLink>().SingleAsync()).FileId).IsEqualTo(21);
+            await Assert.That((await db.Set<MediaUnitProgress>().SingleAsync()).PositionSeconds).IsEqualTo(123L);
+            await Assert.That((await db.Set<ResourceGraphReceipt>().SingleAsync()).RequestId).IsEqualTo(operation);
+            // A known older archive cannot erase a subsequent graph confirmation receipt.
+            var later = Guid.NewGuid();
+            db.Add(new ResourceGraphReceipt { RequestId = later, ActorId = 7, Fingerprint = "new-receipt",
+                ResultJson = "{}", RecordedAt = Now.AddMinutes(1) });
+            await db.SaveChangesAsync();
+            var service = new FullBackupService(db, target.Config, new BackupMaintenanceGate(), TimeProvider.System);
+            using var oldArchive = new MemoryStream(archive, writable: false);
+            await RejectAsync<BackupException>(() => service.RestoreAsync(oldArchive, phrase,
+                Path.Combine(Path.GetTempPath(), "resource-graph-backup-reject-" + Guid.NewGuid().ToString("N"))));
+            await Assert.That(await db.Set<ResourceGraphReceipt>().CountAsync()).IsEqualTo(2);
+            await Assert.That(await db.Set<ResourceGraphReceipt>().AnyAsync(x => x.RequestId == later)).IsTrue();
+            await Assert.That(await db.Set<ResourceLocationHistory>().CountAsync()).IsEqualTo(1);
+        }
+    }
+
+    private sealed class Fixture(string path, string? pg, string? schema, string? fullPg) : IAsyncDisposable
+    {
+        public static async Task<Fixture> CreateAsync()
+        {
+            var pg = Environment.GetEnvironmentVariable("OPENLIST_TEST_EMPTY_POSTGRES");
+            if (string.IsNullOrEmpty(pg)) return new Fixture(Path.Combine(Path.GetTempPath(), "resource-graph-" + Guid.NewGuid().ToString("N") + ".db"), null, null, null);
+            var schema = "rg_" + Guid.NewGuid().ToString("N");
+            await using var connection = new Npgsql.NpgsqlConnection(pg);
+            await connection.OpenAsync();
+            await using var create = new Npgsql.NpgsqlCommand("CREATE SCHEMA " + schema, connection);
+            await create.ExecuteNonQueryAsync();
+            return new Fixture("", new Npgsql.NpgsqlConnectionStringBuilder(pg) { SearchPath = schema }.ConnectionString, schema, pg);
+        }
+
+        public DatabaseConfig Config => new() { Type = pg == null ? "sqlite" : "postgres" };
+
+        public OpenListDbContext Open()
+        {
+            var builder = new DbContextOptionsBuilder<OpenListDbContext>();
+            if (pg == null) builder.UseSqlite("Data Source=" + path, o => o.MigrationsAssembly("OpenList.Migrations.Sqlite"));
+            else builder.UseNpgsql(pg, o => o.MigrationsAssembly("OpenList.Migrations.Postgres"));
+            return new OpenListDbContext(builder.Options, new DatabaseConfig { Type = pg == null ? "sqlite" : "postgres" });
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            if (fullPg != null)
+            {
+                await using var connection = new Npgsql.NpgsqlConnection(fullPg);
+                await connection.OpenAsync();
+                await using var drop = new Npgsql.NpgsqlCommand("DROP SCHEMA " + schema + " CASCADE", connection);
+                await drop.ExecuteNonQueryAsync();
+                return;
+            }
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            foreach (var suffix in new[] { "", "-shm", "-wal" })
+                if (File.Exists(path + suffix)) File.Delete(path + suffix);
+        }
+    }
+}

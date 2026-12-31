@@ -1,0 +1,171 @@
+using System.Data;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using OpenList.Infrastructure.Data;
+using OpenList.Infrastructure.Services;
+using OpenList.Media.Domain;
+
+namespace OpenList.Infrastructure.ResourceGraph;
+
+// This is intentionally NOT registered in DI and has no HTTP route. The caller must
+// eventually provide independently verified VFS evidence and authenticated manual confirmation.
+// The current foundation records database evidence only; it cannot open files or authorize access.
+internal sealed record LegacyAssociationObservation(long StorageId, string StorageIdentity,
+    string Path, long Size);
+internal sealed record ConfirmLegacyAssociation(Guid RequestId, long ActorId, long ItemId,
+    long ExpectedItemRevision, long FileId, long ExpectedFileRevision, long PrimaryLibraryId,
+    LegacyAssociationObservation Observation, Guid? ExistingUnitId = null, long? ExpectedUnitRevision = null);
+internal sealed record AssociationResult(long ItemId, long FileId, Guid ResourceId, Guid UnitId);
+internal sealed record ConfirmLibraryMembership(Guid RequestId, long ActorId, long ItemId,
+    long ExpectedOwnershipRevision, long LibraryId, long[] FileIds);
+internal sealed record MembershipResult(long ItemId, long LibraryId, long OwnershipRevision);
+
+internal sealed class ResourceGraphFoundation(OpenListDbContext db)
+{
+    private static string Hash<T>(T value) =>
+        Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(value)));
+    private static string PathHash(string path) => Convert.ToHexString(
+        SHA256.HashData(Encoding.UTF8.GetBytes(path.ToUpperInvariant())));
+    private static bool Canonical(string path) =>
+        !string.IsNullOrEmpty(path) && path.Length <= 4096 && path[0] == '/' &&
+        !path.Contains('\\') && !path.Contains('\0') &&
+        (path == "/" || path[1..].Split('/').All(part => part.Length > 0 && part != "." && part != ".."));
+    private static bool Under(string path, string root) => root == "/" ||
+        path.StartsWith(root + "/", StringComparison.OrdinalIgnoreCase);
+    private static void Require(bool condition, string reason)
+    {
+        if (!condition) throw new InvalidOperationException(reason);
+    }
+
+    private async Task<T?> ReplayAsync<T>(Guid requestId, long actorId, string fingerprint, CancellationToken ct)
+        where T : class
+    {
+        var receipt = await db.Set<ResourceGraphReceipt>().AsNoTracking().SingleOrDefaultAsync(x => x.RequestId == requestId, ct);
+        if (receipt == null) return null;
+        Require(receipt.ActorId == actorId && receipt.Fingerprint == fingerprint, "request receipt binding mismatch");
+        return JsonSerializer.Deserialize<T>(receipt.ResultJson) ?? throw new InvalidOperationException("invalid graph receipt");
+    }
+
+    private void Receipt<T>(Guid requestId, long actorId, string fingerprint, T result) =>
+        db.Add(new ResourceGraphReceipt { RequestId = requestId, ActorId = actorId,
+            Fingerprint = fingerprint, ResultJson = JsonSerializer.Serialize(result), RecordedAt = DateTimeOffset.UtcNow });
+
+    public async Task<AssociationResult> ConfirmLegacyAssociationAsync(ConfirmLegacyAssociation confirmation,
+        CancellationToken ct = default)
+    {
+        Require(confirmation.RequestId != Guid.Empty && confirmation.ActorId > 0, "manual command identity required");
+        var fingerprint = Hash(new { Action = "legacy-association", Command = confirmation });
+        await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+        if (await ReplayAsync<AssociationResult>(confirmation.RequestId, confirmation.ActorId, fingerprint, ct) is { } replay)
+        {
+            await tx.CommitAsync(ct);
+            return replay;
+        }
+
+        var item = await db.MediaItems.IgnoreQueryFilters().AsNoTracking().SingleAsync(x => x.Id == confirmation.ItemId, ct);
+        var file = await db.MediaFiles.IgnoreQueryFilters().AsNoTracking().SingleAsync(x => x.Id == confirmation.FileId, ct);
+        var obs = confirmation.Observation;
+        Require(item.Revision == confirmation.ExpectedItemRevision && file.Revision == confirmation.ExpectedFileRevision &&
+            item.LibraryId == confirmation.PrimaryLibraryId && file.ItemId == item.Id, "legacy item/file revision or ownership changed");
+        Require(item.SourceRootDraftId == null && file.SourceRootDraftId == null &&
+            file.Availability == MediaAvailability.Available && file.Path == obs.Path && file.Size == obs.Size &&
+            obs.Size >= 0 && Canonical(obs.Path) && obs.Path != "/", "legacy source observation is not current primary evidence");
+        var library = await db.MediaLibraries.AsNoTracking().SingleAsync(x => x.Id == item.LibraryId, ct);
+        Require(Canonical(library.Path) && Under(file.Path, library.Path), "legacy primary root no longer contains file");
+        var storages = await db.Storages.AsNoTracking().ToListAsync(ct);
+        var candidates = storages.Where(s => Canonical(s.MountPath) && Under(obs.Path, s.MountPath))
+            .OrderByDescending(s => s.MountPath.Length).ToList();
+        Require(candidates.Count > 0 && (candidates.Count == 1 || candidates[0].MountPath.Length > candidates[1].MountPath.Length),
+            "ambiguous or unavailable mount observation");
+        var storage = candidates[0];
+        Require(!storage.Disabled && storage.Id == obs.StorageId &&
+            storage.Driver.Equals("Local", StringComparison.OrdinalIgnoreCase) &&
+            MountService.ConfiguredIdentity(storage.Id, storage.MountPath, storage.Driver, storage.Addition) == obs.StorageIdentity,
+            "storage identity/configuration changed or unsupported");
+        Require(!await db.Set<MediaFileResourceLink>().AnyAsync(x => x.FileId == file.Id, ct), "legacy file is already linked; review required");
+        var pathDigest = PathHash(obs.Path);
+        Require(!await db.Set<ResourceCatalogEntry>().AnyAsync(x => x.StorageIdentity == obs.StorageIdentity &&
+            x.ActivePathDigest == pathDigest, ct), "resource path already occupied; explicit continuity review required");
+        var prior = await db.UserMediaFileStates.AsNoTracking().Where(x => x.FileId == file.Id).ToListAsync(ct);
+        Require(prior.All(x => x.ItemId == item.Id && x.PositionSeconds >= 0 &&
+            (!x.DurationSeconds.HasValue || x.DurationSeconds.Value >= 0)), "inconsistent legacy progress needs review");
+        var work = await db.Set<MediaWorkOwnership>().SingleOrDefaultAsync(x => x.ItemId == item.Id, ct);
+        if (work != null)
+            Require(!work.Archived && work.PrimaryLibraryId == library.Id &&
+                await db.Set<MediaLibraryItemLink>().AnyAsync(x => x.LibraryId == library.Id && x.ItemId == item.Id && x.Status == "included", ct),
+                "shadow work ownership no longer matches legacy primary");
+        var unit = confirmation.ExistingUnitId == null ? null :
+            await db.Set<MediaPlaybackUnit>().SingleOrDefaultAsync(x => x.Id == confirmation.ExistingUnitId, ct);
+        if (confirmation.ExistingUnitId != null)
+            Require(unit != null && work != null && unit.ItemId == item.Id &&
+                confirmation.ExpectedUnitRevision == unit.Revision && prior.Count == 0,
+                "same edition requires explicit current unit; pre-existing second-source progress needs separate review");
+        else
+            Require(confirmation.ExpectedUnitRevision == null, "unexpected playback unit revision");
+
+        if (work == null)
+        {
+            db.Add(new MediaWorkOwnership { ItemId = item.Id, PrimaryLibraryId = library.Id });
+            db.Add(new MediaLibraryItemLink { ItemId = item.Id, LibraryId = library.Id });
+        }
+        if (unit == null)
+        {
+            unit = new MediaPlaybackUnit { Id = Guid.NewGuid(), ItemId = item.Id };
+            db.Add(unit);
+            foreach (var old in prior)
+                db.Add(new MediaUnitProgress { UnitId = unit.Id, UserId = old.UserId,
+                    PositionSeconds = old.PositionSeconds, DurationSeconds = old.DurationSeconds,
+                    Watched = old.Watched, LastPlayedAt = old.LastPlayedAt, UpdatedAt = old.UpdatedAt });
+        }
+        else unit.Revision++;
+        var resource = new ResourceCatalogEntry { Id = Guid.NewGuid(), StorageId = storage.Id,
+            StorageIdentity = obs.StorageIdentity, CurrentPath = obs.Path, ActivePathDigest = pathDigest, Size = obs.Size };
+        db.Add(resource);
+        db.Add(new ResourceLocationHistory { OperationId = confirmation.RequestId, ResourceId = resource.Id,
+            CurrentPath = obs.Path, Result = "initial-observation", RecordedAt = DateTimeOffset.UtcNow });
+        db.Add(new MediaFileResourceLink { FileId = file.Id, ItemId = item.Id, UnitId = unit.Id, ResourceId = resource.Id });
+        db.Add(new MediaLibrarySourceLink { LibraryId = library.Id, ItemId = item.Id, FileId = file.Id });
+        var result = new AssociationResult(item.Id, file.Id, resource.Id, unit.Id);
+        Receipt(confirmation.RequestId, confirmation.ActorId, fingerprint, result);
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+        return result;
+    }
+
+    public async Task<MembershipResult> ConfirmMembershipAsync(ConfirmLibraryMembership confirmation, CancellationToken ct = default)
+    {
+        Require(confirmation.RequestId != Guid.Empty && confirmation.ActorId > 0, "manual command identity required");
+        var ids = confirmation.FileIds.Distinct().Order().ToArray();
+        Require(ids.Length == confirmation.FileIds.Length && ids.Length <= 1000, "ambiguous or oversized source list");
+        var fingerprint = Hash(new { Action = "library-membership", Command = confirmation with { FileIds = ids } });
+        await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+        if (await ReplayAsync<MembershipResult>(confirmation.RequestId, confirmation.ActorId, fingerprint, ct) is { } replay)
+        {
+            await tx.CommitAsync(ct);
+            return replay;
+        }
+        var work = await db.Set<MediaWorkOwnership>().SingleAsync(x => x.ItemId == confirmation.ItemId, ct);
+        Require(!work.Archived && work.PrimaryLibraryId.HasValue && work.Revision == confirmation.ExpectedOwnershipRevision,
+            "shadow ownership changed");
+        Require(await db.MediaItems.IgnoreQueryFilters().AnyAsync(x => x.Id == work.ItemId && x.LibraryId == work.PrimaryLibraryId, ct)
+            && await db.MediaLibraries.AnyAsync(x => x.Id == confirmation.LibraryId, ct)
+            && !await db.Set<MediaLibraryItemLink>().AnyAsync(x => x.ItemId == work.ItemId && x.LibraryId == confirmation.LibraryId, ct),
+            "legacy work or target library unavailable/already linked");
+        var domainFiles = await db.Set<MediaFileResourceLink>().Where(x => x.ItemId == work.ItemId && ids.Contains(x.FileId))
+            .Select(x => x.FileId).ToListAsync(ct);
+        Require(domainFiles.Count == ids.Length && await db.MediaFiles.IgnoreQueryFilters()
+            .CountAsync(x => x.ItemId == work.ItemId && ids.Contains(x.Id), ct) == ids.Length,
+            "selected source is not a current legacy work file");
+        db.Add(new MediaLibraryItemLink { LibraryId = confirmation.LibraryId, ItemId = work.ItemId });
+        foreach (var id in ids)
+            db.Add(new MediaLibrarySourceLink { LibraryId = confirmation.LibraryId, ItemId = work.ItemId, FileId = id });
+        work.Revision++;
+        var result = new MembershipResult(work.ItemId, confirmation.LibraryId, work.Revision);
+        Receipt(confirmation.RequestId, confirmation.ActorId, fingerprint, result);
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+        return result;
+    }
+}
