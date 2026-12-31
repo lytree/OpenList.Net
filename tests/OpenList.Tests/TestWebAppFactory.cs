@@ -26,6 +26,23 @@ public sealed class TestWebAppFactory : WebApplicationFactory<Program>
     { _contentRuntime=contentRuntime;_testServices=testServices; }
     private readonly string _tempDir = Path.Combine(Path.GetTempPath(), "OpenListTest_" + Guid.NewGuid().ToString("N"));
     private readonly string _dbFile = Path.Combine(Path.GetTempPath(), "OpenListTest_" + Guid.NewGuid().ToString("N") + ".db");
+    private bool _preserveFixture;
+
+    private TestWebAppFactory(TestWebAppFactory previous)
+    {
+        _contentRuntime=previous._contentRuntime;_testServices=previous._testServices;
+        _tempDir=previous._tempDir;_dbFile=previous._dbFile;
+    }
+
+    // Test-only: stop the previous host, keep its exact isolated DB and storage
+    // fixture, and construct a new Kestrel host with fresh service instances.
+    internal async Task<TestWebAppFactory> RestartFixtureAsync()
+    {
+        var next=new TestWebAppFactory(this);
+        _preserveFixture=true;
+        try{await DisposeAsync();return next;}
+        catch{await next.DisposeAsync();throw;}
+    }
 
     /// <summary>Basic auth header value for the seeded admin user (admin:admin).</summary>
     public static readonly string BasicAuth = "Basic " + Convert.ToBase64String("admin:admin"u8.ToArray());
@@ -195,8 +212,11 @@ public sealed class TestWebAppFactory : WebApplicationFactory<Program>
             Environment.SetEnvironmentVariable("OpenList__Database__DBFile", null);
             Environment.SetEnvironmentVariable("OpenList__FTP__Enable", null);
             Environment.SetEnvironmentVariable("OpenList__SFTP__Enable", null);
-            try { if (File.Exists(_dbFile)) File.Delete(_dbFile); } catch { }
-            try { if (Directory.Exists(_tempDir)) Directory.Delete(_tempDir, true); } catch { }
+            if(!_preserveFixture)
+            {
+                try { if (File.Exists(_dbFile)) File.Delete(_dbFile); } catch { }
+                try { if (Directory.Exists(_tempDir)) Directory.Delete(_tempDir, true); } catch { }
+            }
         }
         base.Dispose(disposing);
     }

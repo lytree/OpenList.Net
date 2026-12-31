@@ -69,6 +69,17 @@ public sealed class MediaContentPublicationTests
         return published!;
     }
 
+    private static async Task ActivateRestored(HttpClient owner,long library)
+    {
+        var lifecycle="media/manage/content-grade/libraries/"+library+"/publication";
+        var state=(await Api(owner,lifecycle)).GetProperty("state");
+        await Assert.That(state.GetProperty("active").GetBoolean()).IsFalse();
+        await Assert.That(state.GetProperty("revoked").GetBoolean()).IsFalse();
+        var preview=await Api(owner,lifecycle+"/preview",new{publicationId=state.GetProperty("publicationId").GetString(),
+            expectedRevision=state.GetProperty("revision").GetInt64(),expectedEpoch=state.GetProperty("epoch").GetInt64(),action="activate"});
+        await Api(owner,lifecycle+"/confirm",new{previewId=preview.GetProperty("previewId").GetString(),requestId=Guid.NewGuid().ToString("N")});
+    }
+
     // Optional real-player fixture; ordinary CI uses the original synthetic byte arrays.
     private static byte[] TrackVideo(byte[] fallback)
     {
@@ -791,6 +802,8 @@ public sealed class MediaContentPublicationTests
             await new FullBackupService(db,config,new BackupMaintenanceGate()).RestoreAsync(archive,null,null);
             await Assert.That(await db.MediaContentLargePlaybackManifests.Select(m=>m.EvidenceDigest).SingleAsync()).IsEqualTo(digest);
         }
+        await Api(guest,"media/items?library_id="+lib,code:404);
+        await ActivateRestored(owner,lib);
         // Actual decoder/browser is opt-in with a synthetic, genuinely large
         // fast-start source, not the padded shape-only ordinary CI fixture.
         if(!string.IsNullOrWhiteSpace(fixture)&&!string.IsNullOrEmpty(ffmpeg)&&File.Exists(ffmpeg))
@@ -1031,6 +1044,8 @@ public sealed class MediaContentPublicationTests
             await Assert.That(await db.MediaContentSpriteManifests.CountAsync()).IsEqualTo(1);
         }
         await Check(guest,Route("movie"),HttpStatusCode.NotFound);
+        await Check(owner,Route("movie"),HttpStatusCode.NotFound);
+        await ActivateRestored(owner,lib);
         if(decode)await Check(owner,Route("movie"),HttpStatusCode.OK);
         Console.WriteLine("Actual FFmpeg decoding exercised: "+decode);
     }
@@ -1165,6 +1180,8 @@ public sealed class MediaContentPublicationTests
             await Assert.That(await db.MediaContentSidecarManifests.CountAsync()).IsEqualTo(1);
         }
         await Check(guest,"movie","subtitles",srtKey,HttpStatusCode.NotFound);
+        await Check(owner,"movie","subtitles",srtKey,HttpStatusCode.NotFound);
+        await ActivateRestored(owner,lib);
         await Check(owner,"movie","subtitles",srtKey,HttpStatusCode.OK,srt);
         await using(var scope=factory.Services.CreateAsyncScope())
         {
@@ -1511,7 +1528,9 @@ public sealed class MediaContentPublicationTests
             await new FullBackupService(db,config,new BackupMaintenanceGate()).RestoreAsync(archive,null,null);
             await Assert.That(await db.MediaContentPersonArtworkManifests.CountAsync()).IsEqualTo(1);
         }
-        await Check(guest,proof,HttpStatusCode.NotFound);await Check(owner,proof,HttpStatusCode.OK,png);
+        await Check(guest,proof,HttpStatusCode.NotFound);await Check(owner,proof,HttpStatusCode.NotFound);
+        await ActivateRestored(owner,lib);
+        await Check(owner,proof,HttpStatusCode.OK,png);
         await Check(owner,auth,HttpStatusCode.OK,png);
         long newDuplicate;
         await using(var scope=factory.Services.CreateAsyncScope())
@@ -2314,8 +2333,9 @@ public sealed class MediaContentPublicationTests
             using var restoredRows=JsonDocument.Parse(restored.EvidenceJson);
             await Assert.That(restoredRows.RootElement.GetArrayLength()).IsEqualTo(3);
         }
-        // Restore preserves evidence, not source access: the current hide rule still
-        // applies; the approved owner-only byte retrieval continues in this test gate.
+        // Restore preserves evidence and disables access until explicit proof.
+        await Check(owner,"Good",HttpStatusCode.NotFound);
+        await ActivateRestored(owner,lib);
         await Check(guest,"Good",HttpStatusCode.NotFound);
         await Check(owner,"Good",HttpStatusCode.OK,data:png);
         await Check(owner,"Good",HttpStatusCode.OK,"backdrop",jpeg);
@@ -2829,6 +2849,207 @@ public sealed class MediaContentPublicationTests
             await Assert.That(File.ReadAllBytes(path).SequenceEqual(video)).IsTrue();
         }
         finally{Environment.SetEnvironmentVariable("OPENLIST_JELLYFIN",priorJellyfin);}
+    }
+
+
+    [Test]
+    public async Task Experimental_Publication_Full_Restore_Preserves_Revocation_History_And_Advances_Epoch()
+    {
+        var previous=Environment.GetEnvironmentVariable("OPENLIST_JELLYFIN");
+        Environment.SetEnvironmentVariable("OPENLIST_JELLYFIN","1");
+        try
+        {
+            await using var factory=new TestWebAppFactory(contentRuntime:true,testServices:s=>
+            {
+                s.AddSingleton(new GlobalTokenEpoch(null));s.AddSingleton(new ProtectedJellyfinClientRuntime(true));
+            });
+            factory.UseKestrel(k=>k.Listen(IPAddress.Loopback,0));
+            using var owner=factory.CreateClient();using var guest=factory.CreateClient();using var device=factory.CreateClient();
+            await factory.SeedStorageAsync();
+            var video=SpriteFixture();
+            await factory.WriteFileAsync("root/Good/movie.mp4",video);
+            await factory.WriteFileAsync("ordinary/One/other.mp4",video);
+            var pass=Guid.NewGuid().ToString("N");
+            await factory.SeedUserAsync("restoreOwner",pass);await Login(owner,"restoreOwner",pass);
+            var id=await CreateAndScan(owner,"/test/root");var ordinary=await CreateAndScan(owner,"/test/ordinary");
+            long actor,item,file;
+            await using(var scope=factory.Services.CreateAsyncScope())
+            {
+                var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+                actor=await db.Users.Where(u=>u.Username=="restoreOwner").Select(u=>u.Id).SingleAsync();
+                item=await db.MediaItems.IgnoreQueryFilters().Where(i=>i.LibraryId==id).Select(i=>i.Id).SingleAsync();
+                file=await db.MediaFiles.IgnoreQueryFilters().Where(f=>f.ItemId==item).Select(f=>f.Id).SingleAsync();
+            }
+            async Task<MemoryStream> Backup()
+            {
+                var result=new MemoryStream();await using var scope=factory.Services.CreateAsyncScope();
+                var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+                await new FullBackupService(db,new DatabaseConfig{Type=db.Database.IsNpgsql()?"postgres":"sqlite"},
+                    new BackupMaintenanceGate()).ExportAsync(result,null);result.Position=0;return result;
+            }
+            async Task Restore(MemoryStream archive,bool refused=false)
+            {
+                archive.Position=0;await using var scope=factory.Services.CreateAsyncScope();
+                var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+                try
+                {
+                    var result=await new FullBackupService(db,new DatabaseConfig{Type=db.Database.IsNpgsql()?"postgres":"sqlite"},
+                        new BackupMaintenanceGate()).RestoreAsync(archive,null,null);
+                    await Assert.That(refused).IsFalse();
+                    await Assert.That(result.Warnings.Any(w=>w.Contains("Restored publication evidence is inactive",StringComparison.Ordinal))).IsTrue();
+                }
+                catch(BackupException ex)
+                {
+                    await Assert.That(refused).IsTrue();
+                    await Assert.That(ex.Message.StartsWith("Publication restore refused:",StringComparison.Ordinal)).IsTrue();
+                }
+            }
+            async Task<MediaContentPublicationState> State()
+            {
+                await using var scope=factory.Services.CreateAsyncScope();
+                return await scope.ServiceProvider.GetRequiredService<OpenListDbContext>().MediaContentPublicationStates.AsNoTracking()
+                    .SingleAsync(s=>s.LibraryId==id);
+            }
+            async Task<string[]> Archives()
+            {
+                await using var scope=factory.Services.CreateAsyncScope();
+                return await scope.ServiceProvider.GetRequiredService<OpenListDbContext>().MediaContentPublicationHistories.AsNoTracking()
+                    .Where(h=>h.LibraryId==id).OrderBy(h=>h.Revision).Select(h=>h.ArchiveJson).ToArrayAsync();
+            }
+            var grade="media/manage/content-grade/libraries/"+id;var lifecycle=grade+"/publication";
+            var list="media/items?library_id="+id;
+            using var prePublication=await Backup();
+            await Save(owner,grade,new{expectedRevision=0,scope="library",grade="ordinary",visibility="public",review="approved"});
+            var pub=await Freeze(factory,owner,id,1,actor,transport:true);
+            var originalArchives=await Archives();
+            using var activeV1=await Backup();
+            async Task<string> IssueWeb()
+                =>(await Api(owner,"media/playback/protected/direct",new{itemId=item,fileId=file})).GetProperty("url").GetString()!;
+            string Opaque(char k,long n)=>k+n.ToString("x31");
+            async Task<(string Url,string Token)> IssueDevice()
+            {
+                using var p=await device.PostAsync("/jellyfin/Protected/Pair",null);
+                await Assert.That(p.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                var code=(await p.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("PairCode").GetString()!;
+                await Api(owner,"media/manage/client/jellyfin/protected/pair/confirm",new{pairCode=code,libraryId=id});
+                using var response=await device.PostAsJsonAsync("/jellyfin/Protected/Items/"+Opaque('c',item)+"/Playback",new{mediaSourceId=Opaque('d',file)});
+                await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                var j=await response.Content.ReadFromJsonAsync<JsonElement>();
+                return (j.GetProperty("StreamUrl").GetString()!,j.GetProperty("PlaybackGrant").GetString()!);
+            }
+            async Task Check(HttpClient client,string url,HttpStatusCode expected,string? token=null)
+            {
+                using var req=new HttpRequestMessage(HttpMethod.Get,url);
+                if(token!=null)req.Headers.Add("X-OpenList-Protected-Playback",token);
+                using var response=await client.SendAsync(req);
+                await Assert.That(response.StatusCode).IsEqualTo(expected);
+            }
+            using(var login=await guest.PostAsJsonAsync("/jellyfin/Users/AuthenticateByName",new{Username="restoreOwner",Pw=pass}))
+            {
+                await Assert.That(login.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                device.DefaultRequestHeaders.Add("X-Emby-Token",(await login.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("AccessToken").GetString()!);
+            }
+            var oldWeb=await IssueWeb();var oldDevice=await IssueDevice();
+            await Check(guest,oldWeb,HttpStatusCode.OK);await Check(device,oldDevice.Url,HttpStatusCode.OK,oldDevice.Token);
+            // The actual restore service (not HTTP token invalidation) changes
+            // the persistent publication epoch and invalidates previous grants.
+            await Restore(activeV1);
+            var inactive=await State();
+            await Assert.That(inactive.PublicationId==pub&&!inactive.Active&&!inactive.Revoked&&inactive.Epoch==2).IsTrue();
+            await Api(guest,list,code:404);
+            await ActivateRestored(owner,id);
+            await Assert.That((await State()).Epoch).IsEqualTo(3);
+            await Check(guest,oldWeb,HttpStatusCode.NotFound);await Check(device,oldDevice.Url,HttpStatusCode.NotFound,oldDevice.Token);
+            await Assert.That(factory.Services.GetRequiredService<GlobalTokenEpoch>().Utc).IsEqualTo(default(DateTime));
+            await Check(guest,await IssueWeb(),HttpStatusCode.OK);
+            var revoked=await Api(owner,lifecycle+"/preview",new{publicationId=pub,expectedRevision=1,expectedEpoch=3,action="revoke"});
+            await Api(owner,lifecycle+"/confirm",new{previewId=revoked.GetProperty("previewId").GetString(),requestId=Guid.NewGuid().ToString("N")});
+            await Restore(activeV1);
+            var restoredRevoked=await State();
+            await Assert.That(restoredRevoked.PublicationId==pub&&!restoredRevoked.Active&&restoredRevoked.Revoked&&restoredRevoked.Epoch==5).IsTrue();
+            await Api(owner,lifecycle+"/preview",new{publicationId=pub,expectedRevision=1,expectedEpoch=5,action="activate"},409);
+            await Restore(prePublication,true);
+            await Assert.That((await State()).Epoch).IsEqualTo(5);
+            await Assert.That((await Archives()).SequenceEqual(originalArchives)).IsTrue();
+            await Api(guest,list,code:404);
+            await Assert.That((await Api(guest,"media/items?library_id="+ordinary)).GetProperty("total").GetInt32()).IsEqualTo(1);
+            var projection=await Api(owner,grade+"/projection");var candidate=projection.GetProperty("projectionId").GetString()!;
+            var newPreview=await Api(owner,lifecycle+"/republish/preview",new{publicationId=pub,expectedRevision=1,expectedEpoch=5,
+                projectionId=candidate,expectedDraftRevision=1,includeTransport=true,includeLargePlayback=false});
+            var receipt=(await Api(owner,lifecycle+"/republish/confirm",new{previewId=newPreview.GetProperty("previewId").GetString(),
+                requestId=Guid.NewGuid().ToString("N")})).GetProperty("receipt");
+            var pub2=receipt.GetProperty("publicationId").GetString()!;
+            await ActivateRestored(owner,id);
+            var v2=await State();
+            await Assert.That(v2.PublicationId==pub2&&v2.Revision==2&&v2.Active&&v2.Epoch==7).IsTrue();
+            var archives2=await Archives();
+            await Assert.That(archives2.Length).IsEqualTo(2);
+            using var activeV2=await Backup();
+            await Restore(activeV1,true);
+            await Assert.That((await State()).PublicationId).IsEqualTo(pub2);
+            await Assert.That((await State()).Active).IsTrue();
+            await Assert.That((await Archives()).SequenceEqual(archives2)).IsTrue();
+            await Restore(activeV2);
+            await Assert.That((await State()).Epoch).IsEqualTo(8);
+            await Assert.That((await State()).Active).IsFalse();
+            // A backup can pass its outer table checksum while containing a
+            // corrupt protected archive. The original good backup repairs the
+            // currently corrupted JSON; the malformed archive cannot roll it back.
+            await using(var scope=factory.Services.CreateAsyncScope())
+            {
+                var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+                await db.MediaContentPublicationHistories.Where(h=>h.LibraryId==id&&h.Revision==2)
+                    .ExecuteUpdateAsync(h=>h.SetProperty(x=>x.ArchiveJson,"{}"));
+            }
+            using var corrupt=await Backup();
+            await Restore(activeV2);
+            var repaired=await State();await Assert.That(repaired.Epoch).IsEqualTo(9);
+            await Restore(corrupt,true);
+            await Assert.That((await State()).Epoch).IsEqualTo(9);
+            await Assert.That((await Archives()).SequenceEqual(archives2)).IsTrue();
+            await using(var scope=factory.Services.CreateAsyncScope())
+            {
+                var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+                await db.MediaContentPublicationStates.Where(s=>s.LibraryId==id).ExecuteUpdateAsync(s=>s.SetProperty(x=>x.Epoch,long.MaxValue));
+            }
+            await Restore(activeV2,true);
+            await Assert.That((await State()).Epoch).IsEqualTo(long.MaxValue);
+            // Missing prior pointer makes old epochs unknowable. Preserve the
+            // archive but conservatively revoke the recovered ID.
+            await using(var scope=factory.Services.CreateAsyncScope())
+            {
+                var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+                await db.MediaContentPublicationStates.Where(s=>s.LibraryId==id).ExecuteDeleteAsync();
+            }
+            await Restore(activeV2);
+            var recovered=await State();
+            await Assert.That(recovered.PublicationId==pub2&&recovered.Revoked&&!recovered.Active).IsTrue();
+            await Api(owner,lifecycle+"/preview",new{publicationId=pub2,expectedRevision=2,expectedEpoch=recovered.Epoch,action="activate"},409);
+            await Assert.That((await Archives()).SequenceEqual(archives2)).IsTrue();
+            await Assert.That(File.ReadAllBytes(factory.ResolvePath("root/Good/movie.mp4")).SequenceEqual(video)).IsTrue();
+            await using var restarted=await factory.RestartFixtureAsync();
+            restarted.UseKestrel(k=>k.Listen(IPAddress.Loopback,0));
+            using var restartedOwner=restarted.CreateClient();using var restartedGuest=restarted.CreateClient();
+            await Login(restartedOwner,"restoreOwner",pass);
+            var afterRestart=(await Api(restartedOwner,lifecycle)).GetProperty("state");
+            await Assert.That(afterRestart.GetProperty("publicationId").GetString()).IsEqualTo(pub2);
+            await Assert.That(afterRestart.GetProperty("epoch").GetInt64()).IsEqualTo(recovered.Epoch);
+            await Assert.That(afterRestart.GetProperty("active").GetBoolean()).IsFalse();
+            await Assert.That(afterRestart.GetProperty("revoked").GetBoolean()).IsTrue();
+            await Api(restartedGuest,list,code:404);
+            await Assert.That((await Api(restartedGuest,"media/items?library_id="+ordinary)).GetProperty("total").GetInt32()).IsEqualTo(1);
+            await Api(restartedOwner,lifecycle+"/preview",new{publicationId=pub2,expectedRevision=2,expectedEpoch=recovered.Epoch,action="activate"},409);
+            // The new host has fresh playback/approval stores; source bytes and
+            // immutable database archives survive the previous host shutdown.
+            await using(var scope=restarted.Services.CreateAsyncScope())
+            {
+                var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+                var rows=await db.MediaContentPublicationHistories.AsNoTracking().Where(h=>h.LibraryId==id)
+                    .OrderBy(h=>h.Revision).Select(h=>h.ArchiveJson).ToArrayAsync();
+                await Assert.That(rows.SequenceEqual(archives2)).IsTrue();
+            }
+        }
+        finally{Environment.SetEnvironmentVariable("OPENLIST_JELLYFIN",previous);}
     }
 
     [Test]

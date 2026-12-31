@@ -1,3 +1,4 @@
+using System.Data;
 using System.Data.Common;
 using System.IO.Compression;
 using System.Security.Cryptography;
@@ -389,7 +390,7 @@ public sealed class FullBackupService
             }
         }
 
-        await using var transaction = await _db.Database.BeginTransactionAsync(ct);
+        await using var transaction = await _db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
         var connection = _db.Database.GetDbConnection();
         var committed = false;
         var warnings = new List<string>();
@@ -410,6 +411,8 @@ public sealed class FullBackupService
                 VerifyManifestMac(archive, await ReadManifestTextAsync(archive, ct), key);
             var schemas = BackupSchema.Included(_db);
             var ordered = BackupSchema.OrderForRestore(schemas);
+            var publicationGuard = await PublicationRestoreGuard.CaptureAsync(_db, ct);
+            var publicationRestoreTime = _time.GetUtcNow();
 
             foreach (var table in ordered.Reverse())
             {
@@ -442,6 +445,7 @@ public sealed class FullBackupService
                         row["Generation"] = Guid.NewGuid().ToString("N");
                         if (inserted == 0) warnings.Add("Additional-root read-only indexes require a new explicit reindex after restore.");
                     }
+                    publicationGuard.NormalizeRow(BackupSchema.ShortName(table.Name), row, publicationRestoreTime);
                     for (var i = 0; i < columns.Count; i++)
                         BackupSchema.AddParameter(insert, $"@p{i}", row.GetValueOrDefault(columns[i].Name), columns[i]);
                     await insert.ExecuteNonQueryAsync(ct);
@@ -453,6 +457,8 @@ public sealed class FullBackupService
                 results.Add(new BackupTablePreview { Name = table.Name, Rows = inserted });
             }
 
+            if (publicationGuard.VerifyCompleted())
+                warnings.Add("Restored publication evidence is inactive; a fresh explicit activation is required. Revoked publications and immutable history remain protected.");
             await ResetSequencesAsync(connection, transaction.GetDbTransaction(), ct);
             await transaction.CommitAsync(ct);
             committed = true;
