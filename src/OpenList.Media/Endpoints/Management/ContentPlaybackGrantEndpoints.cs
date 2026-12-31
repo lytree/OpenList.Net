@@ -94,7 +94,7 @@ internal static class ContentPlaybackGrantEndpoints
     private static async Task<User?> LoadActorAsync(OpenListDbContext db,long id,CancellationToken ct)=>
         id<=0?null:await db.Users.AsNoTracking().SingleOrDefaultAsync(u=>u.Id==id&&!u.Disabled,ct);
 
-    private static async Task<(User Actor,ContentPlaybackAuthProof Proof)?> AuthenticatedAsync(HttpContext http,OpenListDbContext db)
+    internal static async Task<(User Actor,ContentPlaybackAuthProof Proof)?> AuthenticatedAsync(HttpContext http,OpenListDbContext db)
     {
         if(!http.User.IsAuthenticated()||http.User.UserId() is not { } id||
             http.Request.Headers.Authorization.Count!=1||http.Request.Query.ContainsKey("access_token"))return null;

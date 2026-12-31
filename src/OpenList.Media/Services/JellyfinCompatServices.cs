@@ -84,6 +84,31 @@ public sealed class JellyfinSessionStore
         return true;
     }
 
+    // Bounded same-process lookup used by the separate Web pairing approval.
+    // Only the server-generated SHA256 fingerprint crosses this boundary.
+    // Never return or expose the underlying device token.
+    internal bool TryFindByDigest(string? digest, out JellyfinSession session)
+    {
+        session=null!;
+        if(digest is not {Length:64}||!digest.All(char.IsAsciiHexDigit))return false;
+        var expected=Convert.FromHexString(digest);
+        var snapshot=_sessions.Take(Capacity+1).ToArray();
+        if(snapshot.Length>Capacity)return false;
+        KeyValuePair<string,JellyfinSession>? match=null;
+        foreach(var entry in snapshot)
+        {
+            var token=entry.Key;
+            if(token.Length!=64||!token.All(c=>c is >= 'a' and <= 'f' or >= '0' and <= '9'))continue;
+            var actual=System.Security.Cryptography.SHA256.HashData(Convert.FromHexString(token));
+            if(!System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(expected,actual))continue;
+            if(match.HasValue)return false;
+            match=entry;
+        }
+        if(!match.HasValue||!TryGet(match.Value.Key,out var current)||current!=match.Value.Value)return false;
+        session=current;
+        return true;
+    }
+
     /// <summary>移除令牌（退出登录 / 凭据失效）；返回是否确实存在。</summary>
     public bool Remove(string? token)
         => !string.IsNullOrEmpty(token) && _sessions.TryRemove(token, out _);

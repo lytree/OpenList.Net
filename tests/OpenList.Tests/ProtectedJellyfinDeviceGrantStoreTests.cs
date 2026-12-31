@@ -112,4 +112,39 @@ public sealed class ProtectedJellyfinDeviceGrantStoreTests
         var clock=new Clock{Now=DateTimeOffset.UtcNow};
         await Assert.That(store.IsApproved(Device(clock),Library())).IsFalse();
     }
+
+    [Test]
+    public async Task Registry_Resolves_Only_Exact_Current_Session_Digest_Not_Raw_Token()
+    {
+        var clock=new Clock{Now=DateTimeOffset.UtcNow};
+        var registry=new OpenList.Media.Services.JellyfinSessionStore();
+        var d=Device(clock);
+        var session=new OpenList.Media.Services.JellyfinSession(d.ActorId,d.AccountStamp,"qa","qa","untrusted","1",d.SignedInAt);
+        registry.Add(new('a',64),session);
+        await Assert.That(registry.TryFindByDigest(d.SessionDigest,out var current)).IsTrue();
+        await Assert.That(current).IsEqualTo(session);
+        await Assert.That(registry.TryFindByDigest(new string('a',64),out _)).IsFalse();
+        await Assert.That(registry.TryFindByDigest(new string('B',64),out _)).IsFalse();
+        await Assert.That(registry.Remove(new string('a',64))).IsTrue();
+        await Assert.That(registry.TryFindByDigest(d.SessionDigest,out _)).IsFalse();
+        registry.Add(new('a',64),session with {CreatedAt=DateTimeOffset.UtcNow-TimeSpan.FromDays(8)});
+        await Assert.That(registry.TryFindByDigest(d.SessionDigest,out _)).IsFalse();
+    }
+    [Test]
+    public async Task Receipt_Is_Revocation_Only_And_Concurrent_Approval_Is_One_Use()
+    {
+        var c=new Clock();var store=new ProtectedJellyfinDeviceGrantStore(c);var d=Device(c);var lib=Library();
+        var pair=store.Begin(d);
+        var approvals=await Task.WhenAll(Enumerable.Range(0,8).Select(_=>Task.Run(()=>store.ApproveWithReceipt(pair,7,d,lib))));
+        await Assert.That(approvals.Count(x=>x!=null)).IsEqualTo(1);
+        var receipt=approvals.Single(x=>x!=null);
+        await Assert.That(receipt!=pair).IsTrue();
+        await Assert.That(store.InspectPending(receipt,7)).IsNull();
+        await Assert.That(store.InspectApproved(d)).IsEqualTo(lib);
+        await Assert.That(store.RevokeByReceipt(receipt,8)).IsFalse();
+        await Assert.That(store.IsApproved(d,lib)).IsTrue();
+        await Assert.That(store.RevokeByReceipt(receipt,7)).IsTrue();
+        await Assert.That(store.RevokeByReceipt(receipt,7)).IsFalse();
+        await Assert.That(store.InspectApproved(d)).IsNull();
+    }
 }

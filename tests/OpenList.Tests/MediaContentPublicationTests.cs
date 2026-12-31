@@ -2600,4 +2600,249 @@ public sealed class MediaContentPublicationTests
         finally{Environment.SetEnvironmentVariable("OPENLIST_JELLYFIN",previous);}
     }
 
+
+    [Test]
+    public async Task Experimental_Protected_Jellyfin_Pair_Exact_Session_Catalog_And_Revocation_Real_Kestrel()
+    {
+        var previous=Environment.GetEnvironmentVariable("OPENLIST_JELLYFIN");
+        Environment.SetEnvironmentVariable("OPENLIST_JELLYFIN","1");
+        try
+        {
+            await using var factory=new TestWebAppFactory(contentRuntime:true,testServices:s=>
+                s.AddSingleton(new GlobalTokenEpoch(null)).AddSingleton(new ProtectedJellyfinClientRuntime(true)));
+            factory.UseKestrel(k=>k.Listen(IPAddress.Loopback,0));
+            using var web=factory.CreateClient();using var outsider=factory.CreateClient();
+            using var device=factory.CreateClient();using var secondDevice=factory.CreateClient();using var anon=factory.CreateClient();
+            await Assert.That(web.BaseAddress!.Port!=5244&&web.BaseAddress.IsLoopback).IsTrue();
+            await factory.SeedStorageAsync();
+            await factory.WriteFileAsync("published/One/one.mp4",[11,12,13,14]);
+            await factory.WriteFileAsync("published/Two/two.mp4",[21,22,23,24]);
+            await factory.WriteFileAsync("published/Pending/hidden.mp4",[31,32,33,34]);
+            await factory.WriteFileAsync("otherpub/Other/other.mp4",[41,42,43,44]);
+            await factory.WriteFileAsync("legacy/Normal/normal.mp4",[51,52,53,54]);
+            var pass=Guid.NewGuid().ToString("N");await factory.SeedUserAsync("paired",pass);
+            var another=Guid.NewGuid().ToString("N");await factory.SeedUserAsync("other",another);
+            await Login(web,"paired",pass);await Login(outsider,"other",another);
+            var lib=await CreateAndScan(web,"/test/published");
+            var otherLib=await CreateAndScan(web,"/test/otherpub");
+            var legacy=await CreateAndScan(web,"/test/legacy");
+            long actor;Dictionary<string,(long Item,long File)> entries;
+            await using(var service=factory.Services.CreateAsyncScope())
+            {
+                var db=service.ServiceProvider.GetRequiredService<OpenListDbContext>();
+                actor=await db.Users.Where(u=>u.Username=="paired").Select(u=>u.Id).SingleAsync();
+                entries=(await db.MediaFiles.IgnoreQueryFilters().AsNoTracking().ToListAsync()).ToDictionary(f=>f.Path,f=>(f.ItemId,f.Id));
+            }
+            string Id(char kind,long id)=>kind+id.ToString("x31");
+            var one=entries["/test/published/One/one.mp4"];
+            var two=entries["/test/published/Two/two.mp4"];
+            var hidden=entries["/test/published/Pending/hidden.mp4"];
+            var other=entries["/test/otherpub/Other/other.mp4"];
+            var normal=entries["/test/legacy/Normal/normal.mp4"];
+            var grade="media/manage/content-grade/libraries/"+lib;
+            await Save(web,grade,new{expectedRevision=0,scope="library",grade="ordinary",visibility="public",review="approved"});
+            await Save(web,grade,new{expectedRevision=1,scope="file",fileId=hidden.File,review="pending"});
+            await Freeze(factory,web,lib,2,actor);
+            await Save(web,"media/manage/content-grade/libraries/"+otherLib,new{expectedRevision=0,scope="library",grade="ordinary",visibility="public",review="approved"});
+            await Freeze(factory,web,otherLib,1,actor);
+
+            const string pairPath="/jellyfin/Protected/Pair",protectedPath="/jellyfin/Protected";
+            const string confirm="/api/media/manage/client/jellyfin/protected/pair/confirm";
+            const string receiptRevoke="/api/media/manage/client/jellyfin/protected/pair/revoke";
+            async Task<string> DeviceLogin(HttpClient target)
+            {
+                using var response=await anon.PostAsJsonAsync("/jellyfin/Users/AuthenticateByName",new{Username="paired",Pw=pass});
+                await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                var login=await response.Content.ReadFromJsonAsync<JsonElement>();
+                var token=login.GetProperty("AccessToken").GetString()!;
+                target.DefaultRequestHeaders.Remove("X-Emby-Token");
+                target.DefaultRequestHeaders.TryAddWithoutValidation("X-Emby-Token",token);
+                return token;
+            }
+            async Task Status(HttpClient client,string path,HttpStatusCode status,HttpMethod? method=null,object? data=null)
+            {
+                using var request=new HttpRequestMessage(method??HttpMethod.Get,path);
+                if(data!=null)request.Content=JsonContent.Create(data);
+                using var response=await client.SendAsync(request);
+                if(response.StatusCode!=status)
+                    throw new Exception($"Unexpected status {response.StatusCode} expected {status} for {path.Split('?')[0]}");
+            }
+            async Task<string> Pair()
+            {
+                using var response=await device.PostAsync(pairPath,null);
+                await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                await Assert.That(response.Headers.CacheControl!.NoStore).IsTrue();
+                var json=await response.Content.ReadFromJsonAsync<JsonElement>();
+                await Assert.That(json.EnumerateObject().Count()).IsEqualTo(2);
+                await Assert.That(json.GetProperty("ExpiresInSeconds").GetInt32()).IsEqualTo(120);
+                return json.GetProperty("PairCode").GetString()!;
+            }
+            async Task<string> Approve(string code)
+            {
+                using var response=await web.PostAsJsonAsync(confirm,new{pairCode=code,libraryId=lib});
+                await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                await Assert.That(response.Headers.CacheControl!.NoStore).IsTrue();
+                var json=await response.Content.ReadFromJsonAsync<JsonElement>();
+                await Assert.That(json.GetProperty("code").GetInt32()).IsEqualTo(200);
+                return json.GetProperty("data").GetProperty("receipt").GetString()!;
+            }
+            async Task<JsonElement> Get(string path)
+            {
+                using var response=await device.GetAsync(path);
+                if(response.StatusCode!=HttpStatusCode.OK)
+                    throw new Exception($"Unexpected status {response.StatusCode} for {path.Split('?')[0]}");
+                await Assert.That(response.Headers.CacheControl!.NoStore).IsTrue();
+                var raw=await response.Content.ReadAsStringAsync();
+                if(path.StartsWith(protectedPath,StringComparison.Ordinal))await Assert.That(raw.Contains("/test/",StringComparison.OrdinalIgnoreCase)).IsFalse();
+                await Assert.That(raw.Contains("MediaSource",StringComparison.OrdinalIgnoreCase)).IsFalse();
+                await Assert.That(raw.Contains("AccessToken",StringComparison.OrdinalIgnoreCase)).IsFalse();
+                return JsonSerializer.Deserialize<JsonElement>(raw);
+            }
+            var token=await DeviceLogin(device);await DeviceLogin(secondDevice);
+            await Status(anon,protectedPath+"/Libraries",HttpStatusCode.Unauthorized);
+            await Status(web,protectedPath+"/Libraries",HttpStatusCode.Unauthorized);
+            await Status(device,protectedPath+"/Libraries",HttpStatusCode.NotFound);
+            await Status(device,pairPath+"?api_key="+token,HttpStatusCode.BadRequest,HttpMethod.Post);
+            var code=await Pair();
+            await Status(device,pairPath,HttpStatusCode.Conflict,HttpMethod.Post);
+            await Status(outsider,confirm,HttpStatusCode.NotFound,HttpMethod.Post,new{pairCode=code,libraryId=lib});
+            await Status(device,confirm,HttpStatusCode.Unauthorized,HttpMethod.Post,new{pairCode=code,libraryId=lib});
+            await Status(web,confirm,HttpStatusCode.BadRequest,HttpMethod.Post,new{pairCode=code,libraryId=lib,deviceId="spoofed"});
+            await Status(web,confirm,HttpStatusCode.NotFound,HttpMethod.Post,new{pairCode=code,libraryId=legacy});
+            var receipt=await Approve(code);
+            await Assert.That(receipt!=code&&receipt!=token&&receipt.Length==64).IsTrue();
+            await Status(web,confirm,HttpStatusCode.NotFound,HttpMethod.Post,new{pairCode=code,libraryId=lib});
+            var catalog=await Get(protectedPath+"/Libraries");
+            await Assert.That(catalog.GetProperty("TotalRecordCount").GetInt32()).IsEqualTo(1);
+            await Assert.That(catalog.GetProperty("Items")[0].GetProperty("Id").GetString()).IsEqualTo(Id('b',lib));
+            var itemsPath=protectedPath+"/Libraries/"+Id('b',lib)+"/Items";
+            var first=await Get(itemsPath+"?StartIndex=0&Limit=1");
+            var next=await Get(itemsPath+"?StartIndex=1&Limit=1");
+            await Assert.That(first.GetProperty("TotalRecordCount").GetInt32()).IsEqualTo(2);
+            await Assert.That(next.GetProperty("TotalRecordCount").GetInt32()).IsEqualTo(2);
+            var ids=new[]{first.GetProperty("Items")[0].GetProperty("Id").GetString(),next.GetProperty("Items")[0].GetProperty("Id").GetString()};
+            await Assert.That(ids.Contains(Id('c',one.Item))&&ids.Contains(Id('c',two.Item))).IsTrue();
+            var details=await Get(protectedPath+"/Items/"+Id('c',one.Item));
+            await Assert.That(details.GetProperty("ParentId").GetString()).IsEqualTo(Id('b',lib));
+            await Assert.That(details.EnumerateObject().Select(p=>p.Name).Order().SequenceEqual(
+                new[]{"Id","IsFolder","Name","ParentId","ProductionYear","Type"}.Order())).IsTrue();
+            await Status(device,itemsPath+"?Limit=101",HttpStatusCode.BadRequest);
+            await Status(device,itemsPath+"?Limit=1&Limit=2",HttpStatusCode.BadRequest);
+            await Status(device,itemsPath+"?api_key="+token,HttpStatusCode.BadRequest);
+            await Status(device,protectedPath+"/Libraries/"+Id('b',otherLib)+"/Items",HttpStatusCode.NotFound);
+            foreach(var guessed in new[]{Id('c',hidden.Item),Id('c',other.Item),Id('c',normal.Item),Id('d',one.File)})
+                await Status(device,protectedPath+"/Items/"+guessed,HttpStatusCode.NotFound);
+            await Status(secondDevice,protectedPath+"/Libraries",HttpStatusCode.NotFound);
+            using(var forged=factory.CreateClient())
+            {
+                forged.DefaultRequestHeaders.TryAddWithoutValidation("X-Emby-Token",receipt);
+                await Status(forged,protectedPath+"/Libraries",HttpStatusCode.Unauthorized);
+            }
+            // Approval must NOT widen standard Jellyfin data or playback/state APIs.
+            var standard=await Get("/jellyfin/UserViews");
+            await Assert.That(standard.GetProperty("Items").EnumerateArray().Select(x=>x.GetProperty("Id").GetString())
+                .SequenceEqual(new[]{Id('b',legacy)})).IsTrue();
+            await Status(device,"/jellyfin/Items/"+Id('c',one.Item),HttpStatusCode.NotFound);
+            await Status(device,"/jellyfin/Videos/"+Id('d',one.File)+"/stream",HttpStatusCode.NotFound);
+            await Status(device,"/jellyfin/Videos/"+Id('d',one.File)+"/main.m3u8",HttpStatusCode.NotFound);
+            await Status(device,"/jellyfin/UserFavoriteItems/"+Id('c',one.Item),HttpStatusCode.NotFound,HttpMethod.Post);
+            await Status(device,protectedPath+"/Videos/"+Id('d',one.File)+"/stream",HttpStatusCode.NotFound);
+            await Status(outsider,receiptRevoke,HttpStatusCode.NotFound,HttpMethod.Post,new{receipt});
+            _=await Get(protectedPath+"/Libraries");
+            await Status(web,receiptRevoke,HttpStatusCode.OK,HttpMethod.Post,new{receipt});
+            await Status(device,protectedPath+"/Libraries",HttpStatusCode.NotFound);
+            await Status(web,receiptRevoke,HttpStatusCode.NotFound,HttpMethod.Post,new{receipt});
+            receipt=await Approve(await Pair());
+            await Status(device,protectedPath+"/Revoke",HttpStatusCode.NoContent,HttpMethod.Post);
+            await Status(device,protectedPath+"/Libraries",HttpStatusCode.NotFound);
+            await Status(web,receiptRevoke,HttpStatusCode.NotFound,HttpMethod.Post,new{receipt});
+            receipt=await Approve(await Pair());
+            await Status(device,"/jellyfin/Sessions/Logout",HttpStatusCode.NoContent,HttpMethod.Post);
+            await Status(device,protectedPath+"/Libraries",HttpStatusCode.Unauthorized);
+            await Status(web,receiptRevoke,HttpStatusCode.NotFound,HttpMethod.Post,new{receipt});
+            await DeviceLogin(device);
+            await Status(device,protectedPath+"/Libraries",HttpStatusCode.NotFound);
+            receipt=await Approve(await Pair());
+            // After observing a source visibility change the old grant is gone,
+            // even if the exact original source/revision is restored.
+            await using(var service=factory.Services.CreateAsyncScope())
+            {
+                var db=service.ServiceProvider.GetRequiredService<OpenListDbContext>();
+                await db.MediaItems.IgnoreQueryFilters().Where(i=>i.Id==one.Item).ExecuteUpdateAsync(s=>s.SetProperty(i=>i.Revision,i=>i.Revision+1));
+            }
+            await Status(device,protectedPath+"/Libraries",HttpStatusCode.NotFound);
+            await using(var service=factory.Services.CreateAsyncScope())
+            {
+                var db=service.ServiceProvider.GetRequiredService<OpenListDbContext>();
+                await db.MediaItems.IgnoreQueryFilters().Where(i=>i.Id==one.Item).ExecuteUpdateAsync(s=>s.SetProperty(i=>i.Revision,i=>i.Revision-1));
+                await Assert.That(await db.UserMediaStates.AnyAsync(s=>s.ItemId==one.Item||s.ItemId==two.Item)).IsFalse();
+                await Assert.That(await db.UserMediaFileStates.AnyAsync(s=>s.FileId==one.File||s.FileId==two.File)).IsFalse();
+            }
+            await Status(device,protectedPath+"/Libraries",HttpStatusCode.NotFound);
+            receipt=await Approve(await Pair());_=await Get(protectedPath+"/Libraries");
+            factory.Services.GetRequiredService<UserTokenCutoffRegistry>().InvalidateUser(actor,DateTimeOffset.UtcNow);
+            await Status(device,protectedPath+"/Libraries",HttpStatusCode.Unauthorized);
+            await Task.Delay(1100);await DeviceLogin(device);
+            await Status(device,protectedPath+"/Libraries",HttpStatusCode.NotFound);
+            web.DefaultRequestHeaders.Remove("Authorization");await Login(web,"paired",pass);
+            receipt=await Approve(await Pair());_=await Get(protectedPath+"/Libraries");
+            factory.Services.GetRequiredService<GlobalTokenEpoch>().InvalidateAll(DateTimeOffset.UtcNow);
+            await Status(device,protectedPath+"/Libraries",HttpStatusCode.Unauthorized);
+            await Task.Delay(1100);await DeviceLogin(device);
+            await Status(device,protectedPath+"/Libraries",HttpStatusCode.NotFound);
+        }
+        finally{Environment.SetEnvironmentVariable("OPENLIST_JELLYFIN",previous);}
+    }
+
+    [Test]
+    public async Task Protected_Jellyfin_Requires_Separate_Runtime_Gate_Real_Kestrel()
+    {
+        var previous=Environment.GetEnvironmentVariable("OPENLIST_JELLYFIN");
+        Environment.SetEnvironmentVariable("OPENLIST_JELLYFIN","1");
+        try
+        {
+            await using var factory=new TestWebAppFactory(contentRuntime:true);
+            factory.UseKestrel(k=>k.Listen(IPAddress.Loopback,0));
+            using var web=factory.CreateClient();using var device=factory.CreateClient();
+            var pass=Guid.NewGuid().ToString("N");await factory.SeedUserAsync("defaultClient",pass);
+            await Login(web,"defaultClient",pass);
+            using var login=await device.PostAsJsonAsync("/jellyfin/Users/AuthenticateByName",new{Username="defaultClient",Pw=pass});
+            await Assert.That(login.StatusCode).IsEqualTo(HttpStatusCode.OK);
+            var json=await login.Content.ReadFromJsonAsync<JsonElement>();
+            device.DefaultRequestHeaders.TryAddWithoutValidation("X-Emby-Token",json.GetProperty("AccessToken").GetString());
+            using var pair=await device.PostAsync("/jellyfin/Protected/Pair",null);
+            await Assert.That(pair.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+            using var list=await device.GetAsync("/jellyfin/Protected/Libraries");
+            await Assert.That(list.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+            using var confirm=await web.PostAsJsonAsync("/api/media/manage/client/jellyfin/protected/pair/confirm",new{pairCode=new string('a',64),libraryId=1});
+            await Assert.That(confirm.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+            using var normal=await device.GetAsync("/jellyfin/UserViews");
+            await Assert.That(normal.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        }
+        finally{Environment.SetEnvironmentVariable("OPENLIST_JELLYFIN",previous);}
+    }
+    [Test]
+    public async Task Protected_Jellyfin_Separate_Runtime_Alone_Cannot_Enable_Publication()
+    {
+        var previous=Environment.GetEnvironmentVariable("OPENLIST_JELLYFIN");
+        Environment.SetEnvironmentVariable("OPENLIST_JELLYFIN","1");
+        try
+        {
+            await using var factory=new TestWebAppFactory(contentRuntime:false,
+                testServices:s=>s.AddSingleton(new ProtectedJellyfinClientRuntime(true)));
+            factory.UseKestrel(k=>k.Listen(IPAddress.Loopback,0));
+            using var web=factory.CreateClient();using var device=factory.CreateClient();
+            var pass=Guid.NewGuid().ToString("N");await factory.SeedUserAsync("isolatedGate",pass);
+            await Login(web,"isolatedGate",pass);
+            using var login=await device.PostAsJsonAsync("/jellyfin/Users/AuthenticateByName",new{Username="isolatedGate",Pw=pass});
+            await Assert.That(login.StatusCode).IsEqualTo(HttpStatusCode.OK);
+            var json=await login.Content.ReadFromJsonAsync<JsonElement>();
+            device.DefaultRequestHeaders.TryAddWithoutValidation("X-Emby-Token",json.GetProperty("AccessToken").GetString());
+            using var pair=await device.PostAsync("/jellyfin/Protected/Pair",null);
+            await Assert.That(pair.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+            using var confirm=await web.PostAsJsonAsync("/api/media/manage/client/jellyfin/protected/pair/confirm",new{pairCode=new string('a',64),libraryId=1});
+            await Assert.That(confirm.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+        }
+        finally{Environment.SetEnvironmentVariable("OPENLIST_JELLYFIN",previous);}
+    }
 }

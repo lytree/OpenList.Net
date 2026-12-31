@@ -417,3 +417,10 @@ M2d-1 随 v0.18.0 正式发布（CI 2/2、Release 19/19、14 个发行包与各�
 当前：42B1 仅实现内存模型、默认禁用DI及纯模型边界测试；配对和授权入口、当前会话注册表重查、目录过滤及真实 HTTP 均待42B2+验证。不授予任何受保护内容。
 
 42B1 验收（2026-12-31）：Windows 构建0错误/10既有警告，配对模型及真实服务默认门禁5/5、旧Jellyfin回归5/5，无跳过；仅独立内存模型及DI，无EF改动、无公开授权接口、无需或调用生产数据。
+
+### 42B2：显式同账号配对与只读保护目录（实验）
+
+- Jellyfin 旧兼容路由不扩大，独立扩展 `/jellyfin/Protected/Pair`、`Revoke`、`Libraries`、`Libraries/{id}/Items`、`Items/{id}`；仍要求出版运行时及独立受保护客户端运行时均启用（正式默认均 false）。禁止通过 URL query 传设备 token、通用 Web token/旧协议票据借权；禁止跨域、no-store/no-referrer。普通旧客户端仍按42A隔离；现阶段未接入第三方原生客户端UI，不宣称普通 Jellyfin 已可访问保护内容。
+- 管理 API `/api/media/manage/client/jellyfin/protected/pair/confirm`、`revoke` 由独立有效Web JWT同账号明确批准、撤销；4KiB有限精确JSON，不接受设备名/DeviceId/摘要等外部伪造字段。配对码单用2分钟，通过有界当前注册表对设备 token 的SHA256准确反查（不返回原始token、不暴露摘要），复核账号标记、双因素状态、恢复epoch、用户cutoff和活跃设备。批准前后的独立Web与设备会话及当前完整出版proof重新证明，5分钟内存授权，不写DB/备份；返回随机撤销回执，仅同账号撤销用途；退出/撤销/过期及已观察出版变化拒绝且不复活。另一个设备即使同账号也不能借用。
+- 目录严格单批准库：最小 DTO Id、ParentId、清理路径型标题后的 Name、Type、ProductionYear、IsFolder；不返回真实文件路径、源签名、引用的其他库、图片、字幕、文件播放能力。出版行版本与可见ID交集先过滤再分页，bounded start/limit，响应前独立最新scope及设备会话复证，维护许可和根读租约覆盖实际 IResult 发送。旧标准路径及任何猜测受保护播放、图片、HLS、收藏仍拒绝；后续42B3再独立证明小源direct。
+- 验收（2026-12-31）：Windows构建0错误/11既有警告，受保护配对模型、真实默认门禁、会话反查和并发回执单用7/7、Jellyfin5/5、物理路径3/3、Web播放grant模型5/5、实际出版17/17，共37/37无跳过。Linux ext4严谨原生版本，SDK10.0.405构建0错误/26既有警告；PostgreSQL17.12独立真实Kestrel六组6/6（新配对/隐藏分页、双门禁各自拒绝、混合旧库、冻结ACL、生产默认）、Linux配对/旧库/物理/既有grant模型20/20，总26/26。独立PG55438正常关闭。无EF改动、前端或真实数据改动、生产开关与5244未动。

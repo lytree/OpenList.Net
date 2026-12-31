@@ -14,7 +14,7 @@ internal sealed class ProtectedJellyfinDeviceGrantStore(TimeProvider clock)
     internal const int MaxPending=64,MaxApproved=64,MaxPerActor=2;
     internal static readonly TimeSpan PairLifetime=TimeSpan.FromMinutes(2),GrantLifetime=TimeSpan.FromMinutes(5);
     private sealed record Pending(ProtectedJellyfinDeviceProof Device,DateTimeOffset Expiry,long Start);
-    private sealed record Approved(ProtectedJellyfinDeviceProof Device,ProtectedJellyfinLibraryProof Library,DateTimeOffset Expiry,long Start);
+    private sealed record Approved(ProtectedJellyfinDeviceProof Device,ProtectedJellyfinLibraryProof Library,string ReceiptDigest,DateTimeOffset Expiry,long Start);
     private readonly object gate=new();
     private readonly Dictionary<string,Pending> pending=new(StringComparer.Ordinal);
     private readonly Dictionary<string,Approved> approved=new(StringComparer.Ordinal);
@@ -73,17 +73,45 @@ internal sealed class ProtectedJellyfinDeviceGrantStore(TimeProvider clock)
     // Device/Library proofs are constructed on the server, never parsed from
     // a request body. Approval cannot refresh or widen an existing grant.
     internal bool Approve(string? challenge,long owner,ProtectedJellyfinDeviceProof current,ProtectedJellyfinLibraryProof library)
+        =>ApproveWithReceipt(challenge,owner,current,library)!=null;
+    internal string? ApproveWithReceipt(string? challenge,long owner,ProtectedJellyfinDeviceProof current,ProtectedJellyfinLibraryProof library)
     {
-        var key=Hash(challenge);if(key==null)return false;
+        var key=Hash(challenge);if(key==null)return null;
         lock(gate)
         {
             var now=clock.GetUtcNow();Prune(now);
             if(!pending.TryGetValue(key,out var p)||p.Device.ActorId!=owner||!Valid(current,now)||
-                p.Device!=current||!Valid(library))return false;
+                p.Device!=current||!Valid(library))return null;
             pending.Remove(key);
             if(approved.Count>=MaxApproved||approved.Values.Count(x=>x.Device.ActorId==owner)>=MaxPerActor||
-                approved.ContainsKey(current.SessionDigest))return false;
-            return approved.TryAdd(current.SessionDigest,new(current,library,now+GrantLifetime,clock.GetTimestamp()));
+                approved.ContainsKey(current.SessionDigest))return null;
+            var receipt=Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
+            var digest=Hash(receipt)!;
+            if(approved.Values.Any(a=>a.ReceiptDigest==digest))return null;
+            return approved.TryAdd(current.SessionDigest,new(current,library,digest,now+GrantLifetime,clock.GetTimestamp()))?receipt:null;
+        }
+    }
+    // A receipt allows only its separately authenticated approving account to
+    // revoke this authorization; it is not a pairing or catalog credential.
+    internal bool RevokeByReceipt(string? receipt,long owner)
+    {
+        var digest=Hash(receipt);if(digest==null||owner<=0)return false;
+        lock(gate)
+        {
+            Prune(clock.GetUtcNow());
+            var match=approved.Where(p=>p.Value.Device.ActorId==owner&&p.Value.ReceiptDigest==digest).Take(2).ToArray();
+            return match.Length==1&&approved.Remove(match[0].Key);
+        }
+    }
+    internal ProtectedJellyfinLibraryProof? InspectApproved(ProtectedJellyfinDeviceProof device)
+    {
+        lock(gate)
+        {
+            var now=clock.GetUtcNow();Prune(now);
+            if(!Valid(device,now)||!approved.TryGetValue(device.SessionDigest,out var a))return null;
+            if(a.Device==device)return a.Library;
+            if(a.Device.ActorId==device.ActorId)approved.Remove(device.SessionDigest);
+            return null;
         }
     }
     // Compare only a fresh server-side capture. An observed proof mismatch

@@ -34,7 +34,7 @@ namespace OpenList.Media.Endpoints;
 /// 不记录 query（<c>api_key</c> 等）、请求头与正文。
 /// </para>
 /// </summary>
-internal static class ClientMediaEndpoints
+internal static partial class ClientMediaEndpoints
 {
     /// <summary>Jellyfin 客户端信息（来自 Authorization 头里的 MediaBrowser 参数段）。</summary>
     private sealed record ClientInfo(string Client, string Device, string DeviceId, string Version)
@@ -245,7 +245,9 @@ internal static class ClientMediaEndpoints
         // 退出：无令牌也返回 204（客户端登出时旧令牌可能刚刚失效）；有令牌则立即移除。
         root.MapPost("/Sessions/Logout", (HttpContext ctx, JellyfinSessionStore sessions) =>
         {
-            sessions.Remove(Token(ctx.Request));
+            var token=Token(ctx.Request);
+            RevokeOnDeviceLogout(ctx,token);
+            sessions.Remove(token);
             return Results.NoContent();
         });
 
@@ -336,6 +338,7 @@ internal static class ClientMediaEndpoints
         g.MapMethods("/Users/{userId}/PlayedItems/{id}", ["POST", "DELETE"], (string id, HttpContext ctx, IMediaLibraryService libs, IUserMediaStateService states, IUserMediaFileStateService files, OpenListDbContext db, CancellationToken ct) =>
             Played(id, ctx, libs, states, files, db, ct));
 
+        MapProtectedClient(app,root);
         root.Map("/{**unmatched}", () => Results.NotFound());
     }
 
