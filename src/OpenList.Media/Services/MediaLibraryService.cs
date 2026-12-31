@@ -495,13 +495,16 @@ public sealed class MediaLibraryService : IMediaLibraryService
         return Resp<MediaItem>.Ok(item);
     }
 
-    // Art consumers and signed image URLs are not yet audited for publication.
-    // Only the experimental protected DTO is masked; legacy stays unchanged.
+    // Presentation hints only: authorized bytes still require independent
+    // source/ACL evidence. Mask raw artwork paths and leave legacy DTOs unchanged.
     internal static void MaskUnauditedArt(OpenListDbContext db,MediaItem item)
     {
         if(!db.FilterContentDisplay||!db.ContentProtectedLibraries.Contains(item.LibraryId))return;
         item.PosterAvailable=db.ContentPosterEvidence.ContainsKey(item.Id);
         item.BackdropAvailable=db.ContentBackdropEvidence.ContainsKey(item.Id);
+        item.ContentProtected=true;
+        item.PublishedSubtitlesAvailable=db.ContentSubtitleItems.Contains(item.Id);
+        item.PublishedDanmakuAvailable=db.ContentDanmakuItems.Contains(item.Id);
         item.PosterPath=null;item.BackdropPath=null;
     }
 

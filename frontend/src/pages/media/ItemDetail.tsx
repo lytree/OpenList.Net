@@ -62,7 +62,7 @@ import { parseExternalPlayers } from "~/utils/externalPlayers"
 import { useUserStore } from "~/stores/user"
 import { useSettingsStore } from "~/stores/settings"
 import { t } from "~/i18n"
-import { useMediaTracks } from "~/components/player/useMediaTracks"
+import { mediaTrackPolicy, useMediaTracks } from "~/components/player/useMediaTracks"
 import { usePlaybackController } from "~/components/player/usePlaybackController"
 import MediaPlayer from "./MediaPlayer"
 
@@ -176,7 +176,7 @@ export default defineComponent({
     )
 
     const itemId = computed(() => Number(route.params.id))
-    const { loadSubtitles, loadDanmaku, subtitleTracks, danmakuItems, clearTracks } = useMediaTracks(itemId)
+    const { loadTracks, loadDanmaku, subtitleTracks, danmakuItems, clearTracks } = useMediaTracks(itemId)
     let generation = 0
     const completed = new Set<number>()
 
@@ -331,7 +331,7 @@ export default defineComponent({
         if (ticket !== generation) return
         item.value = itemResp.code === 200 ? itemResp.data : null
         files.value = filesResp.code === 200 ? (filesResp.data ?? []) : []
-        const restricted = item.value?.additional_read_only
+        const restricted = mediaTrackPolicy(item.value).restricted
         const [stateResp, tagsResp, fileStatesResp, missingResp] = await Promise.all([
           user.isLogin ? mediaGetState(itemId.value) : Promise.resolve(null),
           restricted ? Promise.resolve(null) : mediaGetItemTags(itemId.value),
@@ -374,6 +374,7 @@ export default defineComponent({
     }
 
     onMounted(load)
+    watch(() => user.token, () => { if (mediaTrackPolicy(item.value).restricted) closePlayer(true) })
     watch(itemId, () => {
       overviewExpanded.value = false
       versions.value = {}
@@ -399,7 +400,7 @@ export default defineComponent({
       if (!current || current.additional_read_only && current.poster_available !== true) return ""
       if (showArtwork(current)) return mediaImageLink(current.id)
       // A protected availability flag is authoritative; do not fall back to a raw file thumbnail.
-      if (current.additional_read_only || current.poster_available !== undefined) return ""
+      if (mediaTrackPolicy(current).restricted || current.poster_available !== undefined) return ""
       if (!playing.value || !settings.getBool("thumb_enable")) return ""
       const edge = settings.getNumber("thumb_max_size", 320)
       return thumbLink(playing.value.path, playingSign.value, edge)
@@ -407,7 +408,7 @@ export default defineComponent({
 
     /** 外部播放器清单：设置项为空时用内置预设（按当前平台过滤）。 */
     const externalPlayers = computed(() =>
-      item.value?.additional_read_only ? [] : parseExternalPlayers(settings.get("media_external_players")),
+      mediaTrackPolicy(item.value).restricted ? [] : parseExternalPlayers(settings.get("media_external_players")),
     )
 
     /**
@@ -433,21 +434,40 @@ export default defineComponent({
      * `resumeAt` 是「重试」时带上来的位置：点重试意味着地址可能要重新签一次，
      * 但它不该把用户送回片头，所以位置显式覆盖续播位置。
      */
+    async function freshPlayable(file: MediaFile, ticket: number): Promise<MediaItem | null> {
+      const previous = item.value
+      const id = itemId.value
+      const [meta, current] = await Promise.all([mediaGetItem(id), mediaListItemFiles(id)]).catch(() => [null, null] as const)
+      if (ticket !== generation || id !== itemId.value) return null
+      const latest = meta?.code === 200 ? meta.data : null
+      if (!latest || latest.id !== id || current?.code !== 200 ||
+          !current.data?.some(row => row.id === file.id && row.path === file.path) ||
+          previous?.content_protected && !latest.content_protected ||
+          previous?.additional_read_only && !latest.additional_read_only ||
+          latest.additional_read_only && !user.isLogin) {
+        closePlayer(true)
+        toast.error(t("media.play_failed"))
+        return null
+      }
+      item.value = latest
+      files.value = current.data ?? []
+      return latest
+    }
+
     async function play(file: MediaFile, resumeAt?: number) {
-      if (item.value?.additional_read_only) {
-        const ticket = ++generation
-        const current = await mediaListItemFiles(itemId.value)
-        if (ticket !== generation) return
-        if (!user.isLogin || current.code !== 200 || !current.data?.some(row => row.id === file.id && row.path === file.path)) {
-          toast.error(t("media.play_failed")); return
-        }
-        clearTracks()
+      const ticket = ++generation
+      clearTracks()
+      const latest = await freshPlayable(file, ticket)
+      if (!latest || ticket !== generation) return
+      const policy = mediaTrackPolicy(latest)
+      if (policy.restricted) {
         playing.value = file
-        playerSrc.value = mediaItemStreamLink(itemId.value, file.path, true)
+        playerSrc.value = mediaItemStreamLink(itemId.value, file.path, user.isLogin)
         playingSign.value = ""
         startAt.value = resumeAt ?? resumeAtFor(file)
         playback.start({ itemId: itemId.value, fileId: file.id, startAt: startAt.value,
-          title: item.value?.title, path: file.path })
+          title: latest.title, path: file.path })
+        loadTracks(file, policy)
         return
       }
       // 游客没有登录态，`fs/get` 会 401；改走媒体域自己的代理端点（公开库才可见）。
@@ -463,16 +483,14 @@ export default defineComponent({
           title: item.value?.title,
           path: file.path,
         })
-        void loadSubtitles(file)
-        void loadDanmaku(file)
+        loadTracks(file, policy)
         return
       }
       // 直链要靠 fs/get 拿 raw_url（签名代理 /p/...）；没有 raw_url 就退回 /d。
-      const ticket = ++generation
-      const resp = await resolvePlayback(file.path)
+      const resp = await resolvePlayback(file.path).catch(() => null)
       if (ticket !== generation) return
-      if (resp.code !== 200 || !resp.data) {
-        toast.error(resp.message || t("media.play_failed"))
+      if (!resp || resp.code !== 200 || !resp.data) {
+        toast.error(resp?.message || t("media.play_failed"))
         return
       }
       playing.value = file
@@ -489,8 +507,7 @@ export default defineComponent({
         title: item.value?.title,
         path: file.path,
       })
-      void loadSubtitles(file)
-      void loadDanmaku(file)
+      loadTracks(file, policy)
     }
 
     function closePlayer(keepTheater = false) {
@@ -551,7 +568,7 @@ export default defineComponent({
 
     /** 弹幕落盘后重读本地清单，否则要等下次打开这一集才看得到。 */
     function onDanmakuSaved() {
-      if (playing.value && !item.value?.additional_read_only) void loadDanmaku(playing.value)
+      if (playing.value && !mediaTrackPolicy(item.value).restricted) void loadDanmaku(playing.value)
     }
 
     /**
@@ -564,18 +581,20 @@ export default defineComponent({
       if (!playing.value) return
       const file = playing.value
       const ticket = ++generation
-      if (item.value?.additional_read_only) {
-        const current = await mediaListItemFiles(itemId.value)
-        if (ticket !== generation || playing.value?.id !== file.id) return false
-        if (current.code !== 200 || !current.data?.some(row => row.id === file.id && row.path === file.path)) {
-          toast.error(t("media.play_failed")); return false
-        }
+      clearTracks()
+      const latest = await freshPlayable(file, ticket)
+      if (!latest || ticket !== generation || playing.value?.id !== file.id) return false
+      const policy = mediaTrackPolicy(latest)
+      if (policy.restricted) {
         startAt.value = Math.max(0, Math.floor(seconds))
-        playerSrc.value = mediaItemStreamLink(itemId.value, file.path, true)
+        playerSrc.value = mediaItemStreamLink(itemId.value, file.path, user.isLogin)
+        playingSign.value = ""
+        loadTracks(file, policy)
         return true
       }
       if (!user.isLogin) {
         startAt.value = Math.max(0, Math.floor(seconds))
+        loadTracks(file, policy)
         return true
       }
       return resolvePlayback(file.path).then(resp => {
@@ -584,6 +603,7 @@ export default defineComponent({
         startAt.value = Math.max(0, Math.floor(seconds))
         playerSrc.value = resp.data.url
         playingSign.value = resp.data.sign ?? ""
+        loadTracks(file, policy)
         return true
       }).catch(() => { if (ticket === generation) toast.error(t("media.play_failed")) })
     }
@@ -818,7 +838,7 @@ export default defineComponent({
 
     async function searchSubtitles() {
       const current = item.value
-      if (!current) return
+      if (!current || mediaTrackPolicy(current).restricted) return
       subtitleLoading.value = true
       try {
         const resp = await mediaSearchSubtitles(current.title, current.year, subtitleLang.value)
@@ -836,6 +856,7 @@ export default defineComponent({
     }
 
     function openSubtitleDialog() {
+      if (mediaTrackPolicy(item.value).restricted) return
       subtitleDialog.value = true
       subtitleCandidates.value = []
       subtitleSearched.value = false
@@ -843,6 +864,7 @@ export default defineComponent({
     }
 
     async function applySubtitle(candidate: SubtitleCandidate) {
+      if (mediaTrackPolicy(item.value).restricted) return
       applyingSubtitleId.value = candidate.id
       try {
         const resp = await mediaApplySubtitle(itemId.value, candidate)
@@ -906,7 +928,8 @@ export default defineComponent({
                 : playing.value.path
             }
             externalPlayers={externalPlayers.value}
-            restrictedSource={!!current?.additional_read_only}
+            restrictedSource={mediaTrackPolicy(current).restricted}
+            onSourceError={clearTracks}
             hasPrev={hasPrev.value}
             hasNext={hasNext.value}
             nextLabel={nextLabel.value}
@@ -1012,7 +1035,7 @@ export default defineComponent({
                 )}
 
                 {/* 标签：所有人可读，登录后可增删（后端整体替换，缺失按名创建） */}
-                {!current.additional_read_only && <div class="ol-media-detail-tagbar">
+                {!mediaTrackPolicy(current).restricted && <div class="ol-media-detail-tagbar">
                   <span class="ol-media-detail-taglabel">{t("media.tags")}:</span>
                   {itemTags.value.map((tag) =>
                     user.isLogin ? (
@@ -1106,7 +1129,7 @@ export default defineComponent({
                         {t("media.add_to_playlist")}
                       </UiButton>}
                       {/* 字幕搜索要登录（会写回媒体目录） */}
-                      {!current.additional_read_only && <UiButton size="small" text={true} onClick={openSubtitleDialog}>
+                      {!mediaTrackPolicy(current).restricted && <UiButton size="small" text={true} onClick={openSubtitleDialog}>
                         {t("media.subtitles")}
                       </UiButton>}
                       {(state.value?.progress_seconds ||
@@ -1135,7 +1158,8 @@ export default defineComponent({
               poster={playerPoster.value}
               title={`${current.title} · ${playing.value.path.split("/").pop()}`}
               externalPlayers={externalPlayers.value}
-              restrictedSource={!!current.additional_read_only}
+              restrictedSource={mediaTrackPolicy(current).restricted}
+              onSourceError={clearTracks}
               hasPrev={hasPrev.value}
               hasNext={hasNext.value}
               nextLabel={nextLabel.value}
@@ -1159,7 +1183,7 @@ export default defineComponent({
             />
           )}
 
-          {!playing.value && <nav class="ol-mist-detail-tabs" aria-label={t("media.tab_libraries")}><UiButton size="small" aria-pressed={detailSection.value === "overview"} onClick={() => { detailSection.value = "overview"; jumpDetail(detailOverview.value) }}>{t("media.detail_overview")}</UiButton><UiButton size="small" aria-pressed={detailSection.value === "files"} onClick={() => { detailSection.value = "files"; jumpDetail(detailFiles.value) }}>{t("media.files")} ({files.value.length})</UiButton><UiButton size="small" aria-pressed={detailSection.value === "metadata"} onClick={() => { detailSection.value = "metadata"; jumpDetail(detailMeta.value) }}>{t("media.detail_metadata")}</UiButton>{user.isLogin && !current.additional_read_only && <UiButton size="small" onClick={openSubtitleDialog}>{t("media.subtitles")}</UiButton>}</nav>}
+          {!playing.value && <nav class="ol-mist-detail-tabs" aria-label={t("media.tab_libraries")}><UiButton size="small" aria-pressed={detailSection.value === "overview"} onClick={() => { detailSection.value = "overview"; jumpDetail(detailOverview.value) }}>{t("media.detail_overview")}</UiButton><UiButton size="small" aria-pressed={detailSection.value === "files"} onClick={() => { detailSection.value = "files"; jumpDetail(detailFiles.value) }}>{t("media.files")} ({files.value.length})</UiButton><UiButton size="small" aria-pressed={detailSection.value === "metadata"} onClick={() => { detailSection.value = "metadata"; jumpDetail(detailMeta.value) }}>{t("media.detail_metadata")}</UiButton>{user.isLogin && !mediaTrackPolicy(current).restricted && <UiButton size="small" onClick={openSubtitleDialog}>{t("media.subtitles")}</UiButton>}</nav>}
           <div class="ol-mist-detail-split">
           {/* 多文件条目播放中已有选集面板：隐藏底部文件列表，避免重复列表和白占位；单文件条目仍保留操作区 */}
           {!(playing.value && files.value.length > 1) && (
@@ -1190,7 +1214,7 @@ export default defineComponent({
                 ))}
               </div>
             )}
-            {user.isLogin && !current.additional_read_only && <div class="ol-gap-tools">
+            {user.isLogin && !mediaTrackPolicy(current).restricted && <div class="ol-gap-tools">
               <input type="number" min={0} placeholder={t("media.season_name")} aria-label={t("media.flow.season")}
                 value={gapSeason.value} onInput={e => gapSeason.value = (e.target as HTMLInputElement).value}/>
               <UiButton size="small" onClick={() => void checkGaps()}>{t("media.flow.gaps")}</UiButton>
@@ -1265,13 +1289,13 @@ export default defineComponent({
                     name: "files", query: { path: pathDir(file.path), focus: file.path },
                   })}><UiIcon><FolderOpened /></UiIcon></UiButton>}
                   <span class="ol-media-file-meta">
-                    {user.isLogin && !current.additional_read_only && <span title="mpv">{current.id}/{file.id} · </span>}
+                    {user.isLogin && !mediaTrackPolicy(current).restricted && <span title="mpv">{current.id}/{file.id} · </span>}
                     {file.resolution || "-"} · {formatDuration(file.duration_seconds)} ·{" "}
                     {humanSize(file.size)}
                     {fileStates.value[file.id]?.watched ? " · " + t("media.state_watched")
                       : position > 0 ? " · " + t("media.continue_watching") + " " + formatDuration(position) : ""}
                   </span>
-                  {user.isLogin && !current.additional_read_only && <UiButton size="small" {...{ title: t("media.file_download") }} aria-label={t("media.file_download")} onClick={async () => {
+                  {user.isLogin && !mediaTrackPolicy(current).restricted && <UiButton size="small" {...{ title: t("media.file_download") }} aria-label={t("media.file_download")} onClick={async () => {
                     const res = await fsGet(file.path)
                     if (res.code === 200) window.location.assign(downloadLink(file.path, res.data.sign))
                     else toast.error(res.message)
@@ -1295,7 +1319,7 @@ export default defineComponent({
           <aside class="ol-mist-detail-aside" ref={detailMeta} tabindex={-1}>
             <div class="ol-media-section-title">{t("media.detail_metadata")}</div>
             <dl class="ol-mist-media-facts"><dt>{t("media.choose_type")}</dt><dd>{t(current.type === MediaLibraryType.Movie ? "media.type_movie" : current.type === MediaLibraryType.TvShow ? "media.type_tv" : current.type === MediaLibraryType.Code ? "media.type_code" : "media.type_mixed")}</dd>{current.year && <><dt>{t("media.filter_year")}</dt><dd>{current.year}</dd></>}{current.metadata_provider && <><dt>{t("media.choose_source")}</dt><dd>{current.metadata_provider}</dd></>}<dt>{t("media.files")}</dt><dd>{files.value.length}</dd></dl>
-            {!current.additional_read_only && <ItemFields key={current.id} id={current.id} library={current.library_id} />}
+            {!mediaTrackPolicy(current).restricted && <ItemFields key={current.id} id={current.id} library={current.library_id} />}
             <div class="ol-media-detail-foot">
             <span>{t("media.last_scan")}: {formatTime(current.updatedAt)}</span>
             <span class="ol-media-source-path" title={current.directory_path}>

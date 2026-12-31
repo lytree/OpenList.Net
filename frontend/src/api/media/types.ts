@@ -77,6 +77,9 @@ export interface MediaLibrary {
 
 export interface MediaItem {
   additional_read_only?: boolean
+  content_protected?: boolean
+  published_subtitles_available?: boolean
+  published_danmaku_available?: boolean
   card_title?: string
   id: number
   library_id: number

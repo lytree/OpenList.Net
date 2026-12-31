@@ -17,7 +17,7 @@ using OpenList.Vfs;
 
 namespace OpenList.Media.Endpoints;
 
-internal sealed record SidecarHint(long ItemId,string Id,string Digest);
+internal sealed record SidecarHint(long ItemId,string Id,string Digest,string Kind);
 
 internal static partial class LibraryRootDraftEndpoints
 {
@@ -304,7 +304,7 @@ internal static partial class LibraryRootDraftEndpoints
                 var dir=ParentOfArtwork(row.VideoPath);
                 if(!dirs.TryGetValue(dir,out var names))dirs[dir]=names=ReadSidecarDirectory(row.VideoPath,mount,ref remaining);
                 if(names==null||!SidecarAllowed(row,item,file,context,source,scope,mount,names))continue;
-                hints.Add(new(row.ItemId,row.Id,manifest.EvidenceDigest));
+                hints.Add(new(row.ItemId,row.Id,manifest.EvidenceDigest,row.Kind));
             }
             return hints.ToArray();
         }

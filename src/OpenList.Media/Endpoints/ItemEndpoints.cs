@@ -212,6 +212,9 @@ internal static class ItemEndpoints
             var selected = files.Data.FirstOrDefault(f => string.Equals(f.Path, filePath, StringComparison.Ordinal));
             if (selected == null) return Results.NotFound();
             if (!await MediaEndpoints.VerifyContentReadBeforeBytesAsync(ctx)) return Results.NotFound();
+            // A protected response must never be reused across visibility changes.
+            if (db.FilterContentDisplay && db.ContentReadableItems.Contains(id))
+                ctx.Response.Headers.CacheControl = "no-store";
             if (selected.SourceRootDraftId != null)
                 return await LibraryRootDraftEndpoints.StreamCanonicalFileAsync(selected, id, ctx, principal,
                     db, mount, maintenance, ctx.RequestAborted);

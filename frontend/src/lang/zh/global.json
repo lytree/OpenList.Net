@@ -60,6 +60,7 @@
   "expand_nav": "展开导航",
   "under_construction": "这个模块还在建设中，会在后续里程碑交付。",
   "danmaku": "弹幕",
+  "danmaku_enabled": "显示弹幕",
   "danmaku_settings": "弹幕设置",
   "danmaku_opacity": "不透明度",
   "danmaku_scale": "字号",

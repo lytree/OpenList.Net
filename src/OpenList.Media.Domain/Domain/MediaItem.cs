@@ -110,6 +110,13 @@ public sealed class MediaItem
     public bool? PosterAvailable { get; set; }
     [NotMapped, JsonPropertyName("backdrop_available"), JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     public bool? BackdropAvailable { get; set; }
+    // Presentation hints only; raw reads still prove current evidence and ACL.
+    [NotMapped, JsonPropertyName("content_protected"), JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public bool? ContentProtected { get; set; }
+    [NotMapped, JsonPropertyName("published_subtitles_available"), JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public bool? PublishedSubtitlesAvailable { get; set; }
+    [NotMapped, JsonPropertyName("published_danmaku_available"), JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public bool? PublishedDanmakuAvailable { get; set; }
     /// <summary>源站评分（0-10），可为空。</summary>
     public double? Rating { get; set; }
     /// <summary>

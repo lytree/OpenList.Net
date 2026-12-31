@@ -7,7 +7,7 @@ import PlaylistDetail from "./PlaylistDetail"
 vi.mock("vue-router", () => ({ useRouter: () => ({}), useRoute: () => ({ params: { id: "1" } }) }))
 vi.mock("~/stores/settings", () => ({ useSettingsStore: () => ({ get: () => "" }) }))
 vi.mock("~/stores/user", () => ({ useUserStore: () => ({ isLogin: false }) }))
-vi.mock("~/components/player/useMediaTracks", () => ({ useMediaTracks: () => ({}) }))
+vi.mock("~/components/player/useMediaTracks", async importOriginal => ({ ...await importOriginal<typeof import("~/components/player/useMediaTracks")>(), useMediaTracks: () => ({}) }))
 vi.mock("~/components/player/usePlaybackController", () => ({ usePlaybackController: () => ({}) }))
 vi.mock("./MediaPlayer", () => ({ default: { render: () => null } }))
 vi.mock("~/api/media", () => ({

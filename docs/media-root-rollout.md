@@ -328,3 +328,12 @@ M2d-1 随 v0.18.0 正式发布（CI 2/2、Release 19/19、14 个发行包与各�
 - 正式 DI 仍固定 false，未开放激活入口。旧非实验行为保持；实验混合旧库旁车、人物图/sprite、字幕下载、弹幕远程拉取/保存、MPV/Jellyfin/签名均未开放。普通访客已有播放器按 opaque query 和 video_path 匹配；附加根播放器仍受 restrictedSource 限制，本批仅完成后端只读通道，真实播放端的受控轨道提示、交互与浏览器验收留下一批，不应解开外部请求和写操作。
 
 验收（2026-12-31）：Windows 36 类实际测试 348/348，无失败/跳过；出版 7/7（新增主根动态 Kestrel SRT/VTT/XML/JSON 实际字节、无证据、非法格式、邻项、待审、同尺寸同mtime篡改、ACL、非空降级及真实备份恢复；增强私有附加根 owner、他人/游客、跨项、停用/恢复）；Web 91 文件 632/632、TS/生产 build，双 EF 模型无待迁移。云端准确 WIP Linux build 0 errors/26 既有 warnings，真实 PostgreSQL 17.12 16 组 16/16 及迁移/接管/持久 4/4；SQL 主根恢复后出版1、sidecar manifest1/证据5；私有附加根恢复后 manifest1/证据1/启用pilot0；55438 已关闭。均为合成资料、隔离回环；未操作正式 5244、真实媒体或原工作目录，未推送/发版/替换。
+
+
+### M2d-9：受控播放器字幕和弹幕交互（内部实验）
+
+- MediaItem/片单完整条目显式返回 content_protected、published_subtitles_available 和 published_danmaku_available（基于当前只读范围、用途与旁车证据）；这些仅作展示策略，不构成授权。未保护旧 DTO 不出现这些字段，既有额外根仍走原先的受限路径。详情与片单开始播放及重试前重取当前条目与确切文件 ID/path；保护主根登录用户及游客、私有附加根 owner 统一使用站内 /api/media/items/{id}/stream，不转回原资源签名地址。保护字节响应 no-store。
+- 受控字幕与弹幕只请求确切 video_path 和 approved format 的 published:opaque ID，限制同源纯文本、禁止重定向及缓存；切换、退出、失败、重新校验权限或登录身份变化时清空/取消旧请求并回收 Blob，迟到结果不能污染新条目。普通未保护播放器保持原来轨道、签名和质量方案。资源预览仍是独立资源授权入口，实验状态未开放 media/playback/locate，未改变资源库权限。
+- 保留 restrictedSource，禁用外部播放器、原资源签名/缩略图回退、投屏、质量转码、诊断工具、sprite 和在线弹幕拉取/保存，保护字幕仅借助现有选择菜单。保护弹幕只显示本地已证实轨道的开关和计数，不含写入口。真实窄屏命中测试发现自定义元素 hidden 样式覆盖及 Shadow DOM 遮挡：同时控制 display、aria-disabled，并将保护弹幕小面板移至播放器 host 的普通 DOM 浮层，非保护面板保留原结构。
+
+验收（2026-12-31）：最终 Web 92 文件 636/636、TS/生产 build；Windows 36 类 348/348，双 EF 无待迁移，真实发布 7/7；真实 PostgreSQL 17.12 16/16 及迁移/接管/持久 4/4，Linux build 0 errors/26 既有 warnings，55438 已关闭。最终真实 Edge 32/32：390/1440 × 浅深，主根游客/登录、同尺寸同 mtime 篡改、资源 Meta 隐藏、私有附加根 owner、他人/游客拒绝及片单；合成静音 MP4 实际解码、字幕 TextTrack cue/菜单、弹幕 Canvas 像素/开关/关闭，拒绝时无流和轨道请求，受控无远端/VFS 原路径/签名/未审计菜单及无缓存。最终 host 浮层修改仅前端两文件，后端 patch 与双库验收版本精确一致。正式 DI 仍关闭，无生产授权激活、推送、发版、替换或真实媒体数据操作。

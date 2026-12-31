@@ -102,6 +102,7 @@ export default defineComponent({
     /** 控制条里的上一集。 */
     prev: () => true,
     close: () => true,
+    sourceError: () => true,
     /** 宽屏侧栏里点了某一集（参数是文件路径）。 */
     episode: (_path: string) => true,
     queueItem: (_id: number) => true,
@@ -500,9 +501,10 @@ export default defineComponent({
               onEnded={ended}
               onPaused={(seconds: number) => emit("paused", seconds)}
               onProgressResume={() => { finished.value = false }}
-              onError={(code: string, alternatives?: string[]) =>
+              onError={(code: string, alternatives?: string[]) => {
+                if (props.restrictedSource) emit("sourceError")
                 showProblem(t("media.play_failed_reason", { reason: t(failureMessageKey(code)) }), true, { code, alternatives: props.restrictedSource ? alternatives?.filter(id => id === "original") : alternatives })
-              }
+              }}
               onQualityFallback={() => showProblem(t("media.quality_fallback"), false)}
             />
             {/* 片头 5 秒标题卡：覆盖在画面上方，CSS 动画自己淡出。 */}

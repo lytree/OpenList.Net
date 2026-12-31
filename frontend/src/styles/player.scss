@@ -1572,3 +1572,24 @@ body:has(.ol-mediaplayer.is-web-fullscreen) { overflow: hidden; }
 .ol-media-immersive .ol-file-details, .is-theater .ol-file-details { inset: 100% 8px auto auto; }
 .ol-episode-tools small { width: 100%; }
 .ol-episode-tools select { color: CanvasText; background: Canvas; }
+
+// A protected playlist may be only a 16:9 phone-sized stage. Keep its
+// local-only track controls within the video, above the control bar.
+.ol-vjs-host > .ol-danmaku-panel.ol-danmaku-panel-readonly {
+  right: 8px;
+  bottom: 48px;
+  z-index: 30;
+  pointer-events: auto;
+  width: min(244px, calc(100% - 16px));
+  max-height: calc(100% - 54px);
+  box-sizing: border-box;
+  padding: 8px 10px;
+  overflow: auto;
+}
+.ol-danmaku-panel-readonly .ol-danmaku-panel-head { margin-bottom: 2px; }
+.ol-danmaku-panel-readonly .ol-danmaku-close {
+  min-width: 28px; min-height: 28px;
+}
+.ol-danmaku-panel-readonly .ol-danmaku-row { margin: 0; flex-wrap: wrap; }
+.ol-danmaku-panel-readonly .ol-danmaku-row > span { flex: 0 1 auto; }
+.ol-danmaku-panel-readonly .ol-danmaku-count { margin-left: auto; }

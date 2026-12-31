@@ -32,6 +32,8 @@ internal sealed record ContentReadScope(long[] ProtectedLibraries,long[] Visible
         db.ContentPosterEvidence=Artwork.Where(a=>a.Kind=="poster").ToDictionary(a=>a.ItemId,a=>a.Digest);
         db.ContentBackdropEvidence=Artwork.Where(a=>a.Kind=="backdrop").ToDictionary(a=>a.ItemId,a=>a.Digest);
         db.ContentSidecarEvidence=Sidecars.ToDictionary(a=>a.Id,a=>a.Digest);
+        db.ContentSubtitleItems=Sidecars.Where(a=>a.Kind=="subtitle").Select(a=>a.ItemId).ToHashSet();
+        db.ContentDanmakuItems=Sidecars.Where(a=>a.Kind=="danmaku").Select(a=>a.ItemId).ToHashSet();
     }
 }
 

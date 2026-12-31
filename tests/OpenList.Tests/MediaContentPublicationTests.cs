@@ -66,6 +66,32 @@ public sealed class MediaContentPublicationTests
         return published!;
     }
 
+    // Optional real-player fixture; ordinary CI uses the original synthetic byte arrays.
+    private static byte[] TrackVideo(byte[] fallback)
+    {
+        var path=Environment.GetEnvironmentVariable("OPENLIST_TRACK_EDGE_VIDEO");
+        return string.IsNullOrEmpty(path)?fallback:File.ReadAllBytes(path);
+    }
+    private static async Task RunTrackEdgeAsync(HttpClient client,long item,string mode,long neighbor=0,long playlist=0)
+    {
+        var script=Environment.GetEnvironmentVariable("OPENLIST_TRACK_EDGE_SCRIPT");
+        if(string.IsNullOrWhiteSpace(script))return;
+        var address=client.BaseAddress!;
+        if(!address.IsLoopback||address.Port==5244||!File.Exists(script))throw new InvalidOperationException("invalid isolated browser fixture");
+        var psi=new System.Diagnostics.ProcessStartInfo("node"){UseShellExecute=false,CreateNoWindow=true,
+            WorkingDirectory=Path.GetDirectoryName(script)!,RedirectStandardOutput=true,RedirectStandardError=true};
+        foreach(var arg in new[]{script,address.GetLeftPart(UriPartial.Authority),item.ToString(),mode,neighbor.ToString(),playlist.ToString()})psi.ArgumentList.Add(arg);
+        // Synthetic login only; never print or save the token.
+        psi.Environment["OPENLIST_TRACK_EDGE_TOKEN"]=client.DefaultRequestHeaders.TryGetValues("Authorization",out var tokens)?tokens.Single():"";
+        using var process=System.Diagnostics.Process.Start(psi)??throw new InvalidOperationException("Edge runner unavailable");
+        var stdout=process.StandardOutput.ReadToEndAsync();var stderr=process.StandardError.ReadToEndAsync();
+        using var timeout=new CancellationTokenSource(TimeSpan.FromMinutes(4));
+        try{await process.WaitForExitAsync(timeout.Token);}
+        catch(OperationCanceledException){if(!process.HasExited)process.Kill(entireProcessTree:true);throw;}
+        var output=await stdout;var error=await stderr;
+        Console.WriteLine(output);if(process.ExitCode!=0)throw new InvalidOperationException("Edge track fixture failed: "+error);
+    }
+
     [Test]
     public async Task Experimental_Published_Sidecars_Real_Kestrel_Use_Opaque_Immutable_Evidence()
     {
@@ -79,7 +105,7 @@ public sealed class MediaContentPublicationTests
         byte[] xml=Bytes("<i><d p='1,1,25,16777215'>Synthetic</d></i>");
         byte[] json=Bytes("""[{"c":"1,1,25,16777215","m":"Synthetic"}]""");
         foreach(var name in new[]{"Good/movie","Neighbor/neighbor","Pending/pending","Bad/bad","Ambiguous/clip","Ambiguous/clip.en"})
-            await factory.WriteFileAsync("primary/"+name+".mp4",[1,2,3]);
+            await factory.WriteFileAsync("primary/"+name+".mp4",TrackVideo([1,2,3]));
         await factory.WriteFileAsync("primary/Good/movie.srt",srt);
         await factory.WriteFileAsync("primary/Good/movie.en.vtt",vtt);
         await factory.WriteFileAsync("primary/Good/movie.danmaku.xml",xml);
@@ -122,6 +148,15 @@ public sealed class MediaContentPublicationTests
                 await Assert.That(response.Content.Headers.ContentType!.MediaType).IsEqualTo("text/plain");
             }
         }
+        var dto=await Api(guest,"media/items/"+ids["movie"].Item);
+        await Assert.That(dto.GetProperty("content_protected").GetBoolean()).IsTrue();
+        await Assert.That(dto.GetProperty("published_subtitles_available").GetBoolean()).IsTrue();
+        await Assert.That(dto.GetProperty("published_danmaku_available").GetBoolean()).IsTrue();
+        var badDto=await Api(guest,"media/items/"+ids["bad"].Item);
+        await Assert.That(badDto.GetProperty("published_subtitles_available").GetBoolean()).IsFalse();
+        await Assert.That(badDto.GetProperty("published_danmaku_available").GetBoolean()).IsFalse();
+        await RunTrackEdgeAsync(guest,ids["movie"].Item,"primary",ids["neighbor"].Item);
+        await RunTrackEdgeAsync(owner,ids["movie"].Item,"primary-owner",ids["neighbor"].Item);
         var subs=await List(guest,"movie","subtitles");
         var dan=await List(guest,"movie","danmaku");
         await Assert.That(subs.Length).IsEqualTo(2);await Assert.That(dan.Length).IsEqualTo(2);
@@ -147,6 +182,7 @@ public sealed class MediaContentPublicationTests
         File.WriteAllBytes(path,Bytes("1\n00:00:01,000 --> 00:00:02,000\nOther\n"));File.SetLastWriteTimeUtc(path,stamp);
         await Assert.That((await List(guest,"movie","subtitles")).Length).IsEqualTo(2);
         await Check(guest,"movie","subtitles",srtKey,HttpStatusCode.NotFound);
+        await RunTrackEdgeAsync(guest,ids["movie"].Item,"tampered");
         File.WriteAllBytes(path,srt);File.SetLastWriteTimeUtc(path,stamp);
         await Check(guest,"movie","subtitles",srtKey,HttpStatusCode.OK,srt);
         File.Delete(path);
@@ -157,6 +193,7 @@ public sealed class MediaContentPublicationTests
         await Assert.That((await List(guest,"movie","subtitles")).Length).IsEqualTo(1);
         await Check(guest,"movie","subtitles",srtKey,HttpStatusCode.NotFound);
         await Check(owner,"movie","subtitles",srtKey,HttpStatusCode.OK,srt);
+        await RunTrackEdgeAsync(guest,ids["movie"].Item,"hidden");
         using var archive=new MemoryStream();
         await using(var scope=factory.Services.CreateAsyncScope())
         {
@@ -531,9 +568,11 @@ public sealed class MediaContentPublicationTests
         await Assert.That(guest.BaseAddress!.IsLoopback&&guest.BaseAddress.Port!=5244).IsTrue();
         await factory.SeedStorageAsync();
         await factory.WriteFileAsync("primary/main.mp4",[1,2,3]);
-        await factory.WriteFileAsync("extra/additional.mp4",[4,5,6]);
+        var extraVideo=TrackVideo([4,5,6]);
+        await factory.WriteFileAsync("extra/additional.mp4",extraVideo);
         var track=System.Text.Encoding.UTF8.GetBytes("1\n00:00:01,000 --> 00:00:02,000\nPrivate\n");
         await factory.WriteFileAsync("extra/additional.srt",track);
+        await factory.WriteFileAsync("extra/additional.danmaku.xml",System.Text.Encoding.UTF8.GetBytes("<i><d p='1,1,25,16777215'>Synthetic private</d></i>"));
         byte[] art;
         using(var bitmap=new SkiaSharp.SKBitmap(8,8))
         {
@@ -577,6 +616,12 @@ public sealed class MediaContentPublicationTests
         await Assert.That(items.Length).IsEqualTo(2);
         var extraDto=items.Single(i=>i.GetProperty("directory_path").GetString()=="/test/extra/additional.mp4");
         var extra=extraDto.GetProperty("id").GetInt64();
+        await Assert.That(extraDto.GetProperty("content_protected").GetBoolean()).IsTrue();
+        await Assert.That(extraDto.GetProperty("published_subtitles_available").GetBoolean()).IsTrue();
+        await Assert.That(extraDto.GetProperty("published_danmaku_available").GetBoolean()).IsTrue();
+        await RunTrackEdgeAsync(owner,extra,"extra");
+        await RunTrackEdgeAsync(other,extra,"denied");
+        await RunTrackEdgeAsync(guest,extra,"denied");
         var mainId=items.Single(i=>i.GetProperty("id").GetInt64()!=extra).GetProperty("id").GetInt64();
         var tracks=(await Api(owner,"media/items/"+extra+"/subtitles")).EnumerateArray().ToArray();
         await Assert.That(tracks.Length).IsEqualTo(1);
@@ -630,7 +675,8 @@ public sealed class MediaContentPublicationTests
             req.Headers.Range=new System.Net.Http.Headers.RangeHeaderValue(0,1);
             using var response=await owner.SendAsync(req);
             await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.PartialContent);
-            await Assert.That((await response.Content.ReadAsByteArrayAsync()).SequenceEqual(new byte[]{4,5})).IsTrue();
+            await Assert.That(response.Headers.CacheControl!.NoStore).IsTrue();
+            await Assert.That((await response.Content.ReadAsByteArrayAsync()).SequenceEqual(extraVideo.Take(2))).IsTrue();
         }
         using(var response=await other.GetAsync(stream))await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
         long extraFile;
@@ -649,6 +695,9 @@ public sealed class MediaContentPublicationTests
         var detailPlaylist=(await Api(owner,"media/playlists/"+playlist)).GetProperty("items");
         await Assert.That(detailPlaylist.GetArrayLength()).IsEqualTo(1);
         await Assert.That(detailPlaylist[0].GetProperty("poster_available").GetBoolean()).IsTrue();
+        await Assert.That(detailPlaylist[0].GetProperty("content_protected").GetBoolean()).IsTrue();
+        await Assert.That(detailPlaylist[0].GetProperty("published_subtitles_available").GetBoolean()).IsTrue();
+        await RunTrackEdgeAsync(owner,extra,"playlist",playlist:playlist);
         var summary=(await Api(owner,"media/playlists")).EnumerateArray().Single(p=>p.GetProperty("id").GetInt64()==playlist);
         await Assert.That(summary.GetProperty("preview_items")[0].GetProperty("poster_available").GetBoolean()).IsTrue();
         var favorite=(await Api(owner,"media/favorites")).GetProperty("content").EnumerateArray().Single(p=>p.GetProperty("id").GetInt64()==extra);
@@ -698,7 +747,7 @@ public sealed class MediaContentPublicationTests
         await CheckExtraImage(owner,HttpStatusCode.NotFound);
         await CheckExtraTrack(owner,HttpStatusCode.NotFound);
         await Api(owner,list,code:404);
-        await Assert.That(File.ReadAllBytes(factory.ResolvePath("extra/additional.mp4")).SequenceEqual(new byte[]{4,5,6})).IsTrue();
+        await Assert.That(File.ReadAllBytes(factory.ResolvePath("extra/additional.mp4")).SequenceEqual(extraVideo)).IsTrue();
     }
 
     // Optional, owner-authorized software QA against the actual built SPA on the
@@ -958,6 +1007,9 @@ public sealed class MediaContentPublicationTests
         await Assert.That(list.GetProperty("total").GetInt32()).IsEqualTo(1);
         var legacyItem=list.GetProperty("content")[0];
         await Assert.That(legacyItem.TryGetProperty("poster_available",out _)).IsFalse();
+        await Assert.That(legacyItem.TryGetProperty("content_protected",out _)).IsFalse();
+        await Assert.That(legacyItem.TryGetProperty("published_subtitles_available",out _)).IsFalse();
+        await Assert.That(legacyItem.TryGetProperty("published_danmaku_available",out _)).IsFalse();
         var item=legacyItem.GetProperty("id").GetInt64();
         using(var image=await guest.GetAsync("/api/media/items/"+item+"/image"))
         {

@@ -620,8 +620,9 @@ export default defineComponent({
       () => remoteTracks.map(playbackTrack), () => emit("ended"),
       () => props.restrictedSource ? 0 : props.fileId, diagnostics, () => !props.restrictedSource)
 
+    const canShowDanmaku = computed(() => !props.restrictedSource || props.danmaku.length > 0)
     function showPanel(panel: "tools" | "quality" | "info" | "danmaku" | null) {
-      if (props.restrictedSource && (panel === "danmaku" || panel === "quality")) return
+      if (panel === "danmaku" && !canShowDanmaku.value || props.restrictedSource && panel && panel !== "danmaku") return
       tools.open.value = panel === "tools"
       qualityOpen.value = panel === "quality"
       infoOpen.value = panel === "info"
@@ -635,7 +636,7 @@ export default defineComponent({
       const seen = new Set<string>()
       const merged: DanmakuItem[] = []
       const blocked = tools.blocked.value.split(/[,，]/).map(word => word.trim()).filter(Boolean)
-      for (const item of [...props.danmaku, ...onlineDanmaku.value]) {
+      for (const item of [...props.danmaku, ...(props.restrictedSource ? [] : onlineDanmaku.value)]) {
         if (blocked.some(word => item.text.includes(word))) continue
         const key = `${item.time.toFixed(2)}|${item.mode}|${item.text}`
         if (seen.has(key)) continue
@@ -683,7 +684,7 @@ export default defineComponent({
       rememberSubtitle()
       remoteTracks.forEach(track => track.remove())
       remoteTracks = []
-      const embedded = (probe.value?.subtitles || []).filter(sub => ["ass", "ssa", "subrip", "webvtt", "mov_text"].includes(sub.codec))
+      const embedded = (props.restrictedSource ? [] : probe.value?.subtitles || []).filter(sub => ["ass", "ssa", "subrip", "webvtt", "mov_text"].includes(sub.codec))
         .map(sub => {
           const url = new URL(props.src, location.origin)
           url.searchParams.set("type", "vtt")
@@ -796,7 +797,7 @@ export default defineComponent({
       },
       toggleFullscreen,
       toggleDanmaku: () => {
-        if (!props.restrictedSource) danmakuSettings.enabled = !danmakuSettings.enabled
+        if (canShowDanmaku.value) danmakuSettings.enabled = !danmakuSettings.enabled
       },
       rateStep: (direction) => {
         // 倍速档位循环（与菜单同一份列表）
@@ -958,16 +959,48 @@ export default defineComponent({
       // 仅用 CSS 隐藏时，菜单的方向键仍会选中不可用的清晰度项。
       const qualityItem = skin.shadowRoot?.querySelector<HTMLElement>('[data-panel="quality"]')
       const danmakuItem = skin.shadowRoot?.querySelector<HTMLElement>('[data-panel="danmaku"]')
-      watch(() => props.restrictedSource, disabled => {
-        danmakuItem?.toggleAttribute("hidden", disabled)
-        if (disabled) { danmakuItem?.setAttribute("aria-disabled", "true"); panelOpen.value = false }
-        else danmakuItem?.removeAttribute("aria-disabled")
+      // Custom element styles may override the HTML hidden attribute, so
+      // remove restricted menu entries from layout as well as keyboard order.
+      const forcedHidden = new Map<HTMLElement, {display: string; priority: string; hidden: boolean; disabled: string | null}>()
+      function hideControl(control: HTMLElement | null | undefined, hidden: boolean) {
+        if (!control) return
+        if (hidden) {
+          if (!forcedHidden.has(control)) forcedHidden.set(control, {
+            display: control.style.getPropertyValue("display"), priority: control.style.getPropertyPriority("display"),
+            hidden: control.hasAttribute("hidden"), disabled: control.getAttribute("aria-disabled"),
+          })
+          control.setAttribute("hidden", "")
+          control.setAttribute("aria-disabled", "true")
+          control.style.setProperty("display", "none", "important")
+        } else {
+          const prior = forcedHidden.get(control)
+          if (!prior) return
+          control.toggleAttribute("hidden", prior.hidden)
+          if (prior.disabled === null) control.removeAttribute("aria-disabled")
+          else control.setAttribute("aria-disabled", prior.disabled)
+          if (prior.display) control.style.setProperty("display", prior.display, prior.priority)
+          else control.style.removeProperty("display")
+          forcedHidden.delete(control)
+        }
+      }
+      watch(canShowDanmaku, enabled => {
+        hideControl(danmakuItem, !enabled)
+        if (!enabled) panelOpen.value = false
       }, { immediate: true })
-      watch(qualities, options => {
-        // Video.js 10.10 的菜单项还会读取上次渲染留下的 aria-disabled。
-        if (options.length) qualityItem?.removeAttribute("aria-disabled")
-        else qualityItem?.setAttribute("aria-disabled", "true")
-        qualityItem?.toggleAttribute("hidden", !options.length)
+      watch(() => props.restrictedSource, restricted => {
+        for (const selector of ['[data-panel="tools"]', '[data-panel="info"]', 'media-cast-button']) {
+          const control = skin.shadowRoot?.querySelector<HTMLElement>(selector)
+          hideControl(control, restricted)
+        }
+        if (restricted) { onlineDanmaku.value = []; panelOpen.value = false; tools.open.value = false; infoOpen.value = false; qualityOpen.value = false }
+      }, { immediate: true })
+      watch([qualities, () => props.restrictedSource], ([options, restricted]) => {
+        hideControl(qualityItem, restricted || !options.length)
+        if (!restricted && options.length) {
+          // Restore the legacy menu when a real quality plan arrives.
+          qualityItem?.removeAttribute("hidden")
+          qualityItem?.removeAttribute("aria-disabled")
+        }
       }, { immediate: true })
       resizeObserver = new ResizeObserver(applyRotation)
       resizeObserver.observe(skin)
@@ -1155,13 +1188,14 @@ export default defineComponent({
           />
 
           {!props.restrictedSource && <DanmakuPanel
+            key="normal"
             open={panelOpen.value}
             itemId={props.itemId}
             filePath={props.filePath}
             itemCount={danmakuItems.value.length}
             onClose={() => showPanel(null)}
-            onOnline={(items: DanmakuItem[]) => (onlineDanmaku.value = items)}
-            onSaved={(path: string) => emit("danmakuSaved", path)}
+            onOnline={(items: DanmakuItem[]) => { if (!props.restrictedSource) onlineDanmaku.value = items }}
+            onSaved={(path: string) => { if (!props.restrictedSource) emit("danmakuSaved", path) }}
           />}
 
           <QualityPanel
@@ -1193,6 +1227,15 @@ export default defineComponent({
         </ol-video-skin>
         </video-player>
         </media-i18n>
+        {/* A light-DOM sibling avoids the skin's shadow control/slot hit-testing
+            clipping in a short playlist player. Keep only local read-only controls here. */}
+        {props.restrictedSource && canShowDanmaku.value && <DanmakuPanel
+          key="read-only"
+          readOnly
+          open={panelOpen.value}
+          itemCount={danmakuItems.value.length}
+          onClose={() => showPanel(null)}
+        />}
       </div>
       )
     }

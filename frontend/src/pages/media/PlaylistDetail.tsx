@@ -1,5 +1,5 @@
 import { hasMediaArtwork } from "~/utils/mediaArtwork"
-import { useMediaTracks } from "~/components/player/useMediaTracks"
+import { mediaTrackPolicy, useMediaTracks } from "~/components/player/useMediaTracks"
 import { computed, defineComponent, nextTick, onMounted, onUnmounted, ref, watch } from "vue"
 import { useRoute, useRouter } from "vue-router"
 import { UiButton, UiEmpty, UiIcon, UiTag, confirm, toast } from "~/ui"
@@ -7,8 +7,10 @@ import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Delete, VideoPlay } from "~/
 import {
   mediaBatchStates,
   mediaGetPlaylist,
+  mediaGetItem,
   mediaGetState,
   mediaImageLink,
+  mediaItemStreamLink,
   mediaListItemFiles,
   mediaListItemFileStates,
   mediaRemovePlaylistItem,
@@ -52,7 +54,7 @@ export default defineComponent({
     const route = useRoute()
     const router = useRouter()
     const settings = useSettingsStore()
-    const externalPlayers = computed(() => parseExternalPlayers(settings.get("media_external_players")))
+    const externalPlayers = computed(() => mediaTrackPolicy(playbackItem.value).restricted ? [] : parseExternalPlayers(settings.get("media_external_players")))
 
     const playlist = ref<MediaPlaylistDetail | null>(null)
     const loading = ref(true)
@@ -79,7 +81,8 @@ export default defineComponent({
 
     /** 正在播的条目 id；用 id 而不是下标 —— 重排/移出会让下标漂移。 */
     const playingItemId = ref(0)
-    const { loadSubtitles, loadDanmaku, subtitleTracks, danmakuItems, clearTracks } = useMediaTracks(playingItemId)
+    const { loadTracks, loadDanmaku, subtitleTracks, danmakuItems, clearTracks } = useMediaTracks(playingItemId)
+    const playbackItem = ref<MediaItem | null>(null)
     const watchedFiles = new Set<number>()
     const positions = ref<Record<number, number>>({})
     let generation = 0
@@ -159,10 +162,10 @@ export default defineComponent({
      * `MediaPlayer` 把空串渲染成 `poster={undefined}`，所以既不会发请求，也不会有破图。
      */
     const playerPoster = computed(() => {
-      const active = playingItem.value
+      const active = playbackItem.value
       if (!active || active.additional_read_only && active.poster_available !== true) return ""
       if (hasMediaArtwork(active)) return mediaImageLink(active.id)
-      if (active.additional_read_only || active.poster_available !== undefined) return ""
+      if (mediaTrackPolicy(active).restricted || active.poster_available !== undefined) return ""
       const file = playingFiles.value[filePos.value]
       if (!file || !settings.getBool("thumb_enable")) return ""
       const edge = settings.getNumber("thumb_max_size", 320)
@@ -205,6 +208,7 @@ export default defineComponent({
     }
 
     onMounted(() => void load())
+    watch(() => user.token, () => { if (mediaTrackPolicy(playbackItem.value).restricted) closePlayer() })
     watch(playlistId, () => {
       byTitle.value = true
       closePlayer()
@@ -222,6 +226,7 @@ export default defineComponent({
       const ticket = ++generation
       opening.value = true
       switching.value = true
+      clearTracks()
       try {
         let filesResp = await mediaListItemFiles(target.id)
         while (generation === ticket && filesResp.code === 200 && !filesResp.data?.length) {
@@ -235,14 +240,26 @@ export default defineComponent({
           filesResp = await mediaListItemFiles(target.id)
         }
         if (generation !== ticket) return
-        const [stateResp, progress] = await Promise.all([
+        const [stateResp, progress, meta] = await Promise.all([
           mediaGetState(target.id),
           mediaListItemFileStates(target.id),
+          mediaGetItem(target.id),
         ])
         if (generation !== ticket) return
+        const latest = meta.code === 200 ? meta.data : null
+        if (!latest || latest.id !== target.id ||
+          target.content_protected && !latest.content_protected ||
+          target.additional_read_only && !latest.additional_read_only ||
+          latest.additional_read_only && !user.isLogin) {
+          closePlayer()
+          toast.error(t("media.play_failed"))
+          return
+        }
+        const policy = mediaTrackPolicy(latest)
         const files = filesResp.code === 200
           ? [...(filesResp.data ?? [])].sort((a, b) => compareNatural(a.path, b.path)) : []
         if (files.length === 0) {
+          if (policy.restricted || mediaTrackPolicy(playbackItem.value).restricted) closePlayer()
           toast.warning(t("media.no_files"))
           return
         }
@@ -252,7 +269,8 @@ export default defineComponent({
         const file = files[safeFile]
         if (!file) return
         // 直链要现签（签名代理 /p/...）；拿不到 raw_url 时 rawLink 会退回 /d。
-        const link = await resolvePlayback(file.path)
+        const link = policy.restricted ? { code: 200, message: "", data: { url: mediaItemStreamLink(latest.id, file.path, true), sign: "" } }
+          : await resolvePlayback(file.path)
         if (generation !== ticket) return
         if (link.code !== 200 || !link.data) {
           toast.error(link.message || t("media.play_failed"))
@@ -263,9 +281,9 @@ export default defineComponent({
         positions.value = Object.fromEntries(entries.map(row => [row.file_id, row.position_seconds]))
         if (target.id !== playingItemId.value) watchedFiles.clear()
         for (const row of entries) if (row.watched) watchedFiles.add(row.file_id)
+        playbackItem.value = latest
         playingItemId.value = target.id
-        void loadSubtitles(file)
-        void loadDanmaku(file)
+        loadTracks(file, policy)
         playingFiles.value = files
         filePos.value = safeFile
         playerSrc.value = link.data.url
@@ -273,6 +291,8 @@ export default defineComponent({
         playerSign.value = link.data.sign ?? ""
         startAt.value = resumeSeconds(file.id, safeFile === 0, byFile, state?.progress_seconds ?? 0)
         playback.start({ itemId: target.id, fileId: file.id, startAt: startAt.value, path: file.path })
+      } catch {
+        if (ticket === generation) { if (mediaTrackPolicy(playbackItem.value).restricted) closePlayer(); toast.error(t("media.play_failed")) }
       } finally {
         opening.value = false
         // 新播放器挂载完再放行进度；提前放行会把旧播放器卸载时的那次 emit 记到新条目上
@@ -287,6 +307,7 @@ export default defineComponent({
       clearTracks()
       playback.finish()
       playingItemId.value = 0
+      playbackItem.value = null
       playingFiles.value = []
       filePos.value = 0
       playerSrc.value = ""
@@ -386,7 +407,7 @@ export default defineComponent({
 
     return () => {
       const current = playlist.value
-      const active = playingItem.value
+      const active = playingItem.value && playbackItem.value
       const activeFile = playingFiles.value[filePos.value]
 
       return (
@@ -463,6 +484,8 @@ export default defineComponent({
               src={playerSrc.value}
               nextLabel={nextLabel.value}
               externalPlayers={externalPlayers.value}
+              restrictedSource={mediaTrackPolicy(active).restricted}
+              onSourceError={clearTracks}
               startAt={startAt.value}
               autoplay={true}
               poster={playerPoster.value}
@@ -480,7 +503,7 @@ export default defineComponent({
               fileId={activeFile?.id ?? 0}
               tracks={subtitleTracks.value}
               danmaku={danmakuItems.value}
-              onDanmakuSaved={() => activeFile && void loadDanmaku(activeFile)}
+              onDanmakuSaved={() => activeFile && !mediaTrackPolicy(active).restricted && void loadDanmaku(activeFile)}
               episodes={playingFiles.value.map(file => ({
                 path: file.path, name: file.path.split("/").pop() || file.path, size: file.size,
                 watched: watchedFiles.has(file.id), position: positions.value[file.id], duration: file.duration_seconds ?? 0,
@@ -502,12 +525,24 @@ export default defineComponent({
               refreshSource={async (seconds: number) => {
                 if (!activeFile || opening.value) return
                 const ticket = ++generation
-                const link = await resolvePlayback(activeFile.path).catch(() => null)
+                clearTracks()
+                const [meta, current] = await Promise.all([mediaGetItem(active.id), mediaListItemFiles(active.id)]).catch(() => [null, null] as const)
+                if (ticket !== generation) return false
+                const latest = meta?.code === 200 ? meta.data : null
+                if (!latest || latest.id !== active.id || current?.code !== 200 || !current.data?.some(row => row.id === activeFile.id && row.path === activeFile.path) ||
+                    active.content_protected && !latest.content_protected || active.additional_read_only && !latest.additional_read_only || latest.additional_read_only && !user.isLogin) {
+                  closePlayer(); toast.error(t("media.play_failed")); return false
+                }
+                const policy = mediaTrackPolicy(latest)
+                playbackItem.value = latest
+                const link = policy.restricted ? { data: { url: mediaItemStreamLink(latest.id, activeFile.path, true), sign: "" } }
+                  : await resolvePlayback(activeFile.path).catch(() => null)
                 if (ticket !== generation) return
                 if (!link?.data) { toast.error(t("media.play_failed")); return false }
                 startAt.value = Math.max(0, seconds)
                 playerSign.value = link.data.sign ?? ""
                 playerSrc.value = link.data.url
+                loadTracks(activeFile, policy)
                 return true
               }}
               onClose={closePlayer}

@@ -76,6 +76,7 @@ describe("附加根站内受限播放", () => {
     expect(player.find(".ol-player-external").exists()).toBe(false)
     stage.vm.$emit("error", "network", ["remux", "auto"])
     await nextTick()
+    expect(player.emitted("sourceError")).toHaveLength(1)
     expect(player.findAll(".ol-mediaplayer-problem-actions button")).toHaveLength(1)
     expect(player.findAll(".ol-mediaplayer-problem-actions button")[0]!.text()).toBe(t("media.retry"))
     await player.setProps({ restrictedSource: false })

@@ -25,6 +25,7 @@ export default defineComponent({
   name: "DanmakuPanel",
   props: {
     open: { type: Boolean, default: false },
+    readOnly: Boolean,
     itemId: { type: Number, default: 0 },
     filePath: { type: String, default: "" },
     /** 合并后实际渲染的弹幕条数（仅展示）。 */
@@ -44,7 +45,7 @@ export default defineComponent({
 
     async function pullOnline(save: boolean) {
       const input = pullInput.value.trim()
-      if (!input || pullBusy.value) return
+      if (props.readOnly || !input || pullBusy.value) return
       if (save && props.itemId <= 0) {
         pullError.value = t("global.danmaku_need_media")
         return
@@ -94,6 +95,7 @@ export default defineComponent({
     }
 
     function clearOnline() {
+      if (props.readOnly) return
       props.onOnline?.([])
       pullMessage.value = ""
       pullError.value = ""
@@ -101,6 +103,21 @@ export default defineComponent({
 
     return () => {
       if (!props.open) return null
+      // Published tracks expose only playback-local controls. A short panel
+      // also keeps the close and toggle controls usable in a phone playlist.
+      if (props.readOnly) return (
+        <div class="ol-danmaku-panel ol-danmaku-panel-readonly" role="dialog" aria-label={t("global.danmaku_settings")}>
+          <div class="ol-danmaku-panel-head">
+            <span>{t("global.danmaku_settings")}</span>
+            <button type="button" class="ol-danmaku-close" aria-label={t("media.settings_close")} onClick={() => props.onClose?.()}>×</button>
+          </div>
+          <label class="ol-danmaku-row">
+            <span>{t("global.danmaku_enabled")}</span>
+            <input type="checkbox" checked={danmakuSettings.enabled} onChange={e => { danmakuSettings.enabled = (e.target as HTMLInputElement).checked }} />
+            <small class="ol-danmaku-count">{t("global.danmaku_count", {count:props.itemCount})}</small>
+          </label>
+        </div>
+      )
       return (
         <div class="ol-danmaku-panel">
           <div class="ol-danmaku-panel-head">
