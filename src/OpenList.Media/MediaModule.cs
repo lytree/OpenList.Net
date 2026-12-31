@@ -78,6 +78,8 @@ public static class MediaModule
 
         services.AddSingleton(new OpenList.Media.Endpoints.ContentPublicationRuntime(false));
         services.AddSingleton<OpenList.Media.Endpoints.ContentPlaybackGrantStore>();
+        services.AddSingleton(new OpenList.Media.Endpoints.ProtectedJellyfinClientRuntime(false));
+        services.AddSingleton<OpenList.Media.Endpoints.ProtectedJellyfinDeviceGrantStore>();
         services.AddScoped<IMediaLibraryService, MediaLibraryService>();
         services.AddScoped<IMediaCatalogService, MediaCatalogService>();
         services.AddScoped<IMediaMetadataService, MediaMetadataService>();
