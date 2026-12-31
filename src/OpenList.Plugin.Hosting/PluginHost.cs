@@ -142,7 +142,8 @@ public sealed class PluginHost : IAsyncDisposable
         string Directory,
         PluginManifest? Manifest,
         string? ErrorCode = null,
-        string? ErrorMessage = null);
+        string? ErrorMessage = null,
+        string? RegisteredId = null);
 
     private readonly PluginHostOptions _options;
     private readonly PluginStateStore _stateStore;
@@ -199,10 +200,18 @@ public sealed class PluginHost : IAsyncDisposable
             _diagnostics.Clear();
             _pending.Clear();
 
-            // 先处理上次卸载留下的待删除包目录（已加载程序集释放后再删）。
-            PluginPendingDeletions.Process(_options);
+            // Never process pending deletions or revive previously disabled
+            // packages when the state ledger cannot be read.
+            PluginStateDocument state;
+            try { state = _stateStore.Load(); }
+            catch (PluginHostException)
+            {
+                _diagnostics.Add(new PluginDiagnostic("state.unavailable", "插件状态记录不可读取，插件保持停用；修复记录后重启。"));
+                _loadedOnce = true;
+                return;
+            }
 
-            var state = _stateStore.Load();
+            PluginPendingDeletions.Process(_options, state);
             var packages = DiscoverPackages(state, _diagnostics);
 
             // 预装插件优先按 ID 分组；外部安装包按状态指向的版本。
@@ -216,7 +225,7 @@ public sealed class PluginHost : IAsyncDisposable
             foreach (var package in ordered)
             {
                 ct.ThrowIfCancellationRequested();
-                var id = package.Manifest?.Id ?? Path.GetFileName(package.Directory);
+                var id = package.Manifest?.Id ?? package.RegisteredId ?? Path.GetFileName(package.Directory);
                 if (_pending.Any(d => string.Equals(d.Id, id, StringComparison.OrdinalIgnoreCase)) ||
                     _loaded.ContainsKey(id))
                     continue;
@@ -228,7 +237,7 @@ public sealed class PluginHost : IAsyncDisposable
                         Id = id,
                         Name = package.Manifest?.ResolveDisplayName() ?? id,
                         Source = package.Source,
-                        Official = _options.OfficialPluginIds.Contains(id),
+                        Official = package.Source == "preinstalled",
                         Status = package.ErrorCode == "missingPackage"
                             ? PluginRuntimeStatus.MissingPackage
                             : PluginRuntimeStatus.LoadError,
@@ -239,7 +248,7 @@ public sealed class PluginHost : IAsyncDisposable
                 }
 
                 var manifest = package.Manifest;
-                var official = package.Source == "preinstalled" || _options.OfficialPluginIds.Contains(manifest.Id);
+                var official = package.Source == "preinstalled";
                 state.Plugins.TryGetValue(manifest.Id, out var entry);
                 var enabled = entry?.Enabled ?? true;
 
@@ -515,9 +524,12 @@ public sealed class PluginHost : IAsyncDisposable
     private List<string> InstalledVersionsFor(string pluginId)
     {
         var versions = new List<string>();
+        if (!PluginManifestValidator.IsValidPluginId(pluginId)) return versions;
         var dir = Path.Combine(_options.DataDirectory, "packages", pluginId);
-        if (Directory.Exists(dir))
-            versions.AddRange(Directory.EnumerateDirectories(dir).Select(Path.GetFileName).Where(v => !string.IsNullOrEmpty(v))!);
+        if (Directory.Exists(dir) && SafePackageTree(dir))
+            versions.AddRange(Directory.EnumerateDirectories(dir)
+                .Where(SafePackageTree).Select(Path.GetFileName)
+                .Where(v => PluginSemVer.TryParse(v, out _))!);
         versions.AddRange(DiscoverPreinstalledManifests()
             .Where(p => p.Manifest is not null && string.Equals(p.Manifest.Id, pluginId, StringComparison.OrdinalIgnoreCase))
             .Select(p => p.Manifest!.Version));
@@ -557,32 +569,33 @@ public sealed class PluginHost : IAsyncDisposable
         {
             foreach (var (id, entry) in state.Plugins)
             {
+                if (!PluginManifestValidator.IsValidPluginId(id)) continue;
                 var version = entry.DesiredVersion;
                 if (string.IsNullOrWhiteSpace(version))
                 {
                     if (entry.PendingVersion is null && entry.ActiveVersion is null)
                     {
                         result.Add(new PackageCandidate("external", Path.Combine(_options.DataDirectory, "packages", id),
-                            null, "missingPackage", "尚未安装可加载的版本。"));
+                            null, "missingPackage", "尚未安装可加载的版本。", id));
                         continue;
                     }
                     version = entry.PendingVersion ?? entry.ActiveVersion;
                 }
 
                 // 若外部安装目录不存在同名插件（可能已被卸载或仅保留设置），跳过。
-                var dir = Path.Combine(_options.DataDirectory, "packages", id, version!);
+                if (!TryResolvePackageDir(id, version, out var dir)) continue;
                 var manifestPath = Path.Combine(dir, "plugin.json");
                 if (!File.Exists(manifestPath))
                 {
                     if (entry.Enabled)
                         result.Add(new PackageCandidate("external", dir, null, "missingPackage",
-                            $"版本目录 {version} 缺少 plugin.json。"));
+                            $"版本目录 {version} 缺少 plugin.json。", id));
                     continue;
                 }
-                var manifest = TryReadManifest(manifestPath, dir, diagnostics);
+                var manifest = TryReadExternalManifest(id, version!, dir, diagnostics);
                 result.Add(new PackageCandidate("external", dir, manifest,
                     manifest is null ? "manifest.invalid" : null,
-                    manifest is null ? "plugin.json 无法解析。" : null));
+                    manifest is null ? "plugin.json 无法解析。" : null, id));
             }
         }
         else
@@ -591,12 +604,11 @@ public sealed class PluginHost : IAsyncDisposable
             foreach (var (id, entry) in state.Plugins)
             {
                 var version = entry.DesiredVersion ?? entry.PendingVersion ?? entry.ActiveVersion;
-                if (string.IsNullOrWhiteSpace(version)) continue;
-                var dir = Path.Combine(_options.DataDirectory, "packages", id, version!);
+                if (!TryResolvePackageDir(id, version, out var dir)) continue;
                 var manifestPath = Path.Combine(dir, "plugin.json");
                 if (File.Exists(manifestPath))
                 {
-                    var manifest = TryReadManifest(manifestPath, dir, diagnostics);
+                    var manifest = TryReadExternalManifest(id, version!, dir, diagnostics);
                     if (manifest is not null)
                     {
                         result.Add(new PackageCandidate("external", dir, manifest));
@@ -640,6 +652,7 @@ public sealed class PluginHost : IAsyncDisposable
         if (depth > 3) yield break;
         foreach (var dir in Directory.EnumerateDirectories(root))
         {
+            if (!SafePackageTree(dir)) continue;
             if (File.Exists(Path.Combine(dir, "plugin.json")))
             {
                 yield return dir;
@@ -650,11 +663,44 @@ public sealed class PluginHost : IAsyncDisposable
         }
     }
 
+    private static bool SafePackageTree(string path)
+    {
+        try { return !Directory.Exists(path) || (File.GetAttributes(path) & FileAttributes.ReparsePoint) == 0; }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException) { return false; }
+    }
+
+    private bool TryResolvePackageDir(string id, string? version, out string dir)
+    {
+        dir = string.Empty;
+        if (!PluginManifestValidator.IsValidPluginId(id) || !PluginSemVer.TryParse(version, out _)) return false;
+        var root = Path.Combine(_options.DataDirectory, "packages");
+        var package = Path.Combine(root, id);
+        dir = Path.Combine(package, version!);
+        return SafePackageTree(root) && SafePackageTree(package) && SafePackageTree(dir);
+    }
+
+    private PluginManifest? TryReadExternalManifest(string id, string version, string dir, List<PluginDiagnostic> diagnostics)
+    {
+        var manifest = TryReadManifest(Path.Combine(dir, "plugin.json"), dir, diagnostics);
+        if (manifest is not null && (!string.Equals(manifest.Id, id, StringComparison.Ordinal) ||
+                                     !string.Equals(manifest.Version, version, StringComparison.Ordinal)))
+        {
+            diagnostics.Add(new PluginDiagnostic("manifest.identityMismatch", "安装记录与包清单的身份或版本不一致，已拒绝加载。"));
+            return null;
+        }
+        return manifest;
+    }
+
     private PluginManifest? TryReadManifest(string manifestPath, string dir, List<PluginDiagnostic> diagnostics)
     {
         try
         {
             var info = new FileInfo(manifestPath);
+            if ((info.Attributes & FileAttributes.ReparsePoint) != 0)
+            {
+                diagnostics.Add(new PluginDiagnostic("manifest.path", "插件清单不允许链接。"));
+                return null;
+            }
             if (info.Length > _options.MaxManifestBytes)
             {
                 diagnostics.Add(new PluginDiagnostic("manifest.tooLarge", "plugin.json 超过大小上限。"));
@@ -667,9 +713,11 @@ public sealed class PluginHost : IAsyncDisposable
                 ReadCommentHandling = System.Text.Json.JsonCommentHandling.Skip,
                 AllowTrailingCommas = true,
             });
-            if (manifest is null)
+            var issues = PluginManifestValidator.ValidateStructure(manifest);
+            if (issues.Any(i => i.IsError))
             {
-                diagnostics.Add(new PluginDiagnostic("manifest.invalid", "plugin.json 为空。"));
+                diagnostics.Add(new PluginDiagnostic("manifest.invalid", "plugin.json 结构不合法：" +
+                    string.Join(" ", issues.Where(i => i.IsError).Select(i => i.Message))));
                 return null;
             }
             return manifest;
@@ -693,6 +741,7 @@ public sealed class PluginHost : IAsyncDisposable
         }
         foreach (var pending in _pending)
         {
+            if (pending.Source == "external" && !state.Plugins.ContainsKey(pending.Id)) continue;
             if (!byId.ContainsKey(pending.Id)) byId[pending.Id] = RefreshDetachedDescriptor(pending, state);
         }
         // 状态里刚确认、宿主尚未加载过的新插件需要从包目录读取清单用于展示。
@@ -700,18 +749,17 @@ public sealed class PluginHost : IAsyncDisposable
         {
             if (byId.ContainsKey(id)) continue;
             var version = entry.DesiredVersion ?? entry.PendingVersion ?? entry.ActiveVersion;
-            if (string.IsNullOrWhiteSpace(version)) continue;
-            var dir = Path.Combine(_options.DataDirectory, "packages", id, version);
+            if (!TryResolvePackageDir(id, version, out var dir)) continue;
             var manifestPath = Path.Combine(dir, "plugin.json");
             if (!File.Exists(manifestPath)) continue;
-            var manifest = TryReadManifest(manifestPath, dir, new List<PluginDiagnostic>());
+            var manifest = TryReadExternalManifest(id, version!, dir, new List<PluginDiagnostic>());
             if (manifest is null) continue;
             var status = !entry.Enabled
                 ? PluginRuntimeStatus.Disabled
                 : _options.SkipExternal
                     ? PluginRuntimeStatus.Skipped
                     : PluginRuntimeStatus.PendingRestart;
-            byId[id] = BuildDescriptor(manifest, "external", _options.OfficialPluginIds.Contains(manifest.Id),
+            byId[id] = BuildDescriptor(manifest, "external", false,
                 entry.Enabled, null, state, status,
                 status == PluginRuntimeStatus.Skipped ? "skipped.external" : null,
                 status == PluginRuntimeStatus.Skipped ? "已通过启动配置跳过外部安装插件。" : null, dir);
@@ -725,9 +773,10 @@ public sealed class PluginHost : IAsyncDisposable
     {
         // 以当前状态重新计算 Enabled / 待生效版本 / 是否需重启；已加载版本保持不变。
         state.Plugins.TryGetValue(original.Id, out var entry);
-        var enabled = entry?.Enabled ?? true;
+        var removed = original.Source == "external" && entry is null;
+        var enabled = !removed && (entry?.Enabled ?? true);
         var pending = entry?.PendingVersion;
-        var requiresRestart = entry is not null &&
+        var requiresRestart = removed || entry is not null &&
                               ((!entry.Enabled) ||
                                (entry.PendingVersion is not null &&
                                 !string.Equals(entry.PendingVersion, original.ActiveVersion, StringComparison.OrdinalIgnoreCase)) ||
@@ -802,11 +851,12 @@ public sealed class PluginHost : IAsyncDisposable
     public PluginInvocationContext CreateInvocationContext(string pluginId, string? instanceId, CancellationToken ct = default)
     {
         var normalized = PluginSettingsStore.NormalizeInstanceId(instanceId);
+        var snapshot = _settingsStore.GetSnapshot(pluginId, normalized);
         return new PluginInvocationContext
         {
             InstanceId = normalized,
-            Settings = _settingsStore.GetRawValues(pluginId, normalized),
-            ConfigurationRevision = _settingsStore.GetRevision(pluginId, normalized),
+            Settings = snapshot.Values,
+            ConfigurationRevision = snapshot.Revision,
             CancellationToken = ct,
         };
     }
@@ -835,13 +885,16 @@ public sealed class PluginHost : IAsyncDisposable
         var state = _stateStore.Load();
         foreach (var (id, entry) in state.Plugins)
         {
+            if (!PluginManifestValidator.IsValidPluginId(id)) continue;
             var packagesDir = Path.Combine(_options.DataDirectory, "packages", id);
-            if (!Directory.Exists(packagesDir)) continue;
+            if (!Directory.Exists(packagesDir) || !SafePackageTree(packagesDir)) continue;
             foreach (var versionDir in Directory.EnumerateDirectories(packagesDir))
             {
-                var manifestPath = Path.Combine(versionDir, "plugin.json");
+                var version = Path.GetFileName(versionDir);
+                if (!TryResolvePackageDir(id, version, out var verifiedDir)) continue;
+                var manifestPath = Path.Combine(verifiedDir, "plugin.json");
                 if (!File.Exists(manifestPath)) continue;
-                var manifest = TryReadManifest(manifestPath, versionDir, diagnostics);
+                var manifest = TryReadExternalManifest(id, version, verifiedDir, diagnostics);
                 if (manifest is not null) result.Add(manifest);
             }
         }

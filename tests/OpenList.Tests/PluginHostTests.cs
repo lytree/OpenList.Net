@@ -663,9 +663,10 @@ public class PluginHostTests
 
             // 重新启用，然后卸载。
             var installer = NewInstaller(host, out var state, out _);
-            var enablePreview = installer.PreviewAction("external.sample", "enable");
+            var enablePreview = installer.PreviewAction("external.sample", "enable", "1.0.1");
             installer.ConfirmAction(enablePreview.PreviewId, "req-enable-1");
             await Assert.That(state.Load().Plugins["external.sample"].Enabled).IsTrue();
+            await Assert.That(state.Load().Plugins["external.sample"].DesiredVersion).IsEqualTo("1.0.1");
 
             var uninstallPreview = installer.PreviewAction("external.sample", "uninstall");
             var uninstalled = installer.ConfirmAction(uninstallPreview.PreviewId, "req-uninstall-1");
@@ -741,6 +742,176 @@ public class PluginHostTests
         try { installer.PreviewAction("official.readonly-storage", "uninstall"); }
         catch (PluginHostException ex) { preinstalledUninstall = ex.Code == PluginHostErrorCode.Conflict; }
         await Assert.That(preinstalledUninstall).IsTrue();
+    }
+
+
+    [Test]
+    public async Task Plugin_Package_Rejects_Pathlike_Versions_Device_Names_And_Malformed_Manifest()
+    {
+        using var ws = new TempWorkspace();
+        await using var host = ws.NewHost(o => o.OfficialPluginIds.Add("official.claimed"));
+        await host.LoadAsync();
+        var installer = NewInstaller(host, out var state, out _);
+
+        foreach (var version in new[] { "1.0.0+../../escape", "1.0.0-../bad", "1.0.0-01", "01.0.0", "1.0.0+", "1.0.0-abc..x", "1.0.0 " })
+        {
+            await Assert.That(PluginSemVer.TryParse(version, out _)).IsFalse();
+            var preview = await PreviewZipAsync(installer, BuildPluginZip(
+                BuildStorageManifest("external.bad", version, "sample"), ReadOnlyAssembly));
+            await Assert.That(preview.Valid).IsFalse();
+            await Assert.That(preview.Issues.Any(i => i.Code == "manifest.version")).IsTrue();
+        }
+        await Assert.That(PluginSemVer.TryParse("1.0.0-beta.2+build.01", out _)).IsTrue();
+        await Assert.That(PluginSemVer.Parse("1.0.0-999999999999").CompareTo(PluginSemVer.Parse("1.0.0-1000000000000"))).IsLessThan(0);
+
+        var manifest = BuildStorageManifest("external.good", "1.0.0", "sample");
+        foreach (var entries in new (string Name, byte[] Content)[][]
+        {
+            [("NUL.txt", [1])],
+            [("nested/COM1.dll", [1])],
+            [("folder", [1]), ("FOLDER/child.txt", [1])],
+            [("folder/child.txt", [1]), ("folder", [1])],
+            [("folder/", []), ("FOLDER", [1])],
+        })
+        {
+            var zip = BuildZip(new (string, byte[])[]
+                { ("plugin.json", Utf8(manifest)), (ReadOnlyAssembly, SampleAssembly(ReadOnlyAssembly)) }.Concat(entries).ToArray());
+            var preview = await PreviewZipAsync(installer, zip);
+            await Assert.That(preview.Valid).IsFalse();
+            await Assert.That(preview.Issues.Any(i => i.Code is "package.path" or "package.duplicatePath")).IsTrue();
+        }
+
+        var corrupted = JsonSerializer.Deserialize<PluginManifest>(manifest,
+            new JsonSerializerOptions { PropertyNameCaseInsensitive = true })!;
+        corrupted.DisplayName = null!;
+        corrupted.Capabilities = [null!];
+        corrupted.Settings = [null!];
+        var malformed = await PreviewZipAsync(installer, BuildPluginZip(
+            JsonSerializer.Serialize(corrupted, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase }), ReadOnlyAssembly));
+        await Assert.That(malformed.Valid).IsFalse();
+        await Assert.That(malformed.Issues.Any(i => i.Code == "capability.invalid")).IsTrue();
+
+        var fakeOfficial = await PreviewZipAsync(installer, BuildPluginZip(
+            BuildStorageManifest("official.claimed", "1.0.0", "tmdb", legacyAliases: ["tmdb"]), ReadOnlyAssembly));
+        await Assert.That(fakeOfficial.Valid).IsFalse();
+        await Assert.That(fakeOfficial.Official).IsFalse();
+        await Assert.That(fakeOfficial.Issues.Any(i => i.Code == "compat.officialId")).IsTrue();
+        await Assert.That(fakeOfficial.Issues.Any(i => i.Code == "compat.reserved")).IsTrue();
+        await Assert.That(fakeOfficial.Issues.Any(i => i.Code == "compat.alias")).IsTrue();
+        await Assert.That(state.Load().Plugins.Count).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task Plugin_Install_And_Actions_Bind_Session_Reviewed_State_And_Exact_Receipt()
+    {
+        using var ws = new TempWorkspace();
+        await using var host = ws.NewHost();
+        await host.LoadAsync();
+        var installer = NewInstaller(host, out var state, out _);
+        var zip = BuildPluginZip(BuildStorageManifest("external.session", "1.0.0", "session-sample"), ReadOnlyAssembly);
+
+        async Task<PluginInstallPreview> MakePreview(string actor)
+        {
+            await using var stream = new MemoryStream(zip);
+            return await installer.CreateInstallPreviewAsync(stream, zip.Length, actor: actor);
+        }
+        async Task ExpectError(Func<Task> action, PluginHostErrorCode expected)
+        {
+            PluginHostErrorCode? found = null;
+            try { await action(); }
+            catch (PluginHostException ex) { found = ex.Code; }
+            await Assert.That(found).IsEqualTo(expected);
+        }
+        var preview = await MakePreview("session-a");
+        var stale = await MakePreview("session-a");
+        await ExpectError(() => installer.ConfirmInstallAsync("../outside", "path-id", actor: "session-a"), PluginHostErrorCode.NotFound);
+        await ExpectError(() => installer.ConfirmInstallAsync(preview.PreviewId, "cross-session", actor: "session-b"), PluginHostErrorCode.NotFound);
+        await ExpectError(() => installer.ConfirmInstallAsync(preview.PreviewId, null, actor: "session-a"), PluginHostErrorCode.InvalidRequest);
+        await Assert.That(state.Load().Plugins.Count).IsEqualTo(0);
+
+        var outcomes = await Task.WhenAll(
+            installer.ConfirmInstallAsync(preview.PreviewId, "same-request", actor: "session-a"),
+            installer.ConfirmInstallAsync(preview.PreviewId, "same-request", actor: "session-a"));
+        await Assert.That(outcomes.All(r => r.PluginId == "external.session" && r.Version == "1.0.0")).IsTrue();
+        await Assert.That(state.Load().Plugins.Count).IsEqualTo(1);
+        await ExpectError(() => installer.ConfirmInstallAsync(stale.PreviewId, "stale-install", actor: "session-a"), PluginHostErrorCode.Conflict);
+        await ExpectError(() => installer.ConfirmInstallAsync(preview.PreviewId, "same-request", actor: "session-b"), PluginHostErrorCode.Conflict);
+
+        var disable = installer.PreviewAction("external.session", "disable", actor: "session-a");
+        var staleDisable = installer.PreviewAction("external.session", "disable", actor: "session-a");
+        Task Confirm(string id, string request, string plugin, string action, string actor) =>
+            Task.Run(() => installer.ConfirmAction(id, request, plugin, action, actor));
+        await ExpectError(() => Confirm(disable.PreviewId, "wrong-owner", "external.session", "disable", "session-b"), PluginHostErrorCode.NotFound);
+        await ExpectError(() => Confirm(disable.PreviewId, "wrong-action", "external.session", "uninstall", "session-a"), PluginHostErrorCode.Conflict);
+        await ExpectError(() => Confirm(disable.PreviewId, "wrong-plugin", "external.other", "disable", "session-a"), PluginHostErrorCode.NotFound);
+        await Assert.That(state.Load().Plugins["external.session"].Enabled).IsTrue();
+        await Confirm(disable.PreviewId, "disable-owned", "external.session", "disable", "session-a");
+        await ExpectError(() => Confirm(disable.PreviewId, "disable-owned", "external.other", "disable", "session-a"), PluginHostErrorCode.NotFound);
+        await ExpectError(() => Confirm(disable.PreviewId, "disable-owned", "external.session", "uninstall", "session-a"), PluginHostErrorCode.Conflict);
+        await ExpectError(() => Confirm(staleDisable.PreviewId, "stale-disable", "external.session", "disable", "session-a"), PluginHostErrorCode.Conflict);
+        await Assert.That(state.Load().Plugins["external.session"].Enabled).IsFalse();
+        var replay = installer.ConfirmAction(disable.PreviewId, "disable-owned", "external.session", "disable", "session-a");
+        await Assert.That(replay.Action).IsEqualTo("disable");
+    }
+
+    [Test]
+    public async Task Plugin_Rejects_Mismatched_Installed_Identity_And_Corrupt_Ledgers_Without_Overwriting()
+    {
+        using var ws = new TempWorkspace();
+        ws.InstallPreinstalledSample("official.readonly-storage", "readonly-storage", ReadOnlyAssembly);
+        await using (var host = ws.NewHost())
+        {
+            await host.LoadAsync();
+            var installer = NewInstaller(host, out _, out _);
+            var zip = BuildPluginZip(BuildStorageManifest("external.identity", "1.0.0", "identity-sample"), ReadOnlyAssembly);
+            var preview = await PreviewZipAsync(installer, zip);
+            await installer.ConfirmInstallAsync(preview.PreviewId, "identity-install");
+            var disable = installer.PreviewAction("official.readonly-storage", "disable");
+            installer.ConfirmAction(disable.PreviewId, "official-disable");
+        }
+        var package = Path.Combine(ws.DataDir, "packages", "external.identity", "1.0.0");
+        await File.WriteAllTextAsync(Path.Combine(package, "plugin.json"),
+            BuildStorageManifest("external.identity", "1.0.9", "identity-sample"));
+        await using (var host = ws.NewHost())
+        {
+            await host.LoadAsync();
+            await Assert.That(host.StorageProviders.Count).IsEqualTo(0);
+            await Assert.That(host.Diagnostics.Any(d => d.Code == "manifest.identityMismatch")).IsTrue();
+            await Assert.That(host.Describe().Single(d => d.Id == "external.identity").Status).IsEqualTo(PluginRuntimeStatus.LoadError);
+        }
+
+        var sentinel = Path.Combine(ws.DataDir, "packages", "external.identity", "retain.txt");
+        await File.WriteAllTextAsync(sentinel, "retain this synthetic file");
+        PluginPendingDeletions.Enqueue(ws.DataDir, Path.GetDirectoryName(sentinel)!);
+        var ledger = Path.Combine(ws.DataDir, "plugins-state.json");
+        await File.WriteAllTextAsync(ledger, "{ broken");
+        var original = await File.ReadAllBytesAsync(ledger);
+        await using (var host = ws.NewHost())
+        {
+            await host.LoadAsync();
+            await Assert.That(host.StorageProviders.Count).IsEqualTo(0);
+            await Assert.That(host.Diagnostics.Any(d => d.Code == "state.unavailable")).IsTrue();
+            await Assert.That(File.Exists(sentinel)).IsTrue();
+            await Assert.That((await File.ReadAllBytesAsync(ledger)).SequenceEqual(original)).IsTrue();
+        }
+
+        var options = ws.Options();
+        var settingDir = Path.Combine(ws.DataDir, "settings", "external.identity");
+        Directory.CreateDirectory(settingDir);
+        var settingFile = Path.Combine(settingDir, "default.json");
+        await File.WriteAllTextAsync(settingFile, "{broken");
+        var settingBytes = await File.ReadAllBytesAsync(settingFile);
+        var settings = new PluginSettingsStore(options);
+        var rejected = false;
+        try
+        {
+            await settings.SaveAsync("external.identity", "default",
+                new PluginManifest { Id = "external.identity", Settings = [new PluginSettingField { Key = "note" }] },
+                Dict(("note", Json("overwrite"))), 0);
+        }
+        catch (PluginHostException ex) { rejected = ex.Code == PluginHostErrorCode.Unavailable; }
+        await Assert.That(rejected).IsTrue();
+        await Assert.That((await File.ReadAllBytesAsync(settingFile)).SequenceEqual(settingBytes)).IsTrue();
     }
 
     // ---------- 实例配置 ----------

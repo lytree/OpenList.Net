@@ -87,7 +87,12 @@ public sealed class PluginInstaller
         Converters = { new JsonStringEnumConverter() },
     };
 
-    private sealed record ActionPreviewRecord(PluginActionPreview Preview, DateTimeOffset ExpiresAt);
+    private sealed record InstallPreviewRecord(PluginInstallPreview Preview, string Actor, string StateStamp);
+    private sealed record ActionPreviewRecord(PluginActionPreview Preview, DateTimeOffset ExpiresAt, string Actor, string StateStamp);
+
+    // Serialize all lifecycle confirmations and the snapshot portions of
+    // previews; another request may not consume or change a reviewed plan.
+    private readonly SemaphoreSlim _mutationGate = new(1, 1);
 
     private readonly PluginHost _host;
     private readonly PluginHostOptions _options;
@@ -110,10 +115,9 @@ public sealed class PluginInstaller
     /// 预检结果与上传的包摘要绑定，确认时校验同一份内容。
     /// </summary>
     public async Task<PluginInstallPreview> CreateInstallPreviewAsync(
-        Stream packageStream, long? declaredLength, CancellationToken ct = default)
+        Stream packageStream, long? declaredLength, CancellationToken ct = default, string actor = "internal")
     {
         Directory.CreateDirectory(PreviewsDirectory);
-        CleanupExpiredPreviews();
 
         var previewId = Guid.NewGuid().ToString("N");
         var tempZip = Path.Combine(PreviewsDirectory, previewId + ".uploading");
@@ -137,12 +141,23 @@ public sealed class PluginInstaller
             _ = declaredLength;
 
             var inspection = await PluginPackageInspector.InspectAsync(tempZip, _options, ct);
-            var preview = BuildPreview(previewId, inspection, DateTimeOffset.UtcNow + _options.PreviewLifetime);
-            var zipPath = Path.Combine(PreviewsDirectory, previewId + ".zip");
-            File.Move(tempZip, zipPath, overwrite: true);
-            await File.WriteAllTextAsync(Path.Combine(PreviewsDirectory, previewId + ".json"),
-                JsonSerializer.Serialize(preview, Json), ct);
-            return preview;
+            await _mutationGate.WaitAsync(ct);
+            try
+            {
+                CleanupExpiredPreviews();
+                var preview = BuildPreview(previewId, inspection, DateTimeOffset.UtcNow + _options.PreviewLifetime);
+                var zipPath = Path.Combine(PreviewsDirectory, previewId + ".zip");
+                File.Move(tempZip, zipPath, overwrite: false);
+                var record = new InstallPreviewRecord(preview, actor, StateStamp(preview.PluginId));
+                try
+                {
+                    await File.WriteAllTextAsync(Path.Combine(PreviewsDirectory, previewId + ".json"),
+                        JsonSerializer.Serialize(record, Json), ct);
+                }
+                catch { TryDelete(zipPath); throw; }
+                return preview;
+            }
+            finally { _mutationGate.Release(); }
         }
         finally
         {
@@ -152,12 +167,20 @@ public sealed class PluginInstaller
 
     /// <summary>确认安装：使用与预检相同的包展开到独立版本目录并登记待生效版本。</summary>
     public async Task<PluginInstallConfirmation> ConfirmInstallAsync(
-        string previewId, string? requestId, CancellationToken ct = default)
+        string previewId, string? requestId, CancellationToken ct = default, string actor = "internal")
     {
-        if (string.IsNullOrWhiteSpace(previewId))
-            throw new PluginHostException(PluginHostErrorCode.InvalidRequest, "缺少 previewId。");
+        await _mutationGate.WaitAsync(ct);
+        try { return await ConfirmInstallCoreAsync(previewId, requestId, actor, ct); }
+        finally { _mutationGate.Release(); }
+    }
 
-        var fingerprint = "install:" + previewId;
+    private async Task<PluginInstallConfirmation> ConfirmInstallCoreAsync(
+        string previewId, string? requestId, string actor, CancellationToken ct)
+    {
+        if (!Guid.TryParseExact(previewId, "N", out _))
+            throw new PluginHostException(PluginHostErrorCode.NotFound, "安装预检不存在或已使用，请重新上传插件包。");
+        ValidateRequestId(requestId);
+        var fingerprint = "install:" + previewId + ":" + actor;
         if (!string.IsNullOrWhiteSpace(requestId))
         {
             var replay = _receipts.TryReplay(requestId, fingerprint);
@@ -168,8 +191,16 @@ public sealed class PluginInstaller
         var zipPath = Path.Combine(PreviewsDirectory, previewId + ".zip");
         if (!File.Exists(metaPath) || !File.Exists(zipPath))
             throw new PluginHostException(PluginHostErrorCode.NotFound, "安装预检不存在或已使用，请重新上传插件包。");
-        var preview = JsonSerializer.Deserialize<PluginInstallPreview>(await File.ReadAllTextAsync(metaPath, ct), Json)
-                      ?? throw new PluginHostException(PluginHostErrorCode.NotFound, "安装预检损坏，请重新上传插件包。");
+        InstallPreviewRecord? record;
+        try { record = JsonSerializer.Deserialize<InstallPreviewRecord>(await File.ReadAllTextAsync(metaPath, ct), Json); }
+        catch (JsonException) { record = null; }
+        if (record?.Preview is not { } preview || preview.PreviewId != previewId ||
+            !string.Equals(record.Actor, actor, StringComparison.Ordinal))
+            throw new PluginHostException(PluginHostErrorCode.NotFound, "安装预检不存在或不属于当前会话。");
+        if (!preview.Valid)
+            throw new PluginHostException(PluginHostErrorCode.Conflict, "未通过预检的包不能确认安装。");
+        if (!string.Equals(record.StateStamp, StateStamp(preview.PluginId), StringComparison.Ordinal))
+            throw new PluginHostException(PluginHostErrorCode.Conflict, "插件状态已改变，请重新预检。");
         if (preview.ExpiresAt <= DateTimeOffset.UtcNow)
             throw new PluginHostException(PluginHostErrorCode.Conflict, "安装预检已过期，请重新上传插件包。");
 
@@ -186,8 +217,14 @@ public sealed class PluginInstaller
         }
 
         var manifest = inspection.Manifest!;
+        if (!string.Equals(manifest.Id, preview.PluginId, StringComparison.Ordinal) ||
+            !string.Equals(manifest.Version, preview.Version, StringComparison.Ordinal))
+            throw new PluginHostException(PluginHostErrorCode.Conflict, "插件身份与预检不一致。");
         var packagesDir = Path.Combine(_options.DataDirectory, "packages", manifest.Id);
         var finalDir = Path.Combine(packagesDir, manifest.Version);
+        var packageRoot = Path.GetDirectoryName(packagesDir)!;
+        if (HasReparsePoint(packageRoot) || HasReparsePoint(packagesDir))
+            throw new PluginHostException(PluginHostErrorCode.Conflict, "插件安装目录不允许链接。");
         Directory.CreateDirectory(packagesDir);
         if (Directory.Exists(finalDir))
             throw new PluginHostException(PluginHostErrorCode.Conflict, $"版本 {manifest.Version} 已安装。");
@@ -196,6 +233,9 @@ public sealed class PluginInstaller
         try
         {
             await PluginPackageInspector.ExtractAsync(zipPath, staging, _options, ct);
+            if (!string.Equals(await PluginPackageInspector.ComputeSha256Async(zipPath, ct),
+                preview.PackageSha256, StringComparison.OrdinalIgnoreCase))
+                throw new PluginHostException(PluginHostErrorCode.Conflict, "展开期间插件包内容已改变，请重新预检。");
             Directory.Move(staging, finalDir);
         }
         catch
@@ -242,7 +282,14 @@ public sealed class PluginInstaller
     }
 
     /// <summary>启停 / 回退 / 卸载的第一步：校验并返回影响预览。</summary>
-    public PluginActionPreview PreviewAction(string pluginId, string action, string? version = null)
+    public PluginActionPreview PreviewAction(string pluginId, string action, string? version = null, string actor = "internal")
+    {
+        _mutationGate.Wait();
+        try { return PreviewActionCore(pluginId, action, version, actor); }
+        finally { _mutationGate.Release(); }
+    }
+
+    private PluginActionPreview PreviewActionCore(string pluginId, string action, string? version, string actor)
     {
         action = (action ?? string.Empty).Trim().ToLowerInvariant();
         var descriptor = _host.Find(pluginId)
@@ -251,7 +298,7 @@ public sealed class PluginInstaller
         state.Plugins.TryGetValue(descriptor.Id, out var entry);
         var normalized = NormalizeAction(action);
 
-        string? fromVersion = descriptor.ActiveVersion ?? descriptor.DesiredVersion ?? descriptor.Version;
+        string? fromVersion = descriptor.DesiredVersion ?? descriptor.ActiveVersion ?? descriptor.Version;
         string? toVersion = null;
         var affects = new List<string>();
         var warnings = new List<string>();
@@ -259,16 +306,17 @@ public sealed class PluginInstaller
         switch (normalized)
         {
             case "enable":
-                if (entry is not null && entry.Enabled)
+                if (descriptor.Enabled)
                     throw new PluginHostException(PluginHostErrorCode.Conflict, "插件已处于启用状态。");
                 if (version is not null && !descriptor.InstalledVersions.Contains(version, StringComparer.OrdinalIgnoreCase))
                     throw new PluginHostException(PluginHostErrorCode.NotFound, $"版本 {version} 未安装。");
                 toVersion = version ?? descriptor.DesiredVersion ?? descriptor.Version;
+                RequireCompatibleVersion(descriptor, toVersion);
                 affects.Add($"启用后加载插件版本 {toVersion}。");
                 break;
 
             case "disable":
-                if (entry is not null && !entry.Enabled)
+                if (!descriptor.Enabled)
                     throw new PluginHostException(PluginHostErrorCode.Conflict, "插件已处于停用状态。");
                 affects.Add("停用后保留挂载配置、作品、关联与设置。");
                 affects.Add("插件提供的能力来源将标记不可用，相关写入暂停执行。");
@@ -284,16 +332,7 @@ public sealed class PluginInstaller
                     if (string.Equals(target, current, StringComparison.OrdinalIgnoreCase))
                         throw new PluginHostException(PluginHostErrorCode.Conflict, "目标版本已是当前版本。");
                     // 回退前核对目标版本兼容性。
-                    var manifest = _host.EnumerateKnownManifests().FirstOrDefault(m =>
-                        string.Equals(m.Id, descriptor.Id, StringComparison.OrdinalIgnoreCase) &&
-                        string.Equals(m.Version, target, StringComparison.OrdinalIgnoreCase));
-                    if (manifest is not null)
-                    {
-                        var issues = PluginManifestValidator.ValidateCompatibility(manifest, _options, descriptor.Source == "preinstalled");
-                        if (issues.Any(i => i.IsError))
-                            throw new PluginHostException(PluginHostErrorCode.Incompatible,
-                                "目标版本与当前宿主不兼容：" + string.Join("；", issues.Select(i => i.Message)));
-                    }
+                    RequireCompatibleVersion(descriptor, target);
                     toVersion = target;
                     affects.Add($"将版本从 {current} 回退到 {target}，重启后生效。");
                     affects.Add("回退保留元数据、配置与关联；旧版本可能无法读取新版本写入的数据格式。");
@@ -324,36 +363,57 @@ public sealed class PluginInstaller
             Affects = affects,
             Warnings = warnings,
         };
-        _actionPreviews[previewId] = new ActionPreviewRecord(preview, expiresAt);
+        _actionPreviews[previewId] = new ActionPreviewRecord(preview, expiresAt, actor, StateStamp(descriptor.Id));
         PruneActionPreviews();
         return preview;
     }
 
     /// <summary>启停 / 回退 / 卸载的第二步：凭影响预览确认提交。</summary>
-    public PluginActionConfirmation ConfirmAction(string previewId, string? requestId, string? expectedPluginId = null)
+    public PluginActionConfirmation ConfirmAction(string previewId, string? requestId, string? expectedPluginId = null,
+        string? expectedAction = null, string actor = "internal")
     {
-        if (string.IsNullOrWhiteSpace(previewId))
-            throw new PluginHostException(PluginHostErrorCode.InvalidRequest, "缺少 previewId。");
+        _mutationGate.Wait();
+        try { return ConfirmActionCore(previewId, requestId, expectedPluginId, expectedAction, actor); }
+        finally { _mutationGate.Release(); }
+    }
+
+    private PluginActionConfirmation ConfirmActionCore(string previewId, string? requestId, string? expectedPluginId,
+        string? expectedAction, string actor)
+    {
+        if (!Guid.TryParseExact(previewId, "N", out _))
+            throw new PluginHostException(PluginHostErrorCode.NotFound, "操作预览不存在或已过期，请重新发起。");
+        ValidateRequestId(requestId);
 
         // 回执重放：同 requestId + 同预览（由此确定同操作内容）。
-        var existing = _actionPreviews.TryGetValue(previewId, out var record) ? record.Preview : null;
-        if (existing is not null && !string.IsNullOrWhiteSpace(expectedPluginId) &&
-            !string.Equals(existing.PluginId, expectedPluginId, StringComparison.OrdinalIgnoreCase))
-            throw new PluginHostException(PluginHostErrorCode.NotFound, "操作预览不属于该插件。");
+        _actionPreviews.TryGetValue(previewId, out var record);
+        var existing = record?.Preview;
+        if (record is not null && !string.Equals(record.Actor, actor, StringComparison.Ordinal))
+            throw new PluginHostException(PluginHostErrorCode.NotFound, "操作预览不属于当前会话。");
+        if (existing is not null)
+            RequireActionMatches(existing.PluginId, existing.Action, expectedPluginId, expectedAction);
         // 预览 ID 与操作内容一一绑定（存于同一条预览记录），因此指纹只需预览 ID：
         // 预览消费后仍可按同一 requestId 重放，而同一 requestId 配不同预览视为不同内容。
-        var fingerprint = "action:" + previewId;
+        var fingerprint = "action:" + previewId + ":" + actor;
         if (!string.IsNullOrWhiteSpace(requestId))
         {
             var replay = _receipts.TryReplay(requestId, fingerprint);
-            if (replay is not null) return JsonSerializer.Deserialize<PluginActionConfirmation>(replay, Json)!;
+            if (replay is not null)
+            {
+                var replayed = JsonSerializer.Deserialize<PluginActionConfirmation>(replay, Json)!;
+                RequireActionMatches(replayed.PluginId, replayed.Action, expectedPluginId, expectedAction);
+                return replayed;
+            }
 
             // 没有预览也没有回执：若 requestId 曾用于别的预览，TryReplay 可能因指纹不同而冲突；
             // 这里直接按缺失处理。
         }
 
-        if (existing is null || existing.ExpiresAt <= DateTimeOffset.UtcNow || !_actionPreviews.TryRemove(previewId, out var removed))
+        if (existing is null || record is null || existing.ExpiresAt <= DateTimeOffset.UtcNow)
             throw new PluginHostException(PluginHostErrorCode.NotFound, "操作预览不存在或已过期，请重新发起。");
+        if (!string.Equals(record.StateStamp, StateStamp(existing.PluginId), StringComparison.Ordinal))
+            throw new PluginHostException(PluginHostErrorCode.Conflict, "插件状态已改变，请重新预览操作。");
+        if (!_actionPreviews.TryRemove(previewId, out var removed))
+            throw new PluginHostException(PluginHostErrorCode.NotFound, "操作预览已使用，请重新发起。");
         var preview = removed.Preview;
 
         var descriptor = _host.Find(preview.PluginId)
@@ -370,8 +430,8 @@ public sealed class PluginInstaller
                         state.Plugins[descriptor.Id] = entry;
                     }
                     entry.Enabled = true;
-                    if (entry.DesiredVersion is not null && !string.Equals(entry.DesiredVersion, entry.ActiveVersion, StringComparison.OrdinalIgnoreCase))
-                        entry.PendingVersion = entry.DesiredVersion;
+                    entry.DesiredVersion = preview.ToVersion;
+                    entry.PendingVersion = preview.ToVersion;
                 });
                 message = "插件已启用，重启服务后生效。";
                 break;
@@ -440,6 +500,50 @@ public sealed class PluginInstaller
         return result;
     }
 
+    private void RequireCompatibleVersion(PluginDescriptor descriptor, string? version)
+    {
+        var manifest = _host.EnumerateKnownManifests().FirstOrDefault(m =>
+            string.Equals(m.Id, descriptor.Id, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(m.Version, version, StringComparison.Ordinal));
+        if (manifest is null)
+            throw new PluginHostException(PluginHostErrorCode.NotFound, "目标版本缺少有效包清单。");
+        var issues = PluginManifestValidator.ValidateCompatibility(manifest, _options, descriptor.Source == "preinstalled");
+        if (issues.Any(i => i.IsError))
+            throw new PluginHostException(PluginHostErrorCode.Incompatible,
+                "目标版本与当前宿主不兼容：" + string.Join("；", issues.Select(i => i.Message)));
+    }
+
+    private static void ValidateRequestId(string? requestId)
+    {
+        if (string.IsNullOrWhiteSpace(requestId) || requestId.Length > 128 ||
+            requestId.Any(c => !(char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.')))
+            throw new PluginHostException(PluginHostErrorCode.InvalidRequest, "缺少或无法识别 requestId。");
+    }
+
+    private static void RequireActionMatches(string pluginId, string action, string? expectedPluginId, string? expectedAction)
+    {
+        if (expectedPluginId is not null && !string.Equals(pluginId, expectedPluginId, StringComparison.OrdinalIgnoreCase))
+            throw new PluginHostException(PluginHostErrorCode.NotFound, "操作预览或回执不属于该插件。");
+        if (expectedAction is not null && !string.Equals(action, expectedAction.Trim(), StringComparison.OrdinalIgnoreCase))
+            throw new PluginHostException(PluginHostErrorCode.Conflict, "确认的操作类型与预览不符。");
+    }
+
+    private string StateStamp(string pluginId)
+    {
+        if (!PluginManifestValidator.IsValidPluginId(pluginId)) return string.Empty;
+        var state = _stateStore.Load();
+        state.Plugins.TryGetValue(pluginId, out var entry);
+        var current = _host.Find(pluginId);
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new
+        {
+            State = entry,
+            Source = current?.Source,
+            ActiveVersion = current?.ActiveVersion,
+            Enabled = current?.Enabled,
+            Versions = current?.InstalledVersions.OrderBy(v => v, StringComparer.Ordinal).ToArray()
+        }, Json))));
+    }
+
     private static string NormalizeAction(string action) => action switch
     {
         "enable" or "disable" or "rollback" or "uninstall" => action,
@@ -451,7 +555,7 @@ public sealed class PluginInstaller
     {
         var issues = new List<PluginIssue>(inspection.Issues);
         var manifest = inspection.Manifest;
-        if (manifest is null)
+        if (manifest is null || !inspection.Valid)
         {
             return new PluginInstallPreview
             {
@@ -459,11 +563,14 @@ public sealed class PluginInstaller
                 ExpiresAt = expiresAt,
                 PackageSha256 = inspection.Sha256,
                 PackageBytes = inspection.PackageBytes,
+                PluginId = manifest?.Id ?? string.Empty,
+                Version = manifest?.Version ?? string.Empty,
                 Issues = issues,
             };
         }
 
-        var official = _options.OfficialPluginIds.Contains(manifest.Id);
+        // All uploaded packages are external; only the preinstalled path is trusted.
+        const bool official = false;
         issues.AddRange(PluginManifestValidator.ValidateCompatibility(manifest, _options));
 
         // 与已安装 / 预装插件对照：重复提供方、预装 ID 冲突、同版本重复安装。
@@ -480,7 +587,7 @@ public sealed class PluginInstaller
         }
 
         // 预装插件 ID 不允许第三方外部包占用（官方升级仍走新版本发布）。
-        if (!official && _host.IsPreinstalledPluginId(manifest.Id))
+        if (_host.IsPreinstalledPluginId(manifest.Id))
         {
             issues.Add(new PluginIssue("conflict.pluginId", $"插件 ID {manifest.Id} 已被预装插件占用。"));
         }
@@ -517,6 +624,8 @@ public sealed class PluginInstaller
                         PluginSemVer.TryParse(upgradeFrom, out var oldV) &&
                         PluginSemVer.TryParse(manifest.Version, out var newV) &&
                         newV > oldV;
+        if (upgradeFrom is not null && !isUpgrade)
+            issues.Add(new PluginIssue("conflict.versionOrder", "安装包的版本须高于已安装版本；回退请使用已有版本的回退操作。"));
         if (isUpgrade)
         {
             issues.Add(new PluginIssue("upgrade.available",
@@ -581,8 +690,8 @@ public sealed class PluginInstaller
                 var expired = true;
                 try
                 {
-                    var preview = JsonSerializer.Deserialize<PluginInstallPreview>(File.ReadAllText(meta), Json);
-                    expired = preview is null || preview.ExpiresAt <= DateTimeOffset.UtcNow;
+                    var record = JsonSerializer.Deserialize<InstallPreviewRecord>(File.ReadAllText(meta), Json);
+                    expired = record?.Preview is null || record.Preview.ExpiresAt <= DateTimeOffset.UtcNow;
                 }
                 catch (JsonException)
                 {
@@ -621,11 +730,19 @@ public sealed class PluginInstaller
         catch (UnauthorizedAccessException) { }
     }
 
+    private static bool HasReparsePoint(string path) =>
+        Directory.Exists(path) && (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0;
+
     private void TryDeleteDirectory(string path)
     {
         try
         {
-            if (Directory.Exists(path)) Directory.Delete(path, recursive: true);
+            var root = Path.GetFullPath(Path.Combine(_options.DataDirectory, "packages"));
+            var full = Path.GetFullPath(path);
+            if (!full.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.Ordinal) ||
+                HasReparsePoint(root) || HasReparsePoint(full) || HasReparsePoint(Path.GetDirectoryName(full)!))
+                throw new PluginHostException(PluginHostErrorCode.Conflict, "包目录不符合安全清理条件，文件已保留。");
+            if (Directory.Exists(full)) Directory.Delete(full, recursive: true);
         }
         catch (IOException)
         {

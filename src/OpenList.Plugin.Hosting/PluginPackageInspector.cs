@@ -42,17 +42,16 @@ public static class PluginPackageInspector
         }
 
         var info = new FileInfo(packagePath);
-        var sha = await ComputeSha256Async(packagePath, ct);
         if (info.Length > options.MaxPackageBytes)
         {
             issues.Add(new PluginIssue("package.tooLarge", $"插件包超过大小上限 {options.MaxPackageBytes} 字节。"));
             return new PluginPackageInspection
             {
-                Sha256 = sha,
                 PackageBytes = info.Length,
                 Issues = issues,
             };
         }
+        var sha = await ComputeSha256Async(packagePath, ct);
 
         var files = new List<string>();
         long expandedBytes = 0;
@@ -67,6 +66,7 @@ public static class PluginPackageInspector
             using var archive = new ZipArchive(stream, ZipArchiveMode.Read, leaveOpen: false);
 
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var namespaceEntries = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
             foreach (var entry in archive.Entries)
             {
                 ct.ThrowIfCancellationRequested();
@@ -84,9 +84,9 @@ public static class PluginPackageInspector
                     continue;
                 }
 
-                if (!seen.Add(normalized))
+                if (!seen.Add(normalized) || !TryRegisterPath(normalized, namespaceEntries))
                 {
-                    issues.Add(new PluginIssue("package.duplicatePath", $"包内存在重复路径：{normalized}", Path: normalized));
+                    issues.Add(new PluginIssue("package.duplicatePath", $"包内存在重复或父子冲突路径：{normalized}", Path: normalized));
                     continue;
                 }
 
@@ -98,12 +98,12 @@ public static class PluginPackageInspector
 
                 if (normalized.EndsWith('/')) continue;
 
-                expandedBytes += entry.Length;
-                if (expandedBytes > options.MaxExpandedBytes)
+                if (entry.Length < 0 || entry.Length > options.MaxExpandedBytes - expandedBytes)
                 {
                     issues.Add(new PluginIssue("package.expandedTooLarge", $"插件包展开后超过上限 {options.MaxExpandedBytes} 字节。"));
                     break;
                 }
+                expandedBytes += entry.Length;
 
                 files.Add(normalized);
 
@@ -117,9 +117,18 @@ public static class PluginPackageInspector
                 try
                 {
                     await using var manifestStream = entry.Open();
-                    using var reader = new StreamReader(manifestStream);
-                    var json = await reader.ReadToEndAsync(ct);
-                    manifest = JsonSerializer.Deserialize<PluginManifest>(json, ManifestJson);
+                    using var bounded = new MemoryStream();
+                    var buffer = new byte[8192];
+                    int read;
+                    while ((read = await manifestStream.ReadAsync(buffer, ct)) > 0)
+                    {
+                        if (bounded.Length + read > options.MaxManifestBytes)
+                            throw new InvalidDataException("plugin.json 超过大小上限。");
+                        await bounded.WriteAsync(buffer.AsMemory(0, read), ct);
+                    }
+                    bounded.Position = 0;
+                    using var reader = new StreamReader(bounded);
+                    manifest = JsonSerializer.Deserialize<PluginManifest>(await reader.ReadToEndAsync(ct), ManifestJson);
                 }
                 catch (Exception ex) when (ex is JsonException or NotSupportedException or IOException)
                 {
@@ -167,6 +176,7 @@ public static class PluginPackageInspector
             bufferSize: 81920, useAsync: true);
         using var archive = new ZipArchive(stream, ZipArchiveMode.Read, leaveOpen: false);
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var namespaceEntries = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
         var count = 0;
         foreach (var entry in archive.Entries)
         {
@@ -175,8 +185,8 @@ public static class PluginPackageInspector
                 throw new PluginHostException(PluginHostErrorCode.InvalidRequest, "插件包条目数超过上限。");
             if (!TryNormalizeEntryName(entry.FullName, entry.FullName.EndsWith('/') || entry.FullName.EndsWith('\\'), out var normalized))
                 throw new PluginHostException(PluginHostErrorCode.InvalidRequest, $"包内路径不合法：{entry.FullName}");
-            if (!seen.Add(normalized))
-                throw new PluginHostException(PluginHostErrorCode.InvalidRequest, $"包内存在重复路径：{normalized}");
+            if (!seen.Add(normalized) || !TryRegisterPath(normalized, namespaceEntries))
+                throw new PluginHostException(PluginHostErrorCode.InvalidRequest, $"包内存在重复或父子冲突路径：{normalized}");
             if (IsSymbolicLink(entry))
                 throw new PluginHostException(PluginHostErrorCode.InvalidRequest, $"包内不允许符号链接：{normalized}");
 
@@ -232,13 +242,51 @@ public static class PluginPackageInspector
         for (var i = 0; i < last; i++)
         {
             var segment = segments[i];
-            if (segment.Length == 0 || segment is "." or "..") return false;
-            if (segment.Any(c => c is ':' or '<' or '>' or '"' or '|' or '?' or '*' || char.IsControl(c))) return false;
-            if (segment.EndsWith(' ') || segment.EndsWith('.')) return false;
+            if (!IsSafePathComponent(segment)) return false;
             cleaned.Add(segment);
         }
         if (isDirectory && cleaned.Count == 0) return false;
         normalized = string.Join('/', cleaned) + (isDirectory ? "/" : string.Empty);
+        return true;
+    }
+
+    // Zip packages must remain portable: Windows device names and path aliases
+    // are refused even when a package is first uploaded on another platform.
+    internal static bool IsSafePathComponent(string? segment)
+    {
+        if (string.IsNullOrWhiteSpace(segment) || segment is "." or ".." ||
+            segment.EndsWith(' ') || segment.EndsWith('.') ||
+            segment.Any(c => c is '/' or '\\' or ':' or '<' or '>' or '"' or '|' or '?' or '*' || char.IsControl(c)))
+            return false;
+        var stem = segment.Split('.')[0].TrimEnd(' ').ToUpperInvariant();
+        if (stem is "CON" or "PRN" or "AUX" or "NUL" or "CONIN$" or "CONOUT$") return false;
+        if (stem.Length == 4 && (stem.StartsWith("COM", StringComparison.Ordinal) ||
+            stem.StartsWith("LPT", StringComparison.Ordinal)) &&
+            (stem[3] is >= '1' and <= '9' or '¹' or '²' or '³')) return false;
+        return true;
+    }
+
+    private static bool TryRegisterPath(string normalized, Dictionary<string, bool> entries)
+    {
+        var isDirectory = normalized.EndsWith('/');
+        var name = normalized.TrimEnd('/');
+        if (entries.TryGetValue(name, out var isExistingDirectory) &&
+            (!isDirectory || !isExistingDirectory)) return false;
+        var split = name.LastIndexOf('/');
+        while (split >= 0)
+        {
+            var ancestor = name[..split];
+            if (entries.TryGetValue(ancestor, out var directory) && !directory) return false;
+            split = ancestor.LastIndexOf('/');
+        }
+        entries[name] = isDirectory;
+        split = name.LastIndexOf('/');
+        while (split >= 0)
+        {
+            var ancestor = name[..split];
+            entries.TryAdd(ancestor, true);
+            split = ancestor.LastIndexOf('/');
+        }
         return true;
     }
 

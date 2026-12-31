@@ -204,6 +204,23 @@ public class PluginApiTests
                     await Assert.That(preview.GetProperty("pluginId").GetString()).IsEqualTo("api.sample");
                     var previewId = preview.GetProperty("previewId").GetString();
 
+                    // A second valid session for the same administrator cannot
+                    // consume another session's approved install preview.
+                    using var secondClient = factory.CreateClient();
+                    using var secondLogin = await secondClient.PostAsJsonAsync("/api/auth/login", new { username = "admin", password = "admin" });
+                    var secondToken = ToElement(await secondLogin.Content.ReadAsByteArrayAsync()).GetProperty("data").GetProperty("token").GetString();
+                    await Assert.That(secondToken != loginJson.GetProperty("data").GetProperty("token").GetString()).IsTrue();
+                    secondClient.DefaultRequestHeaders.TryAddWithoutValidation("Authorization", secondToken);
+                    using var foreignConfirm = await secondClient.PostAsJsonAsync("/api/admin/plugins/install/confirm",
+                        new { previewId, requestId = "api-foreign-session" });
+                    await Assert.That(ToElement(await foreignConfirm.Content.ReadAsByteArrayAsync()).GetProperty("code").GetInt32()).IsEqualTo(404);
+
+                    var invalidId = await PostApi("/api/admin/plugins/install/confirm",
+                        new { previewId = "../outside", requestId = "api-invalid-id" });
+                    await Assert.That(invalidId.GetProperty("code").GetInt32()).IsEqualTo(404);
+                    var missingRequest = await PostApi("/api/admin/plugins/install/confirm", new { previewId });
+                    await Assert.That(missingRequest.GetProperty("code").GetInt32()).IsEqualTo(400);
+
                     var confirm = await PostApi("/api/admin/plugins/install/confirm",
                         new { previewId, requestId = "api-install-1" });
                     await Assert.That(confirm.GetProperty("code").GetInt32()).IsEqualTo(200);
@@ -278,10 +295,19 @@ public class PluginApiTests
                 await Assert.That(actionData.GetProperty("requiresRestart").GetBoolean()).IsTrue();
                 var actionPreviewId = actionData.GetProperty("previewId").GetString();
 
+                var wrongAction = await PostApi("/api/admin/plugins/official.offline-scraper/actions",
+                    new { action = "uninstall", previewId = actionPreviewId, requestId = "api-wrong-action" });
+                await Assert.That(wrongAction.GetProperty("code").GetInt32()).IsEqualTo(409);
                 var actionConfirm = await PostApi("/api/admin/plugins/official.offline-scraper/actions",
                     new { action = "disable", previewId = actionPreviewId, requestId = "api-disable-1" });
                 await Assert.That(actionConfirm.GetProperty("code").GetInt32()).IsEqualTo(200);
                 await Assert.That(actionConfirm.GetProperty("data").GetProperty("action").GetString()).IsEqualTo("disable");
+                var wrongReceipt = await PostApi("/api/admin/plugins/official.readonly-storage/actions",
+                    new { action = "disable", previewId = actionPreviewId, requestId = "api-disable-1" });
+                await Assert.That(wrongReceipt.GetProperty("code").GetInt32()).IsEqualTo(404);
+                var correctReceipt = await PostApi("/api/admin/plugins/official.offline-scraper/actions",
+                    new { action = "disable", previewId = actionPreviewId, requestId = "api-disable-1" });
+                await Assert.That(correctReceipt.GetProperty("code").GetInt32()).IsEqualTo(200);
 
                 var listFinal = await GetApi("/api/admin/plugins");
                 var scraper = listFinal.GetProperty("data").GetProperty("plugins").EnumerateArray()

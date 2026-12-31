@@ -88,23 +88,20 @@ public sealed class PluginStateStore
         {
             if (!File.Exists(_path)) return new PluginStateDocument();
             var json = File.ReadAllText(_path);
-            var doc = JsonSerializer.Deserialize<PluginStateDocument>(json, Json) ?? new PluginStateDocument();
+            var doc = JsonSerializer.Deserialize<PluginStateDocument>(json, Json);
+            if (doc?.Plugins is null || doc.SchemaVersion != 1 || doc.Plugins.Any(kv =>
+                !PluginManifestValidator.IsValidPluginId(kv.Key) || kv.Value is null ||
+                new[] { kv.Value.DesiredVersion, kv.Value.ActiveVersion, kv.Value.PendingVersion, kv.Value.PreviousVersion }
+                    .Any(v => v is not null && !PluginSemVer.TryParse(v, out _))))
+                throw new JsonException("Invalid plugin state.");
             doc.Plugins = new Dictionary<string, PluginStateEntry>(doc.Plugins, StringComparer.OrdinalIgnoreCase);
             return doc;
         }
-        catch (Exception ex) when (ex is JsonException or IOException)
+        catch (Exception ex) when (ex is JsonException or IOException or ArgumentException or UnauthorizedAccessException)
         {
-            // 状态文件损坏时保留原文件副本，按空状态启动，避免把插件全部误加载或阻塞启动。
-            try
-            {
-                if (File.Exists(_path))
-                    File.Copy(_path, _path + ".corrupt-" + DateTimeOffset.UtcNow.ToUnixTimeSeconds(), overwrite: true);
-            }
-            catch
-            {
-                // 备份失败不影响启动。
-            }
-            return new PluginStateDocument();
+            // A corrupt state cannot be treated as first launch: that would
+            // revive disabled preinstalled packages and permit destructive changes.
+            throw new PluginHostException(PluginHostErrorCode.Unavailable, "插件状态记录不可读取；原文件保留，请先修复。");
         }
     }
 
@@ -192,12 +189,15 @@ public sealed class PluginReceiptStore
         {
             if (!File.Exists(_path)) return new Dictionary<string, PluginReceiptRecord>(StringComparer.Ordinal);
             var json = File.ReadAllText(_path);
-            return JsonSerializer.Deserialize<Dictionary<string, PluginReceiptRecord>>(json, Json)
-                   ?? new Dictionary<string, PluginReceiptRecord>(StringComparer.Ordinal);
+            var records = JsonSerializer.Deserialize<Dictionary<string, PluginReceiptRecord>>(json, Json);
+            if (records is null || records.Any(kv => kv.Value is null || kv.Key != kv.Value.RequestId ||
+                string.IsNullOrEmpty(kv.Value.Fingerprint) || string.IsNullOrEmpty(kv.Value.ResultJson)))
+                throw new JsonException("Invalid receipts.");
+            return new Dictionary<string, PluginReceiptRecord>(records, StringComparer.Ordinal);
         }
-        catch (Exception ex) when (ex is JsonException or IOException)
+        catch (Exception ex) when (ex is JsonException or IOException or ArgumentException or UnauthorizedAccessException)
         {
-            return new Dictionary<string, PluginReceiptRecord>(StringComparer.Ordinal);
+            throw new PluginHostException(PluginHostErrorCode.Unavailable, "插件操作回执不可读取；原文件保留，请先修复。");
         }
     }
 
@@ -242,7 +242,7 @@ public static class PluginPendingDeletions
     }
 
     /// <summary>启动时重试删除。只删除数据目录 packages 子目录下的路径，防止路径越界。</summary>
-    public static List<string> Process(PluginHostOptions options)
+    public static List<string> Process(PluginHostOptions options, PluginStateDocument state)
     {
         var path = FilePath(options);
         var remaining = new List<string>();
@@ -255,8 +255,20 @@ public static class PluginPendingDeletions
                 : packagesRoot + Path.DirectorySeparatorChar;
             foreach (var relative in File.ReadAllLines(path).Where(l => !string.IsNullOrWhiteSpace(l)))
             {
+                // Only a single package-ID directory recorded by the uninstaller
+                // is eligible. A reinstalled/active plugin must never be deleted.
+                var segments = relative.Replace('\\', '/').Split('/');
+                if (segments.Length != 2 || segments[0] != "packages" ||
+                    !PluginManifestValidator.IsValidPluginId(segments[1]))
+                {
+                    remaining.Add(relative);
+                    continue;
+                }
+                if (state.Plugins.ContainsKey(segments[1])) continue;
                 var full = Path.GetFullPath(Path.Combine(options.DataDirectory, relative));
-                if (!full.StartsWith(prefix, StringComparison.Ordinal))
+                if (!full.StartsWith(prefix, StringComparison.Ordinal) ||
+                    Directory.Exists(packagesRoot) && (File.GetAttributes(packagesRoot) & FileAttributes.ReparsePoint) != 0 ||
+                    Directory.Exists(full) && (File.GetAttributes(full) & FileAttributes.ReparsePoint) != 0)
                 {
                     remaining.Add(relative);
                     continue;

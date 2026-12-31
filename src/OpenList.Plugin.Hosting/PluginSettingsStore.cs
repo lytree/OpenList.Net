@@ -113,6 +113,22 @@ public sealed class PluginSettingsStore
         }
     }
 
+    public PluginSettingsSnapshot GetSnapshot(string pluginId, string? instanceId)
+    {
+        var file = GetPath(pluginId, NormalizeInstanceId(instanceId));
+        _gate.Wait();
+        try
+        {
+            var stored = ReadUnlocked(file);
+            return new PluginSettingsSnapshot
+            {
+                Revision = stored.Revision,
+                Values = new Dictionary<string, string?>(stored.Values, StringComparer.OrdinalIgnoreCase),
+            };
+        }
+        finally { _gate.Release(); }
+    }
+
     public long GetRevision(string pluginId, string? instanceId)
     {
         var file = GetPath(pluginId, NormalizeInstanceId(instanceId));
@@ -146,7 +162,7 @@ public sealed class PluginSettingsStore
         CancellationToken ct = default)
     {
         var normalizedInstance = NormalizeInstanceId(instanceId);
-        if (!InstanceRegex.IsMatch(normalizedInstance))
+        if (!InstanceRegex.IsMatch(normalizedInstance) || !PluginPackageInspector.IsSafePathComponent(normalizedInstance))
             throw new PluginHostException(PluginHostErrorCode.InvalidRequest, "instanceId 不合法。");
 
         var fields = manifest.Settings ?? [];
@@ -324,9 +340,9 @@ public sealed class PluginSettingsStore
 
     private string GetPath(string pluginId, string instanceId)
     {
-        if (pluginId.Any(c => !(char.IsLetterOrDigit(c) || c is '.' or '_' or '-')))
+        if (!PluginManifestValidator.IsValidPluginId(pluginId))
             throw new PluginHostException(PluginHostErrorCode.InvalidRequest, "pluginId 不合法。");
-        if (!InstanceRegex.IsMatch(instanceId))
+        if (!InstanceRegex.IsMatch(instanceId) || !PluginPackageInspector.IsSafePathComponent(instanceId))
             throw new PluginHostException(PluginHostErrorCode.InvalidRequest, "instanceId 不合法。");
         return Path.Combine(_root, pluginId, instanceId + ".json");
     }
@@ -337,13 +353,15 @@ public sealed class PluginSettingsStore
         {
             if (!File.Exists(file)) return new StoredSettings();
             var json = File.ReadAllText(file);
-            var stored = JsonSerializer.Deserialize<StoredSettings>(json, Json) ?? new StoredSettings();
+            var stored = JsonSerializer.Deserialize<StoredSettings>(json, Json);
+            if (stored?.Values is null || stored.Revision < 0)
+                throw new JsonException("Invalid settings snapshot.");
             stored.Values = new Dictionary<string, string?>(stored.Values, StringComparer.OrdinalIgnoreCase);
             return stored;
         }
-        catch (Exception ex) when (ex is JsonException or IOException)
+        catch (Exception ex) when (ex is JsonException or IOException or ArgumentException or UnauthorizedAccessException)
         {
-            return new StoredSettings();
+            throw new PluginHostException(PluginHostErrorCode.Unavailable, "插件配置记录不可读取；原文件保留，请先修复。");
         }
     }
 

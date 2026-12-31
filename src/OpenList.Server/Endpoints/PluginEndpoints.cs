@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using OpenList.Core.Models;
+using OpenList.Core.Security;
 using OpenList.Plugin.Abstractions;
 using OpenList.Plugin.Hosting;
 
@@ -50,9 +51,12 @@ public static class PluginEndpoints
         g.MapGet("", (PluginHost host) =>
         {
             var options = host.Options;
+            IReadOnlyList<PluginDescriptor> plugins;
+            try { plugins = host.Describe(); }
+            catch (PluginHostException ex) { return Fail<PluginOverview>(ex); }
             var overview = new PluginOverview
             {
-                Plugins = host.Describe(),
+                Plugins = plugins,
                 Diagnostics = host.Diagnostics,
                 DataDirectoryMasked = Path.GetFileName(options.DataDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)),
                 SkipExternal = options.SkipExternal,
@@ -84,7 +88,7 @@ public static class PluginEndpoints
 
                 await using (stream)
                 {
-                    var preview = await installer.CreateInstallPreviewAsync(stream, length, ct);
+                    var preview = await installer.CreateInstallPreviewAsync(stream, length, ct, RequireActor(ctx));
                     return Results.Ok(Resp<PluginInstallPreview>.Ok(preview));
                 }
             }
@@ -94,11 +98,11 @@ public static class PluginEndpoints
             }
         });
 
-        g.MapPost("/install/confirm", async (InstallConfirmRequest req, PluginInstaller installer, CancellationToken ct) =>
+        g.MapPost("/install/confirm", async (InstallConfirmRequest req, HttpContext ctx, PluginInstaller installer, CancellationToken ct) =>
         {
             try
             {
-                var result = await installer.ConfirmInstallAsync(req.PreviewId, req.RequestId, ct);
+                var result = await installer.ConfirmInstallAsync(req.PreviewId, req.RequestId, ct, RequireActor(ctx));
                 return Results.Ok(Resp<PluginInstallConfirmation>.Ok(result));
             }
             catch (PluginHostException ex)
@@ -109,16 +113,16 @@ public static class PluginEndpoints
 
         // 操作类型：enable / disable / rollback / uninstall。
         // 不带 previewId 时只返回影响预览；带 previewId 时确认提交（凭预览确认）。
-        g.MapPost("/{id}/actions", (string id, PluginActionRequest req, PluginInstaller installer) =>
+        g.MapPost("/{id}/actions", (string id, PluginActionRequest req, HttpContext ctx, PluginInstaller installer) =>
         {
             try
             {
                 if (!string.IsNullOrWhiteSpace(req.PreviewId))
                 {
-                    var confirmed = installer.ConfirmAction(req.PreviewId, req.RequestId, id);
+                    var confirmed = installer.ConfirmAction(req.PreviewId, req.RequestId, id, req.Action, RequireActor(ctx));
                     return Results.Ok(Resp<object>.Ok(confirmed));
                 }
-                var preview = installer.PreviewAction(id, req.Action, req.Version);
+                var preview = installer.PreviewAction(id, req.Action, req.Version, RequireActor(ctx));
                 return Results.Ok(Resp<object>.Ok(preview));
             }
             catch (PluginHostException ex)
@@ -130,11 +134,11 @@ public static class PluginEndpoints
         g.MapGet("/{id}/instances/{instanceId}/settings", async (
             string id, string instanceId, HttpContext ctx, PluginHost host, PluginSettingsStore store, CancellationToken ct) =>
         {
-            var descriptor = host.Find(id);
-            if (descriptor is null)
-                return Results.Ok(Resp<object>.Fail($"插件 {id} 不存在。", RespCodes.NotFound));
             try
             {
+                var descriptor = host.Find(id);
+                if (descriptor is null)
+                    return Results.Ok(Resp<object>.Fail($"插件 {id} 不存在。", RespCodes.NotFound));
                 var language = ResolveLanguage(ctx, null);
                 var manifest = ToManifest(descriptor);
                 var form = await store.GetFormAsync(descriptor.Id, instanceId, manifest, language, ct);
@@ -150,11 +154,11 @@ public static class PluginEndpoints
             string id, string instanceId, PluginSettingsSaveRequest req, HttpContext ctx,
             PluginHost host, PluginSettingsStore store, CancellationToken ct) =>
         {
-            var descriptor = host.Find(id);
-            if (descriptor is null)
-                return Results.Ok(Resp<object>.Fail($"插件 {id} 不存在。", RespCodes.NotFound));
             try
             {
+                var descriptor = host.Find(id);
+                if (descriptor is null)
+                    return Results.Ok(Resp<object>.Fail($"插件 {id} 不存在。", RespCodes.NotFound));
                 var language = ResolveLanguage(ctx, req.Language);
                 var manifest = ToManifest(descriptor);
                 var result = await store.SaveAsync(descriptor.Id, instanceId, manifest, req.Values ?? [],
@@ -168,6 +172,15 @@ public static class PluginEndpoints
         });
 
         return app;
+    }
+
+    private static string RequireActor(HttpContext ctx)
+    {
+        var id = ctx.User.UserId();
+        var session = ctx.User.FindFirst("jti")?.Value;
+        if (id is not > 0 || !Guid.TryParseExact(session, "N", out _))
+            throw new PluginHostException(PluginHostErrorCode.InvalidRequest, "会话无效，请重新登录后操作。");
+        return $"{id}:{session}";
     }
 
     private static PluginManifest ToManifest(PluginDescriptor descriptor)

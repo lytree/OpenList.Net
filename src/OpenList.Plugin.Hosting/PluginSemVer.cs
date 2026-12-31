@@ -9,21 +9,26 @@ public readonly record struct PluginSemVer(int Major, int Minor, int Patch, stri
     public static bool TryParse(string? text, out PluginSemVer version)
     {
         version = default;
-        if (string.IsNullOrWhiteSpace(text)) return false;
-        var s = text.Trim();
-        // 去掉构建元数据 (+...)
+        // Version is also a directory name. Never accept paths, whitespace,
+        // empty identifiers or non-SemVer characters in either suffix.
+        if (string.IsNullOrWhiteSpace(text) || text.Length > 128 || text != text.Trim()) return false;
+        var s = text;
         var plus = s.IndexOf('+');
-        if (plus >= 0) s = s[..plus];
+        if (plus >= 0)
+        {
+            if (!ValidIdentifiers(s[(plus + 1)..], rejectLeadingNumericZero: false)) return false;
+            s = s[..plus];
+        }
         string? pre = null;
         var dash = s.IndexOf('-');
         if (dash >= 0)
         {
             pre = s[(dash + 1)..];
             s = s[..dash];
-            if (pre.Length == 0) return false;
+            if (!ValidIdentifiers(pre, rejectLeadingNumericZero: true)) return false;
         }
         var parts = s.Split('.');
-        if (parts.Length != 3) return false;
+        if (parts.Length != 3 || parts.Any(p => !IsNumeric(p) || p.Length > 1 && p[0] == '0')) return false;
         if (!int.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out var major) ||
             !int.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out var minor) ||
             !int.TryParse(parts[2], NumberStyles.None, CultureInfo.InvariantCulture, out var patch))
@@ -32,6 +37,14 @@ public readonly record struct PluginSemVer(int Major, int Minor, int Patch, stri
         version = new PluginSemVer(major, minor, patch, pre);
         return true;
     }
+
+    private static bool IsNumeric(string value) =>
+        value.Length > 0 && value.All(c => c is >= '0' and <= '9');
+
+    private static bool ValidIdentifiers(string value, bool rejectLeadingNumericZero) =>
+        value.Split('.').All(p => p.Length > 0 &&
+            p.All(c => c is >= '0' and <= '9' or >= 'A' and <= 'Z' or >= 'a' and <= 'z' or '-') &&
+            (!rejectLeadingNumericZero || !IsNumeric(p) || p.Length == 1 || p[0] != '0'));
 
     public static PluginSemVer Parse(string text)
         => TryParse(text, out var v) ? v : throw new FormatException($"Invalid semantic version '{text}'.");
@@ -62,10 +75,12 @@ public readonly record struct PluginSemVer(int Major, int Minor, int Patch, stri
         {
             var x = pa[i];
             var y = pb[i];
-            var xn = int.TryParse(x, NumberStyles.None, CultureInfo.InvariantCulture, out var xi);
-            var yn = int.TryParse(y, NumberStyles.None, CultureInfo.InvariantCulture, out var yi);
+            var xn = IsNumeric(x);
+            var yn = IsNumeric(y);
             int c;
-            if (xn && yn) c = xi.CompareTo(yi);
+            // Valid numeric identifiers have no leading zeroes, so arbitrary
+            // length numbers can be compared without integer overflow.
+            if (xn && yn) c = x.Length != y.Length ? x.Length.CompareTo(y.Length) : string.CompareOrdinal(x, y);
             else if (xn) c = -1;          // 数字标识符优先级低于字母标识符
             else if (yn) c = 1;
             else c = string.CompareOrdinal(x, y);
