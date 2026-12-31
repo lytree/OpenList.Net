@@ -12,6 +12,7 @@ using OpenList.Infrastructure.Backup;
 using OpenList.Infrastructure.Data;
 using OpenList.Infrastructure.Services;
 using OpenList.Media.Domain;
+using OpenList.Media.Domain.Abstractions;
 using OpenList.Media.Endpoints;
 
 namespace OpenList.Tests;
@@ -3054,6 +3055,232 @@ public sealed class MediaContentPublicationTests
     }
 
 
+    private sealed class AdditionalScrapeTestFixture : IAdditionalRootScrapeFixture
+    {
+        public string Name=>"synthetic";
+        public string? ConfigurationRevision { get; set; }=Guid.NewGuid().ToString("N");
+        public int Searches;
+        public int DetailCalls;
+        public int ImageCalls;
+        public string Mode="ordinary";
+        public string? LastQuery;
+        public Task<bool> IsConfiguredAsync(CancellationToken ct=default)=>Task.FromResult(ConfigurationRevision!=null);
+        public Task<List<MetadataSearchResult>> SearchAsync(string title,int? year,MediaLibraryType type,string language,CancellationToken ct=default)
+        {
+            Interlocked.Increment(ref Searches);LastQuery=title;
+            if(title!="Synthetic Query"||year!=2020||type!=MediaLibraryType.Movie||language!="zh-CN")
+                throw new InvalidOperationException("unexpected provider input");
+            if(Mode=="exception")throw new IOException("synthetic provider failed");
+            if(Mode=="timeout")return Slow(ct);
+            if(Mode=="change")ConfigurationRevision=Guid.NewGuid().ToString("N");
+            var result=new List<MetadataSearchResult>{new(){Id="fixture-1",Title="Synthetic reviewed title",Overview="Synthetic reviewed overview",
+                PosterPath="https://never-consumed.invalid/poster.png",Rating=9}};
+            if(Mode=="markup")result[0].Title="<script>bad</script>";
+            if(Mode=="tooLong")result[0].Overview=new string('x',2001);
+            if(Mode=="duplicate")result.Add(new(){Id="FIXTURE-1",Title="Another result"});
+            if(Mode=="overLimit")for(var n=0;n<8;n++)result.Add(new(){Id="extra-"+n,Title="Extra result"});
+            if(Mode=="second")result[0]=new(){Id="fixture-2",Title="Second provider title",Overview="Second provider overview"};
+            if(Mode=="third")result[0]=new(){Id="fixture-3",Title="Third provider title",Overview="Third provider overview"};
+            return Task.FromResult(result);
+        }
+        static async Task<List<MetadataSearchResult>> Slow(CancellationToken ct)
+        {
+            await Task.Delay(TimeSpan.FromSeconds(30),ct);
+            return [];
+        }
+        public Task<MediaMetadata?> GetAsync(string providerId,MediaLibraryType type,string language,CancellationToken ct=default)
+        {Interlocked.Increment(ref DetailCalls);throw new InvalidOperationException("details not allowed");}
+        public Task<byte[]?> GetImageAsync(string imagePath,CancellationToken ct=default)
+        {Interlocked.Increment(ref ImageCalls);throw new InvalidOperationException("artwork not allowed");}
+    }
+
+    [Test]
+    public async Task Experimental_Additional_Root_Scrape_Explicit_Candidate_Review_Only()
+    {
+        var fixture=new AdditionalScrapeTestFixture();var probe=new NativeBoundaryRollbackProbe();
+        await using var factory=new TestWebAppFactory(contentRuntime:true,testServices:s=>
+        {
+            s.AddSingleton(new GlobalTokenEpoch(null));s.AddSingleton(new AdditionalRootMetadataRuntime(true));
+            s.AddSingleton(new AdditionalRootScrapeRuntime(true,fixture));s.AddDbContext<OpenListDbContext>(o=>o.AddInterceptors(probe));
+        });
+        factory.UseKestrel(k=>k.Listen(IPAddress.Loopback,0));
+        using var owner=factory.CreateClient();using var other=factory.CreateClient();using var second=factory.CreateClient();using var guest=factory.CreateClient();
+        await factory.SeedStorageAsync();var source=SpriteFixture();
+        await factory.WriteFileAsync("primary/Primary/movie.mp4",source);await factory.WriteFileAsync("extra/Additional/movie.mp4",source);
+        var path=factory.ResolvePath("extra/Additional/movie.mp4");var stamp=File.GetLastWriteTimeUtc(path);
+        var pass=Guid.NewGuid().ToString("N");await factory.SeedUserAsync("scrapeOwner",pass);await factory.SeedUserAsync("scrapeOther",pass);
+        await Login(owner,"scrapeOwner",pass);await Login(other,"scrapeOther",pass);await Task.Delay(1100);await Login(second,"scrapeOwner",pass);
+        var id=await CreateAndScan(owner,"/test/primary",true);var roots="media/manage/library/libraries/"+id+"/roots";
+        var stage=await Api(owner,roots+"/preview",new{paths=new[]{"/test/extra"}});
+        var drafts=await Api(owner,roots+"/confirm",new{previewId=stage.GetProperty("previewId").GetString(),requestId=Guid.NewGuid().ToString("N")});
+        var draft=drafts.GetProperty("drafts")[0].GetProperty("id").GetInt64();
+        var reserve=await Api(owner,roots+"/"+draft+"/reservation/preview",new{action="reserve"});
+        await Api(owner,roots+"/"+draft+"/reservation/confirm",new{previewId=reserve.GetProperty("previewId").GetString(),requestId=Guid.NewGuid().ToString("N")});
+        var pilot=roots+"/"+draft+"/pilot";
+        async Task<string> Index(bool canonical)
+        {
+            var p=await Api(owner,pilot+"/preview",new{syncCanonical=canonical});
+            return (await Api(owner,pilot+"/confirm",new{previewId=p.GetProperty("previewId").GetString(),requestId=Guid.NewGuid().ToString("N")})).GetProperty("generation").GetString()!;
+        }
+        var generation=await Index(false);await Api(owner,pilot+"/canonical",new{generation});
+        long actor,item,file,primary,rev;string originalTitle;string? originalOverview;
+        await using(var scope=factory.Services.CreateAsyncScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            actor=await db.Users.Where(u=>u.Username=="scrapeOwner").Select(u=>u.Id).SingleAsync();
+            var extra=await db.MediaItems.IgnoreQueryFilters().SingleAsync(i=>i.LibraryId==id&&i.SourceRootDraftId==draft);
+            item=extra.Id;rev=extra.Revision;originalTitle=extra.Title;originalOverview=extra.Overview;
+            file=await db.MediaFiles.IgnoreQueryFilters().Where(f=>f.ItemId==item).Select(f=>f.Id).SingleAsync();
+            primary=await db.MediaItems.IgnoreQueryFilters().Where(i=>i.LibraryId==id&&i.SourceRootDraftId==null).Select(i=>i.Id).SingleAsync();
+        }
+        var endpoint=roots+"/"+draft+"/canonical/items/"+item+"/scrape";
+        object Query(string gen,long expected,string query="Synthetic Query",string provider="synthetic")=>
+            new{generation=gen,expectedRevision=expected,provider,query,year=2020,language="zh-CN"};
+        async Task<JsonElement> Preview(int code=200,HttpClient? client=null)=>await Api(client??owner,endpoint+"/preview",Query(generation,rev),code);
+        async Task<JsonElement> Confirm(JsonElement plan,string request,bool title=true,bool overview=true,int code=200,HttpClient? client=null,string? token=null)=>
+            await Api(client??owner,endpoint+"/confirm",new{previewId=plan.GetProperty("previewId").GetString(),requestId=request,
+                candidateToken=token??plan.GetProperty("candidates")[0].GetProperty("candidateToken").GetString(),applyTitle=title,applyOverview=overview},code);
+        string Request()=>Guid.NewGuid().ToString("N");
+        await Preview(409,other);await Api(owner,endpoint+"/preview",Query(generation,rev+1),409);
+        await Api(owner,endpoint+"/preview",Query(generation,rev,"/test/extra/movie.mp4"),400);
+        await Api(owner,endpoint+"/preview",Query(generation,rev,provider:"tmdb"),400);
+        await Api(owner,endpoint+"/preview",new{generation,expectedRevision=rev,provider="synthetic",query="Synthetic Query",year=2020,language="zh-CN",path="/test/extra"},400);
+        await Api(owner,roots+"/"+draft+"/canonical/items/"+primary+"/scrape/preview",Query(generation,rev),409);
+        using(var denied=await guest.PostAsJsonAsync("/api/"+endpoint+"/preview",Query(generation,rev)))
+            await Assert.That(denied.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden).IsTrue();
+        using(var cross=new HttpRequestMessage(HttpMethod.Post,"/api/"+endpoint+"/preview"))
+        {
+            cross.Headers.Add("Origin","https://elsewhere.invalid");cross.Content=JsonContent.Create(Query(generation,rev));
+            using var denied=await owner.SendAsync(cross);await Assert.That(denied.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+        }
+        await Assert.That(fixture.Searches).IsEqualTo(0);
+        async Task Owners(string? json)
+        {
+            await using var scope=factory.Services.CreateAsyncScope();var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            await db.MediaItems.IgnoreQueryFilters().Where(i=>i.Id==item).ExecuteUpdateAsync(s=>s.SetProperty(i=>i.FieldOwnersJson,json));
+        }
+        await Owners("{\"title\":\"nfo\"}");
+        var nfoPlan=await Preview();
+        await Assert.That(!nfoPlan.GetProperty("candidates")[0].GetProperty("canApplyTitle").GetBoolean()).IsTrue();
+        await Confirm(nfoPlan,Request(),code:409);
+        await Owners("{\"title\":\"nfo\",\"Title\":\"manual\"}");
+        var priorCalls=fixture.Searches;await Preview(409);await Assert.That(fixture.Searches).IsEqualTo(priorCalls);
+        await Owners(null);
+        foreach(var mode in new[]{"markup","tooLong","duplicate","overLimit","exception","timeout","change"})
+        {
+            fixture.Mode=mode;await Preview(409);
+        }
+        fixture.Mode="ordinary";
+        var plan=await Preview();await Assert.That(plan.GetProperty("syntheticFixtureOnly").GetBoolean()&&
+            !plan.GetProperty("writeGrant").GetBoolean()&&!plan.GetRawText().Contains("never-consumed")&&
+            !plan.GetRawText().Contains("/test/")&&fixture.LastQuery=="Synthetic Query").IsTrue();
+        var firstRequest=Request();var calls=fixture.Searches;
+        await Confirm(plan,firstRequest,code:409,client:other);await Confirm(plan,firstRequest,code:409,client:second);
+        await Confirm(plan,firstRequest,code:409,token:Request());await Confirm(plan,firstRequest,title:false,overview:false,code:400);
+        await Confirm(plan,firstRequest,code:409,token:plan.GetProperty("previewId").GetString());
+        await Assert.That(fixture.Searches).IsEqualTo(calls);
+        fixture.ConfigurationRevision=Request();await Confirm(plan,firstRequest,code:409);
+        plan=await Preview();var modified=source.ToArray();modified[^1]^=1;
+        await Task.Delay(30);File.WriteAllBytes(path,modified);File.SetLastWriteTimeUtc(path,stamp);
+        await Confirm(plan,firstRequest,code:409);File.WriteAllBytes(path,source);File.SetLastWriteTimeUtc(path,stamp);
+        plan=await Preview();calls=fixture.Searches;
+        const string prefix="openlist.media.internal.additional-root.scrape-reviewed-metadata.audit.v1:";
+        probe.Arm(prefix);await Confirm(plan,firstRequest,code:409);
+        await Assert.That(probe.Faults).IsEqualTo(1);
+        await using(var scope=factory.Services.CreateAsyncScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            var old=await db.MediaItems.IgnoreQueryFilters().AsNoTracking().SingleAsync(i=>i.Id==item);
+            await Assert.That(old.Title==originalTitle&&old.Overview==originalOverview&&old.Revision==rev).IsTrue();
+            await Assert.That(await db.Set<MediaDecision>().CountAsync(r=>r.RequestId.StartsWith(prefix))).IsEqualTo(0);
+        }
+        var receipt=(await Confirm(plan,firstRequest)).GetProperty("receipt");
+        await Assert.That(receipt.GetProperty("revision").GetInt64()).IsEqualTo(rev+1);
+        await Assert.That(receipt.GetProperty("metadataOnly").GetBoolean()&&receipt.GetProperty("historicalOnly").GetBoolean()&&
+            !receipt.GetProperty("writeGrant").GetBoolean()&&receipt.GetProperty("sourceFilesUnchanged").GetBoolean()).IsTrue();
+        await Assert.That((await Confirm(plan,firstRequest)).GetProperty("replayed").GetBoolean()).IsTrue();
+        await Confirm(plan,firstRequest,title:false,overview:true,code:409);await Confirm(plan,Request(),code:409);
+        await Assert.That(fixture.Searches).IsEqualTo(calls);
+        await Assert.That(fixture.DetailCalls+fixture.ImageCalls).IsEqualTo(0);
+        rev++;
+        var listed=await Api(owner,"media/items/query",new{library_id=id,keyword="Synthetic reviewed title"});
+        await Assert.That(listed.GetProperty("content").EnumerateArray().Any(i=>i.GetProperty("id").GetInt64()==item)).IsTrue();
+        var hidden=await Api(other,"media/items/query",new{library_id=id,keyword="Synthetic reviewed title"});
+        await Assert.That(hidden.GetProperty("content").EnumerateArray().Any(i=>i.GetProperty("id").GetInt64()==item)).IsFalse();
+        // Protect the confirmed manual value, leave only the provider-owned
+        // overview eligible. A client cannot override the field policy.
+        var manual=roots+"/"+draft+"/canonical/items/"+item+"/metadata";
+        var m=await Api(owner,manual+"/preview",new{generation,expectedRevision=rev,title="Manual protected title",overview=(string?)null});
+        await Api(owner,manual+"/confirm",new{previewId=m.GetProperty("previewId").GetString(),requestId=Request()});rev++;
+        fixture.Mode="second";var selective=await Preview();var candidate=selective.GetProperty("candidates")[0];
+        await Assert.That(!candidate.GetProperty("canApplyTitle").GetBoolean()&&candidate.GetProperty("canApplyOverview").GetBoolean()).IsTrue();
+        await Confirm(selective,Request(),code:409);await Confirm(selective,Request(),title:false,overview:true);rev++;
+        // A stale generation and active/disabled publication are not
+        // edit authorization, even when the selected text is unchanged.
+        fixture.Mode="third";var stale=await Preview();
+        var gen2=await Index(true);await Assert.That(gen2!=generation).IsTrue();
+        await Confirm(stale,Request(),title:false,overview:true,code:409);generation=gen2;
+        var beforePublication=await Preview();var grade="media/manage/content-grade/libraries/"+id;
+        await Save(owner,grade,new{expectedRevision=0,scope="library",grade="ordinary",visibility="private",review="approved"});
+        var pub=await Freeze(factory,owner,id,1,actor);
+        await Confirm(beforePublication,Request(),title:false,overview:true,code:409);calls=fixture.Searches;await Preview(409);
+        var lifecycle=grade+"/publication";
+        async Task Transition(string action,long epoch)
+        {
+            var p=await Api(owner,lifecycle+"/preview",new{publicationId=pub,expectedRevision=1,expectedEpoch=epoch,action});
+            await Api(owner,lifecycle+"/confirm",new{previewId=p.GetProperty("previewId").GetString(),requestId=Request()});
+        }
+        await Transition("disable",1);await Preview(409);await Assert.That(fixture.Searches).IsEqualTo(calls);
+        await Transition("revoke",2);var revoked=await Preview();
+        await Assert.That(revoked.GetProperty("requiresRepublish").GetBoolean()).IsTrue();
+        await Confirm(revoked,Request(),title:false,overview:true);rev++;
+        await Assert.That((await Api(owner,grade+"/projection")).GetProperty("current").GetBoolean()).IsFalse();
+        await using(var scope=factory.Services.CreateAsyncScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            var current=await db.MediaItems.IgnoreQueryFilters().AsNoTracking().SingleAsync(i=>i.Id==item);
+            var row=await db.MediaFiles.IgnoreQueryFilters().AsNoTracking().SingleAsync(f=>f.Id==file);
+            var owners=MediaFieldOwners.Parse(current.FieldOwnersJson);
+            await Assert.That(current.Title=="Manual protected title"&&current.Overview=="Third provider overview"&&current.Revision==rev&&
+                current.SourceRootGeneration==generation&&current.MetadataProvider==null&&current.Status==MediaItemStatus.Ignored&&
+                current.CandidateJson==null&&current.PosterPath==null&&current.Provenance==MediaProvenance.Manual&&
+                owners["title"]==MediaFieldOwners.Manual&&owners["overview"]=="synthetic").IsTrue();
+            await Assert.That(row.Path=="/test/extra/Additional/movie.mp4"&&!row.ScrapeEnabled&&row.SourceRootGeneration==generation).IsTrue();
+            await Assert.That(await db.Set<MediaMaintenanceEvidence>().CountAsync(e=>e.ItemId==item&&e.Kind=="scrape_review")).IsEqualTo(4);
+            await Assert.That(await db.Set<MediaDecision>().CountAsync(r=>r.UserId==actor&&r.RequestId.StartsWith(prefix))).IsEqualTo(3);
+            var publication=await db.MediaContentPublications.AsNoTracking().SingleAsync(h=>h.LibraryId==id);
+            var pointer=await db.MediaContentPublicationStates.AsNoTracking().SingleAsync(s=>s.LibraryId==id);
+            await Assert.That(pointer.Revoked&&!pointer.Active&&pointer.Epoch==3).IsTrue();
+            await Assert.That(await LibraryRootDraftEndpoints.VerifyArchivedPublicationAsync(db,publication,pointer,default)).IsTrue();
+        }
+        await Assert.That(fixture.DetailCalls+fixture.ImageCalls).IsEqualTo(0);
+        await Assert.That(File.ReadAllBytes(path).SequenceEqual(source)&&File.GetLastWriteTimeUtc(path)==stamp&&
+            Directory.EnumerateFileSystemEntries(Path.GetDirectoryName(path)!).Count()==1).IsTrue();
+        await using var restarted=await factory.RestartFixtureAsync();restarted.UseKestrel(k=>k.Listen(IPAddress.Loopback,0));
+        using var reopened=restarted.CreateClient();await Login(reopened,"scrapeOwner",pass);
+        await Assert.That((await Confirm(plan,firstRequest,client:reopened)).GetProperty("replayed").GetBoolean()).IsTrue();
+    }
+
+    [Test]
+    public async Task Additional_Root_Scrape_Default_And_Missing_Provider_Deny()
+    {
+        const string endpoint="/api/media/manage/library/libraries/1/roots/1/canonical/items/1/scrape";
+        var fixture=new AdditionalScrapeTestFixture();
+        async Task Check(string name,bool force)
+        {
+            await using var factory=new TestWebAppFactory(contentRuntime:true,testServices:s=>
+            {
+                s.AddSingleton(new AdditionalRootMetadataRuntime(true));
+                s.AddSingleton(new AdditionalRootScrapeRuntime(force,force?null:fixture));
+            });
+            factory.UseKestrel(k=>k.Listen(IPAddress.Loopback,0));using var owner=factory.CreateClient();
+            var pass=Guid.NewGuid().ToString("N");await factory.SeedUserAsync(name,pass);await Login(owner,name,pass);
+            using(var preview=await owner.PostAsJsonAsync(endpoint+"/preview",new{}))await Assert.That(preview.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+            using(var confirm=await owner.PostAsJsonAsync(endpoint+"/confirm",new{}))await Assert.That(confirm.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+        }
+        await Check("scrapeDefaultGate",false);await Check("scrapeMissingFixture",true);
+        await Assert.That(fixture.Searches+fixture.DetailCalls+fixture.ImageCalls).IsEqualTo(0);
+    }
     [Test]
     public async Task Experimental_Additional_Root_Manual_Metadata_Uses_Exact_Owner_And_Revoked_Publication()
     {

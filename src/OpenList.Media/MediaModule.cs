@@ -78,6 +78,7 @@ public static class MediaModule
 
         services.AddSingleton(new OpenList.Media.Endpoints.ContentPublicationRuntime(false));
         services.AddSingleton(new OpenList.Media.Endpoints.AdditionalRootMetadataRuntime(false));
+        services.AddSingleton(new OpenList.Media.Endpoints.AdditionalRootScrapeRuntime(false,null));
         services.AddSingleton(new OpenList.Media.Endpoints.AdditionalRootRenameRuntime(false));
         services.AddSingleton(new OpenList.Media.Endpoints.AdditionalRootRenameExecutionRuntime(false));
         services.AddSingleton(new OpenList.Media.Endpoints.AdditionalRootRenameResolutionRuntime(false));
