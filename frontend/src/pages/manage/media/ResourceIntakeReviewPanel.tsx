@@ -3,13 +3,14 @@ import { getToken } from "~/api/client"
 import type { MediaLibrary } from "~/api/media"
 import { resourceIntakeDownloads, resourceIntakePreview, resourceIntakeReview, resourceIntakeQueue, resourceIntakeEnqueue, type IntakeQueueCandidate, type IntakeCandidate, type IntakeDownload, type IntakeOrigin, type IntakePreview, type IntakeReview } from "~/api/media/resourceIntake"
 import { UiAlert, UiButton, UiCard, UiCheckbox, UiInput, UiSelect, UiSelectOption, UiTag } from "~/ui"
+import ResourceIntakeDecisionPanel from "./ResourceIntakeDecisionPanel"
 import { humanSize } from "~/utils/format"
 import { t } from "~/i18n"
 
 export default defineComponent({
   name: "ResourceIntakeReviewPanel",
   props: { libraries:{type:Array as PropType<MediaLibrary[]>,required:true},
-    initialPaths:{type:Array as PropType<string[]>,required:true},initialLibraryId:{type:Number,default:0},queueAllowed:{type:Boolean,default:false} },
+    initialPaths:{type:Array as PropType<string[]>,required:true},initialLibraryId:{type:Number,default:0},queueAllowed:{type:Boolean,default:false},decisionAllowed:{type:Boolean,default:false} },
   setup(props){
     const tr=(key:string)=>t("media.resource_intake."+key)
     const origin=ref<IntakeOrigin>("manual_selection"), target=ref(props.initialLibraryId), text=ref(props.initialPaths.join("\n"))
@@ -19,7 +20,8 @@ export default defineComponent({
     let seq=0, downloadSeq=0
     const queue=ref<IntakeQueueCandidate[]>([]), queueAfter=ref<number|null>(null), queueBusy=ref(false)
     const pending=ref<{previewId:string;requestId:string;candidateIds:string[]}|null>(null), queued=ref<number|null>(null)
-    const uncertain=computed(()=>pending.value!==null)
+    const decision=ref<IntakeQueueCandidate|null>(null),decisionDone=ref("")
+    const uncertain=computed(()=>pending.value!==null||decision.value!==null)
     let queueSeq=0
     const loadQueue=async(more=false)=>{
       const generation=++queueSeq,token=getToken(),libraryId=target.value
@@ -57,7 +59,7 @@ export default defineComponent({
       }catch{if(generation===downloadSeq)error.value=tr("failed")}
       finally{if(generation===downloadSeq)loadingDownloads.value=false}
     }
-    watch(getToken,()=>{seq++;downloadSeq++;queueSeq++;pending.value=null;queue.value=[];queueBusy.value=false;busy.value=false;loadingDownloads.value=false;closed.value=true;reset();error.value=tr("session_changed")})
+    watch(getToken,()=>{seq++;downloadSeq++;queueSeq++;pending.value=null;decision.value=null;queue.value=[];queueBusy.value=false;busy.value=false;loadingDownloads.value=false;closed.value=true;reset();error.value=tr("session_changed")})
     onBeforeUnmount(()=>{seq++;downloadSeq++;queueSeq++})
     function toggle(candidate:IntakeCandidate,on:boolean){
       if(busy.value||uncertain.value||reviewed.value||queued.value!==null||!candidate.selectable)return
@@ -92,7 +94,7 @@ export default defineComponent({
       finally{if(generation===seq)busy.value=false}
     }
     async function enqueue(){
-      if(busy.value||queueBusy.value||closed.value||(!pending.value&&(!plan.value||!picked.value.size||queued.value!==null)))return
+      if(busy.value||queueBusy.value||decision.value||closed.value||(!pending.value&&(!plan.value||!picked.value.size||queued.value!==null)))return
       const request=pending.value??{previewId:plan.value!.previewId,requestId:crypto.randomUUID(),candidateIds:[...picked.value].sort()}
       pending.value=request
       const generation=++seq,token=getToken()
@@ -148,8 +150,8 @@ export default defineComponent({
           <div class="ol-field-help"><UiTag size="small" type="info">{tr(candidate.state)}</UiTag> · {humanSize(candidate.size)}</div>
         </div>)}
         <UiButton type="primary" disabled={!picked.value.size||busy.value||queueBusy.value||uncertain.value||queued.value!==null||!!reviewed.value} loading={busy.value&&!!plan.value} onClick={()=>void review()}>{tr("review")}</UiButton>
-        {props.queueAllowed&&<UiButton type="primary" plain disabled={busy.value||queueBusy.value||queued.value!==null||!picked.value.size&&!uncertain.value}
-          onClick={()=>void enqueue()} loading={busy.value&&uncertain.value}>{uncertain.value?tr("queue_retry"):tr("queue_add")}</UiButton>}
+        {props.queueAllowed&&<UiButton type="primary" plain disabled={busy.value||queueBusy.value||!!decision.value||queued.value!==null||!picked.value.size&&!pending.value}
+          onClick={()=>void enqueue()} loading={busy.value&&!!pending.value}>{pending.value?tr("queue_retry"):tr("queue_add")}</UiButton>}
         {queued.value!==null&&<UiAlert type="success" title={tr("queue_saved")+" · "+queued.value} closable={false}/>}
 
       </section>}
@@ -163,7 +165,10 @@ export default defineComponent({
           <span class="ol-graph-path">{row.verified?row.path:tr("requires_reobservation")+" #"+row.id}</span>
           <span class="ol-field-help"><UiTag size="small" type={row.verified?"info":"warning"}>{tr(row.state)}</UiTag>
             {" · "+tr(row.origin)+(row.size!==null?" · "+humanSize(row.size):"")}</span>
+          {props.decisionAllowed&&row.verified&&<UiButton size="small" disabled={busy.value||queueBusy.value||uncertain.value} onClick={()=>{decision.value=row;decisionDone.value=""}}>{tr("decision_open")}</UiButton>}
         </div>)}
+        {decisionDone.value&&<UiAlert type="success" title={tr("decision_done_"+decisionDone.value)} closable={false}/>}
+        {decision.value&&<ResourceIntakeDecisionPanel libraryId={target.value} row={decision.value} onClose={()=>{decision.value=null}} onCompleted={(status:string)=>{decision.value=null;decisionDone.value=status;void loadQueue()}}/>}
         {queueAfter.value!==null&&<UiButton size="small" loading={queueBusy.value} disabled={busy.value||uncertain.value}
           onClick={()=>void loadQueue(true)}>{tr("queue_more")}</UiButton>}
       </section>}

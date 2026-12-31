@@ -18,7 +18,7 @@ export interface IntakeDownload { id: number; targetDirectory: string; completed
 const root = "/media/manage/resource-intake"
 const library = (id:number) => root + "/libraries/" + id
 export const resourceIntakeStatus = () =>
-  http.get<{enabled:boolean;readOnly:boolean;associationAllowed:boolean;queueAllowed?:boolean}>(root + "/status") as Promise<Resp<{enabled:boolean;readOnly:boolean;associationAllowed:boolean;queueAllowed?:boolean}>>
+  http.get<{enabled:boolean;readOnly:boolean;associationAllowed:boolean;queueAllowed?:boolean;decisionAllowed?:boolean}>(root + "/status") as Promise<Resp<{enabled:boolean;readOnly:boolean;associationAllowed:boolean;queueAllowed?:boolean;decisionAllowed?:boolean}>>
 export const resourceIntakeDownloads = (id:number) =>
   http.get<{libraryId:number;downloads:IntakeDownload[];readOnly:true}>(library(id)+"/completed-downloads") as Promise<Resp<{libraryId:number;downloads:IntakeDownload[];readOnly:true}>>
 export const resourceIntakePreview = (id:number,origin:IntakeOrigin,paths:string[],downloadId?:number) =>
@@ -33,3 +33,15 @@ export const resourceIntakeQueue=(id:number,after=0)=>
   http.get<IntakeQueue>(library(id)+"/queue",{params:{after,limit:20}}) as Promise<Resp<IntakeQueue>>
 export const resourceIntakeEnqueue=(id:number,previewId:string,requestId:string,candidateIds:string[])=>
   http.post<IntakeQueueResult>(library(id)+"/queue/enqueue",{previewId,requestId,candidateIds}) as Promise<Resp<IntakeQueueResult>>
+
+export type IntakeDecisionAction="attach"|"create"|"reject"|"acknowledge"
+export interface IntakeDecisionUnit {unitId:string;versionLabel:string;season:number|null;episode:number|null;segment:number|null}
+export interface IntakeDecisionWork {itemId:number;title:string;type:number;units:IntakeDecisionUnit[]}
+export interface IntakeDecisionTargets {libraryId:number;queueId:number;revision:number;targets:IntakeDecisionWork[];next:number|null;createAllowed:boolean;acknowledgeAllowed:boolean;legacyItemId:number|null;playbackGrant:false}
+export interface IntakeDecisionInput {queueId:number;expectedRevision:number;action:IntakeDecisionAction;itemId?:number;title?:string;type?:number;unitId?:string;versionLabel?:string;season?:number;episode?:number;segment?:number;reason?:string}
+export interface IntakeDecisionPreview {previewId:string;expiresAt:string;libraryId:number;queueId:number;action:IntakeDecisionAction;path:string;size:number;itemId:number|null;title:string|null;unitId:string|null;unit:{label:string;season:number|null;episode:number|null;segment:number|null}|null;reason:string|null;isolatedOnly:true;playbackGrant:false}
+export interface IntakeDecisionResult {result:{libraryId:number;queueId:number;revision:number;status:string;itemId:number|null;fileId:number|null;resourceId:string|null;unitId:string|null;reason:string|null};isolatedOnly:true;playbackGrant:false}
+export const resourceIntakeDecisionTargets=(id:number,rowId:number,title="",after=0)=>
+  http.get<IntakeDecisionTargets>(library(id)+"/queue/"+rowId+"/targets",{params:{title,after}})
+export const resourceIntakeDecisionPreview=(id:number,input:IntakeDecisionInput)=>http.post<IntakeDecisionPreview>(library(id)+"/queue/decision/preview",input)
+export const resourceIntakeDecisionConfirm=(id:number,previewId:string,requestId:string)=>http.post<IntakeDecisionResult>(library(id)+"/queue/decision/confirm",{previewId,requestId})

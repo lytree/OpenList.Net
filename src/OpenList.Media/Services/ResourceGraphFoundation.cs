@@ -19,6 +19,7 @@ internal sealed record LegacyAssociationObservation(long StorageId, string Stora
 internal sealed record ConfirmLegacyAssociation(Guid RequestId, long ActorId, long ItemId,
     long ExpectedItemRevision, long FileId, long ExpectedFileRevision, long PrimaryLibraryId,
     LegacyAssociationObservation Observation, Guid? ExistingUnitId = null, long? ExpectedUnitRevision = null, GraphReceiptBinding? Binding = null, string? EvidenceDigest = null);
+internal sealed record GraphNewUnitSpec(string Label, int? Season, int? Episode, int? Segment);
 internal sealed record AssociationResult(long ItemId, long FileId, Guid ResourceId, Guid UnitId);
 internal sealed record ConfirmLibraryMembership(Guid RequestId, long ActorId, long ItemId,
     long ExpectedOwnershipRevision, long LibraryId, long[] FileIds, GraphReceiptBinding? Binding = null, string? EvidenceDigest = null,
@@ -112,16 +113,18 @@ internal sealed class ResourceGraphFoundation(OpenListDbContext db)
             Fingerprint = fingerprint, ResultJson = binding == null ? JsonSerializer.Serialize(result) : JsonSerializer.Serialize(new GraphReceiptEnvelope<T>(binding, result, evidenceDigest)), RecordedAt = DateTimeOffset.UtcNow });
 
     public async Task<AssociationResult> ConfirmLegacyAssociationAsync(ConfirmLegacyAssociation confirmation,
-        CancellationToken ct = default)
+        CancellationToken ct = default, bool joinTransaction = false, GraphNewUnitSpec? newUnit = null)
     {
         Require(confirmation.RequestId != Guid.Empty && confirmation.ActorId > 0, "manual command identity required");
         ValidateBinding(confirmation.Binding, "association", confirmation.ItemId);
         Require(confirmation.Binding == null || confirmation.EvidenceDigest is { Length: 64 } && confirmation.EvidenceDigest.All(Uri.IsHexDigit), "verified native observation digest required");
-        var fingerprint = Hash(new { Action = "legacy-association", Command = confirmation });
-        await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+        Require(!joinTransaction || db.Database.CurrentTransaction != null, "explicit transaction required");
+        Require(newUnit == null || confirmation.ExistingUnitId == null && newUnit.Label.Length <= 256 && newUnit.Season is null or >= 0 && newUnit.Episode is null or > 0 && newUnit.Segment is null or > 0, "invalid new playback unit");
+        var fingerprint = newUnit == null ? Hash(new { Action = "legacy-association", Command = confirmation }) : Hash(new { Action = "legacy-association", Command = confirmation, Unit = newUnit });
+        await using var tx = joinTransaction ? null : await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
         if (await ReplayAsync<AssociationResult>(confirmation.RequestId, confirmation.ActorId, fingerprint, ct) is { } replay)
         {
-            await tx.CommitAsync(ct);
+            if (tx != null) await tx.CommitAsync(ct);
             return replay;
         }
 
@@ -173,7 +176,7 @@ internal sealed class ResourceGraphFoundation(OpenListDbContext db)
         }
         if (unit == null)
         {
-            unit = new MediaPlaybackUnit { Id = Guid.NewGuid(), ItemId = item.Id };
+            unit = new MediaPlaybackUnit { Id = Guid.NewGuid(), ItemId = item.Id, VersionLabel = newUnit?.Label ?? "", Season = newUnit?.Season, Episode = newUnit?.Episode, Segment = newUnit?.Segment };
             db.Add(unit);
             foreach (var old in prior)
                 db.Add(new MediaUnitProgress { UnitId = unit.Id, UserId = old.UserId,
@@ -191,7 +194,7 @@ internal sealed class ResourceGraphFoundation(OpenListDbContext db)
         var result = new AssociationResult(item.Id, file.Id, resource.Id, unit.Id);
         Receipt(confirmation.RequestId, confirmation.ActorId, fingerprint, result, confirmation.Binding, confirmation.EvidenceDigest);
         await db.SaveChangesAsync(ct);
-        await tx.CommitAsync(ct);
+        if (tx != null) await tx.CommitAsync(ct);
         return result;
     }
 
