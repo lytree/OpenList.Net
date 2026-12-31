@@ -3397,4 +3397,221 @@ public sealed class MediaContentPublicationTests
         }
         finally{Environment.SetEnvironmentVariable("OPENLIST_JELLYFIN",previous);}
     }
+
+    [Test]
+    public async Task Experimental_Protected_Jellyfin_Device_Hls_Exact_Small_And_Large_Source()
+    {
+        var previous=Environment.GetEnvironmentVariable("OPENLIST_JELLYFIN");
+        Environment.SetEnvironmentVariable("OPENLIST_JELLYFIN","1");
+        try
+        {
+            await using var factory=new TestWebAppFactory(contentRuntime:true,testServices:s=>
+                s.AddSingleton(new GlobalTokenEpoch(null)).AddSingleton(new ProtectedJellyfinClientRuntime(true)));
+            factory.UseKestrel(k=>k.Listen(IPAddress.Loopback,0));
+            using var web=factory.CreateClient();using var device=factory.CreateClient();using var second=factory.CreateClient();using var anon=factory.CreateClient();
+            await factory.SeedStorageAsync();
+            var ffmpeg=Environment.GetEnvironmentVariable("OPENLIST_PROTECTED_TRANSCODE_FFMPEG")??FindSpriteFfmpeg();
+            if(!string.IsNullOrEmpty(ffmpeg))
+            {
+                await factory.SetSettingAsync("transcode_ffmpeg_path",ffmpeg);
+                await factory.Services.GetRequiredService<OpenList.Infrastructure.Transcode.TranscodeOptionsProvider>().RefreshAsync();
+            }
+            var smallPath=Environment.GetEnvironmentVariable("OPENLIST_PROTECTED_HLS_SOURCE");
+            var small=string.IsNullOrWhiteSpace(smallPath)?SpriteFixture():File.ReadAllBytes(smallPath);
+            var smallProfile=LibraryRootDraftEndpoints.DescribeProtectedTranscodeInput(small,hls:true);
+            await Assert.That(smallProfile).IsNotNull();
+            await factory.WriteFileAsync("primary/Small/small.mp4",small);
+            var largePath=factory.ResolvePath("primary/Large/large.mp4");Directory.CreateDirectory(Path.GetDirectoryName(largePath)!);
+            var fixture=Environment.GetEnvironmentVariable("OPENLIST_PROTECTED_LARGE_SOURCE");
+            if(!string.IsNullOrWhiteSpace(fixture))File.Copy(fixture,largePath);
+            else
+            {
+                var bytes=SpriteFixture();const int length=40*1024*1024;
+                using var stream=File.Create(largePath);stream.Write(bytes);
+                var box=new byte[8];System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(box,(uint)(length-bytes.Length));
+                "free"u8.CopyTo(box.AsSpan(4));stream.Write(box);stream.SetLength(length);
+            }
+            var sourceBytes=new FileInfo(largePath).Length;
+            NativeSourceVersion? native;
+            using(var input=File.OpenRead(largePath))
+            {
+                await Assert.That(LibraryRootDraftEndpoints.DescribeLargeMp4(input,default)).IsNotNull();
+                native=NativeSourceVersionReader.Capture(input.SafeFileHandle);
+            }
+            await Assert.That(sourceBytes>LibraryRootDraftEndpoints.TransportMaxBytes).IsTrue();
+            var pass=Guid.NewGuid().ToString("N");await factory.SeedUserAsync("hlsDevice",pass);await Login(web,"hlsDevice",pass);
+            var lib=await CreateAndScan(web,"/test/primary");long actor;Dictionary<string,(long Item,long File)> entries;
+            await using(var scope=factory.Services.CreateAsyncScope())
+            {
+                var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+                actor=await db.Users.Where(u=>u.Username=="hlsDevice").Select(u=>u.Id).SingleAsync();
+                entries=(await db.MediaFiles.IgnoreQueryFilters().AsNoTracking().ToListAsync()).ToDictionary(f=>f.Path,f=>(f.ItemId,f.Id));
+            }
+            var s=entries["/test/primary/Small/small.mp4"];var l=entries["/test/primary/Large/large.mp4"];
+            await Save(web,"media/manage/content-grade/libraries/"+lib,new{expectedRevision=0,scope="library",grade="ordinary",visibility="public",review="approved"});
+            await Freeze(factory,web,lib,1,actor,transport:true,large:true);
+            string Id(char kind,long n)=>kind+n.ToString("x31");
+            string Item((long Item,long File) e)=>"/jellyfin/Protected/Items/"+Id('c',e.Item);
+            string Root((long Item,long File) e)=>Item(e)+"/Files/"+Id('d',e.File)+"/Hls/";
+            const string header="X-OpenList-Protected-Hls",pairPath="/jellyfin/Protected/Pair",
+                confirm="/api/media/manage/client/jellyfin/protected/pair/confirm",revoke="/api/media/manage/client/jellyfin/protected/pair/revoke";
+            async Task<string> LoginDevice(HttpClient client)
+            {
+                using var login=await anon.PostAsJsonAsync("/jellyfin/Users/AuthenticateByName",new{Username="hlsDevice",Pw=pass});
+                await Assert.That(login.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                var token=(await login.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("AccessToken").GetString()!;
+                client.DefaultRequestHeaders.Remove("X-Emby-Token");client.DefaultRequestHeaders.Add("X-Emby-Token",token);
+                return token;
+            }
+            async Task<string> Pair()
+            {
+                using var p=await device.PostAsync(pairPath,null);await Assert.That(p.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                var code=(await p.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("PairCode").GetString();
+                using var approval=await web.PostAsJsonAsync(confirm,new{pairCode=code,libraryId=lib});
+                await Assert.That(approval.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                return (await approval.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("data").GetProperty("receipt").GetString()!;
+            }
+            async Task Status(HttpClient client,string path,HttpStatusCode status,HttpMethod? method=null,object? data=null,string? token=null)
+            {
+                using var req=new HttpRequestMessage(method??HttpMethod.Get,path);
+                if(data!=null)req.Content=JsonContent.Create(data);
+                if(token!=null)req.Headers.Add(header,token);
+                using var response=await client.SendAsync(req);
+                if(response.StatusCode!=status)throw new Exception($"Unexpected {response.StatusCode} expected {status} for {path.Split('?')[0]}");
+            }
+            async Task<string> Issue((long Item,long File) entry)
+            {
+                using var r=await device.PostAsJsonAsync(Item(entry)+"/Hls",new{mediaSourceId=Id('d',entry.File)});
+                if(r.StatusCode!=HttpStatusCode.OK)throw new Exception("HLS issue returned "+r.StatusCode);
+                var body=await r.Content.ReadFromJsonAsync<JsonElement>();
+                await Assert.That(body.GetProperty("ManifestUrl").GetString()).IsEqualTo(Root(entry)+"index.m3u8");
+                await Assert.That(r.Headers.CacheControl!.NoStore).IsTrue();
+                return body.GetProperty("HlsGrant").GetString()!;
+            }
+            async Task<byte[]> GetPart(string route,string token,string mime,string? range=null,bool head=false,long? length=null)
+            {
+                using var req=new HttpRequestMessage(head?HttpMethod.Head:HttpMethod.Get,route);
+                req.Headers.Add(header,token);if(range!=null)req.Headers.TryAddWithoutValidation("Range",range);
+                using var response=await device.SendAsync(req);
+                await Assert.That(response.StatusCode).IsEqualTo(range==null?HttpStatusCode.OK:HttpStatusCode.PartialContent);
+                await Assert.That(response.Headers.CacheControl!.NoStore).IsTrue();
+                await Assert.That(response.Headers.GetValues("X-Content-Type-Options").Single()).IsEqualTo("nosniff");
+                await Assert.That(response.Content.Headers.ContentType!.MediaType).IsEqualTo(mime);
+                if(length.HasValue)await Assert.That(response.Content.Headers.ContentLength).IsEqualTo(length.Value);
+                return await response.Content.ReadAsByteArrayAsync();
+            }
+            async Task<int> Play((long Item,long File) entry,string token,string deviceToken,bool longSmall)
+            {
+                var basePath=Root(entry);var manifest=System.Text.Encoding.UTF8.GetString(await GetPart(basePath+"index.m3u8",token,"application/vnd.apple.mpegurl"));
+                await Assert.That(manifest.Contains("#EXT-X-MAP:URI=\"init.mp4\"")&&!manifest.Contains("?")&&!manifest.Contains("http")&&!manifest.Contains(token)).IsTrue();
+                var segments=manifest.Split('\n',StringSplitOptions.RemoveEmptyEntries).Where(v=>v.StartsWith('s')&&v.EndsWith(".m4s",StringComparison.Ordinal)).ToArray();
+                await Assert.That(segments.Length>0).IsTrue();
+                if(longSmall)await Assert.That(segments.Length>=15).IsTrue();
+                var init=await GetPart(basePath+"init.mp4",token,"video/mp4");
+                var partial=await GetPart(basePath+"init.mp4",token,"video/mp4","bytes=0-7");
+                await Assert.That(partial.SequenceEqual(init[..8])).IsTrue();
+                await Assert.That((await GetPart(basePath+"init.mp4",token,"video/mp4",head:true,length:init.LongLength)).Length).IsEqualTo(0);
+                using var fragments=new MemoryStream();fragments.Write(init);
+                foreach(var part in segments)fragments.Write(await GetPart(basePath+part,token,"video/mp4"));
+                var info=LibraryRootDraftEndpoints.InspectProtectedTranscodeFragment(fragments.ToArray(),hls:true);
+                await Assert.That(info).IsNotNull();
+                if(!string.IsNullOrWhiteSpace(ffmpeg)&&File.Exists(ffmpeg))
+                {
+                    var psi=new System.Diagnostics.ProcessStartInfo(ffmpeg)
+                    {UseShellExecute=false,RedirectStandardOutput=true,RedirectStandardError=true,CreateNoWindow=true};
+                    foreach(var arg in new[]{"-hide_banner","-loglevel","error","-nostdin","-headers",
+                        $"X-Emby-Token: {deviceToken}\r\n{header}: {token}\r\n","-seekable","0","-http_seekable","0","-allowed_extensions","mp4,m4s,m3u8",
+                        "-i",new Uri(device.BaseAddress!,basePath+"index.m3u8").ToString(),"-an","-progress","pipe:1","-nostats","-f","null","-"})
+                        psi.ArgumentList.Add(arg);
+                    using var process=new System.Diagnostics.Process{StartInfo=psi};
+                    if(!process.Start())throw new Exception("HLS decoder did not start");
+                    var output=process.StandardOutput.ReadToEndAsync();var errors=process.StandardError.ReadToEndAsync();
+                    try{await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(120));}
+                    catch(TimeoutException){if(!process.HasExited)process.Kill(entireProcessTree:true);throw;}
+                    var progress=await output;var stderr=await errors;
+                    if(process.ExitCode!=0){var safe=stderr.Replace(deviceToken,"[device]").Replace(token,"[grant]");throw new Exception("Synthetic device HLS decoder exit "+process.ExitCode+": "+safe[..Math.Min(800,safe.Length)]);}
+                    await Assert.That(process.ExitCode).IsEqualTo(0);
+                    var frames=progress.Split('\n',StringSplitOptions.RemoveEmptyEntries).Where(line=>line.StartsWith("frame=",StringComparison.Ordinal))
+                        .Select(line=>int.Parse(line[6..].Trim(),System.Globalization.CultureInfo.InvariantCulture)).LastOrDefault();
+                    await Assert.That(frames).IsEqualTo(info!.VideoSamples);
+                    Console.WriteLine($"Protected device HLS actual decode: {frames} frames, {segments.Length} segments");
+                }
+                return info!.VideoSamples;
+            }
+
+            var deviceToken=await LoginDevice(device);await LoginDevice(second);
+            await Status(device,Item(s)+"/Hls",HttpStatusCode.NotFound,HttpMethod.Post,new{mediaSourceId=Id('d',s.File)});
+            var receipt=await Pair();
+            async Task<JsonElement[]> Files((long Item,long File) entry)
+            {
+                using var response=await device.GetAsync(Item(entry)+"/Files");await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                return (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("Items").EnumerateArray().ToArray();
+            }
+            var smallDto=(await Files(s)).Single();
+            await Assert.That(smallDto.GetProperty("SupportsDirectPlay").GetBoolean()).IsTrue();
+            await Assert.That(smallDto.GetProperty("SupportsHlsCompatibility").GetBoolean()).IsTrue();
+            if(native==null)
+            {
+                await Assert.That(Environment.GetEnvironmentVariable("OPENLIST_NATIVE_VERSION_STRICT")=="1").IsFalse();
+                await Assert.That((await Files(l)).Length).IsEqualTo(0);
+            }
+            else
+            {
+                var largeDto=(await Files(l)).Single();
+                await Assert.That(largeDto.GetProperty("SupportsDirectPlay").GetBoolean()).IsFalse();
+                await Assert.That(largeDto.GetProperty("SupportsHlsCompatibility").GetBoolean()).IsTrue();
+            }
+            await Status(device,Item(l)+"/Playback",HttpStatusCode.NotFound,HttpMethod.Post,new{mediaSourceId=Id('d',l.File)});
+            if(string.IsNullOrEmpty(ffmpeg)||!File.Exists(ffmpeg))return;
+            var token=await Issue(s);
+            await Status(device,Root(s)+"index.m3u8",HttpStatusCode.NotFound);
+            await Status(device,Root(s)+"index.m3u8?grant="+token,HttpStatusCode.NotFound);
+            await Status(second,Root(s)+"index.m3u8",HttpStatusCode.NotFound,token:token);
+            await Status(device,Root(l)+"index.m3u8",HttpStatusCode.NotFound,token:token);
+            await Status(device,Root(s)+"s999.m4s",HttpStatusCode.NotFound,token:token);
+            await Status(anon,"/api/media/playback/protected/hls/index.m3u8?grant="+token,HttpStatusCode.NotFound);
+            await Status(web,"/api/media/playback/protected/hls",HttpStatusCode.TooManyRequests,HttpMethod.Post,new{itemId=s.Item,fileId=s.File});
+            var smallFrames=await Play(s,token,deviceToken,smallProfile!.Seconds>60);
+            if(int.TryParse(Environment.GetEnvironmentVariable("OPENLIST_DEVICE_HLS_SMALL_EXPECT_FRAMES"),out var expectedSmall))
+                await Assert.That(smallFrames).IsEqualTo(expectedSmall);
+            using(var range=new HttpRequestMessage(HttpMethod.Get,Root(s)+"index.m3u8"))
+            {
+                range.Headers.Add(header,token);range.Headers.Range=new System.Net.Http.Headers.RangeHeaderValue(0,7);
+                using var response=await device.SendAsync(range);
+                await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.RequestedRangeNotSatisfiable);
+            }
+            var local=factory.ResolvePath("primary/Small/small.mp4");var stamp=File.GetLastWriteTimeUtc(local);
+            var altered=small.ToArray();altered[^1]^=1;File.WriteAllBytes(local,altered);File.SetLastWriteTimeUtc(local,stamp);
+            await Status(device,Root(s)+"index.m3u8",HttpStatusCode.NotFound,token:token);
+            File.WriteAllBytes(local,small);File.SetLastWriteTimeUtc(local,stamp);
+            await Status(device,Root(s)+"index.m3u8",HttpStatusCode.NotFound,token:token);
+            // Re-pair to explicitly start a new approval generation.
+            await Status(web,revoke,HttpStatusCode.OK,HttpMethod.Post,new{receipt});
+            receipt=await Pair();
+            await Status(device,Root(s)+"index.m3u8",HttpStatusCode.NotFound,token:token);
+            var explicitlyRevoked=await Issue(s);
+            await Status(device,"/jellyfin/Protected/Hls/Revoke",HttpStatusCode.NoContent,HttpMethod.Post,token:explicitlyRevoked);
+            await Status(device,Root(s)+"index.m3u8",HttpStatusCode.NotFound,token:explicitlyRevoked);
+            if(native==null)return;
+            var largeToken=await Issue(l);
+            var largeFrames=await Play(l,largeToken,deviceToken,false);
+            if(int.TryParse(Environment.GetEnvironmentVariable("OPENLIST_DEVICE_HLS_LARGE_EXPECT_FRAMES"),out var expectedLarge))
+                await Assert.That(largeFrames).IsEqualTo(expectedLarge);
+            // Same length & restored mtime still cannot hide a native file
+            // change. Generated bytes must be revoked, not served from cache.
+            var largeStamp=File.GetLastWriteTimeUtc(largePath);
+            int last;
+            using(var source=File.Open(largePath,FileMode.Open,FileAccess.ReadWrite,FileShare.None))
+            {
+                source.Seek(-1,SeekOrigin.End);last=source.ReadByte();source.Seek(-1,SeekOrigin.End);source.WriteByte((byte)(last^1));
+            }
+            File.SetLastWriteTimeUtc(largePath,largeStamp);
+            await Status(device,Root(l)+"index.m3u8",HttpStatusCode.NotFound,token:largeToken);
+            using(var source=File.Open(largePath,FileMode.Open,FileAccess.Write,FileShare.None))
+            {source.Seek(-1,SeekOrigin.End);source.WriteByte((byte)last);}
+            File.SetLastWriteTimeUtc(largePath,largeStamp);
+            await Status(device,Root(l)+"index.m3u8",HttpStatusCode.NotFound,token:largeToken);
+        }
+        finally{Environment.SetEnvironmentVariable("OPENLIST_JELLYFIN",previous);}
+    }
 }

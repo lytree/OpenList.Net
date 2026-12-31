@@ -26,7 +26,7 @@ internal static class ContentPlaybackGrantEndpoints
     internal const string Prefix="/api/media/playback/protected";
     internal const string GrantHeader="X-OpenList-Playback-Grant";
     internal static readonly SemaphoreSlim SourceBudget=new(2);
-    private static readonly SemaphoreSlim TranscodeBudget=new(1);
+    internal static readonly SemaphoreSlim TranscodeBudget=new(1);
     private sealed record CodeRequest(string Code);
     private sealed record RevokeRequest(string Token);
     private sealed record DirectGrant(string Url,DateTimeOffset ExpiresAt);
@@ -158,7 +158,7 @@ internal static class ContentPlaybackGrantEndpoints
         finally{SourceBudget.Release();}
     }
 
-    private static bool TranscodeAllowed(LibraryRootDraftEndpoints.TransportEvidence evidence,MountService mount,bool hls=false)=>
+    internal static bool TranscodeAllowed(LibraryRootDraftEndpoints.TransportEvidence evidence,MountService mount,bool hls=false)=>
         (hls?evidence.HlsEligible:evidence.TranscodeEligible)&&mount.FindDriverForPath(evidence.Path) is IVideoTranscodeSwitch{VideoTranscodeEnabled:true};
 
     // Explicit one short compatibility profile. Input and result never enter

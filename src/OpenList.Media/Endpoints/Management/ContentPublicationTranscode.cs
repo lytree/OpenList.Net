@@ -253,18 +253,26 @@ internal static partial class LibraryRootDraftEndpoints
     }
 
     internal static string? BuildProtectedHlsPlaylist(ProtectedTranscodeOutput output,string token)
+        =>token.Length!=64||token.Any(c=>!(c is >= '0' and <= '9' or >= 'a' and <= 'f'))?null:
+            BuildProtectedPlaylistCore(output,"?grant="+token);
+
+    // Device extension requires both credentials in headers, never a query
+    // capability in the manifest or any cross-origin / absolute segment URL.
+    internal static string? BuildProtectedDeviceHlsPlaylist(ProtectedTranscodeOutput output)
+        =>BuildProtectedPlaylistCore(output,"");
+
+    private static string? BuildProtectedPlaylistCore(ProtectedTranscodeOutput output,string suffix)
     {
         var parts=output.Segments;
         if(parts==null||parts.Length is <1 or >46||output.InitLength<=0||
-            token.Length!=64||token.Any(c=>!(c is >= '0' and <= '9' or >= 'a' and <= 'f'))||
             parts.Any(p=>p.Seconds<=0||p.Seconds>6||!double.IsFinite(p.Seconds)))return null;
         var sb=new System.Text.StringBuilder();
         sb.Append("#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-INDEPENDENT-SEGMENTS\n#EXT-X-TARGETDURATION:")
             .Append((int)Math.Ceiling(parts.Max(p=>p.Seconds))).Append('\n');
-        sb.Append("#EXT-X-MAP:URI=\"init.mp4?grant=").Append(token).Append("\"\n");
+        sb.Append("#EXT-X-MAP:URI=\"init.mp4").Append(suffix).Append("\"\n");
         for(int i=0;i<parts.Length;i++)
             sb.Append("#EXTINF:").Append(parts[i].Seconds.ToString("0.000000",CultureInfo.InvariantCulture)).Append(",\ns")
-                .Append(i.ToString(CultureInfo.InvariantCulture)).Append(".m4s?grant=").Append(token).Append('\n');
+                .Append(i.ToString(CultureInfo.InvariantCulture)).Append(".m4s").Append(suffix).Append('\n');
         sb.Append("#EXT-X-ENDLIST\n");
         return sb.ToString();
     }

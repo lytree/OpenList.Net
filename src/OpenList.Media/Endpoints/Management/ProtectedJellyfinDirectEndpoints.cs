@@ -29,7 +29,7 @@ internal static partial class ClientMediaEndpoints
     // self-contained MP4 publication manifest, never a legacy path or probe.
     // Both issue and every Range/HEAD read recheck all proofs. A mismatch
     // invalidates the old capability rather than retrying another source.
-    private static async Task<(ContentPlaybackBinding Binding,byte[] Bytes)?> ReadProtectedDirectAsync(
+    private static async Task<(ContentPlaybackBinding Binding,LibraryRootDraftEndpoints.TransportEvidence Evidence,byte[] Bytes)?> ReadProtectedDirectAsync(
         HttpContext http,OpenListDbContext db,MountService mount,User actor,
         ProtectedJellyfinApprovalSnapshot approval,long item,long file,ContentPlaybackBinding? required=null)
     {
@@ -59,7 +59,7 @@ internal static partial class ClientMediaEndpoints
         var after=await LibraryRootDraftEndpoints.ResolveTransportAsync(freshActor,item,file,freshDb,freshMount,ct);
         if(after==null||after.Value.Binding!=b||after.Value.Evidence!=transport.Value.Evidence||
             !store.IsApprovalCurrent(approval)||await VerifyProtectedDeviceAsync(http,freshDb,device)==null)return null;
-        return (b,bytes);
+        return (b,transport.Value.Evidence,bytes);
     }
 
     private static async Task<IResult> IssueProtectedDirect(HttpContext http,string itemId)
@@ -67,7 +67,7 @@ internal static partial class ClientMediaEndpoints
         PrivateClientResponse(http);var services=http.RequestServices;
         if(!ProtectedClientEnabled(http))return Results.NotFound();
         if(!CanonicalClientId(itemId,'c',out var item)||http.Request.Query.Count!=0||
-            http.Request.Headers.ContainsKey(ProtectedDirectHeader))return Results.BadRequest();
+            (http.Request.Headers.ContainsKey(ProtectedDirectHeader)||http.Request.Headers.ContainsKey(ProtectedHlsHeader)))return Results.BadRequest();
         var db=services.GetRequiredService<OpenListDbContext>();var mount=services.GetRequiredService<MountService>();
         using var permit=services.GetRequiredService<IOperationMaintenanceGate>().TryEnterBackgroundOperation();
         using var lease=permit==null?null:MediaRootOwnershipLease.TryRead(db);
@@ -108,7 +108,7 @@ internal static partial class ClientMediaEndpoints
         PrivateClientResponse(http);var services=http.RequestServices;
         if(!ProtectedClientEnabled(http))return Results.NotFound();
         if(!CanonicalClientId(itemId,'c',out var item)||!CanonicalClientId(fileId,'d',out var file)||
-            http.Request.Query.Count!=0||DirectToken(http.Request) is not { } token)return Results.NotFound();
+            http.Request.Query.Count!=0||http.Request.Headers.ContainsKey(ProtectedHlsHeader)||DirectToken(http.Request) is not { } token)return Results.NotFound();
         var db=services.GetRequiredService<OpenListDbContext>();var mount=services.GetRequiredService<MountService>();
         using var permit=services.GetRequiredService<IOperationMaintenanceGate>().TryEnterBackgroundOperation();
         using var lease=permit==null?null:MediaRootOwnershipLease.TryRead(db);
@@ -150,7 +150,7 @@ internal static partial class ClientMediaEndpoints
     {
         PrivateClientResponse(http);var services=http.RequestServices;
         if(!ProtectedClientEnabled(http))return Results.NotFound();
-        if(http.Request.Query.Count!=0||DirectToken(http.Request) is not { } token)return Results.NotFound();
+        if(http.Request.Query.Count!=0||http.Request.Headers.ContainsKey(ProtectedHlsHeader)||DirectToken(http.Request) is not { } token)return Results.NotFound();
         using var permit=services.GetRequiredService<IOperationMaintenanceGate>().TryEnterBackgroundOperation();
         if(permit==null)return Results.StatusCode(503);
         var identity=await ProtectedDeviceAsync(http,services.GetRequiredService<OpenListDbContext>());

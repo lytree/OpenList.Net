@@ -118,4 +118,42 @@ public sealed class ContentPlaybackGrantStoreTests
         clock.Now=clock.Now.AddMinutes(1);
         await Assert.That(Create(store,ContentPlaybackGrantKind.DirectStream,b,TimeSpan.FromMinutes(1))).IsNotNull();
     }
+
+    [Test]
+    public async Task DeviceHls_Separate_Kind_Shared_Quota_And_Approval_Generation()
+    {
+        var c=new Clock();
+        var devices=new ProtectedJellyfinDeviceGrantStore(c);
+        using var store=new ContentPlaybackGrantStore(c,devices);
+        var device=ProtectedJellyfinDeviceGrantStore.Proof(new('a',64),7,new('F',64),c.Now-TimeSpan.FromMinutes(1))!;
+        var lib=new ProtectedJellyfinLibraryProof(3,Guid.NewGuid().ToString("N"),new('A',64),new('B',64));
+        var receipt=devices.ApproveWithReceipt(devices.Begin(device),7,device,lib)!;
+        var approval=devices.CaptureApproval(device)!;
+        var binding=new ContentPlaybackBinding(7,lib.LibraryId,11,13,1,2,lib.PublicationId,lib.EvidenceDigest,new('C',64),lib.ScopeDigest);
+        byte[] data=[1,2,3,4];
+        await Assert.That(store.Create(ContentPlaybackGrantKind.DeviceHlsStream,binding,TimeSpan.FromMinutes(1),Proof(),generated:data)).IsNull();
+        await Assert.That(store.CreateDeviceHls(binding with {ActorId=8},approval,data)).IsNull();
+        var token=store.CreateDeviceHls(binding,approval,data);
+        await Assert.That(token).IsNotNull();
+        var grant=store.FindStream(token,ContentPlaybackGrantKind.DeviceHlsStream)!;
+        await Assert.That(grant.DeviceApproval).IsEqualTo(approval);
+        await Assert.That(store.FindStream(token,ContentPlaybackGrantKind.HlsStream)).IsNull();
+        await Assert.That(store.Revoke(token,7)).IsFalse();
+        await Assert.That(store.CanCreateTranscode(7)).IsFalse();
+        var web=store.Create(ContentPlaybackGrantKind.HlsStream,Binding(actor:8),TimeSpan.FromMinutes(5),Proof(),generated:data);
+        await Assert.That(web).IsNotNull();
+        await Assert.That(store.CanCreateTranscode(9)).IsFalse();
+        await Assert.That(store.RevokeDeviceHls(token,device with{ActorId=8})).IsFalse();
+        await Assert.That(devices.RevokeByReceipt(receipt,7)).IsTrue();
+        await Assert.That(store.IsCurrentStream(token,grant)).IsFalse();
+        await Assert.That(store.CanCreateTranscode(7)).IsTrue();
+        receipt=devices.ApproveWithReceipt(devices.Begin(device),7,device,lib)!;
+        var fresh=devices.CaptureApproval(device)!;
+        await Assert.That(store.CreateDeviceHls(binding,approval,data)).IsNull();
+        var large=store.CreateDeviceHls(binding with {LargeSource=true},fresh,data);
+        await Assert.That(large).IsNotNull();
+        await Assert.That(store.FindStream(token,ContentPlaybackGrantKind.DeviceHlsStream)).IsNull();
+        await Assert.That(store.RevokeDeviceHls(large,device)).IsTrue();
+        await Assert.That(store.CanCreateTranscode(7)).IsTrue();
+    }
 }

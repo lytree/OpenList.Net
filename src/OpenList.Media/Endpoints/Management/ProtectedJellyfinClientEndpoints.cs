@@ -36,6 +36,10 @@ internal static partial class ClientMediaEndpoints
         group.MapMethods("/Items/{itemId}/Files/{fileId}/Stream",["GET","HEAD"],
             (HttpContext http,string itemId,string fileId)=>StreamProtectedDirect(http,itemId,fileId));
         group.MapPost("/Playback/Revoke",(Delegate)((HttpContext http)=>RevokeProtectedDirect(http)));
+        group.MapPost("/Items/{itemId}/Hls",(HttpContext http,string itemId)=>IssueProtectedDeviceHls(http,itemId));
+        group.MapMethods("/Items/{itemId}/Files/{fileId}/Hls/{part}",["GET","HEAD"],
+            (HttpContext http,string itemId,string fileId,string part)=>StreamProtectedDeviceHls(http,itemId,fileId,part));
+        group.MapPost("/Hls/Revoke",(Delegate)((HttpContext http)=>RevokeProtectedDeviceHls(http)));
         group.MapMethods("/Items/{itemId}/Images/{kind}",["GET","HEAD"],(HttpContext http,string itemId,string kind)=>ProtectedArtwork(http,itemId,kind));
         group.MapGet("/Items/{itemId}/Files/{fileId}/Subtitles",(HttpContext http,string itemId,string fileId)=>ProtectedSubtitleList(http,itemId,fileId));
         group.MapMethods("/Items/{itemId}/Files/{fileId}/Subtitles/{trackId}",["GET","HEAD"],
@@ -300,15 +304,17 @@ internal static partial class ClientMediaEndpoints
                 if(row==null)return Results.NotFound();
                 if(files)
                 {
-                    var eligible=scope.Transport.Select(t=>t.FileId).ToArray();
+                    var directIds=scope.Transport.Select(t=>t.FileId).ToArray();
+                    var hlsIds=scope.Transport.Where(t=>t.HlsEligible).Select(t=>t.FileId).Concat(scope.LargePlayback.Select(t=>t.FileId)).Distinct().ToArray();
+                    var eligible=directIds.Concat(hlsIds).Distinct().ToArray();
                     var matching=from f in db.MediaFiles.AsNoTracking().Where(f=>f.ItemId==item&&scope.Files.Contains(f.Id)&&eligible.Contains(f.Id))
                         join r in db.MediaContentPublishedRows.AsNoTracking().Where(r=>r.LibraryId==id&&r.ItemId==item&&r.FileId>0)
                             on new {FileId=f.Id,FileRevision=(long?)f.Revision} equals new {r.FileId,r.FileRevision}
                         orderby f.Id
                         select new {f.Id,Size=r.Size};
-                    var sources=await matching.Take(16).ToArrayAsync(ct);
+                    var sources=await matching.Take(18).ToArrayAsync(ct);
                     payload=new {Items=sources.Select(f=>new{Id=Id('d',f.Id),ItemId=Id('c',item),f.Size,
-                        Container="mp4",SupportsDirectPlay=true,SupportsTranscoding=false}).ToArray(),TotalRecordCount=sources.Length};
+                        Container="mp4",SupportsDirectPlay=directIds.Contains(f.Id),SupportsHlsCompatibility=hlsIds.Contains(f.Id),SupportsTranscoding=false}).ToArray(),TotalRecordCount=sources.Length};
                 }
                 else payload=new {Id=Id('c',row.Id),ParentId=Id('b',id),Name=ClientLabel(row.Title,"Protected item"),
                     Type=ProtectedKind(row.Type),ProductionYear=row.Year,IsFolder=false};
