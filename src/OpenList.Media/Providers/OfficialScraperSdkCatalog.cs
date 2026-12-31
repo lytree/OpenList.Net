@@ -38,6 +38,6 @@ public static class OfficialScraperSdkCatalog
         var matches = legacyProviders.Where(x => x.Name.Equals(alias, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
         if (matches.Length > 1) throw PluginErrors.Conflict("Official scraper source is registered more than once.");
         if (matches.Length == 0) throw PluginErrors.NotConfigured("Official scraper source is not registered.");
-        return new OfficialScraperSdkAdapter(matches[0], instanceId, revision, validate, trustedHints, trustedCodeArtwork);
+        return new OfficialScraperSdkAdapter(matches[0], instanceId, revision, validate, trustedHints, trustedCodeArtwork ?? (alias == "code" ? OfficialCodeArtworkSdkReader.ReadAsync : null));
     }
 }

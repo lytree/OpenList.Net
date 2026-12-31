@@ -234,8 +234,11 @@ public sealed class OfficialStorageSdkBridge : IStoragePlugin
                 var relative = Join(root, path);
                 var count = length ?? row.Size - start;
                 if (count == 0) stream = Stream.Null;
-                else if (bridge._driver is IFileSystemLinkProvider provider &&
-                    await provider.GetFileLinkAsync(relative, proxy: true, ct) is { RangeReader: { } range })
+                else if (bridge._driver is IStorageNativeRangeReader native)
+                    stream = await native.OpenNativeRangeAsync(relative, start, count, row.Size, ct);
+                else if (bridge._driverName.Equals("AliyundriveOpen", StringComparison.OrdinalIgnoreCase) &&
+                    bridge._driver is IFileSystemLinkProvider provider &&
+                    await provider.GetFileLinkAsync(Join(bridge._mountPath, relative), proxy: true, ct) is { RangeReader: { } range })
                 {
                     // Only the provider-owned byte reader is used. Never return URLs or signed credentials.
                     await Check(path, ct);

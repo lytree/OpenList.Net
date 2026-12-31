@@ -119,7 +119,7 @@ public sealed partial class PikPakDriver : CloudDiskDriverBase
             });
         }
 
-        using var resp = await Http.SendAsync(req, ct).ConfigureAwait(false);
+        using var resp = await ApiHttp.SendAsync(req, ct).ConfigureAwait(false);
         var text = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
         if (!resp.IsSuccessStatusCode) throw new InvalidOperationException($"PikPak auth failed: {Truncate(text)}");
 
@@ -167,7 +167,7 @@ internal sealed class PikPakApi : ICloudDiskApi
 
     public string RootId => _driver.RootFolderId;
 
-    public HttpClient HttpClient => CloudHttpClient.Shared;
+    public HttpClient HttpClient => _driver.ApiHttp;
 
     public async Task<IReadOnlyList<CloudDiskNode>> ListAsync(string parentId, CancellationToken ct)
     {

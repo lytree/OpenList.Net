@@ -10,7 +10,7 @@ namespace OpenList.Drivers.FtpSftpSmb;
 /// <summary>
 /// 基于 FluentFTP 的 FTP 存储驱动。
 /// </summary>
-public sealed class FtpDriver : DriverBase, IFileSystemUploader
+public sealed class FtpDriver : DriverBase, IFileSystemUploader, IStorageNativeRangeReader
 {
     /// <summary>驱动名称。</summary>
     public override string DriverName => "FTP";
@@ -59,6 +59,11 @@ public sealed class FtpDriver : DriverBase, IFileSystemUploader
         System = new FtpFileSystem(client, "/" + rootPath);
         return Task.CompletedTask;
     }
+
+    public Task<Stream> OpenNativeRangeAsync(string path, long offset, long length, long objectSize, CancellationToken ct)
+        => System is FtpFileSystem fs
+            ? fs.OpenNativeRangeAsync(new UPath(path), offset, length, objectSize, ct)
+            : throw new InvalidOperationException("FTP driver not initialized.");
 
     // --- IFileSystemUploader ---
 

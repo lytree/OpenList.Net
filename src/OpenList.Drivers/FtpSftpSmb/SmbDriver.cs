@@ -34,6 +34,7 @@ public sealed class SmbDriver : DriverBase
 
     /// <summary>SMB 驱动专用配置项（通过 <see cref="InitAsync"/> 解析填充）。</summary>
     private SmbAddition Addition { get; set; } = new();
+    internal Func<SmbAddition, ISMBFileStore>? TestShareFactory { get; init; }
 
     /// <summary>
     /// 初始化 SMB 驱动：连接服务器、登录、建立共享树连接并挂载 SMB 文件系统。
@@ -54,6 +55,11 @@ public sealed class SmbDriver : DriverBase
             throw new InvalidOperationException("only the default SMB port 445 is supported");
 
         var client = new SMB2Client();
+        if (TestShareFactory is not null)
+        {
+            System = new SmbFileSystem(client, TestShareFactory(Addition), Addition.RootFolderPath);
+            return Task.CompletedTask;
+        }
         try
         {
             if (!client.Connect(Addition.Host, SMBTransportType.DirectTCPTransport))
