@@ -18,6 +18,9 @@ export interface GraphStatus {
   visibility: "shadow_only"
   title?: string
   legacyLibraryId?: number
+  legacyLibraryName?: string
+  transferEnabled?: boolean
+  consumerStatus?: "legacy_authority" | "shadow_only_not_migrated"
   primaryLibraryId?: number | null
   primaryLibraryName?: string
   ownershipRevision?: number | null
@@ -74,3 +77,18 @@ export const previewGraphMembership = (itemId: number, libraryId: number, fileId
   http.post<GraphMembershipPreview>(root(itemId) + "/memberships/preview", { libraryId, fileIds, action }) as Promise<Resp<GraphMembershipPreview>>
 export const confirmGraphMembership = (itemId: number, previewId: string, requestId: string, action: GraphMembershipAction = "include") =>
   http.post<GraphMembershipReceipt>(root(itemId) + "/memberships/confirm", { previewId, requestId, action }) as Promise<Resp<GraphMembershipReceipt>>
+
+export interface GraphOwnershipPreview {
+  previewId: string; expiresAt: string; itemId: number; legacyLibraryId: number;
+  fromLibraryId: number; fromLibraryName: string; targetLibraryId: number; targetLibraryName: string;
+  ownershipRevision: number; targetPlannedSourceCount: number; visibility: "shadow_only";
+  productionAuthorityUnchanged: true; consumerStatus: "legacy_authority" | "shadow_only_not_migrated";
+}
+export interface GraphOwnershipReceipt {
+  itemId: number; fromLibraryId: number; primaryLibraryId: number; legacyLibraryId: number;
+  ownershipRevision: number; consumerStatus: "legacy_authority" | "shadow_only_not_migrated";
+}
+export const previewGraphOwnership = (itemId: number, targetLibraryId: number, expectedOwnershipRevision: number) =>
+  http.post<GraphOwnershipPreview>(root(itemId) + "/ownership/transfer/preview", { targetLibraryId, expectedOwnershipRevision }) as Promise<Resp<GraphOwnershipPreview>>
+export const confirmGraphOwnership = (itemId: number, previewId: string, requestId: string) =>
+  http.post<GraphOwnershipReceipt>(root(itemId) + "/ownership/transfer/confirm", { previewId, requestId }) as Promise<Resp<GraphOwnershipReceipt>>

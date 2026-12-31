@@ -1,5 +1,14 @@
 {
   "resource_graph": {
+    "confirm_shadow_transfer": "Confirm shadow transfer",
+    "transfer_shadow_owner": "Transfer shadow owner",
+    "transfer_shadow_warning": "Only the shadow owner changes. Production scraping, synchronization, resource permissions, and user progress remain unchanged. Further experimental edits are frozen until explicit revert or a verified consumer migration.",
+    "production_owner": "Production authority",
+    "shadow_owner": "Shadow primary library",
+    "transfer_target": "Choose an included target library",
+    "transfer_preview_failed": "Transfer rejected or changed. Review the current libraries and preview again.",
+    "transfer_shadow_recorded": "Shadow ownership recorded. Production scraping and user records are unchanged.",
+    "resource_graph_consumer_migration_pending": "Shadow owner differs from production authority. Association and membership edits are frozen; explicit revert is available.",
     "change_scope": "Change planned sources",
     "remove_library": "Remove library inclusion",
     "removed_membership": "Removed (history)",

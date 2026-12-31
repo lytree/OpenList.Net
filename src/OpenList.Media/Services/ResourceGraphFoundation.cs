@@ -32,6 +32,12 @@ internal sealed record ConfirmMembershipRemoval(Guid RequestId, long ActorId, lo
 internal sealed record MembershipRemovalResult(long ItemId, long LibraryId, long OwnershipRevision, long MembershipRevision, string Status);
 
 
+
+internal sealed record ConfirmShadowOwnershipTransfer(Guid RequestId, long ActorId, long ItemId,
+    long ExpectedOwnershipRevision, long LegacyLibraryId, long FromLibraryId, long ToLibraryId,
+    GraphMembershipState ExpectedFrom, GraphMembershipState ExpectedTo, GraphReceiptBinding Binding, string EvidenceDigest);
+internal sealed record OwnershipTransferResult(long ItemId, long FromLibraryId, long PrimaryLibraryId,
+    long LegacyLibraryId, long OwnershipRevision, string ConsumerStatus);
 internal sealed class ResourceGraphFoundation(OpenListDbContext db)
 {
     private static string Hash<T>(T value) =>
@@ -301,6 +307,49 @@ internal sealed class ResourceGraphFoundation(OpenListDbContext db)
         }
         work.Revision++;
         var result = new MembershipRemovalResult(work.ItemId, confirmation.LibraryId, work.Revision, row.Revision, row.Status);
+        Receipt(confirmation.RequestId, confirmation.ActorId, fingerprint, result, confirmation.Binding, confirmation.EvidenceDigest);
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+        return result;
+    }
+
+    // Changes the shadow graph only. The legacy item and all production consumers
+    // remain authoritative until a separately validated migration is implemented.
+    public async Task<OwnershipTransferResult> ConfirmShadowOwnershipTransferAsync(
+        ConfirmShadowOwnershipTransfer confirmation, CancellationToken ct = default)
+    {
+        Require(confirmation.RequestId != Guid.Empty && confirmation.ActorId > 0 &&
+            confirmation.FromLibraryId != confirmation.ToLibraryId &&
+            (confirmation.FromLibraryId == confirmation.LegacyLibraryId || confirmation.ToLibraryId == confirmation.LegacyLibraryId),
+            "explicit shadow transfer or revert required");
+        ValidateBinding(confirmation.Binding, "ownership_transfer", confirmation.ItemId);
+        Require(confirmation.EvidenceDigest is { Length: 64 } && confirmation.EvidenceDigest.All(Uri.IsHexDigit),
+            "verified ownership evidence required");
+        var fingerprint = Hash(new { Action = "shadow-ownership-transfer", Command = confirmation });
+        await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+        if (await ReplayAsync<OwnershipTransferResult>(confirmation.RequestId, confirmation.ActorId, fingerprint, ct) is { } replay)
+        {
+            await tx.CommitAsync(ct);
+            return replay;
+        }
+        var work = await db.Set<MediaWorkOwnership>().SingleAsync(x => x.ItemId == confirmation.ItemId, ct);
+        Require(!work.Archived && work.PrimaryLibraryId == confirmation.FromLibraryId &&
+            work.Revision == confirmation.ExpectedOwnershipRevision, "shadow ownership changed");
+        Require(await db.MediaItems.IgnoreQueryFilters().AnyAsync(x => x.Id == work.ItemId &&
+            x.LibraryId == confirmation.LegacyLibraryId && x.SourceRootDraftId == null, ct),
+            "legacy work authority changed");
+        Require(await db.MediaLibraries.CountAsync(x => x.Id == confirmation.FromLibraryId ||
+            x.Id == confirmation.ToLibraryId, ct) == 2, "transfer library unavailable");
+        var from = await ReadMembershipStateAsync(work.ItemId, confirmation.FromLibraryId, ct);
+        var to = await ReadMembershipStateAsync(work.ItemId, confirmation.ToLibraryId, ct);
+        Require(from?.Status == "included" && to?.Status == "included" &&
+            SameMembershipState(from, confirmation.ExpectedFrom) && SameMembershipState(to, confirmation.ExpectedTo),
+            "transfer membership changed");
+        work.PrimaryLibraryId = confirmation.ToLibraryId;
+        work.Revision++;
+        var result = new OwnershipTransferResult(work.ItemId, confirmation.FromLibraryId, confirmation.ToLibraryId,
+            confirmation.LegacyLibraryId, work.Revision, confirmation.ToLibraryId == confirmation.LegacyLibraryId
+                ? "legacy_authority" : "shadow_only_not_migrated");
         Receipt(confirmation.RequestId, confirmation.ActorId, fingerprint, result, confirmation.Binding, confirmation.EvidenceDigest);
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);

@@ -43,6 +43,8 @@ internal static partial class ResourceGraphManagementEndpoints
         works.MapGet("/membership-targets", MembershipTargetsAsync);
         works.MapPost("/memberships/preview", MembershipPreviewAsync);
         works.MapPost("/memberships/confirm", MembershipConfirmAsync);
+        works.MapPost("/ownership/transfer/preview", OwnershipTransferPreviewAsync);
+        works.MapPost("/ownership/transfer/confirm", OwnershipTransferConfirmAsync);
     }
 
     private static Resp<object> Fail(string reason, int code = 409) => Resp<object>.Fail(reason, code);
@@ -105,9 +107,13 @@ internal static partial class ResourceGraphManagementEndpoints
                 validation = "requires_explicit_preview" });
         }
         var ready = Enabled(http) && OperatingSystem.IsWindows() && !ownerChanged;
+        var transferReady = Enabled(http) && OperatingSystem.IsWindows() && ownership != null &&
+            !ownership.Archived && primary != null && !await ProtectedAsync(db, primary.Id, ct) &&
+            membership.Any(x => x.LibraryId == primary.Id && x.Status == "included");
+        var divergence = primaryId != item.LibraryId && transferReady;
         return Success(new { itemId = id, title = item.Title, enabled = ready,
-            reason = ownerChanged ? "resource_graph_owner_changed" : ready ? null : "resource_graph_writes_closed", visibility = "shadow_only",
-            legacyLibraryId = item.LibraryId, primaryLibraryId = primaryId,
+            reason = divergence ? "resource_graph_consumer_migration_pending" : ownerChanged ? "resource_graph_owner_changed" : ready ? null : "resource_graph_writes_closed", visibility = "shadow_only",
+            legacyLibraryId = item.LibraryId, legacyLibraryName = library.Name, primaryLibraryId = primaryId, transferEnabled = transferReady, consumerStatus = primaryId == item.LibraryId ? "legacy_authority" : "shadow_only_not_migrated",
             primaryLibraryName = primary?.Name, ownershipRevision = ownership?.Revision, ownershipArchived = ownership?.Archived ?? false,
             memberships = membershipRows,
 

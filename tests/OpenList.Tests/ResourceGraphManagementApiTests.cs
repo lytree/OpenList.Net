@@ -85,6 +85,8 @@ public sealed class ResourceGraphManagementApiTests
         await Login(admin);
         var status = (await Api(admin, path)).GetProperty("data");
         await Assert.That(status.GetProperty("enabled").GetBoolean()).IsFalse();
+        await Assert.That(status.GetProperty("transferEnabled").GetBoolean()).IsFalse();
+        await Assert.That((await Api(admin, path + "/ownership/transfer/preview", new { targetLibraryId = ids.TargetA, expectedOwnershipRevision = 1 })).GetProperty("code").GetInt32()).IsEqualTo(403);
         await Assert.That(status.GetProperty("visibility").GetString()).IsEqualTo("shadow_only");
         await Assert.That(status.GetProperty("files").GetArrayLength()).IsEqualTo(2);
         await Assert.That((await Api(admin, path + "/association/preview", new { fileId = ids.One })).GetProperty("code").GetInt32()).IsEqualTo(403);
@@ -329,5 +331,70 @@ public sealed class ResourceGraphManagementApiTests
         Console.WriteLine(output);
         if (process.ExitCode != 0) throw new InvalidOperationException("isolated Edge resource graph failed: " + error);
         await Assert.That(output.Contains("PASS real retry reuses exact ticket and request") && output.Contains("PASS actual inclusion exact receipt replay") && output.Contains("PASS actual removal exact action and request replay") && output.Contains("PASS actual explicit reinclusion keeps original resource identity")).IsTrue();
+    }
+
+    [Test]
+    public async Task Shadow_Ownership_Transfer_Requires_Explicit_Confirmation_And_Leaves_Legacy_Consumers_Unchanged()
+    {
+        await using var factory = new TestWebAppFactory(false, s => { s.Replace(ServiceDescriptor.Singleton(new ResourceGraphRuntime(true))); s.AddSingleton(new GlobalTokenEpoch(null)); });
+        factory.UseKestrel(k => k.Listen(IPAddress.Loopback, 0));
+        using var admin = factory.CreateClient();
+        using var other = factory.CreateClient();
+        var ids = await SeedAsync(factory);
+        await Login(admin); await Login(other);
+        var path = $"media/manage/works/{ids.ItemId}/resource-graph";
+        var transfer = path + "/ownership/transfer";
+        if (!OperatingSystem.IsWindows())
+        {
+            await Assert.That((await Api(admin, transfer + "/preview", new { targetLibraryId = ids.TargetA, expectedOwnershipRevision = 1 })).GetProperty("code").GetInt32()).IsEqualTo(403);
+            return;
+        }
+        var assoc = (await Api(admin, path + "/association/preview", new { fileId = ids.One })).GetProperty("data");
+        var resource = (await Api(admin, path + "/association/confirm", new { previewId = assoc.GetProperty("previewId").GetGuid(), requestId = Guid.NewGuid() })).GetProperty("data").GetProperty("resourceId").GetGuid();
+        async Task Include(long target)
+        {
+            var p = (await Api(admin, path + "/memberships/preview", new { libraryId = target, fileIds = Array.Empty<long>() })).GetProperty("data");
+            await Assert.That((await Api(admin, path + "/memberships/confirm", new { previewId = p.GetProperty("previewId").GetGuid(), requestId = Guid.NewGuid() })).GetProperty("code").GetInt32()).IsEqualTo(200);
+        }
+        async Task<long> Revision() => (await Api(admin, path)).GetProperty("data").GetProperty("ownershipRevision").GetInt64();
+        async Task<JsonElement> Preview(long target, long revision) => await Api(admin, transfer + "/preview", new { targetLibraryId = target, expectedOwnershipRevision = revision });
+        await Include(ids.TargetA);
+        var stale = (await Preview(ids.TargetA, await Revision())).GetProperty("data").GetProperty("previewId").GetGuid();
+        await Include(ids.TargetB);
+        await Assert.That((await Api(admin, transfer + "/confirm", new { previewId = stale, requestId = Guid.NewGuid() })).GetProperty("code").GetInt32()).IsEqualTo(409);
+        await Assert.That((await Preview(ids.TargetC, await Revision())).GetProperty("code").GetInt32()).IsEqualTo(409);
+        var preview = (await Preview(ids.TargetA, await Revision())).GetProperty("data");
+        await Assert.That(preview.GetProperty("productionAuthorityUnchanged").GetBoolean()).IsTrue();
+        var cmd = new { previewId = preview.GetProperty("previewId").GetGuid(), requestId = Guid.NewGuid() };
+        await Assert.That((await Api(other, transfer + "/confirm", cmd)).GetProperty("code").GetInt32()).IsEqualTo(409);
+        var transferResponse = await Api(admin, transfer + "/confirm", cmd); if (transferResponse.GetProperty("code").GetInt32() != 200) throw new InvalidOperationException(transferResponse.GetRawText()); var result = transferResponse.GetProperty("data");
+        await Assert.That(result.GetProperty("primaryLibraryId").GetInt64()).IsEqualTo(ids.TargetA);
+        await Assert.That((await Api(admin, transfer + "/confirm", cmd)).GetProperty("data").GetProperty("consumerStatus").GetString()).IsEqualTo("shadow_only_not_migrated");
+        var state = (await Api(admin, path)).GetProperty("data");
+        await Assert.That(state.GetProperty("enabled").GetBoolean()).IsFalse();
+        await Assert.That(state.GetProperty("transferEnabled").GetBoolean()).IsTrue();
+        await Assert.That(state.GetProperty("legacyLibraryId").GetInt64()).IsEqualTo(ids.LibraryId);
+        await Assert.That(state.GetProperty("primaryLibraryId").GetInt64()).IsEqualTo(ids.TargetA);
+        await Assert.That(state.GetProperty("reason").GetString()).IsEqualTo("resource_graph_consumer_migration_pending");
+        await Assert.That((await Preview(ids.TargetB, await Revision())).GetProperty("message").GetString()).IsEqualTo("resource_graph_transfer_frozen");
+        await Assert.That((await Api(admin, path + "/association/preview", new { fileId = ids.Two })).GetProperty("code").GetInt32()).IsEqualTo(409);
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            await Assert.That((await db.MediaItems.IgnoreQueryFilters().SingleAsync(x => x.Id == ids.ItemId)).LibraryId).IsEqualTo(ids.LibraryId);
+            await Assert.That((await db.Set<MediaFileResourceLink>().SingleAsync(x=>x.FileId==ids.One)).ResourceId).IsEqualTo(resource);
+            await Assert.That(await db.Set<MediaLibraryItemLink>().CountAsync(x=>x.ItemId==ids.ItemId && x.Status=="included")).IsEqualTo(3);
+            await Assert.That(await db.Set<MediaLibrarySourceLink>().CountAsync(x=>x.ItemId==ids.ItemId)).IsEqualTo(1);
+            await Assert.That((await db.Set<UserMediaState>().SingleAsync(x=>x.ItemId==ids.ItemId && x.UserId==33)).Favorite).IsTrue();
+            await Assert.That((await db.Set<UserMediaFileState>().SingleAsync(x=>x.ItemId==ids.ItemId && x.UserId==33)).PositionSeconds).IsEqualTo(8);
+            await Assert.That((await db.Set<UserMediaFileState>().SingleAsync(x=>x.ItemId==ids.ItemId && x.UserId==34)).PositionSeconds).IsEqualTo(3);
+            await Assert.That(await db.Set<MediaWatchSession>().CountAsync(x=>x.ItemId==ids.ItemId)).IsEqualTo(2);
+        }
+        var revert = (await Preview(ids.LibraryId, await Revision())).GetProperty("data");
+        await Assert.That((await Api(admin, transfer + "/confirm", new { previewId = revert.GetProperty("previewId").GetGuid(), requestId = Guid.NewGuid() })).GetProperty("data").GetProperty("consumerStatus").GetString()).IsEqualTo("legacy_authority");
+        var restored = (await Api(admin, path)).GetProperty("data");
+        await Assert.That(restored.GetProperty("enabled").GetBoolean()).IsTrue();
+        await Assert.That(restored.GetProperty("primaryLibraryId").GetInt64()).IsEqualTo(ids.LibraryId);
+        await Assert.That((await Api(admin, transfer + "/confirm", cmd)).GetProperty("code").GetInt32()).IsEqualTo(409);
     }
 }

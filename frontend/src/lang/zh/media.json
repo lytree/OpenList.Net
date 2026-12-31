@@ -1,5 +1,14 @@
 {
   "resource_graph": {
+    "confirm_shadow_transfer": "确认影子主管库转交",
+    "transfer_shadow_owner": "影子主管库转交",
+    "transfer_shadow_warning": "仅修改影子主管库。正式刮削、同步、资源权限和用户进度不变。其他实验编辑冻结，直至显式转回或完成消费者迁移验收。",
+    "production_owner": "正式主管库",
+    "shadow_owner": "影子主管库",
+    "transfer_target": "请选择已纳入的目标库",
+    "transfer_preview_failed": "转交未通过或状态已变更，请核对当前库后重新预览。",
+    "transfer_shadow_recorded": "影子主管库已记录，正式刮削与用户记录未改变。",
+    "resource_graph_consumer_migration_pending": "影子主管库与正式主管库不同，关联及纳入编辑已冻结，可人工转回。",
     "change_scope": "调整计划片源",
     "remove_library": "移出收录库",
     "removed_membership": "已移出（历史）",
