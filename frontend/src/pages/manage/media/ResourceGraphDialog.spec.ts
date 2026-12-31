@@ -8,6 +8,7 @@ import type { GraphStatus, GraphPreview } from "~/api/media/resourceGraph"
 
 const api = vi.hoisted(() => ({ status: vi.fn(), preview: vi.fn(), confirm: vi.fn() }))
 vi.mock("~/api/media/resourceGraph", () => ({
+  previewGraphIdentity:vi.fn(),confirmGraphIdentity:vi.fn(),
   getResourceGraph: (...a: unknown[]) => api.status(...a),
   previewGraphAssociation: (...a: unknown[]) => api.preview(...a),
   confirmGraphAssociation: (...a: unknown[]) => api.confirm(...a),

@@ -171,7 +171,9 @@ internal static partial class ResourceGraphManagementEndpoints
                 .Where(x => x.StorageIdentity == identity && x.ActivePathDigest == digest).Take(2).ToArrayAsync(ct);
             if (resources.Length > 1) return null;
             var resource = resources.SingleOrDefault();
-            var state = resource != null ? "catalog_path_review" : file != null ? "legacy_path_review" : "unindexed_review";
+            var stable=GraphNativeIdentity(identity,native,null);
+            var priorNative=await db.Set<ResourceNativeIdentity>().AsNoTracking().SingleOrDefaultAsync(x=>x.Driver==stable.Driver&&x.ScopeDigest==stable.ScopeDigest&&x.NativeObjectDigest==stable.ObjectDigest,ct);
+            var state = priorNative!=null&&priorNative.ResourceId!=resource?.Id?"native_alias_review":resource != null ? "catalog_path_review" : file != null ? "legacy_path_review" : "unindexed_review";
             return new IntakeObservation(path, info.Length, stamp, storage.StorageId, identity, scope.ConfigurationDigest!,
                 scope.RuntimeDigest!, native, file?.ItemId, file?.Id, file?.Revision, resource?.Id, resource?.Revision, state);
         }

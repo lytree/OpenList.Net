@@ -45,6 +45,7 @@ internal static partial class ResourceGraphManagementEndpoints
         works.MapPost("/memberships/confirm", MembershipConfirmAsync);
         works.MapPost("/ownership/transfer/preview", OwnershipTransferPreviewAsync);
         works.MapPost("/ownership/transfer/confirm", OwnershipTransferConfirmAsync);
+        MapResourceIdentity(works);
     }
 
     private static Resp<object> Fail(string reason, int code = 409) => Resp<object>.Fail(reason, code);
@@ -80,6 +81,8 @@ internal static partial class ResourceGraphManagementEndpoints
         var membership = await db.Set<MediaLibraryItemLink>().AsNoTracking().Where(x => x.ItemId == id).Take(101).ToArrayAsync(ct);
         var links = await db.Set<MediaFileResourceLink>().AsNoTracking().Where(x => x.ItemId == id).Take(1001).ToArrayAsync(ct);
         var planned = await db.Set<MediaLibrarySourceLink>().AsNoTracking().Where(x => x.ItemId == id).Take(1001).ToArrayAsync(ct);
+        var resourceIds=links.Select(x=>x.ResourceId).ToArray();
+        var nativeIds=await db.Set<ResourceNativeIdentity>().AsNoTracking().Where(x=>resourceIds.Contains(x.ResourceId)).Select(x=>x.ResourceId).ToArrayAsync(ct);
         var units = await db.Set<MediaPlaybackUnit>().AsNoTracking().Where(x => x.ItemId == id).Take(1001).ToArrayAsync(ct);
         var files = await db.MediaFiles.IgnoreQueryFilters().AsNoTracking().Where(x => x.ItemId == id)
             .OrderBy(x => x.Id).Take(1001).ToArrayAsync(ct);
@@ -114,7 +117,7 @@ internal static partial class ResourceGraphManagementEndpoints
         return Success(new { itemId = id, title = item.Title, enabled = ready,
             reason = divergence ? "resource_graph_consumer_migration_pending" : ownerChanged ? "resource_graph_owner_changed" : ready ? null : "resource_graph_writes_closed", visibility = "shadow_only",
             legacyLibraryId = item.LibraryId, legacyLibraryName = library.Name, primaryLibraryId = primaryId, transferEnabled = transferReady, consumerStatus = primaryId == item.LibraryId ? "legacy_authority" : "shadow_only_not_migrated",
-            primaryLibraryName = primary?.Name, ownershipRevision = ownership?.Revision, ownershipArchived = ownership?.Archived ?? false,
+            identityEnabled=ready, primaryLibraryName = primary?.Name, ownershipRevision = ownership?.Revision, ownershipArchived = ownership?.Archived ?? false,
             memberships = membershipRows,
 
             units = units.Where(x => currentUnitIds.Contains(x.Id)).Select(x => new { unitId = x.Id, x.VersionLabel, x.Season, x.Episode, x.Segment }),
@@ -122,7 +125,8 @@ internal static partial class ResourceGraphManagementEndpoints
             {
                 fileId = f.Id, path = f.Path, size = f.Size, availability = f.Availability.ToString(),
                 resourceId = links.SingleOrDefault(x => x.FileId == f.Id)?.ResourceId,
-                unitId = links.SingleOrDefault(x => x.FileId == f.Id)?.UnitId
+                unitId = links.SingleOrDefault(x => x.FileId == f.Id)?.UnitId,
+                nativeIdentity=links.Any(x=>x.FileId==f.Id&&nativeIds.Contains(x.ResourceId))
             }) });
     }
 
@@ -210,6 +214,8 @@ internal static partial class ResourceGraphManagementEndpoints
         if (lease == null || await CaptureAsync(id, input.FileId, db, mount, ct) != snapshot)
             return Fail("resource_graph_source_changed");
         if (await db.Set<MediaFileResourceLink>().AnyAsync(x => x.FileId == input.FileId, ct)) return Fail("resource_graph_already_linked");
+        var nativeProof=GraphNativeIdentity(snapshot.StorageIdentity,snapshot.Native,null);
+        if(await db.Set<ResourceNativeIdentity>().AnyAsync(x=>x.Driver==nativeProof.Driver&&x.ScopeDigest==nativeProof.ScopeDigest&&x.NativeObjectDigest==nativeProof.ObjectDigest,ct))return Fail("resource_identity_review_required");
         var owner = await db.Set<MediaWorkOwnership>().AsNoTracking().SingleOrDefaultAsync(x => x.ItemId == id, ct);
         if (owner != null && (owner.Archived || owner.PrimaryLibraryId != snapshot.LibraryId)) return Fail("resource_graph_owner_changed");
         MediaPlaybackUnit? unit = null;
@@ -291,7 +297,7 @@ internal static partial class ResourceGraphManagementEndpoints
                 result = await graph.ConfirmLegacyAssociationAsync(new ConfirmLegacyAssociation(input.RequestId, auth.Value.Actor.Id,
                 current.ItemId, current.ItemRevision, current.FileId, current.FileRevision, current.LibraryId,
                 new LegacyAssociationObservation(current.StorageId, current.StorageIdentity, current.Path, current.Size),
-                plan.UnitId, plan.UnitRevision, binding, ObservationDigest(current)), ct);
+                plan.UnitId, plan.UnitRevision, binding, ObservationDigest(current)), ct,nativeIdentity:await CaptureGraphNativeIdentityAsync(current,ct));
             }
             catch (DbUpdateConcurrencyException) { return Fail("resource_graph_confirmation_changed"); }
             catch (Exception ex) when (ex is InvalidOperationException or DbUpdateException or IOException or TimeoutException)

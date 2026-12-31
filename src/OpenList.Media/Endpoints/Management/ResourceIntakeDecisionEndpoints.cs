@@ -67,7 +67,7 @@ internal static partial class ResourceGraphManagementEndpoints
         if(input.Action=="reject")return null;
         var o=source.Observation;
         var library=await db.MediaLibraries.AsNoTracking().SingleAsync(x=>x.Id==id,ct);
-        if(input.Action!="acknowledge"&&o.CatalogPathId.HasValue)return null;
+        if(input.Action!="acknowledge"&&(o.CatalogPathId.HasValue||o.State=="native_alias_review"))return null;
         MediaItem? item=null; MediaWorkOwnership? ownership=null; MediaPlaybackUnit? unit=null;
         if(input.ItemId.HasValue)
         {
@@ -223,7 +223,7 @@ internal static partial class ResourceGraphManagementEndpoints
                     var associateId=Guid.NewGuid();
                     var associationBinding=new GraphReceiptBinding(input.PreviewId,auth.Value.Proof.TokenDigest,auth.Value.Proof.ActorDigest,"association",item.Id);
                     association=await graph.ConfirmLegacyAssociationAsync(new ConfirmLegacyAssociation(associateId,auth.Value.Actor.Id,item.Id,item.Revision,file.Id,file.Revision,id,
-                        new LegacyAssociationObservation(o.StorageId,o.StorageIdentity,o.Path,o.Size),target.UnitId,target.UnitRevision,associationBinding,ObservationDigest(current)),ct,joinTransaction:true,newUnit:target.NewUnit);
+                        new LegacyAssociationObservation(o.StorageId,o.StorageIdentity,o.Path,o.Size),target.UnitId,target.UnitRevision,associationBinding,ObservationDigest(current)),ct,joinTransaction:true,newUnit:target.NewUnit,nativeIdentity:await CaptureGraphNativeIdentityAsync(current,ct));
                     outcome="admitted";
                 }
             }
