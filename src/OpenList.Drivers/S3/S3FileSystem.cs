@@ -42,6 +42,15 @@ internal sealed class S3FileSystem : NetworkFileSystemBase
         return UPath.Root / relative;
     }
 
+    internal async Task<Uri> GetReadUriAsync(UPath path, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var url = await _client.PresignedGetObjectAsync(new PresignedGetObjectArgs()
+            .WithBucket(_bucket).WithObject(ToKey(path)).WithExpiry(60));
+        ct.ThrowIfCancellationRequested();
+        return new Uri(url, UriKind.Absolute);
+    }
+
     internal Task<ObjectStat> StatAsync(UPath path, CancellationToken ct) =>
         _client.StatObjectAsync(new StatObjectArgs().WithBucket(_bucket).WithObject(ToKey(path)), ct);
 

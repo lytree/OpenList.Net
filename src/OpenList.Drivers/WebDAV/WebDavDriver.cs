@@ -10,7 +10,7 @@ namespace OpenList.Drivers.WebDAV;
 /// <summary>
 /// 基于 WebDav.Client 的 WebDAV 存储驱动。
 /// </summary>
-public sealed class WebDavDriver : DriverBase, IFileSystemUploader, IFileSystemLinkProvider
+public sealed class WebDavDriver : DriverBase, IFileSystemUploader, IFileSystemLinkProvider, IStorageNativeRangeReader
 {
     /// <summary>驱动名称。</summary>
     public override string DriverName => "WebDAV";
@@ -62,6 +62,74 @@ public sealed class WebDavDriver : DriverBase, IFileSystemUploader, IFileSystemL
         var rootPath = Addition.RootFolderPath?.Trim('/') ?? "";
         System = new WebDavFileSystem(client, Addition.Endpoint, rootPath);
         return Task.CompletedTask;
+    }
+
+    public override void Dispose()
+    {
+        lock (_sdkRangeLock)
+        {
+            _sdkRangeHttp?.Dispose();
+            _sdkRangeHttp = null;
+        }
+        base.Dispose();
+    }
+
+    private HttpClient? _sdkRangeHttp;
+    private readonly object _sdkRangeLock = new();
+
+    /// <summary>SDK range reads use this driver's existing endpoint and credentials, with redirects disabled.</summary>
+    public async Task<Stream> OpenNativeRangeAsync(string path, long offset, long length, long objectSize, CancellationToken ct)
+    {
+        if (offset < 0 || length < 0 || offset > objectSize || length > objectSize - offset)
+            throw new ArgumentOutOfRangeException(nameof(length));
+        if (length == 0) return Stream.Null;
+        var endpoint = new Uri(Addition.Endpoint, UriKind.Absolute);
+        if (endpoint.Scheme is not ("http" or "https") || endpoint.UserInfo.Length != 0 ||
+            endpoint.Query.Length != 0 || endpoint.Fragment.Length != 0)
+            throw new InvalidOperationException("WebDAV range endpoint must be a plain configured HTTP(S) address.");
+        var configuredRoot = (Addition.RootFolderPath ?? "").Trim('/');
+        var chunks = (configuredRoot.Length == 0 ? path.TrimStart('/') : configuredRoot + "/" + path.TrimStart('/')).Split('/');
+        if (chunks.Any(x => x is "" or "." or ".." || x.Contains('\\') || x.Any(char.IsControl)))
+            throw new InvalidOperationException("Invalid WebDAV native path.");
+        var escaped = string.Join("/", chunks.Select(Uri.EscapeDataString));
+        var uri = new Uri(endpoint.AbsoluteUri.TrimEnd('/') + "/" + escaped);
+        if (uri.Scheme != endpoint.Scheme || uri.IdnHost != endpoint.IdnHost || uri.Port != endpoint.Port)
+            throw new InvalidOperationException("WebDAV range escaped configured endpoint.");
+        HttpClient client;
+        lock (_sdkRangeLock)
+        {
+            if (_sdkRangeHttp is null)
+            {
+                var handler = new HttpClientHandler { AllowAutoRedirect = false, PreAuthenticate = true, UseDefaultCredentials = false };
+                if (!string.IsNullOrWhiteSpace(Addition.Username))
+                    handler.Credentials = new NetworkCredential(Addition.Username, Addition.Password ?? "");
+                _sdkRangeHttp = new HttpClient(handler);
+            }
+            client = _sdkRangeHttp;
+        }
+        using var request = new HttpRequestMessage(HttpMethod.Get, uri);
+        request.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(offset, offset + length - 1);
+        request.Headers.AcceptEncoding.ParseAdd("identity");
+        var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+        try
+        {
+            if (!response.IsSuccessStatusCode) throw new HttpRequestException("WebDAV native range failed.", null, response.StatusCode);
+            var range = response.Content.Headers.ContentRange;
+            if (response.StatusCode == HttpStatusCode.PartialContent)
+            {
+                if (range is null || range.Unit != "bytes" || range.From != offset || range.To != offset + length - 1 ||
+                    range.Length != objectSize) throw new IOException("WebDAV range extent is unverified.");
+            }
+            else if (response.StatusCode != HttpStatusCode.OK || offset != 0 || length != objectSize ||
+                response.Content.Headers.ContentLength != objectSize)
+                throw new IOException("WebDAV endpoint did not honor the requested range.");
+            if (response.Content.Headers.ContentLength is long actual && actual != length)
+                throw new IOException("WebDAV range content length mismatch.");
+            if (response.Content.Headers.ContentEncoding.Any(x => !x.Equals("identity", StringComparison.OrdinalIgnoreCase)))
+                throw new IOException("WebDAV range content encoding is unverified.");
+            return new OpenList.Drivers.Cloud.HttpContentStream(response, await response.Content.ReadAsStreamAsync(ct));
+        }
+        catch { response.Dispose(); throw; }
     }
 
     // --- IFileSystemUploader ---

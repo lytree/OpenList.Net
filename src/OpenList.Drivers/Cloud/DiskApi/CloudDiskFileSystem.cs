@@ -228,9 +228,27 @@ internal sealed class CloudDiskFileSystem : NetworkFileSystemBase
 /// 云盘驱动公共基类：把"路径归一化 → 解析节点 → 取直链"这套重复逻辑收在这里，
 /// 子类只需提供 <see cref="CreateApi"/> 与配置字段。
 /// </summary>
-public abstract class CloudDiskDriverBase : CloudDriverBase, IFileSystemLinkProvider
+public abstract class CloudDiskDriverBase : CloudDriverBase, IFileSystemLinkProvider, IStorageNativeRangeReader
 {
     private CloudDiskFileSystem? _fs;
+    internal HttpClient? SdkTestHttp { get; set; }
+    internal HttpClient ApiHttp => SdkTestHttp ?? CloudHttpClient.Shared;
+
+    public async Task<Stream> OpenNativeRangeAsync(string path, long offset, long length, long objectSize, CancellationToken ct)
+    {
+        var fs = _fs ?? throw new InvalidOperationException("Cloud driver not initialized.");
+        // The SDK passes an exact mount-relative path, not the legacy virtual-path heuristic.
+        var node = await fs.ResolveAsync(new UPath(path), ct).ConfigureAwait(false)
+            ?? throw new IOException("Cloud object cannot be resolved.");
+        if (node.IsFolder || node.Size != objectSize || string.IsNullOrEmpty(node.Id))
+            throw new IOException("Cloud object identity or size changed.");
+        var siblings = await Api.ListAsync(node.ParentId, ct).ConfigureAwait(false);
+        var matches = siblings.Where(x => x.Id == node.Id && x.Name == node.Name && !x.IsFolder && x.Size == objectSize).Take(2).ToArray();
+        if (matches.Length != 1) throw new IOException("Cloud object is not in the currently verified directory.");
+        var url = await Api.GetDownloadUrlAsync(node.Id, ct).ConfigureAwait(false);
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)) throw new IOException("Cloud download address is unavailable.");
+        return await CloudSdkRangeTransport.OpenAsync(uri, offset, length, objectSize, SdkTestHttp, ct);
+    }
 
     /// <summary>驱动专属的云盘 API 客户端（初始化时创建一次，保持登录态）。</summary>
     protected ICloudDiskApi Api { get; private set; } = null!;

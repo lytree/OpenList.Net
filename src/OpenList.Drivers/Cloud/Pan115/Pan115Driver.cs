@@ -108,7 +108,7 @@ internal sealed class Pan115Api : ICloudDiskApi
 
     public string RootId => _driver.RootFolderId;
 
-    public HttpClient HttpClient => CloudHttpClient.Shared;
+    public HttpClient HttpClient => _driver.ApiHttp;
 
     public async Task<IReadOnlyList<CloudDiskNode>> ListAsync(string parentId, CancellationToken ct)
     {

@@ -20,6 +20,17 @@ internal sealed class FtpFileSystem : NetworkFileSystemBase
         _client.Connect().GetAwaiter().GetResult();
     }
 
+    internal async Task<Stream> OpenNativeRangeAsync(UPath path, long offset, long length, long objectSize, CancellationToken ct)
+    {
+        if (offset < 0 || length < 0 || offset > objectSize || length > objectSize - offset)
+            throw new ArgumentOutOfRangeException(nameof(length));
+        if (length == 0) return Stream.Null;
+        var remote = ToRemote(path);
+        if (await _client.GetFileSize(remote, -1, ct) != objectSize)
+            throw new IOException("FTP file size changed.");
+        return await _client.OpenRead(remote, FtpDataType.Binary, restart: offset, token: ct);
+    }
+
     // --- 路径转换 ---
 
     /// <summary>把 VFS 路径拼接到 FTP 根路径下，得到远程完整路径。</summary>
