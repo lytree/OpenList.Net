@@ -85,3 +85,32 @@
   .ol-root-operation-gates { grid-template-columns:minmax(0,1fr); }
   .ol-library-root { flex-wrap:wrap; }
 }
+
+/* Media import: explicit steps and receipt, on the same semantic compact system. */
+.ol-import-result,.ol-import-result > .ui-card__body { display:grid; gap:10px; min-width:0; }
+.ol-import-result p { margin:0; }
+.ol-import-section-title { display:flex;align-items:center;gap:8px;margin:0;font-size:14px; }
+.ol-import-step { display:inline-flex;align-items:center;justify-content:center;flex:none;width:22px;height:22px;border-radius:50%;background:var(--ol-bg-tint);color:var(--ol-brand-text);font-size:12px;font-weight:600; }
+.ol-import-target { display:grid;grid-template-columns:16px minmax(0,1fr);gap:8px;align-items:start;border:1px solid var(--ol-border);border-radius:var(--ol-radius-sm);padding:8px;min-width:0; }
+.ol-import-target > div { min-width:0;overflow-wrap:anywhere; }
+.ol-import-target p { overflow-wrap:anywhere;font-size:12px; }
+.ol-import-target > .ui-tag { grid-column:2;justify-self:start;max-width:100%;white-space:normal; }
+.ol-import-preview-popup { max-width:min(720px,calc(100vw - 16px));overflow:hidden; }
+.ol-import-preview-popup > .ui-dialog__header,.ol-import-preview-popup > .ui-dialog__footer { flex-shrink:0; }
+.ol-import-preview-popup > .ui-dialog__body { min-height:0;overflow:auto;overscroll-behavior:contain; }
+.ol-import-preview-body { display:grid;gap:10px;min-width:0; }
+.ol-import-preview-summary { display:flex;gap:8px;align-items:center;flex-wrap:wrap;min-width:0; }
+.ol-import-candidates,.ol-import-receipt-rows { display:grid;gap:0;min-width:0;border:1px solid var(--ol-border);border-radius:var(--ol-radius-sm); }
+.ol-import-candidate,.ol-import-receipt-rows > div { display:flex;gap:8px;align-items:center;padding:8px;min-width:0;border-bottom:1px solid var(--ol-border); }
+.ol-import-candidate:last-child,.ol-import-receipt-rows > div:last-child { border-bottom:0; }
+.ol-import-candidate .ol-mono,.ol-import-receipt-rows .ol-mono { min-width:0;flex:1;overflow-wrap:anywhere; }
+.ol-import-candidate .ui-tag,.ol-import-receipt-rows .ui-tag { flex-shrink:0; }
+.ol-import-candidate-link.ui-button { display:flex;justify-content:space-between;flex-wrap:wrap;white-space:normal;height:auto;min-height:32px;min-width:0;overflow-wrap:anywhere;padding:8px; }
+@media(max-width:900px) {
+  .ol-import-workbench .ui-button,.ol-import-preview-popup .ui-button,.ol-import-preview-popup .ui-dialog__x { min-height:44px;min-width:44px; }
+  .ol-import-preview-popup .ui-dialog__header { padding-right:44px; }
+  .ol-import-candidate { flex-wrap:wrap;min-height:44px; }
+  .ol-import-candidate .ol-mono { flex:1 1 200px; }
+  .ol-import-candidate .ui-tag { margin-inline-start:28px; }
+  .ol-import-candidate .ui-checkbox { min-width:44px;min-height:44px; }
+}

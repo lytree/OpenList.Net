@@ -4,6 +4,13 @@ import { http } from "../client"
 vi.mock("../client", () => ({ http: { get: vi.fn(async () => ({ code: 200 })), post: vi.fn(async () => ({ code: 200 })) } }))
 describe("media association API module", () => {
   beforeEach(() => vi.clearAllMocks())
+  it("passes cancellation only to preview and candidate reads", async () => {
+    const signal=new AbortController().signal
+    await mediaPreviewSelection(3,["/test/a.mp4"],undefined,true,signal)
+    await mediaListRelinkCandidates(5,signal)
+    expect(http.post).toHaveBeenCalledWith("/media/manage/association/libraries/3/selection/preview",{paths:["/test/a.mp4"],fileId:undefined,filesOnly:true},{signal})
+    expect(http.get).toHaveBeenCalledWith("/media/manage/association/files/5/relink/candidates",{signal})
+  })
   it("keeps management endpoints in one canonical namespace", async () => {
     await mediaQueryFileLinks(["/test/a.mp4"])
     await mediaPreviewSelection(3, ["/test/a.mp4"])

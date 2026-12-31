@@ -30,11 +30,11 @@ export interface MediaRelinkCandidates { original: string; size: number; choices
 export type MediaDisplayChange = Pick<MediaAssociationLink,"libraryId"|"itemId"|"path"|"revision"|"hidden"> & { requestId: string }
 export const mediaQueryFileLinks = (paths: string[]): Promise<Resp<MediaAssociationLink[]>> =>
   http.post<MediaAssociationLink[]>(ROOT + "/files/links", { paths })
-export const mediaPreviewSelection = (libraryId: number, paths: string[], fileId?: number, filesOnly = true): Promise<Resp<MediaAssociationPreview>> =>
-  http.post<MediaAssociationPreview>(ROOT + `/libraries/${libraryId}/selection/preview`, { paths, fileId, filesOnly })
+export const mediaPreviewSelection = (libraryId: number, paths: string[], fileId?: number, filesOnly = true, signal?: AbortSignal): Promise<Resp<MediaAssociationPreview>> =>
+  signal ? http.post<MediaAssociationPreview>(ROOT + `/libraries/${libraryId}/selection/preview`, { paths, fileId, filesOnly }, { signal }) : http.post<MediaAssociationPreview>(ROOT + `/libraries/${libraryId}/selection/preview`, { paths, fileId, filesOnly })
 export const mediaConfirmSelection = (libraryId: number, input: { previewId: string; requestId: string; paths: string[] }): Promise<Resp<MediaAssociationResult>> =>
   http.post<MediaAssociationResult>(ROOT + `/libraries/${libraryId}/selection/confirm`, input)
-export const mediaListRelinkCandidates = (fileId: number): Promise<Resp<MediaRelinkCandidates>> =>
-  http.get<MediaRelinkCandidates>(ROOT + `/files/${fileId}/relink/candidates`)
+export const mediaListRelinkCandidates = (fileId: number, signal?: AbortSignal): Promise<Resp<MediaRelinkCandidates>> =>
+  signal ? http.get<MediaRelinkCandidates>(ROOT + `/files/${fileId}/relink/candidates`, { signal }) : http.get<MediaRelinkCandidates>(ROOT + `/files/${fileId}/relink/candidates`)
 export const mediaSetFileDisplay = (fileId: number, input: MediaDisplayChange): Promise<Resp<{ fileId: number; hidden: boolean }>> =>
   http.post<{ fileId: number; hidden: boolean }>(ROOT + `/files/${fileId}/display`, input)
