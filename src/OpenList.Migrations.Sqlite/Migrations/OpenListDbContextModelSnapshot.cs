@@ -958,6 +958,31 @@ namespace OpenList.Migrations.Sqlite.Migrations
                     b.ToTable("x_media_library_profiles", (string)null);
                 });
 
+            modelBuilder.Entity("OpenList.Media.Domain.MediaContentArtworkManifest", b =>
+                {
+                    b.Property<long>("LibraryId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("EvidenceDigest")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("EvidenceJson")
+                        .IsRequired()
+                        .HasMaxLength(1048576)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("PublicationId")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("LibraryId");
+
+                    b.ToTable("x_media_content_artwork_manifests", (string)null);
+                });
+
             modelBuilder.Entity("OpenList.Media.Domain.MediaContentDraft", b =>
                 {
                     b.Property<long>("LibraryId")
@@ -3124,6 +3149,15 @@ namespace OpenList.Migrations.Sqlite.Migrations
                     b.HasOne("OpenList.Media.Domain.MediaLibrary", null)
                         .WithOne()
                         .HasForeignKey("OpenList.Media.Domain.LibraryProfile", "LibraryId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("OpenList.Media.Domain.MediaContentArtworkManifest", b =>
+                {
+                    b.HasOne("OpenList.Media.Domain.MediaContentPublication", null)
+                        .WithOne()
+                        .HasForeignKey("OpenList.Media.Domain.MediaContentArtworkManifest", "LibraryId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });

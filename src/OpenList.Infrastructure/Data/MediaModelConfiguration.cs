@@ -124,6 +124,16 @@ internal static class MediaModelConfiguration
             e.Property(r => r.EvidenceDigest).HasMaxLength(64);
             e.HasOne<MediaLibrary>().WithOne().HasForeignKey<MediaContentPublication>(r => r.LibraryId).OnDelete(DeleteBehavior.Cascade);
         });
+        b.Entity<MediaContentArtworkManifest>(e =>
+        {
+            e.ToTable(prefix + "media_content_artwork_manifests");
+            e.HasKey(r => r.LibraryId);
+            e.Property(r => r.LibraryId).ValueGeneratedNever();
+            e.Property(r => r.PublicationId).HasMaxLength(32);
+            e.Property(r => r.EvidenceDigest).HasMaxLength(64);
+            e.Property(r => r.EvidenceJson).HasMaxLength(1048576);
+            e.HasOne<MediaContentPublication>().WithOne().HasForeignKey<MediaContentArtworkManifest>(r => r.LibraryId).OnDelete(DeleteBehavior.Cascade);
+        });
         b.Entity<MediaContentPublishedRow>(e =>
         {
             e.ToTable(prefix + "media_content_published_rows");

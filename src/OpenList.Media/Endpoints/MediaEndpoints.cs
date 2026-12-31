@@ -72,7 +72,7 @@ public static class MediaEndpoints
         var get=HttpMethods.IsGet(request.Method)||HttpMethods.IsHead(request.Method);
         return get&&(path is "/api/media/items" or "/api/media/libraries" or "/api/media/home" or
             "/api/media/stats" or "/api/media/facets" or "/api/media/search" ||
-            System.Text.RegularExpressions.Regex.IsMatch(path,@"^/api/media/(?:items/[0-9]+(?:/files|/stream)?|libraries/[0-9]+)$"))||
+            System.Text.RegularExpressions.Regex.IsMatch(path,@"^/api/media/(?:items/[0-9]+(?:/files|/stream|/image)?|libraries/[0-9]+)$"))||
             HttpMethods.IsPost(request.Method)&&path=="/api/media/items/query";
     }
 

@@ -296,6 +296,10 @@ internal static class ItemEndpoints
             if (item.Code != 200 || item.Data is null) return Results.NotFound();
 
             var kind = MediaQuery.Text(ctx.Request.Query, "kind") ?? "poster";
+            var db=ctx.RequestServices.GetRequiredService<OpenListDbContext>();
+            if(db.FilterContentDisplay)
+                return await LibraryRootDraftEndpoints.ServePublishedArtworkAsync(id,kind,user,db,
+                    ctx.RequestServices.GetRequiredService<MountService>(),ctx);
             var path = kind.Equals("backdrop", StringComparison.OrdinalIgnoreCase)
                 ? item.Data.BackdropPath
                 : item.Data.PosterPath;

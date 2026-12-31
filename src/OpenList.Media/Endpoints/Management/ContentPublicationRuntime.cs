@@ -106,11 +106,14 @@ internal static partial class LibraryRootDraftEndpoints
             header.EvidenceDigest=PublicationDigest(header,evidence);
             db.MediaContentPublications.Add(header);
             db.MediaContentPublishedRows.AddRange(evidence);
+            var art=await FreezeArtworkAsync(header,evidence,context,db,mount,ct);
+            if(art!=null)db.MediaContentArtworkManifests.Add(art);
             await db.SaveChangesAsync(ct);
             var final=await BuildProjectionAsync(owner,id,prior.DraftRevision,db,mount,ct);
             var verified=await GradeContextAsync(id,owner,db,mount,ct);
             if(final.Fingerprint!=build.Fingerprint||verified==null||GradeProofDigest(verified)!=header.SourceProof||
-                evidence.Any(r=>r.FileId!=0&&r.Audience!="blocked"&&SourceWriteTicks(mount,r.Path,r.Size)!=r.SourceWriteTicksUtc))
+                evidence.Any(r=>r.FileId!=0&&r.Audience!="blocked"&&SourceWriteTicks(mount,r.Path,r.Size)!=r.SourceWriteTicksUtc)||
+                art!=null&&!await VerifyArtworkManifestSourcesAsync(art,header,mount,ct))
                 return null;
             await tx.CommitAsync(ct);
             return header.PublicationId;

@@ -71,6 +71,7 @@ public sealed class OpenListDbContext : DbContext
     public DbSet<MediaContentProjectionRow> MediaContentProjectionRows => Set<MediaContentProjectionRow>();
     public DbSet<MediaContentPublication> MediaContentPublications => Set<MediaContentPublication>();
     public DbSet<MediaContentPublishedRow> MediaContentPublishedRows => Set<MediaContentPublishedRow>();
+    public DbSet<MediaContentArtworkManifest> MediaContentArtworkManifests => Set<MediaContentArtworkManifest>();
     // Request-scoped, never set for background management. The internal
     // experimental consumer cannot be enabled by production configuration.
     public bool FilterContentDisplay { get; set; }
