@@ -3095,6 +3095,52 @@ public sealed class MediaContentPublicationTests
     }
 
     [Test]
+    public async Task Root_Operations_Default_Closed_Owner_Only_And_Malformed_History()
+    {
+        await using var factory=new TestWebAppFactory(contentRuntime:false);
+        factory.UseKestrel(k=>k.Listen(IPAddress.Loopback,0));
+        using var owner=factory.CreateClient();using var other=factory.CreateClient();using var guest=factory.CreateClient();
+        await factory.SeedStorageAsync();await factory.WriteFileAsync("primary/Primary/movie.mp4",SpriteFixture());
+        await factory.WriteFileAsync("extra/Additional/movie.mp4",SpriteFixture());
+        var pass=Guid.NewGuid().ToString("N");await factory.SeedUserAsync("opsOwner",pass);await factory.SeedUserAsync("opsOther",pass);
+        await Login(owner,"opsOwner",pass);await Login(other,"opsOther",pass);
+        var id=await CreateAndScan(owner,"/test/primary",true);var roots="media/manage/library/libraries/"+id+"/roots";
+        string Request()=>Guid.NewGuid().ToString("N");
+        var stage=await Api(owner,roots+"/preview",new{paths=new[]{"/test/extra"}});
+        var drafts=await Api(owner,roots+"/confirm",new{previewId=stage.GetProperty("previewId").GetString(),requestId=Request()});
+        var draft=drafts.GetProperty("drafts")[0].GetProperty("id").GetInt64();
+        var reserve=await Api(owner,roots+"/"+draft+"/reservation/preview",new{action="reserve"});
+        await Api(owner,roots+"/"+draft+"/reservation/confirm",new{previewId=reserve.GetProperty("previewId").GetString(),requestId=Request()});
+        var endpoint=roots+"/"+draft+"/operations";
+        var report=await Api(owner,endpoint);
+        await Assert.That(report.GetProperty("access").GetString()).IsEqualTo("owner");
+        await Assert.That(report.GetProperty("readOnly").GetBoolean()&&!report.GetProperty("formalWriteGrant").GetBoolean()).IsTrue();
+        await Assert.That(report.GetProperty("gates").EnumerateObject().Count()).IsEqualTo(8);
+        await Assert.That(report.GetProperty("gates").EnumerateObject().All(p=>p.Value.GetString()=="closed")).IsTrue();
+        await Assert.That(report.GetProperty("history").GetArrayLength()).IsEqualTo(0);
+        await Assert.That(report.GetProperty("invalidHistory").GetBoolean()).IsFalse();
+        var denied=await Api(other,endpoint);
+        await Assert.That(denied.GetProperty("access").GetString()).IsEqualTo("restricted");
+        await Assert.That(denied.GetProperty("history").GetArrayLength()).IsEqualTo(0);
+        using(var response=await guest.GetAsync("/api/"+endpoint))
+            await Assert.That(response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden).IsTrue();
+        await using(var scope=factory.Services.CreateAsyncScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            var actor=await db.Users.Where(u=>u.Username=="opsOwner").Select(u=>u.Id).SingleAsync();
+            db.Add(new MediaDecision {UserId=actor,RequestId=$"openlist.media.internal.additional-root.synthetic-intake.admission-review.audit.v1:{id}:{draft}:{Request()}",
+                Input="sensitive-test-marker"+new string('X',9000),Result="{}"});
+            await db.SaveChangesAsync();
+        }
+        report=await Api(owner,endpoint);
+        await Assert.That(report.GetProperty("invalidHistory").GetBoolean()).IsTrue();
+        await Assert.That(report.GetProperty("history").GetArrayLength()).IsEqualTo(0);
+        await Assert.That(report.GetRawText().Contains("sensitive-test-marker")).IsFalse();
+        denied=await Api(other,endpoint);
+        await Assert.That(denied.GetProperty("invalidHistory").GetBoolean()).IsFalse();
+    }
+
+    [Test]
     public async Task Experimental_Additional_Root_Landing_Observed_File_Independent_Index_And_Stable_Ids()
     {
         var staging=Directory.CreateTempSubdirectory("ol-landing-fixture-");var stagePath=Path.Combine(staging.FullName,"staged.mp4");
@@ -3239,6 +3285,15 @@ public sealed class MediaContentPublicationTests
             await Assert.That(await State()).IsEqualTo(baseline);
             await Stream(owner,generation,1,HttpStatusCode.OK);
             var result=await Confirm(p,request);var receipt=result.GetProperty("receipt");var retired=receipt.GetProperty("retiredGeneration").GetString()!;
+            var ops=await Api(owner,roots+"/"+draft+"/operations");
+            await Assert.That(ops.GetProperty("gates").GetProperty("landing").GetString()).IsEqualTo("test_only");
+            await Assert.That(ops.GetProperty("gates").GetProperty("download").GetString()).IsEqualTo("closed");
+            await Assert.That(ops.GetProperty("history").GetArrayLength()).IsEqualTo(2);
+            await Assert.That(ops.GetProperty("history").EnumerateArray().All(r=>r.GetProperty("historicalOnly").GetBoolean())).IsTrue();
+            await Assert.That(ops.GetRawText().Contains("Imported.mp4")||ops.GetRawText().Contains(request)).IsFalse();
+            var hiddenOps=await Api(other,roots+"/"+draft+"/operations");
+            await Assert.That(hiddenOps.GetProperty("access").GetString()).IsEqualTo("restricted");
+            await Assert.That(hiddenOps.GetProperty("history").GetArrayLength()).IsEqualTo(0);
             await Assert.That(retired!=generation&&receipt.GetProperty("state").GetString()=="observed_requires_reindex").IsTrue();
             foreach(var field in new[]{"writeGrant","transferQueued","catalogCreated","playbackGrant"})await Assert.That(receipt.GetProperty(field).GetBoolean()).IsFalse();
             await Assert.That(receipt.GetProperty("targetObserved").GetBoolean()&&receipt.GetProperty("requiresFreshIndex").GetBoolean()).IsTrue();

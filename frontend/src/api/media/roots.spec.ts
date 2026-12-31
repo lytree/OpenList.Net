@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest"
 import { http } from "../client"
-import { mediaListRootDrafts, mediaPreviewRootDrafts, mediaConfirmRootDrafts, mediaPreviewRootPilot, mediaRootBatchCandidates, mediaPreviewRootBatch, mediaConfirmRootBatch, mediaLatestRootBatch, mediaRootBatchReceipt } from "./roots"
+import { mediaListRootDrafts, mediaPreviewRootDrafts, mediaConfirmRootDrafts, mediaPreviewRootPilot, mediaRootBatchCandidates, mediaPreviewRootBatch, mediaConfirmRootBatch, mediaLatestRootBatch, mediaRootBatchReceipt, mediaRootOperations } from "./roots"
 
 vi.mock("../client", () => ({ http: { get: vi.fn(), post: vi.fn() } }))
 
@@ -24,6 +24,15 @@ describe("additional storage root drafts", () => {
     await mediaPreviewRootPilot(7, 8, signal, true)
     expect(http.post).toHaveBeenCalledWith("/media/manage/library/libraries/7/roots/8/pilot/preview", {syncCanonical:true}, {signal})
     vi.mocked(http.post).mockClear()
+  })
+  it("supports an abortable root summary and a read-only operation report", async () => {
+    vi.mocked(http.get).mockClear()
+    const signal = new AbortController().signal
+    await mediaListRootDrafts(7, signal)
+    await mediaRootOperations(7, 8, signal)
+    const root = "/media/manage/library/libraries/7/roots"
+    expect(vi.mocked(http.get).mock.calls).toEqual([[root,{signal}],[root+"/8/operations",{signal}]])
+    vi.mocked(http.get).mockClear()
   })
   it("uses admin-only preview and confirmation, never an activation call", async () => {
     const root = "/media/manage/library/libraries/7/roots"

@@ -4,13 +4,14 @@ import { createPinia, setActivePinia } from "pinia"
 import { setLocale } from "~/i18n"
 import LibraryRootPilotPanel from "~/pages/manage/media/LibraryRootPilotPanel"
 
-const api = vi.hoisted(() => ({ status: vi.fn(), preview: vi.fn(), confirm: vi.fn(), disable: vi.fn(), files: vi.fn() }))
+const api = vi.hoisted(() => ({ status: vi.fn(), preview: vi.fn(), confirm: vi.fn(), disable: vi.fn(), files: vi.fn(), operations: vi.fn() }))
 vi.mock("~/api/media/roots", () => ({
   mediaRootPilotStatus: (...args: unknown[]) => api.status(...args),
   mediaPreviewRootPilot: (...args: unknown[]) => api.preview(...args),
   mediaConfirmRootPilot: (...args: unknown[]) => api.confirm(...args),
   mediaDisableRootPilot: (...args: unknown[]) => api.disable(...args),
   mediaListRootPilotFiles: (...args: unknown[]) => api.files(...args),
+  mediaRootOperations: (...args: unknown[]) => api.operations(...args),
 }))
 const resp = (data: unknown) => ({ code: 200, message: "", data })
 const dormant = { status: "not_indexed", enabled: false, canonical: false, readOnly: true }
@@ -19,7 +20,7 @@ const props = { libraryId: 1, draftId: 2, path: "/test/extra", eligible: true }
 describe("private root pilot", () => {
   beforeEach(() => {
     setActivePinia(createPinia()); setLocale("en");
-    Object.values(api).forEach(mock => mock.mockReset())
+    Object.values(api).forEach(mock => mock.mockReset()); api.operations.mockResolvedValue({code:404,message:"old server"})
   })
   afterEach(() => document.body.innerHTML = "")
   it("explicitly previews and indexes, pages real source metadata, and clears on disable", async () => {
@@ -84,5 +85,31 @@ describe("private root pilot", () => {
     expect(stale.text()).toContain("Reindex required")
     expect(stale.findAll("a")).toHaveLength(0)
     stale.unmount()
+  })
+  it("blocks a root requiring manual review and allows retry after initial failure", async () => {
+    api.status.mockRejectedValueOnce(new Error("offline")).mockResolvedValue(resp({...ready,status:"review_required"}))
+    const w=mount(LibraryRootPilotPanel,{props,attachTo:document.body});await flushPromises()
+    await flushPromises()
+    const reload=w.findAll("button").find(b=>b.text().trim()==="Refresh status")!
+    expect(reload.attributes("disabled")).toBeUndefined()
+    await reload.trigger("click");await flushPromises()
+    expect(w.text()).toContain("Manual review required")
+    expect(w.text()).not.toContain("Preview reindex")
+    expect(api.preview).not.toHaveBeenCalled();expect(api.files).not.toHaveBeenCalled()
+    w.unmount()
+  })
+  it("shows sanitized historical states and closed/test-only gates without execution controls",async()=>{
+    api.status.mockResolvedValue(resp(dormant))
+    api.operations.mockResolvedValue(resp({access:"owner",readOnly:true,formalWriteGrant:false,currentReviewRequired:false,
+      gates:{metadata:"closed",rename:"closed",physicalWrite:"closed",scrape:"closed",download:"closed",intake:"test_only",landing:"closed",publication:"closed"},
+      history:[{kind:"intake",historicalState:"reviewed_not_imported",recordedAt:"2027-01-01T00:00:00Z",historicalOnly:true}],
+      historyTruncated:false,invalidHistory:false}))
+    const w=mount(LibraryRootPilotPanel,{props,attachTo:document.body});await flushPromises()
+    expect(w.text()).toContain("Formal writes closed");expect(w.text()).toContain("Isolated test only")
+    await w.findAll("button").find(b=>b.text().includes("Review history"))!.trigger("click");await flushPromises()
+    expect(w.text()).toContain("Reviewed · not imported")
+    expect(w.text()).toContain("Historical review is not a current")
+    expect(api.preview).not.toHaveBeenCalled()
+    w.unmount()
   })
 })

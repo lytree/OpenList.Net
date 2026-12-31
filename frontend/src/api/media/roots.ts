@@ -25,8 +25,8 @@ export interface RootDraftPreview {
   canActivate: false
 }
 const root = (id: number) => `/media/manage/library/libraries/${id}/roots`
-export const mediaListRootDrafts = (id: number) =>
-  http.get<RootDrafts>(root(id)) as Promise<Resp<RootDrafts>>
+export const mediaListRootDrafts = (id: number, signal?: AbortSignal) =>
+  (signal ? http.get<RootDrafts>(root(id), { signal }) : http.get<RootDrafts>(root(id))) as Promise<Resp<RootDrafts>>
 export const mediaPreviewRootDrafts = (id: number, paths: string[]) =>
   http.post<RootDraftPreview>(root(id) + "/preview", { paths }) as Promise<Resp<RootDraftPreview>>
 export const mediaConfirmRootDrafts = (id: number, previewId: string, requestId: string) =>
@@ -72,7 +72,7 @@ export const mediaLatestRootInspection = (id: number, signal?: AbortSignal) =>
   http.get<RootInspectionReport | null>(root(id) + "/inspection/latest", { signal })
 
 
-export type RootPilotState = "not_indexed" | "ready" | "requires_reindex" | "disabled" | "restricted"
+export type RootPilotState = "not_indexed" | "ready" | "requires_reindex" | "disabled" | "restricted" | "review_required"
 export interface RootPilotStatus {
   status: RootPilotState
   enabled: boolean
@@ -162,3 +162,24 @@ export const mediaLatestRootBatch = (id: number, signal?: AbortSignal) =>
 
 export const mediaRootBatchReceipt = (id: number, requestId: string, signal?: AbortSignal) =>
   http.get<RootBatchReceipt | null>(batch(id) + "/receipts/" + encodeURIComponent(requestId), { signal })
+
+export type RootOperationGate = "closed" | "test_only"
+export type RootOperationKind = "metadata" | "rename" | "physicalWrite" | "scrape" | "download" | "intake" | "landing" | "publication"
+export interface RootOperationHistory {
+  kind: "intake" | "landing" | "scrape"
+  historicalState: "reviewed_not_imported" | "observed_requires_reindex" | "reviewed_metadata_only"
+  recordedAt: string
+  historicalOnly: true
+}
+export interface RootOperations {
+  access: "owner" | "restricted"
+  readOnly: true
+  formalWriteGrant: false
+  gates: Record<RootOperationKind, RootOperationGate>
+  currentReviewRequired: boolean
+  history: RootOperationHistory[]
+  historyTruncated: boolean
+  invalidHistory: boolean
+}
+export const mediaRootOperations = (id: number, draftId: number, signal?: AbortSignal) =>
+  http.get<RootOperations>(root(id) + "/" + draftId + "/operations", { signal })

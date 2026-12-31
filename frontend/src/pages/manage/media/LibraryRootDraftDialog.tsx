@@ -111,7 +111,7 @@ export default defineComponent({
     return () => <>
       <UiDialog open={true} onOpenChange={open => { if (!open && !busy.value && !batchBusy.value) emit("close") }}>
         <UiDialogPortal><UiDialogBackdrop />
-          <UiDialogPopup style={{ "--ui-dialog-width": "620px", overflow: "hidden" }}>
+          <UiDialogPopup class="ol-library-root-popup" style={{ "--ui-dialog-width": "620px", overflow: "hidden" }}>
             <UiDialogHeader style={{ flexShrink: 0 }}><UiDialogTitle>{tr("title")} · {props.name}</UiDialogTitle></UiDialogHeader>
             <UiDialogBody style={{ minHeight: 0, flex: "1 1 auto", overflowY: "auto", overscrollBehavior: "contain" }}>
               <div style={{ display: "grid", gap: "10px", overflowWrap: "anywhere" }}>
@@ -119,8 +119,8 @@ export default defineComponent({
                 <p class="ol-field-help">{tr("reservation_hint")}</p>
                 {error.value && <UiAlert type="error" title={error.value} closable={false} />}
                 {state.value ? <>
-                  <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
-                    <strong>{tr("primary")}</strong> <span class="ol-mono" style={{ flex: 1 }}>{state.value.primary.path}</span>
+                  <div class="ol-library-root-record" style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
+                    <strong>{tr("primary")}</strong> <span class="ol-mono ol-library-root-record-path">{state.value.primary.path}</span>
                     {state.value.primary.valid === false
                       ? <UiTag type="danger">{tr("identity_conflict")}</UiTag>
                       : state.value.primary.version != null && <span title={state.value.primary.identity}><UiTag type="info">{tr("version")} {state.value.primary.version}</UiTag></span>}
@@ -128,8 +128,8 @@ export default defineComponent({
                   <div><strong>{tr("drafts")}</strong></div>
                   {paths.value.map(path => {
                     const draft = state.value?.drafts.find(root => root.path === path)
-                    return <div key={path} style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-                      <span class="ol-mono" style={{ flex: 1 }}>{path}</span>
+                    return <div key={path} class="ol-library-root-record" style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                      <span class="ol-mono ol-library-root-record-path">{path}</span>
                       {draft?.conflict && <UiTag type="warning">{tr("conflict")}</UiTag>}
                       {draft?.reserved && <UiTag type="info">{tr("reserved")}</UiTag>}
                       {draft && <UiButton size="small" disabled={busy.value || !unchanged.value || !!reservation.value || !!pilotSelected.value || (!draft.reserved && (draft.conflict || state.value?.primary.valid === false))} onClick={() => void previewReservation(draft)}>{tr(draft.reserved ? "reservation_release" : "reservation_reserve")}</UiButton>}

@@ -28,8 +28,8 @@ export const mediaCreateLibrary = (req: CreateMediaLibraryReq): Promise<Resp<Med
 export const mediaUpdateLibrary = (
   id: number,
   req: Partial<CreateMediaLibraryReq>,
-): Promise<Resp<MediaLibrary>> =>
-  http.post<MediaLibrary>(`/media/manage/library/libraries/${id}/update`, req) as Promise<Resp<MediaLibrary>>
+): Promise<Resp<unknown>> =>
+  http.post(`/media/manage/library/libraries/${id}/update`, req) as Promise<Resp<unknown>>
 
 export const mediaDeleteLibrary = (id: number): Promise<Resp<unknown>> =>
   http.post(`/media/manage/library/libraries/${id}/delete`, {}) as Promise<Resp<unknown>>

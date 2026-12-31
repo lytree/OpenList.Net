@@ -56,6 +56,7 @@ internal static partial class LibraryRootDraftEndpoints
         g.MapAdditionalRootScrape();
         g.MapAdditionalRootIntake();
         g.MapAdditionalRootLanding();
+        g.MapRootOperations();
         g.MapAdditionalRootRename();
         g.MapAdditionalRootRenameExecution();
         g.MapAdditionalRootRenameResolution();
