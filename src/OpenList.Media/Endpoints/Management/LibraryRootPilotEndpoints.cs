@@ -37,6 +37,7 @@ internal static partial class LibraryRootDraftEndpoints
     private static async Task<PilotContext?> CurrentPilotContext(long id, long draftId, OpenListDbContext db,
         MountService mount, CancellationToken ct)
     {
+        if (await AdditionalRenameExecutionLedger.BlocksRootAsync(db,id,draftId,ct)) return null;
         var state = await ReadAsync(db, ct);
         var primary = state.Primary.SingleOrDefault(r => r.Id == id);
         var draft = state.Drafts.SingleOrDefault(r => r.Id == draftId && r.LibraryId == id);
@@ -65,14 +66,14 @@ internal static partial class LibraryRootDraftEndpoints
     private static object PilotView(MediaRootPilot? grant, string status, bool details = false) => new
     {
         status,
-        enabled = grant?.Enabled == true,
+        enabled = status != "review_required" && grant?.Enabled == true,
         generation = details ? grant?.Generation : null,
         indexedAt = details ? grant?.IndexedAt : null,
         fileCount = details ? grant?.FileCount : null,
         bytes = details ? grant?.Bytes : null,
         canonical = details && status == "ready" && grant is { Enabled: true, CanonicalGeneration: not null } && grant.CanonicalGeneration == grant.Generation,
         canonicalRetained = details && grant?.CanonicalGeneration != null,
-        canSyncCanonical = details && grant is { Enabled: true, CanonicalGeneration: not null } && grant.CanonicalGeneration == grant.Generation,
+        canSyncCanonical = details && status != "review_required" && grant is { Enabled: true, CanonicalGeneration: not null } && grant.CanonicalGeneration == grant.Generation,
         readOnly = true,
     };
 
@@ -88,6 +89,8 @@ internal static partial class LibraryRootDraftEndpoints
         if (!await db.MediaLibraryRootDrafts.AsNoTracking().AnyAsync(d => d.Id == draftId && d.LibraryId == id, ct))
             return Resp<object>.Fail("root draft not found", 404);
         var grant = await db.MediaRootPilots.AsNoTracking().SingleOrDefaultAsync(g => g.DraftId == draftId && g.LibraryId == id, ct);
+        if (await AdditionalRenameExecutionLedger.BlocksRootAsync(db,id,draftId,ct))
+            return Resp<object>.Ok(PilotView(grant, "review_required", grant?.OwnerId == owner));
         if (grant == null) return Resp<object>.Ok(PilotView(null, "not_indexed"));
         if (!grant.Enabled) return Resp<object>.Ok(PilotView(grant, "disabled", grant.OwnerId == owner));
         if (grant.OwnerId != owner) return Resp<object>.Ok(PilotView(grant, "restricted"));

@@ -139,6 +139,8 @@ internal static partial class LibraryRootDraftEndpoints
             if (libraryLease == null) return Resp<object>.Fail("library busy", 409);
             await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
             var grant = await db.MediaRootPilots.SingleOrDefaultAsync(p => p.DraftId == draftId && p.LibraryId == id, ct);
+            if (await AdditionalRenameExecutionLedger.BlocksRootAsync(db,id,draftId,ct))
+                return Resp<object>.Fail("rename execution requires manual review",409);
             if (grant == null || grant.Enabled || grant.OwnerId != owner)
                 return Resp<object>.Fail("disable owned canonical index first", 409);
             var items = db.MediaItems.IgnoreQueryFilters().Where(i => i.SourceRootDraftId == draftId);

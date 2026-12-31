@@ -54,6 +54,7 @@ internal static partial class LibraryRootDraftEndpoints
         g.MapPost("/libraries/{id:long}/roots/{draftId:long}/pilot/canonical/clear", ClearCanonicalPilotAsync);
         g.MapAdditionalRootMetadata();
         g.MapAdditionalRootRename();
+        g.MapAdditionalRootRenameExecution();
         g.MapGet("/libraries/{id:long}/roots/{draftId:long}/pilot/files", ListPilotFilesAsync);
         g.MapMethods("/libraries/{id:long}/roots/{draftId:long}/pilot/{generation}/files/{ordinal:int}/stream", ["GET", "HEAD"], StreamPilotFileAsync);
     }

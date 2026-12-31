@@ -94,6 +94,7 @@ public sealed class MediaLibraryService : IMediaLibraryService
         if (libraryLease is null) return Resp.Fail("library busy", RespCodes.Conflict);
         var lib = await _db.MediaLibraries.FindAsync([id], ct);
         if (lib is null) return Resp.Fail("library not found", RespCodes.NotFound);
+        if (await AdditionalRenameExecutionLedger.BlocksLibraryAsync(_db,id,ct)) return Resp.Fail("rename execution requires manual review",409);
 
         // A private read-only pilot is a current, positive access grant. Do not
         // allow a public/private round trip to silently re-enable an old grant.
@@ -141,6 +142,7 @@ public sealed class MediaLibraryService : IMediaLibraryService
         if (libraryLease is null) return Resp.Fail("library busy", RespCodes.Conflict);
         var lib = await _db.MediaLibraries.FindAsync([id], ct);
         if (lib is null) return Resp.Fail("library not found", RespCodes.NotFound);
+        if (await AdditionalRenameExecutionLedger.BlocksLibraryAsync(_db,id,ct)) return Resp.Fail("rename execution requires manual review",409);
 
         if (await MediaRootReservations.Query(_db).AnyAsync(r => r.LibraryId == id, ct))
             return Resp.Fail("release the additional root reservation before deleting the library", 409);
