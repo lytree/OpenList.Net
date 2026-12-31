@@ -550,3 +550,13 @@ M2d-1 随 v0.18.0 正式发布（CI 2/2、Release 19/19、14 个发行包与各�
 - 全量备份恢复严格保留原审计、prepare、attempt、outcome、reconciliation 及原 C3A resolution 的不可变行 ID/owner/原始文本摘要/时间；拒绝历史丢失或损坏。对账完成后允许后续独立索引和不相关新隔离；未知状态始终保持旧 catalog 隔离。
 - Windows 20 组 135/135（含 41 个出版安全测试、合成真实 NTFS 成功与后置故障拒绝对账），Linux 90/90（真实独立 PostgreSQL 17.12 33/33 + Linux 57/57）。两端 0 失败/跳过，构建 0 error；Windows 19、Linux 26 既有 warnings。合成 HLS 验证 1750/300 帧。明确拒绝对账测试覆盖同 JWT、其他 owner、目标存在、同长度/mtime 源变更、事务故障不提交、回执重放、损坏/旧备份拒绝、重启、禁用旧权限、独立索引同 ID 及同根后续独立 C3A；Linux 对真实 NTFS 分支仅验证平台拒绝。
 - 本阶段无成功结果的 catalog 路径重绑定。后续 44C3C2 仅在严格验证真实目标 native 版本摘要与原 ID/卷/size/mtime、旧名确切不存在及路径引用安全时设计只更新数据库中的同一 file/item/pilot 记录；首先限合成、单文件且无 sidecar/活跃内容配置或关联路径风险。所有正式物理执行入口仍关闭。未证明外部竞态不存在；不能把可观察的状态当成全局原子文件系统约束。
+
+
+### 44C3C2：已知合成 NTFS 改名成功的安全目录同 ID 重绑定
+
+- 独立默认关闭的 successful-reconciliation 管理 preview/confirm/history。严格限 Windows 固定本地 NTFS 已记录 fixture_renamed 成功且完整不可变观察的私有 owner，Local 根仅一层直属目录且一普通视频，无其他文件/目录/旁挂、无旧名、无同名冲突；原与新路径按 SeriesFolders.Resolve 都属于同一未改变电影目录。散文件、系列、多文件、侧车、其他驱动与所有未知/缺失/损坏观察拒绝，Linux mutation 404。
+- 校验目标当前完整 native 版本摘要精确等于不可变 outcome，原 FileId/Volume/Size/Write/Fraction 一致，旧源证明以已冻结的旧路径和原 native 值重建。根预约、owner、ACL、当前配置、全部 pilot 根索引、原 item/文件 ID、修订及旧 canonical 代际必须完全匹配。拒绝库内容草稿/投影/出版/manifest、组织计划、任务/下载/RSS/关联及其它可能指向旧/新文件路径的记录；仅允许无文件/源/目标的已完成扫描历史。维持原 item 目录和 revision、用户收藏和文件进度。NativeSourceVersion 为点时证明，并非对外部文件系统竞态的原子封闭保证。
+- 同 JWT 五分钟独立确认，维护→根写→库→Serializable。仅对现有 MediaFile.Path 与 Revision+1、同 pilot ordinal RelativePath 做原子数据库重绑定，更新禁用世代，旧 canonical 世代保持且 pilot disabled。保存前、保存后分别验证旧/新 catalog 和目标证据及一致的规范化不变量；没有物理改名/复制/移动/重试，也不恢复旧播放授权。确认后须另行显式新鲜索引和 canonical 投影，保持原 item/file ID。历史回执绑定原 prepare/quarantine/attempt/outcome 行 ID、owner、原始摘要、old/new 路径摘要、前后 revision、目标 native 摘要及新鲜证明；与未执行撤销/拒绝对账互斥。
+- 旧 canonical 世代仍存在的成功历史必须保留该 file 同 ID 新路径、原 item 目录/修订、文件大小及身份，初始新禁用世代另核对精确 pilot ordinal、相对路径、大小、mtime。禁止旧授权世代复活；后续显式索引产生新 canonical 世代后，历史可合法独立保留。全量恢复保护完整不可变链及仍保留原 canonical 的正确新路径，拒绝删除证据、损坏历史或原路径回退；允许后续已重新索引的正常备份。
+- Windows 20 组 137/137（43 出版及安全组），Linux 92/92（真实 PostgreSQL 17.12 35/35 + Linux 57/57），合计 229 项零失败零跳过；构建 Windows 0 errors / 23 既有 warnings，Linux 0 errors / 26 既有 warnings，合成 HLS 1750/300 帧，PG 正常关闭。真实合成 NTFS 测试验证成功后仅数据库同 ID 重绑定，个人收藏/进度保留、事务后故障全部回滚、目标同大小/mtime 修改拒绝、sidecar/旧名出现/组织记录拒绝、他人/另一 JWT、旧票、旧备份/损坏回执/损坏路径、重启及显式新索引；Linux 两个新增用例只验平台拒绝，不声称实际 NTFS 成功。旧客户端不超过 100 字符请求 ID 不会被识别作内部专用审计。
+- 正式 native 执行仍不开放；上述实验只证明有限合成目录的结果核对。后续独立推进 44D 受控刮削与 44E 下载/入库、45 UI、46 全端验收，不扩大此处尚未验证的真实路径和写入能力。

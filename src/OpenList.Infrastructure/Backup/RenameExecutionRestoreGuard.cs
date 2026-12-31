@@ -22,21 +22,24 @@ internal sealed class RenameExecutionRestoreGuard
         var resolutions=AdditionalRenameExecutionLedger.ResolutionRows(db);
         var attempts=AdditionalRenameExecutionLedger.NativeAttemptRows(db);var outcomes=AdditionalRenameExecutionLedger.NativeOutcomeRows(db);
         var reconciliations=AdditionalRenameExecutionLedger.RejectedReconciliationRows(db);
+        var successes=AdditionalRenameExecutionLedger.SuccessfulReconciliationRows(db);
         int max=AdditionalRenameExecutionLedger.MaxRows, chars=AdditionalRenameExecutionLedger.MaxRecordChars;
         if(await rows.AnyAsync(r=>r.Input.Length>chars||r.Result.Length>chars,ct)||
             await resolutions.AnyAsync(r=>r.Input.Length>chars||r.Result.Length>chars,ct)||
             await attempts.AnyAsync(r=>r.Input.Length>chars||r.Result.Length>chars,ct)||
             await outcomes.AnyAsync(r=>r.Input.Length>chars||r.Result.Length>chars,ct)||
-            await reconciliations.AnyAsync(r=>r.Input.Length>chars||r.Result.Length>chars,ct))
+            await reconciliations.AnyAsync(r=>r.Input.Length>chars||r.Result.Length>chars,ct)||
+            await successes.AnyAsync(r=>r.Input.Length>chars||r.Result.Length>chars,ct))
             throw Rejected("Execution audit exceeds limits.");
         var found=await rows.OrderBy(r=>r.Id).Take(max+1).ToArrayAsync(ct);
         var resolved=await resolutions.OrderBy(r=>r.Id).Take(max+1).ToArrayAsync(ct);
         var attempted=await attempts.OrderBy(r=>r.Id).Take(max+1).ToArrayAsync(ct);
         var observed=await outcomes.OrderBy(r=>r.Id).Take(max+1).ToArrayAsync(ct);
         var reconciled=await reconciliations.OrderBy(r=>r.Id).Take(max+1).ToArrayAsync(ct);
-        if(found.Length>max||resolved.Length>max||attempted.Length>max||observed.Length>max||reconciled.Length>max)throw Rejected("Execution audit exceeds limits.");
+        var succeeded=await successes.OrderBy(r=>r.Id).Take(max+1).ToArrayAsync(ct);
+        if(found.Length>max||resolved.Length>max||attempted.Length>max||observed.Length>max||reconciled.Length>max||succeeded.Length>max)throw Rejected("Execution audit exceeds limits.");
         var pendingRoots=new HashSet<(long,long)>();var evidence=new Dictionary<string,Evidence>(StringComparer.Ordinal);
-        var paired=new HashSet<long>();var pairedAttempts=new HashSet<long>();var pairedOutcomes=new HashSet<long>();var pairedReconciliations=new HashSet<long>();
+        var paired=new HashSet<long>();var pairedAttempts=new HashSet<long>();var pairedOutcomes=new HashSet<long>();var pairedReconciliations=new HashSet<long>();var pairedSuccesses=new HashSet<long>();
         void Remember(MediaDecision row)
         {
             if(!evidence.TryAdd(row.RequestId,new Evidence(row.Id,row.UserId,row.RequestId,
@@ -84,12 +87,22 @@ internal sealed class RenameExecutionRestoreGuard
                     throw Rejected("Invalid rejection reconciliation.");
                 Remember(rejection[0]);
             }
-            if(matching.Length==0&&rejection.Length==0&&(!pendingRoots.Add((h.LibraryId,h.DraftId))||
+            var success=succeeded.Where(r=>r.RequestId==AdditionalRenameExecutionLedger.SuccessfulReconciliationKey(h)).ToArray();
+            if(success.Length!=0)
+            {
+                if(matching.Length!=0||rejection.Length!=0||possible.Length!=1||result.Length!=1||success.Length!=1||
+                    !pairedSuccesses.Add(success[0].Id)||
+                    AdditionalRenameExecutionLedger.ReadSuccessfulReconciliation(success[0],result[0],possible[0],row)?.Header is not { } bound||
+                    !await AdditionalRenameExecutionLedger.SuccessfulRebindRetainedAsync(db,bound,h,prep,ct))
+                    throw Rejected("Invalid successful reconciliation.");
+                Remember(success[0]);
+            }
+            if(matching.Length==0&&rejection.Length==0&&success.Length==0&&(!pendingRoots.Add((h.LibraryId,h.DraftId))||
                 !await AdditionalRenameExecutionLedger.QuarantineRetainedAsync(db,h,false,ct)))
                 throw Rejected("Invalid or missing unresolved quarantine.");
             Remember(row);Remember(prep);
         }
-        if(paired.Count!=resolved.Length||pairedAttempts.Count!=attempted.Length||pairedOutcomes.Count!=observed.Length||pairedReconciliations.Count!=reconciled.Length)
+        if(paired.Count!=resolved.Length||pairedAttempts.Count!=attempted.Length||pairedOutcomes.Count!=observed.Length||pairedReconciliations.Count!=reconciled.Length||pairedSuccesses.Count!=succeeded.Length)
             throw Rejected("Orphaned resolution or native attempt evidence.");
         return evidence;
     }

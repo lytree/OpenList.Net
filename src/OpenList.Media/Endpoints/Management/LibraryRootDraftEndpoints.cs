@@ -58,6 +58,7 @@ internal static partial class LibraryRootDraftEndpoints
         g.MapAdditionalRootRenameResolution();
         g.MapAdditionalRootNativeAttempt();
         g.MapAdditionalRootRejectedReconciliation();
+        g.MapAdditionalRootSuccessfulReconciliation();
         g.MapGet("/libraries/{id:long}/roots/{draftId:long}/pilot/files", ListPilotFilesAsync);
         g.MapMethods("/libraries/{id:long}/roots/{draftId:long}/pilot/{generation}/files/{ordinal:int}/stream", ["GET", "HEAD"], StreamPilotFileAsync);
     }
