@@ -3052,6 +3052,171 @@ public sealed class MediaContentPublicationTests
         finally{Environment.SetEnvironmentVariable("OPENLIST_JELLYFIN",previous);}
     }
 
+
+    [Test]
+    public async Task Experimental_Additional_Root_Manual_Metadata_Uses_Exact_Owner_And_Revoked_Publication()
+    {
+        await using var factory=new TestWebAppFactory(contentRuntime:true,testServices:s=>
+        {
+            s.AddSingleton(new GlobalTokenEpoch(null));s.AddSingleton(new AdditionalRootMetadataRuntime(true));
+        });
+        factory.UseKestrel(k=>k.Listen(IPAddress.Loopback,0));
+        using var owner=factory.CreateClient();using var other=factory.CreateClient();using var secondSession=factory.CreateClient();using var guest=factory.CreateClient();
+        await factory.SeedStorageAsync();var source=SpriteFixture();
+        await factory.WriteFileAsync("primary/Primary/movie.mp4",source);
+        await factory.WriteFileAsync("extra/Additional/movie.mp4",source);
+        var pass=Guid.NewGuid().ToString("N");await factory.SeedUserAsync("metadataOwner",pass);await factory.SeedUserAsync("metadataOther",pass);
+        await Login(owner,"metadataOwner",pass);await Login(other,"metadataOther",pass);
+        await Task.Delay(1100);await Login(secondSession,"metadataOwner",pass);
+        var id=await CreateAndScan(owner,"/test/primary",true);
+        var root="media/manage/library/libraries/"+id+"/roots";
+        var staged=await Api(owner,root+"/preview",new{paths=new[]{"/test/extra"}});
+        var drafts=await Api(owner,root+"/confirm",new{previewId=staged.GetProperty("previewId").GetString(),requestId=Guid.NewGuid().ToString("N")});
+        var draft=drafts.GetProperty("drafts")[0].GetProperty("id").GetInt64();
+        var reserve=await Api(owner,root+"/"+draft+"/reservation/preview",new{action="reserve"});
+        await Api(owner,root+"/"+draft+"/reservation/confirm",new{previewId=reserve.GetProperty("previewId").GetString(),requestId=Guid.NewGuid().ToString("N")});
+        var pilot=root+"/"+draft+"/pilot";
+        async Task<string> Index(bool refresh)
+        {
+            var p=await Api(owner,pilot+"/preview",new{syncCanonical=refresh});
+            var result=await Api(owner,pilot+"/confirm",new{previewId=p.GetProperty("previewId").GetString(),requestId=Guid.NewGuid().ToString("N")});
+            return result.GetProperty("generation").GetString()!;
+        }
+        var gen=await Index(false);await Api(owner,pilot+"/canonical",new{generation=gen});
+        long actor,item,file,primary,rev;
+        await using(var scope=factory.Services.CreateAsyncScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            actor=await db.Users.Where(u=>u.Username=="metadataOwner").Select(u=>u.Id).SingleAsync();
+            var extra=await db.MediaItems.IgnoreQueryFilters().Where(i=>i.LibraryId==id&&i.SourceRootDraftId==draft).SingleAsync();
+            item=extra.Id;rev=extra.Revision;
+            file=await db.MediaFiles.IgnoreQueryFilters().Where(f=>f.ItemId==item).Select(f=>f.Id).SingleAsync();
+            primary=await db.MediaItems.IgnoreQueryFilters().Where(i=>i.LibraryId==id&&i.SourceRootDraftId==null).Select(i=>i.Id).SingleAsync();
+        }
+        var endpoint=root+"/"+draft+"/canonical/items/"+item+"/metadata";
+        object Command(string generation,long revision,string? title,string? overview)=>new{generation,expectedRevision=revision,title,overview};
+        async Task<string> Preview(object command)
+            =>(await Api(owner,endpoint+"/preview",command)).GetProperty("previewId").GetString()!;
+        async Task<JsonElement> Confirm(string token,string request,int code=200,HttpClient? client=null)
+            =>await Api(client??owner,endpoint+"/confirm",new{previewId=token,requestId=request},code);
+        var state=await Api(owner,endpoint);
+        await Assert.That(state.GetProperty("generation").GetString()).IsEqualTo(gen);
+        await Assert.That(state.GetProperty("revision").GetInt64()).IsEqualTo(rev);
+        await Api(other,endpoint,code:409);
+        await Api(other,endpoint+"/preview",Command(gen,rev,"Forbidden",null),409);
+        await Api(owner,root+"/"+draft+"/canonical/items/"+primary+"/metadata",code:409);
+        await Api(owner,"media/manage/review/items/"+item+"/correct",new{title="Old ungated mutation"},404);
+        await Api(owner,endpoint+"/preview",Command(gen,rev+1,"Stale revision",null),409);
+        await Api(owner,endpoint+"/preview",Command(gen,rev,"  ",null),400);
+        await Api(owner,endpoint+"/preview",new{generation=gen,expectedRevision=rev,title="Forbidden path",overview=(string?)null,path="/test/primary/movie.mp4"},400);
+        using(var denied=await guest.PostAsJsonAsync("/api/"+endpoint+"/preview",Command(gen,rev,"Guest",null)))
+            await Assert.That(denied.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden).IsTrue();
+        using(var cross=new HttpRequestMessage(HttpMethod.Post,"/api/"+endpoint+"/preview"))
+        {
+            cross.Headers.Add("Origin","https://elsewhere.invalid");cross.Content=JsonContent.Create(Command(gen,rev,"Cross origin",null));
+            using var denied=await owner.SendAsync(cross);await Assert.That(denied.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+        }
+        var token=await Preview(Command(gen,rev,"Curated title","First overview"));
+        var request=Guid.NewGuid().ToString("N");
+        await Confirm(token,request,409,secondSession);await Confirm(token,request,409,other);
+        var path=factory.ResolvePath("extra/Additional/movie.mp4");var mtime=File.GetLastWriteTimeUtc(path);
+        var modified=source.ToArray();modified[^1]^=1;
+        await Task.Delay(30);File.WriteAllBytes(path,modified);File.SetLastWriteTimeUtc(path,mtime);
+        await Confirm(token,request,409);
+        File.WriteAllBytes(path,source);File.SetLastWriteTimeUtc(path,mtime);
+        token=await Preview(Command(gen,rev,"Curated title","First overview"));
+        var result=(await Confirm(token,request)).GetProperty("receipt");
+        await Assert.That(result.GetProperty("revision").GetInt64()).IsEqualTo(rev+1);
+        await Assert.That(result.GetProperty("metadataOnly").GetBoolean()).IsTrue();
+        await Assert.That((await Confirm(token,request)).GetProperty("replayed").GetBoolean()).IsTrue();
+        await Api(owner,endpoint+"/preview",Command(gen,rev,"Old rev",null),409);
+        await Api(other,"media/items/"+item,code:404);await Api(guest,"media/items/"+item,code:404);
+        var found=await Api(owner,"media/items/query",new{library_id=id,keyword="Curated title"});
+        await Assert.That(found.GetProperty("content").EnumerateArray().Any(i=>i.GetProperty("id").GetInt64()==item)).IsTrue();
+        var notFound=await Api(other,"media/items/query",new{library_id=id,keyword="Curated title"});
+        await Assert.That(notFound.GetProperty("content").EnumerateArray().Any(i=>i.GetProperty("id").GetInt64()==item)).IsFalse();
+        var staleGeneration=await Preview(Command(gen,rev+1,"Stale gen",null));
+        var gen2=await Index(true);
+        await Assert.That(gen2!=gen).IsTrue();
+        await Confirm(staleGeneration,Guid.NewGuid().ToString("N"),409);
+        var refreshed=await Api(owner,endpoint);
+        await Assert.That(refreshed.GetProperty("title").GetString()).IsEqualTo("Curated title");
+        await Assert.That(refreshed.GetProperty("revision").GetInt64()).IsEqualTo(rev+1);
+        await Assert.That(refreshed.GetProperty("generation").GetString()).IsEqualTo(gen2);
+        // A remount invalidates a previously issued plan even though the
+        // storage path and files are textually unchanged.
+        var staleMount=await Preview(Command(gen2,rev+1,"Old mount",null));
+        await using(var scope=factory.Services.CreateAsyncScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            var mount=scope.ServiceProvider.GetRequiredService<MountService>();
+            var storage=await db.Storages.AsNoTracking().SingleAsync(s=>s.MountPath=="/test");
+            await mount.UnloadAsync("/test");await mount.LoadAsync(storage);
+        }
+        await Confirm(staleMount,Guid.NewGuid().ToString("N"),409);
+        await Api(owner,endpoint,code:409);
+        var gen3=await Index(true);
+        await Assert.That(gen3!=gen2).IsTrue();gen2=gen3;
+        await Assert.That((await Api(owner,endpoint)).GetProperty("title").GetString()).IsEqualTo("Curated title");
+        // A protected publication must be explicitly and irreversibly revoked
+        // before any catalog edit to that root can participate in a new candidate.
+        var beforePublication=await Preview(Command(gen2,rev+1,"Blocked pending edit",null));
+        var grade="media/manage/content-grade/libraries/"+id;
+        await Save(owner,grade,new{expectedRevision=0,scope="library",grade="ordinary",visibility="private",review="approved"});
+        var pub=await Freeze(factory,owner,id,1,actor);
+        await Confirm(beforePublication,Guid.NewGuid().ToString("N"),409);
+        await Confirm(beforePublication,request,409);
+        await Api(owner,endpoint,code:409);
+        var lifecycle=grade+"/publication";
+        async Task Transition(string action,long epoch)
+        {
+            var p=await Api(owner,lifecycle+"/preview",new{publicationId=pub,expectedRevision=1,expectedEpoch=epoch,action});
+            await Api(owner,lifecycle+"/confirm",new{previewId=p.GetProperty("previewId").GetString(),requestId=Guid.NewGuid().ToString("N")});
+        }
+        await Transition("disable",1);
+        await Api(owner,endpoint+"/preview",Command(gen2,rev+1,"Still protected",null),409);
+        await Transition("revoke",2);
+        var editable=await Api(owner,endpoint);
+        await Assert.That(editable.GetProperty("requiresRepublish").GetBoolean()).IsTrue();
+        var second=await Preview(Command(gen2,rev+1,"Curated revised title",""));
+        await Confirm(second,Guid.NewGuid().ToString("N"));
+        var candidate=await Api(owner,grade+"/projection");
+        await Assert.That(candidate.GetProperty("current").GetBoolean()).IsFalse();
+        await Api(owner,"media/items?library_id="+id,code:404);
+        await using(var scope=factory.Services.CreateAsyncScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            var current=await db.MediaItems.IgnoreQueryFilters().AsNoTracking().SingleAsync(i=>i.Id==item);
+            var row=await db.MediaFiles.IgnoreQueryFilters().AsNoTracking().SingleAsync(f=>f.Id==file);
+            await Assert.That(current.Title=="Curated revised title"&&current.Overview==""&&current.Revision==rev+2&&
+                current.SourceRootDraftId==draft&&current.SourceRootGeneration==gen2&&
+                current.Provenance==OpenList.Media.Domain.Abstractions.MediaProvenance.Manual).IsTrue();
+            var fields=MediaFieldOwners.Parse(current.FieldOwnersJson);
+            await Assert.That(fields["title"]==MediaFieldOwners.Manual&&fields["overview"]==MediaFieldOwners.Manual).IsTrue();
+            await Assert.That(row.Path=="/test/extra/Additional/movie.mp4"&&!row.ScrapeEnabled&&row.SourceRootGeneration==gen2).IsTrue();
+            await Assert.That(await db.Set<MediaMaintenanceEvidence>().CountAsync(e=>e.ItemId==item&&
+                (e.Kind=="manual_review"||e.Kind=="manual_clear"))).IsEqualTo(4);
+            await Assert.That(await db.Set<MediaDecision>().CountAsync(r=>r.UserId==actor&&r.RequestId.StartsWith("additional-metadata:"+id+":"))).IsEqualTo(2);
+            var publication=await db.MediaContentPublications.AsNoTracking().SingleAsync(h=>h.LibraryId==id);
+            var pointer=await db.MediaContentPublicationStates.AsNoTracking().SingleAsync(s=>s.LibraryId==id);
+            await Assert.That(pointer.Revoked&&!pointer.Active&&pointer.Epoch==3).IsTrue();
+            await Assert.That(await LibraryRootDraftEndpoints.VerifyArchivedPublicationAsync(db,publication,pointer,default)).IsTrue();
+        }
+        await Assert.That(File.ReadAllBytes(path).SequenceEqual(source)).IsTrue();
+    }
+
+    [Test]
+    public async Task Additional_Root_Metadata_Default_Gate_Independent_From_Publication()
+    {
+        await using var factory=new TestWebAppFactory(contentRuntime:true);
+        factory.UseKestrel(k=>k.Listen(IPAddress.Loopback,0));using var owner=factory.CreateClient();
+        var pass=Guid.NewGuid().ToString("N");await factory.SeedUserAsync("noMetadataGate",pass);await Login(owner,"noMetadataGate",pass);
+        var endpoint="/api/media/manage/library/libraries/1/roots/1/canonical/items/1/metadata";
+        using(var response=await owner.GetAsync(endpoint))await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+        using(var response=await owner.PostAsJsonAsync(endpoint+"/preview",new{}))await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+        using(var response=await owner.PostAsJsonAsync(endpoint+"/confirm",new{}))await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+    }
+
     [Test]
     public async Task Production_Default_Does_Not_Activate_Stored_Publication()
     {
