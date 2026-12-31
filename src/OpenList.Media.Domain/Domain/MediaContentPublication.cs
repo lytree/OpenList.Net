@@ -49,6 +49,14 @@ public sealed class MediaContentPersonArtworkManifest
     public string EvidenceJson { get; set; } = "";
     public string EvidenceDigest { get; set; } = "";
 }
+public sealed class MediaContentTransportManifest
+{
+    public long LibraryId { get; set; }
+    public string PublicationId { get; set; } = "";
+    public string EvidenceJson { get; set; } = "";
+    public string EvidenceDigest { get; set; } = "";
+}
+
 public sealed class MediaContentSpriteManifest
 {
     public long LibraryId { get; set; }

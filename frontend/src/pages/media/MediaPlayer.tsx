@@ -1,4 +1,5 @@
 import { http, getToken } from "~/api/client"
+import { apiBase } from "~/api/config"
 import { preferences } from "~/utils/playerStorage"
 import { computed, defineComponent, onMounted, onUnmounted, ref, Teleport, watch, type PropType } from "vue"
 import { UiButton, UiDropdown, UiDropdownItem, UiDropdownMenu, UiIcon } from "~/ui"
@@ -27,6 +28,7 @@ export default defineComponent({
     // Attached-root catalog playback is site-local and source read-only.
     restrictedSource: Boolean,
     publishedSpriteAvailable: Boolean,
+    protectedTransportAvailable: Boolean,
     refreshSource: Function as PropType<(seconds: number) => Promise<boolean | void>>,
     toolbarTarget: Object as PropType<HTMLElement>,
     rotateTarget: Object as PropType<HTMLElement>,
@@ -389,6 +391,51 @@ export default defineComponent({
      */
     const stageHost = ref<HTMLElement>()
     let requesting = false
+    const isCapability = (value: unknown): value is string => typeof value === "string" && /^[a-f0-9]{64}$/.test(value)
+    const protectedActions = computed(() =>
+      props.restrictedSource && props.protectedTransportAvailable && props.itemId > 0 && props.fileId > 0 &&
+      !!getToken() && ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname) &&
+      apiBase === location.origin)
+    async function requestProtected(kind: "direct" | "mpv") {
+      if (!protectedActions.value || requesting) return
+      const {itemId,fileId,src} = props
+      const actor = getToken()
+      const unchanged = () => !!stageHost.value && protectedActions.value &&
+        props.itemId === itemId && props.fileId === fileId && props.src === src && getToken() === actor
+      let grant = ""
+      const revoke = async () => {
+        if (grant && getToken() === actor) await http.post("/media/playback/protected/revoke", {token: grant})
+      }
+      const zh = locale.value.startsWith("zh")
+      requesting = true
+      try {
+        if (kind === "mpv") {
+          const result = await http.post<string>("/media/playback/protected/mpv/request", {itemId,fileId})
+          if (result.code !== 200 || !isCapability(result.data)) throw new Error()
+          grant = result.data
+          if (!unchanged()) { await revoke(); return }
+          stageHost.value?.querySelector("video")?.pause()
+          const accepted = window.prompt(zh ? "请在 60 秒内将一次性授权码粘贴到同账号的 Windows 管理端 mpv 入口。" : "Paste this one-time code into the Windows console signed in as the same account within 60 seconds.", grant)
+          if (accepted === null || !unchanged()) await revoke()
+        } else {
+          const result = await http.post<{url:string;expiresAt:string}>("/media/playback/protected/direct",{itemId,fileId})
+          const relative = result.data?.url ?? ""
+          const match = /^\/api\/media\/playback\/protected\/direct-stream\?grant=([a-f0-9]{64})$/.exec(relative)
+          if (result.code !== 200 || !match || !isCapability(match[1]) ||
+              !Number.isFinite(Date.parse(result.data!.expiresAt)) || Date.parse(result.data!.expiresAt) <= Date.now()) throw new Error()
+          grant = match[1]
+          if (!unchanged()) { await revoke(); return }
+          const absolute = new URL(relative, location.origin).href
+          const accepted = window.prompt(zh ? "仅本机有效，最长 5 分钟；此链接是临时访问凭据，请勿分享。" : "Local access only, at most 5 minutes. This URL is a temporary credential; do not share it.", absolute)
+          if (accepted === null || !unchanged()) { await revoke(); return }
+          // The prompt provides a copy fallback without exposing the ordinary login token.
+          try { await navigator.clipboard?.writeText(absolute) } catch { /* The user can copy from the prompt. */ }
+        }
+      } catch {
+        await revoke()
+        if (unchanged()) window.alert(zh ? "无法获得此文件的受保护播放授权，请使用站内播放。" : "Unable to authorize this file; use in-page playback.")
+      } finally { requesting = false }
+    }
     async function managedMpv() {
       if (requesting) return
       if (!getToken() || !["localhost","127.0.0.1","[::1]"].includes(location.hostname)) {
@@ -408,7 +455,11 @@ export default defineComponent({
     }
 
     function openExternal(playerId: string) {
-      if (props.restrictedSource) return
+      if (props.restrictedSource) {
+        if (playerId === "@protected-direct") void requestProtected("direct")
+        else if (playerId === "@protected-mpv") void requestProtected("mpv")
+        return
+      }
       if (playerId === "@managed-mpv") return void managedMpv()
       const player = props.externalPlayers.find((p) => p.id === playerId)
       if (!player) return
@@ -649,7 +700,7 @@ export default defineComponent({
             {details.value && <div class="ol-file-details">{props.filePath} · {formatDuration(duration.value, "")}</div>}
             {hasEpisodeList.value && <button ref={panelToggle} class="ol-player-action" type="button" aria-expanded={!folded.value}
               onClick={() => foldPanel(!folded.value)}>{t("global.playlist")}</button>}
-            {!props.restrictedSource && (props.externalPlayers.length > 0 || (props.fileId > 0 && props.itemId > 0)) ? (
+            {(protectedActions.value || (!props.restrictedSource && (props.externalPlayers.length > 0 || (props.fileId > 0 && props.itemId > 0)))) ? (
               <UiDropdown
                 trigger="click"
                 onCommand={(id: string) => openExternal(id)}
@@ -662,12 +713,17 @@ export default defineComponent({
                   ),
                   dropdown: () => (
                     <UiDropdownMenu>
-                      {props.fileId > 0 && props.itemId > 0 && <UiDropdownItem command="@managed-mpv">本机 mpv · 可同步进度</UiDropdownItem>}
-                      {props.externalPlayers.map((player) => (
-                        <UiDropdownItem key={player.id} command={player.id}>
-                          {player.name}
-                        </UiDropdownItem>
-                      ))}
+                      {protectedActions.value ? <>
+                        <UiDropdownItem command="@protected-direct">{locale.value.startsWith("zh") ? "复制临时直链" : "Copy temporary URL"}</UiDropdownItem>
+                        <UiDropdownItem command="@protected-mpv">{locale.value.startsWith("zh") ? "本机 mpv · 一次性授权" : "Local mpv · one-time authorization"}</UiDropdownItem>
+                      </> : <>
+                        {props.fileId > 0 && props.itemId > 0 && <UiDropdownItem command="@managed-mpv">本机 mpv · 可同步进度</UiDropdownItem>}
+                        {props.externalPlayers.map((player) => (
+                          <UiDropdownItem key={player.id} command={player.id}>
+                            {player.name}
+                          </UiDropdownItem>
+                        ))}
+                      </>}
                     </UiDropdownMenu>
                   ),
                 }}

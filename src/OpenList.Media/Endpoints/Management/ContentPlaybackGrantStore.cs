@@ -1,0 +1,112 @@
+using System.Security.Cryptography;
+
+namespace OpenList.Media.Endpoints;
+
+// These are capability *records*, not authorization decisions. Every use must
+// re-evaluate the current publication, file and actor, and compare the captured
+// scope/evidence. Never place a general user bearer token or path in a grant.
+internal enum ContentPlaybackGrantKind { MpvHandoff, ManagedStream, DirectStream }
+internal sealed record ContentPlaybackBinding(long ActorId,long LibraryId,long ItemId,long FileId,long ItemRevision,long FileRevision,
+    string PublicationId,string PublicationEvidenceDigest,string SourceEvidenceDigest,string ScopeDigest);
+internal sealed record ContentPlaybackAuthProof(string TokenDigest,string ActorDigest,DateTime ValidFromUtc,DateTime ValidToUtc);
+internal sealed record ContentPlaybackGrant(ContentPlaybackGrantKind Kind,ContentPlaybackBinding Binding,ContentPlaybackAuthProof Session,
+    ContentPlaybackAuthProof? Origin,DateTimeOffset ExpiresAt,long CreatedStamp,TimeSpan Lifetime);
+
+// Bounded process-local capability registry. Restart and a fresh server
+// instance cannot recreate any old grant, and nothing is stored in a backup.
+internal sealed class ContentPlaybackGrantStore(TimeProvider clock)
+{
+    internal const int MaxGrants=128, MaxGrantsPerActor=4;
+    private readonly object _gate=new();
+    private readonly Dictionary<string,ContentPlaybackGrant> _grants=new(StringComparer.Ordinal);
+
+    private static bool ValidDigest(string s)=>s is {Length:64}&&s.All(Uri.IsHexDigit);
+    private static bool ValidBinding(ContentPlaybackBinding b)=>b.ActorId>0&&b.LibraryId>0&&b.ItemId>0&&b.FileId>0&&
+        b.ItemRevision>=0&&b.FileRevision>=0&&Guid.TryParseExact(b.PublicationId,"N",out _)&&
+        ValidDigest(b.PublicationEvidenceDigest)&&ValidDigest(b.SourceEvidenceDigest)&&ValidDigest(b.ScopeDigest);
+    private static string? HashToken(string? token)
+    {
+        if(token is not {Length:64}||token.Any(c=>!(c is >= '0' and <= '9' or >= 'a' and <= 'f')))return null;
+        return Convert.ToHexString(SHA256.HashData(Convert.FromHexString(token)));
+    }
+    private void Prune(DateTimeOffset now)
+    {
+        var stamp=clock.GetTimestamp();
+        foreach(var pair in _grants.Where(g=>g.Value.ExpiresAt<=now||
+            clock.GetElapsedTime(g.Value.CreatedStamp,stamp)>=g.Value.Lifetime||stamp<g.Value.CreatedStamp).ToArray())
+            _grants.Remove(pair.Key);
+    }
+
+    private static bool ValidProof(ContentPlaybackAuthProof p,DateTimeOffset now)=>
+        p!=null&&ValidDigest(p.TokenDigest)&&ValidDigest(p.ActorDigest)&&
+        p.ValidFromUtc.Kind==DateTimeKind.Utc&&p.ValidToUtc.Kind==DateTimeKind.Utc&&
+        p.ValidFromUtc<=now.UtcDateTime&&p.ValidToUtc>now.UtcDateTime;
+
+    internal string? Create(ContentPlaybackGrantKind kind,ContentPlaybackBinding binding,TimeSpan ttl,
+        ContentPlaybackAuthProof session,ContentPlaybackAuthProof? origin=null)
+    {
+        if(!Enum.IsDefined(kind)||!ValidBinding(binding)||ttl<=TimeSpan.Zero||
+            ttl>(kind==ContentPlaybackGrantKind.MpvHandoff?TimeSpan.FromSeconds(60):TimeSpan.FromMinutes(15)))return null;
+        lock(_gate)
+        {
+            var now=clock.GetUtcNow();Prune(now);
+            if(!ValidProof(session,now)||(kind==ContentPlaybackGrantKind.ManagedStream)!=(origin!=null)||
+                origin!=null&&(!ValidProof(origin,now)||origin.ActorDigest!=session.ActorDigest))return null;
+            var expiry=now+ttl;
+            if(session.ValidToUtc<expiry.UtcDateTime)expiry=new DateTimeOffset(session.ValidToUtc);
+            if(origin!=null&&origin.ValidToUtc<expiry.UtcDateTime)expiry=new DateTimeOffset(origin.ValidToUtc);
+            if(expiry<=now)return null;
+            if(_grants.Count>=MaxGrants||_grants.Values.Count(g=>g.Binding.ActorId==binding.ActorId)>=MaxGrantsPerActor)return null;
+            for(int i=0;i<3;i++)
+            {
+                var bytes=RandomNumberGenerator.GetBytes(32);
+                var token=Convert.ToHexStringLower(bytes);
+                var hash=Convert.ToHexString(SHA256.HashData(bytes));
+                if(_grants.TryAdd(hash,new(kind,binding,session,origin,expiry,clock.GetTimestamp(),expiry-now)))return token;
+            }
+            return null;
+        }
+    }
+
+    // A handoff is redeemed exactly once, by the same authenticated actor.
+    // Even somebody with the code cannot consume the wrong actor's grant.
+    internal ContentPlaybackGrant? ConsumeHandoff(string? token,long actor)
+    {
+        var hash=HashToken(token);
+        if(hash==null||actor<=0)return null;
+        lock(_gate)
+        {
+            Prune(clock.GetUtcNow());
+            if(!_grants.TryGetValue(hash,out var grant)||grant.Kind!=ContentPlaybackGrantKind.MpvHandoff||
+                grant.Binding.ActorId!=actor)return null;
+            _grants.Remove(hash);
+            return grant;
+        }
+    }
+
+    // Lookup never confers rights by itself. The streaming endpoint must
+    // recheck current ACL/evidence, then ensure this exact grant still exists.
+    internal ContentPlaybackGrant? FindStream(string? token,ContentPlaybackGrantKind expectedKind)
+    {
+        if(expectedKind is not (ContentPlaybackGrantKind.ManagedStream or ContentPlaybackGrantKind.DirectStream))return null;
+        var hash=HashToken(token);if(hash==null)return null;
+        lock(_gate)
+        {
+            Prune(clock.GetUtcNow());
+            return _grants.TryGetValue(hash,out var grant)&&grant.Kind==expectedKind?grant:null;
+        }
+    }
+
+    internal bool IsCurrentStream(string? token,ContentPlaybackGrant prior)=>
+        FindStream(token,prior.Kind)==prior;
+
+    internal bool Revoke(string? token,long actor)
+    {
+        var hash=HashToken(token);if(hash==null||actor<=0)return false;
+        lock(_gate)
+        {
+            Prune(clock.GetUtcNow());
+            return _grants.TryGetValue(hash,out var grant)&&grant.Binding.ActorId==actor&&_grants.Remove(hash);
+        }
+    }
+}

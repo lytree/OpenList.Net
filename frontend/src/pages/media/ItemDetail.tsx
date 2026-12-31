@@ -930,6 +930,7 @@ export default defineComponent({
             externalPlayers={externalPlayers.value}
             restrictedSource={mediaTrackPolicy(current).restricted}
             publishedSpriteAvailable={current?.content_protected === true && playing.value.published_sprite_available === true}
+            protectedTransportAvailable={current?.content_protected === true && playing.value.published_transport_available === true}
             onSourceError={clearTracks}
             hasPrev={hasPrev.value}
             hasNext={hasNext.value}
@@ -1161,6 +1162,7 @@ export default defineComponent({
               externalPlayers={externalPlayers.value}
               restrictedSource={mediaTrackPolicy(current).restricted}
               publishedSpriteAvailable={current?.content_protected === true && playing.value.published_sprite_available === true}
+              protectedTransportAvailable={current?.content_protected === true && playing.value.published_transport_available === true}
               onSourceError={clearTracks}
               hasPrev={hasPrev.value}
               hasNext={hasNext.value}

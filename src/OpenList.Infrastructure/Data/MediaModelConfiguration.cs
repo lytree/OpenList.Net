@@ -144,6 +144,16 @@ internal static class MediaModelConfiguration
             e.Property(r => r.EvidenceJson).HasMaxLength(1048576);
             e.HasOne<MediaContentPublication>().WithOne().HasForeignKey<MediaContentPersonArtworkManifest>(r => r.LibraryId).OnDelete(DeleteBehavior.Cascade);
         });
+        b.Entity<MediaContentTransportManifest>(e =>
+        {
+            e.ToTable(prefix + "media_content_transport_manifests");
+            e.HasKey(r => r.LibraryId);
+            e.Property(r => r.LibraryId).ValueGeneratedNever();
+            e.Property(r => r.PublicationId).HasMaxLength(32);
+            e.Property(r => r.EvidenceDigest).HasMaxLength(64);
+            e.Property(r => r.EvidenceJson).HasMaxLength(1048576);
+            e.HasOne<MediaContentPublication>().WithOne().HasForeignKey<MediaContentTransportManifest>(r => r.LibraryId).OnDelete(DeleteBehavior.Cascade);
+        });
         b.Entity<MediaContentSpriteManifest>(e =>
         {
             e.ToTable(prefix + "media_content_sprite_manifests");

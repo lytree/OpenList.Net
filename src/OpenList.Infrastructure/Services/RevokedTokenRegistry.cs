@@ -1,4 +1,6 @@
 using System.IdentityModel.Tokens.Jwt;
+using System.Security.Cryptography;
+using System.Text;
 
 namespace OpenList.Infrastructure.Services;
 
@@ -30,7 +32,7 @@ public sealed class RevokedTokenRegistry
         lock (_gate)
         {
             Prune(DateTime.UtcNow);
-            _revoked[token] = expiresAtUtc;
+            _revoked[Fingerprint(token)] = expiresAtUtc;
         }
     }
 
@@ -38,7 +40,16 @@ public sealed class RevokedTokenRegistry
     /// <param name="token">原始 JWT 字符串。</param>
     public bool IsRevoked(string token)
     {
-        lock (_gate) return _revoked.ContainsKey(token);
+        return IsFingerprintRevoked(Fingerprint(token));
+    }
+
+    // Media capabilities can track the exact issuing login without retaining
+    // or delegating the general bearer token.
+    public static string Fingerprint(string token)=>Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
+
+    public bool IsFingerprintRevoked(string fingerprint)
+    {
+        lock (_gate) return _revoked.ContainsKey(fingerprint);
     }
 
     /// <summary>

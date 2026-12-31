@@ -1409,6 +1409,31 @@ namespace OpenList.Migrations.Postgres.Migrations
                     b.ToTable("x_media_content_sprite_manifests", (string)null);
                 });
 
+            modelBuilder.Entity("OpenList.Media.Domain.MediaContentTransportManifest", b =>
+                {
+                    b.Property<long>("LibraryId")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("EvidenceDigest")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("EvidenceJson")
+                        .IsRequired()
+                        .HasMaxLength(1048576)
+                        .HasColumnType("character varying(1048576)");
+
+                    b.Property<string>("PublicationId")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.HasKey("LibraryId");
+
+                    b.ToTable("x_media_content_transport_manifests", (string)null);
+                });
+
             modelBuilder.Entity("OpenList.Media.Domain.MediaDecision", b =>
                 {
                     b.Property<long>("Id")
@@ -3401,6 +3426,15 @@ namespace OpenList.Migrations.Postgres.Migrations
                     b.HasOne("OpenList.Media.Domain.MediaContentPublication", null)
                         .WithOne()
                         .HasForeignKey("OpenList.Media.Domain.MediaContentSpriteManifest", "LibraryId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("OpenList.Media.Domain.MediaContentTransportManifest", b =>
+                {
+                    b.HasOne("OpenList.Media.Domain.MediaContentPublication", null)
+                        .WithOne()
+                        .HasForeignKey("OpenList.Media.Domain.MediaContentTransportManifest", "LibraryId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });

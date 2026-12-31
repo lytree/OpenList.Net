@@ -1,0 +1,85 @@
+using OpenList.Media.Endpoints;
+
+namespace OpenList.Tests;
+
+public sealed class ContentPlaybackGrantStoreTests
+{
+    private sealed class Clock : TimeProvider
+    {
+        internal DateTimeOffset Now {get;set;}=new(2026,1,1,0,0,0,TimeSpan.Zero);
+        public override DateTimeOffset GetUtcNow()=>Now;
+        internal long Stamp {get;set;}
+        public override long TimestampFrequency=>TimeSpan.TicksPerSecond;
+        public override long GetTimestamp()=>Stamp;
+    }
+    private static ContentPlaybackBinding Binding(long actor=7,long item=11,long file=13)=>
+        new(actor,3,item,file,1,2,Guid.NewGuid().ToString("N"),new('A',64),new('B',64),new('C',64));
+
+    private static ContentPlaybackAuthProof Proof()=>new(new('D',64),new('E',64),
+        new DateTime(2025,12,30,0,0,0,DateTimeKind.Utc),new DateTime(2027,1,1,0,0,0,DateTimeKind.Utc));
+    private static string? Create(ContentPlaybackGrantStore store,ContentPlaybackGrantKind kind,ContentPlaybackBinding binding,TimeSpan ttl)=>
+        store.Create(kind,binding,ttl,Proof(),kind==ContentPlaybackGrantKind.ManagedStream?Proof():null);
+
+    [Test]
+    public async Task Handoff_One_Use_Same_Actor_No_Stream_Reuse()
+    {
+        var clock=new Clock();var store=new ContentPlaybackGrantStore(clock);var binding=Binding();
+        var token=Create(store,ContentPlaybackGrantKind.MpvHandoff,binding,TimeSpan.FromSeconds(60));
+        await Assert.That(token).IsNotNull();
+        await Assert.That(store.FindStream(token,ContentPlaybackGrantKind.ManagedStream)).IsNull();
+        await Assert.That(store.ConsumeHandoff(token,8)).IsNull();
+        var redeemed=store.ConsumeHandoff(token,7);
+        await Assert.That(redeemed?.Binding).IsEqualTo(binding);
+        await Assert.That(store.ConsumeHandoff(token,7)).IsNull();
+    }
+
+    [Test]
+    public async Task Stream_Exact_Purpose_Actor_Revocation_And_Expiry()
+    {
+        var clock=new Clock();var store=new ContentPlaybackGrantStore(clock);
+        var binding=Binding();var token=Create(store,ContentPlaybackGrantKind.ManagedStream,binding,TimeSpan.FromMinutes(5));
+        await Assert.That(token).IsNotNull();
+        var grant=store.FindStream(token,ContentPlaybackGrantKind.ManagedStream)!;
+        await Assert.That(grant.Binding).IsEqualTo(binding);
+        await Assert.That(store.FindStream(token,ContentPlaybackGrantKind.DirectStream)).IsNull();
+        await Assert.That(store.FindStream(token?.ToUpperInvariant(),ContentPlaybackGrantKind.ManagedStream)).IsNull();
+        await Assert.That(store.Revoke(token,8)).IsFalse();
+        await Assert.That(store.IsCurrentStream(token,grant)).IsTrue();
+        await Assert.That(store.Revoke(token,7)).IsTrue();
+        await Assert.That(store.IsCurrentStream(token,grant)).IsFalse();
+        var next=Create(store,ContentPlaybackGrantKind.ManagedStream,binding,TimeSpan.FromMinutes(5));
+        clock.Now=clock.Now.AddMinutes(5);
+        await Assert.That(store.FindStream(next,ContentPlaybackGrantKind.ManagedStream)).IsNull();
+        await Assert.That(new ContentPlaybackGrantStore(clock).FindStream(next,ContentPlaybackGrantKind.ManagedStream)).IsNull();
+    }
+
+    [Test]
+    public async Task Monotonic_Deadline_And_Global_Capacity()
+    {
+        var clock=new Clock();var store=new ContentPlaybackGrantStore(clock);
+        var b=Binding();var token=Create(store,ContentPlaybackGrantKind.ManagedStream,b,TimeSpan.FromMinutes(1));
+        clock.Now=clock.Now.AddHours(-1);clock.Stamp+=TimeSpan.FromMinutes(1).Ticks;
+        await Assert.That(store.FindStream(token,ContentPlaybackGrantKind.ManagedStream)).IsNull();
+        for(int i=1;i<=ContentPlaybackGrantStore.MaxGrants;i++)
+            await Assert.That(Create(store,ContentPlaybackGrantKind.DirectStream,Binding(actor:i),TimeSpan.FromMinutes(1))).IsNotNull();
+        await Assert.That(Create(store,ContentPlaybackGrantKind.DirectStream,Binding(actor:999),TimeSpan.FromMinutes(1))).IsNull();
+        clock.Stamp+=TimeSpan.FromMinutes(1).Ticks;
+        await Assert.That(Create(store,ContentPlaybackGrantKind.DirectStream,Binding(actor:999),TimeSpan.FromMinutes(1))).IsNotNull();
+    }
+
+    [Test]
+    public async Task Capacity_Invalid_Proof_And_Deadlines_Fail_Closed()
+    {
+        var clock=new Clock();var store=new ContentPlaybackGrantStore(clock);
+        var b=Binding();
+        await Assert.That(Create(store,ContentPlaybackGrantKind.ManagedStream,b with{SourceEvidenceDigest="bad"},TimeSpan.FromMinutes(1))).IsNull();
+        await Assert.That(Create(store,ContentPlaybackGrantKind.ManagedStream,b with{ActorId=0},TimeSpan.FromMinutes(1))).IsNull();
+        await Assert.That(Create(store,ContentPlaybackGrantKind.MpvHandoff,b,TimeSpan.FromSeconds(61))).IsNull();
+        await Assert.That(Create(store,ContentPlaybackGrantKind.DirectStream,b,TimeSpan.FromMinutes(16))).IsNull();
+        for(int i=0;i<ContentPlaybackGrantStore.MaxGrantsPerActor;i++)
+            await Assert.That(Create(store,ContentPlaybackGrantKind.DirectStream,b,TimeSpan.FromMinutes(1))).IsNotNull();
+        await Assert.That(Create(store,ContentPlaybackGrantKind.DirectStream,b,TimeSpan.FromMinutes(1))).IsNull();
+        clock.Now=clock.Now.AddMinutes(1);
+        await Assert.That(Create(store,ContentPlaybackGrantKind.DirectStream,b,TimeSpan.FromMinutes(1))).IsNotNull();
+    }
+}

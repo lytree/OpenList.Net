@@ -505,8 +505,9 @@ try
         });
     }
 
-    app.UseCors();
     app.UseRouting();
+    // Endpoint CORS metadata must be visible to the middleware (including explicit opt-outs).
+    app.UseCors();
     app.UseAuthentication();
     app.UseAuthorization();
 

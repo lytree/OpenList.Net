@@ -244,6 +244,7 @@ public static class MediaEndpoints
                 statusCode: StatusCodes.Status401Unauthorized);
         });
 
+        app.MapProtectedPlayback();
         app.MapClientMedia();
         g.MapPlaybackMarks();      // 个人书签：保留原 API
         g.MapLibraryEndpoints();   // 库 CRUD + 扫描

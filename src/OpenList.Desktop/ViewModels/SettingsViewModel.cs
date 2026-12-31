@@ -28,6 +28,14 @@ public partial class SettingsViewModel : ViewModelBase
     {
         try
         {
+            if (OpenListApiClient.IsProtectedMpvCode(MpvTarget.Trim()))
+            {
+                var protectedCode = MpvTarget.Trim();
+                MpvTarget = "";
+                await _api.RedeemProtectedMpvAsync(protectedCode, ct);
+                StatusText = Localizer.Get("set.mpvSaved");
+                return;
+            }
             if (Guid.TryParseExact(MpvTarget.Trim(), "N", out var code))
             {
                 MpvTarget = "";

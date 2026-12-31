@@ -51,7 +51,7 @@ public sealed class MediaContentPublicationTests
         var p=await Api(owner,grade+"/preview",command);
         await Api(owner,grade+"/confirm",new{previewId=p.GetProperty("previewId").GetString(),requestId=Guid.NewGuid().ToString("N")});
     }
-    private static async Task<string> Freeze(TestWebAppFactory factory,HttpClient owner,long id,long revision,long actor)
+    private static async Task<string> Freeze(TestWebAppFactory factory,HttpClient owner,long id,long revision,long actor,bool transport=false)
     {
         var projection="media/manage/content-grade/libraries/"+id+"/projection";
         var p=await Api(owner,projection+"/preview",new{expectedRevision=revision});
@@ -60,9 +60,9 @@ public sealed class MediaContentPublicationTests
         await using var scope=factory.Services.CreateAsyncScope();
         var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
         var mount=scope.ServiceProvider.GetRequiredService<MountService>();
-        var published=await LibraryRootDraftEndpoints.FreezeContentPublicationAsync(actor,id,candidate,db,mount,default);
+        var published=await LibraryRootDraftEndpoints.FreezeContentPublicationAsync(actor,id,candidate,db,mount,default,transport);
         await Assert.That(published).IsNotNull();
-        await Assert.That(await LibraryRootDraftEndpoints.FreezeContentPublicationAsync(actor,id,candidate,db,mount,default)).IsNull();
+        await Assert.That(await LibraryRootDraftEndpoints.FreezeContentPublicationAsync(actor,id,candidate,db,mount,default,transport)).IsNull();
         return published!;
     }
 
@@ -111,6 +111,25 @@ public sealed class MediaContentPublicationTests
         if(process.ExitCode!=0)throw new InvalidOperationException("Edge sprite fixture failed: "+error);
     }
 
+    private static async Task RunTransportEdgeAsync(HttpClient client,long item,long file,string mode,long playlist=0)
+    {
+        var script=Environment.GetEnvironmentVariable("OPENLIST_TRANSPORT_EDGE_SCRIPT");
+        if(string.IsNullOrWhiteSpace(script))return;
+        var address=client.BaseAddress!;
+        if(!address.IsLoopback||address.Port==5244||!File.Exists(script))throw new InvalidOperationException("invalid isolated browser fixture");
+        var psi=new System.Diagnostics.ProcessStartInfo("node"){UseShellExecute=false,CreateNoWindow=true,
+            WorkingDirectory=Path.GetDirectoryName(script)!,RedirectStandardOutput=true,RedirectStandardError=true};
+        foreach(var arg in new[]{script,address.GetLeftPart(UriPartial.Authority),item.ToString(),file.ToString(),mode,playlist.ToString()})psi.ArgumentList.Add(arg);
+        psi.Environment["OPENLIST_TRANSPORT_EDGE_TOKEN"]=client.DefaultRequestHeaders.TryGetValues("Authorization",out var tokens)?tokens.Single():"";
+        using var process=System.Diagnostics.Process.Start(psi)??throw new InvalidOperationException("Edge runner unavailable");
+        var stdout=process.StandardOutput.ReadToEndAsync();var stderr=process.StandardError.ReadToEndAsync();
+        using var timeout=new CancellationTokenSource(TimeSpan.FromMinutes(4));
+        try{await process.WaitForExitAsync(timeout.Token);}
+        catch(OperationCanceledException){if(!process.HasExited)process.Kill(entireProcessTree:true);throw;}
+        Console.WriteLine(await stdout);var error=await stderr;
+        if(process.ExitCode!=0)throw new InvalidOperationException("Edge transport fixture failed: "+error);
+    }
+
     private static byte[] SpriteFixture()
     {
         using var resource=typeof(MediaContentPublicationTests).Assembly.GetManifestResourceStream("OpenList.Tests.Fixtures.SpriteSynthetic.mp4")!;
@@ -123,6 +142,200 @@ public sealed class MediaContentPublicationTests
         if(string.IsNullOrEmpty(ffmpeg))ffmpeg=(Environment.GetEnvironmentVariable("PATH")??"").Split(Path.PathSeparator)
             .Select(dir=>Path.Combine(dir,OperatingSystem.IsWindows()?"ffmpeg.exe":"ffmpeg")).FirstOrDefault(File.Exists);
         return ffmpeg!=null&&File.Exists(ffmpeg)?ffmpeg:null;
+    }
+
+    [Test]
+    public async Task Experimental_Protected_Transport_Grant_Exact_Bytes_And_Revocable_Auth()
+    {
+        // Isolated epoch, never persist a test epoch to an existing admin database.
+        await using var factory=new TestWebAppFactory(contentRuntime:true,testServices:s=>s.AddSingleton(new GlobalTokenEpoch(null)));
+        factory.UseKestrel(k=>k.Listen(IPAddress.Loopback,0));
+        using var owner=factory.CreateClient();using var desktop=factory.CreateClient();
+        using var other=factory.CreateClient();using var guest=factory.CreateClient();
+        await Assert.That(guest.BaseAddress!.IsLoopback&&guest.BaseAddress.Port!=5244).IsTrue();
+        await factory.SeedStorageAsync();
+        var video=SpriteFixture();
+        await Assert.That(LibraryRootDraftEndpoints.IsSelfContainedTransportMp4(video)).IsTrue();
+        var external=video.ToArray();var url=external.AsSpan().IndexOf("url "u8);
+        await Assert.That(url>0).IsTrue();external[url+7]=0;
+        await Assert.That(LibraryRootDraftEndpoints.IsFaststartSpriteMp4(external)).IsTrue();
+        await Assert.That(LibraryRootDraftEndpoints.IsSelfContainedTransportMp4(external)).IsFalse();
+        var badReference=video.ToArray();var stsd=badReference.AsSpan().IndexOf("stsd"u8);
+        var avc=stsd+badReference.AsSpan(stsd).IndexOf("avc1"u8);badReference[avc+11]=2;
+        await Assert.That(LibraryRootDraftEndpoints.IsSelfContainedTransportMp4(badReference)).IsFalse();
+        await factory.WriteFileAsync("primary/Good/movie.mp4",video);
+        await factory.WriteFileAsync("primary/Neighbor/neighbor.mp4",video);
+        await factory.WriteFileAsync("primary/Bad/external.mp4",external);
+        await factory.WriteFileAsync("primary/BadRef/ref.mp4",badReference);
+        await factory.WriteFileAsync("primary/Pending/pending.mp4",video);
+        await factory.WriteFileAsync("legacy/legacy.mp4",video);
+        var pass=Guid.NewGuid().ToString("N");
+        await factory.SeedUserAsync("transportOwner",pass);await factory.SeedUserAsync("transportOther",pass);
+        await Login(owner,"transportOwner",pass);await Login(desktop,"transportOwner",pass);await Login(other,"transportOther",pass);
+        var lib=await CreateAndScan(owner,"/test/primary");var legacy=await CreateAndScan(owner,"/test/legacy");
+        long actor;Dictionary<string,(long Item,long File)> ids;
+        await using(var scope=factory.Services.CreateAsyncScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            actor=await db.Users.Where(u=>u.Username=="transportOwner").Select(u=>u.Id).SingleAsync();
+            ids=(await db.MediaFiles.IgnoreQueryFilters().AsNoTracking().ToListAsync()).ToDictionary(f=>Path.GetFileNameWithoutExtension(f.Path),f=>(f.ItemId,f.Id));
+        }
+        var grade="media/manage/content-grade/libraries/"+lib;
+        await Save(owner,grade,new{expectedRevision=0,scope="library",grade="ordinary",visibility="public",review="approved"});
+        await Save(owner,grade,new{expectedRevision=1,scope="file",fileId=ids["pending"].File,review="pending"});
+        await Freeze(factory,owner,lib,2,actor,transport:true);
+        await Save(owner,"media/manage/content-grade/libraries/"+legacy,new{expectedRevision=0,scope="library",grade="ordinary",visibility="public",review="approved"});
+        await Freeze(factory,owner,legacy,1,actor);
+        var good=ids["movie"];var prefix="/api/media/playback/protected";
+        object Target(string movie)=>new{itemId=ids[movie].Item,fileId=ids[movie].File};
+        async Task<JsonElement> Post(HttpClient client,string suffix,object body)
+        {
+            using var r=await client.PostAsJsonAsync(prefix+suffix,body);
+            await Assert.That(r.StatusCode).IsEqualTo(HttpStatusCode.OK);
+            var json=await r.Content.ReadFromJsonAsync<JsonElement>();await Assert.That(json.GetProperty("code").GetInt32()).IsEqualTo(200);
+            await Assert.That(r.Headers.CacheControl!.NoStore).IsTrue();return json.TryGetProperty("data",out var data)?data:default;
+        }
+        async Task Deny(HttpClient client,string suffix,object body,HttpStatusCode code=HttpStatusCode.NotFound)
+        {
+            using var r=await client.PostAsJsonAsync(prefix+suffix,body);
+            await Assert.That(r.StatusCode).IsEqualTo(code);
+        }
+        async Task Read(string url,HttpStatusCode code, string? key=null,string? range=null,bool head=false,string? origin=null,byte[]? expected=null)
+        {
+            using var req=new HttpRequestMessage(head?HttpMethod.Head:HttpMethod.Get,url);
+            if(key!=null)req.Headers.Add("X-OpenList-Playback-Grant",key);
+            if(range!=null)req.Headers.TryAddWithoutValidation("Range",range);
+            if(origin!=null)req.Headers.TryAddWithoutValidation("Origin",origin);
+            using var r=await guest.SendAsync(req);
+            await Assert.That(r.StatusCode).IsEqualTo(code);
+            if(code is HttpStatusCode.OK or HttpStatusCode.PartialContent)
+            {
+                await Assert.That(r.Headers.CacheControl!.NoStore).IsTrue();
+                await Assert.That(r.Content.Headers.ContentType!.MediaType).IsEqualTo("video/mp4");
+                await Assert.That(r.Headers.GetValues("X-Content-Type-Options").Single()).IsEqualTo("nosniff");
+                if(head)await Assert.That(r.Content.Headers.ContentLength).IsEqualTo(video.Length);
+                else if(expected!=null)await Assert.That((await r.Content.ReadAsByteArrayAsync()).SequenceEqual(expected)).IsTrue();
+            }
+        }
+        var dto=(await Api(owner,"media/items/"+good.Item+"/files"))[0];
+        await Assert.That(dto.GetProperty("published_transport_available").GetBoolean()).IsTrue();
+        var publicDto=(await Api(guest,"media/items/"+good.Item+"/files"))[0];
+        await Assert.That(publicDto.GetProperty("published_transport_available").GetBoolean()).IsFalse();
+        await Deny(guest,"/direct",Target("movie"),HttpStatusCode.Unauthorized);
+        foreach(var movie in new[]{"external","ref","pending","legacy"})await Deny(owner,"/direct",Target(movie));
+        await Deny(owner,"/direct",new{itemId=good.Item,fileId=ids["neighbor"].File});
+        using(var cross=new HttpRequestMessage(HttpMethod.Post,prefix+"/direct"){Content=JsonContent.Create(Target("movie"))})
+        {
+            cross.Headers.TryAddWithoutValidation("Origin","https://invalid.example");
+            using var r=await owner.SendAsync(cross);await Assert.That(r.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+            await Assert.That(r.Headers.Contains("Access-Control-Allow-Origin")).IsFalse();
+        }
+        await RunTransportEdgeAsync(owner,good.Item,good.File,"owner");
+        await RunTransportEdgeAsync(guest,good.Item,good.File,"guest");
+        var direct=(await Post(owner,"/direct",Target("movie"))).GetProperty("url").GetString()!;
+        var directKey=direct.Split('=')[1];
+        await Assert.That(direct.StartsWith(prefix+"/direct-stream?grant=")&&directKey.Length==64).IsTrue();
+        await Assert.That(!direct.Contains("access_token")&&!direct.Contains(".mp4")).IsTrue();
+        await Read(direct,HttpStatusCode.OK,expected:video);
+        await Read(direct,HttpStatusCode.PartialContent,range:"bytes=0-31",expected:video[..32]);
+        await Read(direct,HttpStatusCode.OK,head:true);
+        await Read(direct,HttpStatusCode.RequestedRangeNotSatisfiable,range:"bytes=999999999-");
+        await Read(direct,HttpStatusCode.RequestedRangeNotSatisfiable,range:"bytes=0-1,3-4");
+        await Read(direct,HttpStatusCode.NotFound,origin:"https://invalid.example");
+        await Read(direct+"&file_id="+good.File,HttpStatusCode.NotFound);
+        await Read(prefix+"/mpv-stream",HttpStatusCode.NotFound,key:directKey);
+        await Deny(other,"/revoke",new{token=directKey});
+        var code=(await Post(owner,"/mpv/request",Target("movie"))).GetString()!;
+        await Deny(other,"/mpv/consume",new{code});
+        var managed=await Post(desktop,"/mpv/consume",new{code});
+        await Deny(desktop,"/mpv/consume",new{code});
+        var route=managed.GetProperty("url").GetString()!;var key=managed.GetProperty("token").GetString()!;
+        await Assert.That(route).IsEqualTo(prefix+"/mpv-stream");
+        await Assert.That(managed.GetProperty("itemId").GetInt64()).IsEqualTo(good.Item);
+        await Assert.That(managed.GetProperty("fileId").GetInt64()).IsEqualTo(good.File);
+        await Read(route,HttpStatusCode.NotFound);
+        await Read(route+"?grant="+key,HttpStatusCode.NotFound);
+        await Read(prefix+"/direct-stream?grant="+key,HttpStatusCode.NotFound);
+        await Read(route,HttpStatusCode.PartialContent,key:key,range:"bytes=-16",expected:video[^16..]);
+        var mpv=Environment.GetEnvironmentVariable("OPENLIST_PROTECTED_MPV_TEST");
+        if(!string.IsNullOrEmpty(mpv))
+        {
+            // Optional real decoder check, with this temporary synthetic capability only.
+            // The Windows app passes the capability via IPC; the headless QA process
+            // runs in an isolated environment and never receives the login JWT.
+            if(!File.Exists(mpv)||!guest.BaseAddress!.IsLoopback||guest.BaseAddress.Port==5244)
+                throw new InvalidOperationException("invalid isolated mpv fixture");
+            var psi=new System.Diagnostics.ProcessStartInfo(mpv){UseShellExecute=false,CreateNoWindow=true,
+                RedirectStandardOutput=true,RedirectStandardError=true};
+            foreach(var arg in new[]{"--no-config","--load-scripts=no","--ytdl=no","--autoload-files=no",
+                "--load-unsafe-playlists=no","--sub-auto=no","--audio-file-auto=no","--demuxer=lavf",
+                "--demuxer-lavf-format=mov","--demuxer-lavf-o=enable_drefs=0,use_absolute_path=0",
+                "--vo=null","--ao=null","--frames=10","--untimed","--term-playing-msg=OPENLIST_QA_STARTED:${width}x${height}",
+                "--http-header-fields=X-OpenList-Playback-Grant: "+key,new Uri(guest.BaseAddress,route).AbsoluteUri})
+                psi.ArgumentList.Add(arg);
+            using var process=System.Diagnostics.Process.Start(psi)??throw new InvalidOperationException("mpv unavailable");
+            var stdout=process.StandardOutput.ReadToEndAsync();var stderr=process.StandardError.ReadToEndAsync();
+            using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(40));
+            try{await process.WaitForExitAsync(timeout.Token);}
+            catch(OperationCanceledException){if(!process.HasExited)process.Kill(entireProcessTree:true);throw;}
+            var output=await stdout;var error=await stderr;
+            if(process.ExitCode!=0||!output.Contains("OPENLIST_QA_STARTED:",StringComparison.Ordinal))
+                throw new InvalidOperationException("synthetic mpv decode failed: "+error.Replace(key,"<redacted>",StringComparison.Ordinal));
+            Console.WriteLine("Protected mpv actual decode succeeded (10 frames, headless).");
+        }
+        // Exact immutable published content, even for same-length/same-mtime replacement.
+        var path=factory.ResolvePath("primary/Good/movie.mp4");var stamp=File.GetLastWriteTimeUtc(path);
+        var changed=video.ToArray();changed[^1]^=1;File.WriteAllBytes(path,changed);File.SetLastWriteTimeUtc(path,stamp);
+        await Read(direct,HttpStatusCode.NotFound);await Read(route,HttpStatusCode.NotFound,key:key);
+        await Deny(owner,"/direct",Target("movie"));
+        File.WriteAllBytes(path,video);File.SetLastWriteTimeUtc(path,stamp);
+        await Read(route,HttpStatusCode.OK,key:key,expected:video);
+        // Server logout revokes capabilities without a copy of the originating JWT.
+        await Api(owner,"auth/logout");
+        await Read(direct,HttpStatusCode.NotFound);await Read(route,HttpStatusCode.NotFound,key:key);
+        owner.DefaultRequestHeaders.Remove("Authorization");await Login(owner,"transportOwner",pass);
+        var direct2=(await Post(owner,"/direct",Target("movie"))).GetProperty("url").GetString()!;
+        await Read(direct2,HttpStatusCode.OK,expected:video);
+        await Post(owner,"/revoke",new{token=direct2.Split('=')[1]});await Read(direct2,HttpStatusCode.NotFound);
+        var code2=(await Post(owner,"/mpv/request",Target("movie"))).GetString()!;
+        var managed2=await Post(desktop,"/mpv/consume",new{code=code2});
+        var key2=managed2.GetProperty("token").GetString()!;
+        await Read(route,HttpStatusCode.OK,key:key2,expected:video);
+        await Api(desktop,"auth/logout");
+        await Read(route,HttpStatusCode.NotFound,key:key2);
+        var direct3=(await Post(owner,"/direct",Target("movie"))).GetProperty("url").GetString()!;
+        // Another actor's valid old token and even an admin cannot take this capability.
+        await Deny(other,"/revoke",new{token=direct3.Split('=')[1]});
+        using var archive=new MemoryStream();
+        await using(var scope=factory.Services.CreateAsyncScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            var manifest=await db.MediaContentTransportManifests.AsNoTracking().SingleAsync(m=>m.LibraryId==lib);
+            await Assert.That(JsonDocument.Parse(manifest.EvidenceJson).RootElement.GetArrayLength()).IsEqualTo(2);
+            await Assert.That(await db.MediaContentTransportManifests.AnyAsync(m=>m.LibraryId==legacy)).IsFalse();
+            var previous=db.Database.GetMigrations().Last(m=>m.EndsWith("_AddContentPublicationSprites",StringComparison.Ordinal));
+            bool rejected=false;
+            try{await db.GetService<IMigrator>().MigrateAsync(previous);}
+            catch(System.Data.Common.DbException ex){rejected=ex is Npgsql.PostgresException pg&&pg.SqlState=="P0001"&&pg.MessageText.Contains("Clear content transport")||
+                ex is Microsoft.Data.Sqlite.SqliteException sqlite&&sqlite.SqliteErrorCode==19;}
+            await Assert.That(rejected).IsTrue();await db.Database.MigrateAsync();
+            var config=new DatabaseConfig{Type=db.Database.IsNpgsql()?"postgres":"sqlite"};
+            await new FullBackupService(db,config,new BackupMaintenanceGate()).ExportAsync(archive,null);
+            await db.MediaContentTransportManifests.ExecuteDeleteAsync();
+        }
+        await Read(direct3,HttpStatusCode.NotFound);
+        archive.Position=0;
+        await using(var scope=factory.Services.CreateAsyncScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            var config=new DatabaseConfig{Type=db.Database.IsNpgsql()?"postgres":"sqlite"};
+            await new FullBackupService(db,config,new BackupMaintenanceGate()).RestoreAsync(archive,null,null);
+            await Assert.That(await db.MediaContentTransportManifests.CountAsync()).IsEqualTo(1);
+        }
+        // Actual restore orchestration advances GlobalTokenEpoch, tested here
+        // with a memory-only epoch for the isolated factory.
+        factory.Services.GetRequiredService<GlobalTokenEpoch>().InvalidateAll(DateTimeOffset.UtcNow);
+        await Read(direct3,HttpStatusCode.NotFound);
     }
 
     [Test]
@@ -1006,7 +1219,7 @@ public sealed class MediaContentPublicationTests
                 new MediaItemPerson{ItemId=main.Id,PersonId=mainPerson,Role="actor"});
             await db.SaveChangesAsync();
         }
-        await Freeze(factory,owner,id,1,actor);
+        await Freeze(factory,owner,id,1,actor,transport:spriteFixture);
         string list="media/items?library_id="+id;
         var items=(await Api(owner,list)).GetProperty("content").EnumerateArray().ToArray();
         await Assert.That(items.Length).IsEqualTo(2);
@@ -1106,9 +1319,31 @@ public sealed class MediaContentPublicationTests
                 await Assert.That(bitmap.Width).IsEqualTo(1600);await Assert.That(bitmap.Height).IsEqualTo(900);
             }
         }
+        string? extraGrant=null;
         if(spriteFixture)
         {
             var dto=(await Api(owner,"media/items/"+extra+"/files"))[0];
+            await Assert.That(dto.GetProperty("published_transport_available").GetBoolean()).IsTrue();
+            var target=new{itemId=extra,fileId=extraFile};
+            const string grantPrefix="/api/media/playback/protected";
+            using(var issue=await owner.PostAsJsonAsync(grantPrefix+"/direct",target))
+            {
+                await Assert.That(issue.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                extraGrant=(await issue.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("data").GetProperty("url").GetString()!;
+            }
+            using(var link=await guest.GetAsync(extraGrant))
+            {
+                await Assert.That(link.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                await Assert.That(link.Headers.CacheControl!.NoStore).IsTrue();
+                await Assert.That((await link.Content.ReadAsByteArrayAsync()).SequenceEqual(extraVideo)).IsTrue();
+            }
+            using(var denied=await other.PostAsJsonAsync(grantPrefix+"/direct",target))
+                await Assert.That(denied.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+            using(var denied=await guest.PostAsJsonAsync(grantPrefix+"/direct",target))
+                await Assert.That(denied.StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
+            await RunTransportEdgeAsync(owner,extra,extraFile,"owner");
+            await RunTransportEdgeAsync(other,extra,extraFile,"denied");
+            await RunTransportEdgeAsync(guest,extra,extraFile,"denied");
             await Assert.That(dto.GetProperty("published_sprite_available").GetBoolean()).IsTrue();
             if(spriteFfmpeg!=null)
             {
@@ -1134,6 +1369,7 @@ public sealed class MediaContentPublicationTests
         await Assert.That(detailPlaylist[0].GetProperty("published_subtitles_available").GetBoolean()).IsTrue();
         await RunTrackEdgeAsync(owner,extra,"playlist",playlist:playlist);
         if(spriteFixture&&spriteFfmpeg!=null)await RunSpriteEdgeAsync(owner,extra,extraFile,"playlist",playlist);
+        if(spriteFixture)await RunTransportEdgeAsync(owner,extra,extraFile,"playlist",playlist);
         var summary=(await Api(owner,"media/playlists")).EnumerateArray().Single(p=>p.GetProperty("id").GetInt64()==playlist);
         await Assert.That(summary.GetProperty("preview_items")[0].GetProperty("poster_available").GetBoolean()).IsTrue();
         var favorite=(await Api(owner,"media/favorites")).GetProperty("content").EnumerateArray().Single(p=>p.GetProperty("id").GetInt64()==extra);
@@ -1153,6 +1389,11 @@ public sealed class MediaContentPublicationTests
             await new FullBackupService(db,config,new BackupMaintenanceGate()).ExportAsync(archive,null);
         }
         await Api(owner,pilot+"/disable",new{});
+        if(extraGrant!=null)
+        {
+            using var denied=await guest.GetAsync(extraGrant);
+            await Assert.That(denied.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+        }
         await CheckExtraSprite(owner,HttpStatusCode.NotFound);
         await CheckPerson(owner,HttpStatusCode.NotFound);
         await CheckExtraTrack(owner,HttpStatusCode.NotFound);
@@ -1181,8 +1422,17 @@ public sealed class MediaContentPublicationTests
             await Assert.That(await db.MediaContentArtworkManifests.AnyAsync(m=>m.LibraryId==id)).IsTrue();
             await Assert.That(await db.MediaContentSidecarManifests.AnyAsync(m=>m.LibraryId==id)).IsTrue();
             await Assert.That(await db.MediaContentPersonArtworkManifests.AnyAsync(m=>m.LibraryId==id)).IsTrue();
-            if(spriteFixture)await Assert.That(await db.MediaContentSpriteManifests.AnyAsync(m=>m.LibraryId==id)).IsTrue();
+            if(spriteFixture)
+            {
+                await Assert.That(await db.MediaContentSpriteManifests.AnyAsync(m=>m.LibraryId==id)).IsTrue();
+                await Assert.That(await db.MediaContentTransportManifests.AnyAsync(m=>m.LibraryId==id)).IsTrue();
+            }
             await Assert.That(await db.MediaRootPilots.Where(p=>p.DraftId==root).Select(p=>p.Enabled).SingleAsync()).IsFalse();
+        }
+        if(extraGrant!=null)
+        {
+            using var denied=await guest.GetAsync(extraGrant);
+            await Assert.That(denied.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
         }
         await CheckExtraImage(owner,HttpStatusCode.NotFound);
         await CheckExtraSprite(owner,HttpStatusCode.NotFound);
@@ -1453,6 +1703,9 @@ public sealed class MediaContentPublicationTests
         await Assert.That(legacyItem.TryGetProperty("published_subtitles_available",out _)).IsFalse();
         await Assert.That(legacyItem.TryGetProperty("published_danmaku_available",out _)).IsFalse();
         var item=legacyItem.GetProperty("id").GetInt64();
+        var file=(await Api(owner,"media/items/"+item+"/files"))[0].GetProperty("id").GetInt64();
+        using(var denied=await owner.PostAsJsonAsync("/api/media/playback/protected/direct",new{itemId=item,fileId=file}))
+            await Assert.That(denied.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
         using(var image=await guest.GetAsync("/api/media/items/"+item+"/image"))
         {
             await Assert.That(image.StatusCode).IsEqualTo(HttpStatusCode.OK);
@@ -1474,6 +1727,7 @@ public sealed class MediaContentPublicationTests
         await Assert.That(await DbInitializer.TableExistsAsync(db,"x_media_content_publications",db.Database.IsNpgsql(),default)).IsFalse();
         await db.Database.MigrateAsync();
         await Assert.That(await db.MediaContentPublications.CountAsync()).IsEqualTo(0);
+        await db.Database.ExecuteSqlRawAsync("""DROP TABLE "x_media_content_transport_manifests";""");
         await db.Database.ExecuteSqlRawAsync("""DROP TABLE "x_media_content_sprite_manifests";""");
         await db.Database.ExecuteSqlRawAsync("""DROP TABLE "x_media_content_person_artwork_manifests";""");
         await db.Database.ExecuteSqlRawAsync("""DROP TABLE "x_media_content_sidecar_manifests";""");
@@ -1487,6 +1741,7 @@ public sealed class MediaContentPublicationTests
         await Assert.That(await db.MediaContentSidecarManifests.CountAsync()).IsEqualTo(0);
         await Assert.That(await db.MediaContentPersonArtworkManifests.CountAsync()).IsEqualTo(0);
         await Assert.That(await db.MediaContentSpriteManifests.CountAsync()).IsEqualTo(0);
+        await Assert.That(await db.MediaContentTransportManifests.CountAsync()).IsEqualTo(0);
         await Assert.That(await db.Storages.CountAsync()).IsEqualTo(1);
     }
 }

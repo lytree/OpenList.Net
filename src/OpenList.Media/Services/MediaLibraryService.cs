@@ -536,7 +536,11 @@ public sealed class MediaLibraryService : IMediaLibraryService
             files = SeriesFolders.Ordered(files);
         }
         if(_db.FilterContentDisplay && _db.ContentProtectedLibraries.Contains(item.LibraryId))
-            foreach(var file in files)file.PublishedSpriteAvailable=_db.ContentSpriteEvidence.ContainsKey(file.Id);
+            foreach(var file in files)
+            {
+                file.PublishedSpriteAvailable=_db.ContentSpriteEvidence.ContainsKey(file.Id);
+                file.PublishedTransportAvailable=_db.ContentTransportEvidence.ContainsKey(file.Id);
+            }
         return Resp<List<MediaFile>>.Ok(files);
     }
 

@@ -19,20 +19,78 @@ public sealed partial class OpenListApiClient
         await PlayWithMpvAsync(target[0], target[1], ct);
     }
 
-    public async Task PlayWithMpvAsync(long itemId, long fileId, CancellationToken ct)
+    private const string ProtectedPlayback = "/api/media/playback/protected";
+    private sealed record ProtectedMpvGrant(long ItemId, long FileId, string Url, string Token, DateTimeOffset ExpiresAt);
+    public static bool IsProtectedMpvCode(string? code) =>
+        code is { Length: 64 } && code.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f');
+
+    public async Task RedeemProtectedMpvAsync(string code, CancellationToken ct)
+    {
+        if (!OperatingSystem.IsWindows() || string.IsNullOrEmpty(_token) ||
+            !Uri.TryCreate(ServerUrl, UriKind.Absolute, out var server) || !server.IsLoopback ||
+            server.Scheme is not ("http" or "https") || server.AbsolutePath != "/" ||
+            server.UserInfo.Length != 0 || server.Query.Length != 0 || server.Fragment.Length != 0 ||
+            server.Host is not ("localhost" or "127.0.0.1" or "[::1]") || !IsProtectedMpvCode(code))
+            throw new ApiException(Localizer.Get("set.mpvLocal"));
+        var origin = server.GetLeftPart(UriPartial.Authority);
+        var actor = _token;
+        // Never follow a redirect with a handoff code or a scoped grant.
+        using var isolated = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false });
+        async Task<HttpResponseMessage> Post(string suffix, object payload, CancellationToken cancel)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, origin + ProtectedPlayback + suffix);
+            request.Headers.TryAddWithoutValidation("Authorization", actor);
+            request.Content = System.Net.Http.Json.JsonContent.Create(payload, options: JsonOpts);
+            return await isolated.SendAsync(request, cancel);
+        }
+        using var response = await Post("/mpv/consume", new { code }, ct);
+        var grant = await UnwrapAsync<ProtectedMpvGrant>(response, ct);
+        if (!IsProtectedMpvCode(grant.Token)) throw new ApiException(Localizer.Get("set.mpvFailed"));
+        try
+        {
+            if (grant.Url != ProtectedPlayback + "/mpv-stream" || grant.ItemId <= 0 || grant.FileId <= 0 ||
+                grant.ExpiresAt <= DateTimeOffset.UtcNow || grant.ExpiresAt > DateTimeOffset.UtcNow.AddMinutes(15) ||
+                _token != actor || ServerUrl.TrimEnd('/') != origin)
+                throw new ApiException(Localizer.Get("set.mpvFailed"));
+            await PlayMpvCoreAsync(grant.ItemId, grant.FileId, grant, ct);
+        }
+        finally
+        {
+            // The server also invalidates the capability on expiry, logout or the scope changing.
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            try { using var revoked = await Post("/revoke", new { token = grant.Token }, timeout.Token); }
+            catch (Exception) { /* Expiry and current server authorization remain authoritative. */ }
+        }
+    }
+
+    public Task PlayWithMpvAsync(long itemId, long fileId, CancellationToken ct) =>
+        PlayMpvCoreAsync(itemId, fileId, null, ct);
+
+    private async Task PlayMpvCoreAsync(long itemId, long fileId, ProtectedMpvGrant? grant, CancellationToken ct)
     {
         if (!OperatingSystem.IsWindows() || string.IsNullOrEmpty(_token) ||
             !Uri.TryCreate(ServerUrl, UriKind.Absolute, out var server) || !server.IsLoopback)
             throw new ApiException(Localizer.Get("set.mpvLocal"));
+        var actor = _token;
+        var originalServer = ServerUrl;
         var root = ServerUrl.TrimEnd('/') + "/api/media";
+        bool SameSession() => _token == actor && ServerUrl == originalServer;
+        using var itemResponse = await SendAuthedAsync(HttpMethod.Get, $"{root}/items/{itemId}", null, ct);
+        var item = await UnwrapAsync<JsonElement>(itemResponse, ct);
+        var protectedItem = item.TryGetProperty("content_protected", out var flag) && flag.ValueKind == JsonValueKind.True;
+        if (protectedItem != (grant is not null)) throw new ApiException(Localizer.Get("set.mpvProtected"));
+        if (!SameSession()) throw new ApiException(Localizer.Get("set.mpvLocal"));
         using var response = await SendAuthedAsync(HttpMethod.Get, $"{root}/items/{itemId}/files", null, ct);
         var files = await UnwrapAsync<JsonElement[]>(response, ct);
         var file = files.Single(f => f.GetProperty("id").GetInt64() == fileId);
-        var path = Uri.EscapeDataString(file.GetProperty("path").GetString()!);
+        if (grant is not null && (!file.TryGetProperty("published_transport_available", out var available) ||
+            available.ValueKind != JsonValueKind.True)) throw new ApiException(Localizer.Get("set.mpvProtected"));
+        var path = grant is null ? Uri.EscapeDataString(file.GetProperty("path").GetString()!) : "";
         using var states = await SendAuthedAsync(HttpMethod.Get, $"{root}/items/{itemId}/file-states", null, ct);
         var progress = await UnwrapAsync<JsonElement[]>(states, ct);
         var resume = progress.Where(f => f.GetProperty("file_id").GetInt64() == fileId)
             .Select(f => f.GetProperty("position_seconds").GetInt64()).FirstOrDefault();
+        if (!SameSession()) throw new ApiException(Localizer.Get("set.mpvLocal"));
         var session = Guid.NewGuid().ToString("N");
         var pipe = "openlist-" + session;
         var start = new ProcessStartInfo("mpv.exe") { UseShellExecute = false, CreateNoWindow = true };
@@ -40,6 +98,14 @@ public sealed partial class OpenListApiClient
         start.ArgumentList.Add("--idle=yes");
         start.ArgumentList.Add("--load-scripts=no");
         start.ArgumentList.Add("--no-terminal");
+        if (grant is not null)
+        {
+            // No external sidecars, scripts, playlist expansion, ytdl or MP4 external references.
+            foreach (var option in new[] { "--ytdl=no", "--autoload-files=no", "--load-unsafe-playlists=no",
+                "--sub-auto=no", "--audio-file-auto=no", "--demuxer=lavf", "--demuxer-lavf-format=mov",
+                "--demuxer-lavf-o=enable_drefs=0,use_absolute_path=0" })
+                start.ArgumentList.Add(option);
+        }
         start.ArgumentList.Add(@"--input-ipc-server=\\.\pipe\" + pipe);
         using var process = Process.Start(start) ?? throw new InvalidOperationException();
         using var ipc = new NamedPipeClientStream(".", pipe, PipeDirection.InOut, PipeOptions.Asynchronous);
@@ -47,7 +113,7 @@ public sealed partial class OpenListApiClient
         bool completed = false;
         async Task Report(bool closing)
         {
-            if (last <= 0 && !completed) return;
+            if (!SameSession() || last <= 0 && !completed) return;
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
             using var result = await SendAuthedAsync(HttpMethod.Post, root + "/watch/report", new
             {
@@ -83,11 +149,17 @@ public sealed partial class OpenListApiClient
                 }
                 throw new EndOfStreamException();
             }
-            // 认证信息仅通过本次进程的 IPC 发送，不出现在命令行和播放地址中。
-            await Send("set_property", "http-header-fields", new[] { "Authorization: " + _token });
-            await Send("loadfile", $"{root}/items/{itemId}/stream?file={path}", "replace", -1, new { start = resume.ToString() });
+            // Protected playback gets only a file-scoped secret over IPC, never the general login JWT.
+            if (!SameSession()) throw new ApiException(Localizer.Get("set.mpvLocal"));
+            var headers = grant is null ? new[] { "Authorization: " + actor } :
+                new[] { "X-OpenList-Playback-Grant: " + grant.Token };
+            var url = grant is null ? $"{root}/items/{itemId}/stream?file={path}" :
+                server.GetLeftPart(UriPartial.Authority) + grant.Url;
+            await Send("set_property", "http-header-fields", headers);
+            await Send("loadfile", url, "replace", -1, new { start = resume.ToString() });
             while (!process.HasExited)
             {
+                if (!SameSession() || grant is not null && grant.ExpiresAt <= DateTimeOffset.UtcNow) break;
                 await Task.Delay(last == 0 ? 250 : 2000, ct);
                 if (duration == 0)
                 {
