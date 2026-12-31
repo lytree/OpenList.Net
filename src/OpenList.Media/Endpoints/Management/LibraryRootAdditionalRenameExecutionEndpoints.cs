@@ -115,7 +115,8 @@ internal static partial class LibraryRootDraftEndpoints
         var parsed=row==null?null:AdditionalRenameExecutionLedger.Read(row);
         var fresh=await ContentPlaybackGrantEndpoints.AuthenticatedAsync(http,db);
         if(fresh==null||fresh.Value.Proof!=auth.Value.Proof)return Results.Unauthorized();
-        return parsed==null?Results.NotFound():LifecycleSuccess(new{receipt=parsed.Value.Receipt,historicalOnly=true,nativeExecutionEnabled=false});
+        var nativeBoundaryPresentForRoot=await AdditionalRenameExecutionLedger.NativeBoundaryExistsAsync(db,id,draftId,ct);
+        return parsed==null?Results.NotFound():LifecycleSuccess(new{receipt=parsed.Value.Receipt,historicalOnly=true,nativeExecutionEnabled=false,nativeBoundaryPresentForRoot});
     }
 
     private static async Task<bool> RenameExecutionContextCurrentAsync(RenameExecutionPreparation preparation,OpenListDbContext db,MountService mount,CancellationToken ct)
@@ -164,8 +165,9 @@ internal static partial class LibraryRootDraftEndpoints
                 var parsed=AdditionalRenameExecutionLedger.Read(existing);
                 var fresh=await ContentPlaybackGrantEndpoints.AuthenticatedAsync(http,db);
                 if(fresh==null||fresh.Value.Proof!=auth.Value.Proof)return Results.Unauthorized();
+                var nativeBoundaryPresentForRoot=await AdditionalRenameExecutionLedger.NativeBoundaryExistsAsync(db,id,draftId,ct);
                 return parsed!=null&&parsed.Value.Header.TicketDigest==ticketDigest&&parsed.Value.Header.ExecutionRequestId==request.ToString("N")?
-                    LifecycleSuccess(new{receipt=parsed.Value.Receipt,replayed=true,historicalOnly=true,nativeExecutionEnabled=false}):
+                    LifecycleSuccess(new{receipt=parsed.Value.Receipt,replayed=true,historicalOnly=true,nativeExecutionEnabled=false,nativeBoundaryPresentForRoot}):
                     LifecycleFailure("execution request conflicts with retained audit",409);
             }
             if(!RenameExecutionPlans.TryGetValue<RenameExecutionPlan>(input.PreviewId,out var plan)||plan==null||plan.OwnerId!=actor||

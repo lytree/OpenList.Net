@@ -20,15 +20,20 @@ internal sealed class RenameExecutionRestoreGuard
     {
         var rows=AdditionalRenameExecutionLedger.ReservedRows(db);
         var resolutions=AdditionalRenameExecutionLedger.ResolutionRows(db);
+        var attempts=AdditionalRenameExecutionLedger.NativeAttemptRows(db);var outcomes=AdditionalRenameExecutionLedger.NativeOutcomeRows(db);
         int max=AdditionalRenameExecutionLedger.MaxRows, chars=AdditionalRenameExecutionLedger.MaxRecordChars;
         if(await rows.AnyAsync(r=>r.Input.Length>chars||r.Result.Length>chars,ct)||
-            await resolutions.AnyAsync(r=>r.Input.Length>chars||r.Result.Length>chars,ct))
+            await resolutions.AnyAsync(r=>r.Input.Length>chars||r.Result.Length>chars,ct)||
+            await attempts.AnyAsync(r=>r.Input.Length>chars||r.Result.Length>chars,ct)||
+            await outcomes.AnyAsync(r=>r.Input.Length>chars||r.Result.Length>chars,ct))
             throw Rejected("Execution audit exceeds limits.");
         var found=await rows.OrderBy(r=>r.Id).Take(max+1).ToArrayAsync(ct);
         var resolved=await resolutions.OrderBy(r=>r.Id).Take(max+1).ToArrayAsync(ct);
-        if(found.Length>max||resolved.Length>max)throw Rejected("Execution audit exceeds limits.");
+        var attempted=await attempts.OrderBy(r=>r.Id).Take(max+1).ToArrayAsync(ct);
+        var observed=await outcomes.OrderBy(r=>r.Id).Take(max+1).ToArrayAsync(ct);
+        if(found.Length>max||resolved.Length>max||attempted.Length>max||observed.Length>max)throw Rejected("Execution audit exceeds limits.");
         var pendingRoots=new HashSet<(long,long)>();var evidence=new Dictionary<string,Evidence>(StringComparer.Ordinal);
-        var paired=new HashSet<long>();
+        var paired=new HashSet<long>();var pairedAttempts=new HashSet<long>();var pairedOutcomes=new HashSet<long>();
         void Remember(MediaDecision row)
         {
             if(!evidence.TryAdd(row.RequestId,new Evidence(row.Id,row.UserId,row.RequestId,
@@ -57,9 +62,26 @@ internal sealed class RenameExecutionRestoreGuard
                     throw Rejected("Invalid resolution evidence.");
                 Remember(matching[0]);
             }
+            var possible=attempted.Where(r=>r.RequestId==AdditionalRenameExecutionLedger.NativeAttemptKey(h)).ToArray();
+            var result=observed.Where(r=>r.RequestId==AdditionalRenameExecutionLedger.NativeOutcomeKey(h)).ToArray();
+            if(possible.Length!=0||result.Length!=0)
+            {
+                if(matching.Length!=0||possible.Length!=1||!pairedAttempts.Add(possible[0].Id)||
+                    AdditionalRenameExecutionLedger.ReadNativeAttempt(possible[0],row)==null)
+                    throw Rejected("Invalid or resolved native attempt.");
+                Remember(possible[0]);
+                if(result.Length!=0)
+                {
+                    if(result.Length!=1||!pairedOutcomes.Add(result[0].Id)||
+                        AdditionalRenameExecutionLedger.ReadNativeOutcome(result[0],possible[0],row)==null)
+                        throw Rejected("Invalid native outcome.");
+                    Remember(result[0]);
+                }
+            }
             Remember(row);Remember(prep);
         }
-        if(paired.Count!=resolved.Length)throw Rejected("Orphaned resolution evidence.");
+        if(paired.Count!=resolved.Length||pairedAttempts.Count!=attempted.Length||pairedOutcomes.Count!=observed.Length)
+            throw Rejected("Orphaned resolution or native attempt evidence.");
         return evidence;
     }
 

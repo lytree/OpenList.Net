@@ -23,7 +23,7 @@ internal static partial class LibraryRootDraftEndpoints
     private sealed record RenameResolutionInput(string IntentRequestId);
     private sealed record RenameResolutionConfirm(string IntentRequestId,string PreviewId,string RequestId);
     private sealed record RenameResolutionSnapshot(MediaDecision Audit,AdditionalRenameExecutionLedger.Header Header,
-        string Generation,string Fingerprint);
+        string Generation,string Fingerprint,AdditionalRenameProof Source);
     private sealed record RenameResolutionPlan(long Owner,long LibraryId,long DraftId,long ItemId,long FileId,Guid Intent,
         long AuditRowId,string AuditInput,string AuditResult,string Generation,string Review,
         ContentPlaybackAuthProof Auth,long MonotonicStart,DateTimeOffset ExpiresAt);
@@ -145,7 +145,7 @@ internal static partial class LibraryRootDraftEndpoints
             grant.LibraryId,grant.DraftId,grant.OwnerId,grant.Enabled,grant.CanonicalGeneration,grant.ReservationIdentity,
             grant.ReservationVersion,grant.PrimaryIdentity,grant.PrimaryVersion,grant.ConfigurationDigest,grant.RuntimeDigest,
             grant.ContractDigest,grant.FileCount,grant.Bytes,grant.IndexedAt}));
-        return new(audit!,h,grant.Generation,fingerprint);
+        return new(audit!,h,grant.Generation,fingerprint,original);
     }
 
     private static bool ResolutionMatches(RenameResolutionSnapshot p,RenameResolutionPlan plan,string generation)=>

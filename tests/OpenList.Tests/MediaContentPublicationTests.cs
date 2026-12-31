@@ -3902,6 +3902,269 @@ public sealed class MediaContentPublicationTests
         await Assert.That(File.ReadAllBytes(local).SequenceEqual(changed)&&!File.Exists(restarted.ResolvePath("extra/Additional/third.mp4"))).IsTrue();
     }
 
+    private sealed class NativeBoundaryRollbackProbe : SaveChangesInterceptor
+    {
+        private string? prefix;
+        public int Faults;
+        public void Arm(string p)=>Interlocked.Exchange(ref prefix,p);
+        public override ValueTask<int> SavedChangesAsync(SaveChangesCompletedEventData data,int result,CancellationToken ct=default)
+        {
+            var p=Volatile.Read(ref prefix);
+            if(p!=null&&data.Context?.ChangeTracker.Entries<MediaDecision>()
+                .Any(e=>e.Entity.RequestId.Length>100&&e.Entity.RequestId.StartsWith(p,StringComparison.Ordinal))==true&&
+                Interlocked.CompareExchange(ref prefix,null,p)==p)
+            {
+                Interlocked.Increment(ref Faults);
+                throw new InvalidOperationException("synthetic native boundary database interruption");
+            }
+            return base.SavedChangesAsync(data,result,ct);
+        }
+    }
+
+    private sealed class NativeAttemptSyntheticFixture(bool real) : IAdditionalNativeAttemptFixture
+    {
+        public string Mode=>real?"synthetic_ntfs":"synthetic_mock";
+        public string Source="";
+        public string Target="";
+        public int Calls;
+        public bool DurableObserved;
+        public Action? VerifyCommitted;
+        public bool Allows(NativeAttemptFixtureInput input)=>Source.Length>0&&Target.Length>0&&
+            input.SourcePath==Source&&input.TargetPath==Target&&Path.GetDirectoryName(Source)==Path.GetDirectoryName(Target);
+        public NtfsRenameResult InvokeOnce(NativeAttemptFixtureInput input)
+        {
+            if(!Allows(input)||Interlocked.Increment(ref Calls)!=1)throw new InvalidOperationException("fixture invoked outside exact synthetic path or replayed");
+            VerifyCommitted?.Invoke();DurableObserved=true;
+            if(!real)return new(NtfsRenameOutcome.RejectedBeforeRename,false,null,null);
+            using var lease=NtfsRenameLease.TryAcquire(input.SourcePath,Path.GetFileName(input.TargetPath),input.Version);
+            return lease==null?new(NtfsRenameOutcome.RejectedBeforeRename,false,null,null):lease.Execute();
+        }
+    }
+
+    [Test]
+    public Task Experimental_Native_Attempt_Boundary_One_Shot_And_Restore_Protected()=>VerifyNativeAttemptBoundary(false,false);
+    [Test]
+    public Task Experimental_Native_Attempt_Outcome_Fault_Never_Replays()=>VerifyNativeAttemptBoundary(false,true);
+    [Test]
+    public Task Experimental_Native_Attempt_Synthetic_NTFS_Or_Platform_Refusal()=>VerifyNativeAttemptBoundary(true,false);
+    [Test]
+    public Task Experimental_Native_Attempt_Synthetic_NTFS_Outcome_Fault_Or_Platform_Refusal()=>VerifyNativeAttemptBoundary(true,true);
+
+    private async Task VerifyNativeAttemptBoundary(bool real,bool outcomeFault)
+    {
+        var probe=new NativeBoundaryRollbackProbe();var fixture=new NativeAttemptSyntheticFixture(real);
+        await using var factory=new TestWebAppFactory(contentRuntime:true,testServices:s=>
+        {
+            s.AddSingleton(new GlobalTokenEpoch(null));s.AddSingleton(new AdditionalRootRenameRuntime(true));
+            s.AddSingleton(new AdditionalRootRenameExecutionRuntime(true));s.AddSingleton(new AdditionalRootRenameResolutionRuntime(true));
+            s.AddSingleton(new AdditionalRootNativeAttemptRuntime(true,fixture));
+            s.AddDbContext<OpenListDbContext>(o=>o.AddInterceptors(probe));
+        });
+        factory.UseKestrel(k=>k.Listen(IPAddress.Loopback,0));
+        using var owner=factory.CreateClient();using var other=factory.CreateClient();using var second=factory.CreateClient();
+        await factory.SeedStorageAsync();var bytes=SpriteFixture();
+        await factory.WriteFileAsync("primary/Primary/movie.mp4",bytes);await factory.WriteFileAsync("extra/Additional/movie.mp4",bytes);
+        fixture.Source=Path.GetFullPath(factory.ResolvePath("extra/Additional/movie.mp4"));fixture.Target=Path.GetFullPath(factory.ResolvePath("extra/Additional/renamed.mp4"));
+        var stamp=File.GetLastWriteTimeUtc(fixture.Source);
+        var pass=Guid.NewGuid().ToString("N");await factory.SeedUserAsync("attemptOwner",pass);await factory.SeedUserAsync("attemptOther",pass);
+        await Login(owner,"attemptOwner",pass);await Login(other,"attemptOther",pass);await Task.Delay(1100);await Login(second,"attemptOwner",pass);
+        var id=await CreateAndScan(owner,"/test/primary",true);var root="media/manage/library/libraries/"+id+"/roots";
+        var staged=await Api(owner,root+"/preview",new{paths=new[]{"/test/extra"}});
+        var drafts=await Api(owner,root+"/confirm",new{previewId=staged.GetProperty("previewId").GetString(),requestId=Guid.NewGuid().ToString("N")});
+        var draft=drafts.GetProperty("drafts")[0].GetProperty("id").GetInt64();
+        var reserve=await Api(owner,root+"/"+draft+"/reservation/preview",new{action="reserve"});
+        await Api(owner,root+"/"+draft+"/reservation/confirm",new{previewId=reserve.GetProperty("previewId").GetString(),requestId=Guid.NewGuid().ToString("N")});
+        var pilot=root+"/"+draft+"/pilot";var plan=await Api(owner,pilot+"/preview",new{syncCanonical=false});
+        var activated=await Api(owner,pilot+"/confirm",new{previewId=plan.GetProperty("previewId").GetString(),requestId=Guid.NewGuid().ToString("N")});
+        var gen=activated.GetProperty("generation").GetString()!;await Api(owner,pilot+"/canonical",new{generation=gen});
+        long item,file,rev,fileRev;
+        await using(var scope=factory.Services.CreateAsyncScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            var entry=await db.MediaItems.IgnoreQueryFilters().SingleAsync(i=>i.LibraryId==id&&i.SourceRootDraftId==draft);
+            var selected=await db.MediaFiles.IgnoreQueryFilters().SingleAsync(f=>f.ItemId==entry.Id);
+            item=entry.Id;rev=entry.Revision;file=selected.Id;fileRev=selected.Revision;
+            var primary=await db.MediaItems.IgnoreQueryFilters().SingleAsync(i=>i.LibraryId==id&&i.SourceRootDraftId==null);
+            var pf=await db.MediaFiles.IgnoreQueryFilters().SingleAsync(f=>f.ItemId==primary.Id);
+            var prefix=AdditionalRenameExecutionLedger.NativeAttemptPrefix+id+":"+draft+":";
+            var raw=prefix+new string('x',100-prefix.Length);
+            await Assert.That(raw.Length<AdditionalRenameExecutionLedger.NativeAttemptMinimumKeyChars&&AdditionalRenameExecutionLedger.NativeOutcomeMinimumKeyChars>100).IsTrue();
+            await Api(owner,"media/manage/association/files/"+pf.Id+"/display",new{libraryId=id,itemId=primary.Id,path="/test/primary/Primary/movie.mp4",
+                revision=pf.Revision,hidden=false,requestId=raw});
+            await Assert.That(await AdditionalRenameExecutionLedger.NativeAttemptRows(db).CountAsync()).IsEqualTo(0);
+            await Assert.That(await db.Set<MediaDecision>().AnyAsync(r=>r.RequestId==raw)).IsTrue();
+        }
+        var rename=root+"/"+draft+"/canonical/items/"+item+"/files/"+file+"/rename";
+        var execution=rename+"/execution";var native=execution+"/native-attempt";var resolution=execution+"/resolution";
+        var p=await Api(owner,rename+"/preview",new{generation=gen,expectedRevision=rev,expectedFileRevision=fileRev,newName="renamed.mp4"});
+        var intent=Guid.NewGuid().ToString("N");await Api(owner,rename+"/confirm",new{previewId=p.GetProperty("previewId").GetString(),requestId=intent});
+        var ep=await Api(owner,execution+"/preview",new{intentRequestId=intent});
+        await Api(owner,execution+"/confirm",new{intentRequestId=intent,previewId=ep.GetProperty("previewId").GetString(),requestId=Guid.NewGuid().ToString("N")});
+        if(real&&!OperatingSystem.IsWindows())
+        {
+            using var denied=await owner.PostAsJsonAsync("/api/"+native+"/preview",new{intentRequestId=intent});
+            await Assert.That(denied.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+            await Assert.That(fixture.Calls).IsEqualTo(0);
+            await Assert.That(File.ReadAllBytes(fixture.Source).SequenceEqual(bytes)&&!File.Exists(fixture.Target)).IsTrue();
+            return;
+        }
+        var priorResolution=await Api(owner,resolution+"/preview",new{intentRequestId=intent});
+        async Task<string> Preview()
+        {
+            var result=await Api(owner,native+"/preview",new{intentRequestId=intent});
+            await Assert.That(result.GetProperty("syntheticFixtureOnly").GetBoolean()&&result.GetProperty("willRecordIrreversibleAttempt").GetBoolean()&&
+                !result.GetProperty("writeGrant").GetBoolean()&&!result.GetProperty("pilotEnabled").GetBoolean()).IsTrue();
+            return result.GetProperty("previewId").GetString()!;
+        }
+        object Confirmation(string preview,string req)=>new{intentRequestId=intent,previewId=preview,requestId=req};
+        async Task<JsonElement> Confirm(string preview,string req,int code=200,HttpClient? client=null)=>
+            await Api(client??owner,native+"/confirm",Confirmation(preview,req),code);
+        async Task<MemoryStream> Backup()
+        {
+            var result=new MemoryStream();await using var scope=factory.Services.CreateAsyncScope();var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            await new FullBackupService(db,new DatabaseConfig{Type=db.Database.IsNpgsql()?"postgres":"sqlite"},new BackupMaintenanceGate())
+                .ExportAsync(result,null);result.Position=0;return result;
+        }
+        async Task Restore(MemoryStream archive,bool refuse)
+        {
+            archive.Position=0;await using var scope=factory.Services.CreateAsyncScope();var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            try
+            {
+                await new FullBackupService(db,new DatabaseConfig{Type=db.Database.IsNpgsql()?"postgres":"sqlite"},new BackupMaintenanceGate())
+                    .RestoreAsync(archive,null,null);
+                await Assert.That(refuse).IsFalse();
+            }
+            catch(BackupException ex)
+            {
+                await Assert.That(refuse).IsTrue();
+                await Assert.That(ex.Message.StartsWith("Rename execution restore refused:",StringComparison.Ordinal)).IsTrue();
+            }
+        }
+        var preview=await Preview();var request=Guid.NewGuid().ToString("N");
+        await Api(other,native+"/preview",new{intentRequestId=intent},409);
+        await Api(owner,native+"/preview",new{intentRequestId=intent,path=fixture.Source},400);
+        await Confirm(preview,request,409,other);await Confirm(preview,request,409,second);
+        File.WriteAllBytes(fixture.Target,bytes);await Confirm(preview,request,409);File.Delete(fixture.Target);
+        await Assert.That(fixture.Calls).IsEqualTo(0);
+        using var pending=await Backup();
+        probe.Arm(AdditionalRenameExecutionLedger.NativeAttemptPrefix);await Confirm(preview,request,409);
+        await Assert.That(probe.Faults).IsEqualTo(1);await Assert.That(fixture.Calls).IsEqualTo(0);
+        await using(var scope=factory.Services.CreateAsyncScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            await Assert.That(await AdditionalRenameExecutionLedger.NativeAttemptRows(db).CountAsync()).IsEqualTo(0);
+        }
+        fixture.VerifyCommitted=()=>
+        {
+            using var scope=factory.Services.CreateScope();var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            var audit=AdditionalRenameExecutionLedger.ReservedRows(db).Single();var nativeRow=AdditionalRenameExecutionLedger.NativeAttemptRows(db).Single();
+            var parsed=AdditionalRenameExecutionLedger.ReadNativeAttempt(nativeRow,audit);
+            if(parsed==null||!parsed.Value.Receipt.MayHaveAttempted||db.MediaRootPilots.Single().Enabled||
+                !AdditionalRenameExecutionLedger.BlocksRootAsync(db,id,draft,default).GetAwaiter().GetResult())
+                throw new InvalidOperationException("attempt not durable before dispatch");
+        };
+        preview=await Preview();request=Guid.NewGuid().ToString("N");
+        if(outcomeFault)probe.Arm(AdditionalRenameExecutionLedger.NativeOutcomePrefix);
+        var response=await Confirm(preview,request);var receipt=response.GetProperty("receipt");
+        await Assert.That(receipt.GetProperty("mayHaveAttempted").GetBoolean()&&receipt.GetProperty("requiresManualReview").GetBoolean()&&
+            !receipt.GetProperty("writeGrant").GetBoolean()&&!receipt.GetProperty("pilotEnabled").GetBoolean()).IsTrue();
+        await Assert.That(fixture.Calls==1&&fixture.DurableObserved).IsTrue();
+        if(outcomeFault)await Assert.That(probe.Faults).IsEqualTo(2);
+        else
+        {
+            var outcome=response.GetProperty("outcome");
+            await Assert.That(outcome.GetProperty("observation").GetString()).IsEqualTo(real?"fixture_renamed":"fixture_rejected");
+            await Assert.That(outcome.GetProperty("nativeCalled").GetBoolean()).IsEqualTo(real);
+        }
+        await Assert.That((await Confirm(preview,request)).GetProperty("replayed").GetBoolean()).IsTrue();
+        await Confirm(preview,Guid.NewGuid().ToString("N"),409);
+        await Api(owner,native+"/preview",new{intentRequestId=intent},409);
+        await Api(owner,resolution+"/confirm",new{intentRequestId=intent,previewId=priorResolution.GetProperty("previewId").GetString(),requestId=Guid.NewGuid().ToString("N")},409);
+        await Api(owner,resolution+"/preview",new{intentRequestId=intent},409);
+        await Api(owner,pilot+"/preview",new{},409);await Api(owner,root+"/"+draft+"/reservation/preview",new{action="release"},409);
+        var hist=await Api(owner,native+"/"+intent);await Assert.That(hist.GetProperty("historicalOnly").GetBoolean()&&!hist.GetRawText().Contains("/test/")).IsTrue();
+        var oldHistory=await Api(owner,execution+"/"+intent);await Assert.That(oldHistory.GetProperty("nativeBoundaryPresentForRoot").GetBoolean()&&oldHistory.GetProperty("historicalOnly").GetBoolean()).IsTrue();
+        using(var denied=await other.GetAsync("/api/"+native+"/"+intent))await Assert.That(denied.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+        await Assert.That((await Api(owner,pilot)).GetProperty("status").GetString()).IsEqualTo("review_required");
+        string attemptInput,attemptResult;string? outcomeInput=null,outcomeResult=null;
+        await using(var scope=factory.Services.CreateAsyncScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            var a=await AdditionalRenameExecutionLedger.ReservedRows(db).SingleAsync();var n=await AdditionalRenameExecutionLedger.NativeAttemptRows(db).SingleAsync();
+            attemptInput=n.Input;attemptResult=n.Result;
+            var observed=await AdditionalRenameExecutionLedger.NativeOutcomeRows(db).SingleOrDefaultAsync();
+            await Assert.That(AdditionalRenameExecutionLedger.ReadNativeAttempt(n,a)!=null).IsTrue();
+            await Assert.That(observed!=null).IsEqualTo(!outcomeFault);
+            if(observed!=null)
+            {
+                await Assert.That(AdditionalRenameExecutionLedger.ReadNativeOutcome(observed,n,a)!=null).IsTrue();
+                outcomeInput=observed.Input;outcomeResult=observed.Result;
+            }
+            var old=await db.MediaFiles.IgnoreQueryFilters().SingleAsync(f=>f.Id==file);
+            await Assert.That(old.Path=="/test/extra/Additional/movie.mp4"&&old.Revision==fileRev&&old.SourceRootGeneration==gen).IsTrue();
+        }
+        using var current=await Backup();await Restore(pending,true);
+        // If a result exists, a damaged result in an archive cannot be treated
+        // as a missing harmless observation; roll back the entire restore.
+        if(outcomeResult!=null)
+        {
+            await using(var scope=factory.Services.CreateAsyncScope())
+            {
+                var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+                var resultId=await AdditionalRenameExecutionLedger.NativeOutcomeRows(db).Select(r=>r.Id).SingleAsync();
+                await db.Set<MediaDecision>().Where(r=>r.Id==resultId).ExecuteUpdateAsync(s=>s.SetProperty(r=>r.Result,"{}"));
+            }
+            using var corrupted=await Backup();
+            await using(var scope=factory.Services.CreateAsyncScope())
+            {
+                var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+                var resultId=await AdditionalRenameExecutionLedger.NativeOutcomeRows(db).Select(r=>r.Id).SingleAsync();
+                await db.Set<MediaDecision>().Where(r=>r.Id==resultId).ExecuteUpdateAsync(s=>s.SetProperty(r=>r.Result,outcomeResult));
+            }
+            await Restore(corrupted,true);
+        }
+        await Restore(current,false);
+        await using var restarted=await factory.RestartFixtureAsync();
+        restarted.UseKestrel(k=>k.Listen(IPAddress.Loopback,0));using var reopened=restarted.CreateClient();await Login(reopened,"attemptOwner",pass);
+        await Assert.That((await Api(reopened,pilot)).GetProperty("status").GetString()).IsEqualTo("review_required");
+        await Assert.That((await Api(reopened,native+"/confirm",Confirmation(preview,request))).GetProperty("replayed").GetBoolean()).IsTrue();
+        await Api(reopened,resolution+"/preview",new{intentRequestId=intent},409);
+        await Assert.That(fixture.Calls).IsEqualTo(1);
+        await using(var scope=restarted.Services.CreateAsyncScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            var n=await AdditionalRenameExecutionLedger.NativeAttemptRows(db).SingleAsync();
+            var o=await AdditionalRenameExecutionLedger.NativeOutcomeRows(db).SingleOrDefaultAsync();
+            await Assert.That(n.Input==attemptInput&&n.Result==attemptResult).IsTrue();
+            await Assert.That(o?.Input==outcomeInput&&o?.Result==outcomeResult).IsTrue();
+        }
+        var physical=real?fixture.Target:fixture.Source;
+        await Assert.That(File.Exists(physical)&&File.ReadAllBytes(physical).SequenceEqual(bytes)&&File.GetLastWriteTimeUtc(physical)==stamp&&
+            !File.Exists(real?fixture.Source:fixture.Target)).IsTrue();
+    }
+
+    [Test]
+    public async Task Native_Attempt_Default_Gate_And_Missing_Fixture_Deny_Execution()
+    {
+        const string endpoint="/api/media/manage/library/libraries/1/roots/1/canonical/items/1/files/1/rename/execution/native-attempt";
+        async Task Check(bool forceWithoutFixture)
+        {
+            await using var factory=new TestWebAppFactory(contentRuntime:true,testServices:s=>
+            {
+                s.AddSingleton(new AdditionalRootRenameRuntime(true));s.AddSingleton(new AdditionalRootRenameExecutionRuntime(true));
+                if(forceWithoutFixture)s.AddSingleton(new AdditionalRootNativeAttemptRuntime(true,null));
+            });
+            factory.UseKestrel(k=>k.Listen(IPAddress.Loopback,0));using var owner=factory.CreateClient();
+            var name=forceWithoutFixture?"noNativeFixtureForced":"noNativeFixtureDefault";var pass=Guid.NewGuid().ToString("N");await factory.SeedUserAsync(name,pass);await Login(owner,name,pass);
+            using(var denied=await owner.PostAsJsonAsync(endpoint+"/preview",new{intentRequestId=Guid.NewGuid().ToString("N")}))
+                await Assert.That(denied.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+            if(!forceWithoutFixture)
+            {
+                using var denied=await owner.GetAsync(endpoint+"/"+Guid.NewGuid());await Assert.That(denied.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+            }
+        }
+        await Check(false);await Check(true);
+    }
     [Test]
     public async Task Rename_Resolution_Default_Gate_Independent_Of_Execution()
     {

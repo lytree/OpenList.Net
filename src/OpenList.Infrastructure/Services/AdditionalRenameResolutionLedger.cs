@@ -55,6 +55,7 @@ public static partial class AdditionalRenameExecutionLedger
     // Every reserved row must belong to exactly one original audit. Unknown,
     // duplicate, orphaned or damaged resolutions cannot clear a review block.
     public static async Task<bool> SolePendingAsync(OpenListDbContext db,Header h,CancellationToken ct)=>
+        !await NativeBoundaryExistsAsync(db,h.LibraryId,h.DraftId,ct)&&
         !await BlocksScopeAsync(db,RootPrefix(h.LibraryId,h.DraftId),ResolutionRootPrefix(h.LibraryId,h.DraftId),ct,
             Key(h.LibraryId,h.DraftId,h.ItemId,h.FileId,Guid.ParseExact(h.IntentRequestId,"N")));
 
