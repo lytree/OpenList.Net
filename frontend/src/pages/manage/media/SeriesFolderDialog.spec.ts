@@ -9,7 +9,8 @@ vi.mock("~/api/fs", () => ({ fsDirs: vi.fn() }))
 
 it("预览后修改目录必须重新预览，保存携带对应版本", async () => {
   setLocale("zh")
-  api.get.mockResolvedValue({ code: 200, data: ["/TV/旧剧"] })
+  vi.clearAllMocks()
+  api.get.mockResolvedValueOnce({ code: 200, data: ["/TV/旧剧"] }).mockResolvedValue({code:200,data:["/TV/旧剧","/TV/新剧"]})
   api.post.mockResolvedValue({ code: 200, data: {
     total: 1, unnumbered: 0, version: "v1",
     rows: [{ path: "/TV/新剧/01.mp4", destination: "/TV/新剧", season: 1, episode: 1 }],
@@ -70,4 +71,23 @@ it("根归属变化后拒绝提交并清除过期预览", async () => {
   } finally {
     wrapper.unmount()
   }
+})
+
+it("读回失败后不重复提交已确认的目录规则", async () => {
+  vi.clearAllMocks()
+  setLocale("en")
+  api.get.mockResolvedValueOnce({code:200,data:[]}).mockResolvedValueOnce({code:500,message:"read lost"}).mockResolvedValue({code:200,data:["/TV/QA"]})
+  api.post.mockResolvedValueOnce({code:200,data:{total:1,unnumbered:0,version:"bound",rows:[{path:"/TV/QA/01.mp4",destination:"/TV/QA"}]}}).mockResolvedValueOnce({code:200,data:{}})
+  const w=mount(SeriesFolderDialog,{props:{id:2,root:"/TV",name:"TV"},attachTo:document.body})
+  const click=async(label:string)=>{const b=Array.from(document.querySelectorAll("button")).find(b=>b.textContent?.trim()===label)!;expect(b).toBeDefined();b.click();await flushPromises()}
+  try{
+    await flushPromises()
+    const input=document.querySelector("input")!;input.value="/TV/QA";input.dispatchEvent(new Event("input",{bubbles:true}));await flushPromises()
+    await click("Preview grouping");await click("Group as one show")
+    expect(document.body.textContent).toContain("write outcome is unverified")
+    expect(api.post).toHaveBeenCalledTimes(2)
+    await click("Refresh rules")
+    expect(document.body.textContent).toContain("matches the requested state")
+    expect(api.post).toHaveBeenCalledTimes(2)
+  }finally{w.unmount()}
 })

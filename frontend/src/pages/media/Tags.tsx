@@ -1,416 +1,151 @@
-import { computed, defineComponent, onMounted, ref } from "vue"
+import { computed, defineComponent, onBeforeUnmount, onMounted, ref } from "vue"
 import { useRoute, useRouter } from "vue-router"
-import {
-  UiButton,
-  UiCheckbox,
-  UiDialog,
-  UiDialogBackdrop,
-  UiDialogBody,
-  UiDialogClose,
-  UiDialogFooter,
-  UiDialogHeader,
-  UiDialogPopup,
-  UiDialogPortal,
-  UiDialogTitle,
-  UiEmpty,
-  UiIcon,
-  UiInput,
-  UiSelect,
-  UiSelectOption,
-  confirm,
-  toast,
-} from "~/ui"
-import { Plus } from "~/ui/icons"
-import {
-  mediaBatchStates,
-  mediaCreateTag,
-  mediaDeleteTag,
-  mediaListTagItems,
-  mediaListTags,
-  mediaMergeTags,
-  mediaUpdateState,
-  type MediaItem,
-  type MediaTagSummary,
-} from "~/api/media"
-import MediaGrid from "~/components/MediaGrid"
+import { UiAlert, UiButton, UiCard, UiCheckbox, UiDialog, UiDialogBackdrop, UiDialogBody, UiDialogFooter, UiDialogHeader, UiDialogPopup, UiDialogPortal, UiDialogTitle, UiInput, UiSelect, UiSelectOption, UiTag, confirm, toast } from "~/ui"
+import { mediaCreateTag, mediaDeleteTag, mediaListTagItems, mediaListTags, mediaMergeTags, type MediaItem, type MediaTagSummary } from "~/api/media"
 import FilePager from "~/pages/home/Pager"
 import { t } from "~/i18n"
+import "../manage/media/mediaManagement.scss"
 
-/**
- * 标签管理页 —— `/@manage/tags`（管理台「内容」组）。
- *
- * 标签是横向分类（不归属某个库），这一页同时承担三件事：
- * 1. 看全部标签及可见条目数；
- * 2. 新建 / 删除 / 多选合并（合并只迁关联，不动条目本身）；
- * 3. 点标签名就地展开该标签下的海报墙（避免跳到另一个列表页再选一次）。
- *
- * 建 / 删 / 合并改的是全站共享的分类体系，属于内容治理，因此入口在管理台，
- * 不在媒体门面的「我的」分组（那里只放个人状态）。
- */
-
-const PAGE_SIZE = 30
-
+const PAGE_SIZE=30
 export default defineComponent({
-  name: "MediaTagsPage",
-  setup() {
-    const router = useRouter()
-    const route = useRoute()
-
-    const tags = ref<MediaTagSummary[]>([])
-    const loading = ref(true)
-    const keyword = ref("")
-    /** 多选合并的选中集合（标签 id）。 */
-    const selected = ref<number[]>([])
-
-    const newTag = ref("")
-    const creating = ref(false)
-
-    const mergeDialog = ref(false)
-    /** 0 表示「用下面的名称新建一个目标标签」。 */
-    const mergeTargetId = ref(0)
-    const mergeName = ref("")
-    const merging = ref(false)
-
-    /** 正在浏览的标签；null 表示没展开。 */
-    const activeTag = ref<MediaTagSummary | null>(null)
-    const items = ref<MediaItem[]>([])
-    const favoriteIds = ref<Set<number>>(new Set())
-    const total = ref(0)
-    const page = ref(1)
-    const itemsLoading = ref(false)
-
-    const filtered = computed(() => {
-      const kw = keyword.value.trim().toLowerCase()
-      return kw ? tags.value.filter((tag) => tag.name.toLowerCase().includes(kw)) : tags.value
-    })
-
-    const pages = computed(() => Math.max(1, Math.ceil(total.value / PAGE_SIZE)))
-
-    async function load() {
-      loading.value = true
-      try {
-        const resp = await mediaListTags()
-        tags.value = resp.code === 200 ? (resp.data ?? []) : []
-        if (resp.code !== 200) toast.error(resp.message)
-        // 选中的标签可能已被删除 / 合并掉，重取后清掉失效项。
-        const alive = new Set(tags.value.map((tag) => tag.id))
-        selected.value = selected.value.filter((id) => alive.has(id))
-        if (activeTag.value && !alive.has(activeTag.value.id)) closeTag()
-      } finally {
-        loading.value = false
-      }
+  name:"MediaTagsPage",
+  setup(){
+    const router=useRouter(),route=useRoute(),tr=(k:string)=>t("media.tag_workbench."+k)
+    const tags=ref<MediaTagSummary[]>([]),loading=ref(false),error=ref(""),notice=ref(""),keyword=ref(""),selected=ref<number[]>([])
+    const newTag=ref(""),busy=ref(false),unknown=ref(false),mergeDialog=ref(false),mergeTargetId=ref(0),mergeName=ref(""),mergeSources=ref<MediaTagSummary[]>([])
+    const active=ref<MediaTagSummary>(),items=ref<MediaItem[]>([]),itemsLoading=ref(false),itemError=ref(""),total=ref(0),page=ref(1)
+    let disposed=false,tagSeq=0,itemSeq=0
+    onBeforeUnmount(()=>{disposed=true;tagSeq++;itemSeq++})
+    const filtered=computed(()=>{const q=keyword.value.trim().toLowerCase();return tags.value.filter(tag=>!q||tag.name.toLowerCase().includes(q))})
+    const locked=computed(()=>loading.value||busy.value||unknown.value)
+    const pages=computed(()=>Math.max(1,Math.ceil(total.value/PAGE_SIZE)))
+    function closeTag(){itemSeq++;active.value=undefined;items.value=[];total.value=0;itemsLoading.value=false;itemError.value=""}
+    async function loadTagItems(){
+      const tag=active.value
+      if(!tag)return
+      const ticket=++itemSeq;items.value=[];total.value=0;itemsLoading.value=true;itemError.value=""
+      try{const r=await mediaListTagItems(tag.id,page.value,PAGE_SIZE)
+        if(disposed||ticket!==itemSeq||active.value?.id!==tag.id)return
+        if(r.code!==200||!Array.isArray(r.data?.content)){itemError.value=r.message||tr("load_failed");return}
+        items.value=r.data.content;total.value=r.data.total
+      }catch{if(!disposed&&ticket===itemSeq)itemError.value=tr("load_failed")}
+      finally{if(!disposed&&ticket===itemSeq)itemsLoading.value=false}
     }
-
-    onMounted(async () => {
-      await load()
-      // 全局搜索的标签结果带着 `?tag=<id>` 跳进来：直接展开该标签，省一次点击。
-      const wanted = Number(route.query.tag ?? 0)
-      if (!wanted) return
-      const tag = tags.value.find((row) => row.id === wanted)
-      if (tag) await openTag(tag)
-    })
-
-    function toggleSelect(tag: MediaTagSummary) {
-      selected.value = selected.value.includes(tag.id)
-        ? selected.value.filter((id) => id !== tag.id)
-        : [...selected.value, tag.id]
+    async function openTag(tag:MediaTagSummary){
+      if(busy.value||loading.value)return
+      active.value=tag;page.value=1;await loadTagItems()
     }
-
-    async function createTag() {
-      const name = newTag.value.trim()
-      if (!name) return
-      creating.value = true
-      try {
-        const resp = await mediaCreateTag(name)
-        if (resp.code !== 200) {
-          toast.error(resp.message || t("global.failed"))
-          return
+    async function load(){
+      const ticket=++tagSeq,retained=active.value?.id
+      loading.value=true;error.value="";tags.value=[];selected.value=[];closeTag()
+      try{const r=await mediaListTags()
+        if(disposed||ticket!==tagSeq)return false
+        if(r.code!==200||!Array.isArray(r.data)){error.value=r.message||tr("load_failed");return false}
+        tags.value=r.data
+        const tag=tags.value.find(t=>t.id===retained)
+        if(tag){active.value=tag;page.value=1;void loadTagItems()}
+        return true
+      }catch{if(!disposed&&ticket===tagSeq)error.value=tr("load_failed");return false}
+      finally{if(!disposed&&ticket===tagSeq)loading.value=false}
+    }
+    onMounted(async()=>{if(await load()){const id=Number(route.query.tag??0),tag=tags.value.find(t=>t.id===id);if(tag)void openTag(tag)}})
+    async function refresh(){
+      if(busy.value||loading.value)return
+      if(await load()&&unknown.value){unknown.value=false;notice.value=tr("current_only")}
+    }
+    function toggle(tag:MediaTagSummary){if(locked.value||mergeDialog.value)return;selected.value=selected.value.includes(tag.id)?selected.value.filter(id=>id!==tag.id):[...selected.value,tag.id]}
+    function sameTag(a:MediaTagSummary,b:MediaTagSummary){return a.id===b.id&&a.name===b.name&&a.item_count===b.item_count}
+    async function preflight(sources:MediaTagSummary[]){
+      const r=await mediaListTags()
+      return r.code===200&&Array.isArray(r.data)&&sources.every(s=>r.data.some(t=>sameTag(t,s)))
+    }
+    function unknownResult(){unknown.value=true;notice.value=tr("unknown")}
+    async function createTag(){
+      const name=newTag.value.trim()
+      if(locked.value||mergeDialog.value||!name)return
+      busy.value=true;notice.value=""
+      try{const r=await mediaCreateTag(name)
+        if(disposed)return
+        if(r.code!==200||!r.data||!Number.isInteger(r.data.id)||r.data.name!==name){if(!Number.isFinite(r.code)||r.code>=500||r.code===200)unknownResult();else error.value=r.message||tr("load_failed");return}
+        const id=r.data.id
+        if(await load()&&tags.value.some(t=>t.id===id&&t.name===name)){newTag.value="";toast.success(t("media.tag_created"));notice.value=t("media.tag_created")}
+        else unknownResult()
+      }catch{if(!disposed)unknownResult()}finally{if(!disposed)busy.value=false}
+    }
+    async function deleteTag(tag:MediaTagSummary){
+      if(locked.value||mergeDialog.value)return
+      busy.value=true;notice.value=""
+      try{
+        if(!await confirm({title:t("media.delete"),description:t("media.confirm_delete_tag",{name:tag.name,count:tag.item_count}),danger:true,confirmText:t("media.delete"),cancelText:t("media.cancel")})||disposed)return
+        if(!await preflight([tag])){await load();notice.value=tr("changed");return}
+        const r=await mediaDeleteTag(tag.id)
+        if(disposed)return
+        if(r.code!==200){if(!Number.isFinite(r.code)||r.code>=500)unknownResult();else {await load();error.value=r.message||tr("load_failed")}return}
+        if(await load()&&!tags.value.some(t=>t.id===tag.id)){toast.success(t("media.tag_deleted"));notice.value=t("media.tag_deleted")}else unknownResult()
+      }catch{if(!disposed)unknownResult()}finally{if(!disposed)busy.value=false}
+    }
+    function openMerge(){
+      if(locked.value||selected.value.length<2)return
+      mergeSources.value=tags.value.filter(t=>selected.value.includes(t.id));mergeTargetId.value=mergeSources.value[0]?.id??0;mergeName.value="";mergeDialog.value=true
+    }
+    async function merge(){
+      if(locked.value||mergeSources.value.length<2)return
+      const sources=mergeSources.value.slice(),target=mergeTargetId.value,name=mergeName.value.trim()
+      if(target&&!sources.some(t=>t.id===target)||!target&&!name)return
+      busy.value=true;notice.value=""
+      try{
+        if(!await preflight(sources)){mergeDialog.value=false;await load();notice.value=tr("changed");return}
+        const r=await mediaMergeTags({source_ids:sources.map(t=>t.id),target_id:target||undefined,name:target?undefined:name})
+        if(disposed)return
+        if(r.code!==200||!r.data||!Number.isInteger(r.data.id)||(target&&r.data.id!==target)){
+          if(!Number.isFinite(r.code)||r.code>=500||r.code===200)unknownResult();else error.value=r.message||tr("load_failed")
+          mergeDialog.value=false;return
         }
-        newTag.value = ""
-        toast.success(t("media.tag_created"))
-        await load()
-      } finally {
-        creating.value = false
-      }
+        const result=r.data;mergeDialog.value=false
+        if(await load()&&tags.value.some(t=>t.id===result.id&&t.name===result.name)&&sources.filter(s=>s.id!==result.id).every(s=>!tags.value.some(t=>t.id===s.id))){
+          notice.value=t("media.tags_merged",{name:result.name});toast.success(notice.value)
+          const chosen=tags.value.find(t=>t.id===result.id);if(chosen){active.value=chosen;page.value=1;void loadTagItems()}
+        }else unknownResult()
+      }catch{if(!disposed){unknownResult();mergeDialog.value=false}}finally{if(!disposed)busy.value=false}
     }
-
-    async function deleteTag(tag: MediaTagSummary) {
-      const ok = await confirm({
-        title: t("media.delete"),
-        description: t("media.confirm_delete_tag", { name: tag.name, count: tag.item_count }),
-        danger: true,
-        confirmText: t("media.delete"),
-        cancelText: t("media.cancel"),
-      })
-      if (!ok) return
-      const resp = await mediaDeleteTag(tag.id)
-      if (resp.code !== 200) {
-        toast.error(resp.message || t("global.failed"))
-        return
-      }
-      toast.success(t("media.tag_deleted"))
-      await load()
-    }
-
-    function openMerge() {
-      if (selected.value.length < 2) return
-      mergeTargetId.value = selected.value[0] ?? 0
-      mergeName.value = ""
-      mergeDialog.value = true
-    }
-
-    async function confirmMerge() {
-      if (selected.value.length < 2) return
-      const name = mergeName.value.trim()
-      if (mergeTargetId.value === 0 && !name) {
-        toast.warning(t("media.tag_name_required"))
-        return
-      }
-      merging.value = true
-      try {
-        const resp = await mediaMergeTags({
-          source_ids: selected.value,
-          target_id: mergeTargetId.value || undefined,
-          name: mergeTargetId.value ? undefined : name,
-        })
-        if (resp.code !== 200) {
-          toast.error(resp.message || t("global.failed"))
-          return
-        }
-        toast.success(t("media.tags_merged", { name: resp.data?.name ?? name }))
-        mergeDialog.value = false
-        selected.value = []
-        if (activeTag.value) closeTag()
-        await load()
-      } finally {
-        merging.value = false
-      }
-    }
-
-    async function openTag(tag: MediaTagSummary) {
-      activeTag.value = tag
-      page.value = 1
-      await loadTagItems()
-    }
-
-    function closeTag() {
-      activeTag.value = null
-      items.value = []
-      total.value = 0
-      favoriteIds.value = new Set()
-    }
-
-    async function loadTagItems() {
-      const tag = activeTag.value
-      if (!tag) return
-      itemsLoading.value = true
-      try {
-        const resp = await mediaListTagItems(tag.id, page.value, PAGE_SIZE)
-        if (resp.code !== 200) {
-          items.value = []
-          total.value = 0
-          toast.error(resp.message)
-          return
-        }
-        items.value = resp.data?.content ?? []
-        total.value = resp.data?.total ?? 0
-
-        // 收藏星标单独问一次：标签页里也要看得出哪些已经收藏过。
-        const states = await mediaBatchStates(items.value.map((item) => item.id))
-        if (states.code === 200) {
-          favoriteIds.value = new Set(
-            (states.data ?? []).filter((state) => state.favorite).map((state) => state.item_id),
-          )
-        }
-      } finally {
-        itemsLoading.value = false
-      }
-    }
-
-    async function toggleFavorite(item: MediaItem) {
-      const next = !favoriteIds.value.has(item.id)
-      const set = new Set(favoriteIds.value)
-      if (next) set.add(item.id)
-      else set.delete(item.id)
-      favoriteIds.value = set
-      const resp = await mediaUpdateState(item.id, { favorite: next })
-      if (resp.code !== 200) {
-        const rollback = new Set(favoriteIds.value)
-        if (next) rollback.delete(item.id)
-        else rollback.add(item.id)
-        favoriteIds.value = rollback
-      }
-    }
-
-    return () => (
-      <div class="ol-manage-page">
-        <div class="ol-media-toolbar">
-          <div class="ol-media-title-row">
-            <span class="ol-media-page-title">{t("media.tab_tags")}</span>
-            <span class="ol-media-page-sub">{t("media.tag_count", { count: tags.value.length })}</span>
+    return()=><div class="ol-media-management ol-review-workbench ol-tag-workbench">
+      <header class="ol-library-toolbar"><div><h2 class="ol-manage-h2">{t("media.tab_tags")}</h2><p class="ol-field-help">{tr("description")}</p></div><UiButton size="small" loading={loading.value} disabled={busy.value} onClick={()=>void refresh()}>{t("global.refresh")}</UiButton></header>
+      {notice.value&&<UiAlert type={unknown.value?"warning":"info"} title={notice.value} closable={false}/>}
+      {error.value&&<UiAlert type="error" title={error.value} closable={false}/>}
+      <div class="ol-review-grid">
+        <UiCard shadow="never" class="ol-review-card">
+          <div class="ol-review-toolbar"><h3>{t("media.tag_count",{count:tags.value.length})}</h3><UiTag type="info" size="small">{tr("selected")} {selected.value.length}</UiTag></div>
+          <UiInput aria-label={t("media.tag_search_placeholder")} modelValue={keyword.value} placeholder={t("media.tag_search_placeholder")} disabled={busy.value||mergeDialog.value} onUpdate:modelValue={(v:string)=>{keyword.value=v;selected.value=[]}}/>
+          <div class="ol-tag-new"><UiInput aria-label={t("media.tag_name_placeholder")} modelValue={newTag.value} placeholder={t("media.tag_name_placeholder")} disabled={locked.value||mergeDialog.value} onUpdate:modelValue={(v:string)=>newTag.value=v} onKeydown={(e:KeyboardEvent)=>{if(e.key==="Enter"&&!e.isComposing)void createTag()}}/><UiButton size="small" disabled={locked.value||mergeDialog.value||!newTag.value.trim()} onClick={()=>void createTag()}>{t("media.add_tag")}</UiButton></div>
+          <div class="ol-review-list ol-tag-list" aria-busy={loading.value}>
+            {filtered.value.map(tag=><div key={tag.id} class={["ol-tag-row",active.value?.id===tag.id&&"is-selected"]}>
+              <UiCheckbox aria-label={tr("select")+" "+tag.name} modelValue={selected.value.includes(tag.id)} disabled={locked.value||mergeDialog.value} onUpdate:modelValue={()=>toggle(tag)}/>
+              <button type="button" class="ol-library-select ol-tag-select" aria-pressed={active.value?.id===tag.id} disabled={busy.value||loading.value} onClick={()=>void openTag(tag)}>{tag.name}</button>
+              <UiTag size="small" type="info">{tag.item_count}</UiTag><UiButton size="small" aria-label={t("media.delete")+" "+tag.name} type="danger" disabled={locked.value||mergeDialog.value} onClick={()=>void deleteTag(tag)}>{t("media.delete")}</UiButton>
+            </div>)}
+            {!filtered.value.length&&<div class="ol-library-empty">{loading.value?t("global.loading"):error.value?tr("load_failed"):tr("empty")}</div>}
           </div>
-        </div>
-
-        <div class="ol-tags-panel">
-          <div class="ol-tags-toolbar">
-            <UiInput
-              modelValue={keyword.value}
-              size="sm"
-              placeholder={t("media.tag_search_placeholder")}
-              onUpdate:modelValue={(value: string) => (keyword.value = value)}
-            />
-            <span class="ol-tags-spacer" />
-            <UiInput
-              modelValue={newTag.value}
-              size="sm"
-              placeholder={t("media.tag_name_placeholder")}
-              onUpdate:modelValue={(value: string) => (newTag.value = value)}
-              onKeydown={(event: KeyboardEvent) => {
-                if (event.key === "Enter" && !event.isComposing) void createTag()
-              }}
-            />
-            <UiButton size="small" loading={creating.value} onClick={createTag}>
-              <UiIcon>
-                <Plus />
-              </UiIcon>
-              {t("media.add_tag")}
-            </UiButton>
-            <UiButton
-              size="small"
-              type="primary"
-              disabled={selected.value.length < 2}
-              onClick={openMerge}
-            >
-              {t("media.merge_tags")} ({selected.value.length})
-            </UiButton>
-          </div>
-
-          {loading.value ? (
-            <div class="ol-dialog-hint">{t("global.loading")}</div>
-          ) : tags.value.length === 0 ? (
-            <UiEmpty description={t("media.no_tags_hint")} />
-          ) : (
-            <div class="ol-tags-cloud">
-              {filtered.value.map((tag) => (
-                <div
-                  key={tag.id}
-                  class={[
-                    "ol-tag-chip",
-                    selected.value.includes(tag.id) && "is-selected",
-                    activeTag.value?.id === tag.id && "is-active",
-                  ]}
-                >
-                  <UiCheckbox
-                    modelValue={selected.value.includes(tag.id)}
-                    size="sm"
-                    onChange={() => toggleSelect(tag)}
-                  />
-                  <span class="ol-tag-name" title={tag.name} onClick={() => void openTag(tag)}>
-                    {tag.name}
-                  </span>
-                  <span class="ol-tag-count">{tag.item_count}</span>
-                  <button
-                    type="button"
-                    class="ol-tag-delete"
-                    title={t("media.delete")}
-                    onClick={() => void deleteTag(tag)}
-                  >
-                    ×
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-
-        {activeTag.value ? (
-          <section class="ol-media-section">
-            <div class="ol-media-section-head">
-              <div class="ol-media-section-title">
-                {activeTag.value.name}
-                <span class="ol-media-page-sub"> · {t("media.item_count", { count: total.value })}</span>
-              </div>
-              <UiButton size="small" text={true} onClick={closeTag}>
-                {t("media.close")}
-              </UiButton>
-            </div>
-            {itemsLoading.value ? (
-              <div class="ol-dialog-hint">{t("global.loading")}</div>
-            ) : (
-              <>
-                <MediaGrid
-                  items={items.value}
-                  favoriteIds={[...favoriteIds.value]}
-                  onOpen={(item: MediaItem) =>
-                    void router.push({ name: "media-item", params: { id: item.id } })
-                  }
-                  onFavorite={(item: MediaItem) => void toggleFavorite(item)}
-                />
-                {total.value > PAGE_SIZE ? (
-                  <FilePager
-                    page={page.value}
-                    pageSize={PAGE_SIZE}
-                    total={total.value}
-                    pages={pages.value}
-                    onUpdate:page={(p: number) => {
-                      page.value = p
-                      void loadTagItems()
-                    }}
-                  />
-                ) : null}
-              </>
-            )}
-          </section>
-        ) : null}
-
-        {/* 合并：目标可以是选中项之一，也可以新起一个名字 */}
-        <UiDialog open={mergeDialog.value} onOpenChange={(open: boolean) => (mergeDialog.value = open)}>
-          <UiDialogPortal>
-            <UiDialogBackdrop />
-            <UiDialogPopup style={{ "--ui-dialog-width": "420px" }}>
-              <UiDialogHeader>
-                <UiDialogTitle>{t("media.merge_tags")}</UiDialogTitle>
-              </UiDialogHeader>
-              <UiDialogBody>
-                <div class="ol-dialog-stack">
-                  <div class="ol-dialog-hint">{t("media.merge_tags_hint")}</div>
-                  <UiSelect
-                    modelValue={mergeTargetId.value}
-                    style={{ width: "100%" }}
-                    onUpdate:modelValue={(value: number) => (mergeTargetId.value = Number(value))}
-                  >
-                    {tags.value
-                      .filter((tag) => selected.value.includes(tag.id))
-                      .map((tag) => (
-                        <UiSelectOption
-                          key={tag.id}
-                          label={`${tag.name} (${tag.item_count})`}
-                          value={tag.id}
-                        />
-                      ))}
-                    <UiSelectOption label={t("media.new_tag")} value={0} />
-                  </UiSelect>
-                  {mergeTargetId.value === 0 ? (
-                    <UiInput
-                      modelValue={mergeName.value}
-                      placeholder={t("media.tag_name_placeholder")}
-                      onUpdate:modelValue={(value: string) => (mergeName.value = value)}
-                    />
-                  ) : null}
-                </div>
-              </UiDialogBody>
-              <UiDialogFooter>
-                <UiDialogClose asChild>
-                  <UiButton>{t("media.cancel")}</UiButton>
-                </UiDialogClose>
-                <UiButton variant="default" loading={merging.value} onClick={confirmMerge}>
-                  {t("media.merge_tags")}
-                </UiButton>
-              </UiDialogFooter>
-            </UiDialogPopup>
-          </UiDialogPortal>
-        </UiDialog>
+          <div class="ol-review-toolbar"><UiButton disabled={!selected.value.length||locked.value} onClick={()=>selected.value=[]}>{tr("clear")}</UiButton><UiButton variant="default" disabled={locked.value||selected.value.length<2} onClick={openMerge}>{t("media.merge_tags")} ({selected.value.length})</UiButton></div>
+        </UiCard>
+        <UiCard shadow="never" class="ol-review-card">
+          {active.value?<><div class="ol-review-toolbar"><h3>{active.value.name}</h3><UiTag size="small" type="info">{t("media.item_count",{count:total.value})}</UiTag></div>
+            {itemError.value&&<UiAlert type="error" title={itemError.value} closable={false}/>}
+            <div class="ol-tag-records" aria-busy={itemsLoading.value}>{items.value.map(item=><div class="ol-missing-row" key={item.id}><div><strong>{item.title}</strong><p class="ol-field-help">#{item.id} · {item.year||"—"}</p></div><UiButton size="small" onClick={()=>void router.push({name:"media-item",params:{id:item.id}})}>{tr("open_item")}</UiButton></div>)}</div>
+            {!items.value.length&&<div class="ol-library-empty">{itemsLoading.value?t("global.loading"):itemError.value?tr("load_failed"):tr("no_items")}</div>}
+            {total.value>PAGE_SIZE&&<FilePager page={page.value} pageSize={PAGE_SIZE} total={total.value} pages={pages.value} onUpdate:page={(p:number)=>{page.value=p;void loadTagItems()}}/>}
+          </>:<div class="ol-library-empty">{tr("choose_tag")}</div>}
+        </UiCard>
       </div>
-    )
+      <UiDialog open={mergeDialog.value} onOpenChange={(o:boolean)=>{if(!o&&!busy.value)mergeDialog.value=false}}>
+        <UiDialogPortal><UiDialogBackdrop/><UiDialogPopup class="ol-tag-merge-popup" style={{"--ui-dialog-width":"480px"}}><UiDialogHeader><UiDialogTitle>{t("media.merge_tags")}</UiDialogTitle></UiDialogHeader>
+          <UiDialogBody><div class="ol-dialog-stack"><p>{t("media.merge_tags_hint")}</p><strong>{tr("sources")}</strong>{mergeSources.value.map(s=><div class="ol-missing-row" key={s.id}><div>{s.name}</div><UiTag size="small">{s.item_count}</UiTag></div>)}
+            <UiSelect aria-label={tr("target")} modelValue={mergeTargetId.value} disabled={busy.value} onUpdate:modelValue={(v:number)=>mergeTargetId.value=v}>
+              {mergeSources.value.map(s=><UiSelectOption key={s.id} label={s.name+" ("+s.item_count+")"} value={s.id}/>)}<UiSelectOption value={0} label={t("media.new_tag")}/>
+            </UiSelect>{!mergeTargetId.value&&<UiInput aria-label={t("media.tag_name_placeholder")} modelValue={mergeName.value} disabled={busy.value} onUpdate:modelValue={(v:string)=>mergeName.value=v}/>}
+            <p class="ol-field-help">{tr("merge_scope")}</p>
+          </div></UiDialogBody><UiDialogFooter><UiButton disabled={busy.value} onClick={()=>mergeDialog.value=false}>{t("media.cancel")}</UiButton><UiButton variant="default" loading={busy.value} disabled={locked.value||!mergeTargetId.value&&!mergeName.value.trim()} onClick={()=>void merge()}>{t("media.merge_tags")}</UiButton></UiDialogFooter>
+        </UiDialogPopup></UiDialogPortal>
+      </UiDialog>
+    </div>
   },
 })

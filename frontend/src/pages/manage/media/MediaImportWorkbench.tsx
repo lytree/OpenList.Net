@@ -45,7 +45,7 @@ export default defineComponent({
     function returnToSource() {
       if(locked.value)return
       const from=intent?.returnTo
-      void router.push(from&&(/^\/(files|media)(?:\/|\?|#|$)/).test(from)?from:{name:"files"})
+      void router.push(from&&((/^\/(files|media)(?:\/|\?|#|$)/).test(from)||from==="/@manage/media-items"||from==="/@manage/media-cleanup")?from:{name:"files"})
     }
     async function preview() {
       if(locked.value||loading.value||!loaded.value)return

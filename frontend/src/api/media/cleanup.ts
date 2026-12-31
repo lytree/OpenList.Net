@@ -94,11 +94,11 @@ export const mediaEmptyTrash = (libraryId: number, token: string, confirmPermane
 
 
 /** Canonical missing-record actions preserve the server's immutable preview/revision contract. */
-export type Missing = { targetType: string; targetId: number; revision: number; path: string; fileCount: number; reasons: string[]; allowedActions: string[] }
+export type Missing = { targetType: string; targetId: number; itemId?: number; revision: number; path: string; fileCount: number; reasons: string[]; allowedActions: string[] }
 export interface MissingSelection { targetType: string; targetId: number; revision: number }
 export interface MissingRequest { libraryId: number; action: string; targets: MissingSelection[] }
 export interface MissingPreview { previewId: string; executable: number; rows: Missing[] }
-export interface MissingConfirmation { removed: number; kept: number; skipped: number; rows: { targetId: number; reason?: string }[] }
+export interface MissingConfirmation { removed: number; kept: number; skipped: number; rows: { targetId: number; status: "removed" | "kept" | "skipped"; reason?: string }[] }
 export const mediaListMissing = (libraryId: number, disposition: string, page = 1, perPage = 20) =>
   http.get<{ total: number; content: Missing[] }>("/media/manage/cleanup/missing", { params: { libraryId, disposition, page, perPage } })
 export const mediaPreviewMissing = (input: MissingRequest) =>

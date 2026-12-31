@@ -1,5 +1,5 @@
 import { mediaPreviewDuplicate, mediaConfirmDuplicate, mediaPreviewEmptyTrash, type PhysicalCleanupPreview } from "~/api/media/cleanup"
-import { computed, defineComponent, onMounted, ref, watch } from "vue"
+import { computed, defineComponent, onBeforeUnmount, onMounted, ref, watch } from "vue"
 import { useRouter } from "vue-router"
 import {
   UiAlert,
@@ -45,6 +45,8 @@ import MissingReview from "./MissingReview"
 import OrganizePreviewDialog from "./OrganizePreviewDialog"
 import PhysicalCleanupPreviewDialog from "./PhysicalCleanupPreviewDialog"
 import PhysicalCleanupReceipts from "./PhysicalCleanupReceipts"
+import { useIsPhone } from "~/composables/useIsPhone"
+import "./mediaManagement.scss"
 
 /**
  * 媒体库数据清理。
@@ -63,7 +65,9 @@ import PhysicalCleanupReceipts from "./PhysicalCleanupReceipts"
 export default defineComponent({
   name: "MediaCleanupPage",
   setup() {
-    const router = useRouter()
+    const router=useRouter(),isPhone=useIsPhone(),tr=(k:string)=>t("media.cleanup."+k)
+    let disposed=false,listSeq=0,selectedSeq=0
+    onBeforeUnmount(()=>{disposed=true;listSeq++;selectedSeq++})
 
     const libraries = ref<MediaLibrary[]>([])
     /** 0 = 全部可见库。 */
@@ -73,28 +77,28 @@ export default defineComponent({
     const loading = ref(false)
     const keep = ref(0)
     async function reviewCopy(remove:number) {
-      if (busy.value || !keep.value || keep.value === remove) return
+      if (scopeLocked.value || loading.value || !keep.value || keep.value === remove) return
       const pair = { keep:keep.value, remove }
       busy.value = true
       try {
         const result = await mediaPreviewDuplicate(pair)
         if (result.code !== 200 || !result.data) return toast.error(result.message)
         const p = result.data
-        const action = p.permanent ? "永久删除，无法恢复" : "移入回收站 "+p.remove.trash
-        const text = ["两份本地文件已全文核验一致","保留 "+p.keep.title+" "+p.keep.path,
-          action+"（1 个文件，"+humanSize(p.remove.size)+"）",p.remove.title+" "+p.remove.path,
-          "其余文件保持不变",...p.unaffected].join("\n")
-        if (!window.confirm(text)) return
-        if (p.permanent && !window.confirm("再次确认永久删除，无法恢复："+p.remove.path)) return
+        const action=p.permanent?tr("permanent_copy"):tr("trash_copy")+" "+p.remove.trash
+        const text=[tr("verified_copy"),tr("keep_copy")+" "+p.keep.title+" "+p.keep.path,action+" (1 · "+humanSize(p.remove.size)+")",p.remove.title+" "+p.remove.path,tr("other_unchanged"),...p.unaffected].join("\n")
+        if(!await confirm({title:tr("review_copy"),description:text,danger:p.permanent,confirmText:tr("confirm_copy"),cancelText:t("media.cancel")}))return
+        if(p.permanent&&!await confirm({title:tr("permanent_copy"),description:p.remove.path,danger:true,confirmText:tr("permanent_copy"),cancelText:t("media.cancel")}))return
+        if(disposed)return
         const done = await mediaConfirmDuplicate({...pair,token:p.token,confirmPermanent:p.permanent})
-        if (done.code !== 200) return toast.error(done.message+" "+p.token)
+        if(done.code!==200){mutationNotice.value=tr("cleanup_unknown");await load();return toast.error(done.message||tr("cleanup_unknown"))}
         toast.success(action)
         keep.value = 0
         await load()
-      } finally { busy.value = false }
+      }catch{mutationNotice.value=tr("cleanup_unknown");await load()}finally{busy.value=false}
     }
     const busy = ref(false)
     const error = ref("")
+    const mutationNotice=ref(""),selectedError=ref(""),selectedLoading=ref(false),confirming=ref(false)
 
     const currentLibrary = computed(() => libraries.value.find((l) => l.id === libraryId.value) ?? null)
     /** 只有选定单个库、且该库配了回收站，才允许清空回收站。 */
@@ -112,12 +116,12 @@ export default defineComponent({
     const organizeBatches = ref<OrganizeBatchSummary[]>([])
 
     async function loadLibraries() {
-      const resp = await mediaListLibraries()
-      if (resp.code === 200) libraries.value = resp.data ?? []
+      try{const resp=await mediaListLibraries();if(!disposed&&resp.code===200)libraries.value=resp.data??[]}catch{if(!disposed)selectedError.value=tr("load_failed")}
     }
 
     /** 回收站清单与整理任务记录都按「单个库」查询；未选库时清空展示。 */
     async function loadSelected() {
+      const ticket=++selectedSeq;selectedError.value="";selectedLoading.value=true;operations.value=[];organizeBatches.value=[];trash.value={paths:[]};physicalPreview.value=null
       const lib = currentLibrary.value
       if (!lib) {
         trash.value = { paths: [] }
@@ -126,34 +130,30 @@ export default defineComponent({
         trashInput.value = ""
         operations.value = []
         organizeBatches.value = []
-        return
+        selectedLoading.value=false;return
       }
       trashStatus.value = "idle"
       physicalPreview.value = null
       trashInput.value = lib.trash_directory ?? ""
-      const [trashResp, opsResp, batchResp] = await Promise.all([
-        mediaGetTrash(lib.id),
-        mediaListOperations(lib.id),
-        mediaListOrganizeBatches(lib.id),
-      ])
-      if (currentLibrary.value?.id !== lib.id) return
-      trashStatus.value = trashResp.code === 200 && trashResp.data ? "ready" : "unavailable"
-      trash.value =
-        trashResp.code === 200 && trashResp.data
-          ? { directory: trashResp.data.directory, paths: trashResp.data.paths ?? [] }
-          : { paths: [] }
-      operations.value = opsResp.code === 200 ? (opsResp.data ?? []) : []
-      organizeBatches.value = batchResp.code === 200 ? (batchResp.data ?? []) : []
+      try{const [trashResp,opsResp,batchResp]=await Promise.all([mediaGetTrash(lib.id),mediaListOperations(lib.id),mediaListOrganizeBatches(lib.id)])
+        if(disposed||ticket!==selectedSeq||currentLibrary.value?.id!==lib.id)return
+        trashStatus.value=trashResp.code===200&&trashResp.data?"ready":"unavailable"
+        trash.value=trashResp.code===200&&trashResp.data?{directory:trashResp.data.directory,paths:trashResp.data.paths??[]}:{paths:[]}
+        operations.value=opsResp.code===200?(opsResp.data??[]):[]
+        organizeBatches.value=batchResp.code===200?(batchResp.data??[]):[]
+        selectedError.value=[trashResp,opsResp,batchResp].filter(r=>r.code!==200).map(r=>r.message||tr("load_failed")).join(" · ")
+      }catch{if(!disposed&&ticket===selectedSeq){trashStatus.value="unavailable";selectedError.value=tr("load_failed")}}
+      finally{if(!disposed&&ticket===selectedSeq)selectedLoading.value=false}
     }
 
     async function load() {
-      loading.value = true
-      error.value = ""
+      const ticket=++listSeq;loading.value=true;error.value="";keep.value=0;orphans.value=[];duplicates.value=[]
       try {
         const [orphanResp, dupResp] = await Promise.all([
           mediaListOrphans(libraryId.value),
           mediaListDuplicates(libraryId.value),
         ])
+        if(disposed||ticket!==listSeq)return
         if (orphanResp.code !== 200 || dupResp.code !== 200) {
           error.value = orphanResp.code !== 200 ? orphanResp.message : dupResp.message
           orphans.value = []
@@ -162,9 +162,7 @@ export default defineComponent({
         }
         orphans.value = orphanResp.data ?? []
         duplicates.value = dupResp.data ?? []
-      } finally {
-        loading.value = false
-      }
+      }catch{if(!disposed&&ticket===listSeq)error.value=tr("load_failed")}finally{if(!disposed&&ticket===listSeq)loading.value=false}
     }
 
     onMounted(async () => {
@@ -172,57 +170,40 @@ export default defineComponent({
       await loadSelected()
     })
     watch(libraryId, () => {
-      void load()
+      mutationNotice.value="";keep.value=0;void load()
       void loadSelected()
     })
 
     /** 统一的「确认 → 执行 → 重新拉清单」流程。 */
     async function run(action: () => Promise<{ code: number; message: string }>, successText: string) {
-      busy.value = true
-      try {
-        const resp = await action()
-        if (resp.code !== 200) {
-          toast.error(resp.message)
-          return
-        }
+      if(busy.value)return
+      busy.value=true
+      try{const resp=await action()
+        if(resp.code!==200){mutationNotice.value=tr("cleanup_unknown");toast.error(resp.message||tr("cleanup_unknown"));await Promise.all([load(),loadSelected()]);return}
         toast.success(successText)
         await Promise.all([load(), loadSelected()])
-      } finally {
-        busy.value = false
-      }
+      }catch{mutationNotice.value=tr("cleanup_unknown");await Promise.all([load(),loadSelected()])}finally{busy.value=false}
     }
 
-    async function removeOrphan(row: OrphanItem) {
-      if (
-        !(await confirm({
-          title: t("media.cleanup.delete_orphan"),
-          description: t("media.cleanup.confirm_orphan", { name: row.title }),
-          danger: true,
-        }))
-      )
-        return
-      await run(() => mediaDeleteOrphans([row.item_id]), t("media.deleted"))
+    async function removeOrphan(row:OrphanItem){
+      if(scopeLocked.value||loading.value||!orphans.value.some(r=>r.item_id===row.item_id))return
+      const ticket=listSeq;confirming.value=true
+      try{if(!await confirm({title:tr("delete_orphan"),description:t("media.cleanup.confirm_orphan",{name:row.title}),danger:true})||disposed||ticket!==listSeq)return
+        await run(()=>mediaDeleteOrphans([row.item_id]),t("media.deleted"))
+      }finally{confirming.value=false}
     }
 
-    async function removeAllOrphans() {
-      if (orphans.value.length === 0) return
-      if (
-        !(await confirm({
-          title: t("media.cleanup.delete_all_orphans"),
-          description: t("media.cleanup.confirm_orphan_all", { count: orphans.value.length }),
-          danger: true,
-        }))
-      )
-        return
-      await run(
-        () => mediaDeleteOrphans(orphans.value.map((o) => o.item_id)),
-        t("media.deleted"),
-      )
+    async function removeAllOrphans(){
+      if(scopeLocked.value||loading.value||!orphans.value.length)return
+      const ids=orphans.value.map(o=>o.item_id),ticket=listSeq;confirming.value=true
+      try{if(!await confirm({title:tr("delete_all_orphans"),description:t("media.cleanup.confirm_orphan_all",{count:ids.length}),danger:true})||disposed||ticket!==listSeq)return
+        await run(()=>mediaDeleteOrphans(ids),t("media.deleted"))
+      }finally{confirming.value=false}
     }
 
     async function emptyTrash() {
       const lib = currentLibrary.value
-      if (!lib || !canEmptyTrash.value || physicalBusy.value) return
+      if(!lib||!canEmptyTrash.value||scopeLocked.value||selectedLoading.value)return
       physicalBusy.value = true
       try {
         const preview = await mediaPreviewEmptyTrash(lib.id)
@@ -246,34 +227,26 @@ export default defineComponent({
       try {
         const result = await mediaEmptyTrash(preview.libraryId, preview.token, true)
         physicalPreview.value = null
-        if (result.code !== 200) {
-          toast.error(t("media.physical_review_refresh") + " " + result.message)
-          await loadSelected()
-          return
-        }
+        if(result.code!==200){mutationNotice.value=tr("cleanup_unknown");toast.error(t("media.physical_review_refresh")+" "+(result.message||""));await loadSelected();return}
         toast.success(t("media.cleanup.trash_emptied"))
         await Promise.all([load(), loadSelected()])
-      } finally {
-        physicalBusy.value = false
-      }
+      }catch{physicalPreview.value=null;mutationNotice.value=tr("cleanup_unknown");await loadSelected()}finally{physicalBusy.value=false}
     }
 
     async function saveTrashDirectory() {
       const lib = currentLibrary.value
-      if (!lib || trashBusy.value) return
-      trashBusy.value = true
+      if(!lib||scopeLocked.value||selectedLoading.value)return
+      const desired=trashInput.value.trim();trashBusy.value=true
       try {
-        const resp = await mediaSetTrashDirectory(lib.id, trashInput.value.trim())
+        const resp = await mediaSetTrashDirectory(lib.id,desired)
         if (resp.code !== 200) {
           toast.error(resp.message)
           return
         }
-        toast.success(t("media.cleanup.trash_saved"))
-        await loadLibraries()
-        await loadSelected()
-      } finally {
-        trashBusy.value = false
-      }
+        await loadLibraries();await loadSelected()
+        if(currentLibrary.value?.id===lib.id&&(currentLibrary.value.trash_directory??"")===desired)toast.success(tr("trash_saved"))
+        else mutationNotice.value=tr("cleanup_unknown")
+      }catch{mutationNotice.value=tr("cleanup_unknown");await loadSelected()}finally{trashBusy.value=false}
     }
 
     /** 整理预览确认框：恢复同样先出预览（源 → 目标），确认后执行并可撤销。 */
@@ -282,12 +255,13 @@ export default defineComponent({
 
     async function restoreFromTrash(path: string) {
       const lib = currentLibrary.value
-      if (!lib || restoreBusy.value) return
+      if(!lib||scopeLocked.value||selectedLoading.value||!trash.value.paths.includes(path))return
       restoreBusy.value = path
       try {
         const preview = await mediaPreviewOrganize(lib.id, { trashPath: path })
-        if (preview.code !== 200 || !preview.data) return toast.error(preview.message)
-        pendingOrganize.value = preview.data
+        if(disposed||currentLibrary.value?.id!==lib.id)return
+        if(preview.code!==200||!preview.data||preview.data.libraryId!==lib.id)return toast.error(preview.message||tr("load_failed"))
+        pendingOrganize.value=preview.data
       } finally {
         restoreBusy.value = ""
       }
@@ -299,13 +273,11 @@ export default defineComponent({
       organizeBusy.value = true
       try {
         const applied = await mediaControlOperation(op.id, "apply")
-        if (applied.code !== 200) return toast.error(applied.message)
+        if(applied.code!==200){pendingOrganize.value=null;mutationNotice.value=tr("cleanup_unknown");await loadSelected();return toast.error(applied.message||tr("cleanup_unknown"))}
         toast.success(t("media.cleanup.restored"))
         pendingOrganize.value = null
         await Promise.all([load(), loadSelected()])
-      } finally {
-        organizeBusy.value = false
-      }
+      }catch{pendingOrganize.value=null;mutationNotice.value=tr("cleanup_unknown");await loadSelected()}finally{organizeBusy.value=false}
     }
 
     /** 批量整理记录：查看历史批次（可确认预览 / 撤销已完成项）。 */
@@ -315,12 +287,13 @@ export default defineComponent({
     const batchUndoBusy = ref(false)
     const batchError = ref("")
 
-    async function openBatch(id: number) {
-      batchError.value = ""
-      const resp = await mediaGetOrganizeBatch(id)
-      if (resp.code !== 200 || !resp.data) return toast.error(resp.message)
-      batch.value = resp.data
-      batchOpen.value = true
+    async function openBatch(id:number){
+      if(scopeLocked.value||selectedLoading.value)return
+      const library=currentLibrary.value?.id;batchError.value="";batchBusy.value=true
+      try{const resp=await mediaGetOrganizeBatch(id);if(disposed||currentLibrary.value?.id!==library)return
+        if(resp.code!==200||!resp.data||resp.data.libraryId!==library)return toast.error(resp.message||tr("load_failed"))
+        batch.value=resp.data;batchOpen.value=true
+      }catch{toast.error(tr("load_failed"))}finally{batchBusy.value=false}
     }
 
     function closeBatch() {
@@ -337,8 +310,9 @@ export default defineComponent({
       try {
         const resp = await mediaConfirmOrganize(current.id, current.revision, groupIds)
         if (resp.code !== 200 || !resp.data) {
-          if (resp.message.includes("root_conflict")) batch.value = { ...current, reviewRequired: true }
-          batchError.value = current.reviewRequired || resp.message.includes("root_conflict") ? t("media.organize_review_hint") : resp.message
+          if ((resp.message||"").includes("root_conflict")) batch.value = { ...current, reviewRequired: true }
+          batchError.value=current.reviewRequired||(resp.message||"").includes("root_conflict")?t("media.organize_review_hint"):resp.message||tr("cleanup_unknown")
+          if(!Number.isFinite(resp.code)||resp.code>=500){batch.value={...current,reviewRequired:true};batchError.value=tr("cleanup_unknown")}
           return toast.error(batchError.value)
         }
         batch.value = resp.data
@@ -357,8 +331,9 @@ export default defineComponent({
       try {
         const resp = await mediaUndoOrganize(current.id, current.revision)
         if (resp.code !== 200 || !resp.data) {
-          if (resp.message.includes("root_conflict")) batch.value = { ...current, reviewRequired: true }
-          batchError.value = current.reviewRequired || resp.message.includes("root_conflict") ? t("media.organize_review_hint") : resp.message
+          if ((resp.message||"").includes("root_conflict")) batch.value = { ...current, reviewRequired: true }
+          batchError.value=current.reviewRequired||(resp.message||"").includes("root_conflict")?t("media.organize_review_hint"):resp.message||tr("cleanup_unknown")
+          if(!Number.isFinite(resp.code)||resp.code>=500){batch.value={...current,reviewRequired:true};batchError.value=tr("cleanup_unknown")}
           return toast.error(batchError.value)
         }
         batch.value = resp.data
@@ -379,9 +354,8 @@ export default defineComponent({
       batchBusy.value = true
       try {
         const resp = await mediaCancelOrganize(current.id, current.revision)
-        if (resp.code === 200 && resp.data) batch.value = resp.data
-        toast.success(t("media.organize_batch.cancelled"))
-        closeBatch()
+        if(resp.code!==200||!resp.data){batchError.value=resp.message||tr("cleanup_unknown");return toast.error(batchError.value)}
+        batch.value=resp.data;toast.success(t("media.organize_batch.cancelled"));closeBatch()
         await loadSelected()
       } finally {
         batchBusy.value = false
@@ -390,8 +364,9 @@ export default defineComponent({
 
     function cancelOrganize() {
       const op = pendingOrganize.value
-      pendingOrganize.value = null
-      if (op && op.state === "preview") void mediaControlOperation(op.id, "cancel")
+      if(organizeBusy.value)return
+      pendingOrganize.value=null
+      if(op&&op.state==="preview")void mediaControlOperation(op.id,"cancel")
     }
 
     /** 按任务类型与状态给出可执行动作（与后端 Control 的状态机一致）。 */
@@ -422,32 +397,40 @@ export default defineComponent({
     }
 
     async function operate(op: MediaOperation, action: string) {
-      if (opBusy.value !== null) return
+      if(scopeLocked.value||selectedLoading.value||!operations.value.some(r=>r.id===op.id))return
       if (action === "review") {
         await reviewCurrent(op)
         return
       }
-      opBusy.value = op.id
-      try {
-        const resp = await mediaControlOperation(op.id, action)
+      opBusy.value=op.id
+      try{
+        if(!operationActions(op).includes(action))return
+        if(!await confirm({title:tr("op_"+action),description:[op.kind+" #"+op.id,op.source||"",op.target||"",tr("operation_confirm_hint")].join("\n"),confirmText:tr("op_"+action),cancelText:t("media.cancel")}))return
+        if(disposed||currentLibrary.value?.id!==op.libraryId)return
+        const resp=await mediaControlOperation(op.id,action)
         if (resp.code !== 200) {
-          if (resp.message.includes("root_conflict")) {
+          if ((resp.message||"").includes("root_conflict")) {
             toast.error(t("media.organize_review_hint"))
             await loadSelected()
             return
           }
-          return toast.error(resp.message)
+          mutationNotice.value=tr("cleanup_unknown");await loadSelected();return toast.error(resp.message||tr("cleanup_unknown"))
         }
         toast.success(t("media.cleanup.operation_done"))
         await Promise.all([load(), loadSelected()])
-      } finally {
-        opBusy.value = null
-      }
+      }catch{mutationNotice.value=tr("cleanup_unknown");await loadSelected()}finally{opBusy.value=null}
+    }
+    const scopeLocked=computed(()=>busy.value||confirming.value||physicalBusy.value||!!physicalPreview.value||trashBusy.value||!!restoreBusy.value||organizeBusy.value||!!pendingOrganize.value||batchBusy.value||batchUndoBusy.value||batchOpen.value||opBusy.value!==null)
+    function copyActions(file:DuplicateGroup["items"][number],group:DuplicateGroup){
+      const candidates=group.items.filter(x=>x.local_candidate)
+      if(!file.local_candidate||candidates.length<2)return <span>{tr("copy_readonly")}</span>
+      return <div class="ol-library-actions"><label><input type="radio" name="keep-copy" disabled={scopeLocked.value||loading.value} checked={keep.value===file.file_id} onChange={()=>keep.value=file.file_id}/>{tr("keep_copy")}</label>
+        {candidates.some(x=>x.file_id===keep.value)&&keep.value!==file.file_id&&<UiButton size="small" disabled={scopeLocked.value||loading.value} onClick={()=>void reviewCopy(file.file_id)}>{tr("review_copy")}</UiButton>}</div>
     }
 
     return () => (
-      <div class="ol-manage-page">
-        <UiCard shadow="never">
+      <div class="ol-media-management ol-cleanup-workbench">
+        <UiCard shadow="never" class="ol-items-card">
           <div class="ol-manage-toolbar">
             <h2 class="ol-manage-h2">{t("media.cleanup.title")}</h2>
             <div class="ol-manage-actions">
@@ -458,6 +441,8 @@ export default defineComponent({
                 {t("media.cleanup.back")}
               </UiButton>
               <UiSelect
+                aria-label={tr("all_libraries")}
+                disabled={scopeLocked.value||selectedLoading.value||loading.value}
                 modelValue={libraryId.value}
                 onUpdate:modelValue={(v: number) => (libraryId.value = v)}
                 size="small"
@@ -469,7 +454,7 @@ export default defineComponent({
                   <UiSelectOption key={lib.id} label={lib.name} value={lib.id} />
                 ))}
               </UiSelect>
-              <UiButton size="small" loading={loading.value} onClick={() => void load()}>
+              <UiButton size="small" loading={loading.value||selectedLoading.value} disabled={scopeLocked.value} onClick={()=>void Promise.all([load(),loadSelected()])}>
                 <UiIcon>
                   <Refresh />
                 </UiIcon>
@@ -486,7 +471,9 @@ export default defineComponent({
             title={t("media.cleanup.hint")}
           />
 
-          {error.value && <UiAlert type="error" showIcon={true} closable={false} title={error.value} />}
+          {error.value&&<UiAlert type="error" showIcon={true} closable={false} title={error.value}/>}
+          {selectedError.value&&<UiAlert type="warning" title={selectedError.value} closable={false}/>}
+          {mutationNotice.value&&<UiAlert type="warning" title={mutationNotice.value} closable={false}/>}
 
           {libraryId.value > 0 && <MissingReview library={libraryId.value} onChanged={() => void load()} />}
           {/* ---------- 孤儿条目 ---------- */}
@@ -501,6 +488,7 @@ export default defineComponent({
                 type="danger"
                 plain={true}
                 loading={busy.value}
+                disabled={scopeLocked.value||loading.value}
                 class="ol-cleanup-section-action"
                 onClick={() => void removeAllOrphans()}
               >
@@ -509,8 +497,8 @@ export default defineComponent({
             )}
           </h3>
           {orphans.value.length === 0 ? (
-            <p class="ol-field-help">{t("media.cleanup.no_orphans")}</p>
-          ) : (
+            <p class="ol-field-help">{loading.value?t("global.loading"):error.value?tr("load_failed"):tr("no_orphans")}</p>
+          ) : isPhone.value ? <div class="ol-items-mobile-list">{orphans.value.map(r=><div key={r.item_id} class="ol-items-mobile-row"><div><strong>{r.title}</strong><p class="ol-field-help">{r.directory_path}</p><p>{r.library_name} · {r.missing_files}</p></div><UiButton type="danger" disabled={scopeLocked.value||loading.value} size="small" onClick={()=>void removeOrphan(r)}>{tr("delete_orphan")}</UiButton></div>)}</div> : (
             <VexTable data={orphans.value} size="small" style={{ width: "100%" }}>
               <VexColumn label={t("media.cleanup.col_title")} minWidth={160} showOverflowTooltip={true}>
                 {{
@@ -543,6 +531,8 @@ export default defineComponent({
                       type="danger"
                       text={true}
                       loading={busy.value}
+                      disabled={scopeLocked.value||loading.value}
+                      aria-label={tr("delete_orphan")}
                       onClick={() => void removeOrphan(row as OrphanItem)}
                     >
                       <UiIcon>
@@ -563,7 +553,7 @@ export default defineComponent({
             </UiTag>
           </h3>
           {duplicates.value.length === 0 ? (
-            <p class="ol-field-help">{t("media.cleanup.no_duplicates")}</p>
+            <p class="ol-field-help">{loading.value?t("global.loading"):error.value?tr("load_failed"):tr("no_duplicates")}</p>
           ) : (
             <div class="ol-cleanup-groups">
               {duplicates.value.map((group, index) => (
@@ -575,9 +565,9 @@ export default defineComponent({
                         count: group.count,
                       })}
                     </span>
-                    <span>大小与时长相同，尚未核验内容。仅 Windows 本机独立 NTFS 副本可复核。</span>
+                    <span class="ol-field-help">{tr("duplicate_hint")}</span>
                   </div>
-                  <VexTable data={group.items} size="small" style={{ width: "100%" }}>
+                  {isPhone.value?<div class="ol-items-mobile-list">{group.items.map(file=><div key={file.file_id} class="ol-items-mobile-row"><div><strong>{file.title}</strong><p class="ol-field-help">{file.file_path}</p><p>{file.resolution||"—"}</p></div>{copyActions(file,group)}</div>)}</div>:<VexTable data={group.items} size="small" style={{ width: "100%" }}>
                     <VexColumn label={t("media.cleanup.col_title")} minWidth={140} showOverflowTooltip={true}>
                       {{
                         default: ({ row }) => <strong>{(row as DuplicateItemLike).title}</strong>,
@@ -588,17 +578,8 @@ export default defineComponent({
                         default: ({ row }) => <span class="ol-mono">{(row as DuplicateItemLike).file_path}</span>,
                       }}
                     </VexColumn>
-                    <VexColumn label="本地复核" width={200}>
-                      {{default:({row}) => {
-                        const file = row as DuplicateGroup["items"][number]
-                        const candidates = group.items.filter(x => x.local_candidate)
-                        if (!file.local_candidate || candidates.length < 2) return <span>仅展示</span>
-                        return <div>
-                          <label><input type="radio" name="keep-copy" disabled={busy.value} checked={keep.value === file.file_id} onChange={() => keep.value = file.file_id}/>保留</label>
-                          {candidates.some(x => x.file_id === keep.value) && keep.value !== file.file_id &&
-                            <UiButton disabled={busy.value} onClick={() => reviewCopy(file.file_id)}>核验此副本</UiButton>}
-                        </div>
-                      }}}
+                    <VexColumn label={tr("review_copy")} width={200}>
+                      {{default:({row})=>copyActions(row as DuplicateGroup["items"][number],group)}}
                     </VexColumn>
                     <VexColumn label={t("media.cleanup.col_quality")} width={140}>
                       {{
@@ -609,7 +590,7 @@ export default defineComponent({
                         },
                       }}
                     </VexColumn>
-                  </VexTable>
+                  </VexTable>}
                 </div>
               ))}
             </div>
@@ -626,16 +607,18 @@ export default defineComponent({
                 <UiInput
                   modelValue={trashInput.value}
                   size="sm"
-                  style={{ minWidth: "260px" }}
+                  aria-label={tr("trash_directory_placeholder")}
+                  disabled={scopeLocked.value||selectedLoading.value}
+                  style={{minWidth:"0"}}
                   placeholder={t("media.cleanup.trash_directory_placeholder")}
                   onUpdate:modelValue={(value: string) => (trashInput.value = value)}
                 />
                 <div class="ol-cleanup-trash-actions">
-                  <UiButton size="small" loading={trashBusy.value} onClick={() => void saveTrashDirectory()}>
+                  <UiButton size="small" loading={trashBusy.value} disabled={scopeLocked.value||selectedLoading.value} onClick={() => void saveTrashDirectory()}>
                     {t("media.cleanup.save_trash_dir")}
                   </UiButton>
                   {canEmptyTrash.value && (
-                    <UiButton size="small" type="danger" plain={true} loading={physicalBusy.value} disabled={busy.value} onClick={() => void emptyTrash()}>
+                    <UiButton size="small" type="danger" plain={true} loading={physicalBusy.value} disabled={scopeLocked.value||selectedLoading.value} onClick={() => void emptyTrash()}>
                       {t("media.cleanup.empty_trash")}
                     </UiButton>
                   )}
@@ -654,6 +637,7 @@ export default defineComponent({
                         <UiButton
                           size="small"
                           loading={restoreBusy.value === path}
+                          disabled={scopeLocked.value||selectedLoading.value}
                           onClick={() => void restoreFromTrash(path)}
                         >
                           {t("media.cleanup.restore")}
@@ -678,8 +662,8 @@ export default defineComponent({
           {!currentLibrary.value ? (
             <p class="ol-field-help">{t("media.cleanup.select_library_hint")}</p>
           ) : operations.value.length === 0 ? (
-            <p class="ol-field-help">{t("media.cleanup.no_operations")}</p>
-          ) : (
+            <p class="ol-field-help">{selectedLoading.value?t("global.loading"):selectedError.value?tr("load_failed"):tr("no_operations")}</p>
+          ) : isPhone.value?<div class="ol-items-mobile-list">{operations.value.map(op=><div key={op.id} class="ol-items-mobile-row"><div><strong>#{op.id} · {op.kind} · {op.state}</strong><p class="ol-field-help">{op.source} {op.target?" → "+op.target:""}</p>{op.reviewRequired&&<UiTag type="warning">{t("media.organize_review_required")}</UiTag>}</div><div class="ol-library-actions">{operationActions(op).map(a=><UiButton size="small" disabled={scopeLocked.value||selectedLoading.value} onClick={()=>void operate(op,a)}>{a==="review"?t("media.organize_review_action"):tr("op_"+a)}</UiButton>)}</div></div>)}</div> : (
             <VexTable data={operations.value} size="small" style={{ width: "100%" }}>
               <VexColumn label="#" width={64}>
                 {{ default: ({ row }) => `#${(row as MediaOperation).id}` }}
@@ -720,6 +704,7 @@ export default defineComponent({
                             key={action}
                             size="small"
                             loading={opBusy.value === op.id}
+                            disabled={scopeLocked.value||selectedLoading.value}
                             onClick={() => void operate(op, action)}
                           >
                             {action === "review" ? t("media.organize_review_action") : t("media.cleanup.op_" + action)}
@@ -742,8 +727,8 @@ export default defineComponent({
           {!currentLibrary.value ? (
             <p class="ol-field-help">{t("media.cleanup.select_library_hint")}</p>
           ) : organizeBatches.value.length === 0 ? (
-            <p class="ol-field-help">{t("media.cleanup.no_batches")}</p>
-          ) : (
+            <p class="ol-field-help">{selectedLoading.value?t("global.loading"):selectedError.value?tr("load_failed"):tr("no_batches")}</p>
+          ) : isPhone.value?<div class="ol-items-mobile-list">{organizeBatches.value.map(b=><div key={b.id} class="ol-items-mobile-row"><div><strong>#{b.id} · {b.state}</strong><p class="ol-field-help">{b.pattern}</p>{b.reviewRequired&&<UiTag type="warning">{t("media.organize_review_required")}</UiTag>}</div><UiButton size="small" disabled={scopeLocked.value||selectedLoading.value} onClick={()=>void openBatch(b.id)}>{tr("view")}</UiButton></div>)}</div> : (
             <VexTable data={organizeBatches.value} size="small" style={{ width: "100%" }}>
               <VexColumn label="#" width={64}>
                 {{ default: ({ row }) => `#${(row as OrganizeBatchSummary).id}` }}
@@ -783,7 +768,7 @@ export default defineComponent({
               <VexColumn label={t("media.cleanup.col_actions")} width={110} align="right">
                 {{
                   default: ({ row }) => (
-                    <UiButton size="small" onClick={() => void openBatch((row as OrganizeBatchSummary).id)}>
+                    <UiButton size="small" disabled={scopeLocked.value||selectedLoading.value} onClick={() => void openBatch((row as OrganizeBatchSummary).id)}>
                       {t("media.cleanup.view")}
                     </UiButton>
                   ),

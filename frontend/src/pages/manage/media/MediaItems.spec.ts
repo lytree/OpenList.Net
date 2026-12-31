@@ -25,6 +25,7 @@ const api = vi.hoisted(() => ({
   listItems: vi.fn(),
   listLibraries: vi.fn(),
   listItemFiles: vi.fn(),
+  missingFiles: vi.fn(),
   batchItemTags: vi.fn(),
   batchCorrectItems: vi.fn(),
   previewOrganize: vi.fn(),
@@ -51,6 +52,7 @@ vi.mock("~/api/media", async (importOriginal) => {
     mediaListItems: api.listItems,
     mediaListLibraries: api.listLibraries,
     mediaListItemFiles: api.listItemFiles,
+    mediaMissingFiles: api.missingFiles,
     mediaBatchItemTags: api.batchItemTags,
     mediaBatchCorrectItems: api.batchCorrectItems,
     mediaPreviewOrganize: api.previewOrganize,
@@ -302,6 +304,7 @@ beforeEach(() => {
   })
   api.listLibraries.mockReset().mockResolvedValue({ code: 200, message: "success", data: [LIBRARY] })
   api.listItemFiles.mockReset().mockResolvedValue({ code: 200, message: "success", data: [FILE] })
+  api.missingFiles.mockReset().mockResolvedValue({code:200,data:[]})
   api.batchItemTags.mockReset().mockResolvedValue({
     code: 200,
     message: "success",

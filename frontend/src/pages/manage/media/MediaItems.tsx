@@ -1,9 +1,12 @@
-import { mediaPreviewCatalogBatch, mediaApplyCatalogBatch } from "~/api/media/catalogAdmin"
-import { computed, defineComponent, onMounted, ref } from "vue"
+import { mediaPreviewCatalogBatch, mediaApplyCatalogBatch, type CatalogRow } from "~/api/media/catalogAdmin"
+import { computed, defineComponent, onBeforeUnmount, onMounted, ref } from "vue"
 import { useRouter } from "vue-router"
 import {
+  UiAlert,
   UiButton,
   UiCard,
+  UiCheckbox,
+  confirm,
   UiDialog,
   UiDialogBackdrop,
   UiDialogBody,
@@ -35,6 +38,8 @@ import {
   mediaListItems,
   mediaListLibraries,
   mediaListItemFiles,
+  mediaMissingFiles,
+  type MissingMediaFile,
   mediaPlanOrganize,
   mediaPreviewOrganize,
   mediaScrapeItem,
@@ -54,6 +59,9 @@ import { useScrollMemory } from "~/composables/useScrollMemory"
 import { t } from "~/i18n"
 import { formatDuration, humanSize } from "~/utils/format"
 import OrganizePreviewDialog from "./OrganizePreviewDialog"
+import { useIsPhone } from "~/composables/useIsPhone"
+import { stageMediaManagement, clearMediaManagement } from "~/composables/mediaManagementIntent"
+import "./mediaManagement.scss"
 
 const PAGE_SIZE = 20
 
@@ -63,6 +71,8 @@ const STATUS_FILTERS: Array<{ value: "" | MediaItemStatus; labelKey: string }> =
   { value: MediaItemStatus.Pending, labelKey: "media.status_pending" },
   { value: MediaItemStatus.Matched, labelKey: "media.status_matched" },
   { value: MediaItemStatus.Unmatched, labelKey: "media.status_unmatched" },
+  { value: MediaItemStatus.Candidate, labelKey: "media.review.candidate" },
+  { value: MediaItemStatus.Ignored, labelKey: "media.status_ignored" },
 ]
 
 /**
@@ -83,6 +93,10 @@ export default defineComponent({
   name: "MediaItems",
   setup() {
     const router = useRouter()
+    const isPhone = useIsPhone()
+    const tr=(key:string)=>t("media.items."+key)
+    let disposed=false,listSeq=0,fileSeq=0
+    onBeforeUnmount(()=>{disposed=true;listSeq++;fileSeq++})
 
     const libraries = ref<MediaLibrary[]>([])
     /** 0 = 全部媒体库。 */
@@ -94,6 +108,8 @@ export default defineComponent({
     const items = ref<MediaItem[]>([])
     const total = ref(0)
     const loading = ref(false)
+    const listError = ref("")
+    const listNotice = ref("")
     /** 当前列表实际生效的筛选条件快照：滚动位置按它分桶记忆。 */
     const appliedFilters = ref(JSON.stringify([0, "", ""]))
 
@@ -101,18 +117,20 @@ export default defineComponent({
     const selectedIds = ref<Set<number>>(new Set())
     const selectedCount = computed(() => selectedIds.value.size)
     const allSelected = computed(
-      () => items.value.length > 0 && items.value.every((item) => selectedIds.value.has(item.id)),
+      () => items.value.some(item=>!item.additional_read_only&&!item.content_protected) && items.value.filter(item=>!item.additional_read_only&&!item.content_protected).every(item=>selectedIds.value.has(item.id)),
     )
     function toggleSelect(id: number) {
+      if (loading.value || pageLocked.value || !items.value.some(i=>i.id===id&&!i.additional_read_only&&!i.content_protected)) return
       const next = new Set(selectedIds.value)
       if (next.has(id)) next.delete(id)
       else next.add(id)
       selectedIds.value = next
     }
     function toggleSelectAll() {
+      if(loading.value||pageLocked.value)return
       const next = new Set(selectedIds.value)
       if (allSelected.value) items.value.forEach((item) => next.delete(item.id))
-      else items.value.forEach((item) => next.add(item.id))
+      else items.value.filter(item=>!item.additional_read_only&&!item.content_protected).forEach((item) => next.add(item.id))
       selectedIds.value = next
     }
     function clearSelection() {
@@ -131,13 +149,11 @@ export default defineComponent({
     })
 
     async function loadLibraries() {
-      const resp = await mediaListLibraries()
-      // 403/未登录：留空列表，筛选栏只显示「全部媒体库」，条目接口自己会报错。
-      libraries.value = resp.code === 200 ? resp.data : []
+      try{const resp=await mediaListLibraries();if(!disposed)libraries.value=resp.code===200?(resp.data??[]):[]}catch{if(!disposed)libraries.value=[]}
     }
 
     async function load() {
-      loading.value = true
+      const ticket=++listSeq;loading.value=true;listError.value="";items.value=[];total.value=0;clearSelection()
       try {
         const resp = await mediaListItems({
           library_id: libraryId.value || undefined,
@@ -148,23 +164,17 @@ export default defineComponent({
           sort: "updated",
           desc: true,
         })
-        if (resp.code !== 200) {
-          items.value = []
-          total.value = 0
-          toast.error(resp.message)
-          return
-        }
-        items.value = resp.data?.content ?? []
-        total.value = resp.data?.total ?? 0
-        // 换页 / 换筛选后不再保留旧勾选，避免对看不见的条目执行批量操作
-        clearSelection()
-      } finally {
-        loading.value = false
-      }
+        if(disposed||ticket!==listSeq)return
+        if(resp.code!==200||!resp.data||!Array.isArray(resp.data.content)){listError.value=resp.message||tr("list_failed");return}
+        if(!resp.data.content.length&&resp.data.total>0&&page.value>1){page.value=Math.max(1,Math.min(page.value-1,Math.ceil(resp.data.total/PAGE_SIZE)));return await load()}
+        items.value=resp.data.content;total.value=resp.data.total
+      }catch{if(!disposed&&ticket===listSeq)listError.value=tr("list_failed")}
+      finally{if(!disposed&&ticket===listSeq)loading.value=false}
     }
 
     function reload() {
-      page.value = 1
+      if(pageLocked.value)return
+      listNotice.value="";page.value = 1
       appliedFilters.value = JSON.stringify([libraryId.value, status.value, keyword.value.trim()])
       void load()
     }
@@ -175,33 +185,47 @@ export default defineComponent({
     const catalogCreate = ref(false)
     const undoToken = ref("")
     const catalogBusy = ref(false)
+    const catalogUncertain=ref(false)
+    const catalogReceipt=ref<CatalogRow[]>([])
+    const catalogPending=ref<{token:string;action:"confirm"|"undo";ids:number[]}>()
+    function exactCatalog(rows:CatalogRow[]|undefined,ids:number[]){return Array.isArray(rows)&&rows.length===ids.length&&new Set(rows.map(r=>r.id)).size===ids.length&&rows.every(r=>ids.includes(r.id)&&Number.isSafeInteger(r.revision)&&["add","replace","skip"].includes(r.action))}
+    async function applyCatalog(input:{token:string;action:"confirm"|"undo";ids:number[]}){
+      catalogPending.value=input
+      try{const r=await mediaApplyCatalogBatch(input.token,input.action)
+        if(r.code!==200||r.data?.state!==input.action||!exactCatalog(r.data?.rows,input.ids)||!Array.isArray(r.data?.plan?.ids)||r.data.plan.ids.length!==input.ids.length||!input.ids.every(id=>r.data.plan.ids.includes(id))){catalogUncertain.value=true;listNotice.value=tr("catalog_unknown");return}
+        catalogUncertain.value=false;catalogPending.value=undefined;listNotice.value="";catalogReceipt.value=r.data.rows;undoToken.value=input.action==="undo"?"":input.token
+        toast.success(tr("catalog_done"));await load()
+      }catch{catalogUncertain.value=true;listNotice.value=tr("catalog_unknown")}
+    }
+    async function retryCatalog(){const input=catalogPending.value;if(!input||pageLocked.value)return;catalogBusy.value=true;try{if(await confirm({title:tr("catalog_retry"),description:tr("catalog_retry_hint"),confirmText:tr("catalog_retry"),cancelText:t("media.cancel")}))await applyCatalog(input)}finally{catalogBusy.value=false}}
     async function archive(undo = false) {
-      if (catalogBusy.value) return
+      if (catalogBusy.value||loading.value||catalogUncertain.value) return
       catalogBusy.value = true
       try {
         let token = undoToken.value
+        const ids=undo?catalogReceipt.value.map(r=>r.id):[...selectedIds.value]
         if (!undo) {
           const name = catalogName.value.trim()
-          if (!name) return toast.error("请输入实体名称")
+          if (!name||!selectedIds.value.size) return toast.error(tr("catalog_name_required"))
           const plan = await mediaPreviewCatalogBatch({
-            ids:[...selectedIds.value],field:catalogField.value,name,create:catalogCreate.value,
+            ids,field:catalogField.value,name,create:catalogCreate.value,
           })
           if (plan.code !== 200 || !plan.data) return toast.error(plan.message)
           const rows = plan.data.rows
-          const names: Record<string,string> = {add:"新增",replace:"替换",skip:"跳过"}
-          const counts = Object.keys(names).map(k => names[k]+" "+rows.filter(r => r.action === k).length)
-          if (!window.confirm([name,counts.join(" · "),...rows.map(r => names[r.action]+" "+r.title)].join("\n"))) return
-          token = plan.data.token
+          const names:Record<string,string>={add:tr("catalog_add"),replace:tr("catalog_replace"),skip:tr("catalog_skip")}
+          if(!plan.data.token||!exactCatalog(rows,ids))return toast.error(tr("catalog_invalid"))
+          const counts=Object.keys(names).map(k=>names[k]+" "+rows.filter(r=>r.action===k).length)
+          if(!await confirm({title:tr("catalog_preview"),description:[name,counts.join(" · "),...rows.map(r=>names[r.action]+" "+r.title)].join("\n"),confirmText:tr("catalog_confirm"),cancelText:t("media.cancel")}))return
+          token=plan.data.token
         }
-        const result = await mediaApplyCatalogBatch(token, undo ? "undo" : "confirm")
-        if (result.code !== 200) return toast.error(result.message)
-        undoToken.value = undo ? "" : token
-        toast.success("已处理，跳过 "+result.data.rows.filter(r => r.action === "skip").length+" 项")
-        await load()
-      } finally { catalogBusy.value = false }
+        if(undo&&!await confirm({title:tr("catalog_undo"),description:tr("catalog_undo_hint"),confirmText:tr("catalog_undo"),cancelText:t("media.cancel")}))return
+        if(token&&ids.length)await applyCatalog({token,action:undo?"undo":"confirm",ids})
+      }catch{listNotice.value=tr("list_failed")}finally{catalogBusy.value=false}
     }
 
     const batchTagOpen = ref(false)
+    const batchTargetIds=ref<number[]>([])
+    const batchUncertain=ref(false)
     const batchAddTags = ref("")
     const batchRemoveTags = ref("")
     const batchTagBusy = ref(false)
@@ -209,27 +233,28 @@ export default defineComponent({
       text.split(/[,，\n]/).map((value) => value.trim()).filter(Boolean)
 
     function openBatchTags() {
+      if(loading.value||pageLocked.value||!selectedCount.value)return
+      batchTargetIds.value=[...selectedIds.value];batchUncertain.value=false
       batchAddTags.value = ""
       batchRemoveTags.value = ""
       batchTagOpen.value = true
     }
 
     async function submitBatchTags() {
-      const ids = [...selectedIds.value]
-      const add = splitTags(batchAddTags.value)
-      const remove = splitTags(batchRemoveTags.value)
-      if (!ids.length || (!add.length && !remove.length) || batchTagBusy.value) return
+      const ids = [...batchTargetIds.value]
+      const add = [...new Set(splitTags(batchAddTags.value))]
+      const remove = [...new Set(splitTags(batchRemoveTags.value))]
+      if(!ids.length||(!add.length&&!remove.length)||batchTagBusy.value||batchUncertain.value)return
+      if(add.some(tag=>remove.includes(tag)))return toast.error(tr("tag_conflict"))
       batchTagBusy.value = true
       try {
         const resp = await mediaBatchItemTags(ids, add, remove)
-        if (resp.code !== 200) return toast.error(resp.message)
-        toast.success(t("media.items.batch_done", { count: resp.data?.updated ?? ids.length }))
+        if(resp.code!==200||!Number.isInteger(resp.data?.updated)||resp.data.updated<0||resp.data.updated>ids.length){batchUncertain.value=true;listNotice.value=tr("batch_unknown");return}
+        toast.success(t("media.items.batch_done",{count:resp.data.updated}))
         batchTagOpen.value = false
         clearSelection()
         await load()
-      } finally {
-        batchTagBusy.value = false
-      }
+      }catch{batchUncertain.value=true;listNotice.value=tr("batch_unknown")}finally{batchTagBusy.value=false}
     }
 
     // ---- 批量修改（关键字段） --------------------------------------------
@@ -241,6 +266,8 @@ export default defineComponent({
     const batchOverview = ref("")
 
     function openBatchCorrect() {
+      if(loading.value||pageLocked.value||!selectedCount.value)return
+      batchTargetIds.value=[...selectedIds.value];batchUncertain.value=false
       batchTitle.value = ""
       batchYear.value = ""
       batchRating.value = ""
@@ -249,8 +276,8 @@ export default defineComponent({
     }
 
     async function submitBatchCorrect() {
-      const ids = [...selectedIds.value]
-      if (!ids.length || batchEditBusy.value) return
+      const ids = [...batchTargetIds.value]
+      if (!ids.length || batchEditBusy.value || batchUncertain.value) return
       const patch: MediaCorrectReq = {}
       if (batchTitle.value.trim()) patch.title = batchTitle.value.trim()
       if (batchYear.value.trim()) {
@@ -270,14 +297,12 @@ export default defineComponent({
       batchEditBusy.value = true
       try {
         const resp = await mediaBatchCorrectItems(ids, patch)
-        if (resp.code !== 200) return toast.error(resp.message)
-        toast.success(t("media.items.batch_done", { count: resp.data?.updated ?? ids.length }))
+        if(resp.code!==200||!Number.isInteger(resp.data?.updated)||resp.data.updated<0||resp.data.updated>ids.length){batchUncertain.value=true;listNotice.value=tr("batch_unknown");return}
+        toast.success(t("media.items.batch_done",{count:resp.data.updated}))
         batchEditOpen.value = false
         clearSelection()
         await load()
-      } finally {
-        batchEditBusy.value = false
-      }
+      }catch{batchUncertain.value=true;listNotice.value=tr("batch_unknown")}finally{batchEditBusy.value=false}
     }
 
     onMounted(() => {
@@ -306,6 +331,7 @@ export default defineComponent({
     )
 
     function openScrape(item: MediaItem, file: MediaFile | null = null) {
+      if(item.additional_read_only||item.content_protected||scrapePending.value||(!file&&(pageLocked.value||loading.value)))return
       scrapeItem.value = item
       scrapeFile.value = file
       scrapeDialog.value = true
@@ -313,7 +339,7 @@ export default defineComponent({
 
     async function runScrape(provider: string) {
       const item = scrapeItem.value
-      if (!item) return
+      if (!item||scrapePending.value) return
       scrapePending.value = true
       try {
         const resp = await mediaScrapeItem(item.id, provider || undefined, scrapeFile.value?.id)
@@ -339,21 +365,22 @@ export default defineComponent({
     const filesItem = ref<MediaItem | null>(null)
     const files = ref<MediaFile[]>([])
     const filesLoading = ref(false)
+    const fileError=ref(""),missingError=ref(""),missingFiles=ref<MissingMediaFile[]>([])
     /** 正在改开关的文件 id，逐行禁用避免连点。 */
     const fileBusy = ref<number | null>(null)
 
     async function loadFiles(itemId: number) {
-      filesLoading.value = true
-      try {
-        const resp = await mediaListItemFiles(itemId)
-        files.value = resp.code === 200 ? (resp.data ?? []) : []
-        if (resp.code !== 200) toast.error(resp.message)
-      } finally {
-        filesLoading.value = false
-      }
+      const ticket=++fileSeq;filesLoading.value=true;files.value=[];missingFiles.value=[];fileError.value="";missingError.value=""
+      try{const [resp,missing]=await Promise.all([mediaListItemFiles(itemId),mediaMissingFiles(itemId)])
+        if(disposed||ticket!==fileSeq||filesItem.value?.id!==itemId)return
+        if(resp.code===200&&Array.isArray(resp.data))files.value=resp.data;else fileError.value=resp.message||tr("list_failed")
+        if(missing.code===200&&Array.isArray(missing.data))missingFiles.value=missing.data;else missingError.value=missing.message||tr("list_failed")
+      }catch{if(!disposed&&ticket===fileSeq)fileError.value=tr("list_failed")}
+      finally{if(!disposed&&ticket===fileSeq)filesLoading.value=false}
     }
 
     function openFiles(item: MediaItem) {
+      if(loading.value||pageLocked.value)return
       filesItem.value = item
       files.value = []
       filesVisible.value = true
@@ -361,8 +388,8 @@ export default defineComponent({
     }
 
     async function toggleFileScrape(file: MediaFile, enabled: boolean) {
-      const item = filesItem.value
-      if (!item) return
+      const item=filesItem.value
+      if(!item||item.additional_read_only||item.content_protected||fileBusy.value!==null||!files.value.some(f=>f.id===file.id))return
       fileBusy.value = file.id
       try {
         const resp = await mediaSetFileScrape(item.id, file.id, enabled)
@@ -370,6 +397,7 @@ export default defineComponent({
           toast.error(resp.message || t("media.scrape_file"))
           return
         }
+        if(disposed||filesItem.value?.id!==item.id)return
         const index = files.value.findIndex((row) => row.id === file.id)
         if (index >= 0) files.value[index] = resp.data
       } finally {
@@ -384,6 +412,7 @@ export default defineComponent({
     const renameBusy = ref(false)
 
     function openRename(file: MediaFile) {
+      if(!filesItem.value||filesItem.value.additional_read_only||filesItem.value.content_protected||fileBusy.value!==null)return
       renameFile.value = file
       renameName.value = (file.path.split("/").pop() ?? "").replace(/\.[^.]+$/, "")
       renameVisible.value = true
@@ -444,6 +473,7 @@ export default defineComponent({
     const organizePlanError = ref("")
 
     function openBatchOrganize() {
+      if(loading.value||pageLocked.value)return
       const selected = items.value.filter((item) => selectedIds.value.has(item.id))
       const libraryIds = new Set(selected.map((item) => item.library_id))
       if (selected.length === 0) return
@@ -554,7 +584,19 @@ export default defineComponent({
     }
 
     // ---- 展示 ------------------------------------------------------------
+    const pageLocked=computed(()=>catalogBusy.value||batchTagOpen.value||batchEditOpen.value||filesVisible.value||scrapeDialog.value||organizeBatchOpen.value||!!pendingOrganize.value||organizeBusy.value)
     const pages = computed(() => Math.max(1, Math.ceil(total.value / PAGE_SIZE)))
+    async function repair(file:MissingMediaFile){
+      const item=filesItem.value
+      if(!item||item.additional_read_only||item.content_protected||!file.fileId||filesLoading.value)return
+      stageMediaManagement({kind:"relink",libraryId:item.library_id,fileId:file.fileId,returnTo:"/@manage/media-items"})
+      if(await router.push({name:"manage-media-import"}))clearMediaManagement()
+    }
+    async function closeBatchEdits(kind:"tag"|"edit"){
+      if(batchTagBusy.value||batchEditBusy.value)return
+      if(batchUncertain.value){await load();batchUncertain.value=false}
+      if(kind==="tag")batchTagOpen.value=false;else batchEditOpen.value=false
+    }
     const enabledFiles = computed(() => files.value.filter((f) => f.scrape_enabled !== false).length)
     const allFilesOff = computed(
       () => files.value.length > 0 && enabledFiles.value === 0,
@@ -566,6 +608,8 @@ export default defineComponent({
           return t("media.status_matched")
         case MediaItemStatus.Unmatched:
           return t("media.status_unmatched")
+        case MediaItemStatus.Candidate:
+          return t("media.review.candidate")
         case MediaItemStatus.Ignored:
           return t("media.status_ignored")
         default:
@@ -595,9 +639,9 @@ export default defineComponent({
     }
 
     return () => (
-      <div class="ol-manage-page">
+      <div class="ol-media-management ol-items-workbench">
         <div class="ol-manage-toolbar">
-          <h2 class="ol-manage-h2">{t("media.items.title")}</h2>
+          <div><h2 class="ol-manage-h2">{t("media.items.title")}</h2><p class="ol-field-help">{tr("description")}</p></div>
           <div class="ol-manage-actions">
             <UiButton size="small" onClick={() => router.push("/@manage/media")}>
               <UiIcon style={{ marginRight: "4px" }}>
@@ -605,7 +649,7 @@ export default defineComponent({
               </UiIcon>
               {t("media.items.back")}
             </UiButton>
-            <UiButton size="small" loading={loading.value} onClick={() => void load()}>
+            <UiButton size="small" aria-label={t("global.refresh")} disabled={pageLocked.value} loading={loading.value} onClick={() => void load()}>
               <UiIcon>
                 <Refresh />
               </UiIcon>
@@ -613,11 +657,15 @@ export default defineComponent({
           </div>
         </div>
 
-        <UiCard shadow="never">
+        {listNotice.value&&<UiAlert type="warning" title={listNotice.value} closable={false}/>}
+        {listError.value&&<UiAlert type="error" title={listError.value} closable={false}/>}
+        <UiCard shadow="never" class="ol-items-card">
           {/* 筛选栏：换库/换状态立刻回第一页 —— 留在第 7 页看一个只有 2 页的结果集是空页 */}
           <div class="ol-media-items-filters">
             <UiSelect
               modelValue={libraryId.value}
+              aria-label={tr("all_libraries")}
+              disabled={pageLocked.value||loading.value}
               size="small"
               style={{ width: "180px" }}
               onUpdate:modelValue={(value: number | string) => {
@@ -633,6 +681,8 @@ export default defineComponent({
 
             <UiSelect
               modelValue={status.value}
+              aria-label={tr("all_status")}
+              disabled={pageLocked.value||loading.value}
               size="small"
               style={{ width: "150px" }}
               onUpdate:modelValue={(value: number | string) => {
@@ -647,6 +697,8 @@ export default defineComponent({
 
             <UiInput
               modelValue={keyword.value}
+              aria-label={tr("keyword_placeholder")}
+              disabled={pageLocked.value}
               size="sm"
               style={{ width: "220px" }}
               placeholder={t("media.items.keyword_placeholder")}
@@ -655,7 +707,7 @@ export default defineComponent({
                 if (event.key === "Enter" && !event.isComposing) reload()
               }}
             />
-            <UiButton size="small" onClick={reload}>
+            <UiButton size="small" disabled={pageLocked.value} onClick={reload}>
               {t("media.items.search")}
             </UiButton>
             <span class="ol-field-help">
@@ -663,14 +715,17 @@ export default defineComponent({
             </span>
             {items.value.length > 0 && (
               <label class="ol-field-help" style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}>
-                <input type="checkbox" checked={allSelected.value} onChange={toggleSelectAll} />
+                <input type="checkbox" disabled={loading.value||pageLocked.value} checked={allSelected.value} onChange={toggleSelectAll} />
                 {t("media.items.select_all")}
               </label>
             )}
           </div>
 
           {/* 批量操作条：勾选条目后出现 */}
-          {!!undoToken.value && <UiButton disabled={catalogBusy.value} onClick={() => archive(true)}>撤销上次归档</UiButton>}
+          <div class="ol-review-toolbar">{!!undoToken.value && <UiButton disabled={pageLocked.value||catalogUncertain.value} onClick={() => archive(true)}>{tr("catalog_undo")}</UiButton>}
+            {catalogUncertain.value&&<><UiButton size="small" disabled={pageLocked.value||!catalogPending.value} onClick={()=>void retryCatalog()}>{tr("catalog_retry")}</UiButton><UiButton size="small" disabled={pageLocked.value} onClick={async()=>{await load();catalogUncertain.value=false;catalogPending.value=undefined;undoToken.value=""}}>{tr("catalog_stop_check")}</UiButton></>}
+            {catalogReceipt.value.length>0&&<details class="ol-catalog-receipt"><summary>{tr("catalog_done")} · {catalogReceipt.value.filter(r=>r.action==="skip").length} {tr("catalog_skip")}</summary>{catalogReceipt.value.map(r=><div class="ol-missing-row" key={r.id}><UiTag size="small" type={r.action==="skip"?"warning":"info"}>{tr("catalog_"+r.action)}</UiTag><div>#{r.id} · {r.title}</div></div>)}</details>}
+          </div>
           {selectedCount.value > 0 && (
             <div
               class="ol-media-items-batch"
@@ -679,34 +734,43 @@ export default defineComponent({
               <span class="ol-field-help">
                 {t("media.items.selected_count", { count: selectedCount.value })}
               </span>
-              <select aria-label="归档字段" value={catalogField.value} onChange={e => catalogField.value = (e.target as HTMLSelectElement).value}>
-                <option value="persons">追加演员</option><option value="studio">片商</option><option value="series">系列</option>
-              </select>
-              <input aria-label="归档名称" placeholder="名称或人物别名" value={catalogName.value} onInput={e => catalogName.value = (e.target as HTMLInputElement).value}/>
-              <label><input type="checkbox" checked={catalogCreate.value} onChange={e => catalogCreate.value = (e.target as HTMLInputElement).checked}/>新建</label>
-              <UiButton size="small" disabled={catalogBusy.value} onClick={() => archive()}>预览归档</UiButton>
-              <UiButton size="small" onClick={openBatchTags}>
+              <UiSelect aria-label={tr("catalog_field")} modelValue={catalogField.value} disabled={pageLocked.value||catalogUncertain.value} onUpdate:modelValue={(v:string)=>catalogField.value=v}>
+                <UiSelectOption value="persons" label={tr("catalog_persons")}/><UiSelectOption value="studio" label={tr("catalog_studio")}/><UiSelectOption value="series" label={tr("catalog_series")}/>
+              </UiSelect>
+              <UiInput aria-label={tr("catalog_name")} placeholder={tr("catalog_name")} modelValue={catalogName.value} disabled={pageLocked.value||catalogUncertain.value} onUpdate:modelValue={(v:string)=>catalogName.value=v}/>
+              <UiCheckbox modelValue={catalogCreate.value} disabled={pageLocked.value||catalogUncertain.value} onUpdate:modelValue={(v:boolean)=>catalogCreate.value=v}>{tr("catalog_create")}</UiCheckbox>
+              <UiButton size="small" disabled={pageLocked.value||catalogUncertain.value} onClick={() => archive()}>{tr("catalog_preview")}</UiButton>
+              <UiButton size="small" disabled={pageLocked.value||loading.value} onClick={openBatchTags}>
                 {t("media.items.batch_tags")}
               </UiButton>
-              <UiButton size="small" onClick={openBatchCorrect}>
+              <UiButton size="small" disabled={pageLocked.value||loading.value} onClick={openBatchCorrect}>
                 {t("media.items.batch_edit")}
               </UiButton>
-              <UiButton size="small" onClick={openBatchOrganize}>
+              <UiButton size="small" disabled={pageLocked.value||loading.value} onClick={openBatchOrganize}>
                 {t("media.organize_batch.button")}
               </UiButton>
-              <UiButton size="small" text={true} onClick={clearSelection}>
+              <UiButton size="small" text={true} disabled={pageLocked.value} onClick={clearSelection}>
                 {t("media.items.clear_selection")}
               </UiButton>
             </div>
           )}
 
-          <VexTable data={items.value} size="small" style={{ width: "100%" }} v-loading={loading.value}>
+          {isPhone.value?<div class="ol-items-mobile-list" aria-busy={loading.value}>
+            {items.value.map(row=><div key={row.id} class={["ol-items-mobile-row",selectedIds.value.has(row.id)&&"is-selected"]}>
+              <UiCheckbox aria-label={row.title} modelValue={selectedIds.value.has(row.id)} disabled={pageLocked.value||loading.value||!!row.additional_read_only||!!row.content_protected} onUpdate:modelValue={()=>toggleSelect(row.id)}/>
+              <div><strong>{row.title}</strong><p class="ol-field-help">{row.directory_path}</p><span class="ol-field-help">{libraryName.value.get(row.library_id)??"#"+row.library_id} · {providerLabel(row)}</span></div>
+              <UiTag type={statusType(row.status)} size="small">{statusLabel(row.status)}</UiTag>
+              <div class="ol-library-actions"><UiButton size="small" disabled={pageLocked.value||loading.value||!!row.additional_read_only||!!row.content_protected} onClick={()=>openScrape(row)}>{tr("action_scrape")}</UiButton><UiButton size="small" disabled={pageLocked.value||loading.value} onClick={()=>openFiles(row)}>{tr("action_files")}</UiButton></div>
+            </div>)}
+            {!items.value.length&&<div class="ol-library-empty">{loading.value?t("global.loading"):listError.value?tr("list_failed"):tr("empty_list")}</div>}
+          </div>:<VexTable data={items.value} size="small" style={{ width: "100%" }} v-loading={loading.value}>
             <VexColumn label="" width={40}>
               {{
                 default: ({ row }: { row: MediaItem }) => (
                   <input
                     type="checkbox"
                     checked={selectedIds.value.has(row.id)}
+                    disabled={pageLocked.value||loading.value||!!row.additional_read_only||!!row.content_protected}
                     onChange={() => toggleSelect(row.id)}
                     aria-label={row.title}
                   />
@@ -772,6 +836,8 @@ export default defineComponent({
                         size="small"
                         text={true}
                         type="primary"
+                        aria-label={tr("action_scrape")}
+                        disabled={pageLocked.value||loading.value||!!row.additional_read_only||!!row.content_protected}
                         onClick={() => openScrape(row)}
                       >
                         <UiIcon>
@@ -780,7 +846,7 @@ export default defineComponent({
                       </UiButton>
                     </span>
                     <span title={t("media.items.action_files")}>
-                      <UiButton size="small" text={true} onClick={() => openFiles(row)}>
+                      <UiButton size="small" text={true} aria-label={tr("action_files")} disabled={pageLocked.value||loading.value} onClick={() => openFiles(row)}>
                         <UiIcon>
                           <Film />
                         </UiIcon>
@@ -790,12 +856,12 @@ export default defineComponent({
                 ),
               }}
             </VexColumn>
-          </VexTable>
+          </VexTable>}
 
-          <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px", marginTop: "12px" }}>
+          <div class="ol-review-toolbar">
             <UiButton
               size="small"
-              disabled={page.value <= 1}
+              disabled={page.value <= 1||pageLocked.value||loading.value}
               onClick={() => {
                 page.value -= 1
                 void load()
@@ -808,7 +874,7 @@ export default defineComponent({
             </span>
             <UiButton
               size="small"
-              disabled={page.value >= pages.value}
+              disabled={page.value >= pages.value||pageLocked.value||loading.value}
               onClick={() => {
                 page.value += 1
                 void load()
@@ -823,7 +889,7 @@ export default defineComponent({
         <UiDialog open={filesVisible.value} onOpenChange={(open: boolean) => (filesVisible.value = open)}>
           <UiDialogPortal>
             <UiDialogBackdrop />
-            <UiDialogPopup style={{ "--ui-dialog-width": "960px" }}>
+            <UiDialogPopup class="ol-items-popup" style={{ "--ui-dialog-width": "960px" }}>
               <UiDialogHeader>
                 <UiDialogTitle>
                   {t("media.items.files_title", { name: filesItem.value?.title ?? "" })}
@@ -832,11 +898,14 @@ export default defineComponent({
               <UiDialogBody>
                 <div class="ol-dialog-stack">
                   <div class="ol-dialog-hint">{t("media.items.files_hint")}</div>
+                  {fileError.value&&<UiAlert type="error" title={fileError.value} closable={false}/>}
+                  {missingError.value&&<UiAlert type="warning" title={missingError.value} closable={false}/>}
+                  {missingFiles.value.length>0&&<section class="ol-review-card"><h3>{t("media.flow.review")}</h3><p class="ol-field-help">{tr("repair_hint")}</p>{missingFiles.value.map((f,i)=><div key={f.fileId??i} class="ol-missing-row"><div><strong>{f.name}</strong><p class="ol-field-help">{f.disposition||""} · {(f.reasons??[]).map(r=>t("media.retention."+r)).join(" · ")}</p></div><UiButton size="small" disabled={!f.fileId||filesLoading.value||!!filesItem.value?.additional_read_only||!!filesItem.value?.content_protected} onClick={()=>void repair(f)}>{t("media.flow.relink")}</UiButton></div>)}</section>}
                   {allFilesOff.value ? (
                     <div class="ol-scrape-source-warn">{t("media.items.all_files_off")}</div>
                   ) : null}
 
-                  <VexTable data={files.value} size="small" style={{ width: "100%" }} v-loading={filesLoading.value}>
+                  {isPhone.value?<div class="ol-items-mobile-list">{files.value.map(f=><div key={f.id} class="ol-items-mobile-row"><div><strong>{f.path.split("/").pop()}</strong><p class="ol-field-help">{f.path}</p><p class="ol-field-help">{formatDuration(f.duration_seconds)} · {f.resolution||"—"} · {humanSize(f.size)}</p></div><UiSwitch aria-label={t("media.scrape_file")} modelValue={f.scrape_enabled!==false} disabled={fileBusy.value!==null||!!filesItem.value?.additional_read_only||!!filesItem.value?.content_protected} onUpdate:modelValue={(v:boolean)=>void toggleFileScrape(f,v)}/><div class="ol-library-actions"><UiButton size="small" disabled={!!filesItem.value?.additional_read_only||!!filesItem.value?.content_protected} onClick={()=>filesItem.value&&openScrape(filesItem.value,f)}>{t("media.scrape_file_run")}</UiButton><UiButton size="small" disabled={!!filesItem.value?.additional_read_only||!!filesItem.value?.content_protected} onClick={()=>openRename(f)}>{tr("rename")}</UiButton></div></div>)}</div>:<VexTable data={files.value} size="small" style={{ width: "100%" }} v-loading={filesLoading.value}>
                     <VexColumn label={t("media.items.col_file")} minWidth={240}>
                       {{
                         default: ({ row }: { row: MediaFile }) => (
@@ -861,7 +930,7 @@ export default defineComponent({
                         default: ({ row }: { row: MediaFile }) => (
                           <UiSwitch
                             modelValue={row.scrape_enabled !== false}
-                            disabled={fileBusy.value === row.id}
+                            disabled={fileBusy.value!==null||!!filesItem.value?.additional_read_only||!!filesItem.value?.content_protected}
                             onUpdate:modelValue={(value: boolean | string | number) =>
                               void toggleFileScrape(row, !!value)
                             }
@@ -878,19 +947,20 @@ export default defineComponent({
                                 size="small"
                                 text={true}
                                 type="primary"
+                                disabled={!!filesItem.value?.additional_read_only||!!filesItem.value?.content_protected}
                                 onClick={() => filesItem.value && openScrape(filesItem.value, row)}
                               >
                                 {t("media.scrape_file_run")}
                               </UiButton>
                             </span>
-                            <UiButton size="small" text={true} onClick={() => openRename(row)}>
+                            <UiButton size="small" text={true} disabled={!!filesItem.value?.additional_read_only||!!filesItem.value?.content_protected} onClick={() => openRename(row)}>
                               {t("media.items.rename")}
                             </UiButton>
                           </div>
                         ),
                       }}
                     </VexColumn>
-                  </VexTable>
+                  </VexTable>}
 
                   {files.value.length === 0 && !filesLoading.value ? (
                     <div class="ol-muted" style={{ padding: "12px 0", textAlign: "center" }}>
@@ -946,7 +1016,7 @@ export default defineComponent({
         </UiDialog>
 
         {/* 批量标签：加/减标签同时应用到所有选中条目，其余标签保持不动 */}
-        <UiDialog open={batchTagOpen.value} onOpenChange={(open: boolean) => (batchTagOpen.value = open)}>
+        <UiDialog open={batchTagOpen.value} onOpenChange={(open:boolean)=>{if(!open)void closeBatchEdits("tag")}}>
           <UiDialogPortal>
             <UiDialogBackdrop />
             <UiDialogPopup style={{ "--ui-dialog-width": "460px" }}>
@@ -956,8 +1026,9 @@ export default defineComponent({
               <UiDialogBody>
                 <div class="ol-dialog-stack">
                   <div class="ol-dialog-hint">
-                    {t("media.items.batch_tags_hint", { count: selectedCount.value })}
+                    {t("media.items.batch_tags_hint", { count: batchTargetIds.value.length })}
                   </div>
+                  {batchUncertain.value&&<UiAlert type="warning" title={tr("batch_unknown")} closable={false}/>}
                   <UiInput
                     modelValue={batchAddTags.value}
                     placeholder={t("media.items.batch_add_tags")}
@@ -974,7 +1045,7 @@ export default defineComponent({
                 <UiDialogClose asChild>
                   <UiButton>{t("global.close")}</UiButton>
                 </UiDialogClose>
-                <UiButton loading={batchTagBusy.value} onClick={() => void submitBatchTags()}>
+                <UiButton loading={batchTagBusy.value} disabled={batchUncertain.value} onClick={() => void submitBatchTags()}>
                   {t("media.items.batch_apply")}
                 </UiButton>
               </UiDialogFooter>
@@ -983,7 +1054,7 @@ export default defineComponent({
         </UiDialog>
 
         {/* 批量修改：留空的字段不改，其余应用到所有选中条目（字段所有权记为 manual） */}
-        <UiDialog open={batchEditOpen.value} onOpenChange={(open: boolean) => (batchEditOpen.value = open)}>
+        <UiDialog open={batchEditOpen.value} onOpenChange={(open:boolean)=>{if(!open)void closeBatchEdits("edit")}}>
           <UiDialogPortal>
             <UiDialogBackdrop />
             <UiDialogPopup style={{ "--ui-dialog-width": "460px" }}>
@@ -993,8 +1064,9 @@ export default defineComponent({
               <UiDialogBody>
                 <div class="ol-dialog-stack">
                   <div class="ol-dialog-hint">
-                    {t("media.items.batch_edit_hint", { count: selectedCount.value })}
+                    {t("media.items.batch_edit_hint", { count: batchTargetIds.value.length })}
                   </div>
+                  {batchUncertain.value&&<UiAlert type="warning" title={tr("batch_unknown")} closable={false}/>}
                   <UiInput
                     modelValue={batchTitle.value}
                     placeholder={t("media.items.batch_title")}
@@ -1021,7 +1093,7 @@ export default defineComponent({
                 <UiDialogClose asChild>
                   <UiButton>{t("global.close")}</UiButton>
                 </UiDialogClose>
-                <UiButton loading={batchEditBusy.value} onClick={() => void submitBatchCorrect()}>
+                <UiButton loading={batchEditBusy.value} disabled={batchUncertain.value} onClick={() => void submitBatchCorrect()}>
                   {t("media.items.batch_apply")}
                 </UiButton>
               </UiDialogFooter>
