@@ -149,6 +149,25 @@ public sealed class MediaContentPublicationTests
         if(process.ExitCode!=0)throw new InvalidOperationException("Edge transcode fixture failed: "+error);
     }
 
+    private static async Task RunHlsEdgeAsync(HttpClient client,long item,long file,string mode,long playlist=0)
+    {
+        var script=Environment.GetEnvironmentVariable("OPENLIST_HLS_EDGE_SCRIPT");
+        if(string.IsNullOrWhiteSpace(script))return;
+        var address=client.BaseAddress!;
+        if(!address.IsLoopback||address.Port==5244||!File.Exists(script))throw new InvalidOperationException("invalid isolated browser fixture");
+        var psi=new System.Diagnostics.ProcessStartInfo("node"){UseShellExecute=false,CreateNoWindow=true,
+            WorkingDirectory=Path.GetDirectoryName(script)!,RedirectStandardOutput=true,RedirectStandardError=true};
+        foreach(var arg in new[]{script,address.GetLeftPart(UriPartial.Authority),item.ToString(),file.ToString(),mode,playlist.ToString()})psi.ArgumentList.Add(arg);
+        psi.Environment["OPENLIST_HLS_EDGE_TOKEN"]=client.DefaultRequestHeaders.TryGetValues("Authorization",out var tokens)?tokens.Single():"";
+        using var process=System.Diagnostics.Process.Start(psi)??throw new InvalidOperationException("Edge runner unavailable");
+        var stdout=process.StandardOutput.ReadToEndAsync();var stderr=process.StandardError.ReadToEndAsync();
+        using var timeout=new CancellationTokenSource(TimeSpan.FromMinutes(6));
+        try{await process.WaitForExitAsync(timeout.Token);}
+        catch(OperationCanceledException){if(!process.HasExited)process.Kill(entireProcessTree:true);throw;}
+        Console.WriteLine(await stdout);var error=await stderr;
+        if(process.ExitCode!=0)throw new InvalidOperationException("Edge HLS fixture failed: "+error);
+    }
+
     private static byte[] SpriteFixture()
     {
         using var resource=typeof(MediaContentPublicationTests).Assembly.GetManifestResourceStream("OpenList.Tests.Fixtures.SpriteSynthetic.mp4")!;
@@ -507,6 +526,164 @@ public sealed class MediaContentPublicationTests
             await db.SaveChangesAsync();await scope.ServiceProvider.GetRequiredService<MountService>().LoadAsync(storage);
         }
         await Read(fourth,HttpStatusCode.NotFound);await Deny(owner,Target("allowed"));
+    }
+
+    [Test]
+    public async Task Experimental_Protected_Hls_Manifest_Segments_And_Exact_Revocation()
+    {
+        await using var factory=new TestWebAppFactory(contentRuntime:true,testServices:s=>s.AddSingleton(new GlobalTokenEpoch(null)));
+        factory.UseKestrel(k=>k.Listen(IPAddress.Loopback,0));
+        using var owner=factory.CreateClient();using var other=factory.CreateClient();using var guest=factory.CreateClient();
+        await Assert.That(guest.BaseAddress!.IsLoopback&&guest.BaseAddress.Port!=5244).IsTrue();
+        await factory.SeedStorageAsync();
+        var ffmpeg=Environment.GetEnvironmentVariable("OPENLIST_PROTECTED_TRANSCODE_FFMPEG")??FindSpriteFfmpeg();
+        if(!string.IsNullOrEmpty(ffmpeg))
+        {
+            await factory.SetSettingAsync("transcode_ffmpeg_path",ffmpeg);
+            await factory.Services.GetRequiredService<OpenList.Infrastructure.Transcode.TranscodeOptionsProvider>().RefreshAsync();
+        }
+        var fixture=Environment.GetEnvironmentVariable("OPENLIST_PROTECTED_HLS_SOURCE");
+        var source=string.IsNullOrWhiteSpace(fixture)?SpriteFixture():File.ReadAllBytes(fixture);
+        var profile=LibraryRootDraftEndpoints.DescribeProtectedTranscodeInput(source,hls:true);
+        await Assert.That(profile).IsNotNull();
+        await factory.WriteFileAsync("primary/allowed.mp4",source);
+        var password=Guid.NewGuid().ToString("N");
+        await factory.SeedUserAsync("hlsOwner",password);await factory.SeedUserAsync("hlsOther",password);
+        await Login(owner,"hlsOwner",password);await Login(other,"hlsOther",password);
+        var lib=await CreateAndScan(owner,"/test/primary");long actor,item,file;
+        await using(var scope=factory.Services.CreateAsyncScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            actor=await db.Users.Where(u=>u.Username=="hlsOwner").Select(u=>u.Id).SingleAsync();
+            var row=await db.MediaFiles.IgnoreQueryFilters().SingleAsync();item=row.ItemId;file=row.Id;
+        }
+        await Save(owner,"media/manage/content-grade/libraries/"+lib,new{expectedRevision=0,scope="library",grade="ordinary",visibility="public",review="approved"});
+        await Freeze(factory,owner,lib,1,actor,transport:true);
+        var dto=(await Api(owner,"media/items/"+item+"/files"))[0];
+        await Assert.That(dto.GetProperty("published_hls_available").GetBoolean()).IsTrue();
+        await Assert.That((await Api(guest,"media/items/"+item+"/files"))[0].GetProperty("published_hls_available").GetBoolean()).IsFalse();
+        if(profile!.Seconds>60)await Assert.That(dto.GetProperty("published_transcode_available").GetBoolean()).IsFalse();
+        const string prefix="/api/media/playback/protected";
+        var target=new{itemId=item,fileId=file};
+        using(var r=await guest.PostAsJsonAsync(prefix+"/hls",target))await Assert.That(r.StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
+        // Public items are visible to guests, but issuing generated playback
+        // always requires a login. Additional-root owner restrictions are tested separately.
+        if(string.IsNullOrEmpty(ffmpeg)||!File.Exists(ffmpeg))return;
+        if(profile.Seconds>60)
+        {
+            await RunHlsEdgeAsync(owner,item,file,"owner");
+            await RunHlsEdgeAsync(guest,item,file,"guest");
+        }
+        using var issue=await owner.PostAsJsonAsync(prefix+"/hls",target);
+        await Assert.That(issue.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        var playlist=(await issue.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("data").GetProperty("url").GetString()!;
+        await Assert.That(playlist.StartsWith(prefix+"/hls/index.m3u8?grant=")).IsTrue();
+        var token=playlist.Split('=')[1];
+        using(var denied=await other.PostAsJsonAsync(prefix+"/revoke",new{token}))
+            await Assert.That(denied.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+        using(var busy=await owner.PostAsJsonAsync(prefix+"/hls",target))
+            await Assert.That(busy.StatusCode).IsEqualTo(HttpStatusCode.TooManyRequests);
+        using var playlistResponse=await guest.GetAsync(playlist);
+        await Assert.That(playlistResponse.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        await Assert.That(playlistResponse.Headers.CacheControl!.NoStore).IsTrue();
+        await Assert.That(playlistResponse.Content.Headers.ContentType!.MediaType).IsEqualTo("application/vnd.apple.mpegurl");
+        var m3u8=await playlistResponse.Content.ReadAsStringAsync();
+        using(var cross=new HttpRequestMessage(HttpMethod.Get,playlist))
+        {
+            cross.Headers.TryAddWithoutValidation("Origin","https://invalid.example");
+            using var denied=await guest.SendAsync(cross);
+            await Assert.That(denied.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+            await Assert.That(denied.Headers.Contains("Access-Control-Allow-Origin")).IsFalse();
+        }
+        using(var withJwt=await owner.GetAsync(playlist))await Assert.That(withJwt.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+        using(var rangePlaylist=new HttpRequestMessage(HttpMethod.Get,playlist))
+        {
+            rangePlaylist.Headers.Range=new System.Net.Http.Headers.RangeHeaderValue(0,1);
+            using var denied=await guest.SendAsync(rangePlaylist);
+            await Assert.That(denied.StatusCode).IsEqualTo(HttpStatusCode.RequestedRangeNotSatisfiable);
+        }
+        await Assert.That(m3u8.Contains("#EXT-X-INDEPENDENT-SEGMENTS")).IsTrue();
+        await Assert.That(m3u8.Contains("#EXT-X-MAP:URI=\"init.mp4?grant="+token+"\"")).IsTrue();
+        var parts=m3u8.Split('\n').Where(l=>l.StartsWith("s",StringComparison.Ordinal)&&l.Contains(".m4s?grant=")).ToArray();
+        await Assert.That(parts.Length>1&&parts.Length<=46).IsTrue();
+        var duration=m3u8.Split('\n').Where(l=>l.StartsWith("#EXTINF:",StringComparison.Ordinal))
+            .Sum(l=>double.Parse(l[8..].TrimEnd(','),System.Globalization.CultureInfo.InvariantCulture));
+        await Assert.That(Math.Abs(duration-profile.Seconds)<=0.5).IsTrue();
+        string init=prefix+"/hls/init.mp4?grant="+token;
+        using var initial=await guest.GetAsync(init);await Assert.That(initial.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        var initBytes=await initial.Content.ReadAsByteArrayAsync();
+        await Assert.That(initBytes.AsSpan(4,4).SequenceEqual("ftyp"u8)).IsTrue();
+        using(var req=new HttpRequestMessage(HttpMethod.Head,init))
+        {
+            using var head=await guest.SendAsync(req);await Assert.That(head.StatusCode).IsEqualTo(HttpStatusCode.OK);
+            await Assert.That(head.Content.Headers.ContentLength).IsEqualTo((long)initBytes.Length);
+            await Assert.That((await head.Content.ReadAsByteArrayAsync()).Length).IsEqualTo(0);
+            await Assert.That(head.Headers.CacheControl!.NoStore).IsTrue();
+        }
+        // Real players fetch the initialization and the first segment
+        // simultaneously. Both exact read snapshots must succeed on Windows.
+        using(var initParallel=new HttpRequestMessage(HttpMethod.Get,init))
+        using(var firstParallel=new HttpRequestMessage(HttpMethod.Get,prefix+"/hls/"+parts[0]))
+        {
+            var parallel=await Task.WhenAll(guest.SendAsync(initParallel),guest.SendAsync(firstParallel));
+            foreach(var response in parallel)
+                using(response)await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        }
+        foreach(var part in parts)
+        {
+            using var segment=await guest.GetAsync(prefix+"/hls/"+part);
+            await Assert.That(segment.StatusCode).IsEqualTo(HttpStatusCode.OK);
+            await Assert.That(segment.Headers.CacheControl!.NoStore).IsTrue();
+            var data=await segment.Content.ReadAsByteArrayAsync();
+            await Assert.That(data.AsSpan(4,4).SequenceEqual("moof"u8)).IsTrue();
+        }
+        foreach(var invalid in new[]{prefix+"/transcode-stream?grant="+token,prefix+"/direct-stream?grant="+token,
+            prefix+"/hls/s000.m4s?grant="+token,prefix+"/hls/s999.m4s?grant="+token,playlist+"&file_id="+file,playlist+"&_r=1"})
+        {
+            using var denied=await guest.GetAsync(invalid);await Assert.That(denied.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+        }
+        using(var request=new HttpRequestMessage(HttpMethod.Get,prefix+"/hls/"+parts[0]))
+        {
+            request.Headers.Range=new System.Net.Http.Headers.RangeHeaderValue(0,15);
+            using var range=await guest.SendAsync(request);await Assert.That(range.StatusCode).IsEqualTo(HttpStatusCode.PartialContent);
+            await Assert.That((await range.Content.ReadAsByteArrayAsync()).Length).IsEqualTo(16);
+        }
+        // Decode the complete real Kestrel HLS VOD using only its isolated
+        // synthetic session capability. The test decoder receives no login JWT.
+        if(!string.IsNullOrWhiteSpace(fixture))
+        {
+            var psi=new System.Diagnostics.ProcessStartInfo(ffmpeg){UseShellExecute=false,CreateNoWindow=true,
+                RedirectStandardOutput=true,RedirectStandardError=true};
+            // FFmpeg must not route the isolated localhost test via a proxy;
+            // manifests are not byte-range resources, unlike media fragments.
+            foreach(var key in new[]{"http_proxy","HTTP_PROXY","https_proxy","HTTPS_PROXY","all_proxy","ALL_PROXY"})
+                psi.Environment.Remove(key);
+            psi.Environment["NO_PROXY"]="127.0.0.1,localhost";
+            foreach(var arg in new[]{"-hide_banner","-v","error","-nostdin","-protocol_whitelist","http,tcp,pipe",
+                "-seekable","0","-allowed_extensions","mp4,m4s,m3u8","-i",new Uri(guest.BaseAddress!,playlist).AbsoluteUri,
+                "-map","0:v:0","-progress","pipe:1","-f","null","-"})psi.ArgumentList.Add(arg);
+            using var decoder=System.Diagnostics.Process.Start(psi)!;
+            var stdout=decoder.StandardOutput.ReadToEndAsync();var stderr=decoder.StandardError.ReadToEndAsync();
+            using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            try{await decoder.WaitForExitAsync(timeout.Token);}
+            catch(OperationCanceledException){if(!decoder.HasExited)decoder.Kill(entireProcessTree:true);throw;}
+            var decoded=await stdout;var error=await stderr;
+            if(decoder.ExitCode!=0)throw new InvalidOperationException("isolated HLS decoder: "+error.Replace(token,"<redacted>",StringComparison.Ordinal));
+            var frameLines=decoded.Split('\n').Where(l=>l.StartsWith("frame=",StringComparison.Ordinal)).ToArray();
+            await Assert.That(frameLines.Length>0&&decoded.Contains("progress=end",StringComparison.Ordinal)).IsTrue();
+            int frameCount=int.Parse(frameLines[^1][6..].Trim(),System.Globalization.CultureInfo.InvariantCulture);
+            await Assert.That(frameCount>=1700).IsTrue();
+            if(Math.Abs(profile.Seconds-70)<=0.1)await Assert.That(frameCount).IsEqualTo(1750);
+            var report=Environment.GetEnvironmentVariable("OPENLIST_PROTECTED_HLS_FFMPEG_REPORT");
+            if(!string.IsNullOrWhiteSpace(report))
+                await File.WriteAllTextAsync(report,JsonSerializer.Serialize(new{source_seconds=profile.Seconds,segments=parts.Length,decoded_frames=frameCount}));
+            Console.WriteLine($"Actual protected HLS VOD decoded {frameCount} frames.");
+        }
+        var path=factory.ResolvePath("primary/allowed.mp4");var stamp=File.GetLastWriteTimeUtc(path);
+        var changed=source.ToArray();changed[^1]^=1;File.WriteAllBytes(path,changed);File.SetLastWriteTimeUtc(path,stamp);
+        using(var denied=await guest.GetAsync(prefix+"/hls/"+parts[0]))await Assert.That(denied.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+        File.WriteAllBytes(path,source);File.SetLastWriteTimeUtc(path,stamp);
+        using(var denied=await guest.GetAsync(playlist))await Assert.That(denied.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
     }
 
     [Test]
@@ -1334,7 +1511,10 @@ public sealed class MediaContentPublicationTests
             await factory.SetSettingAsync("thumb_video_enable","true");
             if(spriteFfmpeg!=null)await factory.SetSettingAsync("thumb_ffmpeg_path",spriteFfmpeg);
         }
-        var extraVideo=TrackVideo(SpriteFixture());
+        var hlsPrivateSource=Environment.GetEnvironmentVariable("OPENLIST_PROTECTED_HLS_PRIVATE_SOURCE");
+        bool hlsLongFixture=spriteFixture&&!string.IsNullOrWhiteSpace(hlsPrivateSource);
+        var extraVideo=hlsLongFixture?File.ReadAllBytes(hlsPrivateSource!):TrackVideo(SpriteFixture());
+        if(hlsLongFixture)await Assert.That(LibraryRootDraftEndpoints.DescribeProtectedTranscodeInput(extraVideo,hls:true)!.Seconds>60).IsTrue();
         await factory.WriteFileAsync("extra/additional.mp4",extraVideo);
         var track=System.Text.Encoding.UTF8.GetBytes("1\n00:00:01,000 --> 00:00:02,000\nPrivate\n");
         await factory.WriteFileAsync("extra/additional.srt",track);
@@ -1374,7 +1554,7 @@ public sealed class MediaContentPublicationTests
             if(spriteFixture)
             {
                 var sourceFile=await db.MediaFiles.IgnoreQueryFilters().SingleAsync(f=>f.ItemId==source.Id);
-                sourceFile.DurationSeconds=10;
+                sourceFile.DurationSeconds=hlsLongFixture?70:10;
             }
             source.PosterPath="/test/extra/additional-poster.png";
             source.BackdropPath="/test/primary/main-fanart.png"; // cross-root pointer must never authorize
@@ -1490,12 +1670,13 @@ public sealed class MediaContentPublicationTests
                 await Assert.That(bitmap.Width).IsEqualTo(1600);await Assert.That(bitmap.Height).IsEqualTo(900);
             }
         }
-        string? extraGrant=null,extraTranscodeGrant=null;
+        string? extraGrant=null,extraTranscodeGrant=null,extraHlsGrant=null;
         if(spriteFixture)
         {
             var dto=(await Api(owner,"media/items/"+extra+"/files"))[0];
             await Assert.That(dto.GetProperty("published_transport_available").GetBoolean()).IsTrue();
-            await Assert.That(dto.GetProperty("published_transcode_available").GetBoolean()).IsTrue();
+            await Assert.That(dto.GetProperty("published_transcode_available").GetBoolean()).IsEqualTo(!hlsLongFixture);
+            await Assert.That(dto.GetProperty("published_hls_available").GetBoolean()).IsTrue();
             var target=new{itemId=extra,fileId=extraFile};
             const string grantPrefix="/api/media/playback/protected";
             using(var issue=await owner.PostAsJsonAsync(grantPrefix+"/direct",target))
@@ -1515,9 +1696,18 @@ public sealed class MediaContentPublicationTests
                 await Assert.That(denied.StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
             if(spriteFfmpeg!=null)
             {
-                await RunTranscodeEdgeAsync(owner,extra,extraFile,"owner");
-                await RunTranscodeEdgeAsync(other,extra,extraFile,"denied");
-                await RunTranscodeEdgeAsync(guest,extra,extraFile,"denied");
+                if(hlsLongFixture)
+                {
+                    await RunHlsEdgeAsync(owner,extra,extraFile,"owner");
+                    await RunHlsEdgeAsync(other,extra,extraFile,"denied");
+                    await RunHlsEdgeAsync(guest,extra,extraFile,"denied");
+                }
+                else
+                {
+                    await RunTranscodeEdgeAsync(owner,extra,extraFile,"owner");
+                    await RunTranscodeEdgeAsync(other,extra,extraFile,"denied");
+                    await RunTranscodeEdgeAsync(guest,extra,extraFile,"denied");
+                }
             }
             await RunTransportEdgeAsync(owner,extra,extraFile,"owner");
             await RunTransportEdgeAsync(other,extra,extraFile,"denied");
@@ -1550,8 +1740,10 @@ public sealed class MediaContentPublicationTests
         if(spriteFixture)await RunTransportEdgeAsync(owner,extra,extraFile,"playlist",playlist);
         if(spriteFixture&&spriteFfmpeg!=null)
         {
-            await RunTranscodeEdgeAsync(owner,extra,extraFile,"playlist",playlist);
-            const string transcodePrefix="/api/media/playback/protected/transcode";
+            if(hlsLongFixture)await RunHlsEdgeAsync(owner,extra,extraFile,"playlist",playlist);
+            else await RunTranscodeEdgeAsync(owner,extra,extraFile,"playlist",playlist);
+            const string playbackPrefix="/api/media/playback/protected";
+            var transcodePrefix=playbackPrefix+(hlsLongFixture?"/hls":"/transcode");
             var target=new{itemId=extra,fileId=extraFile};
             using(var response=await other.PostAsJsonAsync(transcodePrefix,target))
                 await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
@@ -1560,10 +1752,22 @@ public sealed class MediaContentPublicationTests
             using(var issue=await owner.PostAsJsonAsync(transcodePrefix,target))
             {
                 await Assert.That(issue.StatusCode).IsEqualTo(HttpStatusCode.OK);
-                extraTranscodeGrant=(await issue.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("data").GetProperty("url").GetString()!;
+                var generatedUrl=(await issue.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("data").GetProperty("url").GetString()!;
+                if(hlsLongFixture)extraHlsGrant=generatedUrl;else extraTranscodeGrant=generatedUrl;
             }
-            using(var link=await guest.GetAsync(extraTranscodeGrant))
+            if(hlsLongFixture)
             {
+                using var listResponse=await guest.GetAsync(extraHlsGrant);
+                await Assert.That(listResponse.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                await Assert.That(listResponse.Headers.CacheControl!.NoStore).IsTrue();
+                var first=(await listResponse.Content.ReadAsStringAsync()).Split('\n').Single(l=>l.StartsWith("s0.m4s?grant="));
+                using var segment=await guest.GetAsync(playbackPrefix+"/hls/"+first);
+                await Assert.That(segment.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                await Assert.That((await segment.Content.ReadAsByteArrayAsync()).AsSpan(4,4).SequenceEqual("moof"u8)).IsTrue();
+            }
+            else
+            {
+                using var link=await guest.GetAsync(extraTranscodeGrant);
                 await Assert.That(link.StatusCode).IsEqualTo(HttpStatusCode.OK);
                 await Assert.That(link.Headers.CacheControl!.NoStore).IsTrue();
                 await Assert.That(LibraryRootDraftEndpoints.IsProtectedTranscodeFragment(await link.Content.ReadAsByteArrayAsync())).IsTrue();
@@ -1596,6 +1800,11 @@ public sealed class MediaContentPublicationTests
         if(extraTranscodeGrant!=null)
         {
             using var denied=await guest.GetAsync(extraTranscodeGrant);
+            await Assert.That(denied.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+        }
+        if(extraHlsGrant!=null)
+        {
+            using var denied=await guest.GetAsync(extraHlsGrant);
             await Assert.That(denied.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
         }
         await CheckExtraSprite(owner,HttpStatusCode.NotFound);
@@ -1641,6 +1850,11 @@ public sealed class MediaContentPublicationTests
         if(extraTranscodeGrant!=null)
         {
             using var denied=await guest.GetAsync(extraTranscodeGrant);
+            await Assert.That(denied.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+        }
+        if(extraHlsGrant!=null)
+        {
+            using var denied=await guest.GetAsync(extraHlsGrant);
             await Assert.That(denied.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
         }
         await CheckExtraImage(owner,HttpStatusCode.NotFound);
@@ -1917,7 +2131,11 @@ public sealed class MediaContentPublicationTests
             await Assert.That(denied.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
         using(var denied=await owner.PostAsJsonAsync("/api/media/playback/protected/transcode",new{itemId=item,fileId=file}))
             await Assert.That(denied.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
-        await Assert.That((await Api(owner,"media/items/"+item+"/files"))[0].TryGetProperty("published_transcode_available",out _)).IsFalse();
+        using(var denied=await owner.PostAsJsonAsync("/api/media/playback/protected/hls",new{itemId=item,fileId=file}))
+            await Assert.That(denied.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+        var legacyFile=(await Api(owner,"media/items/"+item+"/files"))[0];
+        await Assert.That(legacyFile.TryGetProperty("published_transcode_available",out _)).IsFalse();
+        await Assert.That(legacyFile.TryGetProperty("published_hls_available",out _)).IsFalse();
         using(var image=await guest.GetAsync("/api/media/items/"+item+"/image"))
         {
             await Assert.That(image.StatusCode).IsEqualTo(HttpStatusCode.OK);

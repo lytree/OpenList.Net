@@ -376,3 +376,13 @@ M2d-1 随 v0.18.0 正式发布（CI 2/2、Release 19/19、14 个发行包与各�
 - 41B1是60秒/32MiB源/16MiB生成物的单受保护 fMP4 档位，不是所有媒体/HLS方案。41B2继续真正安全HLS分片中短视频，长/大文件须进一步证明当前文件身份/流式hash/绝对资源预算。
 
 验收（2026-12-31）：Windows 40 类378/378（授权store5/5、转码helper3/3、真实SQLite/Kestrel出版11/11），双EF无待迁移；Web94文件648/648、TS/生产build。最终真实Edge 28/28（390/1440 × 明暗 × 主根owner/游客/超短片范围拒绝、私有附加根owner/他人和游客拒绝、片单），实际切换保持位置/暂停/1.25倍速、显式回原画/授权撤销及错误回退，无外链/通用JWT/溢出/JS错误；另重复41A直链与mpv Edge24/24。单独正常1倍速实测12个正向播放场景累计157个解码帧、0新增丢帧；1.25倍速压力场景205个解码帧、18丢帧（未将其宣称零掉帧）。合成320×180 H264 29.97fps top-field-first + 静音AAC，Windows真实FFmpeg受控Kestrel输出59.94fps逐行、FFprobe逐帧180个interlaced_frame=0保留音轨。Linux准确WIP build0 errors/26既有warn，真实PG17.12 20/20 + 迁移/接管/持久4/4；新主库1份transport清单、1条可转码证据；私有附加根备份恢复1条保留证据但pilot启用0、旧能力失效；55438关闭。上述性能仅合成短片测量，非所有实际视频承诺。正式gate仍false、未推送/发版/替换正式5244或操作真实媒体。
+
+### M2d-12B2：受控 HLS VOD 分片与中短视频（内部实验）
+
+- 继续使用transport首次冻结的确切 AVC/AAC fast-start MP4源证据，新增独立 HlsEligible 标记（旧清单默认 false、不可自动补录），明确时长0.1–180秒、单文件≤32MiB、≤4096/16M像素、视频样本≤10800、单视频/至多单AAC音轨、完整时钟及内容SHA；当前 Local 挂载必须开启转码。逐文件 `published_hls_available` 仅作界面提示。60秒内已具备B1证据仍优先单档 fMP4，不强制切换。
+- 固定 FFmpeg 管线经过受控内存字节和pipe协议，不接受调用者路径/URL/选项，单线程、bwdif反交错、≤640×640固定档、90秒/64MiB单分配/16MiB输出限制，固定4秒关键帧目标、禁 scene cut。对生成物所有轨道/fragment tfhd、tfdt、trun、完整mdat字节覆盖及视频样本实际时钟校验；每一独立分片必须含真实首个sync样本（sample_depends_on=2且非non-sync），有限46段且每段实际视频时长>0且≤6秒，首段init=ftyp+moov，m3u8的EXTINF和TARGETDURATION取实测、不猜测，EXT-X-MAP、独立分片和ENDLIST，仅同源canonical init.mp4/sN.m4s。
+- 独立 HlsStream 能力名和用途，已认证回环明确发放、≤5分钟，与短片转码共享每人1份/全局2份和同一受控生成并发1。每个已登录原会话/当前actor、根、资源ACL、发布证据、源完整SHA与生成物SHA/fragment结构都必须重新证明；HLS index、init和具体段只接受精确 grant query，禁止通用JWT/附加query/外部地址、非法段序号和跨用途，playlist不接受Range，init/segment仅单Range或HEAD。任何已观察到的源、根或会话变化拒绝并撤销，不能恢复旧能力。服务端不存储常规 JWT，不复用旧转码/cache/资源签名；生成物和播放能力不持久化。真实Edge发现Windows并行init/s0默认独占文件句柄互相阻塞，已改为仅FileShare.Read（仍排除写/删除共享）、持续逐读Hash/stat且有界并发，并加双并发请求专项。
+- 原 Video.js 10在仅HLS已证据时复用兼容按钮，明确选择“分片兼容转码”，不改变原文件入口和其他控制布局。精确HLS.js manifest URL不附通用token、旧质量参数或nonce；保持位置、倍速、暂停，可跨多个分片seek、真实解码；返回原画/失败、换文件/账号、过期主动撤销或丢弃；仅同账号尝试撤销。保护模式其它未审计外部消费者仍关闭。
+- 本切片只允许≤180秒和≤32MiB源，16MiB生成物，非泛化大文件实时HLS。41B3继续严谨的更大文件原生版本+全量流式SHA、独立私有快照/受限任务，必须有Windows及Linux证据；正式gate固定 false。
+
+验收（2026-12-31）：Windows40类380/380、双EF无待迁移；Web94文件649/649、TS/生产build。真实 Edge 24/24 HLS（390/1440 × 浅深 × 主根owner/公开游客拒绝授权、私有附加根owner/他人及游客拒绝、片单），实际 hls.js MSE、init/多分片与跨45秒seek、保持倍速/暂停/位置、返回原画/能力撤销、无通用JWT、旧路径、外链、JS错误或横向溢出；12个正向正常速度累计147帧0新增丢帧；上一批直链/mpv24/24与短片转码28/28真实Edge回归均通过。Windows FFmpeg9.1和Linux FFmpeg7.1.6实际通过临时HLS HTTP会话完整解码70秒合成源18段、1750帧（仅授权，不携带登录JWT）。Linux精确WIP build0error/26既有warn，真实PG17.12 22/22 + 迁移/接管/持久4/4（普通根、私有额外根短片和70秒HLS，root停用、备份恢复、原有消费者回归）；SQL主库transport 1份清单/1条HLS资格/0短片资格；私有长片备份恢复1条HLS资格但启用pilot=0、旧会话失效；55438已关闭。性能仅合成测试，不代表所有实际视频无卡顿。正式gate=false，不推送、不发版、不替换5244、不操作真实媒体。

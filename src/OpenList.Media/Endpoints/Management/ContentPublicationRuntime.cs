@@ -42,6 +42,7 @@ internal sealed record ContentReadScope(long[] ProtectedLibraries,long[] Visible
         db.ContentSpriteEvidence=Sprites.ToDictionary(a=>a.FileId,a=>a.Digest);
         db.ContentTransportEvidence=Transport.ToDictionary(a=>a.FileId,a=>a.Digest);
         db.ContentTranscodeFiles=Transport.Where(a=>a.TranscodeEligible).Select(a=>a.FileId).ToHashSet();
+        db.ContentHlsFiles=Transport.Where(a=>a.HlsEligible).Select(a=>a.FileId).ToHashSet();
     }
 }
 

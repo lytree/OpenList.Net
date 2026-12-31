@@ -5,7 +5,7 @@ namespace OpenList.Media.Endpoints;
 // These are capability *records*, not authorization decisions. Every use must
 // re-evaluate the current publication, file and actor, and compare the captured
 // scope/evidence. Never place a general user bearer token or path in a grant.
-internal enum ContentPlaybackGrantKind { MpvHandoff, ManagedStream, DirectStream, TranscodeStream }
+internal enum ContentPlaybackGrantKind { MpvHandoff, ManagedStream, DirectStream, TranscodeStream, HlsStream }
 internal sealed record ContentPlaybackBinding(long ActorId,long LibraryId,long ItemId,long FileId,long ItemRevision,long FileRevision,
     string PublicationId,string PublicationEvidenceDigest,string SourceEvidenceDigest,string ScopeDigest);
 internal sealed record ContentPlaybackAuthProof(string TokenDigest,string ActorDigest,DateTime ValidFromUtc,DateTime ValidToUtc);
@@ -28,9 +28,10 @@ internal sealed class ContentPlaybackGrantStore(TimeProvider clock):IDisposable
         lock(_gate){_disposed=true;_purgeTimer?.Dispose();_purgeTimer=null;_grants.Clear();}
     }
 
+    internal static bool GeneratedKind(ContentPlaybackGrantKind kind)=>kind is ContentPlaybackGrantKind.TranscodeStream or ContentPlaybackGrantKind.HlsStream;
     private bool TranscodeSlot(long actor)=>
-        _grants.Values.Count(g=>g.Kind==ContentPlaybackGrantKind.TranscodeStream)<MaxTranscodes&&
-        !_grants.Values.Any(g=>g.Kind==ContentPlaybackGrantKind.TranscodeStream&&g.Binding.ActorId==actor)&&
+        _grants.Values.Count(g=>GeneratedKind(g.Kind))<MaxTranscodes&&
+        !_grants.Values.Any(g=>GeneratedKind(g.Kind)&&g.Binding.ActorId==actor)&&
         _grants.Count<MaxGrants&&_grants.Values.Count(g=>g.Binding.ActorId==actor)<MaxGrantsPerActor;
     internal bool CanCreateTranscode(long actor)
     {
@@ -65,8 +66,8 @@ internal sealed class ContentPlaybackGrantStore(TimeProvider clock):IDisposable
     {
         if(!Enum.IsDefined(kind)||!ValidBinding(binding)||ttl<=TimeSpan.Zero||
             ttl>(kind==ContentPlaybackGrantKind.MpvHandoff?TimeSpan.FromSeconds(60):
-                kind==ContentPlaybackGrantKind.TranscodeStream?TimeSpan.FromMinutes(5):TimeSpan.FromMinutes(15))||
-            (kind==ContentPlaybackGrantKind.TranscodeStream)!=(generated!=null)||
+                GeneratedKind(kind)?TimeSpan.FromMinutes(5):TimeSpan.FromMinutes(15))||
+            GeneratedKind(kind)!=(generated!=null)||
             generated!=null&&(generated.Length==0||generated.Length>LibraryRootDraftEndpoints.ProtectedTranscodeMaxOutput))return null;
         lock(_gate)
         {
@@ -120,7 +121,7 @@ internal sealed class ContentPlaybackGrantStore(TimeProvider clock):IDisposable
     // recheck current ACL/evidence, then ensure this exact grant still exists.
     internal ContentPlaybackGrant? FindStream(string? token,ContentPlaybackGrantKind expectedKind)
     {
-        if(expectedKind is not (ContentPlaybackGrantKind.ManagedStream or ContentPlaybackGrantKind.DirectStream or ContentPlaybackGrantKind.TranscodeStream))return null;
+        if(expectedKind is not (ContentPlaybackGrantKind.ManagedStream or ContentPlaybackGrantKind.DirectStream or ContentPlaybackGrantKind.TranscodeStream or ContentPlaybackGrantKind.HlsStream))return null;
         var hash=HashToken(token);if(hash==null)return null;
         lock(_gate)
         {

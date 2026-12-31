@@ -1,4 +1,6 @@
 using System.IdentityModel.Tokens.Jwt;
+using System.Globalization;
+using System.Text;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -35,11 +37,13 @@ internal static class ContentPlaybackGrantEndpoints
         var group=app.MapGroup(Prefix).WithMetadata(new Microsoft.AspNetCore.Cors.DisableCorsAttribute());
         group.MapPost("/direct",(PlaybackSelection request,HttpContext http)=>IssueAsync(http,request,ContentPlaybackGrantKind.DirectStream)).RequireAuthorization();
         group.MapPost("/transcode",(PlaybackSelection request,HttpContext http)=>IssueTranscodeAsync(http,request)).RequireAuthorization();
+        group.MapPost("/hls",(PlaybackSelection request,HttpContext http)=>IssueTranscodeAsync(http,request,hls:true)).RequireAuthorization();
         group.MapPost("/mpv/request",(PlaybackSelection request,HttpContext http)=>IssueAsync(http,request,ContentPlaybackGrantKind.MpvHandoff)).RequireAuthorization();
         group.MapPost("/mpv/consume",(CodeRequest request,HttpContext http)=>ConsumeAsync(http,request.Code)).RequireAuthorization();
         group.MapPost("/revoke",(RevokeRequest request,HttpContext http)=>RevokeAsync(http,request.Token)).RequireAuthorization();
         group.MapMethods("/direct-stream",["GET","HEAD"],(Delegate)((HttpContext http)=>StreamAsync(http,ContentPlaybackGrantKind.DirectStream))).AllowAnonymous();
         group.MapMethods("/transcode-stream",["GET","HEAD"],(Delegate)((HttpContext http)=>StreamAsync(http,ContentPlaybackGrantKind.TranscodeStream))).AllowAnonymous();
+        group.MapMethods("/hls/{part}",["GET","HEAD"],(Delegate)((string part,HttpContext http)=>StreamAsync(http,ContentPlaybackGrantKind.HlsStream,part))).AllowAnonymous();
         group.MapMethods("/mpv-stream",["GET","HEAD"],(Delegate)((HttpContext http)=>StreamAsync(http,ContentPlaybackGrantKind.ManagedStream))).AllowAnonymous();
     }
 
@@ -154,12 +158,12 @@ internal static class ContentPlaybackGrantEndpoints
         finally{SourceBudget.Release();}
     }
 
-    private static bool TranscodeAllowed(LibraryRootDraftEndpoints.TransportEvidence evidence,MountService mount)=>
-        evidence.TranscodeEligible&&mount.FindDriverForPath(evidence.Path) is IVideoTranscodeSwitch{VideoTranscodeEnabled:true};
+    private static bool TranscodeAllowed(LibraryRootDraftEndpoints.TransportEvidence evidence,MountService mount,bool hls=false)=>
+        (hls?evidence.HlsEligible:evidence.TranscodeEligible)&&mount.FindDriverForPath(evidence.Path) is IVideoTranscodeSwitch{VideoTranscodeEnabled:true};
 
     // Explicit one short compatibility profile. Input and result never enter
     // the ordinary path-based or persistent/shared HLS/FFmpeg cache.
-    private static async Task<IResult> IssueTranscodeAsync(HttpContext http,PlaybackSelection request)
+    private static async Task<IResult> IssueTranscodeAsync(HttpContext http,PlaybackSelection request,bool hls=false)
     {
         PrivateResponse(http);
         if(!Enabled(http)||request.ItemId<=0||request.FileId<=0||http.Request.Query.Count!=0)return Results.NotFound();
@@ -176,25 +180,26 @@ internal static class ContentPlaybackGrantEndpoints
             var auth=await AuthenticatedAsync(http,db);
             if(auth==null)return Results.NotFound();
             var initial=await ReadVerifiedAsync(http,db,mount,auth.Value.Actor,auth.Value.Proof,null,request.ItemId,request.FileId);
-            if(initial==null||!TranscodeAllowed(initial.Value.Evidence,mount))return Results.NotFound();
+            if(initial==null||!TranscodeAllowed(initial.Value.Evidence,mount,hls))return Results.NotFound();
             if(!store.CanCreateTranscode(auth.Value.Actor.Id))return Results.StatusCode(429);
             var tool=await services.GetRequiredService<FfmpegTool>().ResolveAsync(
                 services.GetRequiredService<TranscodeOptionsProvider>().Current.FfmpegPath,ct);
             if(tool==null)return Results.StatusCode(503);
             var generated=await LibraryRootDraftEndpoints.GenerateProtectedTranscodeAsync(initial.Value.Bytes,
-                services.GetRequiredService<FfmpegProcessRunner>(),tool.Executable,ct);
+                services.GetRequiredService<FfmpegProcessRunner>(),tool.Executable,ct,hls);
             if(generated==null)return Results.StatusCode(415);
             // Even a successful decoder invocation authorizes nothing if the
             // source, scope, mount policy or original user changed while running.
             var fresh=await ReadVerifiedAsync(http,db,mount,auth.Value.Actor,auth.Value.Proof,null,
                 request.ItemId,request.FileId,initial.Value.Binding);
-            if(fresh==null||fresh.Value.Evidence!=initial.Value.Evidence||!TranscodeAllowed(fresh.Value.Evidence,mount))
+            if(fresh==null||fresh.Value.Evidence!=initial.Value.Evidence||!TranscodeAllowed(fresh.Value.Evidence,mount,hls))
                 return Results.NotFound();
-            var token=store.Create(ContentPlaybackGrantKind.TranscodeStream,fresh.Value.Binding,TimeSpan.FromMinutes(5),
-                auth.Value.Proof,generated:generated);
+            var kind=hls?ContentPlaybackGrantKind.HlsStream:ContentPlaybackGrantKind.TranscodeStream;
+            var token=store.Create(kind,fresh.Value.Binding,TimeSpan.FromMinutes(5),auth.Value.Proof,generated:generated);
             if(token==null)return Results.StatusCode(429);
-            var grant=store.FindStream(token,ContentPlaybackGrantKind.TranscodeStream);
-            return grant==null?Results.NotFound():Results.Ok(Resp<DirectGrant>.Ok(new(Prefix+"/transcode-stream?grant="+token,grant.ExpiresAt)));
+            var grant=store.FindStream(token,kind);
+            var route=hls?"/hls/index.m3u8?grant=":"/transcode-stream?grant=";
+            return grant==null?Results.NotFound():Results.Ok(Resp<DirectGrant>.Ok(new(Prefix+route+token,grant.ExpiresAt)));
         }
         catch(Exception ex) when(ex is not OperationCanceledException and not OutOfMemoryException){return Results.NotFound();}
         finally{if(sourceSlot)SourceBudget.Release();TranscodeBudget.Release();}
@@ -242,7 +247,7 @@ internal static class ContentPlaybackGrantEndpoints
         return Results.Ok(Resp.Ok());
     }
 
-    private static async Task<IResult> StreamAsync(HttpContext http,ContentPlaybackGrantKind kind)
+    private static async Task<IResult> StreamAsync(HttpContext http,ContentPlaybackGrantKind kind,string? part=null)
     {
         PrivateResponse(http);
         if(!Enabled(http)||http.Request.Headers.Authorization.Count!=0)return Results.NotFound();
@@ -275,36 +280,55 @@ internal static class ContentPlaybackGrantEndpoints
             var actor=await LoadActorAsync(db,b.ActorId,ct);
             if(actor==null)
             {
-                if(kind==ContentPlaybackGrantKind.TranscodeStream)store.Revoke(token,b.ActorId);
+                if(ContentPlaybackGrantStore.GeneratedKind(kind))store.Revoke(token,b.ActorId);
                 return Results.NotFound();
             }
             var snapshot=await ReadVerifiedAsync(http,db,mount,actor,grant.Session,grant.Origin,b.ItemId,b.FileId,b);
             if(snapshot==null||!store.IsCurrentStream(token,grant)||
-                kind==ContentPlaybackGrantKind.TranscodeStream&&!TranscodeAllowed(snapshot.Value.Evidence,mount))
+                ContentPlaybackGrantStore.GeneratedKind(kind)&&!TranscodeAllowed(snapshot.Value.Evidence,mount,kind==ContentPlaybackGrantKind.HlsStream))
             {
-                if(kind==ContentPlaybackGrantKind.TranscodeStream)store.Revoke(token,b.ActorId);
+                if(ContentPlaybackGrantStore.GeneratedKind(kind))store.Revoke(token,b.ActorId);
                 return Results.NotFound();
             }
             byte[] payload=snapshot.Value.Bytes;
-            if(kind==ContentPlaybackGrantKind.TranscodeStream)
+            string mime="video/mp4";bool allowRange=true;
+            if(ContentPlaybackGrantStore.GeneratedKind(kind))
             {
                 var generated=grant.Generated;
-                if(generated==null||Convert.ToHexString(SHA256.HashData(generated.Bytes.Span))!=generated.Digest||
-                    !LibraryRootDraftEndpoints.IsProtectedTranscodeFragment(generated.Bytes.Span))
+                bool hls=kind==ContentPlaybackGrantKind.HlsStream;
+                var info=generated==null?null:LibraryRootDraftEndpoints.InspectProtectedTranscodeFragment(generated.Bytes.Span,hls);
+                if(generated==null||Convert.ToHexString(SHA256.HashData(generated.Bytes.Span))!=generated.Digest||info==null)
                 {
                     store.Revoke(token,b.ActorId);return Results.NotFound();
                 }
-                payload=generated.Bytes.ToArray();
+                if(hls)
+                {
+                    if(part=="index.m3u8")
+                    {
+                        var playlist=LibraryRootDraftEndpoints.BuildProtectedHlsPlaylist(info,token!);
+                        if(playlist==null)return Results.NotFound();
+                        payload=Encoding.UTF8.GetBytes(playlist);mime="application/vnd.apple.mpegurl";allowRange=false;
+                    }
+                    else if(part=="init.mp4")payload=generated.Bytes[..info.InitLength].ToArray();
+                    else if(part is {Length:>=6 and <=9}&&part[0]=='s'&&part.EndsWith(".m4s",StringComparison.Ordinal)&&
+                        int.TryParse(part.AsSpan(1,part.Length-5),NumberStyles.None,CultureInfo.InvariantCulture,out var segment)&&
+                        part=="s"+segment.ToString(CultureInfo.InvariantCulture)+".m4s"&&info.Segments is {} segments&&segment>=0&&segment<segments.Length)
+                    {
+                        var p=segments[segment];payload=generated.Bytes.Slice(p.Offset,p.Length).ToArray();
+                    }
+                    else return Results.NotFound();
+                }
+                else payload=generated.Bytes.ToArray();
                 if(!store.IsCurrentStream(token,grant))return Results.NotFound();
             }
             var range=http.Request.GetTypedHeaders().Range;
-            if(http.Request.Headers.ContainsKey("Range")&&(range==null||range.Ranges.Count!=1||
+            if(http.Request.Headers.ContainsKey("Range")&&(!allowRange||range==null||range.Ranges.Count!=1||
                 !string.Equals(range.Unit.ToString(),"bytes",StringComparison.OrdinalIgnoreCase)))
                 return Results.StatusCode(StatusCodes.Status416RangeNotSatisfiable);
             // Execute before releasing both root lease and memory slot. A
             // response already sent cannot be recalled, but every next Range
             // or HEAD must independently re-authorize and verify the snapshot.
-            await Results.File(payload,"video/mp4",enableRangeProcessing:true).ExecuteAsync(http);
+            await Results.File(payload,mime,enableRangeProcessing:allowRange).ExecuteAsync(http);
             return Results.Empty;
         }
         catch(Exception ex) when(ex is not OperationCanceledException and not OutOfMemoryException&&!http.Response.HasStarted){return Results.NotFound();}

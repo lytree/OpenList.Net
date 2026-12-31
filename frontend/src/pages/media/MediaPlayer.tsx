@@ -30,6 +30,7 @@ export default defineComponent({
     publishedSpriteAvailable: Boolean,
     protectedTransportAvailable: Boolean,
     protectedTranscodeAvailable: Boolean,
+    protectedHlsAvailable: Boolean,
     refreshSource: Function as PropType<(seconds: number) => Promise<boolean | void>>,
     toolbarTarget: Object as PropType<HTMLElement>,
     rotateTarget: Object as PropType<HTMLElement>,
@@ -403,10 +404,11 @@ export default defineComponent({
     let compatTimer: ReturnType<typeof setTimeout> | null = null
     let compatEpoch = 0
     let compatAlive = true
-    const canTranscode = computed(() => protectedActions.value && props.protectedTranscodeAvailable)
+    const canTranscode = computed(() => protectedActions.value && (props.protectedTranscodeAvailable || props.protectedHlsAvailable))
+    const preferHls = computed(() => !props.protectedTranscodeAvailable && props.protectedHlsAvailable)
     const compatibilityLabel = computed(() => locale.value.startsWith("zh")
-      ? (transcodeLoading.value ? "正在转码…" : compatibilitySource.value ? "返回原画" : "兼容转码")
-      : (transcodeLoading.value ? "Transcoding…" : compatibilitySource.value ? "Return to original" : "Compatibility transcode"))
+      ? (transcodeLoading.value ? "正在转码…" : compatibilitySource.value ? "返回原画" : preferHls.value ? "分片兼容转码" : "兼容转码")
+      : (transcodeLoading.value ? "Transcoding…" : compatibilitySource.value ? "Return to original" : preferHls.value ? "Segmented compatibility" : "Compatibility transcode"))
     function releaseCompatibility() {
       ++compatEpoch
       compatibilitySource.value = ""
@@ -428,14 +430,16 @@ export default defineComponent({
       const {itemId,fileId,src} = props
       const actor = getToken()
       const epoch = ++compatEpoch
+      const hls = preferHls.value
       const unchanged = () => compatAlive && epoch === compatEpoch && canTranscode.value &&
         props.itemId === itemId && props.fileId === fileId && props.src === src && getToken() === actor
       let grant = ""
       transcodeLoading.value = true
       try {
-        const result = await http.post<{url:string;expiresAt:string}>("/media/playback/protected/transcode",{itemId,fileId})
+        const result = await http.post<{url:string;expiresAt:string}>(hls ? "/media/playback/protected/hls" : "/media/playback/protected/transcode",{itemId,fileId})
         const relative = result.data?.url ?? ""
-        const match = /^\/api\/media\/playback\/protected\/transcode-stream\?grant=([a-f0-9]{64})$/.exec(relative)
+        const match = (hls ? /^\/api\/media\/playback\/protected\/hls\/index\.m3u8\?grant=([a-f0-9]{64})$/ :
+          /^\/api\/media\/playback\/protected\/transcode-stream\?grant=([a-f0-9]{64})$/).exec(relative)
         const expires = Date.parse(result.data?.expiresAt ?? "")
         if (match && isCapability(match[1])) grant = match[1]
         if (result.code !== 200 || !grant || !Number.isFinite(expires) || expires <= Date.now() || expires > Date.now()+5*60*1000)
@@ -454,7 +458,7 @@ export default defineComponent({
       } finally { transcodeLoading.value = false }
     }
     watch([() => props.src, () => props.filePath, () => props.itemId, () => props.fileId,
-      () => props.restrictedSource, () => props.protectedTranscodeAvailable, getToken], releaseCompatibility, {flush:"sync"})
+      () => props.restrictedSource, () => props.protectedTranscodeAvailable, () => props.protectedHlsAvailable, getToken], releaseCompatibility, {flush:"sync"})
 
     async function requestProtected(kind: "direct" | "mpv") {
       if (!protectedActions.value || requesting) return

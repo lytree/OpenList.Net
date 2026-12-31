@@ -419,7 +419,7 @@ export default defineComponent({
       // A protected transcode is exactly one short-lived capability URL.
       // Never append retry nonces, legacy quality options or general JWTs.
       if (props.compatibilitySource && (!props.restrictedSource || id !== "original" ||
-        !/^\/api\/media\/playback\/protected\/transcode-stream\?grant=[a-f0-9]{64}$/.test(props.compatibilitySource))) {
+        !/^\/api\/media\/playback\/protected\/(?:transcode-stream|hls\/index\.m3u8)\?grant=[a-f0-9]{64}$/.test(props.compatibilitySource))) {
         emit("compatibilityError")
         return
       }
@@ -435,7 +435,9 @@ export default defineComponent({
       lazy.setAttribute("playsinline", "")
       lazy.setAttribute("preload", "metadata")
       if (props.poster) lazy.setAttribute("poster", props.poster)
-      lazy.setAttribute("type", props.compatibilitySource ? "video/mp4" : sourceMimeType(src))
+      lazy.setAttribute("type", props.compatibilitySource
+        ? (props.compatibilitySource.includes("/hls/index.m3u8?") ? "application/vnd.apple.mpegurl" : "video/mp4")
+        : sourceMimeType(src))
       // dash.js 的 CMCD 模块需要绝对地址才能解析清单 URL。
       const sourceUrl = new URL(src, document.baseURI)
       if (!stream && id !== "original") sourceUrl.searchParams.set("player", playerId)

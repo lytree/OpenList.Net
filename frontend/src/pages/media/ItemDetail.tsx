@@ -932,6 +932,7 @@ export default defineComponent({
             publishedSpriteAvailable={current?.content_protected === true && playing.value.published_sprite_available === true}
             protectedTransportAvailable={current?.content_protected === true && playing.value.published_transport_available === true}
             protectedTranscodeAvailable={current?.content_protected === true && playing.value.published_transcode_available === true}
+            protectedHlsAvailable={current?.content_protected === true && playing.value.published_hls_available === true}
             onSourceError={clearTracks}
             hasPrev={hasPrev.value}
             hasNext={hasNext.value}
@@ -1165,6 +1166,7 @@ export default defineComponent({
               publishedSpriteAvailable={current?.content_protected === true && playing.value.published_sprite_available === true}
               protectedTransportAvailable={current?.content_protected === true && playing.value.published_transport_available === true}
               protectedTranscodeAvailable={current?.content_protected === true && playing.value.published_transcode_available === true}
+              protectedHlsAvailable={current?.content_protected === true && playing.value.published_hls_available === true}
               onSourceError={clearTracks}
               hasPrev={hasPrev.value}
               hasNext={hasNext.value}

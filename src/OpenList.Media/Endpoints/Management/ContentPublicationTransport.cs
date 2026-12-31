@@ -14,7 +14,7 @@ using OpenList.Vfs;
 
 namespace OpenList.Media.Endpoints;
 
-internal sealed record TransportHint(long FileId,string Digest,bool TranscodeEligible=false);
+internal sealed record TransportHint(long FileId,string Digest,bool TranscodeEligible=false,bool HlsEligible=false);
 
 internal static partial class LibraryRootDraftEndpoints
 {
@@ -25,7 +25,7 @@ internal static partial class LibraryRootDraftEndpoints
     private const int TransportMaxFiles=16;
     private const long TransportBudget=64L*1024*1024;
     internal sealed record TransportEvidence(long ItemId,long ItemRevision,long FileId,long FileRevision,
-        string Path,long Size,long WriteTicksUtc,string Hash,bool TranscodeEligible=false);
+        string Path,long Size,long WriteTicksUtc,string Hash,bool TranscodeEligible=false,bool HlsEligible=false);
     private sealed record Mp4Box(string Type,int Start,int End);
 
     private static List<Mp4Box>? Mp4Boxes(ReadOnlySpan<byte> bytes,int start,int end,ref int budget)
@@ -171,7 +171,10 @@ internal static partial class LibraryRootDraftEndpoints
         {
             if(!ValidTransportEvidence(r)||SourceWriteTicks(mount,r.Path,r.Size)!=r.WriteTicksUtc)return null;
             var bytes=new byte[(int)r.Size];
-            await using(var stream=mount.Root.OpenFile(new UPath(r.Path),FileMode.Open,FileAccess.Read))
+            // A browser requests init and media segments concurrently. Share
+            // only read access; writers/deletes remain excluded on Windows,
+            // and the exact full SHA/stat proof still gates every response.
+            await using(var stream=mount.Root.OpenFile(new UPath(r.Path),FileMode.Open,FileAccess.Read,FileShare.Read))
             {
                 await stream.ReadExactlyAsync(bytes,ct);
                 if(await stream.ReadAsync(new byte[1],ct)!=0)return null;
@@ -208,7 +211,9 @@ internal static partial class LibraryRootDraftEndpoints
             var bytes=await ReadTransportSourceAsync(row,mount,ct,false);
             if(bytes!=null)rows.Add(row with{Hash=Convert.ToHexString(SHA256.HashData(bytes)),
                 TranscodeEligible=mount.FindDriverForPath(row.Path) is IVideoTranscodeSwitch{VideoTranscodeEnabled:true}&&
-                    DescribeProtectedTranscodeInput(bytes)!=null});
+                    DescribeProtectedTranscodeInput(bytes)!=null,
+                HlsEligible=mount.FindDriverForPath(row.Path) is IVideoTranscodeSwitch{VideoTranscodeEnabled:true}&&
+                    DescribeProtectedTranscodeInput(bytes,hls:true)!=null});
         }
         if(rows.Count==0)return null;
         var json=JsonSerializer.Serialize(rows);
@@ -247,8 +252,8 @@ internal static partial class LibraryRootDraftEndpoints
                 if(source==null||!TransportAllowed(row,item,file,context,source,scope,mount)||
                     !MetaAccess.CanAccess(user,MetaAccess.FindNearest(metas,row.Path),row.Path,null)||
                     SourceWriteTicks(mount,row.Path,row.Size)!=row.WriteTicksUtc)continue;
-                hints.Add(new(row.FileId,manifest.EvidenceDigest,row.TranscodeEligible&&
-                    mount.FindDriverForPath(row.Path) is IVideoTranscodeSwitch{VideoTranscodeEnabled:true}));
+                bool enabled=mount.FindDriverForPath(row.Path) is IVideoTranscodeSwitch{VideoTranscodeEnabled:true};
+                hints.Add(new(row.FileId,manifest.EvidenceDigest,row.TranscodeEligible&&enabled,row.HlsEligible&&enabled));
             }
             return hints.ToArray();
         }

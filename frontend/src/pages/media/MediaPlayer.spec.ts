@@ -110,6 +110,18 @@ describe("受控短片兼容转码", () => {
     expect(wrapper.find(".ol-player-compatibility").exists()).toBe(false)
   })
 
+  it("中短视频仅有HLS证据时显式使用分片源，并保持原视频地址", async () => {
+    const hls = "/api/media/playback/protected/hls/index.m3u8?grant="+grant
+    const post = vi.spyOn(http,"post").mockResolvedValue({code:200,message:"",data:{url:hls,expiresAt:new Date(Date.now()+60_000).toISOString()}})
+    const wrapper = mount(MediaPlayer,{props:{...scoped,protectedTranscodeAvailable:false,protectedHlsAvailable:true}})
+    const stage=wrapper.findComponent({name:"VideoJsStage"})
+    await wrapper.get(".ol-player-compatibility").trigger("click");await flushPromises()
+    expect(stage.props("compatibilitySource")).toBe(hls)
+    expect(post).toHaveBeenCalledWith("/media/playback/protected/hls",{itemId:12,fileId:9})
+    await wrapper.get(".ol-player-compatibility").trigger("click")
+    expect(stage.props("compatibilitySource")).toBe("")
+  })
+
   it("晚到授权随换集被丢弃并撤销，不给下一文件使用", async () => {
     let finish: (value: ReturnType<typeof response>)=>void = () => {}
     const pending = new Promise<ReturnType<typeof response>>(resolve => {finish=resolve})
