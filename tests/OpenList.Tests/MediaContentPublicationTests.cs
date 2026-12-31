@@ -3066,4 +3066,335 @@ public sealed class MediaContentPublicationTests
         }
         finally{Environment.SetEnvironmentVariable("OPENLIST_JELLYFIN",previous);}
     }
+
+    [Test]
+    public async Task Experimental_Protected_Jellyfin_Attachments_Exact_Raster_File_Track_And_Revocation()
+    {
+        var previous=Environment.GetEnvironmentVariable("OPENLIST_JELLYFIN");
+        Environment.SetEnvironmentVariable("OPENLIST_JELLYFIN","1");
+        try
+        {
+            await using var factory=new TestWebAppFactory(contentRuntime:true,testServices:s=>
+                s.AddSingleton(new GlobalTokenEpoch(null)).AddSingleton(new ProtectedJellyfinClientRuntime(true)));
+            factory.UseKestrel(k=>k.Listen(IPAddress.Loopback,0));
+            using var web=factory.CreateClient();using var device=factory.CreateClient();using var second=factory.CreateClient();using var anon=factory.CreateClient();
+            await Assert.That(web.BaseAddress!.IsLoopback&&web.BaseAddress.Port!=5244).IsTrue();
+            await factory.SeedStorageAsync();
+            byte[] Image(SkiaSharp.SKEncodedImageFormat format)
+            {
+                using var bitmap=new SkiaSharp.SKBitmap(8,8);bitmap.Erase(SkiaSharp.SKColors.CornflowerBlue);
+                using var image=SkiaSharp.SKImage.FromBitmap(bitmap);
+                using var data=image.Encode(format,90);return data.ToArray();
+            }
+            byte[] PngComment(byte[] original,byte value)
+            {
+                var chunk=new byte[]{0,0,0,3,116,69,88,116,120,0,value,0,0,0,0};uint crc=0xffffffff;
+                foreach(byte b in chunk.AsSpan(4,7))
+                {crc^=b;for(var n=0;n<8;n++)crc=(crc>>1)^((crc&1)!=0?0xedb88320u:0);}
+                System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(chunk.AsSpan(11),~crc);
+                return original[..^12].Concat(chunk).Concat(original[^12..]).ToArray();
+            }
+            byte[] Text(string s)=>System.Text.Encoding.UTF8.GetBytes(s);
+            var raw=Image(SkiaSharp.SKEncodedImageFormat.Png);var png=PngComment(raw,65);var alteredPng=PngComment(raw,66);
+            var jpeg=Image(SkiaSharp.SKEncodedImageFormat.Jpeg);
+            var srt=Text("1\n00:00:01,000 --> 00:00:02,000\nFirst\n");
+            var modifiedSrt=Text("1\n00:00:01,000 --> 00:00:02,000\nOther\n");
+            var vtt=Text("WEBVTT\n\n00:01.000 --> 00:02.000\nSecond\n");
+            var neighborSrt=Text("1\n00:00:01,000 --> 00:00:02,000\nNeighbor\n");
+            var video=SpriteFixture();
+            foreach(var path in new[]{"Good/movie","Neighbor/neighbor","Bad/bad","Foreign/foreign","Pending/pending"})
+                await factory.WriteFileAsync("primary/"+path+".mp4",video);
+            await factory.WriteFileAsync("primary/Good/poster.png",png);
+            await factory.WriteFileAsync("primary/Good/fanart.jpg",jpeg);
+            await factory.WriteFileAsync("primary/Good/movie.srt",srt);
+            await factory.WriteFileAsync("primary/Good/movie.en.vtt",vtt);
+            await factory.WriteFileAsync("primary/Good/unrelated.srt",srt);
+            await factory.WriteFileAsync("primary/Good/movie.danmaku.xml",Text("<i><d p='1,1,25,16777215'>Synthetic</d></i>"));
+            await factory.WriteFileAsync("primary/Neighbor/neighbor.srt",neighborSrt);
+            await factory.WriteFileAsync("primary/Bad/bad.srt",Text("invalid subtitle"));
+            await factory.WriteFileAsync("primary/Bad/poster.png",[2,3,4,5]);
+            await factory.WriteFileAsync("primary/Pending/poster.png",png);
+            await factory.WriteFileAsync("primary/Pending/pending.srt",srt);
+            await factory.WriteFileAsync("legacy/legacy.mp4",video);
+            await factory.WriteFileAsync("legacy/poster.png",png);
+            var pass=Guid.NewGuid().ToString("N");await factory.SeedUserAsync("attachmentDevice",pass);await Login(web,"attachmentDevice",pass);
+            var lib=await CreateAndScan(web,"/test/primary");_=await CreateAndScan(web,"/test/legacy");
+            long actor;Dictionary<string,(long Item,long File)> entries;
+            await using(var scope=factory.Services.CreateAsyncScope())
+            {
+                var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+                actor=await db.Users.Where(u=>u.Username=="attachmentDevice").Select(u=>u.Id).SingleAsync();
+                entries=(await db.MediaFiles.IgnoreQueryFilters().AsNoTracking().ToListAsync()).ToDictionary(x=>x.Path,x=>(x.ItemId,x.Id));
+                var good=entries["/test/primary/Good/movie.mp4"];
+                var n=entries["/test/primary/Neighbor/neighbor.mp4"];
+                // Same logical item, different video and different exact track.
+                await db.MediaFiles.IgnoreQueryFilters().Where(f=>f.Id==n.File).ExecuteUpdateAsync(x=>x.SetProperty(f=>f.ItemId,good.Item));
+                entries["/test/primary/Neighbor/neighbor.mp4"]=(good.Item,n.File);
+                await db.MediaItems.IgnoreQueryFilters().Where(i=>i.Id==good.Item)
+                    .ExecuteUpdateAsync(x=>x.SetProperty(i=>i.PosterPath,"/test/primary/Good/poster.png")
+                        .SetProperty(i=>i.BackdropPath,"/test/primary/Good/fanart.jpg"));
+                foreach(var pair in new[]{(Name:"Bad/bad",Poster:"/test/primary/Bad/poster.png"),(Name:"Foreign/foreign",Poster:"/test/legacy/poster.png"),(Name:"Pending/pending",Poster:"/test/primary/Pending/poster.png")})
+                {
+                    var id=entries["/test/primary/"+pair.Name+".mp4"].Item;
+                    await db.MediaItems.IgnoreQueryFilters().Where(i=>i.Id==id).ExecuteUpdateAsync(s=>s.SetProperty(i=>i.PosterPath,pair.Poster));
+                }
+            }
+            var goodEntry=entries["/test/primary/Good/movie.mp4"];var neighbor=entries["/test/primary/Neighbor/neighbor.mp4"];
+            var bad=entries["/test/primary/Bad/bad.mp4"];var foreign=entries["/test/primary/Foreign/foreign.mp4"];
+            var pending=entries["/test/primary/Pending/pending.mp4"];var legacy=entries["/test/legacy/legacy.mp4"];
+            var grade="media/manage/content-grade/libraries/"+lib;
+            await Save(web,grade,new{expectedRevision=0,scope="library",grade="ordinary",visibility="public",review="approved"});
+            await Save(web,grade,new{expectedRevision=1,scope="file",fileId=pending.File,review="pending"});
+            await Freeze(factory,web,lib,2,actor,transport:true);
+            string Id(char kind,long id)=>kind+id.ToString("x31");
+            string Item(long id)=>"/jellyfin/Protected/Items/"+Id('c',id);
+            string TrackList((long Item,long File) e)=>Item(e.Item)+"/Files/"+Id('d',e.File)+"/Subtitles";
+            string Track((long Item,long File) e,string t)=>TrackList(e)+"/"+t;
+            string Poster(long id)=>Item(id)+"/Images/poster";
+            string Stream((long Item,long File) e)=>Item(e.Item)+"/Files/"+Id('d',e.File)+"/Stream";
+            const string pairPath="/jellyfin/Protected/Pair",confirm="/api/media/manage/client/jellyfin/protected/pair/confirm",
+                revoke="/api/media/manage/client/jellyfin/protected/pair/revoke",header="X-OpenList-Protected-Playback";
+            async Task LoginDevice(HttpClient client)
+            {
+                using var resp=await anon.PostAsJsonAsync("/jellyfin/Users/AuthenticateByName",new{Username="attachmentDevice",Pw=pass});
+                await Assert.That(resp.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                client.DefaultRequestHeaders.Remove("X-Emby-Token");
+                client.DefaultRequestHeaders.TryAddWithoutValidation("X-Emby-Token",(await resp.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("AccessToken").GetString());
+            }
+            async Task<string> Approve(HttpClient client)
+            {
+                using var pair=await client.PostAsync(pairPath,null);
+                await Assert.That(pair.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                var code=(await pair.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("PairCode").GetString();
+                using var approval=await web.PostAsJsonAsync(confirm,new{pairCode=code,libraryId=lib});
+                await Assert.That(approval.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                return (await approval.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("data").GetProperty("receipt").GetString()!;
+            }
+            async Task<string> Issue((long Item,long File) entry)
+            {
+                using var response=await device.PostAsJsonAsync(Item(entry.Item)+"/Playback",new{mediaSourceId=Id('d',entry.File)});
+                await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                return (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("PlaybackGrant").GetString()!;
+            }
+            async Task Check(HttpClient client,string path,HttpStatusCode status,string? token=null,byte[]? expected=null,string? mime=null,bool head=false)
+            {
+                using var request=new HttpRequestMessage(head?HttpMethod.Head:HttpMethod.Get,path);
+                if(token!=null)request.Headers.Add(header,token);
+                using var response=await client.SendAsync(request);
+                if(response.StatusCode!=status)throw new Exception($"Unexpected {response.StatusCode} expected {status} for {path.Split('?')[0]}");
+                if(expected!=null)
+                {
+                    await Assert.That(response.Headers.CacheControl!.NoStore).IsTrue();
+                    await Assert.That(response.Headers.GetValues("X-Content-Type-Options").Single()).IsEqualTo("nosniff");
+                    await Assert.That(response.Content.Headers.ContentType!.MediaType).IsEqualTo(mime);
+                    if(head)
+                    {
+                        await Assert.That(response.Content.Headers.ContentLength).IsEqualTo(expected.LongLength);
+                        await Assert.That((await response.Content.ReadAsByteArrayAsync()).Length).IsEqualTo(0);
+                    }
+                    else await Assert.That((await response.Content.ReadAsByteArrayAsync()).SequenceEqual(expected)).IsTrue();
+                }
+            }
+            async Task<JsonElement[]> Tracks((long Item,long File) entry)
+            {
+                using var response=await device.GetAsync(TrackList(entry));
+                await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                var body=await response.Content.ReadAsStringAsync();
+                await Assert.That(body.Contains("/test/")||body.Contains("VideoPath")||body.Contains("Path")||body.Contains("danmaku")).IsFalse();
+                var list=JsonSerializer.Deserialize<JsonElement>(body);
+                return list.GetProperty("Items").EnumerateArray().ToArray();
+            }
+            await LoginDevice(device);await LoginDevice(second);
+            await Check(anon,Poster(goodEntry.Item),HttpStatusCode.Unauthorized);
+            await Check(device,Poster(goodEntry.Item),HttpStatusCode.NotFound);
+            await Check(device,TrackList(goodEntry),HttpStatusCode.NotFound);
+            var receipt=await Approve(device);
+            await Check(device,Poster(goodEntry.Item),HttpStatusCode.OK,expected:png,mime:"image/png");
+            await Check(device,Poster(goodEntry.Item),HttpStatusCode.OK,expected:png,mime:"image/png",head:true);
+            await Check(device,Item(goodEntry.Item)+"/Images/backdrop",HttpStatusCode.OK,expected:jpeg,mime:"image/jpeg");
+            foreach(var id in new[]{bad.Item,foreign.Item,pending.Item,legacy.Item})await Check(device,Poster(id),HttpStatusCode.NotFound);
+            await Check(device,Item(goodEntry.Item)+"/Images/svg",HttpStatusCode.NotFound);
+            await Check(device,"/jellyfin/Items/"+Id('c',goodEntry.Item)+"/Images/Primary",HttpStatusCode.NotFound);
+            await Check(second,Poster(goodEntry.Item),HttpStatusCode.NotFound);
+            var tracks=await Tracks(goodEntry);var neighborTracks=await Tracks(neighbor);
+            await Assert.That(tracks.Length).IsEqualTo(2);
+            await Assert.That(neighborTracks.Length).IsEqualTo(1);
+            await Assert.That(tracks.All(t=>t.GetProperty("FileId").GetString()==Id('d',goodEntry.File))).IsTrue();
+            var srtId=tracks.Single(t=>t.GetProperty("Format").GetString()=="srt").GetProperty("Id").GetString()!;
+            var vttId=tracks.Single(t=>t.GetProperty("Format").GetString()=="vtt").GetProperty("Id").GetString()!;
+            var neighborId=neighborTracks.Single().GetProperty("Id").GetString()!;
+            await Check(device,Track(goodEntry,srtId),HttpStatusCode.NotFound);
+            await Check(device,Track(goodEntry,srtId),HttpStatusCode.NotFound,receipt);
+            var direct=await Issue(goodEntry);
+            await Check(device,Track(goodEntry,srtId),HttpStatusCode.OK,direct,srt,"text/plain");
+            await Check(device,Track(goodEntry,srtId),HttpStatusCode.OK,direct,srt,"text/plain",true);
+            await Check(device,Track(goodEntry,vttId),HttpStatusCode.OK,direct,vtt,"text/plain");
+            await Check(device,Track(goodEntry,neighborId),HttpStatusCode.NotFound,direct);
+            await Check(device,Track(neighbor,srtId),HttpStatusCode.NotFound,direct);
+            await Check(device,Track(neighbor,neighborId),HttpStatusCode.NotFound,direct);
+            await Check(second,Track(goodEntry,srtId),HttpStatusCode.NotFound,direct);
+            await Check(device,Track(goodEntry,srtId),HttpStatusCode.OK,direct,srt,"text/plain");
+            await Check(device,"/jellyfin/Videos/"+Id('c',goodEntry.Item)+"/Subtitles/0/Stream.srt",HttpStatusCode.NotFound);
+            var srtPath=factory.ResolvePath("primary/Good/movie.srt");var stamp=File.GetLastWriteTimeUtc(srtPath);
+            await Assert.That(srt.Length).IsEqualTo(modifiedSrt.Length);
+            File.WriteAllBytes(srtPath,modifiedSrt);File.SetLastWriteTimeUtc(srtPath,stamp);
+            await Check(device,Track(goodEntry,srtId),HttpStatusCode.NotFound,direct);
+            File.WriteAllBytes(srtPath,srt);File.SetLastWriteTimeUtc(srtPath,stamp);
+            await Check(device,Track(goodEntry,srtId),HttpStatusCode.NotFound,direct);
+            await Check(device,Stream(goodEntry),HttpStatusCode.NotFound,direct);
+            direct=await Issue(goodEntry);
+            await Check(device,Track(goodEntry,srtId),HttpStatusCode.OK,direct,srt,"text/plain");
+            var posterPath=factory.ResolvePath("primary/Good/poster.png");var posterStamp=File.GetLastWriteTimeUtc(posterPath);
+            await Assert.That(png.Length).IsEqualTo(alteredPng.Length);
+            File.WriteAllBytes(posterPath,alteredPng);File.SetLastWriteTimeUtc(posterPath,posterStamp);
+            await Check(device,Poster(goodEntry.Item),HttpStatusCode.NotFound);
+            File.WriteAllBytes(posterPath,png);File.SetLastWriteTimeUtc(posterPath,posterStamp);
+            await Check(device,Poster(goodEntry.Item),HttpStatusCode.NotFound);
+            await Check(device,Track(goodEntry,srtId),HttpStatusCode.NotFound,direct);
+            receipt=await Approve(device);
+            await Check(device,Poster(goodEntry.Item),HttpStatusCode.OK,expected:png,mime:"image/png");
+            await Check(device,Track(goodEntry,srtId),HttpStatusCode.NotFound,direct);
+            var next=await Issue(neighbor);
+            await Check(device,Track(neighbor,neighborId),HttpStatusCode.OK,next,neighborSrt,"text/plain");
+            await Check(device,Track(neighbor,srtId),HttpStatusCode.NotFound,next);
+            using(var response=await web.PostAsJsonAsync(revoke,new{receipt}))
+                await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK);
+            await Check(device,Poster(goodEntry.Item),HttpStatusCode.NotFound);
+            await Check(device,Track(neighbor,neighborId),HttpStatusCode.NotFound,next);
+        }
+        finally{Environment.SetEnvironmentVariable("OPENLIST_JELLYFIN",previous);}
+    }
+
+    [Test]
+    public async Task Experimental_Protected_Jellyfin_Private_Additional_Root_Attachments_Owner_Only()
+    {
+        var previous=Environment.GetEnvironmentVariable("OPENLIST_JELLYFIN");
+        Environment.SetEnvironmentVariable("OPENLIST_JELLYFIN","1");
+        try
+        {
+            await using var factory=new TestWebAppFactory(contentRuntime:true,testServices:s=>
+                s.AddSingleton(new GlobalTokenEpoch(null)).AddSingleton(new ProtectedJellyfinClientRuntime(true)));
+            factory.UseKestrel(k=>k.Listen(IPAddress.Loopback,0));
+            using var owner=factory.CreateClient();using var other=factory.CreateClient();
+            using var device=factory.CreateClient();using var outsiderDevice=factory.CreateClient();using var anon=factory.CreateClient();
+            await factory.SeedStorageAsync();
+            var video=SpriteFixture();var track=System.Text.Encoding.UTF8.GetBytes("1\n00:00:01,000 --> 00:00:02,000\nPrivate synthetic\n");
+            byte[] png;
+            using(var bitmap=new SkiaSharp.SKBitmap(8,8))
+            {
+                bitmap.Erase(SkiaSharp.SKColors.SlateBlue);
+                using var image=SkiaSharp.SKImage.FromBitmap(bitmap);using var data=image.Encode(SkiaSharp.SKEncodedImageFormat.Png,90);
+                png=data.ToArray();
+            }
+            await factory.WriteFileAsync("primary/main.mp4",video);
+            await factory.WriteFileAsync("extra/additional.mp4",video);
+            await factory.WriteFileAsync("extra/additional.srt",track);
+            await factory.WriteFileAsync("extra/additional-poster.png",png);
+            await factory.WriteFileAsync("primary/main-fanart.png",png);
+            var pass=Guid.NewGuid().ToString("N");var otherPass=Guid.NewGuid().ToString("N");
+            await factory.SeedUserAsync("extraClientOwner",pass);await factory.SeedUserAsync("extraClientOther",otherPass);
+            await Login(owner,"extraClientOwner",pass);await Login(other,"extraClientOther",otherPass);
+            var id=await CreateAndScan(owner,"/test/primary",true);
+            var roots="media/manage/library/libraries/"+id+"/roots";
+            var p=await Api(owner,roots+"/preview",new{paths=new[]{"/test/extra"}});
+            var root=(await Api(owner,roots+"/confirm",new{previewId=p.GetProperty("previewId").GetString(),requestId=Guid.NewGuid().ToString("N")}))
+                .GetProperty("drafts")[0].GetProperty("id").GetInt64();
+            var res=roots+"/"+root+"/reservation";var preview=await Api(owner,res+"/preview",new{action="reserve"});
+            await Api(owner,res+"/confirm",new{previewId=preview.GetProperty("previewId").GetString(),requestId=Guid.NewGuid().ToString("N")});
+            var pilot=roots+"/"+root+"/pilot";var pp=await Api(owner,pilot+"/preview",new{});
+            var generation=(await Api(owner,pilot+"/confirm",new{previewId=pp.GetProperty("previewId").GetString(),requestId=Guid.NewGuid().ToString("N")})).GetProperty("generation").GetString();
+            await Api(owner,pilot+"/canonical",new{generation});
+            long actor,extra,extraFile,main;
+            await using(var scope=factory.Services.CreateAsyncScope())
+            {
+                var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+                actor=await db.Users.Where(u=>u.Username=="extraClientOwner").Select(u=>u.Id).SingleAsync();
+                var source=await db.MediaItems.IgnoreQueryFilters().SingleAsync(i=>i.LibraryId==id&&i.SourceRootDraftId==root);
+                var file=await db.MediaFiles.IgnoreQueryFilters().SingleAsync(f=>f.ItemId==source.Id);
+                extra=source.Id;extraFile=file.Id;
+                source.PosterPath="/test/extra/additional-poster.png";source.BackdropPath="/test/primary/main-fanart.png";
+                var primary=await db.MediaItems.IgnoreQueryFilters().SingleAsync(i=>i.LibraryId==id&&i.SourceRootDraftId==null);
+                main=primary.Id;primary.PosterPath="/test/extra/additional-poster.png";
+                await db.SaveChangesAsync();
+            }
+            await Save(owner,"media/manage/content-grade/libraries/"+id,new{expectedRevision=0,scope="library",grade="ordinary",visibility="public",review="approved"});
+            await Freeze(factory,owner,id,1,actor,transport:true);
+            string Id(char kind,long n)=>kind+n.ToString("x31");
+            string Item(long item)=>"/jellyfin/Protected/Items/"+Id('c',item);
+            const string header="X-OpenList-Protected-Playback";
+            async Task DeviceLogin(HttpClient client,string name,string password)
+            {
+                using var login=await anon.PostAsJsonAsync("/jellyfin/Users/AuthenticateByName",new{Username=name,Pw=password});
+                await Assert.That(login.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                client.DefaultRequestHeaders.TryAddWithoutValidation("X-Emby-Token",(await login.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("AccessToken").GetString());
+            }
+            async Task<HttpStatusCode> Approve(HttpClient client,HttpClient control)
+            {
+                using var pair=await client.PostAsync("/jellyfin/Protected/Pair",null);
+                await Assert.That(pair.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                var code=(await pair.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("PairCode").GetString();
+                using var result=await control.PostAsJsonAsync("/api/media/manage/client/jellyfin/protected/pair/confirm",new{pairCode=code,libraryId=id});
+                return result.StatusCode;
+            }
+            async Task Check(HttpClient client,string path,HttpStatusCode status,string? token=null,byte[]? bytes=null)
+            {
+                using var request=new HttpRequestMessage(HttpMethod.Get,path);
+                if(token!=null)request.Headers.Add(header,token);
+                using var response=await client.SendAsync(request);
+                await Assert.That(response.StatusCode).IsEqualTo(status);
+                if(bytes!=null)await Assert.That((await response.Content.ReadAsByteArrayAsync()).SequenceEqual(bytes)).IsTrue();
+            }
+            await DeviceLogin(device,"extraClientOwner",pass);await DeviceLogin(outsiderDevice,"extraClientOther",otherPass);
+            await Assert.That(await Approve(device,owner)).IsEqualTo(HttpStatusCode.OK);
+            var outsiderResult=await Approve(outsiderDevice,other);
+            await Assert.That(outsiderResult is HttpStatusCode.OK or HttpStatusCode.NotFound).IsTrue();
+            using(var catalog=await device.GetAsync("/jellyfin/Protected/Libraries/"+Id('b',id)+"/Items"))
+            {
+                await Assert.That(catalog.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                var items=(await catalog.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("Items");
+                await Assert.That(items.EnumerateArray().Any(i=>i.GetProperty("Id").GetString()==Id('c',extra))).IsTrue();
+            }
+            using(var files=await device.GetAsync(Item(extra)+"/Files"))
+            {
+                await Assert.That(files.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                await Assert.That((await files.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("Items")
+                    .EnumerateArray().Any(i=>i.GetProperty("Id").GetString()==Id('d',extraFile))).IsTrue();
+            }
+            await Check(device,Item(extra)+"/Images/poster",HttpStatusCode.OK,bytes:png);
+            await Check(device,Item(extra)+"/Images/backdrop",HttpStatusCode.NotFound);
+            await Check(device,Item(main)+"/Images/poster",HttpStatusCode.NotFound);
+            await Check(outsiderDevice,Item(extra)+"/Images/poster",HttpStatusCode.NotFound);
+            await Check(outsiderDevice,Item(extra),HttpStatusCode.NotFound);
+            var list=Item(extra)+"/Files/"+Id('d',extraFile)+"/Subtitles";
+            await Check(outsiderDevice,list,HttpStatusCode.NotFound);
+            using var tracks=await device.GetAsync(list);
+            await Assert.That(tracks.StatusCode).IsEqualTo(HttpStatusCode.OK);
+            var rows=(await tracks.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("Items");
+            await Assert.That(rows.GetArrayLength()).IsEqualTo(1);
+            var trackId=rows[0].GetProperty("Id").GetString();
+            using var grant=await device.PostAsJsonAsync(Item(extra)+"/Playback",new{mediaSourceId=Id('d',extraFile)});
+            await Assert.That(grant.StatusCode).IsEqualTo(HttpStatusCode.OK);
+            var token=(await grant.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("PlaybackGrant").GetString();
+            await Check(device,list+"/"+trackId,HttpStatusCode.OK,token,track);
+            await Check(outsiderDevice,list+"/"+trackId,HttpStatusCode.NotFound,token);
+            await Check(device,Item(main)+"/Files/"+Id('d',extraFile)+"/Subtitles/"+trackId,HttpStatusCode.NotFound,token);
+            // Current library root proof change denies even an owner-approved
+            // private-root grant and the stable ID cannot revive it on restore.
+            await using(var scope=factory.Services.CreateAsyncScope())
+            {
+                var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+                await db.MediaLibraries.Where(l=>l.Id==id).ExecuteUpdateAsync(s=>s.SetProperty(l=>l.RootVersion,l=>l.RootVersion+1));
+            }
+            await Check(device,Item(extra)+"/Images/poster",HttpStatusCode.NotFound);
+            await Check(device,list+"/"+trackId,HttpStatusCode.NotFound,token);
+            await using(var scope=factory.Services.CreateAsyncScope())
+            {
+                var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+                await db.MediaLibraries.Where(l=>l.Id==id).ExecuteUpdateAsync(s=>s.SetProperty(l=>l.RootVersion,l=>l.RootVersion-1));
+            }
+            await Check(device,Item(extra)+"/Images/poster",HttpStatusCode.NotFound);
+            await Check(device,list+"/"+trackId,HttpStatusCode.NotFound,token);
+        }
+        finally{Environment.SetEnvironmentVariable("OPENLIST_JELLYFIN",previous);}
+    }
 }

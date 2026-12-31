@@ -246,8 +246,14 @@ internal static partial class LibraryRootDraftEndpoints
         catch(Exception ex) when(ex is not OperationCanceledException){return [];}
     }
 
-    internal static async Task<IResult> ServePublishedArtworkAsync(long id,string kind,User user,OpenListDbContext db,
+    internal static Task<IResult> ServePublishedArtworkAsync(long id,string kind,User user,OpenListDbContext db,
         MountService mount,HttpContext http)
+        =>ServePublishedArtworkWithProofAsync(id,kind,user,db,mount,http,()=>MediaEndpoints.VerifyContentReadBeforeBytesAsync(http));
+
+    // Shared exact raster source proof; each independently authenticated
+    // caller must supply its own current-session / publication verifier.
+    internal static async Task<IResult> ServePublishedArtworkWithProofAsync(long id,string kind,User user,OpenListDbContext db,
+        MountService mount,HttpContext http,Func<Task<bool>> verify)
     {
         var ct=http.RequestAborted;
         if(kind is not ("poster" or "backdrop")||!db.ContentReadableItems.Contains(id))return Results.NotFound();
@@ -282,7 +288,7 @@ internal static partial class LibraryRootDraftEndpoints
             }
             if(!await CurrentAllows())return Results.NotFound();
             var read=await ReadArtworkAsync(id,item.Revision,kind,record.Path,mount,ct);
-            if(read==null||read.Value.Proof!=record||!await CurrentAllows()||!await MediaEndpoints.VerifyContentReadBeforeBytesAsync(http))
+            if(read==null||read.Value.Proof!=record||!await CurrentAllows()||!await verify())
                 return Results.NotFound();
             // Re-read the manifest and current metadata binding before releasing bytes.
             var current=await db.MediaContentArtworkManifests.AsNoTracking().SingleOrDefaultAsync(m=>m.LibraryId==item.LibraryId,ct);

@@ -34,6 +34,29 @@ internal sealed partial class ProtectedJellyfinDeviceGrantStore
     {
         lock(gate){Prune(clock.GetUtcNow());return ApprovalCurrent(approval);}
     }
+    // Stale in-flight requests may neither use nor revoke a replacement
+    // approval, even when its device and publication happen to be identical.
+    internal bool VerifyApproval(ProtectedJellyfinApprovalSnapshot approval,ProtectedJellyfinLibraryProof current)
+    {
+        lock(gate)
+        {
+            var now=clock.GetUtcNow();Prune(now);
+            if(!ApprovalCurrent(approval))return false;
+            if(current==approval.Library&&Valid(current))return true;
+            approved.Remove(approval.Device.SessionDigest);PruneDirect(now);
+            return false;
+        }
+    }
+    internal bool RevokeApproval(ProtectedJellyfinApprovalSnapshot approval)
+    {
+        lock(gate)
+        {
+            var now=clock.GetUtcNow();Prune(now);
+            if(!ApprovalCurrent(approval))return false;
+            var removed=approved.Remove(approval.Device.SessionDigest);PruneDirect(now);
+            return removed;
+        }
+    }
     private void PruneDirect(DateTimeOffset now)
     {
         foreach(var grant in direct.Where(p=>Expired(p.Value.ExpiresAt,p.Value.Start,DirectLifetime,now)||

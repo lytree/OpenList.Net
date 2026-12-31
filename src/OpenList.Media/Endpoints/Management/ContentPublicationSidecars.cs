@@ -18,6 +18,7 @@ using OpenList.Vfs;
 namespace OpenList.Media.Endpoints;
 
 internal sealed record SidecarHint(long ItemId,string Id,string Digest,string Kind);
+internal sealed record ProtectedClientSubtitleTrack(string Id,long FileId,string Format);
 
 internal static partial class LibraryRootDraftEndpoints
 {
@@ -332,16 +333,30 @@ internal static partial class LibraryRootDraftEndpoints
             :Results.Ok(Resp<List<ItemDanmakuFile>>.Ok(rows.Select(r=>new ItemDanmakuFile{Path="published:"+r.Id,Name=Path.GetFileName(r.Path),Format=r.Format,VideoPath=r.VideoPath}).ToList()));
     }
 
-    internal static async Task<IResult> ServePublishedSidecarAsync(long id,string kind,string key,OpenListDbContext db,MountService mount,HttpContext http)
+    // File-specific narrow DTO for the separately authorized client extension.
+    // No source path, URL, video filename or legacy fallback is returned.
+    internal static async Task<ProtectedClientSubtitleTrack[]> ListProtectedClientSubtitlesAsync(
+        long item,long file,OpenListDbContext db,CancellationToken ct)
+    {
+        if(item<=0||file<=0||!db.ContentReadableFiles.Contains(file))return [];
+        return (await CurrentSidecarsAsync(item,"subtitle",db,ct)).Where(r=>r.FileId==file)
+            .Select(r=>new ProtectedClientSubtitleTrack(r.Id,r.FileId,r.Format)).OrderBy(r=>r.Id,StringComparer.Ordinal).ToArray();
+    }
+
+    internal static Task<IResult> ServePublishedSidecarAsync(long id,string kind,string key,OpenListDbContext db,MountService mount,HttpContext http)
+        =>ServePublishedSidecarWithProofAsync(id,kind,key,null,db,mount,http,()=>MediaEndpoints.VerifyContentReadBeforeBytesAsync(http));
+
+    internal static async Task<IResult> ServePublishedSidecarWithProofAsync(long id,string kind,string key,long? requiredFile,
+        OpenListDbContext db,MountService mount,HttpContext http,Func<Task<bool>> verify)
     {
         if(!key.StartsWith("published:",StringComparison.Ordinal)||!Guid.TryParseExact(key[10..],"N",out _))return Results.NotFound();
         var ct=http.RequestAborted;
         try
         {
-            var record=(await CurrentSidecarsAsync(id,kind,db,ct)).SingleOrDefault(r=>key=="published:"+r.Id);
-            if(record==null||!await MediaEndpoints.VerifyContentReadBeforeBytesAsync(http))return Results.NotFound();
+            var record=(await CurrentSidecarsAsync(id,kind,db,ct)).SingleOrDefault(r=>key=="published:"+r.Id&&(!requiredFile.HasValue||r.FileId==requiredFile.Value));
+            if(record==null||!await verify())return Results.NotFound();
             var read=await ReadSidecarAsync(record,mount,ct);
-            if(read==null||read.Value.Proof!=record||!await MediaEndpoints.VerifyContentReadBeforeBytesAsync(http)||
+            if(read==null||read.Value.Proof!=record||!await verify()||
                 !(await CurrentSidecarsAsync(id,kind,db,ct)).Contains(record))return Results.NotFound();
             http.Response.Headers.CacheControl="no-store";
             http.Response.Headers.XContentTypeOptions="nosniff";

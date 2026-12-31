@@ -37,8 +37,8 @@ internal static partial class ClientMediaEndpoints
         var store=services.GetRequiredService<ProtectedJellyfinDeviceGrantStore>();var device=approval.Device;
         if(!store.IsApprovalCurrent(approval))return null;
         var current=await CaptureProtectedClientAsync(db,mount,actor,approval.Library.LibraryId,ct);
-        if(current==null){store.Revoke(device);return null;}
-        if(!store.IsApproved(device,current.Value.Proof)||current.Value.Proof!=approval.Library||!store.IsApprovalCurrent(approval))return null;
+        if(current==null){store.RevokeApproval(approval);return null;}
+        if(!store.VerifyApproval(approval,current.Value.Proof))return null;
         var transport=await LibraryRootDraftEndpoints.ResolveTransportAsync(actor,item,file,db,mount,ct);
         if(transport==null)return null;
         var b=transport.Value.Binding;
@@ -54,8 +54,8 @@ internal static partial class ClientMediaEndpoints
         var freshActor=await VerifyProtectedDeviceAsync(http,freshDb,device);
         if(freshActor==null){store.Revoke(device);return null;}
         var fresh=await CaptureProtectedClientAsync(freshDb,freshMount,freshActor,approval.Library.LibraryId,ct);
-        if(fresh==null){store.Revoke(device);return null;}
-        if(!store.IsApproved(device,fresh.Value.Proof)||fresh.Value.Proof!=approval.Library)return null;
+        if(fresh==null){store.RevokeApproval(approval);return null;}
+        if(!store.VerifyApproval(approval,fresh.Value.Proof))return null;
         var after=await LibraryRootDraftEndpoints.ResolveTransportAsync(freshActor,item,file,freshDb,freshMount,ct);
         if(after==null||after.Value.Binding!=b||after.Value.Evidence!=transport.Value.Evidence||
             !store.IsApprovalCurrent(approval)||await VerifyProtectedDeviceAsync(http,freshDb,device)==null)return null;

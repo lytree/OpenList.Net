@@ -36,6 +36,10 @@ internal static partial class ClientMediaEndpoints
         group.MapMethods("/Items/{itemId}/Files/{fileId}/Stream",["GET","HEAD"],
             (HttpContext http,string itemId,string fileId)=>StreamProtectedDirect(http,itemId,fileId));
         group.MapPost("/Playback/Revoke",(Delegate)((HttpContext http)=>RevokeProtectedDirect(http)));
+        group.MapMethods("/Items/{itemId}/Images/{kind}",["GET","HEAD"],(HttpContext http,string itemId,string kind)=>ProtectedArtwork(http,itemId,kind));
+        group.MapGet("/Items/{itemId}/Files/{fileId}/Subtitles",(HttpContext http,string itemId,string fileId)=>ProtectedSubtitleList(http,itemId,fileId));
+        group.MapMethods("/Items/{itemId}/Files/{fileId}/Subtitles/{trackId}",["GET","HEAD"],
+            (HttpContext http,string itemId,string fileId,string trackId)=>ProtectedSubtitleBytes(http,itemId,fileId,trackId));
 
         var web=app.MapGroup("/api/media/manage/client/jellyfin/protected/pair")
             .RequireAuthorization().WithMetadata(new DisableCorsAttribute());
@@ -93,6 +97,14 @@ internal static partial class ClientMediaEndpoints
         if(p==null||!Guid.TryParseExact(p.PublicationId,"N",out _)||
             p.EvidenceDigest.Length!=64||!p.EvidenceDigest.All(char.IsAsciiHexDigit))return null;
         return (new(library,p.PublicationId,p.EvidenceDigest,scope.Digest),scope);
+    }
+
+    private static async Task ApplyProtectedClientDisplayAsync(ContentReadScope scope,User actor,OpenListDbContext db,
+        MountService mount,CancellationToken ct)
+    {
+        scope.Apply(db);db.FilterMediaDisplay=true;
+        db.ReadableAdditionalOwnerId=actor.Id;
+        db.ReadableAdditionalGenerations=await LibraryRootDraftEndpoints.ReadableCanonicalGenerationsAsync(actor.Id,db,mount,ct);
     }
 
     private static async Task<IResult> BeginProtectedPair(HttpContext http)
@@ -265,15 +277,15 @@ internal static partial class ClientMediaEndpoints
             if(identity==null)return Results.Unauthorized();
             var device=identity.Value.Proof;var actor=identity.Value.Actor;
             var store=services.GetRequiredService<ProtectedJellyfinDeviceGrantStore>();
-            var approved=store.InspectApproved(device);
+            var approved=store.CaptureApproval(device);
             if(approved==null)return Results.NotFound();
-            long id=approved.LibraryId;
+            long id=approved.Library.LibraryId;
             if(libraryId!=null&&libraryId!=Id('b',id))return Results.NotFound();
             var captured=await CaptureProtectedClientAsync(db,mount,actor,id,ct);
-            if(captured==null){store.Revoke(device);return Results.NotFound();}
-            if(!store.IsApproved(device,captured.Value.Proof))return Results.NotFound();
-            var scope=captured.Value.Scope;scope.Apply(db);
-            db.FilterMediaDisplay=true;
+            if(captured==null){store.RevokeApproval(approved);return Results.NotFound();}
+            if(!store.VerifyApproval(approved,captured.Value.Proof))return Results.NotFound();
+            var scope=captured.Value.Scope;
+            await ApplyProtectedClientDisplayAsync(scope,actor,db,mount,ct);
             var query=db.MediaItems.AsNoTracking().Where(i=>i.LibraryId==id&&scope.Items.Contains(i.Id));
             // Explicit version intersection on every query, before pagination.
             var rows=from i in query join r in db.MediaContentPublishedRows.AsNoTracking().Where(r=>r.LibraryId==id&&r.FileId==0)
@@ -323,8 +335,11 @@ internal static partial class ClientMediaEndpoints
                 var current=await VerifyProtectedDeviceAsync(http,freshDb,device);
                 var fresh=current==null?null:await CaptureProtectedClientAsync(freshDb,
                     verify.ServiceProvider.GetRequiredService<MountService>(),current,id,ct);
-                if(fresh==null){store.Revoke(device);return Results.NotFound();}
-                if(!store.IsApproved(device,fresh.Value.Proof)||fresh.Value.Proof!=captured.Value.Proof)
+                if(fresh==null){store.RevokeApproval(approved);return Results.NotFound();}
+                var generations=await LibraryRootDraftEndpoints.ReadableCanonicalGenerationsAsync(current!.Id,freshDb,
+                    verify.ServiceProvider.GetRequiredService<MountService>(),ct);
+                if(!db.ReadableAdditionalGenerations.SequenceEqual(generations)){store.RevokeApproval(approved);return Results.NotFound();}
+                if(!store.VerifyApproval(approved,fresh.Value.Proof)||fresh.Value.Proof!=captured.Value.Proof)
                     return Results.NotFound();
             }
             await Json(payload).ExecuteAsync(http);

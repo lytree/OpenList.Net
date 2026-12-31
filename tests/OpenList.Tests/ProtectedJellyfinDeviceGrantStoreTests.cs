@@ -172,6 +172,9 @@ public sealed class ProtectedJellyfinDeviceGrantStoreTests
         receipt=store.ApproveWithReceipt(store.Begin(d),7,d,lib)!;
         var next=store.CaptureApproval(d)!;
         await Assert.That(next.Generation==approval.Generation).IsFalse();
+        await Assert.That(store.VerifyApproval(approval,lib with{ScopeDigest=new('D',64)})).IsFalse();
+        await Assert.That(store.RevokeApproval(approval)).IsFalse();
+        await Assert.That(store.IsApprovalCurrent(next)).IsTrue();
         await Assert.That(store.IssueDirect(approval,binding)).IsNull();
         await Assert.That(store.FindDirect(token,d,19,21)).IsNull();
         await Assert.That(store.IssueDirect(next,binding)).IsNotNull();

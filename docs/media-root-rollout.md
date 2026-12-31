@@ -433,3 +433,11 @@ M2d-1 随 v0.18.0 正式发布（CI 2/2、Release 19/19、14 个发行包与各�
 - 42B3B再证明图片及精确文件字幕，42B4大源/其它外部消费者。正式5244/启用门禁不改、无EF或真实媒体数据改动。
 
 验收（2026-12-31）：Windows 构建0错误/15既有警告，五类40/40（配对/直读grant9、物理路径3、旧Jellyfin5、既有Web grant5、真实出版18），均无跳过；Windows FFmpeg合成1600×900、10秒22,118,545字节，真实HTTP全流与双Header FFmpeg完整解码300帧，真实长读验证根写租约拒绝，精确Range/HEAD、两种token跨用途拒绝、跨来源、跨设备、同mtime同长度内容变更、主动撤销及新配对世代等通过。Linux ext4 SDK10.0.405 构建0错误/26既有警告；PostgreSQL17.12五个独立真实Kestrel测试5/5（direct、pair、双门禁、mixed），22,670,642字节合成10秒视频同样真实HTTP全流及FFmpeg 300帧；Linux四类22/22，总27/27无跳过，独立PG55438正常关闭。当前第42B3A仅隔离本地提交，未经本批单独推送授权，不包含于已推送的main 5465009。
+
+### 42B3B：受保护设备图片与精确文件字幕（实验）
+
+- 独立受保护扩展仍需双门禁、同源回环、当前有效设备会话及当前批准世代；普通 Jellyfin 图片/字幕/旧直链保持混合隔离。图片仅精确 item 的 poster/backdrop，字幕列表仅当前已批准 item/file 与已证小源 transport，输出不含真实路径或 VideoPath；raw 需当前对应小源 direct grant、准确文件ID与独立不透明轨ID。未开放弹幕、字幕任意路径或普通标准第三方客户端。
+- 共享原Web出版的精确 raster/sidecar evidence 核心，Web仍使用原Web鉴权包装；设备在读前后独立复核当前账号、设备stamp/epoch/cutoff、批准世代、可见scope与附加根当前owner generation，真实IResult发送期间维持维护/根读租约。小附件2并发slot，图片保留受验证图片MIME，字幕text/plain UTF-8、no-store/nosniff/same-origin，拒绝Range/任意query。已匹配且有证据的图片读失败撤销确切批准世代；已匹配轨读失败撤销对应播放grant，错误ID猜测返回404不误扩大授权。已观察篡改恢复也不能复活旧授权。
+- 真实私有附加根测试发现已证owner数据被旧展示过滤挡住；现复用 ReadableCanonicalGenerationsAsync 仅当前owner确切generation，发送前复查，无IgnoreQueryFilters扩大展示；非owner不能通过目录、图片、字幕或借用grant获得额外根。批准替换原子校验，新批准不被旧in-flight请求借用或撤销。现阶段raw字幕绑定小源direct，HLS大源字幕及其它消费者另验；视频整源hash于每次视频读复核，字幕hash于每次字幕读复核，不声称重复读取整视频只为字幕。
+
+验收（2026-12-31）：Windows最终构建0错误/15既有警告，配对/直读grant9/9、物理路径3/3、旧Jellyfin5/5、既有Web grant5/5、出版20/20，共42/42无跳过。真实Kestrel主根同一条目两视频不同字幕、PNG/JPEG及HEAD、错文件/轨/设备/旧协议、图片及字幕有效同mtime同长度篡改后撤销、配对世代不复活；私有附加根owner目录/文件/精确图片字幕成功、非owner与跨根指针拒绝、根版本改变撤销。Linux SDK10.0.405构建0错误/26既有警告，PostgreSQL17.12独立九组9/9（附件主根、附加根、小源真实300帧、配对、既有Web artwork/sidecars、两门禁、混合旧Jellyfin），Linux模型/旧客户端22/22，共31/31，全无跳过；55438已正常关闭。正式5244/门禁及EF不变，本地独立提交，不在已推送main 5465009中。
