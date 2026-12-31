@@ -338,5 +338,6 @@ public sealed class OpenListDbContext : DbContext
         // 媒体域映射单独归档（表名/索引/列宽集中在 Infrastructure，领域实体不沾 EF 特性）。
         MediaModelConfiguration.Apply(b, prefix);
         ResourceWorkGraphConfiguration.Apply(b, prefix);
+        PrimaryMetadataConfiguration.Apply(b, prefix);
     }
 }

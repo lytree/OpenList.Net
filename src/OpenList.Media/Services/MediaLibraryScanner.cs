@@ -277,6 +277,7 @@ public sealed class MediaLibraryScanner
         List<string> nfoPaths, List<string> imagePaths, DateTimeOffset now, CancellationToken ct,
         Func<CancellationToken, Task>? validateRead = null)
     {
+        if (item.Id > 0 && await PrimaryMetadataService.OwnedByPrimaryPipelineAsync(db, item.Id, ct)) return;
         var nfoPath = nfoPaths.Count > 0 ? MediaNaming.SelectNfoPath(item.DirectoryPath, rootPath, nfoPaths) : null;
         MediaNfo? nfo = null;
         if (nfoPath is not null)

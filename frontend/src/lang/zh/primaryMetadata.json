@@ -1,0 +1,8 @@
+{
+  "title": "主管库独立资料", "notice": "仅当前主管库的规则可应用资料与目录同步。", "mode": "刮削模式",
+  "manual": "完全手动", "confirm_first": "首次确认，后续补缺", "automatic": "全自动",
+  "sources": "按优先级输入来源标识，以英文逗号分隔", "language": "语言", "save": "保存策略", "preview": "搜索预览",
+  "refresh": "按策略刷新", "select": "选择", "protected": "保护字段", "apply": "应用候选", "sync": "目录同步",
+  "resource": "选择已确认片源", "nfo": "NFO", "poster": "海报", "backdrop": "背景图", "add_target": "启用目标",
+  "retry": "重新核验", "keep": "保留现有文件", "overwrite": "确认覆盖", "overwrite_warning": "仅覆盖刚刚核验的冲突版本，目标变化则拒绝。"
+}

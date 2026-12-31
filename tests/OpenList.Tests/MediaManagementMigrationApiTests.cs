@@ -313,10 +313,10 @@ public class MediaManagementMigrationApiTests
                 .Select(method => (Path: "/" + (route.RoutePattern.RawText ?? "").TrimStart('/'), Method: method, Route: route)))
             .ToArray();
         var canonical = endpoints.Where(e => e.Path.StartsWith("/api/media/manage/", StringComparison.Ordinal)).ToArray();
-        // 186 administrator routes (including 21 gated resource graph/intake endpoints); optional protocol registration adds two deliberately account-scoped pairing actions. Runtime protected playback gates stay disabled.
+        // 196 administrator routes (including 21 gated resource graph/intake and 10 primary metadata endpoints); optional protocol registration adds two deliberately account-scoped pairing actions. Runtime protected playback gates stay disabled.
         const string pairing = "/api/media/manage/client/jellyfin/protected/pair/";
         var consumerPairing = canonical.Where(e => e.Path.StartsWith(pairing, StringComparison.Ordinal)).ToArray();
-        await Assert.That(canonical.Length).IsEqualTo(jellyfinRegistered ? 188 : 186);
+        await Assert.That(canonical.Length).IsEqualTo(jellyfinRegistered ? 198 : 196);
         await Assert.That(consumerPairing.Length).IsEqualTo(jellyfinRegistered ? 2 : 0);
         const string graph = "/api/media/manage/works/{id:long}/resource-graph";
         const string intake = "/api/media/manage/resource-intake";
@@ -339,6 +339,21 @@ public class MediaManagementMigrationApiTests
         await Assert.That(graphRoutes.Length).IsEqualTo(expectedGraphRoutes.Length);
         foreach (var expected in expectedGraphRoutes)
             await Assert.That(graphRoutes.Count(e => e.Path == expected.Path && e.Method == expected.Method)).IsEqualTo(1);
+        var primaryRoutes = new (string Path, string Method)[]
+        {
+            ("/api/media/manage/library/{library:long}/primary-metadata-policy", "GET"),
+            ("/api/media/manage/library/{library:long}/primary-metadata-policy", "PUT"),
+            ("/api/media/manage/works/{id:long}/scrape/preview", "POST"),
+            ("/api/media/manage/works/{id:long}/scrape/apply", "POST"),
+            ("/api/media/manage/works/{id:long}/scrape/refresh", "POST"),
+            ("/api/media/manage/works/{id:long}/metadata-history", "GET"),
+            ("/api/media/manage/works/{id:long}/metadata-asset/{kind}", "GET"),
+            ("/api/media/manage/works/{id:long}/sync", "GET"),
+            ("/api/media/manage/works/{id:long}/sync/target", "POST"),
+            ("/api/media/manage/sync/{id:guid}/resolve", "POST"),
+        };
+        foreach (var expected in primaryRoutes)
+            await Assert.That(canonical.Count(e => e.Path == expected.Path && e.Method == expected.Method)).IsEqualTo(1);
         if (jellyfinRegistered)
         {
             await Assert.That(consumerPairing.Any(e => e.Path == pairing + "confirm" && e.Method == "POST")).IsTrue();

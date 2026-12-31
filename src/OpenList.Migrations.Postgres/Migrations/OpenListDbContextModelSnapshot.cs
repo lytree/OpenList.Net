@@ -3407,6 +3407,32 @@ namespace OpenList.Migrations.Postgres.Migrations
                     b.ToTable("x_media_playback_marks", (string)null);
                 });
 
+            modelBuilder.Entity("OpenList.Media.Domain.PrimaryMetadataPolicy", b =>
+                {
+                    b.Property<long>("LibraryId")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("Language")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Mode")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<long>("Revision")
+                        .IsConcurrencyToken()
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("SourcesJson")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("LibraryId");
+
+                    b.ToTable("x_primary_metadata_policies", (string)null);
+                });
+
             modelBuilder.Entity("OpenList.Media.Domain.ResourceCatalogEntry", b =>
                 {
                     b.Property<Guid>("Id")
@@ -3783,6 +3809,256 @@ namespace OpenList.Migrations.Postgres.Migrations
                     b.ToTable("x_user_media_states", (string)null);
                 });
 
+            modelBuilder.Entity("OpenList.Media.Domain.WorkMetadataAsset", b =>
+                {
+                    b.Property<long>("ItemId")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("Revision")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("Kind")
+                        .HasColumnType("text");
+
+                    b.Property<byte[]>("Bytes")
+                        .IsRequired()
+                        .HasColumnType("bytea");
+
+                    b.Property<string>("ContentType")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Digest")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("ItemId", "Revision", "Kind");
+
+                    b.ToTable("x_work_metadata_assets", (string)null);
+                });
+
+            modelBuilder.Entity("OpenList.Media.Domain.WorkMetadataOperation", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<long>("ActorId")
+                        .HasColumnType("bigint");
+
+                    b.Property<long?>("AppliedRevision")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("CandidateJson")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Error")
+                        .HasColumnType("text");
+
+                    b.Property<string>("ExternalId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<long>("ItemId")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("ItemRevision")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("LibraryId")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("OwnershipRevision")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("PolicyRevision")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("Revision")
+                        .IsConcurrencyToken()
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("SessionDigest")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("State")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ItemId", "State");
+
+                    b.ToTable("x_work_metadata_operations", (string)null);
+                });
+
+            modelBuilder.Entity("OpenList.Media.Domain.WorkMetadataRevision", b =>
+                {
+                    b.Property<long>("ItemId")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("Revision")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("AuthorityRevision")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("ExternalId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<long>("LibraryId")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("MetadataJson")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<long>("PolicyRevision")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("Provider")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("ItemId", "Revision");
+
+                    b.HasIndex("ItemId", "Provider", "ExternalId");
+
+                    b.ToTable("x_work_metadata_revisions", (string)null);
+                });
+
+            modelBuilder.Entity("OpenList.Media.Domain.WorkMetadataSyncReceipt", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ActualDigest")
+                        .HasColumnType("text");
+
+                    b.Property<string>("ActualVersion")
+                        .HasColumnType("text");
+
+                    b.Property<int>("Attempts")
+                        .HasColumnType("integer");
+
+                    b.Property<long>("AuthorityRevision")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("DesiredDigest")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Error")
+                        .HasColumnType("text");
+
+                    b.Property<string>("ExpectedDigest")
+                        .HasColumnType("text");
+
+                    b.Property<string>("ExpectedVersion")
+                        .HasColumnType("text");
+
+                    b.Property<long>("ItemId")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("MetadataRevision")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("PolicyRevision")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("Revision")
+                        .IsConcurrencyToken()
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("State")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<Guid>("TargetId")
+                        .HasColumnType("uuid");
+
+                    b.Property<long>("TargetRevision")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ItemId", "MetadataRevision");
+
+                    b.HasIndex("TargetId", "MetadataRevision", "TargetRevision")
+                        .IsUnique();
+
+                    b.ToTable("x_work_metadata_sync_receipts", (string)null);
+                });
+
+            modelBuilder.Entity("OpenList.Media.Domain.WorkMetadataSyncTarget", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("Enabled")
+                        .HasColumnType("boolean");
+
+                    b.Property<long>("ItemId")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Path")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("PathDigest")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<Guid>("ResourceId")
+                        .HasColumnType("uuid");
+
+                    b.Property<long>("ResourceRevision")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("Revision")
+                        .IsConcurrencyToken()
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("StorageId")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("StorageIdentity")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ItemId");
+
+                    b.HasIndex("ResourceId");
+
+                    b.HasIndex("StorageIdentity", "PathDigest")
+                        .IsUnique();
+
+                    b.ToTable("x_work_metadata_sync_targets", (string)null);
+                });
+
             modelBuilder.Entity("OpenList.Core.Models.BackupRun", b =>
                 {
                     b.HasOne("OpenList.Core.Models.BackupPlan", null)
@@ -4139,6 +4415,54 @@ namespace OpenList.Migrations.Postgres.Migrations
 
             modelBuilder.Entity("OpenList.Media.Domain.ResourceNativeIdentity", b =>
                 {
+                    b.HasOne("OpenList.Media.Domain.ResourceCatalogEntry", null)
+                        .WithMany()
+                        .HasForeignKey("ResourceId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("OpenList.Media.Domain.WorkMetadataAsset", b =>
+                {
+                    b.HasOne("OpenList.Media.Domain.WorkMetadataRevision", null)
+                        .WithMany()
+                        .HasForeignKey("ItemId", "Revision")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("OpenList.Media.Domain.WorkMetadataRevision", b =>
+                {
+                    b.HasOne("OpenList.Media.Domain.MediaWorkOwnership", null)
+                        .WithMany()
+                        .HasForeignKey("ItemId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("OpenList.Media.Domain.WorkMetadataSyncReceipt", b =>
+                {
+                    b.HasOne("OpenList.Media.Domain.WorkMetadataSyncTarget", null)
+                        .WithMany()
+                        .HasForeignKey("TargetId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("OpenList.Media.Domain.WorkMetadataRevision", null)
+                        .WithMany()
+                        .HasForeignKey("ItemId", "MetadataRevision")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("OpenList.Media.Domain.WorkMetadataSyncTarget", b =>
+                {
+                    b.HasOne("OpenList.Media.Domain.MediaWorkOwnership", null)
+                        .WithMany()
+                        .HasForeignKey("ItemId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
                     b.HasOne("OpenList.Media.Domain.ResourceCatalogEntry", null)
                         .WithMany()
                         .HasForeignKey("ResourceId")
