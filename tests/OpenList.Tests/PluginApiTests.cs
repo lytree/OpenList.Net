@@ -1,4 +1,8 @@
 using System.Net;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using OpenList.Infrastructure.Data;
+using OpenList.Server.Services;
 using Microsoft.AspNetCore.Hosting;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -178,7 +182,24 @@ public class PluginApiTests
                 var data = list.GetProperty("data");
                 await Assert.That(data.GetProperty("trustNotice").GetString()!).Contains("服务进程内运行");
                 var plugins = data.GetProperty("plugins").EnumerateArray().ToList();
-                await Assert.That(plugins.Count).IsEqualTo(2);
+                await Assert.That(plugins.Count).IsEqualTo(13);
+                var bridges = plugins.Where(p => p.GetProperty("source").GetString() == "builtin").ToArray();
+                await Assert.That(bridges.Length).IsEqualTo(11);
+                await Assert.That(bridges.All(p => p.GetProperty("official").GetBoolean()
+                    && p.GetProperty("dispatchAvailable").GetBoolean()
+                    && p.GetProperty("settings").GetArrayLength() == 0)).IsTrue();
+                await factory.SeedStorageAsync();
+                await factory.WriteFileAsync("trusted-bridge.txt", [1, 2, 3]);
+                await using (var scope = factory.Services.CreateAsyncScope())
+                {
+                    var db = scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+                    var snapshot = await db.Storages.AsNoTracking().SingleAsync(s => s.MountPath == "/test");
+                    var binder = scope.ServiceProvider.GetRequiredService<OfficialSdkBridgeBindings>();
+                    await using var binding = await binder.OpenStorageAsync(snapshot, 1, "/",
+                        async ct => await db.Storages.AsNoTracking().SingleOrDefaultAsync(s => s.Id == snapshot.Id, ct),
+                        (path, _) => Task.FromResult(path == "/test" || path == "/test/trusted-bridge.txt"));
+                    await Assert.That((await binding.StatAsync("/trusted-bridge.txt", default)).Size).IsEqualTo(3L);
+                }
                 var ro = plugins.Single(p => p.GetProperty("id").GetString() == "official.readonly-storage");
                 await Assert.That(ro.GetProperty("status").GetString()).IsEqualTo("loaded");
                 await Assert.That(ro.GetProperty("source").GetString()).IsEqualTo("preinstalled");

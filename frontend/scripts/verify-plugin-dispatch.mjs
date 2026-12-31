@@ -29,6 +29,13 @@ try {
   await page.goto(base+"/@manage/plugins")
   const storage=page.locator(".ol-plugins-card").filter({hasText:"official.readonly-storage"})
   const scraper=page.locator(".ol-plugins-card").filter({hasText:"official.offline-scraper"})
+  const builtin=page.locator(".ol-plugins-card").filter({hasText:"official.legacy-storage-local"})
+  await builtin.getByText("Built-in bridge",{exact:true}).waitFor()
+  check("actual eleven trusted compiled-in bridges "+width+" "+theme,
+    (await page.getByText("Built-in bridge",{exact:true}).count())===11)
+  check("actual builtin scope and no uninstall "+width+" "+theme,
+    (await builtin.getByText("SDK calls require an authorized mount/source binding. Existing legacy consumers and settings are unchanged.",{exact:true}).count())===1 &&
+    (await builtin.getByRole("button",{name:"Uninstall",exact:true}).count())===0)
   await storage.getByText("Host dispatch available",{exact:true}).waitFor()
   await scraper.getByText("New calls blocked until restart",{exact:true}).waitFor()
   check("actual ready storage and blocked scraper "+width+" "+theme,
@@ -49,6 +56,14 @@ try {
 
   await page.screenshot({path:join(out,"dispatch-"+width+"-"+theme+".png"),fullPage:true,animations:"disabled"})
   if(width===1440&&theme==="light"){
+   await builtin.getByRole("button",{name:"Disable",exact:true}).click()
+   await page.getByRole("alertdialog").getByRole("button",{name:"Confirm",exact:true}).click()
+   await builtin.getByText("New calls blocked until restart",{exact:true}).waitFor()
+   check("actual builtin disable blocks scope-bound dispatch",!(await status("official.legacy-storage-local")).dispatchAvailable)
+   await builtin.getByRole("button",{name:"Enable",exact:true}).click()
+   await page.getByRole("alertdialog").getByRole("button",{name:"Confirm",exact:true}).click()
+   await builtin.getByText("Pending restart",{exact:true}).waitFor()
+   check("actual builtin reenable cannot revive old dispatch", (await status("official.legacy-storage-local")).dispatchQuiesced)
    await scraper.getByRole("button",{name:"Enable",exact:true}).click()
    const dialog=page.getByRole("alertdialog")
    await dialog.getByRole("button",{name:"Confirm",exact:true}).click()

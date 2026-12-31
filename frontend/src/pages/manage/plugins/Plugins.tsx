@@ -390,7 +390,7 @@ export default defineComponent({
                     <UiTag size="small" type="info">{t("plugins.official")}</UiTag>
                   )}
                   <UiTag size="small" type="info">
-                    {plugin.source === "preinstalled" ? t("plugins.source_preinstalled") : t("plugins.source_external")}
+                    {plugin.source === "builtin" ? t("plugins.source_builtin") : plugin.source === "preinstalled" ? t("plugins.source_preinstalled") : t("plugins.source_external")}
                   </UiTag>
                   {!plugin.enabled && (
                     <UiTag size="small" type="info">{t("plugins.disabled_tag")}</UiTag>
@@ -411,7 +411,8 @@ export default defineComponent({
                   {plugin.sdkRange && <span>SDK {plugin.sdkRange}</span>}
                 </div>
                 {plugin.dispatchQuiesced && <UiTag size="small" type="warning">{t("plugins.dispatch_quiesced")}</UiTag>}
-                {plugin.dispatchAvailable && <UiTag size="small" type="success">{t("plugins.dispatch_ready")}</UiTag>}
+                                {plugin.dispatchAvailable && <UiTag size="small" type="success">{t(plugin.source === "builtin" ? "plugins.bridge_ready" : "plugins.dispatch_ready")}</UiTag>}
+                {plugin.source === "builtin" && <div class="ol-plugins-meta">{t("plugins.bridge_scope")}</div>}
                 {plugin.capabilities.length > 0 && (
                   <div class="ol-plugins-caps">
                     {plugin.capabilities.map((cap) => (
@@ -466,7 +467,7 @@ export default defineComponent({
                     {t("plugins.action_rollback")}
                   </UiButton>
                 )}
-                {plugin.source !== "preinstalled" && (
+                {plugin.source !== "preinstalled" && plugin.source !== "builtin" && (
                   <span title={plugin.activeVersion ? t("plugins.uninstall_active_blocked") : undefined}><UiButton
                     size="small"
                     type="danger"

@@ -35,6 +35,9 @@ public sealed class PluginHostOptions
     /// <summary>允许声明 legacyAliases 的官方插件 ID 白名单。第三方包声明旧别名会被拒绝。</summary>
     public HashSet<string> OfficialPluginIds { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>Host-compiled, scope-bound bridge catalogue; not read from user packages or configuration.</summary>
+    public IReadOnlyList<PluginManifest> TrustedBuiltInManifests { get; set; } = [];
+
     /// <summary>单个安装包最大字节数。</summary>
     public long MaxPackageBytes { get; set; } = 64L * 1024 * 1024;
 

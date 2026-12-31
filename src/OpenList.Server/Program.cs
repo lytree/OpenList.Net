@@ -346,6 +346,14 @@ try
         {
             // 驱动枚举失败不应阻塞启动；保留默认保留名（tmdb/code）。
         }
+        var bridges = OfficialStorageSdkCatalog.Manifests()
+            .Concat(OpenList.Media.Providers.OfficialScraperSdkCatalog.Manifests()).ToArray();
+        foreach (var bridge in bridges)
+        {
+            options.OfficialPluginIds.Add(bridge.Id);
+            foreach (var alias in bridge.LegacyAliases ?? []) options.ReservedProviderIds.Add(alias);
+        }
+        options.TrustedBuiltInManifests = bridges;
         return options;
     });
     builder.Services.AddSingleton<PluginStateStore>();
@@ -353,6 +361,7 @@ try
     builder.Services.AddSingleton<PluginReceiptStore>();
     builder.Services.AddSingleton<PluginHost>();
     builder.Services.AddSingleton<PluginInstaller>();
+    builder.Services.AddScoped<OfficialSdkBridgeBindings>();
     // FileSystemService is a singleton; the 4-arg constructor wires in ISignService,
     // IOfflineDownloadService (both singletons) and the IObjsUpdateHooks registry so
     // AddOfflineDownloadAsync and incremental index publishing can delegate.

@@ -183,6 +183,7 @@ public sealed partial class PluginHost : IAsyncDisposable
         _settingsStore = settingsStore;
         _loggerFactory = loggerFactory ?? NullLoggerFactory.Instance;
         _logger = _loggerFactory.CreateLogger("OpenList.Plugins");
+        RegisterTrustedBuiltIns(options.TrustedBuiltInManifests);
     }
 
     public PluginHostOptions Options => _options;
@@ -225,6 +226,7 @@ public sealed partial class PluginHost : IAsyncDisposable
             }
 
             // Legacy pending deletion evidence is now migrated by the state ledger recovery.
+            LoadTrustedBuiltIns(state);
             var packages = DiscoverPackages(state, _diagnostics);
 
             // 预装插件优先按 ID 分组；外部安装包按状态指向的版本。
@@ -261,6 +263,12 @@ public sealed partial class PluginHost : IAsyncDisposable
                 }
 
                 var manifest = package.Manifest;
+                if (_trustedBuiltIns.ContainsKey(manifest.Id) || manifest.Capabilities?.Any(c =>
+                    c is not null && TrustedProviderOwner(c.Type, c.ProviderId) is not null) == true)
+                {
+                    _diagnostics.Add(new PluginDiagnostic("builtin.conflict", "A package attempted to occupy a compiled-in bridge.", manifest.Id));
+                    continue;
+                }
                 var official = package.Source == "preinstalled";
                 state.Plugins.TryGetValue(manifest.Id, out var entry);
                 var enabled = entry?.Enabled ?? true;
@@ -549,6 +557,7 @@ public sealed partial class PluginHost : IAsyncDisposable
             versions.AddRange(Directory.EnumerateDirectories(dir)
                 .Where(SafePackageTree).Select(Path.GetFileName)
                 .Where(v => PluginSemVer.TryParse(v, out _))!);
+        if (_trustedBuiltIns.TryGetValue(pluginId, out var builtin)) versions.Add(builtin.Version);
         versions.AddRange(DiscoverPreinstalledManifests()
             .Where(p => p.Manifest is not null && string.Equals(p.Manifest.Id, pluginId, StringComparison.OrdinalIgnoreCase))
             .Select(p => p.Manifest!.Version));
@@ -758,6 +767,8 @@ public sealed partial class PluginHost : IAsyncDisposable
         {
             byId[loaded.Descriptor.Id] = RefreshLoadedDescriptor(loaded.Descriptor, state);
         }
+        foreach (var trusted in _trustedLoaded.Values)
+            byId[trusted.Id] = RefreshLoadedDescriptor(trusted, state);
         foreach (var pending in _pending)
         {
             if (pending.Source == "external" && !state.Plugins.ContainsKey(pending.Id)) continue;
@@ -902,13 +913,13 @@ public sealed partial class PluginHost : IAsyncDisposable
         => _scraperProviders.TryGetValue(providerId, out provider!) && provider.DispatchAvailable;
 
     internal bool IsPreinstalledPluginId(string pluginId)
-        => DiscoverPreinstalledManifests().Any(p => p.Manifest is not null &&
+        => _trustedBuiltIns.ContainsKey(pluginId) || DiscoverPreinstalledManifests().Any(p => p.Manifest is not null &&
             string.Equals(p.Manifest.Id, pluginId, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>读取已安装清单（含未启用），用于安装预检的冲突对照。</summary>
     internal List<PluginManifest> EnumerateKnownManifests()
     {
-        var result = new List<PluginManifest>();
+        var result = new List<PluginManifest>(_trustedBuiltIns.Values);
         var diagnostics = new List<PluginDiagnostic>();
         foreach (var pkg in DiscoverPreinstalledManifests())
         {
@@ -945,6 +956,7 @@ public sealed partial class PluginHost : IAsyncDisposable
             catch { /* 卸载失败不影响关闭 */ }
         }
         _loaded.Clear();
+        _trustedLoaded.Clear();
         _storageProviders.Clear();
         _scraperProviders.Clear();
         _extraProviders.Clear();

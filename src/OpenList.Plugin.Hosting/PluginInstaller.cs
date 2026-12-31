@@ -314,6 +314,8 @@ public sealed class PluginInstaller
                 if (!descriptor.Enabled)
                     throw new PluginHostException(PluginHostErrorCode.Conflict, "插件已处于停用状态。");
                 affects.Add("确认后立即阻止新宿主调用，保留原设置、作品数据和资源关联。");
+                if (descriptor.Source == "builtin")
+                    affects.Add("只停用官方 SDK 桥接；现有旧业务路径尚未切换，不影响原挂载配置。");
                 affects.Add("已接收的调用和已打开的流可自然结束；不强行卸载程序集。重新启用需重启服务。");
                 break;
 
@@ -337,7 +339,7 @@ public sealed class PluginInstaller
             case "uninstall":
                 if (descriptor.ActiveVersion != null)
                     throw new PluginHostException(PluginHostErrorCode.Conflict, "请先停用并重启服务，避免卸载仍可能被已接收调用使用的程序集。");
-                if (descriptor.Source == "preinstalled" || descriptor.Official && descriptor.Source == "preinstalled")
+                if (descriptor.Source is "preinstalled" or "builtin")
                     throw new PluginHostException(PluginHostErrorCode.Conflict, "预装插件不能卸载，只能停用。");
                 if (entry is null)
                     throw new PluginHostException(PluginHostErrorCode.NotFound, $"插件 {descriptor.Id} 没有安装记录。");
@@ -515,7 +517,7 @@ public sealed class PluginInstaller
             string.Equals(m.Version, version, StringComparison.Ordinal));
         if (manifest is null)
             throw new PluginHostException(PluginHostErrorCode.NotFound, "目标版本缺少有效包清单。");
-        var issues = PluginManifestValidator.ValidateCompatibility(manifest, _options, descriptor.Source == "preinstalled");
+        var issues = PluginManifestValidator.ValidateCompatibility(manifest, _options, descriptor.Source is "preinstalled" or "builtin");
         if (issues.Any(i => i.IsError))
             throw new PluginHostException(PluginHostErrorCode.Incompatible,
                 "目标版本与当前宿主不兼容：" + string.Join("；", issues.Select(i => i.Message)));
