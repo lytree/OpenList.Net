@@ -487,6 +487,7 @@ export default defineComponent({
               restrictedSource={mediaTrackPolicy(active).restricted}
               publishedSpriteAvailable={active.content_protected === true && activeFile?.published_sprite_available === true}
               protectedTransportAvailable={active.content_protected === true && activeFile?.published_transport_available === true}
+              protectedTranscodeAvailable={active.content_protected === true && activeFile?.published_transcode_available === true}
               onSourceError={clearTracks}
               startAt={startAt.value}
               autoplay={true}

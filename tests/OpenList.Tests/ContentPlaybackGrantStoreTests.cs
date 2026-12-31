@@ -68,6 +68,37 @@ public sealed class ContentPlaybackGrantStoreTests
     }
 
     [Test]
+    public async Task Generated_Transcode_Is_Purpose_Bound_Immutable_And_Bounded()
+    {
+        var clock=new Clock();using var store=new ContentPlaybackGrantStore(clock);var b=Binding();
+        byte[] bytes=[1,2,3,4];
+        var ttl=TimeSpan.FromMinutes(5);
+        await Assert.That(store.Create(ContentPlaybackGrantKind.TranscodeStream,b,ttl,Proof())).IsNull();
+        await Assert.That(store.Create(ContentPlaybackGrantKind.DirectStream,b,ttl,Proof(),generated:bytes)).IsNull();
+        await Assert.That(store.Create(ContentPlaybackGrantKind.TranscodeStream,b,ttl.Add(TimeSpan.FromSeconds(1)),Proof(),generated:bytes)).IsNull();
+        var token=store.Create(ContentPlaybackGrantKind.TranscodeStream,b,ttl,Proof(),generated:bytes);
+        await Assert.That(token).IsNotNull();
+        var grant=store.FindStream(token,ContentPlaybackGrantKind.TranscodeStream)!;
+        bytes[0]=99;
+        await Assert.That(grant.Generated!.Bytes.Span[0]).IsEqualTo((byte)1);
+        await Assert.That(store.FindStream(token,ContentPlaybackGrantKind.DirectStream)).IsNull();
+        await Assert.That(store.FindStream(token,ContentPlaybackGrantKind.ManagedStream)).IsNull();
+        await Assert.That(store.ConsumeHandoff(token,b.ActorId)).IsNull();
+        await Assert.That(store.CanCreateTranscode(b.ActorId)).IsFalse();
+        await Assert.That(store.Create(ContentPlaybackGrantKind.TranscodeStream,b,ttl,Proof(),generated:bytes)).IsNull();
+        var second=store.Create(ContentPlaybackGrantKind.TranscodeStream,Binding(actor:8),ttl,Proof(),generated:bytes);
+        await Assert.That(second).IsNotNull();
+        await Assert.That(store.CanCreateTranscode(9)).IsFalse();
+        await Assert.That(store.Revoke(token,8)).IsFalse();
+        await Assert.That(store.Revoke(token,7)).IsTrue();
+        await Assert.That(store.IsCurrentStream(token,grant)).IsFalse();
+        await Assert.That(store.CanCreateTranscode(9)).IsTrue();
+        clock.Stamp+=ttl.Ticks;
+        await Assert.That(store.FindStream(second,ContentPlaybackGrantKind.TranscodeStream)).IsNull();
+        await Assert.That(store.CanCreateTranscode(8)).IsTrue();
+    }
+
+    [Test]
     public async Task Capacity_Invalid_Proof_And_Deadlines_Fail_Closed()
     {
         var clock=new Clock();var store=new ContentPlaybackGrantStore(clock);

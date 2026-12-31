@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using OpenList.Core.Models;
+using OpenList.Core.Drivers;
 using OpenList.Core.Security;
 using OpenList.Infrastructure.Data;
 using OpenList.Infrastructure.Services;
@@ -13,7 +14,7 @@ using OpenList.Vfs;
 
 namespace OpenList.Media.Endpoints;
 
-internal sealed record TransportHint(long FileId,string Digest);
+internal sealed record TransportHint(long FileId,string Digest,bool TranscodeEligible=false);
 
 internal static partial class LibraryRootDraftEndpoints
 {
@@ -24,7 +25,7 @@ internal static partial class LibraryRootDraftEndpoints
     private const int TransportMaxFiles=16;
     private const long TransportBudget=64L*1024*1024;
     internal sealed record TransportEvidence(long ItemId,long ItemRevision,long FileId,long FileRevision,
-        string Path,long Size,long WriteTicksUtc,string Hash);
+        string Path,long Size,long WriteTicksUtc,string Hash,bool TranscodeEligible=false);
     private sealed record Mp4Box(string Type,int Start,int End);
 
     private static List<Mp4Box>? Mp4Boxes(ReadOnlySpan<byte> bytes,int start,int end,ref int budget)
@@ -205,7 +206,9 @@ internal static partial class LibraryRootDraftEndpoints
                 !MetaAccess.CanAccess(owner,MetaAccess.FindNearest(metas,row.Path),row.Path,null))continue;
             attempts++;budget-=row.Size;
             var bytes=await ReadTransportSourceAsync(row,mount,ct,false);
-            if(bytes!=null)rows.Add(row with{Hash=Convert.ToHexString(SHA256.HashData(bytes))});
+            if(bytes!=null)rows.Add(row with{Hash=Convert.ToHexString(SHA256.HashData(bytes)),
+                TranscodeEligible=mount.FindDriverForPath(row.Path) is IVideoTranscodeSwitch{VideoTranscodeEnabled:true}&&
+                    DescribeProtectedTranscodeInput(bytes)!=null});
         }
         if(rows.Count==0)return null;
         var json=JsonSerializer.Serialize(rows);
@@ -244,7 +247,8 @@ internal static partial class LibraryRootDraftEndpoints
                 if(source==null||!TransportAllowed(row,item,file,context,source,scope,mount)||
                     !MetaAccess.CanAccess(user,MetaAccess.FindNearest(metas,row.Path),row.Path,null)||
                     SourceWriteTicks(mount,row.Path,row.Size)!=row.WriteTicksUtc)continue;
-                hints.Add(new(row.FileId,manifest.EvidenceDigest));
+                hints.Add(new(row.FileId,manifest.EvidenceDigest,row.TranscodeEligible&&
+                    mount.FindDriverForPath(row.Path) is IVideoTranscodeSwitch{VideoTranscodeEnabled:true}));
             }
             return hints.ToArray();
         }

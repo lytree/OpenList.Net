@@ -117,6 +117,7 @@ export interface MediaItem {
 export interface MediaFile {
   published_sprite_available?: boolean
   published_transport_available?: boolean
+  published_transcode_available?: boolean
   season?: number
   episode?: number
   id: number

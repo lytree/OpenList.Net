@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { enableAutoUnmount, mount } from "@vue/test-utils"
+import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils"
 import { nextTick } from "vue"
 import { setLocale, t } from "~/i18n"
 import MediaPlayer from "./MediaPlayer"
+import { http, setToken } from "~/api/client"
 
 vi.mock("~/components/player/VideoJsStage", () => ({
-  default: { name: "VideoJsStage", props: ["command", "reloadKey", "restrictedSource"], render: () => null },
+  default: { name: "VideoJsStage", props: ["command", "reloadKey", "restrictedSource", "compatibilitySource"], render: () => null },
 }))
 
 enableAutoUnmount(afterEach)
@@ -81,6 +82,64 @@ describe("附加根站内受限播放", () => {
     expect(player.findAll(".ol-mediaplayer-problem-actions button")[0]!.text()).toBe(t("media.retry"))
     await player.setProps({ restrictedSource: false })
     expect(player.find(".ol-player-external").exists()).toBe(true)
+  })
+})
+
+describe("受控短片兼容转码", () => {
+  const scoped = {...props, fileId: 9, restrictedSource: true, protectedTransportAvailable: true, protectedTranscodeAvailable: true}
+  const grant = "a".repeat(64)
+  const url = "/api/media/playback/protected/transcode-stream?grant=" + grant
+  const response = () => ({code:200,message:"",data:{url,expiresAt:new Date(Date.now()+60_000).toISOString()}})
+  beforeEach(() => setToken("isolated-test-user"))
+  afterEach(() => setToken(""))
+
+  it("仅证据可用时显式换源，回原画时撤销能力且不触碰父组件原源", async () => {
+    const post = vi.spyOn(http,"post").mockResolvedValue(response())
+    const wrapper = mount(MediaPlayer, {props:scoped})
+    const stage = wrapper.findComponent({name:"VideoJsStage"})
+    const toggle = wrapper.get(".ol-player-compatibility")
+    await toggle.trigger("click");await flushPromises()
+    expect(stage.props("compatibilitySource")).toBe(url)
+    expect(toggle.attributes("aria-pressed")).toBe("true")
+    expect(post).toHaveBeenCalledWith("/media/playback/protected/transcode",{itemId:12,fileId:9})
+    await toggle.trigger("click");await flushPromises()
+    expect(stage.props("compatibilitySource")).toBe("")
+    expect(post).toHaveBeenCalledWith("/media/playback/protected/revoke",{token:grant})
+    expect(wrapper.emitted("sourceError")).toBeUndefined()
+    await wrapper.setProps({protectedTranscodeAvailable:false})
+    expect(wrapper.find(".ol-player-compatibility").exists()).toBe(false)
+  })
+
+  it("晚到授权随换集被丢弃并撤销，不给下一文件使用", async () => {
+    let finish: (value: ReturnType<typeof response>)=>void = () => {}
+    const pending = new Promise<ReturnType<typeof response>>(resolve => {finish=resolve})
+    const post = vi.spyOn(http,"post").mockReturnValueOnce(pending).mockResolvedValue(response())
+    const wrapper = mount(MediaPlayer, {props:scoped})
+    const stage = wrapper.findComponent({name:"VideoJsStage"})
+    await wrapper.get(".ol-player-compatibility").trigger("click")
+    await wrapper.setProps({fileId:10,src:"/other.mp4",filePath:"/other.mp4"})
+    finish(response());await flushPromises()
+    expect(stage.props("compatibilitySource")).toBe("")
+    expect(post).toHaveBeenCalledWith("/media/playback/protected/revoke",{token:grant})
+  })
+
+  it("兼容播放错误撤销并回退；更换账号立即移除会话，不用新账号撤销旧授权", async () => {
+    const post = vi.spyOn(http,"post").mockResolvedValue(response())
+    const wrapper = mount(MediaPlayer, {props:scoped})
+    const stage = wrapper.findComponent({name:"VideoJsStage"})
+    await wrapper.get(".ol-player-compatibility").trigger("click");await flushPromises()
+    stage.vm.$emit("compatibilityError");await nextTick()
+    expect(stage.props("compatibilitySource")).toBe("")
+    expect(post).toHaveBeenCalledWith("/media/playback/protected/revoke",{token:grant})
+    await wrapper.get(".ol-player-compatibility").trigger("click");await flushPromises()
+    post.mockClear()
+    setToken("another-account")
+    await nextTick()
+    expect(stage.props("compatibilitySource")).toBe("")
+    expect(post).not.toHaveBeenCalled()
+    setToken("")
+    await nextTick()
+    expect(wrapper.find(".ol-player-compatibility").exists()).toBe(false)
   })
 })
 

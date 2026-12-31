@@ -540,6 +540,7 @@ public sealed class MediaLibraryService : IMediaLibraryService
             {
                 file.PublishedSpriteAvailable=_db.ContentSpriteEvidence.ContainsKey(file.Id);
                 file.PublishedTransportAvailable=_db.ContentTransportEvidence.ContainsKey(file.Id);
+                file.PublishedTranscodeAvailable=_db.ContentTranscodeFiles.Contains(file.Id);
             }
         return Resp<List<MediaFile>>.Ok(files);
     }

@@ -186,6 +186,8 @@ public sealed class MediaFile
     public bool? PublishedSpriteAvailable { get; set; }
     [NotMapped, JsonPropertyName("published_transport_available"), JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     public bool? PublishedTransportAvailable { get; set; }
+    [NotMapped, JsonPropertyName("published_transcode_available"), JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public bool? PublishedTranscodeAvailable { get; set; }
     public MediaAvailability Availability { get; set; }
     public DateTimeOffset? MissingSince { get; set; }
     [JsonIgnore] public string? LastVerifiedRunId { get; set; }

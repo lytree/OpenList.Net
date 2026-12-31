@@ -1,4 +1,5 @@
 import axios, { type AxiosError, type AxiosRequestConfig } from "axios"
+import { shallowRef } from "vue"
 import { apiBase } from "./config"
 import type { Resp } from "./types"
 
@@ -17,13 +18,15 @@ import type { Resp } from "./types"
 
 const TOKEN_KEY = "token"
 
-let token: string = localStorage.getItem(TOKEN_KEY) ?? ""
+const token = shallowRef(localStorage.getItem(TOKEN_KEY) ?? "")
 
-export const getToken = () => token
+// Existing callers keep the same string API; watchers can now invalidate
+// scoped player capabilities immediately when the in-page account changes.
+export const getToken = () => token.value
 
 export function setToken(next?: string | null) {
-  token = next ?? ""
-  if (token) localStorage.setItem(TOKEN_KEY, token)
+  token.value = next ?? ""
+  if (token.value) localStorage.setItem(TOKEN_KEY, token.value)
   else localStorage.removeItem(TOKEN_KEY)
 }
 
@@ -34,8 +37,8 @@ export const instance = axios.create({
 })
 
 instance.interceptors.request.use((config) => {
-  if (token) {
-    config.headers.set("Authorization", token)
+  if (token.value) {
+    config.headers.set("Authorization", token.value)
   }
   return config
 })

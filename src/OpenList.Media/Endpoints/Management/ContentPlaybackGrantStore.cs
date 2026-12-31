@@ -5,20 +5,38 @@ namespace OpenList.Media.Endpoints;
 // These are capability *records*, not authorization decisions. Every use must
 // re-evaluate the current publication, file and actor, and compare the captured
 // scope/evidence. Never place a general user bearer token or path in a grant.
-internal enum ContentPlaybackGrantKind { MpvHandoff, ManagedStream, DirectStream }
+internal enum ContentPlaybackGrantKind { MpvHandoff, ManagedStream, DirectStream, TranscodeStream }
 internal sealed record ContentPlaybackBinding(long ActorId,long LibraryId,long ItemId,long FileId,long ItemRevision,long FileRevision,
     string PublicationId,string PublicationEvidenceDigest,string SourceEvidenceDigest,string ScopeDigest);
 internal sealed record ContentPlaybackAuthProof(string TokenDigest,string ActorDigest,DateTime ValidFromUtc,DateTime ValidToUtc);
+internal sealed record ContentGeneratedTranscode(ReadOnlyMemory<byte> Bytes,string Digest);
 internal sealed record ContentPlaybackGrant(ContentPlaybackGrantKind Kind,ContentPlaybackBinding Binding,ContentPlaybackAuthProof Session,
-    ContentPlaybackAuthProof? Origin,DateTimeOffset ExpiresAt,long CreatedStamp,TimeSpan Lifetime);
+    ContentPlaybackAuthProof? Origin,DateTimeOffset ExpiresAt,long CreatedStamp,TimeSpan Lifetime,ContentGeneratedTranscode? Generated=null);
 
 // Bounded process-local capability registry. Restart and a fresh server
 // instance cannot recreate any old grant, and nothing is stored in a backup.
-internal sealed class ContentPlaybackGrantStore(TimeProvider clock)
+internal sealed class ContentPlaybackGrantStore(TimeProvider clock):IDisposable
 {
-    internal const int MaxGrants=128, MaxGrantsPerActor=4;
+    internal const int MaxGrants=128, MaxGrantsPerActor=4, MaxTranscodes=2;
     private readonly object _gate=new();
     private readonly Dictionary<string,ContentPlaybackGrant> _grants=new(StringComparer.Ordinal);
+    private ITimer? _purgeTimer;
+    private bool _disposed;
+
+    public void Dispose()
+    {
+        lock(_gate){_disposed=true;_purgeTimer?.Dispose();_purgeTimer=null;_grants.Clear();}
+    }
+
+    private bool TranscodeSlot(long actor)=>
+        _grants.Values.Count(g=>g.Kind==ContentPlaybackGrantKind.TranscodeStream)<MaxTranscodes&&
+        !_grants.Values.Any(g=>g.Kind==ContentPlaybackGrantKind.TranscodeStream&&g.Binding.ActorId==actor)&&
+        _grants.Count<MaxGrants&&_grants.Values.Count(g=>g.Binding.ActorId==actor)<MaxGrantsPerActor;
+    internal bool CanCreateTranscode(long actor)
+    {
+        if(actor<=0)return false;
+        lock(_gate){Prune(clock.GetUtcNow());return !_disposed&&TranscodeSlot(actor);}
+    }
 
     private static bool ValidDigest(string s)=>s is {Length:64}&&s.All(Uri.IsHexDigit);
     private static bool ValidBinding(ContentPlaybackBinding b)=>b.ActorId>0&&b.LibraryId>0&&b.ItemId>0&&b.FileId>0&&
@@ -43,26 +61,40 @@ internal sealed class ContentPlaybackGrantStore(TimeProvider clock)
         p.ValidFromUtc<=now.UtcDateTime&&p.ValidToUtc>now.UtcDateTime;
 
     internal string? Create(ContentPlaybackGrantKind kind,ContentPlaybackBinding binding,TimeSpan ttl,
-        ContentPlaybackAuthProof session,ContentPlaybackAuthProof? origin=null)
+        ContentPlaybackAuthProof session,ContentPlaybackAuthProof? origin=null,byte[]? generated=null)
     {
         if(!Enum.IsDefined(kind)||!ValidBinding(binding)||ttl<=TimeSpan.Zero||
-            ttl>(kind==ContentPlaybackGrantKind.MpvHandoff?TimeSpan.FromSeconds(60):TimeSpan.FromMinutes(15)))return null;
+            ttl>(kind==ContentPlaybackGrantKind.MpvHandoff?TimeSpan.FromSeconds(60):
+                kind==ContentPlaybackGrantKind.TranscodeStream?TimeSpan.FromMinutes(5):TimeSpan.FromMinutes(15))||
+            (kind==ContentPlaybackGrantKind.TranscodeStream)!=(generated!=null)||
+            generated!=null&&(generated.Length==0||generated.Length>LibraryRootDraftEndpoints.ProtectedTranscodeMaxOutput))return null;
         lock(_gate)
         {
             var now=clock.GetUtcNow();Prune(now);
-            if(!ValidProof(session,now)||(kind==ContentPlaybackGrantKind.ManagedStream)!=(origin!=null)||
+            if(_disposed||!ValidProof(session,now)||(kind==ContentPlaybackGrantKind.ManagedStream)!=(origin!=null)||
                 origin!=null&&(!ValidProof(origin,now)||origin.ActorDigest!=session.ActorDigest))return null;
             var expiry=now+ttl;
             if(session.ValidToUtc<expiry.UtcDateTime)expiry=new DateTimeOffset(session.ValidToUtc);
             if(origin!=null&&origin.ValidToUtc<expiry.UtcDateTime)expiry=new DateTimeOffset(origin.ValidToUtc);
             if(expiry<=now)return null;
-            if(_grants.Count>=MaxGrants||_grants.Values.Count(g=>g.Binding.ActorId==binding.ActorId)>=MaxGrantsPerActor)return null;
+            if(_grants.Count>=MaxGrants||_grants.Values.Count(g=>g.Binding.ActorId==binding.ActorId)>=MaxGrantsPerActor||
+                generated!=null&&!TranscodeSlot(binding.ActorId))return null;
+            ContentGeneratedTranscode? output=null;
+            if(generated!=null)
+            {
+                // Make an owned immutable snapshot; never trust the producer's
+                // mutable array. No shared cache, filesystem or backup.
+                var bytes=generated.ToArray();
+                output=new(bytes,Convert.ToHexString(SHA256.HashData(bytes)));
+                _purgeTimer??=clock.CreateTimer(_=>{lock(_gate){if(!_disposed)Prune(clock.GetUtcNow());}},null,
+                    TimeSpan.FromSeconds(30),TimeSpan.FromSeconds(30));
+            }
             for(int i=0;i<3;i++)
             {
                 var bytes=RandomNumberGenerator.GetBytes(32);
                 var token=Convert.ToHexStringLower(bytes);
                 var hash=Convert.ToHexString(SHA256.HashData(bytes));
-                if(_grants.TryAdd(hash,new(kind,binding,session,origin,expiry,clock.GetTimestamp(),expiry-now)))return token;
+                if(_grants.TryAdd(hash,new(kind,binding,session,origin,expiry,clock.GetTimestamp(),expiry-now,output)))return token;
             }
             return null;
         }
@@ -88,7 +120,7 @@ internal sealed class ContentPlaybackGrantStore(TimeProvider clock)
     // recheck current ACL/evidence, then ensure this exact grant still exists.
     internal ContentPlaybackGrant? FindStream(string? token,ContentPlaybackGrantKind expectedKind)
     {
-        if(expectedKind is not (ContentPlaybackGrantKind.ManagedStream or ContentPlaybackGrantKind.DirectStream))return null;
+        if(expectedKind is not (ContentPlaybackGrantKind.ManagedStream or ContentPlaybackGrantKind.DirectStream or ContentPlaybackGrantKind.TranscodeStream))return null;
         var hash=HashToken(token);if(hash==null)return null;
         lock(_gate)
         {

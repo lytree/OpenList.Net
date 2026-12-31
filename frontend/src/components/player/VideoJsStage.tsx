@@ -57,6 +57,7 @@ export default defineComponent({
   props: {
     src: { type: String, required: true },
     restrictedSource: Boolean,
+    compatibilitySource: { type: String, default: "" },
     publishedSpriteAvailable: Boolean,
     poster: { type: String, default: "" },
     /** 起播位置（秒），来自条目的 `progress_seconds`。只消费一次。 */
@@ -110,6 +111,7 @@ export default defineComponent({
     ended: () => true,
     /** 所有恢复手段都失败：参数是失败原因码与仍可手动切换的备选方式。 */
     error: (_code: string, _alternatives?: string[]) => true,
+    compatibilityError: () => true,
     /** 某档清晰度播不了，已自动退回原画（参数是失败的档位 id）。 */
     qualityFallback: (_qualityId: string) => true,
     /** 请求切换宽屏；真正的状态写回由父组件完成。 */
@@ -129,6 +131,7 @@ export default defineComponent({
     let observer: MutationObserver | undefined
     let loadTimer: number | undefined
     let startAtConsumed = false
+    let compatibilityFailedContext = false
 
     // ---- 清晰度（按需转码）与换源恢复 --------------------------------------
     /** 当前文件可用的转码档位；空数组表示不渲染清晰度入口（云盘 / 挂载关闭 / 无 ffmpeg）。 */
@@ -413,10 +416,17 @@ export default defineComponent({
       const id = context.qualityId
       const stream = id === "remux" || id === "audio"
       // 决策地址保留服务端选定的容器和音轨，手动切回原画仍使用原始地址。
-      const src = plannedStream?.id === id
+      // A protected transcode is exactly one short-lived capability URL.
+      // Never append retry nonces, legacy quality options or general JWTs.
+      if (props.compatibilitySource && (!props.restrictedSource || id !== "original" ||
+        !/^\/api\/media\/playback\/protected\/transcode-stream\?grant=[a-f0-9]{64}$/.test(props.compatibilitySource))) {
+        emit("compatibilityError")
+        return
+      }
+      const src = props.compatibilitySource || (plannedStream?.id === id
         ? sourceForAttempt(plannedStream.url, "original", context.attempt, 0, -1)
         : sourceForAttempt(stream || id === "original" ? props.src : hlsSource, id,
-            context.attempt, audioIndex.value, burnIndex.value)
+            context.attempt, audioIndex.value, burnIndex.value))
       const mount = mountRef.value
       if (!mount) return
       waitingForSource = true
@@ -425,7 +435,7 @@ export default defineComponent({
       lazy.setAttribute("playsinline", "")
       lazy.setAttribute("preload", "metadata")
       if (props.poster) lazy.setAttribute("poster", props.poster)
-      lazy.setAttribute("type", sourceMimeType(src))
+      lazy.setAttribute("type", props.compatibilitySource ? "video/mp4" : sourceMimeType(src))
       // dash.js 的 CMCD 模块需要绝对地址才能解析清单 URL。
       const sourceUrl = new URL(src, document.baseURI)
       if (!stream && id !== "original") sourceUrl.searchParams.set("player", playerId)
@@ -461,6 +471,15 @@ export default defineComponent({
       const p = player
       if (seq !== switchSeq) return
       const context = active
+      if (props.compatibilitySource) {
+        // Preserve the last actually observed time even if the failed media
+        // element resets its currentTime to zero during the error event.
+        context.restore = p?.currentTime || context.restore
+        compatibilityFailedContext = true
+        ++switchSeq
+        emit("compatibilityError")
+        return
+      }
       const code = classifyPlaybackFailure(timedOut ? null : p?.error ?? null, timedOut)
 
       if (context.attempt < SWITCH_RETRY_DELAYS.length && code !== "decode" && code !== "aborted") {
@@ -1039,6 +1058,18 @@ export default defineComponent({
         applyRotation()
       },
     )
+
+    // Explicit protected compatibility switch and return. Preserve the
+    // current position, play/pause, rate and volume through the existing engine.
+    watch(() => props.compatibilitySource, (next, previous) => {
+      if (next === previous || !mountRef.value) return
+      if (next && !props.restrictedSource) { emit("compatibilityError"); return }
+      qualityId.value = "original"
+      const fromFailure = compatibilityFailedContext
+      compatibilityFailedContext = false
+      switchSource("original", { time: fromFailure ? active.restore : (player?.currentTime ?? active.restore),
+        play: fromFailure ? active.wasPlaying : (player ? !player.paused : active.wasPlaying), consumeStart: true })
+    })
 
     // 外部点了「重试」：按当前档位重新加载，位置与播放态保持。
     watch(

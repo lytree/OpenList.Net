@@ -29,6 +29,7 @@ export default defineComponent({
     restrictedSource: Boolean,
     publishedSpriteAvailable: Boolean,
     protectedTransportAvailable: Boolean,
+    protectedTranscodeAvailable: Boolean,
     refreshSource: Function as PropType<(seconds: number) => Promise<boolean | void>>,
     toolbarTarget: Object as PropType<HTMLElement>,
     rotateTarget: Object as PropType<HTMLElement>,
@@ -396,6 +397,65 @@ export default defineComponent({
       props.restrictedSource && props.protectedTransportAvailable && props.itemId > 0 && props.fileId > 0 &&
       !!getToken() && ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname) &&
       apiBase === location.origin)
+    const transcodeLoading = ref(false)
+    const compatibilitySource = ref("")
+    let compat: {token: string; actor: string} | null = null
+    let compatTimer: ReturnType<typeof setTimeout> | null = null
+    let compatEpoch = 0
+    let compatAlive = true
+    const canTranscode = computed(() => protectedActions.value && props.protectedTranscodeAvailable)
+    const compatibilityLabel = computed(() => locale.value.startsWith("zh")
+      ? (transcodeLoading.value ? "正在转码…" : compatibilitySource.value ? "返回原画" : "兼容转码")
+      : (transcodeLoading.value ? "Transcoding…" : compatibilitySource.value ? "Return to original" : "Compatibility transcode"))
+    function releaseCompatibility() {
+      ++compatEpoch
+      compatibilitySource.value = ""
+      if (compatTimer !== null) clearTimeout(compatTimer)
+      compatTimer = null
+      const old = compat
+      compat = null
+      if (old && getToken() === old.actor)
+        void http.post("/media/playback/protected/revoke", {token: old.token})
+    }
+    function compatibilityFailed() {
+      if (!compatibilitySource.value) return
+      releaseCompatibility()
+      showProblem(locale.value.startsWith("zh") ? "兼容转码不可用，已返回原画。" : "Compatibility playback is unavailable; returned to the original.", false)
+    }
+    async function toggleCompatibility() {
+      if (compatibilitySource.value) { releaseCompatibility(); return }
+      if (!canTranscode.value || transcodeLoading.value) return
+      const {itemId,fileId,src} = props
+      const actor = getToken()
+      const epoch = ++compatEpoch
+      const unchanged = () => compatAlive && epoch === compatEpoch && canTranscode.value &&
+        props.itemId === itemId && props.fileId === fileId && props.src === src && getToken() === actor
+      let grant = ""
+      transcodeLoading.value = true
+      try {
+        const result = await http.post<{url:string;expiresAt:string}>("/media/playback/protected/transcode",{itemId,fileId})
+        const relative = result.data?.url ?? ""
+        const match = /^\/api\/media\/playback\/protected\/transcode-stream\?grant=([a-f0-9]{64})$/.exec(relative)
+        const expires = Date.parse(result.data?.expiresAt ?? "")
+        if (match && isCapability(match[1])) grant = match[1]
+        if (result.code !== 200 || !grant || !Number.isFinite(expires) || expires <= Date.now() || expires > Date.now()+5*60*1000)
+          throw new Error("invalid transcode")
+        if (!unchanged()) {
+          if (getToken() === actor) void http.post("/media/playback/protected/revoke", {token: grant})
+          return
+        }
+        compat = {token: grant, actor}
+        compatibilitySource.value = relative
+        compatTimer = setTimeout(() => compatibilityFailed(), Math.max(0, expires-Date.now()))
+        clearProblem()
+      } catch {
+        if (grant && getToken() === actor) void http.post("/media/playback/protected/revoke", {token: grant})
+        if (unchanged()) showProblem(locale.value.startsWith("zh") ? "无法生成受控兼容转码，保留原画。" : "Unable to generate compatibility playback; the original remains available.", false)
+      } finally { transcodeLoading.value = false }
+    }
+    watch([() => props.src, () => props.filePath, () => props.itemId, () => props.fileId,
+      () => props.restrictedSource, () => props.protectedTranscodeAvailable, getToken], releaseCompatibility, {flush:"sync"})
+
     async function requestProtected(kind: "direct" | "mpv") {
       if (!protectedActions.value || requesting) return
       const {itemId,fileId,src} = props
@@ -494,6 +554,8 @@ export default defineComponent({
     })
 
     onUnmounted(() => {
+      compatAlive = false
+      releaseCompatibility()
       window.removeEventListener("keydown", onKeydown)
       document.body.classList.remove("ol-theater-lock")
       if (titleTimer) clearTimeout(titleTimer)
@@ -522,6 +584,8 @@ export default defineComponent({
             <VideoJsStage
               src={props.src}
               restrictedSource={props.restrictedSource}
+              compatibilitySource={compatibilitySource.value}
+              onCompatibilityError={compatibilityFailed}
               publishedSpriteAvailable={props.publishedSpriteAvailable}
               refreshSource={props.refreshSource}
               startAt={props.startAt}
@@ -700,6 +764,12 @@ export default defineComponent({
             {details.value && <div class="ol-file-details">{props.filePath} · {formatDuration(duration.value, "")}</div>}
             {hasEpisodeList.value && <button ref={panelToggle} class="ol-player-action" type="button" aria-expanded={!folded.value}
               onClick={() => foldPanel(!folded.value)}>{t("global.playlist")}</button>}
+            {canTranscode.value && <button type="button" class="ol-player-action ol-player-compatibility"
+              aria-label={compatibilityLabel.value} title={compatibilityLabel.value}
+              aria-pressed={!!compatibilitySource.value} aria-busy={transcodeLoading.value}
+              disabled={transcodeLoading.value} onClick={() => void toggleCompatibility()}>
+              {compatibilityLabel.value}
+            </button>}
             {(protectedActions.value || (!props.restrictedSource && (props.externalPlayers.length > 0 || (props.fileId > 0 && props.itemId > 0)))) ? (
               <UiDropdown
                 trigger="click"

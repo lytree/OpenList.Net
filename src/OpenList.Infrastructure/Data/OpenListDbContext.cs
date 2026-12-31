@@ -92,6 +92,7 @@ public sealed class OpenListDbContext : DbContext
     public Dictionary<long,long> ContentPersonArtworkLibraries { get; set; } = [];
     public Dictionary<long,string> ContentSpriteEvidence { get; set; } = [];
     public Dictionary<long,string> ContentTransportEvidence { get; set; } = [];
+    public HashSet<long> ContentTranscodeFiles { get; set; } = [];
     /// <summary>媒体库扫描历史表。</summary>
     public DbSet<MediaScanLog> MediaScanLogs => Set<MediaScanLog>();
     /// <summary>媒体条目表。</summary>
