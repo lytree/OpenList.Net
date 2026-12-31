@@ -224,11 +224,12 @@ public class OfficialLegacyAdapterTests
     public async Task ActualAliyundriveMount_ExistingConfig_ProxyRange_AndNoWriteInterface()
     {
         int rangeCalls = 0;
+        string fileName = "a.txt", fileId = "fixture-file";
         var http = new StubHttp(req =>
         {
             var url = req.RequestUri!.AbsoluteUri;
             if (url.Contains("user/getDriveInfo")) return Json("{\"user_id\":\"sdk-fixture-user\",\"resource_drive_id\":\"fixture-drive\",\"default_drive_id\":\"fixture-drive\"}");
-            if (url.Contains("openFile/list")) return Json("{\"items\":[{\"file_id\":\"fixture-file\",\"name\":\"a.txt\",\"type\":\"file\",\"size\":6}],\"next_marker\":\"\"}");
+            if (url.Contains("openFile/list")) return Json(JsonSerializer.Serialize(new { items = new[] { new { file_id = fileId, name = fileName, type = "file", size = 6 } }, next_marker = "" }));
             if (url.Contains("getDownloadUrl")) return Json("{\"url\":\"https://fixture.invalid/a.txt\"}");
             if (req.RequestUri.Host == "fixture.invalid")
             {
@@ -251,6 +252,9 @@ public class OfficialLegacyAdapterTests
         await using var session = await bridge.OpenMountAsync(new() { Context = Context("storage:42") }, default);
         var list = await session.ListAsync(new() { ParentPath = "/" }, default);
         await Assert.That(list.Entries.Single().Name).IsEqualTo("a.txt");
+        var originalId = list.Entries.Single().StableId;
+        await Assert.That(originalId).IsNotNull();
+        await Assert.That(session.StableStorageId).IsNotNull();
         await Assert.That(list.Complete).IsFalse();
         await Assert.That(session is IStorageWriteSession).IsFalse();
         await using var read = await session.OpenReadAsync("/a.txt", 1, 3, default);
@@ -259,6 +263,13 @@ public class OfficialLegacyAdapterTests
         await Assert.That(Encoding.UTF8.GetString(output.ToArray())).IsEqualTo("bcd");
         await Assert.That(rangeCalls).IsEqualTo(1);
         await Assert.That(ReferenceEquals(actual, mount.FindMountedDriver("/ali"))).IsTrue();
+        fileName = "renamed.txt";
+        var renamed = (await session.ListAsync(new() { ParentPath = "/" }, default)).Entries.Single();
+        await Assert.That(renamed.Name).IsEqualTo("renamed.txt");
+        await Assert.That(renamed.StableId).IsEqualTo(originalId);
+        fileId = "replacement-file";
+        var replaced = (await session.ListAsync(new() { ParentPath = "/" }, default)).Entries.Single();
+        await Assert.That(replaced.StableId).IsNotEqualTo(originalId);
     }
 
     [Test]
@@ -275,6 +286,7 @@ public class OfficialLegacyAdapterTests
                 response.Headers.TryAddWithoutValidation("x-amz-bucket-region", "us-east-1");
                 response.Content.Headers.ContentLength = size;
                 response.Content.Headers.LastModified = DateTimeOffset.UtcNow;
+                response.Headers.ETag = new System.Net.Http.Headers.EntityTagHeaderValue("\"ABCDEF0123456789\"");
                 return response;
             }
             if (req.RequestUri!.Query.Contains("list-type=2"))
@@ -307,6 +319,10 @@ public class OfficialLegacyAdapterTests
         await using var session = await bridge.OpenMountAsync(new() { Context = Context("storage:43") }, default);
         var list = await session.ListAsync(new() { ParentPath = "/" }, default);
         await Assert.That(list.Entries.Single().Size).IsEqualTo(size);
+        var identity = await session.StatAsync("/a.txt", default);
+        await Assert.That(identity.StableId).IsNull();
+        await Assert.That(session.StableStorageId).IsNull();
+        await Assert.That(identity.Version).IsEqualTo("\"ABCDEF0123456789\"");
         await using var stream = await session.OpenReadAsync("/a.txt", 17000000, 3, default);
         using var output = new MemoryStream();
         await stream.CopyToAsync(output);
@@ -665,6 +681,123 @@ public class OfficialLegacyAdapterTests
                 default: throw new InvalidOperationException("Unexpected SMB fixture operation: " + targetMethod.Name);
             }
         }
+    }
+
+    [Test]
+    public async Task S3ConditionalSdkWrite_RequiresVerifiedBucketAndExactGrant_AtomicFixtureRaces_NoReplay()
+    {
+        object gate = new();
+        byte[]? current = null;
+        string? version = null, marker = null;
+        bool corruptReceipt = false;
+        int physicalWrites = 0, putRequests = 0;
+        var http = new StubHttp(req =>
+        {
+            lock (gate)
+            {
+                if (req.Method == HttpMethod.Head && req.RequestUri!.AbsolutePath.EndsWith("/fixture-bucket/"))
+                {
+                    var bucket = new HttpResponseMessage(HttpStatusCode.OK) { RequestMessage = req };
+                    bucket.Headers.TryAddWithoutValidation("x-amz-bucket-region", "us-east-1");
+                    return bucket;
+                }
+                if (req.Method == HttpMethod.Head)
+                {
+                    if (current is null) return new(HttpStatusCode.NotFound) { RequestMessage = req };
+                    var head = new HttpResponseMessage(HttpStatusCode.OK) { RequestMessage = req, Content = new ByteArrayContent([]) };
+                    head.Content.Headers.ContentLength = current.Length;
+                    head.Content.Headers.LastModified = DateTimeOffset.UtcNow;
+                    head.Headers.ETag = new System.Net.Http.Headers.EntityTagHeaderValue(version!);
+                    head.Headers.TryAddWithoutValidation("x-amz-meta-openlist-id", corruptReceipt ? "wrong-receipt" : marker);
+                    return head;
+                }
+                if (req.Method != HttpMethod.Put) return new(HttpStatusCode.BadRequest) { RequestMessage = req };
+                putRequests++;
+                var bytes = req.Content!.ReadAsByteArrayAsync().GetAwaiter().GetResult();
+                string? Read(string header) => req.Headers.TryGetValues(header, out var values) ? values.Single() : null;
+                var none = Read("If-None-Match");
+                var match = Read("If-Match");
+                var signed = System.Web.HttpUtility.ParseQueryString(req.RequestUri!.Query)["X-Amz-SignedHeaders"] ?? "";
+                if ((none is null) == (match is null) || !signed.Contains(none is not null ? "if-none-match" : "if-match") ||
+                    !signed.Contains("x-amz-checksum-sha256") || !signed.Contains("x-amz-meta-openlist-id") ||
+                    Read("x-amz-checksum-sha256") != Convert.ToBase64String(System.Security.Cryptography.SHA256.HashData(bytes)) ||
+                    !req.RequestUri.AbsolutePath.EndsWith("/folder/file.nfo")) return new(HttpStatusCode.BadRequest);
+                if (none == "*" && current is not null || match is not null && match != version)
+                    return new(HttpStatusCode.PreconditionFailed) { RequestMessage = req };
+                current = bytes;
+                marker = Read("x-amz-meta-openlist-id");
+                version = "\"" + Convert.ToHexStringLower(System.Security.Cryptography.MD5.HashData(bytes)) + "\"";
+                physicalWrites++;
+                var success = new HttpResponseMessage(HttpStatusCode.OK) { RequestMessage = req };
+                success.Headers.ETag = new System.Net.Http.Headers.EntityTagHeaderValue(version);
+                return success;
+            }
+        });
+        using var transport = http.CreateClient("s3-write-fixture");
+        var actual = new OpenList.Drivers.S3.S3Driver { Transport = transport };
+        using var mount = new MountService(driverFactory: _ => actual);
+        var storage = new Storage { Id = 48, Driver = "S3", MountPath = "/s3", Addition =
+            "{\"endpoint\":\"https://fixture.invalid\",\"access_key_id\":\"fixture-key\",\"secret_access_key\":\"fixture-secret\",\"bucket\":\"fixture-bucket\",\"root_folder_path\":\"/folder\",\"direct_upload\":true,\"sdk_match_version\":true}" };
+        await mount.LoadAsync(storage);
+        var noGrant = OfficialStorageSdkCatalog.Bind("legacy-storage-s3", mount, storage, 1,
+            _ => Task.FromResult<Storage?>(storage), (_, _) => Task.FromResult(true));
+        var context = Context("storage:48");
+        await using (var closed = await noGrant.OpenMountAsync(new() { Context = context }, default))
+            await Assert.That(closed is IStorageWriteSession).IsFalse();
+        bool authorized = true;
+        var permissions = new System.Collections.Concurrent.ConcurrentBag<OfficialStorageWriteAuthorization>();
+        var bridge = OfficialStorageSdkCatalog.Bind("legacy-storage-s3", mount, storage, 1,
+            _ => Task.FromResult<Storage?>(storage), (_, _) => Task.FromResult(true),
+            (grant, _) => { permissions.Add(grant); return Task.FromResult(authorized && grant.VirtualPath == "/s3/file.nfo"); });
+        await using var session = await bridge.OpenMountAsync(new() { Context = context }, default);
+        var writer = (IStorageWriteSession)session;
+        await Assert.That(session is IStorageMoveSession).IsFalse();
+        StorageWriteRequest Req(string body, StorageWriteMode mode, string? expected = null) => new()
+        {
+            Context = context, Path = "/file.nfo", Content = new MemoryStream(Encoding.UTF8.GetBytes(body)),
+            Length = Encoding.UTF8.GetByteCount(body), Mode = mode, ExpectedVersion = expected
+        };
+        var created = await Task.WhenAll(writer.WriteAsync(Req("one", StorageWriteMode.CreateOnly), default),
+            writer.WriteAsync(Req("two", StorageWriteMode.CreateOnly), default));
+        await Assert.That(created.Count(x => x.Outcome == StorageWriteOutcome.Created)).IsEqualTo(1);
+        await Assert.That(created.Count(x => x.Outcome == StorageWriteOutcome.Conflict)).IsEqualTo(1);
+        await Assert.That(physicalWrites).IsEqualTo(1);
+        var etag = created.Single(x => x.Outcome == StorageWriteOutcome.Created).Object!.Version;
+        var updated = await Task.WhenAll(writer.WriteAsync(Req("three", StorageWriteMode.MatchVersion, etag), default),
+            writer.WriteAsync(Req("four", StorageWriteMode.MatchVersion, etag), default));
+        await Assert.That(updated.Count(x => x.Outcome == StorageWriteOutcome.Updated)).IsEqualTo(1);
+        await Assert.That(updated.Count(x => x.Outcome == StorageWriteOutcome.Conflict)).IsEqualTo(1);
+        await Assert.That(physicalWrites).IsEqualTo(2);
+        await Assert.That(permissions.All(x => x.VirtualPath == "/s3/file.nfo" && x.Sha256.Length == 64)).IsTrue();
+        int before = putRequests;
+        await Assert.That((await writer.WriteAsync(Req("unsafe", StorageWriteMode.Overwrite), default)).Outcome).IsEqualTo(StorageWriteOutcome.NotSupported);
+        authorized = false;
+        await Assert.That(await Error(() => writer.WriteAsync(Req("unsafe", StorageWriteMode.MatchVersion, version), default))).IsEqualTo(PluginErrorKind.InvalidRequest);
+        await Assert.That(putRequests).IsEqualTo(before);
+        authorized = true;
+        corruptReceipt = true;
+        PluginException? unknown = null;
+        try { await writer.WriteAsync(Req("reconcile", StorageWriteMode.MatchVersion, version), default); }
+        catch (PluginException e) { unknown = e; }
+        await Assert.That(unknown).IsNotNull();
+        await Assert.That(unknown!.Kind).IsEqualTo(PluginErrorKind.Unknown);
+        await Assert.That(unknown.Retryable).IsFalse();
+        await Assert.That(putRequests).IsEqualTo(before + 1);
+        await Assert.That(physicalWrites).IsEqualTo(3);
+        using var otherTransport = http.CreateClient("s3-write-unverified");
+        var unverifiedMatch = new OpenList.Drivers.S3.S3Driver { Transport = otherTransport };
+        using var otherMount = new MountService(driverFactory: _ => unverifiedMatch);
+        var otherStorage = new Storage { Id = 49, Driver = "S3", MountPath = "/other",
+            Addition = storage.Addition.Replace("\"sdk_match_version\":true", "\"sdk_match_version\":false") };
+        await otherMount.LoadAsync(otherStorage);
+        var other = OfficialStorageSdkCatalog.Bind("legacy-storage-s3", otherMount, otherStorage, 1,
+            _ => Task.FromResult<Storage?>(otherStorage), (_, _) => Task.FromResult(true), (_, _) => Task.FromResult(true));
+        await using var otherSession = await other.OpenMountAsync(new() { Context = Context("storage:49") }, default);
+        var unsupported = await ((IStorageWriteSession)otherSession).WriteAsync(new()
+        { Context = Context("storage:49"), Path = "/file.nfo", Mode = StorageWriteMode.MatchVersion,
+          ExpectedVersion = version, Content = new MemoryStream([1]), Length = 1 }, default);
+        await Assert.That(unsupported.Outcome).IsEqualTo(StorageWriteOutcome.NotSupported);
+        await Assert.That(physicalWrites).IsEqualTo(3);
     }
 
     private static HttpResponseMessage Json(string text) => new(HttpStatusCode.OK) { Content = new StringContent(text, Encoding.UTF8, "application/json") };

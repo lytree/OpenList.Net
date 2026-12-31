@@ -1186,6 +1186,8 @@
     "root_folder_path-tips": "桶内根路径（例如 /photos）",
     "secret_access_key": "访问密钥 Secret",
     "secret_access_key-tips": "Secret Access Key",
+    "sdk_match_version": "SDK 条件更新（实验）",
+    "sdk_match_version-tips": "仅在单独验证该 HTTPS 存储桶的 If-Match 原子更新后启用，默认关闭；普通直接上传不代表已验证条件更新。",
     "session_token": "会话令牌",
     "session_token-tips": "临时会话令牌（可选）",
     "sign_url_expire": "签名链接有效期",

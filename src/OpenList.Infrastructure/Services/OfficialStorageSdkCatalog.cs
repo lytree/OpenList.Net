@@ -34,10 +34,11 @@ public static class OfficialStorageSdkCatalog
         }).ToArray();
 
     public static IStoragePlugin Bind(string providerId, MountService mount, Storage storage, long revision,
-        Func<CancellationToken, Task<Storage?>> current, Func<string, CancellationToken, Task<bool>> authorize)
+        Func<CancellationToken, Task<Storage?>> current, Func<string, CancellationToken, Task<bool>> authorize,
+        Func<OfficialStorageWriteAuthorization, CancellationToken, Task<bool>>? authorizeWrite = null)
     {
         if (providerId != ProviderIdFor(storage.Driver))
             throw PluginErrors.Conflict("Official storage provider alias does not match the mount.");
-        return new OfficialStorageSdkBridge(mount, storage, revision, current, authorize);
+        return new OfficialStorageSdkBridge(mount, storage, revision, current, authorize, authorizeWrite);
     }
 }

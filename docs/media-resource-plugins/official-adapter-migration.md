@@ -22,14 +22,33 @@
 
 ## 安全与能力边界
 
-- 存储实例绑定旧数据库记录 ID、旧配置摘要、实际已挂载 driver 引用、配置修订号、当前权限回调。会话不持有另一连接，不负责销毁原挂载。调用读取原 VFS；范围读取优先驱动自有 SDK 专用 `IStorageNativeRangeReader` 或已存在的 Ali RangeReader，绝不返回签名外链。未证明的 StableStorageId/StableId/Version 留空。当底层不支持精确偏移时返回 NotSupported 或 Unavailable，不无界缓冲、不假称成功。
-- 只读 SDK 会话没有 Write/Move 接口；原驱动可写并不等于支持 SDK 条件写入。远程旧枚举无法证明完整性，Complete 固定 false，严禁判定资源缺失。分页游标同会话、同目录、限量、限时且单次消费。路径须规范化，拒绝越权、嵌套挂载、Local 可观察的重解析点，读取前后重校配置及 ACL；仍需要宿主既有锁定路径租约，不能代替防 TOCTOU 的物理句柄。读取提前结束报告 unavailable。
+- 存储实例绑定旧数据库记录 ID、旧配置摘要、实际已挂载 driver 引用、配置修订号、当前权限回调。会话不持有另一连接，不负责销毁原挂载。调用读取原 VFS；范围读取优先驱动自有 SDK 专用 `IStorageNativeRangeReader` 或已存在的 Ali RangeReader，绝不返回签名外链。未证明的 StableStorageId/StableId/Version 留空（第三批阿里云盘原生 ID、S3 HEAD ETag 特例见下文）。当底层不支持精确偏移时返回 NotSupported 或 Unavailable，不无界缓冲、不假称成功。
+- 普通 SDK 会话没有 Write/Move 接口；原驱动可写并不等于支持 SDK 条件写入。第三批新增的 S3 专用条件写是明确 opt-in 的特例，见下文。远程旧枚举无法证明完整性，Complete 固定 false，严禁判定资源缺失。分页游标同会话、同目录、限量、限时且单次消费。路径须规范化，拒绝越权、嵌套挂载、Local 可观察的重解析点，读取前后重校配置及 ACL；仍需要宿主既有锁定路径租约，不能代替防 TOCTOU 的物理句柄。读取提前结束报告 unavailable。
 - WebDAV 使用原 endpoint/root/credentials，不自动重定向；S3 内部短效签名只允许配置的 bucket endpoint，验证206范围/总大小/长度/identity 编码；FTP 使用 REST 指定偏移，SFTP/SMB 保留原生流 Seek。SDK 不改变旧公开下载路径或正式消费者。
 - 云盘 115/PikPak 原 API 源与凭据保持，原生范围下载使用独立公开 HTTPS 策略，拒绝非公开 DNS 答案、IP 字面值、非443、重定向、Cookie/凭据；连接时只使用已经验证的解析地址。若实际供应商需要私有网关、重定向或代理则 SDK 保守失败，不静默绕过。
 - TMDB SDK 独有严格错误分支区分 401/403、429、明确详情 404、合法空搜索、网络失败及身份不符，原调用行为不变。图片仅接受真实详情返回的 TMDB 相对路径，16MiB 先限后读。
 - Code 保留原 CodeSourceChain（custom/r18/1pondo/fc2/javbus/javdb/avsox）设置、优先级、置信与 hints 路径；聚合无结果若无法确认来源不存在，报告 unavailable。图片只能通过与来源/作品/修订绑定的短期不透明票据读取，内置 catalog 默认提供公开 HTTPS DNS 固定连接策略，禁重定向/凭据/代理，16MiB 先限后读；可信宿主可替换该 reader，外部调用不得提供任意 URL。
-- 下游如需具体人员原始 ID、逐站置信和剧集集级字段，应先扩展 SDK 公开协议，不能凭空生成。此记录为隔离开发证据；正式内置宿主注册、正式运行消费者切换、真实外部供应商账号与 SMB 网络联调、原子条件写/移动仍需专项授权和验收，没有将其计为正式上线。
+- 下游如需具体人员原始 ID、逐站置信和剧集集级字段，应先扩展 SDK 公开协议，不能凭空生成。此记录为隔离开发证据；正式内置宿主注册、正式运行消费者切换、真实外部供应商账号与 SMB 网络联调、实际供应商原子条件写/移动仍需专项授权和验收，没有将其计为正式上线。
 
 ## 合成测试
 
 Windows Release 编译通过，OfficialLegacyAdapterTests 14/14。9 个实际旧驱动类型均已验证：本地临时目录、合成注入 HTTP、随机回环 WebDAV / FTP / SFTP（独立临时 SQLite、内存 VFS），SMB 使用模拟 FileStore、不接触系统445。额外验证 TMDB/Code 实际 provider，11 份 manifest 结构与兼容性、外部伪造及重复来源拒绝；所有外部 HTTP 均为注入响应，从未访问真实外部供应商。已安装 SDK 及本地仓库包复用，无新增第三方包。
+
+## 第三批：稳定对象身份、版本与条件操作（默认关闭）
+
+| 旧标识 | 原生稳定仓/对象 ID | 版本 | SDK 条件创建/更新 | SDK 移动 |
+|---|---|---|---|---|
+| AliyundriveOpen | 原生 user_id + drive_id 组成透明度受控的仓标识；file_id 在该域内派生 opaque ID | 旧模型 content_hash 不是原子更新版本，不提供 | 未证明原子条件上传，不开放 | 旧 rename/move API 的拒绝覆盖与实际竞争未验证，不开放 |
+| S3 | 无（bucket/key/access key 不是稳定账户/对象身份） | HEAD 官方 ETag，保留大小写、拒绝弱/异常 token；用于 If-Match 内容验证，不等于不可重用历史代次 | CreateOnly 仅既有已验证 HTTPS `direct_upload`；MatchVersion 再需单独验证并启用 `sdk_match_version`（默认 false）与精确宿主授权 | 既有 Copy/Delete 非原子，拒绝 |
+| Local | 不由路径/mtime/size/散列伪造；物理文件ID须原生句柄专项 | 未证明 | 不绕过既有 NTFS 路径/租约/原子写防护 | 不绕过原既有物理执行门 |
+| WebDAV | 旧 VFS 不提供可靠仓账户/资源扩展 ID | 旧 VFS 未提供强条件验证器 | 未证明实际服务 If-Match / If-None-Match 原子实现，不开放 | 未证明 Overwrite:F 在实际竞争中生效，不开放 |
+| FTP / SFTP / SMB | 当前旧挂载未验证服务器内不可重用原生身份 | 未证明 | 不从普通可写流推断条件写，不开放 | FTP/SFTP 服务器行为及 SMB FILE_RENAME_INFORMATION 真实竞争未证明，不开放 |
+| 115 / PikPak | 有内部远端 ID，但旧配置无法可靠绑定已验证账户/稳定仓域，不暴露为稳定 ID | 无强条件版本 | 原 NoUpload/无安全原子条件合同，不开放 | 原改名/移动 API 未证明目标不覆盖，不开放 |
+
+阿里云盘每次独立从当前远端根 ID 遍历目录、验证唯一同名/唯一 file_id、类型与尺寸、提供方返回的父/Drive（有值时），不使用旧路径缓存作身份依据。相同 file_id 改名保留 opaque 稳定 ID，同一路径替换 file_id 改变 ID。原生身份不用于绕过当前路由/ACL/挂载配置。
+
+S3 SDK 自身默认不暴露写 session。宿主必须显式提供单次授权回调 `OfficialStorageWriteAuthorization(VirtualPath, Mode, ExpectedVersion, Length, Sha256)`，并要求现有旧桶 DirectUploadEnabled 的 HTTPS/原子条件创建验证。更新还需单独确认新 `sdk_match_version` 开关。服务端只接收最大16MiB精确长度，不返回签名地址，绑定 If-None-Match 或 If-Match、SHA-256 checksum 和一次性写入标记，签名后 PUT 至配置的同桶端点。412 / 409 返回 conflict；请求成功需 HEAD 核验新 ETag、大小和唯一写入标记，未知结果或写后配置/ACL失效显式 `Unknown` 且 retryable=false。无条件 Overwrite、任意未验证模式和所有 SDK 移动拒绝。保留旧消费者原配置与行为。
+
+验收包含真实 SDK/S3Driver 生成已签名请求传入合成原子供应商（原子临界区检查强条件、验证实际签名头域与内容校验和），两次并发条件创建/更新各只成功一次，另一请求 conflict；错误写后收据仅尝试一次且不自动重试；无宿主写授权不暴露写接口，未单独启用 MatchVersion 拒绝更新。此测试证实客户端的条件协议与失败契约，**不证明实际外部供应商的真实原子性**；真正桶须先单独验收才能启用。无真实媒体、真实账户、外部网络或正式数据库操作。Windows 环境无 WSL 分发版，Linux 实机验收由独立综合环境补充。
+
+第三批最终 Windows Release 16 warnings / 0 errors；OfficialLegacyAdapterTests 15/15、AliyundriveOpenApiTests 21/21、S3DirectUploadTests 3/3、DriverTests 20/20（59/59，无失败跳过）。中英驱动 JSON 均合法。
