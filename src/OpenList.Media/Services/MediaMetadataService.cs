@@ -105,6 +105,7 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
         return outcome.Kind switch
         {
             ScrapeOutcomeKind.Success => Resp<MediaItem>.Ok(item),
+            ScrapeOutcomeKind.PrimaryManaged => Resp<MediaItem>.Fail("primary_metadata_managed", 409),
             ScrapeOutcomeKind.Unmatched or ScrapeOutcomeKind.NoCode
                 => Resp<MediaItem>.Fail(outcome.Message, RespCodes.NotFound),
             ScrapeOutcomeKind.Skipped => Resp<MediaItem>.Fail(outcome.Message, RespCodes.BadRequest),
@@ -188,6 +189,7 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
                     {
                         var outcome = await ScrapeOneAsync(
                             db, fs, providers, settings, _time, item, itemLibrary, name, null, language!, overwrite: true, token);
+                        if (outcome.Kind == ScrapeOutcomeKind.PrimaryManaged) { run?.RecordDone(); continue; }
                         item.ScrapeIssue = outcome.Kind switch
                         {
                             ScrapeOutcomeKind.Success => null,
@@ -370,6 +372,9 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
         bool overwrite,
         CancellationToken ct)
     {
+        using var primaryLease = MediaLibraryLease.TryAcquire(db, item.LibraryId);
+        if (primaryLease == null || await PrimaryMetadataService.OwnedByPrimaryPipelineAsync(db, item.Id, ct))
+            return new ScrapeOutcome(ScrapeOutcomeKind.PrimaryManaged, "primary_metadata_managed");
         if (await db.Set<LibraryProfile>().AnyAsync(p => p.LibraryId == item.LibraryId && p.Offline, ct))
             return new ScrapeOutcome(ScrapeOutcomeKind.NotConfigured, "Offline library");
 
@@ -586,6 +591,7 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
         NotConfigured,
         /// <summary>provider 名不存在。</summary>
         UnknownProvider,
+        PrimaryManaged,
     }
 
     /// <summary>一条刮削结果（<see cref="Message"/> 直接作为接口错误文案 / 批量失败原因）。</summary>
@@ -598,6 +604,9 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
         if (item is null) return Resp<MediaItem>.Fail("item not found", RespCodes.NotFound);
         if (!_libraries.CanSeeItem(user, item)) return Resp<MediaItem>.Fail("permission denied", 403);
         if (string.IsNullOrWhiteSpace(providerId)) return Resp<MediaItem>.Fail("provider id is required", RespCodes.BadRequest);
+        using var primaryLease = MediaLibraryLease.TryAcquire(_db, item.LibraryId);
+        if (primaryLease == null || await PrimaryMetadataService.OwnedByPrimaryPipelineAsync(_db, item.Id, ct))
+            return Resp<MediaItem>.Fail("primary_metadata_managed", 409);
 
         if (await _db.Set<LibraryProfile>().AnyAsync(p => p.LibraryId == item.LibraryId && p.Offline, ct))
             return Resp<MediaItem>.Fail("Offline library", RespCodes.BadRequest);
@@ -621,6 +630,9 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
         if (item is null) return Resp<MediaItem>.Fail("item not found", RespCodes.NotFound);
         if (!await _libraries.CanSeeItemAsync(user, item, ct))
             return Resp<MediaItem>.Fail("item not found", RespCodes.NotFound);
+        using var primaryLease = MediaLibraryLease.TryAcquire(_db, item.LibraryId);
+        if (primaryLease == null || await PrimaryMetadataService.OwnedByPrimaryPipelineAsync(_db, item.Id, ct))
+            return Resp<MediaItem>.Fail("primary_metadata_managed", 409);
         if (string.IsNullOrWhiteSpace(item.CandidateJson))
             return Resp<MediaItem>.Fail("no candidate to approve", RespCodes.BadRequest);
 
@@ -782,6 +794,7 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
                         var outcome = await ScrapeOneAsync(
                             db, fs, providers, settings, _time, item, library, null, null, language,
                             overwrite: true, token);
+                        if (outcome.Kind == ScrapeOutcomeKind.PrimaryManaged) { run?.RecordDone(); continue; }
                         item.ScrapeIssue = outcome.Kind switch
                         {
                             ScrapeOutcomeKind.Success => null,

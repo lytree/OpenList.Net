@@ -29,5 +29,6 @@ internal static class MediaManagementEndpoints
         manage.MapGroup("/catalog").MapCatalogManagement();
         manage.MapResourceGraphManagement();
         manage.MapResourceIntakeCandidates();
+        manage.MapPrimaryMetadata();
     }
 }

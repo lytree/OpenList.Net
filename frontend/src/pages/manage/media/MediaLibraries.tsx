@@ -1,3 +1,4 @@
+import PrimaryMetadataPanel from "./PrimaryMetadataPanel"
 import LibraryRootDraftDialog from "./LibraryRootDraftDialog"
 import SeriesFolderDialog from "./SeriesFolderDialog"
 import { useRouter } from "vue-router"
@@ -734,6 +735,7 @@ export default defineComponent({
         {conflict.value && <UiAlert type="warning" title={ui(pendingReadback.value != null ? "readback_failed" : "conflict")} closable={false} />}
         {pendingReadback.value != null && <div class="ol-library-actions"><UiButton size="small" loading={loading.value} onClick={() => void load()}><UiIcon><Refresh /></UiIcon>{ui("readback_refresh")}</UiButton></div>}
         {row && rootDetails(row)}
+        {row && <PrimaryMetadataPanel libraryId={row.id}/> }
         <section class="ol-library-section">
           <h3>{ui("configuration")}</h3>
           <fieldset class="ol-library-fields" disabled={saving.value || pendingReadback.value != null || !user.isLogin}>

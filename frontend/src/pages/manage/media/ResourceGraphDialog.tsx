@@ -6,6 +6,7 @@ import { UiAlert, UiButton, UiDialog, UiDialogBackdrop, UiDialogBody, UiDialogFo
 import { humanSize } from "~/utils/format"
 import ResourceGraphMembershipDialog from "./ResourceGraphMembershipDialog"
 import ResourceGraphOwnershipDialog from "./ResourceGraphOwnershipDialog"
+import PrimaryMetadataPanel from "./PrimaryMetadataPanel"
 import { Delete, Edit } from "~/ui/icons"
 
 const knownErrors = new Set(["resource_graph_writes_closed", "resource_graph_protected", "resource_graph_not_found",
@@ -164,6 +165,7 @@ export default defineComponent({
                     </div>}
                 </div>)}
               </section>}
+              {status.value?.primaryLibraryId && <PrimaryMetadataPanel libraryId={status.value.primaryLibraryId} itemId={props.itemId} files={status.value.files??[]}/>}
               {(status.value?.files ?? []).map(file => <div key={file.fileId} class="ol-graph-source">
                 <div class="ol-graph-path"><strong>{file.path}</strong><div class="ol-field-help">{humanSize(file.size)} · #{file.fileId} · {tr("availability_" + file.availability.toLowerCase())}</div></div>
                 <UiTag size="small" type={file.resourceId ? "success" : "info"}>{file.resourceId ? tr("linked") : tr("unlinked")}</UiTag>
