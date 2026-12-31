@@ -6,7 +6,8 @@ import { UiCheckbox, UiSelect } from "~/ui"
 import { stageMediaManagement, clearMediaManagement } from "~/composables/mediaManagementIntent"
 import MediaImportWorkbench from "./MediaImportWorkbench"
 
-const api=vi.hoisted(()=>({list:vi.fn(),preview:vi.fn(),confirm:vi.fn(),relink:vi.fn(),display:vi.fn(),push:vi.fn()}))
+const api=vi.hoisted(()=>({list:vi.fn(),preview:vi.fn(),confirm:vi.fn(),relink:vi.fn(),display:vi.fn(),push:vi.fn(),intakeStatus:vi.fn()}))
+vi.mock("~/api/media/resourceIntake", () => ({resourceIntakeStatus:(...args:unknown[])=>api.intakeStatus(...args),resourceIntakeDownloads:vi.fn(),resourceIntakePreview:vi.fn(),resourceIntakeReview:vi.fn()}))
 vi.mock("vue-router",()=>({useRouter:()=>({push:api.push})}))
 vi.mock("~/api/media",()=>({mediaListLibraries:(...args:unknown[])=>api.list(...args)}))
 vi.mock("~/api/media/association",()=>({
@@ -22,6 +23,7 @@ const button=(label:string)=>[...document.querySelectorAll<HTMLButtonElement>("b
 enableAutoUnmount(afterEach)
 beforeEach(()=>{
  setActivePinia(createPinia());setLocale("en");vi.resetAllMocks();clearMediaManagement();localStorage.clear()
+ api.intakeStatus.mockResolvedValue(resp({enabled:false,readOnly:true,associationAllowed:false}));
  api.list.mockResolvedValue(resp([{id:7,name:"QA",path:"/qa"},{id:8,name:"Sibling",path:"/other"}]))
  api.preview.mockResolvedValue(resp(plan));api.confirm.mockResolvedValue(resp({applied:[a],skipped:[]}))
 })
@@ -95,5 +97,19 @@ describe("media import workbench receipts",()=>{
    button("Retry same display change").click();await flushPromises()
    expect(api.display.mock.calls[1][1]).toEqual(api.display.mock.calls[0][1])
    expect(w.text()).toContain("Operation confirmed")
+ })
+
+ it("reuses a resource-library selection in the same read-only workbench without invoking standard import",async()=>{
+   api.intakeStatus.mockResolvedValue(resp({enabled:true,readOnly:true,associationAllowed:false}))
+   stageMediaManagement({kind:"import",paths:[a],returnTo:"/files"})
+   const w=mount(MediaImportWorkbench,{attachTo:document.body});await flushPromises()
+   button("Read-only intake candidates").click();await flushPromises()
+   expect(w.find(".ol-resource-intake textarea").element).toHaveProperty("value",a)
+   expect(button("Preview intake")).toBeUndefined()
+   expect(api.confirm).not.toHaveBeenCalled()
+   button("Standard import").click();await flushPromises()
+   expect(button("Preview intake")).toBeDefined()
+   expect(w.find("textarea").element).toHaveProperty("value",a)
+   expect(api.confirm).not.toHaveBeenCalled()
  })
 })

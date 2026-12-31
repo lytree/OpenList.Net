@@ -319,3 +319,19 @@
 .ol-graph-membership-row { display: flex; align-items: center; gap: 6px; justify-content: space-between; min-width: 0; }
 .ol-graph-membership-row .ol-graph-path { flex: 1; }
 .ol-graph-membership-actions { display: inline-flex; gap: 2px; flex-shrink: 0; }
+
+.ol-resource-intake .ol-intake-candidate { display:flex;align-items:center;gap:8px;min-width:0;overflow-wrap:anywhere; }
+.ol-resource-intake .ol-intake-candidate > span { min-width:0;overflow-wrap:anywhere; }
+.ol-resource-intake .ol-graph-membership-row { flex-wrap:wrap; }
+.ol-resource-intake .ol-graph-membership-row > .ol-field-help { min-width:0;overflow-wrap:anywhere; }
+.ol-resource-intake .ol-intake-grid { display:grid;gap:10px;min-width:0;align-items:start; }
+.ol-resource-intake .ol-intake-grid > section > .ui-button { justify-self:end; }
+@media (min-width:1000px) {
+  .ol-resource-intake .ol-intake-grid.has-preview { grid-template-columns:minmax(280px,.85fr) minmax(0,1.15fr); }
+  .ol-resource-intake .ol-intake-grid:not(.has-preview) > section { max-width:600px; }
+}
+@media (max-width:600px) {
+  .ol-resource-intake .ol-graph-membership-row { display:grid;grid-template-columns:minmax(0,1fr);gap:4px; }
+  .ol-resource-intake .ol-graph-membership-row > .ol-field-help { padding-left:24px; }
+  .ol-resource-intake .ol-intake-grid > section > .ui-button { justify-self:stretch; }
+}

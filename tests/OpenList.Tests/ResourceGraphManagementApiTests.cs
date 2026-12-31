@@ -16,6 +16,9 @@ namespace OpenList.Tests;
 [NotInParallel("WebIntegration")]
 public sealed class ResourceGraphManagementApiTests
 {
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", EntryPoint="CreateHardLinkW", CharSet=System.Runtime.InteropServices.CharSet.Unicode, SetLastError=true)]
+    [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+    private static extern bool CreateHardLink(string newPath,string existingPath,IntPtr securityAttributes);
     private sealed record FixtureIds(long LibraryId, long ItemId, long One, long Two, long Hidden, long TargetA, long TargetB, long TargetC);
 
     private static async Task<FixtureIds> SeedAsync(TestWebAppFactory factory)
@@ -85,6 +88,8 @@ public sealed class ResourceGraphManagementApiTests
         await Login(admin);
         var status = (await Api(admin, path)).GetProperty("data");
         await Assert.That(status.GetProperty("enabled").GetBoolean()).IsFalse();
+        await Assert.That((await Api(admin, "media/manage/resource-intake/status")).GetProperty("data").GetProperty("enabled").GetBoolean()).IsFalse();
+        await Assert.That((await Api(admin, $"media/manage/resource-intake/libraries/{ids.LibraryId}/preview", new { origin="scan_preview" })).GetProperty("code").GetInt32()).IsEqualTo(403);
         await Assert.That(status.GetProperty("transferEnabled").GetBoolean()).IsFalse();
         await Assert.That((await Api(admin, path + "/ownership/transfer/preview", new { targetLibraryId = ids.TargetA, expectedOwnershipRevision = 1 })).GetProperty("code").GetInt32()).IsEqualTo(403);
         await Assert.That(status.GetProperty("visibility").GetString()).IsEqualTo("shadow_only");
@@ -396,5 +401,179 @@ public sealed class ResourceGraphManagementApiTests
         await Assert.That(restored.GetProperty("enabled").GetBoolean()).IsTrue();
         await Assert.That(restored.GetProperty("primaryLibraryId").GetInt64()).IsEqualTo(ids.LibraryId);
         await Assert.That((await Api(admin, transfer + "/confirm", cmd)).GetProperty("code").GetInt32()).IsEqualTo(409);
+    }
+
+    [Test]
+    public async Task Three_Intake_Origins_Only_Review_Real_Candidates_And_Never_Create_Resources_Or_Grants()
+    {
+        await using var factory = new TestWebAppFactory(false, s => { s.Replace(ServiceDescriptor.Singleton(new ResourceGraphRuntime(true))); s.AddSingleton(new GlobalTokenEpoch(null)); });
+        factory.UseKestrel(k => k.Listen(IPAddress.Loopback, 0));
+        using var admin = factory.CreateClient();
+        using var other = factory.CreateClient();
+        var ids = await SeedAsync(factory);
+        await Login(admin); await Login(other);
+        var root = $"media/manage/resource-intake/libraries/{ids.LibraryId}";
+        if (!OperatingSystem.IsWindows())
+        {
+            await Assert.That((await Api(admin, root + "/preview", new { origin = "scan_preview" })).GetProperty("code").GetInt32()).IsEqualTo(403);
+            return;
+        }
+        await factory.WriteFileAsync("qa/new.mp4", [9, 8, 7, 6]);
+        await factory.WriteFileAsync("qa/downloads/done.mp4", [7, 7, 7]);
+        long completed, pending;
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            var now = DateTimeOffset.UtcNow;
+            var done = new MediaDownload { LibraryId = ids.LibraryId, Status = MediaDownloadStatus.Completed,
+                TargetDirectory = "/test/qa/downloads", CompletedAt = now, UpdatedAt = now, CreatedAt = now, IngestedAt = now,
+                Tool = "synthetic", Url = "synthetic-private-value" };
+            var queued = new MediaDownload { LibraryId = ids.LibraryId, Status = MediaDownloadStatus.Cancelled,
+                TargetDirectory = "/test/qa/downloads", UpdatedAt = now, CreatedAt = now, Tool = "synthetic" };
+            db.AddRange(done, queued); await db.SaveChangesAsync();
+            completed = done.Id; pending = queued.Id;
+        }
+        var graph = $"media/manage/works/{ids.ItemId}/resource-graph";
+        var assoc = (await Api(admin, graph + "/association/preview", new { fileId = ids.One })).GetProperty("data");
+        var associated = (await Api(admin, graph + "/association/confirm", new { previewId = assoc.GetProperty("previewId").GetGuid(), requestId = Guid.NewGuid() })).GetProperty("data");
+        var resource = associated.GetProperty("resourceId").GetGuid();
+        var scanResponse = await Api(admin, root + "/preview", new { origin = "scan_preview" });
+        if (scanResponse.GetProperty("code").GetInt32() != 200) throw new InvalidOperationException(scanResponse.GetRawText());
+        var scan = scanResponse.GetProperty("data");
+        await Assert.That(scan.GetProperty("readOnly").GetBoolean()).IsTrue();
+        await Assert.That(scan.GetProperty("schedulerHook").GetBoolean()).IsFalse();
+        await Assert.That(scan.GetProperty("associationAllowed").GetBoolean()).IsFalse();
+        var candidates = scan.GetProperty("candidates").EnumerateArray().ToArray();
+        await Assert.That(candidates.Length).IsEqualTo(4);
+        await Assert.That(candidates.Any(x => x.GetProperty("path").GetString()!.Contains("hidden.mp4"))).IsFalse();
+        var known = candidates.Single(x=>x.GetProperty("path").GetString()=="/test/qa/one.mp4");
+        await Assert.That(known.GetProperty("state").GetString()).IsEqualTo("catalog_path_review");
+        await Assert.That(known.GetProperty("fileId").GetInt64()).IsEqualTo(ids.One);
+        var found = candidates.Single(x=>x.GetProperty("path").GetString()=="/test/qa/new.mp4");
+        await Assert.That(found.GetProperty("state").GetString()).IsEqualTo("unindexed_review");
+        var selected = new { previewId = scan.GetProperty("previewId").GetGuid(), candidateIds = new[] { found.GetProperty("candidateId").GetGuid() } };
+        await Assert.That((await Api(other, root + "/review", selected)).GetProperty("code").GetInt32()).IsEqualTo(409);
+        await Assert.That((await Api(admin, root + "/review", new { selected.previewId, candidateIds = new[] { Guid.NewGuid() } })).GetProperty("code").GetInt32()).IsEqualTo(409);
+        var reviewed = (await Api(admin, root + "/review", selected)).GetProperty("data");
+        await Assert.That(reviewed.GetProperty("reviewed").GetArrayLength()).IsEqualTo(1);
+        await Assert.That(reviewed.GetProperty("persisted").GetBoolean()).IsFalse();
+        await Assert.That(reviewed.GetProperty("playbackGrant").GetBoolean()).IsFalse();
+        var manual = (await Api(admin, root + "/preview", new { origin = "manual_selection", paths = new[] { "/test/qa/new.mp4" } })).GetProperty("data");
+        var manualRow = manual.GetProperty("candidates")[0];
+        await Assert.That(manualRow.GetProperty("path").GetString()).IsEqualTo("/test/qa/new.mp4");
+        var physical = factory.ResolvePath("qa/new.mp4");
+        var stamp = File.GetLastWriteTimeUtc(physical);
+        File.Move(physical, factory.ResolvePath("qa/original-unindexed.tmp"));
+        await File.WriteAllBytesAsync(physical, [1, 1, 1, 1]);
+        File.SetLastWriteTimeUtc(physical, stamp);
+        await Assert.That((await Api(admin, root + "/review", new { previewId=manual.GetProperty("previewId").GetGuid(),
+            candidateIds = new[] { manualRow.GetProperty("candidateId").GetGuid() } })).GetProperty("code").GetInt32()).IsEqualTo(409);
+        await Assert.That((await Api(admin, root + "/preview", new { origin = "completed_download", downloadId = pending })).GetProperty("code").GetInt32()).IsEqualTo(409);
+        await Assert.That((await Api(admin, root + "/preview", new { origin = "completed_download", downloadId = completed, paths = new[] { "/test/qa/new.mp4" } })).GetProperty("code").GetInt32()).IsEqualTo(400);
+        var listDownloads = await Api(admin, root + "/completed-downloads");
+        await Assert.That(listDownloads.GetProperty("data").GetProperty("downloads").GetArrayLength()).IsEqualTo(1);
+        await Assert.That(listDownloads.GetRawText().Contains("synthetic-private-value",StringComparison.Ordinal)).IsFalse();
+        var downloadResponse = await Api(admin, root + "/preview", new { origin = "completed_download", downloadId = completed });
+        if (downloadResponse.GetProperty("code").GetInt32() != 200) throw new InvalidOperationException(downloadResponse.GetRawText());
+        await Assert.That(downloadResponse.GetRawText().Contains("synthetic-private-value", StringComparison.Ordinal)).IsFalse();
+        var download = downloadResponse.GetProperty("data");
+        await Assert.That(download.GetProperty("candidates").GetArrayLength()).IsEqualTo(1);
+        await Assert.That(download.GetProperty("candidates")[0].GetProperty("path").GetString()).IsEqualTo("/test/qa/downloads/done.mp4");
+        var downloadReview = (await Api(admin, root + "/review", new { previewId=download.GetProperty("previewId").GetGuid(),
+            candidateIds = new[] { download.GetProperty("candidates")[0].GetProperty("candidateId").GetGuid() } })).GetProperty("data");
+        await Assert.That(downloadReview.GetProperty("persisted").GetBoolean()).IsFalse();
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            await Assert.That(await db.Set<ResourceDiscoveryCandidate>().CountAsync()).IsEqualTo(0);
+            await Assert.That(await db.Set<ResourceCatalogEntry>().CountAsync()).IsEqualTo(1);
+            await Assert.That(await db.Set<ResourceGraphReceipt>().CountAsync()).IsEqualTo(1);
+            await Assert.That(await db.MediaItems.IgnoreQueryFilters().CountAsync()).IsEqualTo(1);
+            await Assert.That(await db.MediaFiles.IgnoreQueryFilters().CountAsync()).IsEqualTo(3);
+            await Assert.That((await db.Set<MediaFileResourceLink>().SingleAsync(x=>x.FileId==ids.One)).ResourceId).IsEqualTo(resource);
+            await Assert.That(await db.Set<UserMediaState>().CountAsync()).IsEqualTo(2);
+            await Assert.That(await db.Set<UserMediaFileState>().CountAsync()).IsEqualTo(2);
+            await Assert.That(await db.Set<MediaWatchSession>().CountAsync()).IsEqualTo(2);
+            var changed = await db.MediaDownloads.SingleAsync(x=>x.Id==completed);
+            changed.Status = MediaDownloadStatus.Cancelled; await db.SaveChangesAsync();
+        }
+        await Assert.That((await Api(admin, root + "/review", new { previewId=download.GetProperty("previewId").GetGuid(),
+            candidateIds = new[] { download.GetProperty("candidates")[0].GetProperty("candidateId").GetGuid() } })).GetProperty("code").GetInt32()).IsEqualTo(409);
+
+        await Assert.That((await Api(admin, root + "/preview", new { origin="manual_selection", paths=new[] { "/test/target-a/fixture.txt" } })).GetProperty("code").GetInt32()).IsEqualTo(409);
+        using (var cross = new HttpRequestMessage(HttpMethod.Post, "/api/" + root + "/preview")
+        { Content = JsonContent.Create(new { origin = "scan_preview" }) })
+        {
+            cross.Headers.TryAddWithoutValidation("Origin","https://outside.invalid");
+            using var rejected = await admin.SendAsync(cross);
+            await Assert.That((await rejected.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("code").GetInt32()).IsEqualTo(403);
+        }
+        // A hard link is not a reparse point; the existing native reader
+        // rejects NumberOfLinks != 1 before any identity can become a candidate.
+        var alias = factory.ResolvePath("qa/new-hardlink.mp4");
+        await Assert.That(CreateHardLink(alias,physical,IntPtr.Zero)).IsTrue();
+        var aliasResponse = (await Api(admin,root + "/preview",new { origin="manual_selection",
+            paths = new[] { "/test/qa/new.mp4","/test/qa/new-hardlink.mp4" } })).GetProperty("data");
+        var aliasRows=aliasResponse.GetProperty("candidates").EnumerateArray().ToArray();
+        await Assert.That(aliasRows.Length).IsEqualTo(0);
+        await Assert.That(aliasResponse.GetProperty("unavailableCount").GetInt32()).IsEqualTo(2);
+        await Assert.That((await Api(admin, root+"/review",new { previewId=aliasResponse.GetProperty("previewId").GetGuid(),
+            candidateIds=new[]{Guid.NewGuid()} })).GetProperty("code").GetInt32()).IsEqualTo(409);
+        using(var protection=factory.Services.CreateScope())
+        {
+            var db=protection.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            db.Metas.Add(new OpenList.Core.Models.Meta { Path="/test/qa/downloads", Password="synthetic-only" });
+            await db.SaveChangesAsync();
+        }
+        await Assert.That((await Api(admin,root+"/preview",new { origin="scan_preview" })).GetProperty("code").GetInt32()).IsEqualTo(409);
+
+    }
+
+    [Test]
+    public async Task Isolated_Real_Edge_Three_Origin_Intake_Workbench_When_Explicitly_Requested()
+    {
+        var script=Environment.GetEnvironmentVariable("OPENLIST_RESOURCE_INTAKE_EDGE_SCRIPT");
+        if(string.IsNullOrWhiteSpace(script))return;
+        if(!OperatingSystem.IsWindows()||!File.Exists(script))throw new InvalidOperationException("invalid isolated Edge script");
+        await using var factory=new TestWebAppFactory(false,s=>s.Replace(ServiceDescriptor.Singleton(new ResourceGraphRuntime(true))));
+        factory.UseKestrel(k=>k.Listen(IPAddress.Loopback,0));
+        using var admin=factory.CreateClient();
+        var ids=await SeedAsync(factory);
+        await factory.WriteFileAsync("qa/new.mp4",[1,2,3,4]); await factory.WriteFileAsync("qa/downloads/done.mp4",[4,3,2,1]);
+        using(var scope=factory.Services.CreateScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            var now=DateTimeOffset.UtcNow;
+            db.Add(new MediaDownload{LibraryId=ids.LibraryId,Status=MediaDownloadStatus.Completed,TargetDirectory="/test/qa/downloads",
+                CompletedAt=now,CreatedAt=now,UpdatedAt=now,IngestedAt=now,Tool="synthetic",Url="synthetic-only"});
+            await db.SaveChangesAsync();
+        }
+        await Login(admin);
+        var address=admin.BaseAddress!;
+        await Assert.That(address.IsLoopback&&address.Port!=5244&&address.Port!=8787).IsTrue();
+        var psi=new System.Diagnostics.ProcessStartInfo("node"){UseShellExecute=false,CreateNoWindow=true,
+            RedirectStandardOutput=true,RedirectStandardError=true,WorkingDirectory=Path.GetDirectoryName(script)!};
+        psi.ArgumentList.Add(script);psi.ArgumentList.Add(address.GetLeftPart(UriPartial.Authority));
+        var token=admin.DefaultRequestHeaders.GetValues("Authorization").Single();
+        psi.Environment["OPENLIST_RESOURCE_INTAKE_EDGE_TOKEN"]=token;
+        using var process=System.Diagnostics.Process.Start(psi)??throw new InvalidOperationException("Edge runner unavailable");
+        var stdout=process.StandardOutput.ReadToEndAsync();var stderr=process.StandardError.ReadToEndAsync();
+        using var timeout=new CancellationTokenSource(TimeSpan.FromMinutes(2));
+        try{await process.WaitForExitAsync(timeout.Token);}
+        catch(OperationCanceledException){process.Kill(entireProcessTree:true);throw;}
+        var output=(await stdout).Replace(token,"[synthetic token redacted]");
+        var error=(await stderr).Replace(token,"[synthetic token redacted]");
+        Console.WriteLine(output);
+        if(process.ExitCode!=0)throw new InvalidOperationException("isolated Edge intake failed: "+error);
+        await Assert.That(output.Contains("PASS actual 3 source reviews never expose a write grant")).IsTrue();
+        using var finalScope=factory.Services.CreateScope();
+        var final=finalScope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+        await Assert.That(await final.Set<ResourceDiscoveryCandidate>().CountAsync()).IsEqualTo(0);
+        await Assert.That(await final.MediaScanLogs.CountAsync()).IsEqualTo(0);
+        await Assert.That(await final.Set<ResourceCatalogEntry>().CountAsync()).IsEqualTo(0);
+        await Assert.That(await final.Set<ResourceGraphReceipt>().CountAsync()).IsEqualTo(0);
+        await Assert.That(await final.MediaItems.IgnoreQueryFilters().CountAsync()).IsEqualTo(1);
+        await Assert.That(await final.MediaFiles.IgnoreQueryFilters().CountAsync()).IsEqualTo(3);
+        await Assert.That(await final.Set<UserMediaState>().CountAsync()).IsEqualTo(2);
     }
 }

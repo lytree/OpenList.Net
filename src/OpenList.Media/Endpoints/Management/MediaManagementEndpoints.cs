@@ -28,5 +28,6 @@ internal static class MediaManagementEndpoints
         MediaBridgeEndpoints.MapGovernanceRoutes(manage.MapGroup("/governance"));
         manage.MapGroup("/catalog").MapCatalogManagement();
         manage.MapResourceGraphManagement();
+        manage.MapResourceIntakeCandidates();
     }
 }
