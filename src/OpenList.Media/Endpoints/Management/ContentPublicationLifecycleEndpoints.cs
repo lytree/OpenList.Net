@@ -34,6 +34,8 @@ internal static partial class LibraryRootDraftEndpoints
         group.MapGet("",(long id,HttpContext http)=>LifecycleStatusAsync(id,http));
         group.MapPost("/preview",(long id,HttpContext http)=>LifecyclePreviewAsync(id,http));
         group.MapPost("/confirm",(long id,HttpContext http)=>LifecycleConfirmAsync(id,http));
+        group.MapPost("/republish/preview",(long id,HttpContext http)=>RepublishPreviewAsync(id,http));
+        group.MapPost("/republish/confirm",(long id,HttpContext http)=>RepublishConfirmAsync(id,http));
     }
 
     private static bool LifecycleEnabled(HttpContext http)

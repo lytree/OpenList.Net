@@ -2645,6 +2645,192 @@ public sealed class MediaContentPublicationTests
         finally{Environment.SetEnvironmentVariable("OPENLIST_JELLYFIN",priorJellyfin);}
     }
 
+
+    [Test]
+    public async Task Experimental_Publication_Republish_Atomic_New_Revision_And_Old_Grants_Real_Kestrel()
+    {
+        var priorJellyfin=Environment.GetEnvironmentVariable("OPENLIST_JELLYFIN");
+        Environment.SetEnvironmentVariable("OPENLIST_JELLYFIN","1");
+        try
+        {
+            await using var factory=new TestWebAppFactory(contentRuntime:true,testServices:s=>
+            {
+                s.AddSingleton(new GlobalTokenEpoch(null));s.AddSingleton(new ProtectedJellyfinClientRuntime(true));
+            });
+            factory.UseKestrel(k=>k.Listen(IPAddress.Loopback,0));
+            using var owner=factory.CreateClient();using var anotherOwnerSession=factory.CreateClient();
+            using var other=factory.CreateClient();using var guest=factory.CreateClient();using var device=factory.CreateClient();
+            await factory.SeedStorageAsync();
+            var video=SpriteFixture();
+            await factory.WriteFileAsync("primary/Good/movie.mp4",video);
+            await factory.WriteFileAsync("primary/Pending/movie.mp4",video);
+            await factory.WriteFileAsync("ordinary/One/other.mp4",video);
+            var pass=Guid.NewGuid().ToString("N");
+            await factory.SeedUserAsync("republishAdmin",pass);await factory.SeedUserAsync("republishOther",pass);
+            await Login(owner,"republishAdmin",pass);await Login(other,"republishOther",pass);
+            await Task.Delay(1100);await Login(anotherOwnerSession,"republishAdmin",pass);
+            var id=await CreateAndScan(owner,"/test/primary");
+            var otherId=await CreateAndScan(owner,"/test/ordinary");
+            long actor,item,file,pending;
+            await using(var scope=factory.Services.CreateAsyncScope())
+            {
+                var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+                actor=await db.Users.Where(u=>u.Username=="republishAdmin").Select(u=>u.Id).SingleAsync();
+                var items=await db.MediaItems.IgnoreQueryFilters().Where(i=>i.LibraryId==id).ToArrayAsync();
+                item=items.Single(i=>i.DirectoryPath.EndsWith("/Good")).Id;
+                var pendingItem=items.Single(i=>i.DirectoryPath.EndsWith("/Pending")).Id;
+                file=await db.MediaFiles.IgnoreQueryFilters().Where(f=>f.ItemId==item).Select(f=>f.Id).SingleAsync();
+                pending=await db.MediaFiles.IgnoreQueryFilters().Where(f=>f.ItemId==pendingItem).Select(f=>f.Id).SingleAsync();
+            }
+            var grade="media/manage/content-grade/libraries/"+id;
+            var lifecycle=grade+"/publication";var republish=lifecycle+"/republish";var projection=grade+"/projection";
+            var list="media/items?library_id="+id;
+            await Save(owner,grade,new{expectedRevision=0,scope="library",grade="ordinary",visibility="public",review="approved"});
+            var pub=await Freeze(factory,owner,id,1,actor,transport:true);
+            string archive1,candidate1;
+            await using(var scope=factory.Services.CreateAsyncScope())
+            {
+                var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+                archive1=(await db.MediaContentPublicationHistories.AsNoTracking().SingleAsync(h=>h.LibraryId==id)).ArchiveJson;
+                candidate1=(await db.MediaContentProjections.AsNoTracking().SingleAsync(h=>h.LibraryId==id)).ProjectionId;
+            }
+            async Task<string> IssueWeb()
+                =>(await Api(owner,"media/playback/protected/direct",new{itemId=item,fileId=file})).GetProperty("url").GetString()!;
+            async Task Status(HttpClient client,string url,HttpStatusCode expected,string? token=null)
+            {
+                using var req=new HttpRequestMessage(HttpMethod.Get,url);
+                if(token!=null)req.Headers.Add("X-OpenList-Protected-Playback",token);
+                using var resp=await client.SendAsync(req);await Assert.That(resp.StatusCode).IsEqualTo(expected);
+            }
+            string Id(char k,long n)=>k+n.ToString("x31");
+            var clientItem="/jellyfin/Protected/Items/"+Id('c',item);
+            async Task<(string Url,string Token)> PairAndIssue()
+            {
+                using var p=await device.PostAsync("/jellyfin/Protected/Pair",null);
+                await Assert.That(p.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                var c=(await p.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("PairCode").GetString()!;
+                await Api(owner,"media/manage/client/jellyfin/protected/pair/confirm",new{pairCode=c,libraryId=id});
+                using var resp=await device.PostAsJsonAsync(clientItem+"/Playback",new{mediaSourceId=Id('d',file)});
+                await Assert.That(resp.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                var j=await resp.Content.ReadFromJsonAsync<JsonElement>();
+                return (j.GetProperty("StreamUrl").GetString()!,j.GetProperty("PlaybackGrant").GetString()!);
+            }
+            using(var login=await guest.PostAsJsonAsync("/jellyfin/Users/AuthenticateByName",new{Username="republishAdmin",Pw=pass}))
+            {
+                await Assert.That(login.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                device.DefaultRequestHeaders.Add("X-Emby-Token",(await login.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("AccessToken").GetString()!);
+            }
+            var oldWeb=await IssueWeb();var oldDevice=await PairAndIssue();
+            await Status(guest,oldWeb,HttpStatusCode.OK);await Status(device,oldDevice.Url,HttpStatusCode.OK,oldDevice.Token);
+            await Assert.That((await Api(guest,list)).GetProperty("total").GetInt32()).IsEqualTo(2);
+            object Command(string old,long revision,long epoch,string candidate,long draft,bool transport=true)=>
+                new{publicationId=old,expectedRevision=revision,expectedEpoch=epoch,projectionId=candidate,
+                    expectedDraftRevision=draft,includeTransport=transport,includeLargePlayback=false};
+            async Task<JsonElement> Confirm(string token,string requestId,int code=200,HttpClient? client=null)
+                =>await Api(client??owner,republish+"/confirm",new{previewId=token,requestId},code);
+            async Task<string> Preview(object command)
+                =>(await Api(owner,republish+"/preview",command)).GetProperty("previewId").GetString()!;
+            async Task<string> Candidate(long draft,string expected)
+            {
+                var p=await Api(owner,projection+"/preview",new{expectedRevision=draft,expectedProjectionId=expected});
+                return (await Api(owner,projection+"/confirm",new{previewId=p.GetProperty("previewId").GetString(),requestId=Guid.NewGuid().ToString("N")}))
+                    .GetProperty("projectionId").GetString()!;
+            }
+            var firstCommand=Command(pub,1,1,candidate1,1);
+            await Api(other,republish+"/preview",firstCommand,404);
+            using(var cross=new HttpRequestMessage(HttpMethod.Post,"/api/"+republish+"/preview"))
+            {
+                cross.Headers.Add("Origin","https://elsewhere.invalid");cross.Content=JsonContent.Create(firstCommand);
+                using var denied=await owner.SendAsync(cross);
+                await Assert.That(denied.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+            }
+            await Api(owner,republish+"/preview",new{publicationId=pub,expectedRevision=1,expectedEpoch=1,
+                projectionId=candidate1,expectedDraftRevision=1,includeTransport=true,includeLargePlayback=false,extra=true},400);
+            await Api(owner,republish+"/preview",Command(pub,2,1,candidate1,1),409);
+            var stale=await Preview(firstCommand);
+            var staleRequest=Guid.NewGuid().ToString("N");
+            await Confirm(stale,staleRequest,409,anotherOwnerSession);
+            await Save(owner,grade,new{expectedRevision=1,scope="file",fileId=pending,review="pending"});
+            await Confirm(stale,staleRequest,409);
+            var candidate2=await Candidate(2,candidate1);
+            var command=Command(pub,1,1,candidate2,2);
+            var tamper=await Preview(command);
+            var path=factory.ResolvePath("primary/Good/movie.mp4");var stamp=File.GetLastWriteTimeUtc(path);
+            var changed=video.ToArray();changed[^1]^=1;
+            File.WriteAllBytes(path,changed);File.SetLastWriteTimeUtc(path,stamp);
+            await Confirm(tamper,Guid.NewGuid().ToString("N"),409);
+            File.WriteAllBytes(path,video);File.SetLastWriteTimeUtc(path,stamp);
+            await using(var scope=factory.Services.CreateAsyncScope())
+            {
+                var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+                await Assert.That(await db.MediaContentPublicationHistories.CountAsync(h=>h.LibraryId==id)).IsEqualTo(1);
+                await Assert.That((await db.MediaContentPublicationStates.AsNoTracking().SingleAsync(s=>s.LibraryId==id)).Epoch).IsEqualTo(1);
+            }
+            var preview=await Api(owner,republish+"/preview",command);
+            await Assert.That(preview.GetProperty("activeAfter").GetBoolean()).IsFalse();
+            await Assert.That(preview.GetProperty("oldAccessEnds").GetBoolean()).IsTrue();
+            var token=preview.GetProperty("previewId").GetString()!;
+            var pub2=preview.GetProperty("nextPublicationId").GetString()!;
+            var request=Guid.NewGuid().ToString("N");
+            var receipt=(await Confirm(token,request)).GetProperty("receipt");
+            await Assert.That(receipt.GetProperty("publicationId").GetString()).IsEqualTo(pub2);
+            await Assert.That(receipt.GetProperty("revision").GetInt64()).IsEqualTo(2);
+            await Assert.That(receipt.GetProperty("epoch").GetInt64()).IsEqualTo(2);
+            await Assert.That(receipt.GetProperty("active").GetBoolean()).IsFalse();
+            await Assert.That((await Confirm(token,request)).GetProperty("replayed").GetBoolean()).IsTrue();
+            await Confirm(stale,request,409);
+            await Api(guest,list,code:404);
+            await Assert.That((await Api(guest,"media/items?library_id="+otherId)).GetProperty("total").GetInt32()).IsEqualTo(1);
+            string archive2;
+            await using(var scope=factory.Services.CreateAsyncScope())
+            {
+                var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+                var histories=await db.MediaContentPublicationHistories.AsNoTracking().Where(h=>h.LibraryId==id).OrderBy(h=>h.Revision).ToArrayAsync();
+                await Assert.That(histories.Length).IsEqualTo(2);
+                await Assert.That(histories[0].ArchiveJson).IsEqualTo(archive1);
+                archive2=histories[1].ArchiveJson;
+                var h=await db.MediaContentPublications.AsNoTracking().SingleAsync(h=>h.LibraryId==id);
+                var s=await db.MediaContentPublicationStates.AsNoTracking().SingleAsync(s=>s.LibraryId==id);
+                await Assert.That(h.DraftRevision==2&&s.Epoch==2&&!s.Active&&!s.Revoked).IsTrue();
+                await Assert.That(await LibraryRootDraftEndpoints.VerifyArchivedPublicationAsync(db,h,s,default)).IsTrue();
+                await Assert.That((await db.MediaContentTransportManifests.AsNoTracking().SingleAsync(m=>m.LibraryId==id)).PublicationId).IsEqualTo(pub2);
+            }
+            var activate=await Api(owner,lifecycle+"/preview",new{publicationId=pub2,expectedRevision=2,expectedEpoch=2,action="activate"});
+            await Api(owner,lifecycle+"/confirm",new{previewId=activate.GetProperty("previewId").GetString(),requestId=Guid.NewGuid().ToString("N")});
+            await Assert.That((await Api(guest,list)).GetProperty("total").GetInt32()).IsEqualTo(1);
+            await Status(guest,oldWeb,HttpStatusCode.NotFound);
+            await Status(device,oldDevice.Url,HttpStatusCode.NotFound,oldDevice.Token);
+            var freshWeb=await IssueWeb();var freshDevice=await PairAndIssue();
+            await Status(guest,freshWeb,HttpStatusCode.OK);await Status(device,freshDevice.Url,HttpStatusCode.OK,freshDevice.Token);
+            var revoked=await Api(owner,lifecycle+"/preview",new{publicationId=pub2,expectedRevision=2,expectedEpoch=3,action="revoke"});
+            await Api(owner,lifecycle+"/confirm",new{previewId=revoked.GetProperty("previewId").GetString(),requestId=Guid.NewGuid().ToString("N")});
+            await Api(owner,lifecycle+"/preview",new{publicationId=pub2,expectedRevision=2,expectedEpoch=4,action="activate"},409);
+            var third=await Preview(Command(pub2,2,4,candidate2,2,false));
+            var thirdReceipt=(await Confirm(third,Guid.NewGuid().ToString("N"))).GetProperty("receipt");
+            await Assert.That(thirdReceipt.GetProperty("revision").GetInt64()).IsEqualTo(3);
+            await Assert.That(thirdReceipt.GetProperty("epoch").GetInt64()).IsEqualTo(5);
+            await Assert.That(thirdReceipt.GetProperty("active").GetBoolean()).IsFalse();
+            await Assert.That(thirdReceipt.GetProperty("revoked").GetBoolean()).IsFalse();
+            await Api(guest,list,code:404);
+            await Status(guest,freshWeb,HttpStatusCode.NotFound);await Status(device,freshDevice.Url,HttpStatusCode.NotFound,freshDevice.Token);
+            await using(var scope=factory.Services.CreateAsyncScope())
+            {
+                var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+                var histories=await db.MediaContentPublicationHistories.AsNoTracking().Where(h=>h.LibraryId==id).OrderBy(h=>h.Revision).ToArrayAsync();
+                await Assert.That(histories.Length).IsEqualTo(3);
+                await Assert.That(histories[0].ArchiveJson).IsEqualTo(archive1);
+                await Assert.That(histories[1].ArchiveJson).IsEqualTo(archive2);
+                await Assert.That(await db.MediaContentTransportManifests.AnyAsync(m=>m.LibraryId==id)).IsFalse();
+                var h=await db.MediaContentPublications.AsNoTracking().SingleAsync(h=>h.LibraryId==id);
+                var s=await db.MediaContentPublicationStates.AsNoTracking().SingleAsync(s=>s.LibraryId==id);
+                await Assert.That(await LibraryRootDraftEndpoints.VerifyArchivedPublicationAsync(db,h,s,default)).IsTrue();
+                await Assert.That(await db.Set<MediaDecision>().CountAsync(r=>r.UserId==actor&&r.RequestId.StartsWith("publication-republish:"+id+":"))).IsEqualTo(2);
+            }
+            await Assert.That(File.ReadAllBytes(path).SequenceEqual(video)).IsTrue();
+        }
+        finally{Environment.SetEnvironmentVariable("OPENLIST_JELLYFIN",priorJellyfin);}
+    }
+
     [Test]
     public async Task Production_Default_Does_Not_Activate_Stored_Publication()
     {
@@ -2665,6 +2851,10 @@ public sealed class MediaContentPublicationTests
         }
         await Freeze(factory,owner,id,1,actor);
         using(var endpoint=await owner.GetAsync("/api/"+grade+"/publication"))
+            await Assert.That(endpoint.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+        using(var endpoint=await owner.PostAsJsonAsync("/api/"+grade+"/publication/republish/preview",new{}))
+            await Assert.That(endpoint.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+        using(var endpoint=await owner.PostAsJsonAsync("/api/"+grade+"/publication/republish/confirm",new{}))
             await Assert.That(endpoint.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
         var list=await Api(guest,"media/items?library_id="+id);
         await Assert.That(list.GetProperty("total").GetInt32()).IsEqualTo(1);

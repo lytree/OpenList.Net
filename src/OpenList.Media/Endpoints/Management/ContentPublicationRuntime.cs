@@ -91,89 +91,133 @@ internal static partial class LibraryRootDraftEndpoints
             if(await db.MediaContentPublications.AnyAsync(p=>p.LibraryId==id,ct)||
                 await db.MediaContentPublicationStates.AnyAsync(p=>p.LibraryId==id,ct)||
                 await db.MediaContentPublicationHistories.AnyAsync(p=>p.LibraryId==id,ct))return null;
-            var prior=await db.MediaContentProjections.AsNoTracking().SingleOrDefaultAsync(p=>p.LibraryId==id,ct);
-            if(prior==null||prior.OwnerId!=owner||prior.ProjectionId!=projectionId||prior.FileCount>RuntimeMaxFiles)return null;
-            var build=await BuildProjectionAsync(owner,id,prior.DraftRevision,db,mount,ct);
-            if(build.Files>RuntimeMaxFiles||!await SnapshotMatchesAsync(prior,build,db,ct))return null;
-            var context=await GradeContextAsync(id,owner,db,mount,ct);
-            if(context==null||context.Incomplete||context.Draft?.Revision!=prior.DraftRevision)return null;
-            var items=await db.MediaItems.IgnoreQueryFilters().AsNoTracking().Where(i=>i.LibraryId==id)
-                .OrderBy(i=>i.Id).Select(i=>new ProjectionItem(i.Id,i.Revision,i.Folded,i.DirectoryPath,i.SourceRootDraftId,
-                    i.SourceRootIdentity,i.SourceRootVersion,i.SourceRootGeneration)).Take(ProjectionMaxItems+1).ToDictionaryAsync(i=>i.Id,ct);
-            var header=new MediaContentPublication{LibraryId=id,PublicationId=Guid.NewGuid().ToString("N"),Revision=1,
-                DraftRevision=prior.DraftRevision,OwnerId=owner,PrimaryIdentity=context.Library.RootIdentity,
-                PrimaryVersion=context.Library.RootVersion,SourceProof=GradeProofDigest(context),CreatedAt=DateTimeOffset.UtcNow,
-                ItemCount=build.Items,FileCount=build.Files};
-            var rows=new List<MediaContentPublishedRow>(build.Rows.Length);
-            foreach(var r in build.Rows)
-            {
-                if(!items.TryGetValue(r.ItemId,out var item)||item.Revision!=r.ItemRevision)return null;
-                var row=new MediaContentPublishedRow{LibraryId=id,ItemId=r.ItemId,FileId=r.FileId,ItemRevision=r.ItemRevision,
-                    FileRevision=r.FileRevision,Size=r.Size,RootDraftId=r.RootDraftId,RootIdentity=r.RootIdentity,
-                    RootVersion=r.RootVersion,Generation=r.Generation,Path=r.Path,Audience=r.Candidate};
-                if(r.FileId==0)
-                {
-                    row.Path=item.DirectoryPath;row.RootDraftId=item.RootDraftId;row.RootIdentity=item.RootIdentity;
-                    row.RootVersion=item.RootVersion;row.Generation=item.Generation;
-                }
-                else if(row.Audience!="blocked")
-                {
-                    row.SourceWriteTicksUtc=SourceWriteTicks(mount,row.Path,row.Size);
-                    if(row.SourceWriteTicksUtc==null)return null;
-                }
-                rows.Add(row);
-            }
-            var evidence=rows.ToArray();
-            header.EvidenceDigest=PublicationDigest(header,evidence);
-            db.MediaContentPublications.Add(header);
-            db.MediaContentPublishedRows.AddRange(evidence);
-            var art=await FreezeArtworkAsync(header,evidence,context,db,mount,ct);
-            if(art!=null)db.MediaContentArtworkManifests.Add(art);
-            var sidecars=await FreezeSidecarsAsync(header,evidence,context,db,mount,ct);
-            if(sidecars!=null)db.MediaContentSidecarManifests.Add(sidecars);
-            var persons=await FreezePersonArtworkAsync(header,evidence,context,db,mount,ct);
-            if(persons!=null)db.MediaContentPersonArtworkManifests.Add(persons);
-            var sprites=await FreezeSpritesAsync(header,evidence,context,db,mount,ct);
-            if(sprites!=null)db.MediaContentSpriteManifests.Add(sprites);
-            // Initial authority is opt-in at the internal freeze boundary,
-            // independent of thumbnail settings. No old publication is amended.
-            var transport=includeTransport?await FreezeTransportAsync(header,evidence,context,db,mount,ct):null;
-            if(transport!=null)db.MediaContentTransportManifests.Add(transport);
-            // The large-source evidence is separate and independently opt-in.
-            var large=includeLargePlayback?await FreezeLargePlaybackAsync(header,evidence,context,db,mount,ct):null;
-            if(large!=null)db.MediaContentLargePlaybackManifests.Add(large);
-            var archive=JsonSerializer.Serialize(new {header,rows=evidence,artwork=art,sidecars,persons,sprites,transport,large});
-            if(System.Text.Encoding.UTF8.GetByteCount(archive)>32*1024*1024)return null;
-            var archiveDigest=Digest(archive);
-            db.MediaContentPublicationHistories.Add(new MediaContentPublicationHistory
-            {
-                LibraryId=id,Revision=header.Revision,PublicationId=header.PublicationId,OwnerId=owner,
-                PublicationDigest=header.EvidenceDigest,ArchiveDigest=archiveDigest,ArchiveJson=archive,CreatedAt=header.CreatedAt
-            });
-            // Existing internal integration fixture remains the only initial
-            // activation path. No production route or configuration can call it.
+            var pack=await BuildPublicationPackAsync(owner,id,projectionId,null,Guid.NewGuid().ToString("N"),1,
+                DateTimeOffset.UtcNow,db,mount,ct,includeTransport,includeLargePlayback);
+            if(pack==null)return null;
+            db.MediaContentPublications.Add(pack.Header);
+            AddPublicationEvidence(db,pack);
             db.MediaContentPublicationStates.Add(new MediaContentPublicationState
             {
-                LibraryId=id,Revision=header.Revision,PublicationId=header.PublicationId,Epoch=1,Active=true,
-                ArchiveDigest=archiveDigest,UpdatedBy=owner,UpdatedAt=header.CreatedAt
+                LibraryId=id,Revision=1,PublicationId=pack.Header.PublicationId,Epoch=1,Active=true,
+                ArchiveDigest=pack.History.ArchiveDigest,UpdatedBy=owner,UpdatedAt=pack.Header.CreatedAt
             });
             await db.SaveChangesAsync(ct);
-            var final=await BuildProjectionAsync(owner,id,prior.DraftRevision,db,mount,ct);
-            var verified=await GradeContextAsync(id,owner,db,mount,ct);
-            if(final.Fingerprint!=build.Fingerprint||verified==null||GradeProofDigest(verified)!=header.SourceProof||
-                evidence.Any(r=>r.FileId!=0&&r.Audience!="blocked"&&SourceWriteTicks(mount,r.Path,r.Size)!=r.SourceWriteTicksUtc)||
-                art!=null&&!await VerifyArtworkManifestSourcesAsync(art,header,mount,ct)||
-                sidecars!=null&&!await VerifySidecarManifestSourcesAsync(sidecars,header,mount,ct)||
-                persons!=null&&!await VerifyPersonArtworkManifestSourcesAsync(persons,header,db,mount,ct)||
-                sprites!=null&&!await VerifySpriteManifestSourcesAsync(sprites,header,mount,ct)||
-                transport!=null&&!await VerifyTransportManifestSourcesAsync(transport,header,mount,ct)||
-                large!=null&&!await VerifyLargePlaybackManifestSourcesAsync(large,header,mount,ct))
-                return null;
+            if(!await VerifyPublicationPackAsync(pack,db,mount,ct))return null;
             await tx.CommitAsync(ct);
-            return header.PublicationId;
+            return pack.Header.PublicationId;
         }
         catch(GradeFault){return null;}
         catch(DbUpdateException){return null;}
+    }
+
+    private sealed record PublicationPack(MediaContentPublication Header,MediaContentPublishedRow[] Rows,
+        MediaContentArtworkManifest? Artwork,MediaContentSidecarManifest? Sidecars,MediaContentPersonArtworkManifest? Persons,
+        MediaContentSpriteManifest? Sprites,MediaContentTransportManifest? Transport,MediaContentLargePlaybackManifest? Large,
+        MediaContentPublicationHistory History,MediaContentProjection Prior,ProjectionBuild Build,string MetaFingerprint);
+
+    private static async Task<string?> PublicationMetaFingerprintAsync(OpenListDbContext db,CancellationToken ct)
+    {
+        var metas=await db.Metas.AsNoTracking().OrderBy(m=>m.Id).Take(RuntimeMaxMetas+1).ToArrayAsync(ct);
+        return metas.Length>RuntimeMaxMetas?null:Digest(JsonSerializer.Serialize(metas));
+    }
+
+    // Build without modifying any serving table. The caller owns the required
+    // root/library lease; the final candidate and all byte proofs are rechecked
+    // before committing either an initial freeze or a new immutable revision.
+    private static async Task<PublicationPack?> BuildPublicationPackAsync(long owner,long id,string projectionId,long? expectedDraft,
+        string publicationId,long revision,DateTimeOffset createdAt,OpenListDbContext db,MountService mount,CancellationToken ct,
+        bool includeTransport,bool includeLargePlayback)
+    {
+        if(owner<=0||id<=0||revision<=0||!Guid.TryParseExact(projectionId,"N",out _)||
+            !Guid.TryParseExact(publicationId,"N",out _))return null;
+        var prior=await db.MediaContentProjections.AsNoTracking().SingleOrDefaultAsync(p=>p.LibraryId==id,ct);
+        if(prior==null||prior.OwnerId!=owner||prior.ProjectionId!=projectionId||prior.FileCount>RuntimeMaxFiles||expectedDraft.HasValue&&prior.DraftRevision!=expectedDraft.Value)return null;
+        var build=await BuildProjectionAsync(owner,id,prior.DraftRevision,db,mount,ct);
+        if(build.Files>RuntimeMaxFiles||!await SnapshotMatchesAsync(prior,build,db,ct))return null;
+        var context=await GradeContextAsync(id,owner,db,mount,ct);
+        if(context==null||context.Incomplete||context.Draft?.Revision!=prior.DraftRevision)return null;
+        var items=await db.MediaItems.IgnoreQueryFilters().AsNoTracking().Where(i=>i.LibraryId==id)
+            .OrderBy(i=>i.Id).Select(i=>new ProjectionItem(i.Id,i.Revision,i.Folded,i.DirectoryPath,i.SourceRootDraftId,
+                i.SourceRootIdentity,i.SourceRootVersion,i.SourceRootGeneration)).Take(ProjectionMaxItems+1).ToDictionaryAsync(i=>i.Id,ct);
+        var header=new MediaContentPublication{LibraryId=id,PublicationId=publicationId,Revision=revision,
+            DraftRevision=prior.DraftRevision,OwnerId=owner,PrimaryIdentity=context.Library.RootIdentity,
+            PrimaryVersion=context.Library.RootVersion,SourceProof=GradeProofDigest(context),CreatedAt=createdAt,
+            ItemCount=build.Items,FileCount=build.Files};
+        var rows=new List<MediaContentPublishedRow>(build.Rows.Length);
+        foreach(var r in build.Rows)
+        {
+            if(!items.TryGetValue(r.ItemId,out var item)||item.Revision!=r.ItemRevision)return null;
+            var row=new MediaContentPublishedRow{LibraryId=id,ItemId=r.ItemId,FileId=r.FileId,ItemRevision=r.ItemRevision,
+                FileRevision=r.FileRevision,Size=r.Size,RootDraftId=r.RootDraftId,RootIdentity=r.RootIdentity,
+                RootVersion=r.RootVersion,Generation=r.Generation,Path=r.Path,Audience=r.Candidate};
+            if(r.FileId==0)
+            {
+                row.Path=item.DirectoryPath;row.RootDraftId=item.RootDraftId;row.RootIdentity=item.RootIdentity;
+                row.RootVersion=item.RootVersion;row.Generation=item.Generation;
+            }
+            else if(row.Audience!="blocked")
+            {
+                row.SourceWriteTicksUtc=SourceWriteTicks(mount,row.Path,row.Size);
+                if(row.SourceWriteTicksUtc==null)return null;
+            }
+            rows.Add(row);
+        }
+        var evidence=rows.ToArray();
+        header.EvidenceDigest=PublicationDigest(header,evidence);
+        var art=await FreezeArtworkAsync(header,evidence,context,db,mount,ct);
+        var sidecars=await FreezeSidecarsAsync(header,evidence,context,db,mount,ct);
+        var persons=await FreezePersonArtworkAsync(header,evidence,context,db,mount,ct);
+        var sprites=await FreezeSpritesAsync(header,evidence,context,db,mount,ct);
+        // Transport authority is opt-in for this exact publication,
+        // independent of thumbnail settings. No old publication is amended.
+        var transport=includeTransport?await FreezeTransportAsync(header,evidence,context,db,mount,ct):null;
+        // The large-source evidence is separate and independently opt-in.
+        var large=includeLargePlayback?await FreezeLargePlaybackAsync(header,evidence,context,db,mount,ct):null;
+        var archive=JsonSerializer.Serialize(new {header,rows=evidence,artwork=art,sidecars,persons,sprites,transport,large});
+        if(System.Text.Encoding.UTF8.GetByteCount(archive)>32*1024*1024)return null;
+        var archiveDigest=Digest(archive);
+        var history=new MediaContentPublicationHistory
+        {
+            LibraryId=id,Revision=header.Revision,PublicationId=header.PublicationId,OwnerId=owner,
+            PublicationDigest=header.EvidenceDigest,ArchiveDigest=archiveDigest,ArchiveJson=archive,CreatedAt=header.CreatedAt
+        };
+        var meta=await PublicationMetaFingerprintAsync(db,ct);
+        if(meta==null)return null;
+        return new(header,evidence,art,sidecars,persons,sprites,transport,large,history,prior,build,meta);
+    }
+
+    private static void AddPublicationEvidence(OpenListDbContext db,PublicationPack pack)
+    {
+        db.MediaContentPublishedRows.AddRange(pack.Rows);
+        if(pack.Artwork!=null)db.MediaContentArtworkManifests.Add(pack.Artwork);
+        if(pack.Sidecars!=null)db.MediaContentSidecarManifests.Add(pack.Sidecars);
+        if(pack.Persons!=null)db.MediaContentPersonArtworkManifests.Add(pack.Persons);
+        if(pack.Sprites!=null)db.MediaContentSpriteManifests.Add(pack.Sprites);
+        if(pack.Transport!=null)db.MediaContentTransportManifests.Add(pack.Transport);
+        if(pack.Large!=null)db.MediaContentLargePlaybackManifests.Add(pack.Large);
+        db.MediaContentPublicationHistories.Add(pack.History);
+    }
+
+    private static async Task<bool> VerifyPublicationPackAsync(PublicationPack pack,OpenListDbContext db,MountService mount,CancellationToken ct)
+    {
+        var header=pack.Header;var owner=header.OwnerId;var id=header.LibraryId;var prior=pack.Prior;var build=pack.Build;
+        var evidence=pack.Rows;var art=pack.Artwork;var sidecars=pack.Sidecars;var persons=pack.Persons;
+        var sprites=pack.Sprites;var transport=pack.Transport;var large=pack.Large;
+        var candidate=await db.MediaContentProjections.AsNoTracking().SingleOrDefaultAsync(p=>p.LibraryId==id,ct);
+        if(candidate==null||candidate.ProjectionId!=prior.ProjectionId||candidate.OwnerId!=owner||
+            candidate.DraftRevision!=prior.DraftRevision)return false;
+        var final=await BuildProjectionAsync(owner,id,prior.DraftRevision,db,mount,ct);
+        var verified=await GradeContextAsync(id,owner,db,mount,ct);
+        if(final.Fingerprint!=build.Fingerprint||verified==null||GradeProofDigest(verified)!=header.SourceProof||
+            evidence.Any(r=>r.FileId!=0&&r.Audience!="blocked"&&SourceWriteTicks(mount,r.Path,r.Size)!=r.SourceWriteTicksUtc)||
+            art!=null&&!await VerifyArtworkManifestSourcesAsync(art,header,mount,ct)||
+            sidecars!=null&&!await VerifySidecarManifestSourcesAsync(sidecars,header,mount,ct)||
+            persons!=null&&!await VerifyPersonArtworkManifestSourcesAsync(persons,header,db,mount,ct)||
+            sprites!=null&&!await VerifySpriteManifestSourcesAsync(sprites,header,mount,ct)||
+            transport!=null&&!await VerifyTransportManifestSourcesAsync(transport,header,mount,ct)||
+            large!=null&&!await VerifyLargePlaybackManifestSourcesAsync(large,header,mount,ct))
+            return false;
+        return await SnapshotMatchesAsync(candidate,final,db,ct)&&await PublicationMetaFingerprintAsync(db,ct)==pack.MetaFingerprint;
     }
 
     private static bool AudienceAllows(string audience,User user)=>audience=="public"||
@@ -246,7 +290,7 @@ internal static partial class LibraryRootDraftEndpoints
                 !histories.TryGetValue(pub.LibraryId,out var history)||history.PublicationId!=pub.PublicationId||
                 history.OwnerId!=pub.OwnerId||history.PublicationDigest!=pub.EvidenceDigest||
                 history.ArchiveDigest.Length!=64||history.ArchiveDigest!=state.ArchiveDigest)continue;
-            if(pub.OwnerId<=0||pub.PrimaryVersion<=0||pub.Revision!=1||pub.ItemCount<0||pub.FileCount<0||
+            if(pub.OwnerId<=0||pub.PrimaryVersion<=0||pub.Revision<=0||pub.ItemCount<0||pub.FileCount<0||
                 pub.ItemCount>ProjectionMaxItems||pub.FileCount>RuntimeMaxFiles)continue;
             GradeContext? context;
             try{context=await GradeContextAsync(pub.LibraryId,pub.OwnerId,db,mount,ct);}
