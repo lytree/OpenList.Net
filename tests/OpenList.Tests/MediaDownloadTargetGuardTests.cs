@@ -218,10 +218,19 @@ public class MediaDownloadTargetGuardTests
                 using var check = scopes.CreateScope();
                 var stored = check.ServiceProvider.GetRequiredService<OpenListDbContext>();
                 var row = await stored.BackgroundTasks.AsNoTracking().SingleOrDefaultAsync(t => t.DedupeKey == "transfer:" + parent);
-                if (row?.State is TaskState.Succeeded or TaskState.Errored or TaskState.Canceled) return row;
+                // The transfer is scheduled before the parent has persisted its final
+                // checkpoint/state. A fast child may finish first; a receipt deliberately
+                // rejects that intermediate state until both durable records succeed.
+                var source = await stored.BackgroundTasks.AsNoTracking().SingleOrDefaultAsync(t => t.Id == parent);
+                if (source?.State is TaskState.Errored or TaskState.Canceled)
+                    throw new InvalidOperationException($"synthetic parent {source.State}: {source.Error}");
+                if (row?.State is TaskState.Errored or TaskState.Canceled)
+                    throw new InvalidOperationException($"synthetic transfer {row.State}: {row.Error}");
+                if (source?.State == TaskState.Succeeded && source.EndTime != null &&
+                    row?.State == TaskState.Succeeded && row.EndTime != null) return row;
                 await Task.Delay(100);
             }
-            throw new TimeoutException("synthetic transfer not finished");
+            throw new TimeoutException("synthetic download and transfer did not both finish");
         }
         try
         {
@@ -469,6 +478,24 @@ public class MediaDownloadTargetGuardTests
                 await db.SaveChangesAsync();
                 await Assert.That(await MediaTransferReceipt.ReadAsync(db, "qa-parent", library, payload.DestPath, 0, default)).IsNull();
                 checkpoint.DestinationSize = 3;
+                await db.SaveChangesAsync();
+                await Assert.That(await MediaTransferReceipt.ReadAsync(db, "qa-parent", library, payload.DestPath, 0, default)).IsNotNull();
+                // A completed child with a fully verified file cannot authorize intake
+                // while its durable parent is still running, even though the grant matches.
+                var parent = new BackgroundTask
+                {
+                    Id = "qa-parent", Type = TaskType.Aria2Down, State = TaskState.Running,
+                    OwnerId = task.OwnerId,
+                    Payload = TaskRecoveryJson.Serialize(new OfflineDownloadPayload
+                    {
+                        DestPath = payload.DestPath, OwnerId = task.OwnerId, MediaTarget = payload.MediaTarget
+                    })
+                };
+                db.BackgroundTasks.Add(parent);
+                await db.SaveChangesAsync();
+                await Assert.That(await MediaTransferReceipt.ReadAsync(db, "qa-parent", library, payload.DestPath, 0, default)).IsNull();
+                parent.State = TaskState.Succeeded;
+                parent.EndTime = DateTimeOffset.UtcNow;
                 await db.SaveChangesAsync();
                 await Assert.That(await MediaTransferReceipt.ReadAsync(db, "qa-parent", library, payload.DestPath, 0, default)).IsNotNull();
                 await Assert.That((await svc.CreateAsync(new() { Name = "Conflicting", Path = "/qa/parent/MOVIE/child" }, actor)).Code).IsEqualTo(200);
