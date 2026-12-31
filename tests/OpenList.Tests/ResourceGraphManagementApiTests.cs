@@ -714,4 +714,86 @@ public sealed class ResourceGraphManagementApiTests
         await Assert.That(await db.Set<ResourceIntakeQueueEntry>().CountAsync(x=>x.Status=="admitted")).IsEqualTo(4);await Assert.That(await db.Set<ResourceGraphReceipt>().CountAsync()).IsEqualTo(12);
         await Assert.That(await db.Set<UserMediaState>().CountAsync()).IsEqualTo(2);await Assert.That(await db.Set<UserMediaFileState>().CountAsync()).IsEqualTo(2);
     }
+    [Test]
+    public async Task Ntfs_Identity_Rebind_Preserves_Resource_File_Unit_And_User_History_And_Rejects_Copies()
+    {
+        await using var factory=new TestWebAppFactory(false,s=>{s.Replace(ServiceDescriptor.Singleton(new ResourceGraphRuntime(true)));s.AddSingleton(new GlobalTokenEpoch(null));});
+        factory.UseKestrel(k=>k.Listen(IPAddress.Loopback,0));using var admin=factory.CreateClient();using var other=factory.CreateClient();var ids=await SeedAsync(factory);await Login(admin);await Login(other);
+        var root=$"media/manage/works/{ids.ItemId}/resource-graph";
+        if(!OperatingSystem.IsWindows()){await Assert.That((await Api(admin,root+"/identity/rebind/preview",new {fileId=ids.One,newPath="/test/qa/new.mp4"})).GetProperty("code").GetInt32()).IsEqualTo(403);return;}
+        var initial=(await Api(admin,root+"/association/preview",new {fileId=ids.One})).GetProperty("data");
+        var associated=await Api(admin,root+"/association/confirm",new {previewId=initial.GetProperty("previewId").GetGuid(),requestId=Guid.NewGuid()});
+        await Assert.That(associated.GetProperty("code").GetInt32()).IsEqualTo(200);var assoc=associated.GetProperty("data");var resource=assoc.GetProperty("resourceId").GetGuid();var unit=assoc.GetProperty("unitId").GetGuid();
+        var old=factory.ResolvePath("qa/one.mp4");var copied=factory.ResolvePath("qa/copy.mp4");var renamed=factory.ResolvePath("qa/renamed.mp4");
+        File.Copy(old,copied);File.Move(old,renamed);
+        // Identical bytes under a different native object must not inherit the ResourceId.
+        await Assert.That((await Api(admin,root+"/identity/rebind/preview",new {fileId=ids.One,newPath="/test/qa/copy.mp4"})).GetProperty("code").GetInt32()).IsNotEqualTo(200);
+        var preview=await Api(admin,root+"/identity/rebind/preview",new {fileId=ids.One,newPath="/test/qa/renamed.mp4"});
+        await Assert.That(preview.GetProperty("code").GetInt32()).IsEqualTo(200);
+        var command=new {previewId=preview.GetProperty("data").GetProperty("previewId").GetGuid(),requestId=Guid.NewGuid()};
+        await Assert.That((await Api(other,root+"/identity/rebind/confirm",command)).GetProperty("code").GetInt32()).IsNotEqualTo(200);
+        var result=await Api(admin,root+"/identity/rebind/confirm",command);await Assert.That(result.GetProperty("code").GetInt32()).IsEqualTo(200);
+        var rebound=result.GetProperty("data").GetProperty("result");await Assert.That(rebound.GetProperty("resourceId").GetGuid()).IsEqualTo(resource);await Assert.That(rebound.GetProperty("fileId").GetInt64()).IsEqualTo(ids.One);await Assert.That(rebound.GetProperty("status").GetString()).IsEqualTo("rebound");
+        var replay=(await Api(admin,root+"/identity/rebind/confirm",command)).GetProperty("data").GetProperty("result");await Assert.That(replay.GetProperty("resourceRevision").GetInt64()).IsEqualTo(2L);
+        await Assert.That((await Api(admin,root+"/memberships/preview",new {libraryId=ids.TargetA,fileIds=new[]{ids.One}})).GetProperty("code").GetInt32()).IsEqualTo(200);
+        var next=factory.ResolvePath("qa/second-rename.mp4");File.Move(renamed,next);
+        var later=await Api(admin,root+"/identity/rebind/preview",new {fileId=ids.One,newPath="/test/qa/second-rename.mp4"});await Assert.That(later.GetProperty("code").GetInt32()).IsEqualTo(200);
+        // Change same object's bytes after preview. The content seal and recent native version both reject confirmation.
+        await File.WriteAllBytesAsync(next,[9,8,7,6]);
+        await Assert.That((await Api(admin,root+"/identity/rebind/confirm",new {previewId=later.GetProperty("data").GetProperty("previewId").GetGuid(),requestId=Guid.NewGuid()})).GetProperty("code").GetInt32()).IsNotEqualTo(200);
+        using var scope=factory.Services.CreateScope();var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+        await Assert.That((await db.Set<ResourceCatalogEntry>().SingleAsync()).CurrentPath).IsEqualTo("/test/qa/renamed.mp4");
+        await Assert.That((await db.Set<ResourceCatalogEntry>().SingleAsync()).Revision).IsEqualTo(2L);
+        await Assert.That((await db.MediaFiles.IgnoreQueryFilters().SingleAsync(x=>x.Id==ids.One)).Path).IsEqualTo("/test/qa/renamed.mp4");
+        await Assert.That((await db.Set<ResourceNativeIdentity>().SingleAsync()).ResourceId).IsEqualTo(resource);
+        await Assert.That((await db.Set<MediaFileResourceLink>().SingleAsync()).UnitId).IsEqualTo(unit);
+        await Assert.That(await db.Set<ResourceLocationHistory>().CountAsync()).IsEqualTo(2);
+        await Assert.That(await db.Set<ResourceGraphReceipt>().CountAsync()).IsEqualTo(2);
+        await Assert.That(await db.Set<UserMediaFileState>().CountAsync()).IsEqualTo(2);
+        await Assert.That(await db.Set<UserMediaState>().CountAsync()).IsEqualTo(2);
+        await Assert.That((await db.Set<MediaUnitProgress>().SingleAsync(x=>x.UserId==33)).PositionSeconds).IsEqualTo(8L);
+        await Assert.That(File.Exists(copied)&&File.Exists(next)&&!File.Exists(old)).IsTrue();
+    }
+    [Test]
+    public async Task Legacy_Graph_Requires_Explicit_Content_Seal_Before_Rebind()
+    {
+        await using var factory=new TestWebAppFactory(false,s=>s.Replace(ServiceDescriptor.Singleton(new ResourceGraphRuntime(true))));factory.UseKestrel(k=>k.Listen(IPAddress.Loopback,0));using var admin=factory.CreateClient();var ids=await SeedAsync(factory);await Login(admin);
+        if(!OperatingSystem.IsWindows())return;
+        var root=$"media/manage/works/{ids.ItemId}/resource-graph";var p=(await Api(admin,root+"/association/preview",new {fileId=ids.One})).GetProperty("data");var oldRequest=Guid.NewGuid();var result=await Api(admin,root+"/association/confirm",new {previewId=p.GetProperty("previewId").GetGuid(),requestId=oldRequest});await Assert.That(result.GetProperty("code").GetInt32()).IsEqualTo(200);var resource=result.GetProperty("data").GetProperty("resourceId").GetGuid();
+        // Isolated fixture only: simulate a previously persisted pre-native-seal graph
+        // receipt while retaining its actual original native-version evidence.
+        using(var scope=factory.Services.CreateScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();var raw=(await db.Set<ResourceGraphReceipt>().SingleAsync(x=>x.RequestId==oldRequest)).ResultJson;
+            var document=System.Text.Json.Nodes.JsonNode.Parse(raw)!.AsObject();document.Remove("NativeContentDigest");var oldJson=document.ToJsonString();
+            await db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM x_resource_native_identities WHERE \"ResourceId\" = {resource}");
+            await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE x_resource_graph_receipts SET \"ResultJson\" = {oldJson} WHERE \"RequestId\" = {oldRequest}");
+        }
+        var seal=await Api(admin,root+"/identity/seal/preview",new {fileId=ids.One});await Assert.That(seal.GetProperty("code").GetInt32()).IsEqualTo(200);
+        var confirmed=await Api(admin,root+"/identity/seal/confirm",new {previewId=seal.GetProperty("data").GetProperty("previewId").GetGuid(),requestId=Guid.NewGuid()});await Assert.That(confirmed.GetProperty("code").GetInt32()).IsEqualTo(200);await Assert.That(confirmed.GetProperty("data").GetProperty("result").GetProperty("status").GetString()).IsEqualTo("sealed");
+        File.Move(factory.ResolvePath("qa/one.mp4"),factory.ResolvePath("qa/renamed-old.mp4"));
+        var rebind=await Api(admin,root+"/identity/rebind/preview",new {fileId=ids.One,newPath="/test/qa/renamed-old.mp4"});await Assert.That(rebind.GetProperty("code").GetInt32()).IsEqualTo(200);
+        var moved=await Api(admin,root+"/identity/rebind/confirm",new {previewId=rebind.GetProperty("data").GetProperty("previewId").GetGuid(),requestId=Guid.NewGuid()});await Assert.That(moved.GetProperty("code").GetInt32()).IsEqualTo(200);
+        await Assert.That(moved.GetProperty("data").GetProperty("result").GetProperty("resourceId").GetGuid()).IsEqualTo(resource);
+    }
+    [Test]
+    public async Task Isolated_Real_Edge_Resource_Identity_Rebind_When_Explicitly_Requested()
+    {
+        var script=Environment.GetEnvironmentVariable("OPENLIST_RESOURCE_IDENTITY_EDGE_SCRIPT");if(string.IsNullOrWhiteSpace(script))return;if(!OperatingSystem.IsWindows()||!File.Exists(script))throw new InvalidOperationException("invalid identity Edge script");
+        await using var factory=new TestWebAppFactory(false,s=>s.Replace(ServiceDescriptor.Singleton(new ResourceGraphRuntime(true))));factory.UseKestrel(k=>k.Listen(IPAddress.Loopback,0));using var admin=factory.CreateClient();var ids=await SeedAsync(factory);await Login(admin);
+        var root=$"media/manage/works/{ids.ItemId}/resource-graph";var expected=new Dictionary<long,Guid>();
+        foreach(var width in new[]{1440,390})foreach(var theme in new[]{"light","dark"})
+        {
+            var old=$"qa/identity-{width}-{theme}.mp4";var next=$"qa/rebound-{width}-{theme}.mp4";await factory.WriteFileAsync(old,[1,2,3,4]);long fileId;
+            using(var scope=factory.Services.CreateScope()) {var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();var file=new MediaFile{ItemId=ids.ItemId,Path="/test/"+old,Size=4,Availability=MediaAvailability.Available,Revision=1,CreatedAt=DateTimeOffset.UtcNow};db.Add(file);await db.SaveChangesAsync();fileId=file.Id;}
+            var p=(await Api(admin,root+"/association/preview",new {fileId})).GetProperty("data");var r=await Api(admin,root+"/association/confirm",new {previewId=p.GetProperty("previewId").GetGuid(),requestId=Guid.NewGuid()});await Assert.That(r.GetProperty("code").GetInt32()).IsEqualTo(200);expected[fileId]=r.GetProperty("data").GetProperty("resourceId").GetGuid();File.Move(factory.ResolvePath(old),factory.ResolvePath(next));
+        }
+        var address=admin.BaseAddress!;await Assert.That(address.IsLoopback&&address.Port!=5244&&address.Port!=8787).IsTrue();var psi=new System.Diagnostics.ProcessStartInfo("node"){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true,WorkingDirectory=Path.GetDirectoryName(script)!};psi.ArgumentList.Add(script);psi.ArgumentList.Add(address.GetLeftPart(UriPartial.Authority));var token=admin.DefaultRequestHeaders.GetValues("Authorization").Single();psi.Environment["OPENLIST_RESOURCE_GRAPH_EDGE_TOKEN"]=token;
+        using var process=System.Diagnostics.Process.Start(psi)??throw new InvalidOperationException("Edge runner unavailable");var stdout=process.StandardOutput.ReadToEndAsync();var stderr=process.StandardError.ReadToEndAsync();using var timeout=new CancellationTokenSource(TimeSpan.FromMinutes(3));try{await process.WaitForExitAsync(timeout.Token);}catch(OperationCanceledException){process.Kill(entireProcessTree:true);throw;}
+        var output=(await stdout).Replace(token,"[synthetic token redacted]");Console.WriteLine(output);var error=(await stderr).Replace(token,"[synthetic token redacted]");if(process.ExitCode!=0)throw new InvalidOperationException("identity Edge failed: "+error);
+        await Assert.That(output.Contains("PASS real receipt lost then replayed exactly")&&output.Contains("PASS actual rebind updated path 390 dark")).IsTrue();
+        using var finalScope=factory.Services.CreateScope();var final=finalScope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+        foreach(var kv in expected){await Assert.That((await final.Set<MediaFileResourceLink>().SingleAsync(x=>x.FileId==kv.Key)).ResourceId).IsEqualTo(kv.Value);await Assert.That((await final.Set<ResourceCatalogEntry>().SingleAsync(x=>x.Id==kv.Value)).Revision).IsEqualTo(2L);}
+        await Assert.That(await final.Set<ResourceGraphReceipt>().CountAsync()).IsEqualTo(8);await Assert.That(await final.Set<ResourceNativeIdentity>().CountAsync()).IsEqualTo(4);await Assert.That(await final.Set<UserMediaFileState>().CountAsync()).IsEqualTo(2);
+    }
 }

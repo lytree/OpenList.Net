@@ -13,12 +13,13 @@ namespace OpenList.Media.Services;
 // eventually provide independently verified VFS evidence and authenticated manual confirmation.
 // The foundation records database evidence only; its caller must independently verify an actual source.
 internal sealed record GraphReceiptBinding(Guid PreviewId, string TokenDigest, string ActorDigest, string Action, long ItemId);
-internal sealed record GraphReceiptEnvelope<T>(GraphReceiptBinding Binding, T Result, string? EvidenceDigest = null);
+internal sealed record GraphReceiptEnvelope<T>(GraphReceiptBinding Binding, T Result, string? EvidenceDigest = null, string? NativeContentDigest = null);
 internal sealed record LegacyAssociationObservation(long StorageId, string StorageIdentity,
     string Path, long Size);
 internal sealed record ConfirmLegacyAssociation(Guid RequestId, long ActorId, long ItemId,
     long ExpectedItemRevision, long FileId, long ExpectedFileRevision, long PrimaryLibraryId,
     LegacyAssociationObservation Observation, Guid? ExistingUnitId = null, long? ExpectedUnitRevision = null, GraphReceiptBinding? Binding = null, string? EvidenceDigest = null);
+internal sealed record GraphNativeIdentitySpec(string Driver, string ScopeDigest, string ObjectDigest, string? ContentDigest);
 internal sealed record GraphNewUnitSpec(string Label, int? Season, int? Episode, int? Segment);
 internal sealed record AssociationResult(long ItemId, long FileId, Guid ResourceId, Guid UnitId);
 internal sealed record ConfirmLibraryMembership(Guid RequestId, long ActorId, long ItemId,
@@ -95,9 +96,29 @@ internal sealed class ResourceGraphFoundation(OpenListDbContext db)
 
     internal async Task<string?> ReadConfirmedSourceEvidenceAsync(long itemId, long fileId, Guid resourceId, CancellationToken ct)
     {
+        var resource=await db.Set<ResourceCatalogEntry>().AsNoTracking().SingleOrDefaultAsync(x=>x.Id==resourceId,ct);
+        if(resource==null)return null;
+        // Every successful rebind advances the resource revision once. Evidence must
+        // describe its current path and revision; ambiguous or missing histories are not grants.
+        var rebound=await db.Set<ResourceLocationHistory>().AsNoTracking().Where(x=>x.ResourceId==resourceId&&x.Result=="resource-rebound"&&x.CurrentPath==resource.CurrentPath).Take(65).ToArrayAsync(ct);
+        if(rebound.Length>64)return null;
+        rebound=rebound.OrderByDescending(x=>x.RecordedAt).ToArray();
+        if(rebound.Length>0)
+        {
+            if(rebound.Length>=2&&rebound[0].RecordedAt==rebound[1].RecordedAt)return null;
+            var rr=await db.Set<ResourceGraphReceipt>().AsNoTracking().SingleOrDefaultAsync(x=>x.RequestId==rebound[0].OperationId,ct);
+            if(rr==null)return null;
+            try
+            {
+                var e=JsonSerializer.Deserialize<GraphReceiptEnvelope<OpenList.Media.Endpoints.GraphIdentityResult>>(rr.ResultJson);
+                return e?.Binding?.Action=="identity_rebind"&&e.Binding.ItemId==itemId&&e.Result?.ItemId==itemId&&e.Result.FileId==fileId&&e.Result.ResourceId==resourceId&&e.Result.ResourceRevision==resource.Revision&&e.Result.Status=="rebound"&&e.EvidenceDigest is {Length:64} d&&d.All(Uri.IsHexDigit)?d:null;
+            }
+            catch(JsonException){return null;}
+        }
+        if(resource.Revision!=1)return null;
         var history = await db.Set<ResourceLocationHistory>().AsNoTracking().Where(x => x.ResourceId == resourceId &&
             x.Result == "initial-observation").Take(2).ToArrayAsync(ct);
-        if (history.Length != 1) return null;
+        if (history.Length != 1 || history[0].CurrentPath!=resource.CurrentPath) return null;
         var receipt = await db.Set<ResourceGraphReceipt>().AsNoTracking().SingleOrDefaultAsync(x => x.RequestId == history[0].OperationId, ct);
         if (receipt == null) return null;
         using var doc = JsonDocument.Parse(receipt.ResultJson);
@@ -108,19 +129,20 @@ internal sealed class ResourceGraphFoundation(OpenListDbContext db)
             envelope.EvidenceDigest is not { Length: 64 } digest || !digest.All(Uri.IsHexDigit)) return null;
         return digest;
     }
-    private void Receipt<T>(Guid requestId, long actorId, string fingerprint, T result, GraphReceiptBinding? binding, string? evidenceDigest) =>
+    private void Receipt<T>(Guid requestId, long actorId, string fingerprint, T result, GraphReceiptBinding? binding, string? evidenceDigest, string? nativeContentDigest = null) =>
         db.Add(new ResourceGraphReceipt { RequestId = requestId, ActorId = actorId,
-            Fingerprint = fingerprint, ResultJson = binding == null ? JsonSerializer.Serialize(result) : JsonSerializer.Serialize(new GraphReceiptEnvelope<T>(binding, result, evidenceDigest)), RecordedAt = DateTimeOffset.UtcNow });
+            Fingerprint = fingerprint, ResultJson = binding == null ? JsonSerializer.Serialize(result) : JsonSerializer.Serialize(new GraphReceiptEnvelope<T>(binding, result, evidenceDigest, nativeContentDigest)), RecordedAt = DateTimeOffset.UtcNow });
 
     public async Task<AssociationResult> ConfirmLegacyAssociationAsync(ConfirmLegacyAssociation confirmation,
-        CancellationToken ct = default, bool joinTransaction = false, GraphNewUnitSpec? newUnit = null)
+        CancellationToken ct = default, bool joinTransaction = false, GraphNewUnitSpec? newUnit = null, GraphNativeIdentitySpec? nativeIdentity = null)
     {
         Require(confirmation.RequestId != Guid.Empty && confirmation.ActorId > 0, "manual command identity required");
         ValidateBinding(confirmation.Binding, "association", confirmation.ItemId);
         Require(confirmation.Binding == null || confirmation.EvidenceDigest is { Length: 64 } && confirmation.EvidenceDigest.All(Uri.IsHexDigit), "verified native observation digest required");
         Require(!joinTransaction || db.Database.CurrentTransaction != null, "explicit transaction required");
         Require(newUnit == null || confirmation.ExistingUnitId == null && newUnit.Label.Length <= 256 && newUnit.Season is null or >= 0 && newUnit.Episode is null or > 0 && newUnit.Segment is null or > 0, "invalid new playback unit");
-        var fingerprint = newUnit == null ? Hash(new { Action = "legacy-association", Command = confirmation }) : Hash(new { Action = "legacy-association", Command = confirmation, Unit = newUnit });
+        Require(nativeIdentity==null||confirmation.Binding!=null&&nativeIdentity.Driver=="Local:NTFS"&&nativeIdentity.ScopeDigest.Length==64&&nativeIdentity.ScopeDigest.All(Uri.IsHexDigit)&&nativeIdentity.ObjectDigest.Length==64&&nativeIdentity.ObjectDigest.All(Uri.IsHexDigit)&&(nativeIdentity.ContentDigest==null||nativeIdentity.ContentDigest.Length==64&&nativeIdentity.ContentDigest.All(Uri.IsHexDigit)),"invalid verified native identity");
+        var fingerprint = nativeIdentity!=null ? Hash(new { Action="legacy-association",Command=confirmation,Unit=newUnit,Native=nativeIdentity }) : newUnit == null ? Hash(new { Action = "legacy-association", Command = confirmation }) : Hash(new { Action = "legacy-association", Command = confirmation, Unit = newUnit });
         await using var tx = joinTransaction ? null : await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
         if (await ReplayAsync<AssociationResult>(confirmation.RequestId, confirmation.ActorId, fingerprint, ct) is { } replay)
         {
@@ -187,12 +209,13 @@ internal sealed class ResourceGraphFoundation(OpenListDbContext db)
         var resource = new ResourceCatalogEntry { Id = Guid.NewGuid(), StorageId = storage.Id,
             StorageIdentity = obs.StorageIdentity, CurrentPath = obs.Path, ActivePathDigest = pathDigest, Size = obs.Size };
         db.Add(resource);
+        if(nativeIdentity!=null){Require(!await db.Set<ResourceNativeIdentity>().AnyAsync(x=>x.Driver==nativeIdentity.Driver&&x.ScopeDigest==nativeIdentity.ScopeDigest&&x.NativeObjectDigest==nativeIdentity.ObjectDigest,ct),"native resource already observed; continuity review required");db.Add(new ResourceNativeIdentity {ResourceId=resource.Id,Driver=nativeIdentity.Driver,ScopeDigest=nativeIdentity.ScopeDigest,NativeObjectDigest=nativeIdentity.ObjectDigest});}
         db.Add(new ResourceLocationHistory { OperationId = confirmation.RequestId, ResourceId = resource.Id,
             CurrentPath = obs.Path, Result = "initial-observation", RecordedAt = DateTimeOffset.UtcNow });
         db.Add(new MediaFileResourceLink { FileId = file.Id, ItemId = item.Id, UnitId = unit.Id, ResourceId = resource.Id });
         db.Add(new MediaLibrarySourceLink { LibraryId = library.Id, ItemId = item.Id, FileId = file.Id });
         var result = new AssociationResult(item.Id, file.Id, resource.Id, unit.Id);
-        Receipt(confirmation.RequestId, confirmation.ActorId, fingerprint, result, confirmation.Binding, confirmation.EvidenceDigest);
+        Receipt(confirmation.RequestId, confirmation.ActorId, fingerprint, result, confirmation.Binding, confirmation.EvidenceDigest, nativeIdentity?.ContentDigest);
         await db.SaveChangesAsync(ct);
         if (tx != null) await tx.CommitAsync(ct);
         return result;

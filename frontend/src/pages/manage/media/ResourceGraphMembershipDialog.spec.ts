@@ -8,6 +8,7 @@ import type { GraphFile, GraphMembershipPreview, GraphMembershipAction, GraphMem
 
 const api = vi.hoisted(() => ({ targets: vi.fn(), preview: vi.fn(), confirm: vi.fn() }))
 vi.mock("~/api/media/resourceGraph", () => ({
+  previewGraphIdentity:vi.fn(),confirmGraphIdentity:vi.fn(),
   getGraphMembershipTargets: (...a: unknown[]) => api.targets(...a),
   previewGraphMembership: (...a: unknown[]) => api.preview(...a),
   confirmGraphMembership: (...a: unknown[]) => api.confirm(...a),

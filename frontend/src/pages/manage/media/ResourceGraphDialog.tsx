@@ -1,10 +1,11 @@
 import { computed, defineComponent, onBeforeUnmount, ref, watch } from "vue"
 import { getToken } from "~/api/client"
-import { confirmGraphAssociation, getResourceGraph, previewGraphAssociation, type GraphPreview, type GraphStatus, type GraphMembership, type GraphMembershipAction } from "~/api/media/resourceGraph"
+import { confirmGraphAssociation, getResourceGraph, previewGraphAssociation, type GraphPreview, type GraphFile, type GraphStatus, type GraphMembership, type GraphMembershipAction } from "~/api/media/resourceGraph"
 import { t } from "~/i18n"
 import { UiAlert, UiButton, UiDialog, UiDialogBackdrop, UiDialogBody, UiDialogFooter, UiDialogHeader, UiDialogPopup, UiDialogPortal, UiDialogTitle, UiIcon, UiSelect, UiSelectOption, UiTag } from "~/ui"
 import { humanSize } from "~/utils/format"
 import ResourceGraphMembershipDialog from "./ResourceGraphMembershipDialog"
+import ResourceGraphIdentityPanel from "./ResourceGraphIdentityPanel"
 import ResourceGraphOwnershipDialog from "./ResourceGraphOwnershipDialog"
 import { Delete, Edit } from "~/ui/icons"
 
@@ -12,7 +13,7 @@ const knownErrors = new Set(["resource_graph_writes_closed", "resource_graph_pro
   "resource_graph_unauthorized", "resource_graph_busy", "resource_graph_source_unverified", "resource_graph_source_changed",
   "resource_graph_already_linked", "resource_graph_owner_changed", "resource_graph_unit_changed", "resource_graph_progress_review_required",
   "resource_graph_session_changed", "resource_graph_request_conflict", "resource_graph_preview_changed",
-  "resource_graph_confirmation_changed", "resource_graph_limit", "resource_graph_invalid", "resource_graph_receipt_review_required", "resource_graph_target_unverified", "resource_graph_target_visibility_conflict", "resource_graph_consumer_migration_pending"])
+  "resource_graph_confirmation_changed", "resource_graph_limit", "resource_graph_invalid", "resource_graph_receipt_review_required", "resource_graph_target_unverified", "resource_graph_target_visibility_conflict", "resource_graph_consumer_migration_pending", "resource_identity_review_required"])
 
 export default defineComponent({
   name: "ResourceGraphDialog",
@@ -31,12 +32,13 @@ export default defineComponent({
     const busy = ref(false)
     const membershipOpen = ref(false)
     const ownershipDialog = ref<GraphStatus | null>(null)
+    const identityFile=ref<GraphFile|null>(null)
     const membershipOperation = ref<GraphMembershipAction>("include")
     const membershipTarget = ref<GraphMembership | null>(null)
     const pending = ref<{ item: number; previewId: string; requestId: string; token: string } | null>(null)
     let sequence = 0
     const available = computed(() => (status.value?.files ?? []).filter(file => !file.resourceId && file.availability === "Available"))
-    const selectionLocked = computed(() => busy.value || membershipOpen.value || ownershipDialog.value !== null || pending.value !== null || status.value?.enabled !== true)
+    const selectionLocked = computed(() => busy.value || membershipOpen.value || ownershipDialog.value !== null || identityFile.value!==null || pending.value !== null || status.value?.enabled !== true)
 
     function openMembership(operation: GraphMembershipAction, link: GraphMembership | null = null) {
       if (selectionLocked.value) return
@@ -44,7 +46,7 @@ export default defineComponent({
     }
     function resetSelection() { fileId.value = 0; selectedUnit.value = ""; preview.value = null }
     async function load() {
-      if (!props.open || pending.value) return
+      if (!props.open || pending.value || identityFile.value) return
       const seq = ++sequence
       const item = props.itemId
       const token = getToken()
@@ -68,6 +70,7 @@ export default defineComponent({
     watch(getToken, () => {
       sequence++
       pending.value = null
+      identityFile.value=null
       resetSelection()
       status.value = null
       busy.value = false
@@ -76,7 +79,7 @@ export default defineComponent({
       if (props.open) void load()
     })
     onBeforeUnmount(() => { sequence++ })
-    function close() { if (!busy.value && !pending.value && !membershipOpen.value && !ownershipDialog.value) props.onClose() }
+    function close() { if (!busy.value && !pending.value && !membershipOpen.value && !ownershipDialog.value && !identityFile.value) props.onClose() }
     function changeFile(value: string | number | undefined) {
       if (selectionLocked.value) return
       fileId.value = Number(value) || 0
@@ -131,10 +134,10 @@ export default defineComponent({
       finally { if (seq === sequence) busy.value = false }
     }
 
-    return () => <><UiDialog open={props.open} dismissible={!busy.value && !pending.value} closeOnEscape={!busy.value && !pending.value} onOpenChange={(open: boolean) => { if (!open) close() }}>
+    return () => <><UiDialog open={props.open} dismissible={!busy.value && !pending.value && !identityFile.value} closeOnEscape={!busy.value && !pending.value && !identityFile.value} onOpenChange={(open: boolean) => { if (!open) close() }}>
       <UiDialogPortal>
         <UiDialogBackdrop />
-        <UiDialogPopup class="ol-resource-graph-dialog" closable={!busy.value && !pending.value}>
+        <UiDialogPopup class="ol-resource-graph-dialog" closable={!busy.value && !pending.value && !identityFile.value}>
           <UiDialogHeader><UiDialogTitle>{tr("title")}</UiDialogTitle></UiDialogHeader>
           <UiDialogBody>
             <div class="ol-dialog-stack">
@@ -167,7 +170,9 @@ export default defineComponent({
               {(status.value?.files ?? []).map(file => <div key={file.fileId} class="ol-graph-source">
                 <div class="ol-graph-path"><strong>{file.path}</strong><div class="ol-field-help">{humanSize(file.size)} · #{file.fileId} · {tr("availability_" + file.availability.toLowerCase())}</div></div>
                 <UiTag size="small" type={file.resourceId ? "success" : "info"}>{file.resourceId ? tr("linked") : tr("unlinked")}</UiTag>
+                {status.value?.identityEnabled&&file.resourceId&&<UiButton size="small" disabled={selectionLocked.value} onClick={()=>{identityFile.value=file;preview.value=null}}>{tr("identity_open")}</UiButton>}
               </div>)}
+              {identityFile.value&&<ResourceGraphIdentityPanel itemId={props.itemId} file={identityFile.value} onClose={()=>{identityFile.value=null}} onCompleted={(state:string)=>{identityFile.value=null;noticeType.value="success";notice.value=tr("identity_"+state);void load()}}/>}
               {status.value?.enabled && <section class="ol-graph-facts">
                 <label>{tr("source")}</label>
                 <UiSelect modelValue={fileId.value || undefined} disabled={selectionLocked.value} placeholder={tr("select_source")} onUpdate:modelValue={changeFile}>
@@ -190,10 +195,10 @@ export default defineComponent({
             </div>
           </UiDialogBody>
           <UiDialogFooter>
-            <UiButton disabled={busy.value || pending.value !== null} onClick={close}>{t("global.close")}</UiButton>
-            {!pending.value && <UiButton disabled={busy.value} onClick={() => void load()}>{tr("refresh")}</UiButton>}
-            {status.value?.enabled && status.value.ownershipRevision != null && !pending.value && <UiButton disabled={busy.value} onClick={()=>openMembership("include")}>{tr("include_library")}</UiButton>}
-            {status.value?.transferEnabled && !pending.value && (status.value.memberships ?? []).some(x => x.status === "included" && !x.reason && x.libraryId !== status.value?.primaryLibraryId && (status.value?.legacyLibraryId === status.value?.primaryLibraryId || x.libraryId === status.value?.legacyLibraryId)) && <UiButton disabled={busy.value || membershipOpen.value || !!ownershipDialog.value} onClick={()=>{notice.value="";error.value="";ownershipDialog.value=status.value}}>{tr("transfer_shadow_owner")}</UiButton>}
+            <UiButton disabled={busy.value || pending.value !== null||!!identityFile.value} onClick={close}>{t("global.close")}</UiButton>
+            {!pending.value && <UiButton disabled={busy.value||!!identityFile.value} onClick={() => void load()}>{tr("refresh")}</UiButton>}
+            {status.value?.enabled && status.value.ownershipRevision != null && !pending.value && <UiButton disabled={busy.value||!!identityFile.value} onClick={()=>openMembership("include")}>{tr("include_library")}</UiButton>}
+            {status.value?.transferEnabled && !pending.value && (status.value.memberships ?? []).some(x => x.status === "included" && !x.reason && x.libraryId !== status.value?.primaryLibraryId && (status.value?.legacyLibraryId === status.value?.primaryLibraryId || x.libraryId === status.value?.legacyLibraryId)) && <UiButton disabled={busy.value || membershipOpen.value || !!ownershipDialog.value||!!identityFile.value} onClick={()=>{notice.value="";error.value="";ownershipDialog.value=status.value}}>{tr("transfer_shadow_owner")}</UiButton>}
             {preview.value && <UiButton type="primary" loading={busy.value} disabled={busy.value}
               onClick={() => void confirm()}>{pending.value && !busy.value ? tr("retry_exact") : tr("confirm")}</UiButton>}
           </UiDialogFooter>
