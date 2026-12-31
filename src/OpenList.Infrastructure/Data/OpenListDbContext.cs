@@ -79,6 +79,8 @@ public sealed class OpenListDbContext : DbContext
     public long[] ContentReadableItems { get; set; } = [];
     public long[] ContentReadableLibraries { get; set; } = [];
     public long[] ContentReadableFiles { get; set; } = [];
+    public Dictionary<long,string> ContentPosterEvidence { get; set; } = [];
+    public Dictionary<long,string> ContentBackdropEvidence { get; set; } = [];
     /// <summary>媒体库扫描历史表。</summary>
     public DbSet<MediaScanLog> MediaScanLogs => Set<MediaScanLog>();
     /// <summary>媒体条目表。</summary>

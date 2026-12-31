@@ -79,14 +79,14 @@ public sealed class MediaPlaylistService : IMediaPlaylistService
             ? new Dictionary<long, MediaPlaylistPreviewItem>()
             : (await _db.MediaItems.AsNoTracking()
                     .Where(i => previewIds.Contains(i.Id))
-                    .Select(i => new MediaPlaylistPreviewItem
-                    {
-                        Id = i.Id,
-                        Title = i.Title,
-                        PosterPath = _db.FilterContentDisplay&&_db.ContentProtectedLibraries.Contains(i.LibraryId)?null:i.PosterPath,
-                    })
+                    .Select(i => new {i.Id,i.Title,i.LibraryId,i.PosterPath})
                     .ToListAsync(ct))
-                .ToDictionary(p => p.Id);
+                .ToDictionary(p => p.Id,p=>new MediaPlaylistPreviewItem
+                {
+                    Id=p.Id,Title=p.Title,
+                    PosterPath=_db.FilterContentDisplay&&_db.ContentProtectedLibraries.Contains(p.LibraryId)?null:p.PosterPath,
+                    PosterAvailable=_db.FilterContentDisplay&&_db.ContentProtectedLibraries.Contains(p.LibraryId)?_db.ContentPosterEvidence.ContainsKey(p.Id):null
+                });
 
         var summaries = playlists.Select(p =>
         {

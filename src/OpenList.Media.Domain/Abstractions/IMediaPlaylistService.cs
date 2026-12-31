@@ -122,6 +122,8 @@ public sealed class MediaPlaylistPreviewItem
     /// <summary>海报路径；为空表示该条目没有海报，前端不该发图片请求。</summary>
     [JsonPropertyName("poster_path")]
     public string? PosterPath { get; set; }
+    [JsonPropertyName("poster_available"), JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public bool? PosterAvailable { get; set; }
 }
 
 /// <summary>播放列表详情（含条目实体）。</summary>

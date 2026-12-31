@@ -1,3 +1,4 @@
+import { hasMediaArtwork } from "~/utils/mediaArtwork"
 import { queue, queueCurrent } from "~/components/PlaybackQueue"
 import ItemFields from "./ItemFields"
 import { computed, defineComponent, onMounted, onUnmounted, ref, watch } from "vue"
@@ -86,6 +87,14 @@ export default defineComponent({
     const settings = useSettingsStore()
 
     const item = ref<MediaItem | null>(null)
+    const failedArtwork = ref<Set<string>>(new Set())
+    const artworkKey = (current: MediaItem, kind: "poster" | "backdrop") => current.id + ":" + kind
+    const showArtwork = (current: MediaItem, kind: "poster" | "backdrop" = "poster") =>
+      hasMediaArtwork(current, kind) && !failedArtwork.value.has(artworkKey(current, kind))
+    const artworkFailed = (current: MediaItem, kind: "poster" | "backdrop") => {
+      failedArtwork.value = new Set([...failedArtwork.value, artworkKey(current, kind)])
+    }
+    watch(item, () => { failedArtwork.value = new Set() })
     const missingFiles = ref<MissingMediaFile[]>([])
     const files = ref<MediaFile[]>([])
     const overviewExpanded = ref(false)
@@ -387,8 +396,10 @@ export default defineComponent({
      */
     const playerPoster = computed(() => {
       const current = item.value
-      if (!current || current.additional_read_only) return ""
-      if (current.poster_path) return mediaImageLink(current.id)
+      if (!current || current.additional_read_only && current.poster_available !== true) return ""
+      if (showArtwork(current)) return mediaImageLink(current.id)
+      // A protected availability flag is authoritative; do not fall back to a raw file thumbnail.
+      if (current.additional_read_only || current.poster_available !== undefined) return ""
       if (!playing.value || !settings.getBool("thumb_enable")) return ""
       const edge = settings.getNumber("thumb_max_size", 320)
       return thumbLink(playing.value.path, playingSign.value, edge)
@@ -955,16 +966,21 @@ export default defineComponent({
               </div>
             </div>
           <div class="ol-media-detail-head" ref={detailOverview} tabindex={-1}>
-            {current.backdrop_path || current.poster_path ? (
+            {showArtwork(current, "backdrop") || showArtwork(current) ? (
               <img
                 class="ol-media-backdrop"
-                src={mediaImageLink(current.id, current.backdrop_path ? "backdrop" : "poster")}
+                src={mediaImageLink(current.id, showArtwork(current, "backdrop") ? "backdrop" : "poster")}
+                onError={e => {
+                  const failedKind = new URL((e.currentTarget as HTMLImageElement).src, location.origin).searchParams.get("kind")
+                  artworkFailed(current, failedKind === "backdrop" ? "backdrop" : "poster")
+                }}
                 alt=""
               />
             ) : null}
             <div class="ol-media-detail-info">
-              {current.poster_path ? (
-                <img class="ol-media-detail-poster" src={mediaImageLink(current.id)} alt={current.title} />
+              {showArtwork(current) ? (
+                <img class="ol-media-detail-poster" src={mediaImageLink(current.id)} alt={current.title}
+                  onError={() => artworkFailed(current, "poster")} />
               ) : <div class="ol-media-detail-poster ol-mist-poster-fallback"><UiIcon><VideoCamera /></UiIcon></div>}
               <div class="ol-media-detail-meta">
                 <div class="ol-mist-detail-breadcrumb">{t("media.tab_libraries")} › {current.title}</div>

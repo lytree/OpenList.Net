@@ -32,14 +32,31 @@ internal static partial class LibraryRootDraftEndpoints
             ArtworkBindingKey(MediaNaming.SidecarDirectory(r.Path!,root),r.Path!)})
             .GroupBy(p=>p,StringComparer.OrdinalIgnoreCase).ToDictionary(g=>g.Key,g=>g.Count(),StringComparer.OrdinalIgnoreCase);
 
-    // Primary Local root only in this increment. Exact same sidecar directory and
-    // explicit conventional filename; shared directories require an item-specific name.
-    private static bool ArtworkPathAllowed(string path,string kind,MediaContentPublishedRow item,string root,
-        IReadOnlyDictionary<string,int> directoryCounts,MountService mount,MediaRootReadScope readable,string[] otherRoots)
+    // A reservation alone is not an art grant. GradeContext proves the exact
+    // active canonical generation and the frozen item must bind to that root.
+    private static GradeRoot? ArtworkSource(MediaContentPublishedRow item,GradeContext context,long owner,long actor)
     {
-        if(item.Path==null||item.RootDraftId!=null||path.Length>8192||
+        if(item.LibraryId!=context.Library.Id||item.Path==null||context.Incomplete)return null;
+        var source=context.Roots.SingleOrDefault(r=>r.DraftId==item.RootDraftId.GetValueOrDefault());
+        if(source==null||!MediaScanRootPlan.Contains(source.Path,item.Path))return null;
+        if(source.DraftId==0)
+            return item.RootDraftId==null&&item.RootIdentity==null&&item.RootVersion==null&&item.Generation==null?source:null;
+        return owner>0&&actor==owner&&context.Library.Private&&item.RootIdentity==source.Identity&&
+            item.RootVersion==source.Version&&item.Generation==source.Generation&&
+            context.Ownership.Snapshot().Count(r=>r.LibraryId==item.LibraryId&&r.Reservation&&r.Key==$"reservation:{source.DraftId}"&&
+                r.Path==source.Path&&r.Identity==source.Identity&&r.Version==source.Version&&r.Valid)==1?source:null;
+    }
+
+    private static bool ArtworkPathAllowed(string path,string kind,MediaContentPublishedRow item,GradeRoot source,
+        IReadOnlyDictionary<string,int> directoryCounts,MountService mount,MediaRootReadScope readable,GradeContext context)
+    {
+        var root=source.Path;
+        var ownKey=source.DraftId==0?$"primary:{item.LibraryId}":$"reservation:{source.DraftId}";
+        var otherRoots=context.Ownership.Snapshot().Where(r=>r.LibraryId!=item.LibraryId||r.Key!=ownKey).Select(r=>r.Path).ToArray();
+        if(item.Path==null||path.Length>8192||
             !MediaScanRootPlan.IsCanonicalPath(path)||path.Contains(':')||path.Contains('\\')||
-            !MediaScanRootPlan.Contains(root,path)||!readable.AllowsOwnedFile(item.LibraryId,path))return false;
+            !MediaScanRootPlan.Contains(root,path)||source.DraftId==0&&!readable.AllowsOwnedFile(item.LibraryId,path)||
+            otherRoots.Any(r=>!MediaScanRootPlan.IsCanonicalPath(r)||MediaActiveRootResolver.ContainsIgnoringCase(r,path)))return false;
         var dir=MediaNaming.SidecarDirectory(item.Path,root);
         if(ParentOfArtwork(path)!=dir)return false;
         string name=Path.GetFileNameWithoutExtension(path);
@@ -144,8 +161,7 @@ internal static partial class LibraryRootDraftEndpoints
         var metas=await db.Metas.AsNoTracking().OrderBy(m=>m.Id).Take(RuntimeMaxMetas+1).ToArrayAsync(ct);
         if(metas.Length>RuntimeMaxMetas)return null;
         var items=evidence.Where(r=>r.FileId==0&&r.Path!=null).ToDictionary(r=>r.ItemId);
-        var dirs=ArtworkBindingCounts(items.Values,context.Library.Path);
-        var otherRoots=context.Ownership.Snapshot().Where(r=>r.LibraryId!=pub.LibraryId||r.Reservation).Select(r=>r.Path).ToArray();
+        var dirs=context.Roots.ToDictionary(r=>r.DraftId,r=>ArtworkBindingCounts(items.Values.Where(i=>i.RootDraftId.GetValueOrDefault()==r.DraftId),r.Path));
         var files=evidence.Where(r=>r.FileId!=0).ToLookup(r=>r.ItemId);
         var readable=await MediaRootReadScope.CaptureAsync(db,mount,ct);
         var metadata=await db.MediaItems.IgnoreQueryFilters().AsNoTracking().Where(i=>i.LibraryId==pub.LibraryId)
@@ -155,12 +171,14 @@ internal static partial class LibraryRootDraftEndpoints
         int attempts=0;
         foreach(var m in metadata)
         {
-            if(!items.TryGetValue(m.Id,out var item)||item.RootDraftId!=null||item.Audience=="blocked"||
+            if(!items.TryGetValue(m.Id,out var item)||item.Audience=="blocked"||
                 !files[m.Id].Any()||files[m.Id].Any(f=>f.Audience=="blocked"))continue;
+            var source=ArtworkSource(item,context,pub.OwnerId,owner.Id);
+            if(source==null)continue;
             foreach(var (kind,path) in new[]{("poster",m.PosterPath),("backdrop",m.BackdropPath)})
             {
                 if(rows.Count>=ArtworkMaxCount||budget<=0||attempts>=ArtworkMaxCount*2)break;
-                if(path==null||!ArtworkPathAllowed(path,kind,item,context.Library.Path,dirs,mount,readable,otherRoots)||
+                if(path==null||!ArtworkPathAllowed(path,kind,item,source,dirs[source.DraftId],mount,readable,context)||
                     !MetaAccess.CanAccess(owner,MetaAccess.FindNearest(metas,path),path,null))continue;
                 // Charge attempts even for invalid art, and reserve exactly the
                 // stat length. The bounded reader cannot exceed that reservation.
@@ -194,37 +212,73 @@ internal static partial class LibraryRootDraftEndpoints
         return true;
     }
 
+    // Availability is a bounded presentation hint, never a byte grant. It
+    // checks the frozen publication/current metadata and live root+ACL+stat,
+    // while the actual GET repeats all checks and validates image bytes.
+    private static async Task<ArtworkHint[]> CaptureArtworkHintsAsync(MediaContentPublication pub,
+        MediaContentPublishedRow[] snapshot,GradeContext context,User user,HashSet<long> readableItems,
+        Meta[] metas,MediaRootReadScope readable,OpenListDbContext db,MountService mount,CancellationToken ct)
+    {
+        try
+        {
+            var manifest=await db.MediaContentArtworkManifests.AsNoTracking().SingleOrDefaultAsync(m=>m.LibraryId==pub.LibraryId,ct);
+            if(manifest==null)return [];
+            var rows=ParseArtworkManifest(manifest,pub)?.Where(r=>readableItems.Contains(r.ItemId)).ToArray();
+            if(rows==null||rows.Length==0)return [];
+            var candidates=rows.Select(r=>r.ItemId).Distinct().ToArray();
+            var data=await db.MediaItems.IgnoreQueryFilters().AsNoTracking().Where(i=>i.LibraryId==pub.LibraryId&&candidates.Contains(i.Id))
+                .Select(i=>new{i.Id,i.Revision,i.PosterPath,i.BackdropPath}).ToDictionaryAsync(i=>i.Id,ct);
+            var items=snapshot.Where(r=>r.FileId==0).ToDictionary(r=>r.ItemId);
+            var dirs=context.Roots.ToDictionary(r=>r.DraftId,r=>ArtworkBindingCounts(items.Values.Where(i=>i.RootDraftId.GetValueOrDefault()==r.DraftId),r.Path));
+            var hints=new List<ArtworkHint>();
+            foreach(var row in rows)
+            {
+                if(!items.TryGetValue(row.ItemId,out var item)||!data.TryGetValue(row.ItemId,out var current)||
+                    row.ItemRevision!=current.Revision||row.Path!=(row.Kind=="poster"?current.PosterPath:current.BackdropPath))continue;
+                var source=ArtworkSource(item,context,pub.OwnerId,user.Id);
+                if(source==null||!ArtworkPathAllowed(row.Path,row.Kind,item,source,dirs[source.DraftId],mount,readable,context)||
+                    !MetaAccess.CanAccess(user,MetaAccess.FindNearest(metas,row.Path),row.Path,null)||
+                    SourceWriteTicks(mount,row.Path,row.Size)!=row.WriteTicksUtc)continue;
+                hints.Add(new(row.ItemId,row.Kind,manifest.EvidenceDigest));
+            }
+            return hints.ToArray();
+        }
+        catch(Exception ex) when(ex is not OperationCanceledException){return [];}
+    }
+
     internal static async Task<IResult> ServePublishedArtworkAsync(long id,string kind,User user,OpenListDbContext db,
         MountService mount,HttpContext http)
     {
         var ct=http.RequestAborted;
         if(kind is not ("poster" or "backdrop")||!db.ContentReadableItems.Contains(id))return Results.NotFound();
+        var hints=kind=="poster"?db.ContentPosterEvidence:db.ContentBackdropEvidence;
+        if(!hints.TryGetValue(id,out var expectedManifest))return Results.NotFound();
         try
         {
             // Resolve current metadata only after the scoped GetItemAsync succeeded.
             // No caller-supplied path or redirect and no unprotected legacy proxy in the experiment.
             var item=await db.MediaItems.IgnoreQueryFilters().AsNoTracking().SingleOrDefaultAsync(i=>i.Id==id,ct);
-            if(item==null||!db.ContentProtectedLibraries.Contains(item.LibraryId)||item.SourceRootDraftId!=null)return Results.NotFound();
+            if(item==null||!db.ContentProtectedLibraries.Contains(item.LibraryId))return Results.NotFound();
             var pub=await db.MediaContentPublications.AsNoTracking().SingleOrDefaultAsync(p=>p.LibraryId==item.LibraryId,ct);
             var manifest=await db.MediaContentArtworkManifests.AsNoTracking().SingleOrDefaultAsync(m=>m.LibraryId==item.LibraryId,ct);
-            if(pub==null||manifest==null)return Results.NotFound();
+            if(pub==null||manifest==null||manifest.EvidenceDigest!=expectedManifest)return Results.NotFound();
             var record=ParseArtworkManifest(manifest,pub)?.SingleOrDefault(a=>a.ItemId==id&&a.Kind==kind);
             if(record==null||record.ItemRevision!=item.Revision||record.Path!=(kind=="poster"?item.PosterPath:item.BackdropPath))return Results.NotFound();
             var frozen=await db.MediaContentPublishedRows.AsNoTracking().Where(r=>r.LibraryId==item.LibraryId&&r.FileId==0)
                 .OrderBy(r=>r.ItemId).Take(ProjectionMaxItems+1).ToArrayAsync(ct);
             var evidence=frozen.SingleOrDefault(r=>r.ItemId==id);
             if(evidence==null||evidence.Path!=item.DirectoryPath||evidence.ItemRevision!=item.Revision)return Results.NotFound();
-            var library=await db.MediaLibraries.AsNoTracking().SingleOrDefaultAsync(l=>l.Id==item.LibraryId,ct);
-            if(library==null)return Results.NotFound();
-            var dirs=ArtworkBindingCounts(frozen,library.Path);
             async Task<bool> CurrentAllows()
             {
+                var context=await GradeContextAsync(pub.LibraryId,pub.OwnerId,db,mount,ct);
+                if(context==null||context.Incomplete||GradeProofDigest(context)!=pub.SourceProof)return false;
+                var source=ArtworkSource(evidence,context,pub.OwnerId,user.Id);
+                if(source==null)return false;
+                var dirs=ArtworkBindingCounts(frozen.Where(r=>r.RootDraftId.GetValueOrDefault()==source.DraftId),source.Path);
                 var metas=await db.Metas.AsNoTracking().OrderBy(m=>m.Id).Take(RuntimeMaxMetas+1).ToArrayAsync(ct);
                 var scope=await MediaRootReadScope.CaptureAsync(db,mount,ct);
-                var ownership=await MediaActiveRootResolver.CaptureAsync(db,ct);
-                var otherRoots=ownership.Snapshot().Where(r=>r.LibraryId!=item.LibraryId||r.Reservation).Select(r=>r.Path).ToArray();
                 return metas.Length<=RuntimeMaxMetas&&MetaAccess.CanAccess(user,MetaAccess.FindNearest(metas,record.Path),record.Path,null)&&
-                    ArtworkPathAllowed(record.Path,kind,evidence,library.Path,dirs,mount,scope,otherRoots);
+                    ArtworkPathAllowed(record.Path,kind,evidence,source,dirs,mount,scope,context);
             }
             if(!await CurrentAllows())return Results.NotFound();
             var read=await ReadArtworkAsync(id,item.Revision,kind,record.Path,mount,ct);

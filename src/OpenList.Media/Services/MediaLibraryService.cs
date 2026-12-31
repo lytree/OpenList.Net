@@ -500,6 +500,8 @@ public sealed class MediaLibraryService : IMediaLibraryService
     internal static void MaskUnauditedArt(OpenListDbContext db,MediaItem item)
     {
         if(!db.FilterContentDisplay||!db.ContentProtectedLibraries.Contains(item.LibraryId))return;
+        item.PosterAvailable=db.ContentPosterEvidence.ContainsKey(item.Id);
+        item.BackdropAvailable=db.ContentBackdropEvidence.ContainsKey(item.Id);
         item.PosterPath=null;item.BackdropPath=null;
     }
 

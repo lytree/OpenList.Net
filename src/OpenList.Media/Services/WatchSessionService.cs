@@ -286,6 +286,7 @@ public sealed class WatchSessionService : IWatchSessionService
                     ItemId = g.Key,
                     Title = visible[g.Key].Title,
                     PosterPath = visible[g.Key].PosterPath,
+                    PosterAvailable = visible[g.Key].PosterAvailable,
                     Year = visible[g.Key].Year,
                     // 开着的会话用最后心跳时间：崩溃留下的残局不该显示成"刚刚看过"
                     LastAt = g.Max(s => s.EndedAt ?? s.LastAt),

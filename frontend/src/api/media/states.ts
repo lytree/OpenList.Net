@@ -77,6 +77,7 @@ export interface WatchHistoryEntry {
   item_id: number
   title: string
   poster_path?: string | null
+  poster_available?: boolean
   year?: number | null
   last_at: string
   /** 窗口内累计观看秒数。 */

@@ -16,8 +16,11 @@ namespace OpenList.Media.Endpoints;
 // No HTTP route can create or activate a publication.
 internal sealed record ContentPublicationRuntime(bool IsolatedEnabled);
 
+internal sealed record ArtworkHint(long ItemId,string Kind,string Digest);
+
 internal sealed record ContentReadScope(long[] ProtectedLibraries,long[] VisibleLibraries,long[] Items,long[] Files,string Digest)
 {
+    internal ArtworkHint[] Artwork {get;init;}=[];
     internal void Apply(OpenListDbContext db)
     {
         db.FilterContentDisplay=ProtectedLibraries.Length>0;
@@ -25,6 +28,8 @@ internal sealed record ContentReadScope(long[] ProtectedLibraries,long[] Visible
         db.ContentReadableItems=Items;
         db.ContentReadableLibraries=VisibleLibraries;
         db.ContentReadableFiles=Files;
+        db.ContentPosterEvidence=Artwork.Where(a=>a.Kind=="poster").ToDictionary(a=>a.ItemId,a=>a.Digest);
+        db.ContentBackdropEvidence=Artwork.Where(a=>a.Kind=="backdrop").ToDictionary(a=>a.ItemId,a=>a.Digest);
     }
 }
 
@@ -158,6 +163,7 @@ internal static partial class LibraryRootDraftEndpoints
         var visibleLibraries=new HashSet<long>();
         var readableItems=new HashSet<long>();
         var readableFiles=new HashSet<long>();
+        var artwork=new List<ArtworkHint>();
         var readable=await MediaRootReadScope.CaptureAsync(db,mount,ct);
         foreach(var pub in pubs)
         {
@@ -224,9 +230,11 @@ internal static partial class LibraryRootDraftEndpoints
                 readableItems.Add(item.Id);
                 foreach(var file in current)readableFiles.Add(file.Id);
             }
+            artwork.AddRange(await CaptureArtworkHintsAsync(pub,snapshot,context,user,readableItems,metas,readable,db,mount,ct));
         }
         var ids=readableItems.Order().ToArray();var fs=readableFiles.Order().ToArray();
         var visible=visibleLibraries.Order().ToArray();
-        return new(libs,visible,ids,fs,Digest(JsonSerializer.Serialize(new {pubs=pubs.Select(p=>new {p.LibraryId,p.PublicationId,p.EvidenceDigest}),visible,ids,fs})));
+        var art=artwork.OrderBy(a=>a.ItemId).ThenBy(a=>a.Kind,StringComparer.Ordinal).ToArray();
+        return new(libs,visible,ids,fs,Digest(JsonSerializer.Serialize(new {pubs=pubs.Select(p=>new {p.LibraryId,p.PublicationId,p.EvidenceDigest}),visible,ids,fs,art}))) {Artwork=art};
     }
 }

@@ -106,6 +106,8 @@ public sealed class WatchHistoryEntry
     /// <summary>海报路径。</summary>
     [JsonPropertyName("poster_path")]
     public string? PosterPath { get; set; }
+    [JsonPropertyName("poster_available"), JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public bool? PosterAvailable { get; set; }
     /// <summary>发行年份。</summary>
     public int? Year { get; set; }
     /// <summary>最后一次观看时间。</summary>

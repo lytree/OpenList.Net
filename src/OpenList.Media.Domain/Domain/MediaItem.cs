@@ -106,6 +106,10 @@ public sealed class MediaItem
     /// <summary>背景图路径（fanart/backdrop）。</summary>
     [JsonPropertyName("backdrop_path")]
     public string? BackdropPath { get; set; }
+    [NotMapped, JsonPropertyName("poster_available"), JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public bool? PosterAvailable { get; set; }
+    [NotMapped, JsonPropertyName("backdrop_available"), JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public bool? BackdropAvailable { get; set; }
     /// <summary>源站评分（0-10），可为空。</summary>
     public double? Rating { get; set; }
     /// <summary>

@@ -9,6 +9,7 @@ export interface MediaPlaylistPreviewItem {
   id: number
   title: string
   poster_path?: string | null
+  poster_available?: boolean
 }
 
 /** 播放列表摘要（带条目数与封面预览）。 */

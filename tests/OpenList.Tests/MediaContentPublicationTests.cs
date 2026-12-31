@@ -403,6 +403,16 @@ public sealed class MediaContentPublicationTests
         await factory.SeedStorageAsync();
         await factory.WriteFileAsync("primary/main.mp4",[1,2,3]);
         await factory.WriteFileAsync("extra/additional.mp4",[4,5,6]);
+        byte[] art;
+        using(var bitmap=new SkiaSharp.SKBitmap(8,8))
+        {
+            bitmap.Erase(SkiaSharp.SKColors.SlateBlue);
+            using var image=SkiaSharp.SKImage.FromBitmap(bitmap);
+            using var png=image.Encode(SkiaSharp.SKEncodedImageFormat.Png,90);
+            art=png.ToArray();
+        }
+        await factory.WriteFileAsync("extra/additional-poster.png",art);
+        await factory.WriteFileAsync("primary/main-fanart.png",art);
         var pass=Guid.NewGuid().ToString("N");
         await factory.SeedUserAsync("additionalOwner",pass);await factory.SeedUserAsync("additionalOther",pass);
         await Login(owner,"additionalOwner",pass);await Login(other,"additionalOther",pass);
@@ -423,13 +433,48 @@ public sealed class MediaContentPublicationTests
         {
             var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
             actor=await db.Users.Where(u=>u.Username=="additionalOwner").Select(u=>u.Id).SingleAsync();
+            var source=await db.MediaItems.IgnoreQueryFilters().SingleAsync(i=>i.LibraryId==id&&i.SourceRootDraftId==root);
+            source.PosterPath="/test/extra/additional-poster.png";
+            source.BackdropPath="/test/primary/main-fanart.png"; // cross-root pointer must never authorize
+            var main=await db.MediaItems.IgnoreQueryFilters().SingleAsync(i=>i.LibraryId==id&&i.SourceRootDraftId==null);
+            main.PosterPath="/test/extra/additional-poster.png"; // reverse direction also denied
+            await db.SaveChangesAsync();
         }
         await Freeze(factory,owner,id,1,actor);
         string list="media/items?library_id="+id;
         var items=(await Api(owner,list)).GetProperty("content").EnumerateArray().ToArray();
         await Assert.That(items.Length).IsEqualTo(2);
-        var extra=items.Single(i=>i.GetProperty("directory_path").GetString()=="/test/extra/additional.mp4").GetProperty("id").GetInt64();
-        await Assert.That((await Api(other,list)).GetProperty("total").GetInt32()).IsEqualTo(1);
+        var extraDto=items.Single(i=>i.GetProperty("directory_path").GetString()=="/test/extra/additional.mp4");
+        var extra=extraDto.GetProperty("id").GetInt64();
+        async Task CheckExtraImage(HttpClient client,HttpStatusCode expected,string kind="poster")
+        {
+            using var response=await client.GetAsync("/api/media/items/"+extra+"/image?kind="+kind);
+            await Assert.That(response.StatusCode).IsEqualTo(expected);
+            if(expected==HttpStatusCode.OK)
+            {
+                await Assert.That((await response.Content.ReadAsByteArrayAsync()).SequenceEqual(art)).IsTrue();
+                await Assert.That(response.Headers.CacheControl!.NoStore).IsTrue();
+            }
+        }
+        await Assert.That(extraDto.GetProperty("poster_available").GetBoolean()).IsTrue();
+        await Assert.That(extraDto.GetProperty("backdrop_available").GetBoolean()).IsFalse();
+        await Assert.That(!extraDto.TryGetProperty("poster_path",out var storedArt)||storedArt.ValueKind==JsonValueKind.Null).IsTrue();
+        await CheckExtraImage(owner,HttpStatusCode.OK);
+        await CheckExtraImage(owner,HttpStatusCode.NotFound,"backdrop");
+        await CheckExtraImage(other,HttpStatusCode.NotFound);
+        await CheckExtraImage(guest,HttpStatusCode.NotFound);
+        var path=factory.ResolvePath("extra/additional-poster.png");var stamp=File.GetLastWriteTimeUtc(path);
+        File.WriteAllBytes(path,[1,2,3]);await CheckExtraImage(owner,HttpStatusCode.NotFound);
+        var unavailable=await Api(owner,"media/items/"+extra);
+        await Assert.That(unavailable.GetProperty("poster_available").GetBoolean()).IsFalse();
+        File.WriteAllBytes(path,art);File.SetLastWriteTimeUtc(path,stamp);
+        await CheckExtraImage(owner,HttpStatusCode.OK);
+        var otherList=await Api(other,list);
+        await Assert.That(otherList.GetProperty("total").GetInt32()).IsEqualTo(1);
+        var otherMain=otherList.GetProperty("content")[0];
+        await Assert.That(otherMain.GetProperty("poster_available").GetBoolean()).IsFalse();
+        using(var response=await other.GetAsync("/api/media/items/"+otherMain.GetProperty("id").GetInt64()+"/image"))
+            await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
         await Api(guest,list,code:404);
         var stream="/api/media/items/"+extra+"/stream?file="+Uri.EscapeDataString("/test/extra/additional.mp4");
         using(var req=new HttpRequestMessage(HttpMethod.Get,stream))
@@ -453,13 +498,29 @@ public sealed class MediaContentPublicationTests
         var playlist=(await Api(owner,"media/playlists",new{name="Private additional root"})).GetProperty("id").GetInt64();
         await Api(owner,"media/playlists/"+playlist+"/items",new{item_id=extra});
         await Assert.That((await Api(owner,"media/items/"+extra+"/state")).GetProperty("favorite").GetBoolean()).IsTrue();
-        await Assert.That((await Api(owner,"media/playlists/"+playlist)).GetProperty("items").GetArrayLength()).IsEqualTo(1);
+        var detailPlaylist=(await Api(owner,"media/playlists/"+playlist)).GetProperty("items");
+        await Assert.That(detailPlaylist.GetArrayLength()).IsEqualTo(1);
+        await Assert.That(detailPlaylist[0].GetProperty("poster_available").GetBoolean()).IsTrue();
+        var summary=(await Api(owner,"media/playlists")).EnumerateArray().Single(p=>p.GetProperty("id").GetInt64()==playlist);
+        await Assert.That(summary.GetProperty("preview_items")[0].GetProperty("poster_available").GetBoolean()).IsTrue();
+        var favorite=(await Api(owner,"media/favorites")).GetProperty("content").EnumerateArray().Single(p=>p.GetProperty("id").GetInt64()==extra);
+        await Assert.That(favorite.GetProperty("poster_available").GetBoolean()).IsTrue();
+        var history=(await Api(owner,"media/watch/history?days=30&limit=200")).EnumerateArray().Single(h=>h.GetProperty("item_id").GetInt64()==extra);
+        await Assert.That(history.GetProperty("poster_available").GetBoolean()).IsTrue();
         await Api(other,"media/items/"+extra+"/state",code:404);
         await Api(other,"media/items/"+extra+"/state",new{favorite=true},404);
         await Api(other,"media/files/"+extraFile+"/bookmarks",code:404);
         await Api(other,"media/watch/report",new{item_id=extra,file_id=extraFile,token="denied-other-root",position_seconds=10},404);
         await Api(other,"media/playlists/"+playlist,code:404);
+        using var archive=new MemoryStream();
+        await using(var scope=factory.Services.CreateAsyncScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            var config=new DatabaseConfig{Type=db.Database.IsNpgsql()?"postgres":"sqlite"};
+            await new FullBackupService(db,config,new BackupMaintenanceGate()).ExportAsync(archive,null);
+        }
         await Api(owner,pilot+"/disable",new{});
+        await CheckExtraImage(owner,HttpStatusCode.NotFound);
         using(var response=await owner.GetAsync(stream))await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
         await Api(owner,list,code:404);
         await Api(owner,"media/items/"+extra+"/state",code:404);
@@ -475,7 +536,37 @@ public sealed class MediaContentPublicationTests
             await Assert.That(await db.Set<PlaybackMarks>().AnyAsync(s=>s.UserId==actor&&s.FileId==extraFile)).IsTrue();
             await Assert.That(await db.MediaPlaylistItems.AnyAsync(s=>s.PlaylistId==playlist&&s.ItemId==extra)).IsTrue();
         }
+        archive.Position=0;
+        await using(var scope=factory.Services.CreateAsyncScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            var config=new DatabaseConfig{Type=db.Database.IsNpgsql()?"postgres":"sqlite"};
+            await new FullBackupService(db,config,new BackupMaintenanceGate()).RestoreAsync(archive,null,null);
+            await Assert.That(await db.MediaContentArtworkManifests.AnyAsync(m=>m.LibraryId==id)).IsTrue();
+            await Assert.That(await db.MediaRootPilots.Where(p=>p.DraftId==root).Select(p=>p.Enabled).SingleAsync()).IsFalse();
+        }
+        await CheckExtraImage(owner,HttpStatusCode.NotFound);
+        await Api(owner,list,code:404);
         await Assert.That(File.ReadAllBytes(factory.ResolvePath("extra/additional.mp4")).SequenceEqual(new byte[]{4,5,6})).IsTrue();
+    }
+
+    // Optional, owner-authorized software QA against the actual built SPA on the
+    // isolated Kestrel host; ordinary CI remains independent of Edge installation.
+    private static async Task RunArtworkEdgeAsync(Uri address,long lib,long good,long noart,string mode)
+    {
+        var script=Environment.GetEnvironmentVariable("OPENLIST_ARTWORK_EDGE_SCRIPT");
+        if(string.IsNullOrWhiteSpace(script))return;
+        if(!address.IsLoopback||address.Port==5244||!File.Exists(script))throw new InvalidOperationException("invalid isolated browser fixture");
+        var psi=new System.Diagnostics.ProcessStartInfo("node"){UseShellExecute=false,CreateNoWindow=true,
+            WorkingDirectory=Path.GetDirectoryName(script)!,RedirectStandardOutput=true,RedirectStandardError=true};
+        foreach(var arg in new[]{script,address.GetLeftPart(UriPartial.Authority),lib.ToString(),good.ToString(),noart.ToString(),mode})psi.ArgumentList.Add(arg);
+        using var process=System.Diagnostics.Process.Start(psi)??throw new InvalidOperationException("Edge runner unavailable");
+        var stdout=process.StandardOutput.ReadToEndAsync();var stderr=process.StandardError.ReadToEndAsync();
+        using var timeout=new CancellationTokenSource(TimeSpan.FromMinutes(3));
+        try{await process.WaitForExitAsync(timeout.Token);}
+        catch(OperationCanceledException){if(!process.HasExited)process.Kill(entireProcessTree:true);throw;}
+        var output=await stdout;var error=await stderr;
+        Console.WriteLine(output);if(process.ExitCode!=0)throw new InvalidOperationException("Edge fixture failed: "+error);
     }
 
     [Test]
@@ -574,6 +665,26 @@ public sealed class MediaContentPublicationTests
                 await Assert.That(response.Headers.GetValues("X-Content-Type-Options").Single()).IsEqualTo("nosniff");
             }
         }
+        async Task CheckHint(HttpClient client,string key,bool poster,bool backdrop=false)
+        {
+            var dto=await Api(client,"media/items/"+ids[key]);
+            await Assert.That(dto.GetProperty("poster_available").GetBoolean()).IsEqualTo(poster);
+            await Assert.That(dto.GetProperty("backdrop_available").GetBoolean()).IsEqualTo(backdrop);
+            await Assert.That(!dto.TryGetProperty("poster_path",out var p)||p.ValueKind==JsonValueKind.Null).IsTrue();
+            await Assert.That(!dto.TryGetProperty("backdrop_path",out var b)||b.ValueKind==JsonValueKind.Null).IsTrue();
+        }
+        await CheckHint(guest,"Good",true,true);
+        await CheckHint(guest,"root-a.mp4",true);
+        foreach(var name in new[]{"Bad","External","Foreign","NoArt","Svg","Shared","root-b.mp4"})
+            await CheckHint(guest,name,false);
+        var page=(await Api(guest,"media/items?library_id="+lib+"&page=1&per_page=100")).GetProperty("content").EnumerateArray().ToArray();
+        await Assert.That(page.Single(i=>i.GetProperty("id").GetInt64()==ids["Good"]).GetProperty("poster_available").GetBoolean()).IsTrue();
+        await Assert.That(page.All(i=>!i.TryGetProperty("poster_path",out var p)||p.ValueKind==JsonValueKind.Null)).IsTrue();
+        var home=(await Api(guest,"media/home")).GetProperty("recently_added");
+        await Assert.That(home.EnumerateArray().Single(i=>i.GetProperty("id").GetInt64()==ids["Good"]).GetProperty("poster_available").GetBoolean()).IsTrue();
+        var search=(await Api(guest,"media/search?q=Good")).GetProperty("items");
+        await Assert.That(search.EnumerateArray().Single(i=>i.GetProperty("id").GetInt64()==ids["Good"]).GetProperty("poster_available").GetBoolean()).IsTrue();
+        await RunArtworkEdgeAsync(guest.BaseAddress!,lib,ids["Good"],ids["NoArt"],"visible");
         await Check(guest,"Good",HttpStatusCode.OK,data:png);
         await Check(guest,"Good",HttpStatusCode.OK,"backdrop",jpeg);
         await Check(guest,"root-a.mp4",HttpStatusCode.OK,data:png);
@@ -586,13 +697,21 @@ public sealed class MediaContentPublicationTests
         var corrupt=PngComment(rawPng,66);
         File.WriteAllBytes(poster,corrupt);File.SetLastWriteTimeUtc(poster,originalStamp);
         await Assert.That(File.GetLastWriteTimeUtc(poster)).IsEqualTo(originalStamp);
+        // This deliberately demonstrates the distinction between a cheap stat
+        // hint and actual SHA-authorized bytes; the browser must fall back.
+        await CheckHint(guest,"Good",true,true);
+        await RunArtworkEdgeAsync(guest.BaseAddress!,lib,ids["Good"],ids["NoArt"],"tampered");
         await Check(guest,"Good",HttpStatusCode.NotFound);
         File.WriteAllBytes(poster,png);File.SetLastWriteTimeUtc(poster,originalStamp);
         await Check(guest,"Good",HttpStatusCode.OK,data:png);
         File.Delete(poster);
+        await CheckHint(guest,"Good",false,true);
         await Check(guest,"Good",HttpStatusCode.NotFound);
         File.WriteAllBytes(poster,png);File.SetLastWriteTimeUtc(poster,originalStamp);
         await factory.SeedMetaAsync(new Meta{Path="/test/primary/Good",Hide="^poster[.]png$",HideSub=true});
+        await CheckHint(guest,"Good",false,true);
+        await CheckHint(owner,"Good",true,true);
+        await RunArtworkEdgeAsync(guest.BaseAddress!,lib,ids["Good"],ids["NoArt"],"hidden");
         await Check(guest,"Good",HttpStatusCode.NotFound);
         await Check(guest,"Good",HttpStatusCode.OK,"backdrop",jpeg);
         await Check(owner,"Good",HttpStatusCode.OK,data:png);
@@ -644,6 +763,7 @@ public sealed class MediaContentPublicationTests
             await db.MediaContentArtworkManifests.Where(m=>m.LibraryId==lib).ExecuteDeleteAsync();
         }
         await Check(owner,"Good",HttpStatusCode.NotFound);
+        await CheckHint(owner,"Good",false,false);
         var list=await Api(guest,"media/items?library_id="+lib);
         await Assert.That(list.GetProperty("content").EnumerateArray().Any(i=>i.GetProperty("id").GetInt64()==ids["Good"])).IsTrue();
         artworkArchive.Position=0;
@@ -685,7 +805,9 @@ public sealed class MediaContentPublicationTests
         await Freeze(factory,owner,id,1,actor);
         var list=await Api(guest,"media/items?library_id="+id);
         await Assert.That(list.GetProperty("total").GetInt32()).IsEqualTo(1);
-        var item=list.GetProperty("content")[0].GetProperty("id").GetInt64();
+        var legacyItem=list.GetProperty("content")[0];
+        await Assert.That(legacyItem.TryGetProperty("poster_available",out _)).IsFalse();
+        var item=legacyItem.GetProperty("id").GetInt64();
         using(var image=await guest.GetAsync("/api/media/items/"+item+"/image"))
         {
             await Assert.That(image.StatusCode).IsEqualTo(HttpStatusCode.OK);

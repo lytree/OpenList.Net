@@ -1,3 +1,4 @@
+import { hasMediaArtwork } from "~/utils/mediaArtwork"
 import { defineComponent, onMounted, ref } from "vue"
 import { useRouter } from "vue-router"
 import { UiButton, UiDialog, UiDialogBackdrop, UiDialogBody, UiDialogClose, UiDialogFooter, UiDialogHeader, UiDialogPopup, UiDialogPortal, UiDialogTitle, UiEmpty, UiIcon, UiInput, confirm, toast } from "~/ui"
@@ -125,7 +126,7 @@ export default defineComponent({
           onClick={() => openDetail(playlist)}>
           {!entries.length && <UiIcon size={36}><VideoPlay /></UiIcon>}
           {entries.map((entry) =>
-            entry.poster_path ? (
+            hasMediaArtwork(entry) ? (
               <img key={entry.id} src={mediaImageLink(entry.id)} alt={entry.title} loading="lazy" />
             ) : (
               <span key={entry.id} class="ol-media-playlist-cover-cell" title={entry.title}>

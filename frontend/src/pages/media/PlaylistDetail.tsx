@@ -1,3 +1,4 @@
+import { hasMediaArtwork } from "~/utils/mediaArtwork"
 import { useMediaTracks } from "~/components/player/useMediaTracks"
 import { computed, defineComponent, nextTick, onMounted, onUnmounted, ref, watch } from "vue"
 import { useRoute, useRouter } from "vue-router"
@@ -159,8 +160,9 @@ export default defineComponent({
      */
     const playerPoster = computed(() => {
       const active = playingItem.value
-      if (!active) return ""
-      if (active.poster_path) return mediaImageLink(active.id)
+      if (!active || active.additional_read_only && active.poster_available !== true) return ""
+      if (hasMediaArtwork(active)) return mediaImageLink(active.id)
+      if (active.additional_read_only || active.poster_available !== undefined) return ""
       const file = playingFiles.value[filePos.value]
       if (!file || !settings.getBool("thumb_enable")) return ""
       const edge = settings.getNumber("thumb_max_size", 320)
@@ -527,7 +529,7 @@ export default defineComponent({
                 >
                   <span class="ol-media-queue-index">{index + 1}</span>
                   <div class="ol-media-queue-poster" onClick={() => openItem(item)}>
-                    {item.poster_path ? (
+                    {hasMediaArtwork(item) ? (
                       <img src={mediaImageLink(item.id)} alt={item.title} loading="lazy" />
                     ) : (
                       <div class="ol-media-queue-poster-fallback" />

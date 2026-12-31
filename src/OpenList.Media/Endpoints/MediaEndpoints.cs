@@ -204,7 +204,8 @@ public static class MediaEndpoints
                 // only exposed inside the explicit isolated content experiment.
                 if(db?.FilterContentDisplay==true)
                 {
-                    read|=IsAuditedPersonalRead(http.Request)||IsAuditedAssociationRead(http.Request);
+                    read|=IsAuditedPersonalRead(http.Request)||IsAuditedAssociationRead(http.Request)||
+                        get&&System.Text.RegularExpressions.Regex.IsMatch(route,@"^/api/media/items/[0-9]+/image$");
                     personalWrite|=IsAuditedPersonalWrite(http.Request);
                 }
                 var mount = http.RequestServices.GetService<MountService>();

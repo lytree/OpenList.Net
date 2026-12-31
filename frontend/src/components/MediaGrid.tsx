@@ -1,3 +1,4 @@
+import { hasMediaArtwork } from "~/utils/mediaArtwork"
 import MediaActions from "./MediaActions"
 import { defineComponent, nextTick, onMounted, onUnmounted, ref, watch, type PropType } from "vue"
 import { formatDuration } from "~/utils/format"
@@ -210,7 +211,7 @@ export default defineComponent({
                       />
                     </span>
                   ) : null}
-                  {item.poster_path && !broken.value.has(item.id) ? (
+                  {hasMediaArtwork(item) && !broken.value.has(item.id) ? (
                     <img
                       src={mediaImageLink(item.id)}
                       loading="lazy"

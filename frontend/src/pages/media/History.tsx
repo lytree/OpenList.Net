@@ -1,3 +1,4 @@
+import { hasMediaArtwork } from "~/utils/mediaArtwork"
 import { computed, defineComponent, onMounted, ref, watch } from "vue"
 import { useRouter } from "vue-router"
 import { UiButton, UiEmpty, UiIcon, UiSelect, UiSelectOption, UiTag } from "~/ui"
@@ -145,7 +146,7 @@ export default defineComponent({
                     }
                   >
                     <div class="olm-history-thumb">
-                      {entry.poster_path ? (
+                      {hasMediaArtwork(entry) ? (
                         <img src={mediaImageLink(entry.item_id)} alt={entry.title} loading="lazy" />
                       ) : (
                         <div class="olm-history-thumb-fallback">

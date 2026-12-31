@@ -94,6 +94,8 @@ export interface MediaItem {
   /** VFS 内图片路径或外部 URL；空表示没有图。 */
   poster_path?: string | null
   backdrop_path?: string | null
+  poster_available?: boolean
+  backdrop_available?: boolean
   rating?: number | null
   /** JSON 数组字符串（后端原样透传列值）。 */
   genres?: string | null

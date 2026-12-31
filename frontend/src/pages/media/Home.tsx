@@ -1,3 +1,4 @@
+import { hasMediaArtwork } from "~/utils/mediaArtwork"
 import { computed, defineComponent, onMounted, ref } from "vue"
 import { useRouter } from "vue-router"
 import { UiButton, UiEmpty, UiIcon } from "~/ui"
@@ -184,11 +185,12 @@ export default defineComponent({
     const heroItem = computed(
       () => continueWatching.value[0] ?? recentlyAdded.value[0] ?? null,
     )
-    const heroBackdrop = computed(() =>
-      heroItem.value?.backdrop_path
-        ? `url(${mediaImageLink(heroItem.value.id, "backdrop")})`
-        : "",
-    )
+    const heroBackdrop = computed(() => {
+      const hero = heroItem.value
+      return hero && hasMediaArtwork(hero, "backdrop")
+        ? `url(${mediaImageLink(hero.id, "backdrop")})`
+        : ""
+    })
 
     /** hero 的继续观看进度：有进度才画条，没有就只显示标题与详情入口。 */
     const heroProgressSeconds = computed(() =>
@@ -482,7 +484,7 @@ export default defineComponent({
                     </UiButton>
                   </div>
                 </div>
-                {heroItem.value.poster_path ? (
+                {hasMediaArtwork(heroItem.value) ? (
                   <div class="ol-media-hero-poster">
                     <img
                       src={mediaImageLink(heroItem.value.id)}
