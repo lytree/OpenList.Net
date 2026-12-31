@@ -240,6 +240,17 @@ public sealed class ResourceWorkGraphTests
             await Assert.That((await db.Set<MediaUnitProgress>().SingleAsync()).PositionSeconds).IsEqualTo(123L);
             await Assert.That((await db.Set<ResourceGraphReceipt>().SingleAsync()).RequestId).IsEqualTo(operation);
             await Assert.That((await db.Set<ResourceIntakeQueueEntry>().SingleAsync()).Revision).IsEqualTo(1L);
+            // Retaining the identical receipt must not allow a stale authority or source row.
+            var owner = await db.Set<MediaWorkOwnership>().SingleAsync();
+            owner.PrimaryLibraryId = 12; owner.Revision = 2;
+            await db.SaveChangesAsync();
+            var authorityService = new FullBackupService(db, target.Config, new BackupMaintenanceGate(), TimeProvider.System);
+            using (var oldAuthority = new MemoryStream(archive, writable: false))
+                await RejectAsync<BackupException>(() => authorityService.RestoreAsync(oldAuthority, phrase,
+                    Path.Combine(Path.GetTempPath(), "resource-authority-backup-reject-" + Guid.NewGuid().ToString("N"))));
+            await Assert.That((await db.Set<MediaWorkOwnership>().AsNoTracking().SingleAsync()).PrimaryLibraryId).IsEqualTo(12L);
+            await Assert.That((await db.Set<MediaWorkOwnership>().AsNoTracking().SingleAsync()).Revision).IsEqualTo(2L);
+            await Assert.That(await db.Set<ResourceGraphReceipt>().CountAsync()).IsEqualTo(1);
             // A known older archive cannot erase a subsequent candidate revision.
             var queue=await db.Set<ResourceIntakeQueueEntry>().SingleAsync(); queue.Revision=2; queue.ObservationDigest="reobserved";
             await db.SaveChangesAsync();

@@ -18,13 +18,15 @@ internal sealed class ResourceGraphRestoreGuard
     private readonly Dictionary<Guid, string> _receipts;
     private readonly Dictionary<long, string> _queue;
     private readonly Dictionary<(Guid Operation, Guid Resource), string> _locations;
+    private readonly Dictionary<string, string> _authority;
 
     private ResourceGraphRestoreGuard(Dictionary<Guid, string> receipts,
-        Dictionary<(Guid Operation, Guid Resource), string> locations, Dictionary<long, string> queue)
+        Dictionary<(Guid Operation, Guid Resource), string> locations, Dictionary<long, string> queue, Dictionary<string, string> authority)
     {
         _receipts = receipts;
         _locations = locations;
         _queue = queue;
+        _authority = authority;
     }
 
     private static BackupException Refused(string detail) => new("Resource graph restore refused: " + detail, 409);
@@ -59,7 +61,24 @@ internal sealed class ResourceGraphRestoreGuard
         var locationHashes = locations.ToDictionary(l => (l.OperationId, l.ResourceId),
             l => Digest(new { l.OperationId, l.ResourceId, l.PreviousPath, l.CurrentPath, l.Result, RecordedAt = l.RecordedAt.UtcDateTime }));
         var queueHashes = queue.ToDictionary(q => q.Id, q => Digest(new { q.Id, q.LibraryId, q.StorageId, q.StorageIdentity, q.PathDigest, q.VirtualPath, q.ObservationDigest, q.ContextDigest, q.Origin, q.DownloadId, q.Size, q.ObservationState, q.Status, q.Revision, ObservedAt = q.ObservedAt.UtcDateTime, q.LastRequestId }));
-        return new ResourceGraphRestoreGuard(receiptHashes, locationHashes, queueHashes);
+        // Immutable receipts alone are not sufficient: a manipulated archive could retain
+        // a receipt while rolling back the corresponding ownership, path or source row.
+        var authority = new Dictionary<string, string>(StringComparer.Ordinal);
+        async Task AddAuthority<T>(string tag, Func<T, string> key) where T : class
+        {
+            var rows = await db.Set<T>().AsNoTracking().Take(MaxRecords + 1).ToListAsync(ct);
+            if (rows.Count > MaxRecords) throw Refused("authority rows exceed recovery limits");
+            foreach (var row in rows) authority.Add(tag + ":" + key(row), Digest(row));
+        }
+        await AddAuthority<ResourceCatalogEntry>("resource", x => x.Id.ToString("N"));
+        await AddAuthority<ResourceNativeIdentity>("native", x => x.ResourceId.ToString("N"));
+        await AddAuthority<ResourceDiscoveryCandidate>("candidate", x => $"{x.LibraryId}:{x.ResourceId:N}");
+        await AddAuthority<MediaWorkOwnership>("owner", x => $"{x.ItemId}");
+        await AddAuthority<MediaLibraryItemLink>("membership", x => $"{x.LibraryId}:{x.ItemId}");
+        await AddAuthority<MediaPlaybackUnit>("unit", x => x.Id.ToString("N"));
+        await AddAuthority<MediaFileResourceLink>("file", x => $"{x.FileId}");
+        await AddAuthority<MediaLibrarySourceLink>("source", x => $"{x.LibraryId}:{x.ItemId}:{x.FileId}");
+        return new ResourceGraphRestoreGuard(receiptHashes, locationHashes, queueHashes, authority);
     }
 
     internal async Task VerifyAsync(OpenListDbContext db, CancellationToken ct)
@@ -67,7 +86,9 @@ internal sealed class ResourceGraphRestoreGuard
         var restored = await CaptureAsync(db, ct);
         if (_receipts.Any(x => !restored._receipts.TryGetValue(x.Key, out var value) || value != x.Value) ||
             _locations.Any(x => !restored._locations.TryGetValue(x.Key, out var value) || value != x.Value) ||
-            _queue.Any(x => !restored._queue.TryGetValue(x.Key, out var value) || value != x.Value))
+            _queue.Any(x => !restored._queue.TryGetValue(x.Key, out var value) || value != x.Value) ||
+            _authority.Any(x => !restored._authority.TryGetValue(x.Key, out var value) || value != x.Value) ||
+            ((_receipts.Count != 0 || _authority.Count != 0) && restored._authority.Count != _authority.Count))
             throw Refused("backup omits or changes previously confirmed operation evidence");
     }
 }
