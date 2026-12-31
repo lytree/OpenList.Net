@@ -114,3 +114,36 @@
   .ol-import-candidate .ui-tag { margin-inline-start:28px; }
   .ol-import-candidate .ui-checkbox { min-width:44px;min-height:44px; }
 }
+
+/* Classification is an administrative draft, not an access-control screen. */
+.ol-grade-card,.ol-grade-card > .ui-card__body { display:grid;gap:10px;min-width:0; }
+.ol-grade-card h3 { margin:0;font-size:14px; }
+.ol-grade-card p { margin:0; }
+.ol-grade-toolbar { display:flex;align-items:center;gap:12px;flex-wrap:wrap;min-width:0; }
+.ol-grade-toolbar .ui-form { flex:0 1 280px;min-width:160px; }
+.ol-grade-source { flex:1 1 160px;min-width:0;overflow-wrap:anywhere; }
+.ol-grade-toolbar .ol-grade-values { flex:1 1 100%; }
+.ol-grade-values { display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0; }
+.ol-grade-values .ui-tag { white-space:normal;max-width:100%;overflow-wrap:anywhere; }
+.ol-grade-rule { display:grid;gap:6px;border:1px solid var(--ol-border);border-inline-start:2px solid transparent;border-radius:var(--ol-radius-sm);padding:10px;min-width:0; }
+.ol-grade-rule.is-selected { background:var(--ol-bg-tint-lighter);border-inline-start-color:var(--ol-accent); }
+.ol-grade-rule-head { display:flex;align-items:center;flex-wrap:wrap;gap:6px;min-width:0; }
+.ol-grade-rule-head .ol-mono { flex:1 1 160px;min-width:0;overflow-wrap:anywhere; }
+.ol-grade-inspector .ui-select,.ol-grade-inspector .ui-input { width:100%;min-width:0; }
+.ol-grade-inspector .ui-form-item { margin-bottom:8px; }
+.ol-grade-file-list { display:grid;gap:4px;max-height:260px;overflow:auto;min-width:0; }
+.ol-grade-file { white-space:normal;overflow-wrap:anywhere; }
+.ol-grade-file-selection { display:flex;flex-wrap:wrap;gap:6px;min-width:0;align-items:center; }
+.ol-grade-file-selection .ol-mono { min-width:0;overflow-wrap:anywhere; }
+.ol-grade-diff { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;min-width:0;padding:8px;border:1px solid var(--ol-border);border-radius:var(--ol-radius-sm); }
+.ol-grade-diff-path { grid-column:1/-1;min-width:0;overflow-wrap:anywhere; }
+.ol-grade-diff > div { display:grid;gap:6px;min-width:0; }
+.ol-grade-projection-row { display:flex;gap:8px;align-items:center;flex-wrap:wrap;min-width:0;border-top:1px solid var(--ol-border);padding:8px 0; }
+.ol-grade-projection-row .ol-mono { flex:1 1 160px;min-width:0;overflow-wrap:anywhere; }
+.ol-grade-projection-row .ol-field-help { flex:1 1 160px;min-width:0;overflow-wrap:anywhere; }
+@media(max-width:900px) {
+  .ol-grade-workbench .ui-button,.ol-grade-file { min-height:44px;min-width:44px; }
+  .ol-grade-toolbar .ui-form { flex:1 1 100%; }
+  .ol-grade-diff { grid-template-columns:minmax(0,1fr); }
+  .ol-grade-workbench .ol-library-actions { gap:8px; }
+}
