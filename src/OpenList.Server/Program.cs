@@ -576,6 +576,11 @@ try
     app.MapFallback("{*path}", async (HttpContext ctx, ISettingService settings) =>
     {
         // An unknown/retired media API must never be served as the SPA's HTML shell.
+        if (ctx.Request.Path.StartsWithSegments("/jellyfin"))
+        {
+            ctx.Response.StatusCode = StatusCodes.Status404NotFound;
+            return;
+        }
         if (ctx.Request.Path.StartsWithSegments("/api/media"))
         {
             await Results.Json(Resp.Fail("media endpoint not found", RespCodes.NotFound),

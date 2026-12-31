@@ -1267,7 +1267,7 @@ public sealed class MediaContentPublicationTests
             await Assert.That((await ReadIds(guest,"media/items?library_id="+legacy)).Count).IsEqualTo(1);
             await Api(guest,"media/items?library_id="+priv,code:404);
             using(var blocked=await guest.GetAsync("/jellyfin/System/Info/Public"))
-                await Assert.That(blocked.StatusCode).IsEqualTo(HttpStatusCode.ServiceUnavailable);
+                await Assert.That(blocked.StatusCode).IsEqualTo(HttpStatusCode.OK);
             // Incomplete consumers cannot accidentally run in experimental mode.
             using(var noArt=await guest.GetAsync("/api/media/items/"+entries["pub"].Item+"/image"))await Assert.That(noArt.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
 
@@ -2395,4 +2395,209 @@ public sealed class MediaContentPublicationTests
         await Assert.That(await db.MediaContentLargePlaybackManifests.CountAsync()).IsEqualTo(0);
         await Assert.That(await db.Storages.CountAsync()).IsEqualTo(1);
     }
+
+    [Test]
+    public async Task Experimental_Jellyfin_Mixed_Legacy_Only_Real_Kestrel_And_DeviceRevocation()
+    {
+        var previous=Environment.GetEnvironmentVariable("OPENLIST_JELLYFIN");
+        Environment.SetEnvironmentVariable("OPENLIST_JELLYFIN","1");
+        try
+        {
+            await using var factory=new TestWebAppFactory(contentRuntime:true,testServices:s=>s.AddSingleton(new GlobalTokenEpoch(null)));
+            factory.UseKestrel(k=>k.Listen(IPAddress.Loopback,0));
+            using var web=factory.CreateClient();using var device=factory.CreateClient();using var anonymous=factory.CreateClient();
+            await Assert.That(web.BaseAddress!.IsLoopback&&web.BaseAddress.Port!=5244).IsTrue();
+            await factory.SeedStorageAsync();
+            await factory.WriteFileAsync("primary/Protected/protected.mp4",[91,92,93,94]);
+            await factory.WriteFileAsync("primary/Protected/secret.png",[91,92,93,94]);
+            await factory.WriteFileAsync("legacy/One/first.mp4",[11,12,13,14]);
+            await factory.WriteFileAsync("legacy/One/first.srt",System.Text.Encoding.UTF8.GetBytes("1\n00:00:00,000 --> 00:00:01,000\nlegacy"));
+            await factory.WriteFileAsync("legacy/Two/second.mp4",[21,22,23,24]);
+            await factory.WriteFileAsync("legacy/Two/cover.png",[31,32,33,34]);
+            // A real long HTTP response demonstrates the reader permit survives
+            // endpoint filter return rather than releasing before IResult sends.
+            var longBytes=new byte[16*1024*1024];longBytes[0]=41;
+            await factory.WriteFileAsync("legacy/Long/long.mp4",longBytes);
+            var pass=Guid.NewGuid().ToString("N");await factory.SeedUserAsync("jellyLegacy",pass);
+            await Login(web,"jellyLegacy",pass);
+            var protectedLib=await CreateAndScan(web,"/test/primary");
+            var legacyLib=await CreateAndScan(web,"/test/legacy");
+            long actor,aliasLib;
+            Dictionary<string,(long Item,long File)> entries;
+            await using(var scope=factory.Services.CreateAsyncScope())
+            {
+                var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+                var mount=scope.ServiceProvider.GetRequiredService<MountService>();
+                actor=await db.Users.Where(u=>u.Username=="jellyLegacy").Select(u=>u.Id).SingleAsync();
+                var aliasStorage=new Storage{MountPath="/alias",Driver="Local",
+                    Addition=JsonSerializer.Serialize(new{root_folder_path=factory.ResolvePath("primary")}),
+                    CreatedAt=DateTimeOffset.UtcNow,UpdatedAt=DateTimeOffset.UtcNow};
+                db.Storages.Add(aliasStorage);await db.SaveChangesAsync();await mount.LoadAsync(aliasStorage);
+                var aliasLibrary=new MediaLibrary{Name="AliasSentinel",Path="/alias",Type=MediaLibraryType.Movie,CreatedBy=actor};
+                db.MediaLibraries.Add(aliasLibrary);await db.SaveChangesAsync();aliasLib=aliasLibrary.Id;
+                var aliasItem=new MediaItem{LibraryId=aliasLib,Type=MediaLibraryType.Movie,Title="AliasSentinel",DirectoryPath="/alias/Protected"};
+                db.MediaItems.Add(aliasItem);await db.SaveChangesAsync();
+                db.MediaFiles.Add(new MediaFile{ItemId=aliasItem.Id,Path="/alias/Protected/protected.mp4",Size=4,Availability=MediaAvailability.Available});
+                await db.SaveChangesAsync();
+                var files=await db.MediaFiles.IgnoreQueryFilters().AsNoTracking().ToListAsync();
+                entries=files.ToDictionary(f=>f.Path,f=>(f.ItemId,f.Id));
+                await db.MediaItems.IgnoreQueryFilters().Where(i=>i.Id==entries["/test/legacy/One/first.mp4"].Item)
+                    .ExecuteUpdateAsync(s=>s.SetProperty(i=>i.PosterPath,"/test/primary/Protected/secret.png"));
+                await db.MediaItems.IgnoreQueryFilters().Where(i=>i.Id==entries["/test/legacy/Two/second.mp4"].Item)
+                    .ExecuteUpdateAsync(s=>s.SetProperty(i=>i.PosterPath,"/test/legacy/Two/cover.png"));
+            }
+            string Id(char type,long value)=>type+value.ToString("x31");
+            var protectedEntry=entries["/test/primary/Protected/protected.mp4"];
+            var first=entries["/test/legacy/One/first.mp4"];
+            var second=entries["/test/legacy/Two/second.mp4"];
+            var longEntry=entries["/test/legacy/Long/long.mp4"];
+            var alias=entries["/alias/Protected/protected.mp4"];
+            string p=Id('c',protectedEntry.Item),pf=Id('d',protectedEntry.File),a=Id('c',alias.Item),af=Id('d',alias.File);
+            string l=Id('c',first.Item),lf=Id('d',first.File),l2=Id('c',second.Item),lf2=Id('d',second.File);
+            async Task DeviceLogin()
+            {
+                using var resp=await anonymous.PostAsJsonAsync("/jellyfin/Users/AuthenticateByName",new{Username="jellyLegacy",Pw=pass});
+                await Assert.That(resp.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                var login=await resp.Content.ReadFromJsonAsync<JsonElement>();
+                device.DefaultRequestHeaders.Remove("X-Emby-Token");
+                device.DefaultRequestHeaders.TryAddWithoutValidation("X-Emby-Token",login.GetProperty("AccessToken").GetString());
+            }
+            async Task<JsonElement> Get(string path)
+            {
+                using var resp=await device.GetAsync("/jellyfin"+path);
+                await Assert.That(resp.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                return await resp.Content.ReadFromJsonAsync<JsonElement>();
+            }
+            async Task Status(string path,HttpStatusCode code,HttpMethod? method=null,object? body=null)
+            {
+                using var req=new HttpRequestMessage(method??HttpMethod.Get,"/jellyfin"+path);
+                if(body!=null)req.Content=JsonContent.Create(body);
+                using var response=await device.SendAsync(req);
+                await Assert.That(response.StatusCode).IsEqualTo(code);
+            }
+            await DeviceLogin();
+            var before=await Get("/UserViews");
+            await Assert.That(before.GetProperty("Items").EnumerateArray().Any(i=>i.GetProperty("Id").GetString()==Id('b',protectedLib))).IsTrue();
+            var grade="media/manage/content-grade/libraries/"+protectedLib;
+            await Save(web,grade,new{expectedRevision=0,scope="library",grade="ordinary",visibility="public",review="approved"});
+            await Freeze(factory,web,protectedLib,1,actor);
+            using(var publicPing=await anonymous.GetAsync("/jellyfin/System/Info/Public"))
+                await Assert.That(publicPing.StatusCode).IsEqualTo(HttpStatusCode.OK);
+            using(var notLoggedIn=await anonymous.GetAsync("/jellyfin/UserViews"))
+                await Assert.That(notLoggedIn.StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
+            var views=await Get("/UserViews");
+            var viewIds=views.GetProperty("Items").EnumerateArray().Select(i=>i.GetProperty("Id").GetString()).ToArray();
+            await Assert.That(viewIds.SequenceEqual(new[]{Id('b',legacyLib)})).IsTrue();
+            var list=await Get("/Items?Recursive=true&StartIndex=0&Limit=1");
+            await Assert.That(list.GetProperty("TotalRecordCount").GetInt32()).IsEqualTo(3);
+            await Assert.That(list.GetProperty("Items").GetArrayLength()).IsEqualTo(1);
+            var all=await Get("/Items?Recursive=true&StartIndex=0&Limit=50");
+            var ids=all.GetProperty("Items").EnumerateArray().Select(i=>i.GetProperty("Id").GetString()).ToArray();
+            await Assert.That(ids.Contains(l)&&ids.Contains(l2)&&!ids.Contains(p)&&!ids.Contains(a)).IsTrue();
+            await Status("/Items?ParentId="+Id('b',protectedLib),HttpStatusCode.NotFound);
+            await Status("/Items?ParentId="+Id('b',aliasLib),HttpStatusCode.NotFound);
+            foreach(var guess in new[]{p,pf,a,af})
+            {
+                await Status("/Items/"+guess,HttpStatusCode.NotFound);
+                await Status("/Items/"+guess+"/PlaybackInfo",HttpStatusCode.NotFound);
+                await Status("/Items/"+guess+"/Images/Primary",HttpStatusCode.NotFound);
+                await Status("/Videos/"+guess+"/stream",HttpStatusCode.NotFound);
+                await Status("/Videos/"+guess+"/main.m3u8",HttpStatusCode.NotFound);
+                await Status("/Videos/"+guess+"/Subtitles/0/Stream.srt",HttpStatusCode.NotFound);
+                await Status("/UserFavoriteItems/"+guess,HttpStatusCode.NotFound,HttpMethod.Post);
+                await Status("/UserPlayedItems/"+guess,HttpStatusCode.NotFound,HttpMethod.Post);
+            }
+            // Neither a guessed protected/alias parent nor a different legacy file
+            // can borrow an independently accessible MediaSourceId.
+            foreach(var pair in new[]{(p,lf),(l,pf),(a,lf),(l,af),(l,lf2),(lf,lf2),("bad-id",lf)})
+                await Status("/Videos/"+pair.Item1+"/stream?MediaSourceId="+pair.Item2,HttpStatusCode.NotFound);
+            await Status("/Items/"+l+"/PlaybackInfo?MediaSourceId="+lf,HttpStatusCode.NotFound,HttpMethod.Post,new{MediaSourceId=pf});
+            await Status("/Videos/"+l+"/"+lf+"/Subtitles/0/Stream.srt?MediaSourceId="+pf,HttpStatusCode.NotFound);
+            await Status("/UserViews?api_key="+new string('a',64),HttpStatusCode.Unauthorized);
+            await Status("/Items/"+l+"/Images/Primary",HttpStatusCode.NotFound);
+            await Status("/Sessions/Playing/Progress",HttpStatusCode.NotFound,HttpMethod.Post,new{ItemId=p,MediaSourceId=pf,PositionTicks=100000000L});
+            await Status("/Sessions/Playing/Progress",HttpStatusCode.NotFound,HttpMethod.Post,new{ItemId=l,MediaSourceId=pf,PositionTicks=100000000L});
+            await Status("/Users/"+Id('a',actor+10000)+"/Items",HttpStatusCode.NotFound);
+
+            NativeSourceVersion? native;
+            using(var handle=File.OpenHandle(factory.ResolvePath("legacy/One/first.mp4"),FileMode.Open,FileAccess.Read,FileShare.Read))
+                native=NativeSourceVersionReader.Capture(handle);
+            if(native!=null)
+            {
+                var info=await Get("/Items/"+l+"/PlaybackInfo?MediaSourceId="+lf);
+                var source=info.GetProperty("MediaSources")[0];
+                await Assert.That(source.GetProperty("Id").GetString()).IsEqualTo(lf);
+                await Assert.That(source.GetProperty("SupportsTranscoding").GetBoolean()).IsFalse();
+                await Assert.That(source.GetProperty("TranscodingUrl").ValueKind==JsonValueKind.Null).IsTrue();
+                using(var req=new HttpRequestMessage(HttpMethod.Get,"/jellyfin/Videos/"+l+"/stream?MediaSourceId="+lf))
+                {
+                    req.Headers.Range=new System.Net.Http.Headers.RangeHeaderValue(0,1);
+                    using var range=await device.SendAsync(req);
+                    await Assert.That(range.StatusCode).IsEqualTo(HttpStatusCode.PartialContent);
+                    await Assert.That((await range.Content.ReadAsByteArrayAsync()).SequenceEqual(new byte[]{11,12})).IsTrue();
+                    await Assert.That(range.Headers.CacheControl!.NoStore).IsTrue();
+                }
+                using(var head=await device.SendAsync(new HttpRequestMessage(HttpMethod.Head,"/jellyfin/Videos/"+lf+"/stream")))
+                {
+                    await Assert.That(head.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                    await Assert.That(head.Content.Headers.ContentLength).IsEqualTo(4L);
+                }
+                using(var image=await device.GetAsync("/jellyfin/Items/"+l2+"/Images/Primary"))
+                {
+                    await Assert.That(image.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                    await Assert.That((await image.Content.ReadAsByteArrayAsync()).SequenceEqual(new byte[]{31,32,33,34})).IsTrue();
+                }
+                var subtitle=source.GetProperty("MediaStreams").EnumerateArray().Single(s=>s.GetProperty("Type").GetString()=="Subtitle");
+                var index=subtitle.GetProperty("Index").GetInt32();
+                using(var sub=await device.GetAsync("/jellyfin/Videos/"+l+"/"+lf+"/Subtitles/"+index+"/Stream.srt"))
+                {
+                    await Assert.That(sub.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                    await Assert.That((await sub.Content.ReadAsStringAsync()).Contains("legacy")).IsTrue();
+                }
+                await Status("/Videos/"+l+"/main.m3u8",HttpStatusCode.UnsupportedMediaType);
+                await Status("/UserFavoriteItems/"+l,HttpStatusCode.OK,HttpMethod.Post);
+                await Status("/Sessions/Playing/Progress",HttpStatusCode.NoContent,HttpMethod.Post,new{ItemId=l,MediaSourceId=lf,PositionTicks=100000000L});
+                using(var response=await device.GetAsync("/jellyfin/Videos/"+Id('d',longEntry.File)+"/stream",HttpCompletionOption.ResponseHeadersRead))
+                {
+                    await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                    await using var scope=factory.Services.CreateAsyncScope();
+                    var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+                    using var writer=OpenList.Media.Services.MediaRootOwnershipLease.TryWrite(db);
+                    await Assert.That(writer==null).IsTrue();
+                }
+            }
+            else
+            {
+                await Assert.That(Environment.GetEnvironmentVariable("OPENLIST_NATIVE_VERSION_STRICT")!="1").IsTrue();
+                await Status("/Videos/"+l+"/stream",HttpStatusCode.NotFound);
+            }
+            await using(var scope=factory.Services.CreateAsyncScope())
+            {
+                var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+                await Assert.That(await db.UserMediaStates.AnyAsync(s=>s.ItemId==protectedEntry.Item||s.ItemId==alias.Item)).IsFalse();
+                await Assert.That(await db.UserMediaFileStates.AnyAsync(s=>s.FileId==protectedEntry.File||s.FileId==alias.File)).IsFalse();
+            }
+            factory.Services.GetRequiredService<UserTokenCutoffRegistry>().InvalidateUser(actor,DateTimeOffset.UtcNow);
+            await Status("/UserViews",HttpStatusCode.Unauthorized);
+            await Task.Delay(1100);
+            await DeviceLogin();
+            await Status("/UserViews",HttpStatusCode.OK);
+            factory.Services.GetRequiredService<GlobalTokenEpoch>().InvalidateAll(DateTimeOffset.UtcNow);
+            await Status("/UserViews",HttpStatusCode.Unauthorized);
+            await Task.Delay(1100);
+            await DeviceLogin();
+            await Status("/UserViews",HttpStatusCode.OK);
+            // A changed publication root cannot fall through to the ordinary client.
+            await using(var scope=factory.Services.CreateAsyncScope())
+            {
+                var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+                await db.MediaLibraries.Where(b=>b.Id==protectedLib).ExecuteUpdateAsync(s=>s.SetProperty(b=>b.RootVersion,b=>b.RootVersion+1));
+            }
+            await Status("/UserViews",HttpStatusCode.ServiceUnavailable);
+            using(var publicPing=await anonymous.GetAsync("/jellyfin/System/Ping"))
+                await Assert.That(publicPing.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        }
+        finally{Environment.SetEnvironmentVariable("OPENLIST_JELLYFIN",previous);}
+    }
+
 }

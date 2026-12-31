@@ -175,17 +175,24 @@ internal static class ClientMediaEndpoints
 
     private static string Token(HttpRequest request)
     {
-        var token = request.Headers["X-Emby-Token"].ToString();
-        if (token.Length == 0) token = request.Headers["X-MediaBrowser-Token"].ToString();
-        if (token.Length == 0) token = request.Query["api_key"].ToString();
-        if (token.Length == 0)
+        // Some clients present the same device credential in both a header
+        // and a URL; conflicting values must not silently choose an account.
+        var tokens=new List<string>();
+        void Add(string token){if(token.Length!=0)tokens.Add(token);}
+        foreach(var name in new[]{"X-Emby-Token","X-MediaBrowser-Token"})
+            foreach(var value in request.Headers[name])Add(value??"");
+        foreach(var value in request.Query["api_key"])Add(value??"");
+        foreach(var name in new[]{"Authorization","X-Emby-Authorization"})
+        foreach(var value in request.Headers[name])
         {
-            var auth = request.Headers.Authorization.ToString();
-            token = Regex.Match(auth, "Token=\"([a-f0-9]{64})\"", RegexOptions.IgnoreCase, TimeSpan.FromMilliseconds(50)).Groups[1].Value;
-            if (token.Length == 0)
-                token = Regex.Match(auth, "Bearer\\s+([A-Za-z0-9]+)", RegexOptions.IgnoreCase, TimeSpan.FromMilliseconds(50)).Groups[1].Value;
+            var auth=value??"";
+            var token=Regex.Match(auth,"Token=\"([a-f0-9]{64})\"",RegexOptions.IgnoreCase,TimeSpan.FromMilliseconds(50)).Groups[1].Value;
+            if(token.Length==0)
+                token=Regex.Match(auth,"^Bearer\\s+([a-f0-9]{64})$",RegexOptions.IgnoreCase,TimeSpan.FromMilliseconds(50)).Groups[1].Value;
+            Add(token);
         }
-        return token;
+        return tokens.Count>0&&tokens[0].Length==64&&tokens[0].All(c=>char.IsAsciiHexDigit(c))&&
+            tokens.All(t=>string.Equals(t,tokens[0],StringComparison.Ordinal))?tokens[0]:"";
     }
 
     private static async Task<T?> ReadJsonAsync<T>(HttpRequest request, CancellationToken ct) where T : class
@@ -226,23 +233,7 @@ internal static class ClientMediaEndpoints
 
         var root = app.MapGroup("/jellyfin").AllowAnonymous();
         root.AddEndpointFilter(LogRequest);
-        root.AddEndpointFilter(async (context,next) =>
-        {
-            var services=context.HttpContext.RequestServices;
-            if(services.GetService<ContentPublicationRuntime>()?.IsolatedEnabled==true)
-            {
-                try
-                {
-                    var db=services.GetRequiredService<OpenListDbContext>();
-                    using var lease=MediaRootOwnershipLease.TryRead(db);
-                    if(lease==null||await db.MediaContentPublications.AsNoTracking()
-                        .AnyAsync(context.HttpContext.RequestAborted))return Results.StatusCode(503);
-                    return await next(context);
-                }
-                catch(Exception ex) when(ex is not OperationCanceledException){return Results.StatusCode(503);}
-            }
-            return await next(context);
-        });
+
 
         // ---- 公共端点（无需令牌）----
         root.MapGet("/System/Info/Public", () => Json(ServerInfo()));
@@ -261,6 +252,7 @@ internal static class ClientMediaEndpoints
         // ---- 需要设备令牌 ----
         var g = root.MapGroup("");
         g.AddEndpointFilter(AuthenticateRequest);
+        g.AddEndpointFilter(LegacyPublicationFilter);
         g.AddEndpointFilter(async (context, next) =>
         {
             var db = context.HttpContext.RequestServices.GetService<OpenListDbContext>();
@@ -373,19 +365,92 @@ internal static class ClientMediaEndpoints
         return await next(context);
     }
 
+    private const string LegacyPublicationKey = "jellyfin-legacy-publication";
+    private static JellyfinLegacyPublicationScope? LegacyScope(HttpContext ctx) =>
+        ctx.Items.TryGetValue(LegacyPublicationKey,out var value)?value as JellyfinLegacyPublicationScope:null;
+    private static bool IsStaleDeviceSession(HttpContext ctx,long userId,DateTimeOffset createdAt) =>
+        ctx.RequestServices.GetRequiredService<GlobalTokenEpoch>().IsStale(createdAt.UtcDateTime)||
+        ctx.RequestServices.GetRequiredService<UserTokenCutoffRegistry>().IsStale(userId,createdAt.UtcDateTime);
+
+    private static async Task<User?> CurrentDeviceUserAsync(HttpContext ctx)
+    {
+        var token=Token(ctx.Request);
+        var sessions=ctx.RequestServices.GetRequiredService<JellyfinSessionStore>();
+        if(!sessions.TryGet(token,out var session))return null;
+        var user=(await ctx.RequestServices.GetRequiredService<IUserService>().GetAsync(session.UserId,ctx.RequestAborted)).Data;
+        if(user==null||user.Disabled||user.TwoFactorEnabled||Stamp(user)!=session.Stamp||
+            IsStaleDeviceSession(ctx,session.UserId,session.CreatedAt))
+        { sessions.Remove(token);return null; }
+        return user;
+    }
+
+    // Authenticate independently before the mixed-publication guard. Hold the
+    // read and maintenance permits until the actual IResult has sent its bytes.
+    private static async ValueTask<object?> LegacyPublicationFilter(EndpointFilterInvocationContext context,EndpointFilterDelegate next)
+    {
+        var http=context.HttpContext;
+        var services=http.RequestServices;
+        if(services.GetService<ContentPublicationRuntime>()?.IsolatedEnabled!=true)return await next(context);
+        var db=services.GetRequiredService<OpenListDbContext>();
+        var mount=services.GetRequiredService<MountService>();
+        using var permit=services.GetRequiredService<IOperationMaintenanceGate>().TryEnterBackgroundOperation();
+        using var lease=permit==null?null:MediaRootOwnershipLease.TryRead(db);
+        if(lease==null)return Results.StatusCode(503);
+        try
+        {
+            var current=await CurrentDeviceUserAsync(http);
+            if(current==null)return Results.Unauthorized();
+            http.Items[ViewerKey]=current;
+            var scope=await LibraryRootDraftEndpoints.CaptureJellyfinLegacyScopeAsync(db,mount,http.RequestAborted);
+            if(scope==null)return Results.StatusCode(503);
+            scope.Apply(db);
+            http.Items[LegacyPublicationKey]=scope;
+            http.Response.OnStarting(()=>
+            {
+                http.Response.Headers.CacheControl="no-store";
+                http.Response.Headers["Referrer-Policy"]="no-referrer";
+                return Task.CompletedTask;
+            });
+            var result=await next(context);
+            if(result is not IResult response)return Results.StatusCode(503);
+            await response.ExecuteAsync(http);
+            return Results.Empty;
+        }
+        catch(Exception ex) when(ex is not OperationCanceledException and not OutOfMemoryException&&!http.Response.HasStarted)
+        {return Results.StatusCode(503);}
+    }
+
+    private static async Task<List<MediaFile>> LegacyFilesAsync(HttpContext ctx,MediaItem item,
+        IMediaLibraryService libs,User user,CancellationToken ct)
+    {
+        var files=(await libs.ListItemFilesAsync(item.Id,user,ct)).Data??[];
+        var scope=LegacyScope(ctx);
+        if(scope?.Mixed!=true)return files;
+        if(files.Count>1024)return [];
+        return files.Where(f=>scope.CanRead(item.LibraryId,f.Path,user)).ToList();
+    }
+
+    private static List<ItemSubtitleFile> MatchingSubtitles(HttpContext ctx,MediaItem item,MediaFile file,
+        IEnumerable<ItemSubtitleFile> all,User user)
+    {
+        var scope=LegacyScope(ctx);
+        var candidates=all.Where(s=>s.VideoPath==null||string.Equals(s.VideoPath,file.Path,StringComparison.Ordinal));
+        if(scope?.Mixed==true)
+        {
+            static string Dir(string p)=>p[..Math.Max(0,p.LastIndexOf('/'))];
+            candidates=candidates.Take(1024).Where(s=>Dir(s.Path)==Dir(file.Path)&&scope.CanRead(item.LibraryId,s.Path,user));
+        }
+        return candidates.ToList();
+    }
+
     private static async ValueTask<object?> AuthenticateRequest(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
     {
         var ctx = context.HttpContext;
         var token = Token(ctx.Request);
-        var sessions = ctx.RequestServices.GetRequiredService<JellyfinSessionStore>();
-        if (!sessions.TryGet(token, out var session)) return Results.Unauthorized();
-        var user = (await ctx.RequestServices.GetRequiredService<IUserService>().GetAsync(session.UserId, ctx.RequestAborted)).Data;
-        // 禁用 / 开启双因素 / 改名改密（指纹变化）都立即失效，并为兼容客户端放宽认证口径。
-        if (user is null || user.Disabled || user.TwoFactorEnabled || Stamp(user) != session.Stamp)
-        {
-            sessions.Remove(token);
-            return Results.Unauthorized();
-        }
+        var user=await CurrentDeviceUserAsync(ctx);
+        if(user==null)return Results.Unauthorized();
+        if(ctx.Request.RouteValues.TryGetValue("userId",out var requested)&&
+            Parse(requested?.ToString(),'a')!=user.Id)return Results.NotFound();
         ctx.Items[ViewerKey] = user;
         ctx.Items[TokenKey] = token;
         return await next(context);
@@ -398,15 +463,16 @@ internal static class ClientMediaEndpoints
         var input = await ReadJsonAsync<LoginInput>(ctx.Request, ct);
         if (input is null || string.IsNullOrWhiteSpace(input.Username) || string.IsNullOrEmpty(input.Pw))
             return Results.Unauthorized();
+        var issuedAt=DateTimeOffset.UtcNow;
         var result = await auth.LoginAsync(input.Username, input.Pw, null, ct);
         if (result.Code != 200 || string.IsNullOrEmpty(result.Data)) return Results.Unauthorized();
         var user = (await users.GetByNameAsync(input.Username, ct)).Data;
-        if (user is null || user.Disabled || user.TwoFactorEnabled) return Results.Unauthorized();
+        if (user is null || user.Disabled || user.TwoFactorEnabled || IsStaleDeviceSession(ctx,user.Id,issuedAt)) return Results.Unauthorized();
 
         var client = ClientInfo.From(ctx.Request);
         var key = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
         sessions.Add(key, new JellyfinSession(
-            user.Id, Stamp(user), client.Client, client.Device, client.DeviceId, client.Version, DateTimeOffset.UtcNow));
+            user.Id, Stamp(user), client.Client, client.Device, client.DeviceId, client.Version, issuedAt));
         var sessionId = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
         return Json(new
         {
@@ -746,7 +812,7 @@ internal static class ClientMediaEndpoints
         {
             var series = (await libs.GetItemAsync(seasonItemId, user, ct)).Data;
             if (series is null || series.Type != MediaLibraryType.TvShow) return Results.NotFound();
-            return await BrowseEpisodesAsync(series, user, seasonNumber, offset, limit, states, filesSvc, libs, ct);
+            return await BrowseEpisodesAsync(ctx,series, user, seasonNumber, offset, limit, states, filesSvc, libs, ct);
         }
 
         // 剧集条目 → 剧集列表（每集 = 一个 MediaFile）
@@ -756,7 +822,7 @@ internal static class ClientMediaEndpoints
             var parentItem = (await libs.GetItemAsync(parentItemId, user, ct)).Data;
             if (parentItem is null) return Results.NotFound();
             if (parentItem.Type == MediaLibraryType.TvShow)
-                return await BrowseEpisodesAsync(parentItem, user, null, offset, limit, states, filesSvc, libs, ct);
+                return await BrowseEpisodesAsync(ctx,parentItem, user, null, offset, limit, states, filesSvc, libs, ct);
             return Json(new { Items = Array.Empty<object>(), TotalRecordCount = 0, StartIndex = offset });
         }
 
@@ -765,7 +831,7 @@ internal static class ClientMediaEndpoints
             return Json(new { Items = Array.Empty<object>(), TotalRecordCount = 0, StartIndex = offset });
 
         var libraryId = Parse(parent, 'b');
-        if (parent.Length > 0 && libraryId == 0) return Results.NotFound();
+        if (parent.Length > 0 && (libraryId == 0 || LegacyScope(ctx)?.Excluded(libraryId)==true)) return Results.NotFound();
 
         var keyword = q["SearchTerm"].ToString();
         var query = new MediaItemQuery
@@ -817,7 +883,7 @@ internal static class ClientMediaEndpoints
                 if (q.ContainsKey("SeriesId") && q["SeriesId"].ToString() != Id('c',series.Id)) continue;
                 var history = (await files.ListAsync(series.Id, user, ct)).Data?.ToDictionary(x => x.FileId);
                 if (history is null || history.Count == 0) continue;
-                var visible = (await libs.ListItemFilesAsync(series.Id, user, ct)).Data ?? [];
+                var visible = await LegacyFilesAsync(ctx,series,libs,user,ct);
                 var groups = BuildEpisodes(visible.Where(f => f.Availability != MediaAvailability.Missing).ToList())
                     .OrderBy(e => e.Season).ThenBy(e => e.Episode).GroupBy(e => (e.Season,e.Episode)).ToList();
                 var index = groups.FindLastIndex(g => g.Any(e => history.GetValueOrDefault(e.File.Id)?.Watched == true)) + 1;
@@ -834,10 +900,10 @@ internal static class ClientMediaEndpoints
     }
 
     private static async Task<IResult> BrowseEpisodesAsync(
-        MediaItem series, User user, int? season, int offset, int limit,
+        HttpContext ctx,MediaItem series, User user, int? season, int offset, int limit,
         IUserMediaStateService states, IUserMediaFileStateService filesSvc, IMediaLibraryService libs, CancellationToken ct)
     {
-        var files = (await libs.ListItemFilesAsync(series.Id, user, ct)).Data ?? [];
+        var files = await LegacyFilesAsync(ctx,series,libs,user,ct);
         var fileStates = (await filesSvc.ListAsync(series.Id, user, ct)).Data?.ToDictionary(f => f.FileId) ?? [];
         var itemState = (await states.GetAsync(series.Id, user, ct)).Data;
         var episodes = BuildEpisodes(files);
@@ -856,11 +922,11 @@ internal static class ClientMediaEndpoints
         var user = Viewer(ctx);
         if (Parse(id, 'd') > 0)
         {
-            var (series, file) = await ResolveAsync(id, null, user, libs, db, ct);
+            var (series, file) = await ResolveAsync(ctx,id, null, user, libs, db, ct);
             if (series is null || file is null) return Results.NotFound();
             var itemState = (await states.GetAsync(series.Id, user, ct)).Data;
             var fileStates = (await filesSvc.ListAsync(series.Id, user, ct)).Data?.ToDictionary(f => f.FileId) ?? [];
-            var all = (await libs.ListItemFilesAsync(series.Id, user, ct)).Data ?? [];
+            var all = await LegacyFilesAsync(ctx,series,libs,user,ct);
             var entry = BuildEpisodes(all).FirstOrDefault(e => e.File.Id == file.Id);
             var fallback = ParseEpisode(file.Path);
             var seasonNumber = entry.File is null ? fallback.Season : entry.Season;
@@ -871,14 +937,14 @@ internal static class ClientMediaEndpoints
         var item = (await libs.GetItemAsync(Parse(id, 'c'), user, ct)).Data;
         if (item is null) return Results.NotFound();
         var state = (await states.GetAsync(item.Id, user, ct)).Data;
-        var files = (await libs.ListItemFilesAsync(item.Id, user, ct)).Data ?? [];
+        var files = await LegacyFilesAsync(ctx,item,libs,user,ct);
         if (item.Type == MediaLibraryType.TvShow)
         {
             var watched = 0;
             if (files.Count > 0)
             {
                 var fileStates = (await filesSvc.ListAsync(item.Id, user, ct)).Data ?? [];
-                watched = fileStates.Count(f => f.Watched);
+                watched = fileStates.Count(f => f.Watched && files.Any(v=>v.Id==f.FileId));
             }
             return Json(SeriesCard(item, state, files.Count, files.Count - watched));
         }
@@ -891,7 +957,7 @@ internal static class ClientMediaEndpoints
         var user = Viewer(ctx);
         var series = (await libs.GetItemAsync(Parse(id, 'c'), user, ct)).Data;
         if (series is null || series.Type != MediaLibraryType.TvShow) return Results.NotFound();
-        var files = (await libs.ListItemFilesAsync(series.Id, user, ct)).Data ?? [];
+        var files = await LegacyFilesAsync(ctx,series,libs,user,ct);
         var fileStates = (await filesSvc.ListAsync(series.Id, user, ct)).Data?.ToDictionary(f => f.FileId) ?? [];
         var episodes = BuildEpisodes(files);
         var items = episodes.GroupBy(e => e.Season).OrderBy(g => g.Key).Select(group =>
@@ -939,7 +1005,7 @@ internal static class ClientMediaEndpoints
         int? season = TryParseSeason(q["SeasonId"].ToString(), out var seasonSeries, out var seasonNumber) && seasonSeries == series.Id
             ? seasonNumber
             : null;
-        return await BrowseEpisodesAsync(series, user, season, offset, limit, states, filesSvc, libs, ct);
+        return await BrowseEpisodesAsync(ctx,series, user, season, offset, limit, states, filesSvc, libs, ct);
     }
 
     // ------------------------------------------------------------------ 图片
@@ -948,35 +1014,46 @@ internal static class ClientMediaEndpoints
         IFileSystemService fs, OpenListDbContext db, CancellationToken ct)
     {
         var user = Viewer(ctx);
-        var (item, _) = await ResolveAsync(id, null, user, libs, db, ct);
+        var (item, _) = await ResolveAsync(ctx,id, null, user, libs, db, ct);
         if (item is null) return Results.NotFound();
         var backdrop = kind.Equals("Backdrop", StringComparison.OrdinalIgnoreCase);
         var path = backdrop ? item.BackdropPath ?? item.PosterPath : item.PosterPath;
         if (string.IsNullOrEmpty(path)) return Results.NotFound();
+        if(LegacyScope(ctx) is {Mixed:true} scope)
+        {
+            var bytes=await scope.ReadSmallAsync(item.LibraryId,path,user,MediaImages.MaxBytes,ct);
+            return bytes==null?Results.NotFound():Results.File(bytes,MediaImages.ContentTypeOf(path));
+        }
         return await MediaImages.ServeAsync(path, user, fs, ctx, ct);
     }
 
     // ------------------------------------------------------------------ 播放信息 / 流
 
     private static async Task<(MediaItem? Item, MediaFile? File)> ResolveAsync(
-        string? id, string? mediaSourceId, User user, IMediaLibraryService libs, OpenListDbContext db, CancellationToken ct)
+        HttpContext ctx,string? id, string? mediaSourceId, User user, IMediaLibraryService libs, OpenListDbContext db, CancellationToken ct)
     {
+        var scope=LegacyScope(ctx);
+        var requestedItem=Parse(id,'c');
+        var requestedFile=Parse(id,'d');
         var fileId = Parse(mediaSourceId, 'd');
+        if(scope?.Mixed==true&&(requestedItem==0&&requestedFile==0||
+            !string.IsNullOrEmpty(mediaSourceId)&&fileId==0||
+            requestedFile>0&&fileId>0&&requestedFile!=fileId))return (null,null);
         if (fileId == 0) fileId = Parse(id, 'd');
         if (fileId > 0)
         {
             var file = await db.MediaFiles.AsNoTracking().Where(f => f.Availability != MediaAvailability.Missing).FirstOrDefaultAsync(f => f.Id == fileId, ct);
-            if (file is null) return (null, null);
+            if (file is null||scope?.Mixed==true&&requestedItem>0&&requestedItem!=file.ItemId) return (null, null);
             var owner = (await libs.GetItemAsync(file.ItemId, user, ct)).Data;
             if (owner is null) return (null, null);
-            var visible = (await libs.ListItemFilesAsync(owner.Id, user, ct)).Data;
+            var visible = await LegacyFilesAsync(ctx,owner,libs,user,ct);
             return visible?.Any(f => f.Id == file.Id) == true ? (owner, file) : (null, null);
         }
         var itemId = Parse(id, 'c');
         if (itemId <= 0) return (null, null);
         var item = (await libs.GetItemAsync(itemId, user, ct)).Data;
         if (item is null) return (null, null);
-        var files = (await libs.ListItemFilesAsync(itemId, user, ct)).Data;
+        var files = await LegacyFilesAsync(ctx,item,libs,user,ct);
         return (item, files is { Count: > 0 } ? files[0] : null);
     }
 
@@ -987,8 +1064,10 @@ internal static class ClientMediaEndpoints
         var input = HttpMethods.IsPost(ctx.Request.Method) ? await ReadJsonAsync<PlaybackInfoInput>(ctx.Request, ct) : null;
         var q = ctx.Request.Query;
         var sourceParam = q["MediaSourceId"].ToString();
+        if(LegacyScope(ctx)?.Mixed==true&&sourceParam.Length>0&&!string.IsNullOrEmpty(input?.MediaSourceId)&&
+            (Parse(sourceParam,'d')==0||Parse(sourceParam,'d')!=Parse(input.MediaSourceId,'d')))return Results.NotFound();
         if (sourceParam.Length == 0 && !string.IsNullOrEmpty(input?.MediaSourceId)) sourceParam = input!.MediaSourceId!;
-        var (item, file) = await ResolveAsync(id, sourceParam, user, libs, db, ct);
+        var (item, file) = await ResolveAsync(ctx,id, sourceParam, user, libs, db, ct);
         if (item is null || file is null) return Results.NotFound();
 
         int? audioIndex = input?.AudioStreamIndex;
@@ -1011,14 +1090,15 @@ internal static class ClientMediaEndpoints
             MaxBitrate = input?.MaxStreamingBitrate is > 0 ? input.MaxStreamingBitrate.Value : 0,
         };
 
+        var mixed=LegacyScope(ctx)?.Mixed==true;
         PlaybackPlanResult? plan = null;
-        try { plan = await playback.PlanAsync(file.Path, capabilities, ct); }
+        try { if(!mixed)plan = await playback.PlanAsync(file.Path, capabilities, ct); }
         catch (Exception) { plan = null; }
         var decision = plan is { Ok: true } ? plan.Decision : null;
         var media = plan is { Ok: true } ? plan.Media : null;
 
         VideoTranscodeStatus? status = null;
-        try { status = await transcodes.GetStatusAsync(file.Path, ct); }
+        try { if(!mixed)status = await transcodes.GetStatusAsync(file.Path, ct); }
         catch (Exception) { status = null; }
         var canTranscode = status is { Enabled: true, Qualities.Count: > 0 };
         var qualityId = decision?.QualityId ?? (canTranscode ? status!.Qualities[0].Id : null);
@@ -1045,9 +1125,7 @@ internal static class ClientMediaEndpoints
 
 
         var externalSubs = (await subs.ListFilesAsync(item.Id, user, ct)).Data ?? [];
-        var matching = externalSubs
-            .Where(s => s.VideoPath is null || string.Equals(s.VideoPath, file.Path, StringComparison.Ordinal))
-            .ToList();
+        var matching = MatchingSubtitles(ctx,item,file,externalSubs,user);
         var streams = BuildStreams(media, matching, videoId, sourceId);
 
         var source = new
@@ -1204,8 +1282,15 @@ internal static class ClientMediaEndpoints
     private static async Task<IResult> Stream(string id, HttpContext ctx, IMediaLibraryService libs, MountService mount, OpenListDbContext db, CancellationToken ct)
     {
         var user = Viewer(ctx);
-        var (_, file) = await ResolveAsync(id, ctx.Request.Query["MediaSourceId"].ToString(), user, libs, db, ct);
-        if (file is null) return Results.NotFound();
+        var (item, file) = await ResolveAsync(ctx,id, ctx.Request.Query["MediaSourceId"].ToString(), user, libs, db, ct);
+        if (item==null||file is null) return Results.NotFound();
+        if(LegacyScope(ctx) is {Mixed:true} scope)
+        {
+            var opened=scope.Open(item.LibraryId,file.Path,user);
+            if(opened==null)return Results.NotFound();
+            var localMime=Mime.TryGetContentType(file.Path,out var localFound)?localFound:"application/octet-stream";
+            return Results.Stream(opened.Bytes,localMime,enableRangeProcessing:true);
+        }
         var path = new UPath(file.Path);
         if (!mount.Root.FileExists(path)) return Results.NotFound();
         var repairs = ctx.RequestServices.GetRequiredService<Mp4RepairService>();
@@ -1219,8 +1304,11 @@ internal static class ClientMediaEndpoints
         HttpContext ctx, string id, IMediaLibraryService libs, VideoTranscodeService transcodes, OpenListDbContext db, CancellationToken ct)
     {
         var user = Viewer(ctx);
-        var (item, file) = await ResolveAsync(id, ctx.Request.Query["MediaSourceId"].ToString(), user, libs, db, ct);
+        var (item, file) = await ResolveAsync(ctx,id, ctx.Request.Query["MediaSourceId"].ToString(), user, libs, db, ct);
         if (item is null || file is null) return (Results.NotFound(), null);
+        // Mixed-mode legacy direct playback is supported; old path-based
+        // probes/transcode caches cannot be promoted to publication authority.
+        if(LegacyScope(ctx)?.Mixed==true)return (Results.StatusCode(415),null);
         var status = await transcodes.GetStatusAsync(file.Path, ct);
         if (!status.Enabled || status.Qualities.Count == 0)
         {
@@ -1298,27 +1386,35 @@ internal static class ClientMediaEndpoints
         IMediaLibraryService libs, ISubtitleService subs, OpenListDbContext db, CancellationToken ct)
     {
         var user = Viewer(ctx);
-        var source = string.IsNullOrEmpty(mediaSourceId) ? ctx.Request.Query["MediaSourceId"].ToString() : mediaSourceId;
-        var (item, file) = await ResolveAsync(id, source, user, libs, db, ct);
+        var querySource=ctx.Request.Query["MediaSourceId"].ToString();
+        if(LegacyScope(ctx)?.Mixed==true&&!string.IsNullOrEmpty(mediaSourceId)&&querySource.Length>0&&
+            (Parse(querySource,'d')==0||Parse(querySource,'d')!=Parse(mediaSourceId,'d')))return Results.NotFound();
+        var source = string.IsNullOrEmpty(mediaSourceId) ? querySource : mediaSourceId;
+        var (item, file) = await ResolveAsync(ctx,id, source, user, libs, db, ct);
         if (item is null || file is null) return Results.NotFound();
         if (!int.TryParse(index, NumberStyles.Integer, CultureInfo.InvariantCulture, out var streamIndex) || streamIndex < SubtitleIndexBase)
             return Results.NotFound();
         var list = (await subs.ListFilesAsync(item.Id, user, ct)).Data ?? [];
-        var candidates = list
-            .Where(s => s.VideoPath is null || string.Equals(s.VideoPath, file.Path, StringComparison.Ordinal))
-            .ToList();
+        var candidates=MatchingSubtitles(ctx,item,file,list,user);
         var position = streamIndex - SubtitleIndexBase;
         if (position < 0 || position >= candidates.Count) return Results.NotFound();
         var subtitle = candidates[position];
-        var read = await subs.ReadFileAsync(item.Id, subtitle.Path, user, ct);
-        if (read.Code != 200 || read.Data is null) return Results.NotFound();
+        byte[]? bytes;
+        if(LegacyScope(ctx) is {Mixed:true} scope)
+            bytes=await scope.ReadSmallAsync(item.LibraryId,subtitle.Path,user,10L*1024*1024,ct);
+        else
+        {
+            var read=await subs.ReadFileAsync(item.Id,subtitle.Path,user,ct);
+            bytes=read.Code==200?read.Data:null;
+        }
+        if(bytes==null)return Results.NotFound();
         var mime = subtitle.Format.ToLowerInvariant() switch
         {
             "vtt" => "text/vtt; charset=utf-8",
             "srt" => "application/x-subrip; charset=utf-8",
             _ => "text/plain; charset=utf-8",
         };
-        return Results.Bytes(read.Data, mime);
+        return Results.Bytes(bytes, mime);
     }
 
     // ------------------------------------------------------------------ 进度 / 收藏 / 已看
@@ -1332,7 +1428,7 @@ internal static class ClientMediaEndpoints
         var user = Viewer(ctx);
         var report = await ReadJsonAsync<PlaybackReport>(ctx.Request, ct);
         if (report is null) return Results.BadRequest();
-        var (item, file) = await ResolveAsync(report.ItemId, report.MediaSourceId, user, libs, db, ct);
+        var (item, file) = await ResolveAsync(ctx,report.ItemId, report.MediaSourceId, user, libs, db, ct);
         if (item is null || file is null) return Results.NotFound();
 
         var id = report.PlaySessionId;
@@ -1365,7 +1461,7 @@ internal static class ClientMediaEndpoints
                     Watched = true,
                     DurationSeconds = duration,
                 }, user, ct);
-                var files = (await libs.ListItemFilesAsync(item.Id, user, ct)).Data ?? [];
+                var files = await LegacyFilesAsync(ctx,item,libs,user,ct);
                 if (files.Count <= 1)
                     await states.UpdateAsync(item.Id, new UpdateUserMediaStateReq { Watched = true, ProgressSeconds = 0 }, user, ct);
                 else
@@ -1398,7 +1494,7 @@ internal static class ClientMediaEndpoints
         var itemId = Parse(id, 'c');
         if (itemId <= 0)
         {
-            var (item, _) = await ResolveAsync(id, null, user, libs, db, ct);
+            var (item, _) = await ResolveAsync(ctx,id, null, user, libs, db, ct);
             if (item is null) return Results.NotFound();
             itemId = item.Id;
         }
@@ -1414,7 +1510,7 @@ internal static class ClientMediaEndpoints
         var fileId = Parse(id, 'd');
         if (fileId > 0)
         {
-            var (item, file) = await ResolveAsync(id, null, user, libs, db, ct);
+            var (item, file) = await ResolveAsync(ctx,id, null, user, libs, db, ct);
             if (item is null || file is null) return Results.NotFound();
             var updated = (await files.UpdateAsync(file.Id, new UpdateFileWatchStateReq
             {

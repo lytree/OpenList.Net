@@ -31,10 +31,20 @@ public sealed class JellyfinClientTests
     {
         var previous = Environment.GetEnvironmentVariable("OPENLIST_JELLYFIN");
         Environment.SetEnvironmentVariable("OPENLIST_JELLYFIN", null);
+        var previousDist=Environment.GetEnvironmentVariable("OpenList__DistDir");
         try
         {
             using var factory = new TestWebAppFactory();
+            var spa=factory.ResolvePath("spa");
+            Directory.CreateDirectory(spa);
+            File.WriteAllText(Path.Combine(spa,"index.html"),"<html><body>isolated-spa</body></html>");
+            Environment.SetEnvironmentVariable("OpenList__DistDir",spa);
             using var anonymous = factory.CreateClient();
+            using(var ui=await anonymous.GetAsync("/example-frontend-route"))
+            {
+                await Assert.That(ui.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                await Assert.That((await ui.Content.ReadAsStringAsync()).Contains("isolated-spa")).IsTrue();
+            }
 
             using (var hidden = await anonymous.GetAsync("/jellyfin/System/Info/Public"))
                 await Assert.That(hidden.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
@@ -57,6 +67,7 @@ public sealed class JellyfinClientTests
         }
         finally
         {
+            Environment.SetEnvironmentVariable("OpenList__DistDir",previousDist);
             Environment.SetEnvironmentVariable("OPENLIST_JELLYFIN", previous);
         }
     }
