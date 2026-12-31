@@ -30,10 +30,14 @@ public sealed class PluginStateDocument
     public int SchemaVersion { get; set; } = 1;
 
     public Dictionary<string, PluginStateEntry> Plugins { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, PluginReceiptRecord> LifecycleReceipts { get; set; } = new(StringComparer.Ordinal);
+    public PluginPendingInstall? PendingInstall { get; set; }
+    public HashSet<string> PendingRemovals { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string,PluginLegacyDeletionMigration> LegacyDeletionMigrations { get; set; } = new(StringComparer.Ordinal);
 }
 
 /// <summary>插件状态文件读写（带进程内互斥与原子替换）。</summary>
-public sealed class PluginStateStore
+public sealed partial class PluginStateStore
 {
     private static readonly JsonSerializerOptions Json = new()
     {
@@ -42,29 +46,35 @@ public sealed class PluginStateStore
         Converters = { new JsonStringEnumConverter() },
     };
 
-    private readonly object _sync = new();
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, object> Locks = new(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+    private readonly object _sync;
     private readonly string _path;
+    private readonly PluginHostOptions _options;
 
     public PluginStateStore(PluginHostOptions options)
     {
+        _options=options;
         Directory.CreateDirectory(options.DataDirectory);
-        _path = Path.Combine(options.DataDirectory, "plugins-state.json");
+        _path = Path.GetFullPath(Path.Combine(options.DataDirectory, "plugins-state.json"));
+        _sync = Locks.GetOrAdd(_path,_ => new object());
     }
 
     public string FilePath => _path;
 
     public PluginStateDocument Load()
     {
-        lock (_sync)
+        lock(_sync)
         {
+            using var diskGate=EnterDiskGate();
             return ReadUnlocked();
         }
     }
 
     public void Save(PluginStateDocument document)
     {
-        lock (_sync)
+        lock(_sync)
         {
+            using var diskGate=EnterDiskGate();
             WriteUnlocked(document);
         }
     }
@@ -72,9 +82,11 @@ public sealed class PluginStateStore
     /// <summary>在锁内修改并原子保存状态文档，返回修改后的副本。</summary>
     public PluginStateDocument Mutate(Action<PluginStateDocument> mutate)
     {
-        lock (_sync)
+        lock(_sync)
         {
+            using var diskGate=EnterDiskGate();
             var doc = ReadUnlocked();
+            if(doc.PendingInstall is not null) throw new PluginHostException(PluginHostErrorCode.Unavailable,"Pending package commit requires recovery.");
             mutate(doc);
             foreach (var entry in doc.Plugins.Values) entry.UpdatedAt = DateTimeOffset.UtcNow;
             WriteUnlocked(doc);
@@ -82,6 +94,47 @@ public sealed class PluginStateStore
         }
     }
 
+    private static bool ValidReceipt(string key,PluginReceiptRecord? record) =>
+        record is not null && key==record.RequestId && !string.IsNullOrWhiteSpace(key) &&
+        !string.IsNullOrEmpty(record.Fingerprint) && !string.IsNullOrEmpty(record.ResultJson);
+
+    internal string? TryReplay(string requestId,string fingerprint)
+    {
+        lock(_sync)
+        {
+            using var diskGate=EnterDiskGate();
+            var doc=ReadUnlocked();
+            if(!doc.LifecycleReceipts.TryGetValue(requestId,out var receipt)) return null;
+            if(receipt.Fingerprint!=fingerprint) throw new PluginHostException(PluginHostErrorCode.Conflict,"Request identifier was already used.");
+            return receipt.ResultJson;
+        }
+    }
+    internal static void AddReceipt(PluginStateDocument doc,PluginReceiptRecord? receipt)
+    {
+        if(receipt is null)return;
+        if(!ValidReceipt(receipt.RequestId,receipt) || doc.LifecycleReceipts.ContainsKey(receipt.RequestId))
+            throw new PluginHostException(PluginHostErrorCode.Conflict,"Lifecycle receipt conflicts.");
+        if(doc.LifecycleReceipts.Count>=50_000)
+            throw new PluginHostException(PluginHostErrorCode.Unavailable,"Lifecycle receipt retention reached capacity.");
+        doc.LifecycleReceipts.Add(receipt.RequestId,receipt);
+    }
+    private FileStream EnterDiskGate()
+    {
+        var path=_path+".lock";
+        for(var i=0;i<100;i++)
+        {
+            try
+            {
+                if(File.Exists(path) && (File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)
+                    throw new PluginHostException(PluginHostErrorCode.Unavailable,"Plugin state lock is unsafe.");
+                return new FileStream(path,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);
+            }
+            catch(IOException) when(i<99){Thread.Sleep(20);}
+            catch(IOException){break;}
+            catch(UnauthorizedAccessException){break;}
+        }
+        throw new PluginHostException(PluginHostErrorCode.Unavailable,"Plugin state ledger is locked.");
+    }
     private PluginStateDocument ReadUnlocked()
     {
         try
@@ -95,6 +148,10 @@ public sealed class PluginStateStore
                     .Any(v => v is not null && !PluginSemVer.TryParse(v, out _))))
                 throw new JsonException("Invalid plugin state.");
             doc.Plugins = new Dictionary<string, PluginStateEntry>(doc.Plugins, StringComparer.OrdinalIgnoreCase);
+            if(doc.LifecycleReceipts is null || doc.PendingRemovals is null || doc.LifecycleReceipts.Count > 50_000 || doc.LifecycleReceipts.Any(kv=>!ValidReceipt(kv.Key,kv.Value)) || doc.PendingRemovals.Any(id=>!PluginManifestValidator.IsValidPluginId(id))) throw new JsonException();
+            doc.LifecycleReceipts=new Dictionary<string,PluginReceiptRecord>(doc.LifecycleReceipts,StringComparer.Ordinal);
+            doc.PendingRemovals=new HashSet<string>(doc.PendingRemovals,StringComparer.OrdinalIgnoreCase);
+            if(doc.LegacyDeletionMigrations is null || doc.LegacyDeletionMigrations.Count>1000 || doc.LegacyDeletionMigrations.Any(kv=>kv.Key.Length!=64 || !kv.Key.All(char.IsAsciiHexDigit) || kv.Value is null || kv.Value.EligiblePlugins is null || kv.Value.EligiblePlugins.Any(id=>!PluginManifestValidator.IsValidPluginId(id)) || kv.Value.RejectedLines<0 || kv.Value.ActiveLines<0))throw new JsonException();
             return doc;
         }
         catch (Exception ex) when (ex is JsonException or IOException or ArgumentException or UnauthorizedAccessException)
@@ -109,7 +166,8 @@ public sealed class PluginStateStore
     {
         Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
         var temp = _path + ".tmp-" + Guid.NewGuid().ToString("N");
-        File.WriteAllText(temp, JsonSerializer.Serialize(document, Json));
+        using(var stream=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+        { var bytes=JsonSerializer.SerializeToUtf8Bytes(document,Json); stream.Write(bytes); stream.Flush(true); }
         File.Move(temp, _path, overwrite: true);
     }
 }
@@ -134,13 +192,17 @@ public sealed class PluginReceiptStore
     };
 
     private const int MaxReceipts = 500;
-    private readonly object _sync = new();
+    private readonly PluginStateStore _stateStore;
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, object> Locks = new(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+    private readonly object _sync;
     private readonly string _path;
 
     public PluginReceiptStore(PluginHostOptions options)
     {
         Directory.CreateDirectory(options.DataDirectory);
-        _path = Path.Combine(options.DataDirectory, "receipts.json");
+        _path = Path.GetFullPath(Path.Combine(options.DataDirectory, "receipts.json"));
+        _sync = Locks.GetOrAdd(_path,_ => new object());
+        _stateStore = new PluginStateStore(options);
     }
 
     /// <summary>
@@ -150,6 +212,8 @@ public sealed class PluginReceiptStore
     public string? TryReplay(string requestId, string fingerprint)
     {
         if (string.IsNullOrWhiteSpace(requestId)) return null;
+        var stateReceipt = _stateStore.TryReplay(requestId,fingerprint);
+        if(stateReceipt is not null) return stateReceipt;
         lock (_sync)
         {
             var all = ReadUnlocked();

@@ -3,6 +3,11 @@ using System.Runtime.Loader;
 using OpenList.Plugin.Abstractions;
 using OpenList.Plugin.Scraper;
 using OpenList.Plugin.Storage;
+using OpenList.Plugin.Subtitle;
+using OpenList.Plugin.Download;
+using OpenList.Plugin.Preview;
+using OpenList.Plugin.Notification;
+using OpenList.Plugin.Event;
 
 namespace OpenList.Plugin.Hosting;
 
@@ -42,6 +47,11 @@ internal sealed class PluginLoadContext : AssemblyLoadContext
                      typeof(IOpenListPlugin).Assembly,
                      typeof(IStoragePlugin).Assembly,
                      typeof(IScraperPlugin).Assembly,
+                     typeof(ISubtitlePlugin).Assembly,
+                     typeof(IDownloadPlugin).Assembly,
+                     typeof(IPreviewPlugin).Assembly,
+                     typeof(INotificationPlugin).Assembly,
+                     typeof(IEventHandlerPlugin).Assembly,
                  })
         {
             map[assembly.GetName().Name!] = assembly;

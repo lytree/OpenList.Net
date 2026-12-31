@@ -1,0 +1,299 @@
+using System.Text;
+using System.Text.Json;
+using OpenList.Plugin.Abstractions;
+using OpenList.Plugin.Hosting;
+using OpenList.Plugin.Subtitle;
+using OpenList.Plugin.Download;
+using OpenList.Plugin.Preview;
+using OpenList.Plugin.Notification;
+using OpenList.Plugin.Event;
+using OpenList.Plugin.Sample.OfflineCapabilities;
+
+namespace OpenList.Tests;
+
+public class ExtraPluginWorkflowTests
+{
+    private sealed class Fixture : IDisposable
+    {
+        public string Root {get;} = Path.Combine(Path.GetTempPath(),"OpenListExtra-"+Guid.NewGuid().ToString("N"));
+        public PluginHostOptions Options {get;}
+        public Fixture()
+        {
+            Options = new() {DataDirectory=Path.Combine(Root,"data"),PreinstalledDirectory=Path.Combine(Root,"preinstalled")};
+            var path=Path.Combine(Options.PreinstalledDirectory,"samples","offline");
+            Directory.CreateDirectory(path);
+            var assembly=typeof(OfflineCapabilitiesPlugin).Assembly.Location;
+            File.Copy(assembly,Path.Combine(path,Path.GetFileName(assembly)));
+            var manifest = new {id="sample.offline-capabilities", version="1.0.0", displayName=new Dictionary<string,string>{{"en-US","Offline fixture"}},
+                sdkRange=">=1.1.0 <2.0.0", targetFramework="net10.0", runtimeIds=new[]{"any"},
+                entryAssembly=Path.GetFileName(assembly), entryType=typeof(OfflineCapabilitiesPlugin).FullName,
+                capabilities=new[]{"subtitle","download","preview","notification","event"}.Select(t=>new {type=t,providerId="offline",contractVersion="1.0",configSchemaVersion=1}),settings=Array.Empty<object>()};
+            File.WriteAllText(Path.Combine(path,"plugin.json"),JsonSerializer.Serialize(manifest));
+        }
+        public async Task<PluginHost> Load()
+        {
+            var host=new PluginHost(Options,new PluginStateStore(Options),new PluginSettingsStore(Options));
+            await host.LoadAsync();
+            return host;
+        }
+        public void Dispose(){ try { if(Directory.Exists(Root)) Directory.Delete(Root,true); } catch(IOException) { } catch(UnauthorizedAccessException) { } }
+    }
+
+    private static async Task Denied(Func<Task> f)
+    {
+        bool denied=false;
+        try {await f();} catch(PluginException){denied=true;}
+        await Assert.That(denied).IsTrue();
+    }
+
+    private sealed class Clock : TimeProvider
+    {
+        public DateTimeOffset Now {get;set;}=DateTimeOffset.Parse("2027-01-01T00:00:00Z");
+        public override DateTimeOffset GetUtcNow()=>Now;
+    }
+
+    [Test]
+    public async Task Actual_Assembly_Registers_All_Contracts_And_Filters_Subtitles()
+    {
+        using var f=new Fixture(); await using var host=await f.Load();
+        await Assert.That(host.Find("sample.offline-capabilities")!.Status).IsEqualTo(PluginRuntimeStatus.Loaded);
+        await Assert.That(host.Find("sample.offline-capabilities")!.Capabilities.All(c=>c.Implemented)).IsTrue();
+        await Assert.That(host.TryGetSubtitleProvider("offline",out var p)).IsTrue();
+        await Assert.That(host.TryGetDownloadProvider("offline",out _)).IsTrue();
+        await Assert.That(host.TryGetPreviewProvider("offline",out _)).IsTrue();
+        await Assert.That(host.TryGetNotificationProvider("offline",out _)).IsTrue();
+        await Assert.That(host.TryGetEventProvider("offline",out _)).IsTrue();
+        var r=new SubtitleSearchRequest("work","episode-1","Synthetic title","en",1,1);
+        var candidates=await p.SearchAsync("default",r);
+        await Assert.That(candidates.Candidates.Count).IsEqualTo(1);
+        var result=await p.DownloadAsync("default",new(r,candidates.Candidates.Single(),1024));
+        await Assert.That(Encoding.UTF8.GetString(result.Content.Span).Contains("Synthetic subtitle")).IsTrue();
+        await Denied(()=>p.DownloadAsync("default",new(r,candidates.Candidates.Single() with {Episode=2},1024)));
+    }
+
+    [Test]
+    public async Task Preview_Requires_Authorization_Readonly_Stream_And_Fallback()
+    {
+        using var f=new Fixture(); await using var host=await f.Load();
+        host.TryGetPreviewProvider("offline",out var p);
+        var opens=0; var checks=0; var data=Encoding.UTF8.GetBytes("Synthetic preview");
+        AuthorizedPreviewSource source=new("txt",data.Length,_=>ValueTask.FromResult(++checks<4),_=>{opens++;return Task.FromResult<Stream>(new MemoryStream(data));});
+        var result=await p.CreatePreviewAsync("default",source,1000);
+        await Assert.That(result.Outcome).IsEqualTo(PreviewOutcome.Rendered);
+        await Assert.That(opens).IsEqualTo(1);
+        var missing=await p.CreatePreviewAsync("default",source with {Extension="zip",CheckAccess=_=>ValueTask.FromResult(true)},1000);
+        await Assert.That(missing.Outcome).IsEqualTo(PreviewOutcome.Unsupported);
+        await Assert.That(opens).IsEqualTo(1);
+        checks=1;
+        await Denied(()=>p.CreatePreviewAsync("default",source,1000));
+        await Assert.That(opens).IsEqualTo(2);
+        await Denied(()=>p.CreatePreviewAsync("default",source with {CheckAccess=_=>ValueTask.FromResult(true)},2));
+    }
+
+    [Test]
+    public async Task Download_Receipt_Replays_And_Lost_Submit_Is_Reconciled_Without_Resubmission()
+    {
+        using var f=new Fixture(); await using var host=await f.Load();
+        var runtime=new PluginWorkflowRuntime(host);
+        var request=new DownloadSubmitRequest("operation","synthetic:lost","stage-grant");
+        var first=await runtime.SubmitDownloadAsync("offline","default",request);
+        await Assert.That(first.State).IsEqualTo(PluginOperationState.Unknown);
+        var recovered=await runtime.RecoverDownloadAsync("offline","default",request);
+        await Assert.That(recovered.State).IsEqualTo(DownloadState.Completed);
+        var replay=await new PluginWorkflowRuntime(host).SubmitDownloadAsync("offline","default",request);
+        await Assert.That(replay.State).IsEqualTo(PluginOperationState.Completed);
+        await Assert.That(replay.Attempts).IsEqualTo(1);
+        await runtime.VerifyDownloadArtifactAsync("offline","default",request,recovered.Artifacts!.Single());
+        await using var stream=await runtime.OpenDownloadArtifactAsync("offline","default",request,recovered.Artifacts!.Single(),1,2);
+        using var output=new MemoryStream(); await stream.CopyToAsync(output);
+        await Assert.That(Convert.ToHexString(output.ToArray())).IsEqualTo("0203");
+        await Denied(()=>runtime.SubmitDownloadAsync("offline","default",request with {Source="synthetic:other"}));
+        var cancelled=await runtime.CancelDownloadAsync("offline","default",request,"cancel-1");
+        await Assert.That(cancelled.State).IsEqualTo(PluginOperationState.Completed);
+        await Denied(()=>runtime.CancelDownloadAsync("offline","default",request,"cancel-2"));
+        var invalid=new DownloadSubmitRequest("invalid","synthetic:invalid","stage-grant");
+        await runtime.SubmitDownloadAsync("offline","default",invalid);
+        await Denied(()=>runtime.RecoverDownloadAsync("offline","default",invalid));
+        string journal=string.Join("",Directory.EnumerateFiles(Path.Combine(f.Options.DataDirectory,"workflow-journal"),"*.json",SearchOption.AllDirectories).Select(File.ReadAllText));
+        await Assert.That(journal.Contains("synthetic:lost")).IsFalse();
+    }
+
+    [Test]
+    public async Task Notifications_Retry_Just_Confirmed_Failure_And_Replay_Persisted_Receipt()
+    {
+        using var f=new Fixture(); var clock=new Clock();
+        var r=new NotificationRequest("retry",NotificationTopic.ScanCompleted,1);
+        var unknown=new NotificationRequest("unknown",NotificationTopic.TaskFailed,2);
+        await using(var host=await f.Load())
+        {
+            var runtime=new PluginWorkflowRuntime(host,clock);
+            var initial=await runtime.DeliverNotificationAsync("offline","default",r);
+            await Assert.That(initial.State).IsEqualTo(PluginOperationState.RetryLater);
+            var early=await runtime.DeliverNotificationAsync("offline","default",r);
+            await Assert.That(early.Attempts).IsEqualTo(1);
+            clock.Now+=TimeSpan.FromSeconds(3);
+            var done=await runtime.DeliverNotificationAsync("offline","default",r);
+            await Assert.That(done.State).IsEqualTo(PluginOperationState.Completed);
+            await Assert.That(done.Attempts).IsEqualTo(2);
+            var u=await runtime.DeliverNotificationAsync("offline","default",unknown);
+            await Assert.That(u.State).IsEqualTo(PluginOperationState.Unknown);
+        }
+        await using var fresh=await f.Load();
+        var next=new PluginWorkflowRuntime(fresh,clock);
+        await Assert.That((await next.DeliverNotificationAsync("offline","default",r)).Attempts).IsEqualTo(2);
+        await Assert.That((await next.DeliverNotificationAsync("offline","default",unknown)).Attempts).IsEqualTo(1);
+        await Denied(()=>next.DeliverNotificationAsync("offline","default",r with {Count=2}));
+    }
+
+    [Test]
+    public async Task Event_Proposals_Durable_And_Causation_Loop_Rejected()
+    {
+        using var f=new Fixture(); var clock=new Clock(); await using var host=await f.Load();
+        var runtime=new PluginWorkflowRuntime(host,clock);
+        var e=new PluginEvent("event-1",PluginEventType.ScanCompleted,1,clock.Now,"resource-1",null,1,"correlation",null);
+        runtime.RecordEvent(e); runtime.RecordEvent(e);
+        await Assert.That(runtime.ListEvents().Count).IsEqualTo(1);
+        var received=await runtime.DeliverEventAsync("offline","default",e.EventId);
+        await Assert.That(received.State).IsEqualTo(PluginOperationState.Completed);
+        await Assert.That(received.Receipt!.Actions.Single().SubjectId).IsEqualTo("resource-1");
+        var next=new PluginWorkflowRuntime(host,clock);
+        await Assert.That(next.FindEvent(e.EventId)).IsEqualTo(e);
+        await Assert.That((await next.DeliverEventAsync("offline","default",e.EventId)).Attempts).IsEqualTo(1);
+        await Denied(()=>Task.FromResult(next.RecordEvent(e with {EventId="event-2",CausationId=e.EventId})));
+        await Denied(()=>Task.FromResult(next.RecordEvent(e with {Revision=2})));
+    }
+    [Test]
+    public async Task Settings_Protection_Atomic_Migration_And_Scope_Binding()
+    {
+        using var f=new Fixture();
+        var store=new PluginSettingsStore(f.Options);
+        var path=Path.Combine(f.Options.DataDirectory,"settings","sample.offline-capabilities","default.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var raw="""{"revision":7,"values":{"token":"test-only-secret"}}""";
+        File.WriteAllText(path,raw);
+        await Assert.That(store.GetSnapshot("sample.offline-capabilities","default").Revision).IsEqualTo(7L);
+        var ciphertext=File.ReadAllText(path);
+        await Assert.That(ciphertext.Contains("test-only-secret")).IsFalse();
+        await Assert.That(ciphertext.Contains("schemaVersion")).IsTrue();
+        await Assert.That(new PluginSettingsStore(f.Options).GetRawValues("sample.offline-capabilities","default")["token"]).IsEqualTo("test-only-secret");
+        var copy=Path.Combine(Path.GetDirectoryName(path)!,"another.json");
+        File.WriteAllText(copy,ciphertext);
+        bool denied=false;
+        try {store.GetRawValues("sample.offline-capabilities","another");}
+        catch(PluginHostException ex) when(ex.Code==PluginHostErrorCode.Unavailable){denied=true;}
+        await Assert.That(denied).IsTrue();
+        await Assert.That(File.ReadAllText(copy)).IsEqualTo(ciphertext);
+    }
+    [Test]
+    public async Task Pending_Install_Recovers_Both_Move_Boundaries_With_Atomic_Receipt()
+    {
+        using var f=new Fixture();
+        var store=new PluginStateStore(f.Options);
+        foreach(var afterMove in new[]{false,true})
+        {
+            var id=afterMove?"sample.crash-postmove":"sample.crash-premove";
+            var stagingName=".staging-"+Guid.NewGuid().ToString("N");
+            var package=Path.Combine(f.Options.DataDirectory,"packages",id);
+            var staging=Path.Combine(package,stagingName);
+            var final=Path.Combine(package,"1.0.0");
+            Directory.CreateDirectory(staging);
+            File.WriteAllText(Path.Combine(staging,"fixture.txt"),"synthetic-package");
+            var receipt=new PluginReceiptRecord{RequestId="request-"+id,Action="install.confirm",Fingerprint="fingerprint",ResultJson="{\"accepted\":true}"};
+            store.BeginPendingInstall(new(id,"1.0.0",stagingName,PluginStateStore.HashPackageTree(staging,f.Options),null,
+                new PluginStateEntry{Enabled=true,DesiredVersion="1.0.0",PendingVersion="1.0.0"},receipt));
+            if(afterMove) Directory.Move(staging,final);
+            var persisted=new PluginStateStore(f.Options);
+            var result=persisted.RecoverPendingLifecycle();
+            await Assert.That(result.PendingInstall).IsNull();
+            await Assert.That(result.Plugins[id].DesiredVersion).IsEqualTo("1.0.0");
+            await Assert.That(Directory.Exists(final)).IsTrue();
+            await Assert.That(new PluginReceiptStore(f.Options).TryReplay(receipt.RequestId,receipt.Fingerprint)).IsEqualTo(receipt.ResultJson);
+        }
+    }
+
+    [Test]
+    public async Task Pending_Install_Rejects_Changed_Extracted_Bytes_Without_State_Or_Receipt()
+    {
+        using var f=new Fixture();
+        var store=new PluginStateStore(f.Options);
+        var id="sample.crash-invalid";
+        var stagingName=".staging-"+Guid.NewGuid().ToString("N");
+        var staging=Path.Combine(f.Options.DataDirectory,"packages",id,stagingName);
+        Directory.CreateDirectory(staging);
+        var file=Path.Combine(staging,"fixture.txt");
+        File.WriteAllText(file,"synthetic-package");
+        var receipt=new PluginReceiptRecord{RequestId="request-invalid",Action="install.confirm",Fingerprint="fingerprint",ResultJson="{}"};
+        store.BeginPendingInstall(new(id,"1.0.0",stagingName,PluginStateStore.HashPackageTree(staging,f.Options),null,
+            new PluginStateEntry{Enabled=true,DesiredVersion="1.0.0",PendingVersion="1.0.0"},receipt));
+        File.WriteAllText(file,"modified-package");
+        bool denied=false;
+        try {new PluginStateStore(f.Options).RecoverPendingLifecycle();}
+        catch(PluginHostException ex) when(ex.Code==PluginHostErrorCode.Unavailable){denied=true;}
+        await Assert.That(denied).IsTrue();
+        var state=store.Load();
+        await Assert.That(state.PendingInstall is not null).IsTrue();
+        await Assert.That(state.Plugins.ContainsKey(id)).IsFalse();
+        await Assert.That(state.LifecycleReceipts.ContainsKey(receipt.RequestId)).IsFalse();
+        await Assert.That(File.ReadAllText(file)).IsEqualTo("modified-package");
+    }
+    [Test]
+    public async Task Legacy_Pending_Deletion_Migration_Preserves_Exact_Evidence_And_Never_Deletes_Reinstalled()
+    {
+        using var f=new Fixture();
+        var store=new PluginStateStore(f.Options);
+        var root=Path.Combine(f.Options.DataDirectory,"packages");
+        var removed="sample.legacy-removed"; var active="sample.legacy-active";
+        var stale=Path.Combine(root,removed); var live=Path.Combine(root,active);
+        Directory.CreateDirectory(stale);Directory.CreateDirectory(live);
+        File.WriteAllText(Path.Combine(stale,"old.txt"),"stale");
+        File.WriteAllText(Path.Combine(live,"safe.txt"),"active");
+        store.Mutate(s=>s.Plugins.Add(active,new PluginStateEntry{Enabled=true,DesiredVersion="1.0.0"}));
+        var legacy=Path.Combine(f.Options.DataDirectory,"pending-deletions.txt");
+        var bytes=Encoding.UTF8.GetBytes("packages/"+removed+"\npackages/"+active+"\n../outside\n");
+        File.WriteAllBytes(legacy,bytes);
+        var state=store.RecoverPendingLifecycle();
+        var digest=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes));
+        var archive=Path.Combine(f.Options.DataDirectory,"pending-deletions.legacy."+digest+".txt");
+        await Assert.That(File.Exists(legacy)).IsFalse();
+        await Assert.That(Convert.ToHexString(File.ReadAllBytes(archive))).IsEqualTo(Convert.ToHexString(bytes));
+        await Assert.That(state.LegacyDeletionMigrations[digest].RejectedLines).IsEqualTo(1);
+        await Assert.That(state.LegacyDeletionMigrations[digest].ActiveLines).IsEqualTo(1);
+        await Assert.That(Directory.Exists(stale)).IsFalse();
+        await Assert.That(File.Exists(Path.Combine(live,"safe.txt"))).IsTrue();
+        // Simulate restored old queue and reinstalled plugin. The same approved
+        // migration fingerprint is replayed, not a new delete authorization.
+        Directory.CreateDirectory(stale);File.WriteAllText(Path.Combine(stale,"new.txt"),"reinstalled");
+        store.Mutate(s=>s.Plugins.Add(removed,new PluginStateEntry{Enabled=true,DesiredVersion="2.0.0"}));
+        File.WriteAllBytes(legacy,bytes);
+        var recovered=new PluginStateStore(f.Options).RecoverPendingLifecycle();
+        await Assert.That(recovered.LegacyDeletionMigrations.Count).IsEqualTo(1);
+        await Assert.That(File.Exists(Path.Combine(stale,"new.txt"))).IsTrue();
+    }
+
+    [Test]
+    public async Task Notification_Frequency_Is_Persisted_Per_Scope_And_Replays_Not_Charged()
+    {
+        using var f=new Fixture();await using var host=await f.Load();var clock=new Clock();
+        var runtime=new PluginWorkflowRuntime(host,clock);
+        for(var i=0;i<30;i++)
+            await Assert.That((await runtime.DeliverNotificationAsync("offline","default",new("message-"+i,NotificationTopic.TaskFailed,1))).State).IsEqualTo(PluginOperationState.Completed);
+        var fresh=new PluginWorkflowRuntime(host,clock);
+        await Denied(()=>fresh.DeliverNotificationAsync("offline","default",new("message-30",NotificationTopic.TaskFailed,1)));
+        await Assert.That((await fresh.DeliverNotificationAsync("offline","default",new("message-0",NotificationTopic.TaskFailed,1))).Attempts).IsEqualTo(1);
+        clock.Now+=TimeSpan.FromMinutes(2);
+        await Assert.That((await fresh.DeliverNotificationAsync("offline","default",new("message-30",NotificationTopic.TaskFailed,1))).State).IsEqualTo(PluginOperationState.Completed);
+    }
+
+    [Test]
+    public async Task Disabled_Extra_Provider_Rejects_Retained_Reference()
+    {
+        using var f=new Fixture(); await using var host=await f.Load();
+        host.TryGetSubtitleProvider("offline",out var retained);
+        var state=new PluginStateStore(f.Options);
+        var installer=new PluginInstaller(host,state,new PluginReceiptStore(f.Options));
+        var preview=installer.PreviewAction("sample.offline-capabilities","disable");
+        installer.ConfirmAction(preview.PreviewId,"disable-extra");
+        await Assert.That(host.TryGetSubtitleProvider("offline",out _)).IsFalse();
+        await Denied(()=>retained.SearchAsync("default",new("work","unit","Synthetic","en")));
+    }
+}

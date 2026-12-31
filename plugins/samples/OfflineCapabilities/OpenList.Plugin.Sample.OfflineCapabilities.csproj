@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../src/OpenList.Plugin.Subtitle/OpenList.Plugin.Subtitle.csproj" />
+    <ProjectReference Include="../../../src/OpenList.Plugin.Download/OpenList.Plugin.Download.csproj" />
+    <ProjectReference Include="../../../src/OpenList.Plugin.Preview/OpenList.Plugin.Preview.csproj" />
+    <ProjectReference Include="../../../src/OpenList.Plugin.Notification/OpenList.Plugin.Notification.csproj" />
+    <ProjectReference Include="../../../src/OpenList.Plugin.Event/OpenList.Plugin.Event.csproj" />
+  </ItemGroup>
+</Project>

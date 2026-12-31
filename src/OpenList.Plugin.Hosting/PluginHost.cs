@@ -216,7 +216,7 @@ public sealed partial class PluginHost : IAsyncDisposable
             // Never process pending deletions or revive previously disabled
             // packages when the state ledger cannot be read.
             PluginStateDocument state;
-            try { state = _stateStore.Load(); }
+            try { state = _stateStore.RecoverPendingLifecycle(); }
             catch (PluginHostException)
             {
                 _diagnostics.Add(new PluginDiagnostic("state.unavailable", "插件状态记录不可读取，插件保持停用；修复记录后重启。"));
@@ -224,7 +224,7 @@ public sealed partial class PluginHost : IAsyncDisposable
                 return;
             }
 
-            PluginPendingDeletions.Process(_options, state);
+            // Legacy pending deletion evidence is now migrated by the state ledger recovery.
             var packages = DiscoverPackages(state, _diagnostics);
 
             // 预装插件优先按 ID 分组；外部安装包按状态指向的版本。
@@ -306,6 +306,7 @@ public sealed partial class PluginHost : IAsyncDisposable
                                  result.Loaded.Instance is IScraperPlugin scraper)
                             _scraperProviders[cap.ProviderId] =
                                 new PluginScraperProvider(this, scraper, result.Loaded.Descriptor, cap.ProviderId);
+                        else RegisterExtra(cap, result.Loaded);
                     }
 
                     _pending.Add(result.Loaded.Descriptor);
@@ -406,6 +407,8 @@ public sealed partial class PluginHost : IAsyncDisposable
                 .Where(c => c.Type.Equals(PluginSdk.StorageCapability, StringComparison.OrdinalIgnoreCase)).ToList();
             var declaredScraper = manifest.Capabilities
                 .Where(c => c.Type.Equals(PluginSdk.ScraperCapability, StringComparison.OrdinalIgnoreCase)).ToList();
+            if (CheckExtraImplementation(manifest, instance) is { } extraError)
+                return (null, PluginRuntimeStatus.LoadError, extraError.Code, extraError.Message);
             var implementsStorage = instance is IStoragePlugin;
             var implementsScraper = instance is IScraperPlugin;
             if (declaredStorage.Count > 0 && !implementsStorage)
@@ -420,6 +423,9 @@ public sealed partial class PluginHost : IAsyncDisposable
             // 重复能力提供方只阻止后注册的插件。
             foreach (var cap in manifest.Capabilities)
             {
+                if (RegisteredExtraOwner(cap.Type, cap.ProviderId) is { } owner)
+                    return (null, PluginRuntimeStatus.DuplicateProvider, "provider.duplicate",
+                        $"{cap.Type}/{cap.ProviderId} already belongs to {owner}.");
                 if (cap.Type.Equals(PluginSdk.StorageCapability, StringComparison.OrdinalIgnoreCase) &&
                     _storageProviders.ContainsKey(cap.ProviderId))
                     return (null, PluginRuntimeStatus.DuplicateProvider, "provider.duplicate",
@@ -927,19 +933,9 @@ public sealed partial class PluginHost : IAsyncDisposable
         return result;
     }
 
-    internal string Sanitize(string? message, params string?[] directories)
-    {
-        if (string.IsNullOrWhiteSpace(message)) return "插件执行失败。";
-        var text = message.Replace("\r", " ").Replace("\n", " ").Trim();
-        foreach (var dir in directories.Where(d => !string.IsNullOrWhiteSpace(d)).Append(_options.DataDirectory)
-                     .Append(_options.PreinstalledDirectory).Append(AppContext.BaseDirectory))
-        {
-            if (string.IsNullOrWhiteSpace(dir)) continue;
-            text = text.Replace(dir!, "<plugin>", StringComparison.OrdinalIgnoreCase);
-        }
-        return text.Length > 300 ? text[..300] + "…" : text;
-    }
-
+    // Untrusted plugin messages cannot be reliably redacted by pattern matching.
+    internal string Sanitize(string? message, params string?[] directories) =>
+        "Plugin operation failed; provider details are not disclosed.";
     public async ValueTask DisposeAsync()
     {
         Interlocked.Exchange(ref _dispatchDisposed, 1);
@@ -951,6 +947,7 @@ public sealed partial class PluginHost : IAsyncDisposable
         _loaded.Clear();
         _storageProviders.Clear();
         _scraperProviders.Clear();
+        _extraProviders.Clear();
         await Task.CompletedTask;
     }
 
@@ -964,16 +961,16 @@ public sealed partial class PluginHost : IAsyncDisposable
     private sealed class PluginHostServices(ILoggerFactory factory, string pluginId, TimeProvider time) : IPluginHostServices
     {
         public IPluginLogger CreateLogger(string category)
-            => new PluginLogger(factory.CreateLogger("OpenList.Plugins." + pluginId + "." + category));
+            => new PluginLogger(factory.CreateLogger("OpenList.Plugins." + pluginId));
 
         public TimeProvider Time { get; } = time;
     }
 
     private sealed class PluginLogger(ILogger logger) : IPluginLogger
     {
-        public void Debug(string message, Exception? exception = null) => logger.LogDebug(exception, "{Message}", message);
-        public void Information(string message, Exception? exception = null) => logger.LogInformation(exception, "{Message}", message);
-        public void Warning(string message, Exception? exception = null) => logger.LogWarning(exception, "{Message}", message);
-        public void Error(string message, Exception? exception = null) => logger.LogError(exception, "{Message}", message);
+        public void Debug(string message, Exception? exception = null) => logger.LogDebug("Plugin reported a debug event; details withheld.");
+        public void Information(string message, Exception? exception = null) => logger.LogInformation("Plugin reported a information event; details withheld.");
+        public void Warning(string message, Exception? exception = null) => logger.LogWarning("Plugin reported a warning event; details withheld.");
+        public void Error(string message, Exception? exception = null) => logger.LogError("Plugin reported a error event; details withheld.");
     }
 }

@@ -6,7 +6,7 @@ namespace OpenList.Plugin.Abstractions;
 public static class PluginSdk
 {
     /// <summary>当前宿主实现的公共 SDK 版本。</summary>
-    public const string Version = "1.0.0";
+    public const string Version = "1.1.0";
 
     /// <summary>首期发布的云盘能力类型名。</summary>
     public const string StorageCapability = "storage";
@@ -16,7 +16,13 @@ public static class PluginSdk
 
     /// <summary>后续阶段的能力类型名（宿主保留，暂不发布契约）。</summary>
     public static readonly IReadOnlyList<string> ReservedCapabilities =
-        ["subtitle", "download", "preview", "notification", "event"];
+        [];
+
+    public const string SubtitleCapability = "subtitle";
+    public const string DownloadCapability = "download";
+    public const string PreviewCapability = "preview";
+    public const string NotificationCapability = "notification";
+    public const string EventCapability = "event";
 }
 
 /// <summary>

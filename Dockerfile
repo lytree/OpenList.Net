@@ -61,6 +61,11 @@ COPY src/OpenList.Plugin.Abstractions/OpenList.Plugin.Abstractions.csproj src/Op
 COPY src/OpenList.Plugin.Storage/OpenList.Plugin.Storage.csproj src/OpenList.Plugin.Storage/
 COPY src/OpenList.Plugin.Scraper/OpenList.Plugin.Scraper.csproj src/OpenList.Plugin.Scraper/
 COPY src/OpenList.Plugin.Hosting/OpenList.Plugin.Hosting.csproj src/OpenList.Plugin.Hosting/
+COPY src/OpenList.Plugin.Subtitle/OpenList.Plugin.Subtitle.csproj src/OpenList.Plugin.Subtitle/
+COPY src/OpenList.Plugin.Download/OpenList.Plugin.Download.csproj src/OpenList.Plugin.Download/
+COPY src/OpenList.Plugin.Preview/OpenList.Plugin.Preview.csproj src/OpenList.Plugin.Preview/
+COPY src/OpenList.Plugin.Notification/OpenList.Plugin.Notification.csproj src/OpenList.Plugin.Notification/
+COPY src/OpenList.Plugin.Event/OpenList.Plugin.Event.csproj src/OpenList.Plugin.Event/
 COPY plugins/official/ReadOnlyStorage/OpenList.Plugin.Official.ReadOnlyStorage.csproj plugins/official/ReadOnlyStorage/
 COPY plugins/official/OfflineScraper/OpenList.Plugin.Official.OfflineScraper.csproj plugins/official/OfflineScraper/
 RUN dotnet restore src/OpenList.Server/OpenList.Server.csproj

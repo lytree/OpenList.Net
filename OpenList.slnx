@@ -14,10 +14,16 @@
     <Project Path="src/OpenList.Plugin.Storage/OpenList.Plugin.Storage.csproj" />
     <Project Path="src/OpenList.Plugin.Scraper/OpenList.Plugin.Scraper.csproj" />
     <Project Path="src/OpenList.Plugin.Hosting/OpenList.Plugin.Hosting.csproj" />
+    <Project Path="src/OpenList.Plugin.Subtitle/OpenList.Plugin.Subtitle.csproj" />
+    <Project Path="src/OpenList.Plugin.Download/OpenList.Plugin.Download.csproj" />
+    <Project Path="src/OpenList.Plugin.Preview/OpenList.Plugin.Preview.csproj" />
+    <Project Path="src/OpenList.Plugin.Notification/OpenList.Plugin.Notification.csproj" />
+    <Project Path="src/OpenList.Plugin.Event/OpenList.Plugin.Event.csproj" />
   </Folder>
   <Folder Name="/plugins/">
     <Project Path="plugins/official/ReadOnlyStorage/OpenList.Plugin.Official.ReadOnlyStorage.csproj" />
     <Project Path="plugins/official/OfflineScraper/OpenList.Plugin.Official.OfflineScraper.csproj" />
+    <Project Path="plugins/samples/OfflineCapabilities/OpenList.Plugin.Sample.OfflineCapabilities.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/OpenList.Tests/OpenList.Tests.csproj" />

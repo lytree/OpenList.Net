@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Security.Cryptography;
+using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using OpenList.Plugin.Abstractions;
@@ -68,12 +70,16 @@ public sealed class PluginSettingsStore
         public Dictionary<string, string?> Values { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     }
 
-    private readonly SemaphoreSlim _gate = new(1, 1);
+    private static readonly ConcurrentDictionary<string, SemaphoreSlim> Gates = new(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+    private readonly SemaphoreSlim _gate;
+    private readonly PluginSettingsProtection _protection;
     private readonly string _root;
 
     public PluginSettingsStore(PluginHostOptions options)
     {
-        _root = Path.Combine(options.DataDirectory, "settings");
+        _root = Path.GetFullPath(Path.Combine(options.DataDirectory, "settings"));
+        _gate = Gates.GetOrAdd(_root, _ => new SemaphoreSlim(1,1));
+        _protection = new PluginSettingsProtection(options);
     }
 
     public static string NormalizeInstanceId(string? instanceId)
@@ -85,6 +91,7 @@ public sealed class PluginSettingsStore
         await _gate.WaitAsync(ct);
         try
         {
+            using var diskGate=EnterDiskGate();
             var stored = ReadUnlocked(file);
             return new PluginSettingsSnapshot
             {
@@ -105,6 +112,7 @@ public sealed class PluginSettingsStore
         _gate.Wait();
         try
         {
+            using var diskGate=EnterDiskGate();
             return new Dictionary<string, string?>(ReadUnlocked(file).Values, StringComparer.OrdinalIgnoreCase);
         }
         finally
@@ -119,6 +127,7 @@ public sealed class PluginSettingsStore
         _gate.Wait();
         try
         {
+            using var diskGate=EnterDiskGate();
             var stored = ReadUnlocked(file);
             return new PluginSettingsSnapshot
             {
@@ -135,6 +144,7 @@ public sealed class PluginSettingsStore
         _gate.Wait();
         try
         {
+            using var diskGate=EnterDiskGate();
             return ReadUnlocked(file).Revision;
         }
         finally
@@ -172,6 +182,7 @@ public sealed class PluginSettingsStore
         try
         {
             var file = GetPath(pluginId, normalizedInstance);
+            using var diskGate=EnterDiskGate();
             var stored = ReadUnlocked(file);
             if (expectedRevision != stored.Revision)
                 throw new PluginHostException(PluginHostErrorCode.Conflict, "配置已被修改，请刷新后重试。");
@@ -347,29 +358,97 @@ public sealed class PluginSettingsStore
         return Path.Combine(_root, pluginId, instanceId + ".json");
     }
 
-    private static StoredSettings ReadUnlocked(string file)
+    private string Scope(string file)
+    { var relative=Path.GetRelativePath(_root,file).Replace((char)92,(char)47); return OperatingSystem.IsWindows() ? relative.ToUpperInvariant():relative; }
+
+    private static bool IsLink(string path)
+    {
+        try {return (File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0;}
+        catch(FileNotFoundException){return false;}
+        catch(DirectoryNotFoundException){return false;}
+    }
+    private void RequireTrusted(string file)
+    {
+        if(IsLink(_root)||IsLink(Path.GetDirectoryName(file)!)||IsLink(file))
+            throw new PluginHostException(PluginHostErrorCode.Unavailable,"Plugin settings path is not trusted.");
+    }
+    private FileStream EnterDiskGate()
+    {
+        if(IsLink(_root)) throw new PluginHostException(PluginHostErrorCode.Unavailable,"Plugin settings path is not trusted.");
+        Directory.CreateDirectory(_root);
+        var path=Path.Combine(_root,"settings.lock");
+        for(var i=0;i<100;i++)
+        {
+            try
+            {
+                if(IsLink(path)) throw new PluginHostException(PluginHostErrorCode.Unavailable,"Plugin settings lock is not trusted.");
+                return new FileStream(path,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);
+            }
+            catch(IOException) when(i<99){Thread.Sleep(20);}
+            catch(IOException){break;}
+            catch(UnauthorizedAccessException){break;}
+        }
+        throw new PluginHostException(PluginHostErrorCode.Unavailable,"Plugin settings are locked.");
+    }
+    private StoredSettings ReadUnlocked(string file)
     {
         try
         {
+            RequireTrusted(file);
             if (!File.Exists(file)) return new StoredSettings();
+            if (new FileInfo(file).Length > 16*1024*1024) throw new JsonException();
             var json = File.ReadAllText(file);
-            var stored = JsonSerializer.Deserialize<StoredSettings>(json, Json);
-            if (stored?.Values is null || stored.Revision < 0)
-                throw new JsonException("Invalid settings snapshot.");
-            stored.Values = new Dictionary<string, string?>(stored.Values, StringComparer.OrdinalIgnoreCase);
-            return stored;
+            using var document=JsonDocument.Parse(json);
+            var encrypted=document.RootElement.TryGetProperty("schemaVersion",out _);
+            byte[]? clear=null;
+            StoredSettings? stored;
+            try
+            {
+                if(encrypted)
+                {
+                    clear=_protection.Decrypt(json,Scope(file));
+                    using var payload=JsonDocument.Parse(clear);
+                    if(!payload.RootElement.TryGetProperty("revision",out _) || !payload.RootElement.TryGetProperty("values",out _)) throw new JsonException();
+                    stored=JsonSerializer.Deserialize<StoredSettings>(clear,Json);
+                }
+                else
+                {
+                    // Legacy plaintext can only be migrated from its old exact shape.
+                    if(!document.RootElement.TryGetProperty("revision",out _) || !document.RootElement.TryGetProperty("values",out _)) throw new JsonException();
+                    stored=JsonSerializer.Deserialize<StoredSettings>(json,Json);
+                }
+                if(stored?.Values is null || stored.Revision<0) throw new JsonException();
+                stored.Values=new Dictionary<string,string?>(stored.Values,StringComparer.OrdinalIgnoreCase);
+                if(!encrypted) WriteUnlocked(file,stored);
+                return stored;
+            }
+            finally {if(clear is not null) CryptographicOperations.ZeroMemory(clear);}
         }
-        catch (Exception ex) when (ex is JsonException or IOException or ArgumentException or UnauthorizedAccessException)
+        catch(Exception ex) when(ex is JsonException or IOException or ArgumentException or UnauthorizedAccessException or CryptographicException or FormatException)
         {
-            throw new PluginHostException(PluginHostErrorCode.Unavailable, "插件配置记录不可读取；原文件保留，请先修复。");
+            throw new PluginHostException(PluginHostErrorCode.Unavailable,"Plugin settings are unavailable; preserve the original and recovery key.");
         }
     }
 
-    private static void WriteUnlocked(string file, StoredSettings stored)
+    private void WriteUnlocked(string file, StoredSettings stored)
     {
+        RequireTrusted(file);
         Directory.CreateDirectory(Path.GetDirectoryName(file)!);
         var temp = file + ".tmp-" + Guid.NewGuid().ToString("N");
-        File.WriteAllText(temp, JsonSerializer.Serialize(stored, Json));
-        File.Move(temp, file, overwrite: true);
+        try
+        {
+            var envelope=_protection.Encrypt(JsonSerializer.SerializeToUtf8Bytes(stored,Json),Scope(file));
+            using(var sink=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+            {
+                var bytes=System.Text.Encoding.UTF8.GetBytes(envelope);
+                sink.Write(bytes); sink.Flush(true);
+            }
+            File.Move(temp,file,overwrite:true);
+        }
+        catch(Exception ex) when(ex is IOException or ArgumentException or UnauthorizedAccessException or CryptographicException)
+        {
+            throw new PluginHostException(PluginHostErrorCode.Unavailable,"Plugin settings could not be protected.");
+        }
+        finally {if(File.Exists(temp))File.Delete(temp);}
     }
 }

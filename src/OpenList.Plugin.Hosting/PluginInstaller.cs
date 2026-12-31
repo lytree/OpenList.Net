@@ -181,6 +181,7 @@ public sealed class PluginInstaller
             throw new PluginHostException(PluginHostErrorCode.NotFound, "安装预检不存在或已使用，请重新上传插件包。");
         ValidateRequestId(requestId);
         var fingerprint = "install:" + previewId + ":" + actor;
+        _stateStore.RecoverPendingLifecycle();
         if (!string.IsNullOrWhiteSpace(requestId))
         {
             var replay = _receipts.TryReplay(requestId, fingerprint);
@@ -230,54 +231,48 @@ public sealed class PluginInstaller
             throw new PluginHostException(PluginHostErrorCode.Conflict, $"版本 {manifest.Version} 已安装。");
 
         var staging = Path.Combine(packagesDir, ".staging-" + Guid.NewGuid().ToString("N"));
+        var prepared = false;
+        PluginInstallConfirmation result;
         try
         {
             await PluginPackageInspector.ExtractAsync(zipPath, staging, _options, ct);
             if (!string.Equals(await PluginPackageInspector.ComputeSha256Async(zipPath, ct),
                 preview.PackageSha256, StringComparison.OrdinalIgnoreCase))
-                throw new PluginHostException(PluginHostErrorCode.Conflict, "展开期间插件包内容已改变，请重新预检。");
-            Directory.Move(staging, finalDir);
+                throw new PluginHostException(PluginHostErrorCode.Conflict, "Reviewed package bytes changed.");
+            var current = _stateStore.Load();
+            if(current.PendingRemovals.Contains(manifest.Id))
+                throw new PluginHostException(PluginHostErrorCode.Conflict,"Complete pending uninstall cleanup before installing.");
+            current.Plugins.TryGetValue(manifest.Id,out var prior);
+            var priorDesired = prior?.DesiredVersion ?? prior?.ActiveVersion;
+            var previous = priorDesired is not null && !string.Equals(priorDesired, manifest.Version, StringComparison.OrdinalIgnoreCase)
+                && Directory.Exists(Path.Combine(packagesDir, priorDesired))
+                ? priorDesired : prior?.PreviousVersion;
+            var next = new PluginStateEntry
+            {
+                Enabled = true, DesiredVersion = manifest.Version, PendingVersion = manifest.Version,
+                ActiveVersion = prior?.ActiveVersion,
+                PreviousVersion = previous is not null && !string.Equals(previous,manifest.Version,StringComparison.OrdinalIgnoreCase)
+                    ? previous : prior?.PreviousVersion
+            };
+            result = new PluginInstallConfirmation
+            {
+                RequestId = requestId ?? string.Empty, PluginId = manifest.Id, Version = manifest.Version,
+                PendingVersion = manifest.Version, PreviousVersion = previous, RequiresRestart = true,
+            };
+            var intent=new PluginPendingInstall(manifest.Id,manifest.Version,Path.GetFileName(staging),
+                PluginStateStore.HashPackageTree(staging,_options),prior,next,MakeReceipt(requestId,"install.confirm",fingerprint,result));
+            _stateStore.BeginPendingInstall(intent);
+            prepared=true;
+            _stateStore.RecoverPendingLifecycle();
         }
         catch
         {
-            TryDeleteDirectory(staging);
+            // Once an intent exists, never erase its evidence.
+            if(!prepared) TryDeleteDirectory(staging);
             throw;
         }
-
-        string? previous = null;
-        var doc = _stateStore.Mutate(state =>
-        {
-            if (!state.Plugins.TryGetValue(manifest.Id, out var entry))
-            {
-                entry = new PluginStateEntry();
-                state.Plugins[manifest.Id] = entry;
-            }
-            var priorDesired = entry.DesiredVersion ?? entry.ActiveVersion;
-            previous = priorDesired is not null && !string.Equals(priorDesired, manifest.Version, StringComparison.OrdinalIgnoreCase)
-                && Directory.Exists(Path.Combine(packagesDir, priorDesired))
-                ? priorDesired
-                : entry.PreviousVersion;
-            entry.Enabled = true;
-            entry.DesiredVersion = manifest.Version;
-            entry.PendingVersion = manifest.Version;
-            if (previous is not null && !string.Equals(previous, manifest.Version, StringComparison.OrdinalIgnoreCase))
-                entry.PreviousVersion = previous;
-        });
-        _ = doc;
         TryDelete(metaPath);
         TryDelete(zipPath);
-
-        var result = new PluginInstallConfirmation
-        {
-            RequestId = requestId ?? string.Empty,
-            PluginId = manifest.Id,
-            Version = manifest.Version,
-            PendingVersion = manifest.Version,
-            PreviousVersion = previous,
-            RequiresRestart = true,
-        };
-        if (!string.IsNullOrWhiteSpace(requestId))
-            _receipts.Record(requestId, "install.confirm", fingerprint, JsonSerializer.Serialize(result, Json));
         return result;
     }
 
@@ -396,6 +391,7 @@ public sealed class PluginInstaller
         // 预览 ID 与操作内容一一绑定（存于同一条预览记录），因此指纹只需预览 ID：
         // 预览消费后仍可按同一 requestId 重放，而同一 requestId 配不同预览视为不同内容。
         var fingerprint = "action:" + previewId + ":" + actor;
+        _stateStore.RecoverPendingLifecycle();
         if (!string.IsNullOrWhiteSpace(requestId))
         {
             var replay = _receipts.TryReplay(requestId, fingerprint);
@@ -420,11 +416,28 @@ public sealed class PluginInstaller
 
         var descriptor = _host.Find(preview.PluginId)
                          ?? throw new PluginHostException(PluginHostErrorCode.NotFound, $"插件 {preview.PluginId} 不存在。");
-        string message;
+        var message = preview.Action switch
+        {
+            "enable" => "插件已启用，重启服务后生效。",
+            "disable" => "已停用新宿主调用；已接收的调用和已打开的流可完成，设置与业务记录保留；重新启用须重启。",
+            "rollback" => $"已安排回退到版本 {preview.ToVersion}，重启服务后生效。",
+            "uninstall" => "插件已卸载，配置已保留；重启服务后不再加载。",
+            _ => throw new PluginHostException(PluginHostErrorCode.InvalidRequest,"Unsupported lifecycle action.")
+        };
+        var result = new PluginActionConfirmation
+        {
+            RequestId = requestId ?? string.Empty, PluginId = descriptor.Id, Action = preview.Action,
+            TargetVersion = preview.ToVersion, RequiresRestart = true, Message = message,
+        };
+        void Commit(Action<PluginStateDocument> action) => _stateStore.Mutate(state=>
+        {
+            action(state);
+            PluginStateStore.AddReceipt(state,MakeReceipt(requestId,"plugin."+preview.Action,fingerprint,result));
+        });
         switch (preview.Action)
         {
             case "enable":
-                _stateStore.Mutate(state =>
+                Commit(state =>
                 {
                     if (!state.Plugins.TryGetValue(descriptor.Id, out var entry))
                     {
@@ -435,11 +448,10 @@ public sealed class PluginInstaller
                     entry.DesiredVersion = preview.ToVersion;
                     entry.PendingVersion = preview.ToVersion;
                 });
-                message = "插件已启用，重启服务后生效。";
                 break;
 
             case "disable":
-                _stateStore.Mutate(state =>
+                Commit(state =>
                 {
                     if (!state.Plugins.TryGetValue(descriptor.Id, out var entry))
                     {
@@ -454,11 +466,10 @@ public sealed class PluginInstaller
                     entry.PendingVersion = null;
                 });
                 _host.QuiesceDispatch(descriptor.Id);
-                message = "已停用新宿主调用；已接收的调用和已打开的流可完成，设置与业务记录保留；重新启用须重启。";
                 break;
 
             case "rollback":
-                _stateStore.Mutate(state =>
+                Commit(state =>
                 {
                     if (!state.Plugins.TryGetValue(descriptor.Id, out var entry))
                     {
@@ -476,35 +487,26 @@ public sealed class PluginInstaller
                     if (current is not null && !string.Equals(current, preview.ToVersion, StringComparison.OrdinalIgnoreCase))
                         entry.PreviousVersion = current;
                 });
-                message = $"已安排回退到版本 {preview.ToVersion}，重启服务后生效。";
                 break;
 
             case "uninstall":
                 if (descriptor.ActiveVersion != null)
                     throw new PluginHostException(PluginHostErrorCode.Conflict, "请先停用并重启服务，避免卸载仍可能被已接收调用使用的程序集。");
-                _stateStore.Mutate(state => state.Plugins.Remove(descriptor.Id));
+                Commit(state => { state.Plugins.Remove(descriptor.Id); state.PendingRemovals.Add(descriptor.Id); });
                 _host.QuiesceDispatch(descriptor.Id);
-                TryDeleteDirectory(Path.Combine(_options.DataDirectory, "packages", descriptor.Id));
-                message = "插件已卸载，配置已保留；重启服务后不再加载。";
+                _stateStore.RecoverPendingLifecycle();
                 break;
 
             default:
                 throw new PluginHostException(PluginHostErrorCode.InvalidRequest, $"不支持的操作 {preview.Action}。");
         }
 
-        var result = new PluginActionConfirmation
-        {
-            RequestId = requestId ?? string.Empty,
-            PluginId = descriptor.Id,
-            Action = preview.Action,
-            TargetVersion = preview.ToVersion,
-            RequiresRestart = true,
-            Message = message,
-        };
-        if (!string.IsNullOrWhiteSpace(requestId))
-            _receipts.Record(requestId, "plugin." + preview.Action, fingerprint, JsonSerializer.Serialize(result, Json));
         return result;
     }
+
+    private static PluginReceiptRecord? MakeReceipt<T>(string? requestId,string action,string fingerprint,T result) =>
+        string.IsNullOrWhiteSpace(requestId)?null:new PluginReceiptRecord
+        { RequestId=requestId, Action=action, Fingerprint=fingerprint, ResultJson=JsonSerializer.Serialize(result,Json) };
 
     private void RequireCompatibleVersion(PluginDescriptor descriptor, string? version)
     {
@@ -616,6 +618,9 @@ public sealed class PluginInstaller
         // 同一清单内重复声明也会被结构校验发现；这里补充与当前已注册提供方的即时对照。
         foreach (var cap in manifest.Capabilities)
         {
+            if (_host.RegisteredExtraOwner(cap.Type, cap.ProviderId) is { } owner &&
+                !string.Equals(owner, manifest.Id, StringComparison.OrdinalIgnoreCase))
+                issues.Add(new PluginIssue("conflict.provider", $"{cap.Type}/{cap.ProviderId} already belongs to {owner}."));
             if (cap.Type.Equals(PluginSdk.StorageCapability, StringComparison.OrdinalIgnoreCase) &&
                 _host.StorageProviders.TryGetValue(cap.ProviderId, out var sp) &&
                 !string.Equals(sp.PluginId, manifest.Id, StringComparison.OrdinalIgnoreCase))

@@ -241,7 +241,7 @@ public class PluginHostTests
             TargetFramework = "net8.0",
             EntryAssembly = "../evil.dll",
             EntryType = "X.Y, Some.Assembly",
-            Capabilities = [new PluginCapabilityManifest { Type = "subtitle", ProviderId = "x", ContractVersion = "1.0", ConfigSchemaVersion = 0 }],
+            Capabilities = [new PluginCapabilityManifest { Type = "unsupported-future", ProviderId = "x", ContractVersion = "1.0", ConfigSchemaVersion = 0 }],
             Settings = [new PluginSettingField { Key = "bad key", Kind = PluginSettingKind.Select }],
         };
         var structural = PluginManifestValidator.ValidateStructure(bad);
@@ -249,7 +249,7 @@ public class PluginHostTests
         await Assert.That(structural.Any(i => i.Code == "manifest.version")).IsTrue();
         await Assert.That(structural.Any(i => i.Code == "manifest.entryAssembly")).IsTrue();
         await Assert.That(structural.Any(i => i.Code == "manifest.entryType")).IsTrue();
-        await Assert.That(structural.Any(i => i.Code == "capability.notReleased")).IsTrue();
+        await Assert.That(structural.Any(i => i.Code == "capability.unknown")).IsTrue();
         await Assert.That(structural.Any(i => i.Code == "capability.configSchemaVersion")).IsTrue();
         await Assert.That(structural.Any(i => i.Code == "settings.select")).IsTrue();
 
@@ -679,7 +679,7 @@ public class PluginHostTests
             // 已加载程序集仍被占用时包目录进入待删除队列，下次启动清理；未占用则当场删除。
             var packageDir = Path.Combine(ws.DataDir, "packages", "external.sample");
             var pendingFile = Path.Combine(ws.DataDir, "pending-deletions.txt");
-            await Assert.That(!Directory.Exists(packageDir) || File.Exists(pendingFile)).IsTrue();
+            await Assert.That(!Directory.Exists(packageDir) || new PluginStateStore(ws.Options()).Load().PendingRemovals.Contains(Path.GetFileName(packageDir))).IsTrue();
             // 卸载默认保留配置。
             await Assert.That(host.SettingsStore.GetRawValues("external.sample", "default")["note"]).IsEqualTo("keep-me");
         }

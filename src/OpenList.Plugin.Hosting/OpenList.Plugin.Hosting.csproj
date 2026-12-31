@@ -15,6 +15,11 @@
     <ProjectReference Include="..\OpenList.Plugin.Abstractions\OpenList.Plugin.Abstractions.csproj" />
     <ProjectReference Include="..\OpenList.Plugin.Storage\OpenList.Plugin.Storage.csproj" />
     <ProjectReference Include="..\OpenList.Plugin.Scraper\OpenList.Plugin.Scraper.csproj" />
+    <ProjectReference Include="..\OpenList.Plugin.Subtitle\OpenList.Plugin.Subtitle.csproj" />
+    <ProjectReference Include="..\OpenList.Plugin.Download\OpenList.Plugin.Download.csproj" />
+    <ProjectReference Include="..\OpenList.Plugin.Preview\OpenList.Plugin.Preview.csproj" />
+    <ProjectReference Include="..\OpenList.Plugin.Notification\OpenList.Plugin.Notification.csproj" />
+    <ProjectReference Include="..\OpenList.Plugin.Event\OpenList.Plugin.Event.csproj" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="OpenList.Tests" />
