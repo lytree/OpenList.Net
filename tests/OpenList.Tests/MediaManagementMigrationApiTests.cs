@@ -313,11 +313,27 @@ public class MediaManagementMigrationApiTests
                 .Select(method => (Path: "/" + (route.RoutePattern.RawText ?? "").TrimStart('/'), Method: method, Route: route)))
             .ToArray();
         var canonical = endpoints.Where(e => e.Path.StartsWith("/api/media/manage/", StringComparison.Ordinal)).ToArray();
-        // 165 administrator routes; optional protocol registration adds two deliberately account-scoped pairing actions. Runtime protected playback gates stay disabled.
+        // 177 administrator routes (including 12 gated resource graph/intake endpoints); optional protocol registration adds two deliberately account-scoped pairing actions. Runtime protected playback gates stay disabled.
         const string pairing = "/api/media/manage/client/jellyfin/protected/pair/";
         var consumerPairing = canonical.Where(e => e.Path.StartsWith(pairing, StringComparison.Ordinal)).ToArray();
-        await Assert.That(canonical.Length).IsEqualTo(jellyfinRegistered ? 167 : 165);
+        await Assert.That(canonical.Length).IsEqualTo(jellyfinRegistered ? 179 : 177);
         await Assert.That(consumerPairing.Length).IsEqualTo(jellyfinRegistered ? 2 : 0);
+        const string graph = "/api/media/manage/works/{id:long}/resource-graph";
+        const string intake = "/api/media/manage/resource-intake";
+        var expectedGraphRoutes = new (string Path, string Method)[]
+        {
+            (graph + "/", "GET"), (graph + "/association/preview", "POST"),
+            (graph + "/association/confirm", "POST"), (graph + "/membership-targets", "GET"),
+            (graph + "/memberships/preview", "POST"), (graph + "/memberships/confirm", "POST"),
+            (graph + "/ownership/transfer/preview", "POST"), (graph + "/ownership/transfer/confirm", "POST"),
+            (intake + "/status", "GET"), (intake + "/libraries/{id:long}/completed-downloads", "GET"),
+            (intake + "/libraries/{id:long}/preview", "POST"), (intake + "/libraries/{id:long}/review", "POST")
+        };
+        var graphRoutes = canonical.Where(e => e.Path.StartsWith(graph, StringComparison.Ordinal) ||
+            e.Path.StartsWith(intake + "/", StringComparison.Ordinal)).ToArray();
+        await Assert.That(graphRoutes.Length).IsEqualTo(expectedGraphRoutes.Length);
+        foreach (var expected in expectedGraphRoutes)
+            await Assert.That(graphRoutes.Count(e => e.Path == expected.Path && e.Method == expected.Method)).IsEqualTo(1);
         if (jellyfinRegistered)
         {
             await Assert.That(consumerPairing.Any(e => e.Path == pairing + "confirm" && e.Method == "POST")).IsTrue();
@@ -328,6 +344,8 @@ public class MediaManagementMigrationApiTests
             var alias = entry.Path;
             var isConsumerPairing = entry.Path.StartsWith(pairing, StringComparison.Ordinal);
             if (isConsumerPairing) alias = entry.Path.Replace("/api/media/manage/client/", "/api/media/client/", StringComparison.Ordinal);
+            if (entry.Path.StartsWith(graph, StringComparison.Ordinal) || entry.Path.StartsWith(intake + "/", StringComparison.Ordinal))
+                alias = entry.Path.Replace("/api/media/manage/", "/api/media/", StringComparison.Ordinal);
             foreach (var group in new[] { "association", "profile", "tagging", "library", "episode", "governance", "catalog" })
                 alias = alias.Replace("/api/media/manage/" + group, "/api/media", StringComparison.Ordinal);
             alias = alias.Replace("/api/media/manage/cleanup", "/api/media/cleanup", StringComparison.Ordinal)
