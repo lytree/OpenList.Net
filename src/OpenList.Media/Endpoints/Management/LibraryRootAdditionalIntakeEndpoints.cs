@@ -29,7 +29,9 @@ internal static partial class LibraryRootDraftEndpoints
     private static readonly MemoryCache IntakePlans=new(new MemoryCacheOptions{SizeLimit=32});
     private sealed record IntakeCommand(string Generation,string CandidateId,string TargetName);
     private sealed record IntakeProof(string Root,string Index,string Directory,string Publication,string Meta,
-        string Configuration,string SourceIdentity,string SourceSha256,long Size,string TargetPath);
+        string Configuration,string SourceIdentity,string SourceSha256,long Size,string TargetPath,
+        string StableRoot,string Inventory,int ExistingCount,NativeSourceSeal? TargetSeal,long? TargetFileId,long? TargetItemId);
+    private enum IntakeTargetState { Absent,Observed,Indexed }
     private sealed record IntakePlan(long Owner,long LibraryId,long DraftId,IntakeCommand Command,IntakeProof Proof,
         ContentPlaybackAuthProof Auth,long MonotonicStart,DateTimeOffset ExpiresAt);
     private sealed record IntakeAudit(string Marker,long Owner,long LibraryId,long DraftId,string RequestId,string Generation,
@@ -73,22 +75,27 @@ internal static partial class LibraryRootDraftEndpoints
             !driver.TryMapLocalPath(mount.ToDriverRelativePath(path),out var physical)||!Path.IsPathFullyQualified(physical))return null;
         return Path.GetFullPath(physical);
     }
-    private static string? IntakeDirectoryProof(string physical,string name,CancellationToken ct)
+    private static string? IntakeDirectoryProof(string physical,string name,CancellationToken ct,bool present=false)
     {
         if(!Directory.Exists(physical))return null;
-        var entries=new List<string>();var names=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var entries=new List<string>();var names=new HashSet<string>(StringComparer.OrdinalIgnoreCase);var found=false;
         foreach(var entry in Directory.EnumerateFileSystemEntries(physical))
         {
             ct.ThrowIfCancellationRequested();
-            if(entries.Count>=4096)return null;
+            if(names.Count>=4096)return null;
             var leaf=Path.GetFileName(entry);
-            if(!names.Add(leaf)||leaf.Equals(name,StringComparison.OrdinalIgnoreCase))return null;
+            if(!names.Add(leaf))return null;
             var attrs=File.GetAttributes(entry);
+            if(leaf.Equals(name,StringComparison.OrdinalIgnoreCase))
+            {
+                if(!present||found||leaf!=name||(attrs&(FileAttributes.Directory|FileAttributes.ReparsePoint))!=0)return null;
+                found=true;continue;
+            }
             // Reject any immediately visible alias instead of following it.
             if((attrs&FileAttributes.ReparsePoint)!=0)return null;
             entries.Add(leaf+":"+((int)attrs).ToString(System.Globalization.CultureInfo.InvariantCulture));
         }
-        return entries.Distinct(StringComparer.OrdinalIgnoreCase).Count()==entries.Count?
+        return found==present&&entries.Distinct(StringComparer.OrdinalIgnoreCase).Count()==entries.Count?
             Digest(JsonSerializer.Serialize(entries.OrderBy(e=>e,StringComparer.Ordinal))):null;
     }
     // A protected or ambiguous Meta anywhere on the intended root is not
@@ -103,15 +110,59 @@ internal static partial class LibraryRootDraftEndpoints
         return Digest(JsonSerializer.Serialize(metas.Select(m=>new{m.Id,m.Path,m.Password,m.PSub,m.Hide,m.HideSub,m.Readme,m.RSub,
             m.Header,m.HeaderSub,m.WebdavPolicy,m.WebdavRead,m.WebdavWrite,m.WebdavManagement})));
     }
+    // Landing accepts only the exact indexed files plus the single admitted
+    // leaf in an otherwise plain, bounded tree. No new unindexed subtree,
+    // sidecar, symlink, or excluded sibling is silently treated as received.
+    private static bool IntakeTreeMatches(string physical,string target,IEnumerable<string> indexed,CancellationToken ct)
+    {
+        var expected=indexed.Append(target).ToHashSet(StringComparer.Ordinal);var seen=new HashSet<string>(StringComparer.Ordinal);
+        var dirs=new Stack<(string Path,int Depth)>();dirs.Push((physical,0));var count=0;
+        while(dirs.TryPop(out var parent))
+        {
+            foreach(var path in Directory.EnumerateFileSystemEntries(parent.Path))
+            {
+                ct.ThrowIfCancellationRequested();
+                if(++count>4096)return false;
+                var relative=Path.GetRelativePath(physical,path).Replace(Path.DirectorySeparatorChar,'/');
+                var attrs=File.GetAttributes(path);
+                if((attrs&FileAttributes.ReparsePoint)!=0||!ValidPilotRelativePath(relative))return false;
+                if((attrs&FileAttributes.Directory)!=0)
+                {
+                    if(parent.Depth>=64||!expected.Any(e=>e.StartsWith(relative+"/",StringComparison.Ordinal)))return false;
+                    dirs.Push((path,parent.Depth+1));
+                }
+                else if(!expected.Contains(relative)||!seen.Add(relative))return false;
+            }
+        }
+        return seen.SetEquals(expected);
+    }
+
+    private static async Task<(MediaRootPilot Grant,PilotContext Context)?> ResolveIntakeContextAsync(long id,long draftId,
+        string generation,long owner,OpenListDbContext db,MountService mount,CancellationToken ct,string? retiredGeneration)
+    {
+        if(retiredGeneration==null)return await ResolvePilot(id,draftId,generation,owner,db,mount,ct);
+        var row=await db.MediaRootPilots.AsNoTracking().SingleOrDefaultAsync(p=>p.LibraryId==id&&p.DraftId==draftId&&
+            p.OwnerId==owner&&!p.Enabled&&p.Generation==retiredGeneration&&p.CanonicalGeneration==generation,ct);
+        var context=await CurrentPilotContext(id,draftId,db,mount,ct);
+        if(row==null||context==null)return null;
+        // Normalize a detached copy solely to verify the exact previously
+        // active generation in the transaction after its durable retirement.
+        row.Generation=generation;row.Enabled=true;
+        return PilotMatches(row,context)?(row,context):null;
+    }
+
     private static async Task<IntakeProof?> CaptureIntakeAsync(long id,long draftId,long owner,IntakeCommand command,
-        AdditionalRootIntakeFixture fixture,OpenListDbContext db,MountService mount,CancellationToken ct)
+        AdditionalRootIntakeFixture fixture,OpenListDbContext db,MountService mount,CancellationToken ct,
+        IntakeTargetState targetState=IntakeTargetState.Absent,string? retiredGeneration=null)
     {
         if(id<=0||draftId<=0||!IntakeCommandValid(command)||fixture.CandidateId!=command.CandidateId||
             !AdditionalScrapeGuid(fixture.ConfigurationRevision)||!IntakeNameValid(fixture.FileName)||
             !AdditionalScrapeDigest(fixture.Sha256)||!Path.IsPathFullyQualified(fixture.StagingDirectory)||
             !string.Equals(Path.GetExtension(fixture.FileName),Path.GetExtension(command.TargetName),StringComparison.OrdinalIgnoreCase))return null;
-        var valid=await ResolvePilot(id,draftId,command.Generation,owner,db,mount,ct);
-        if(valid==null||valid.Value.Grant.CanonicalGeneration!=command.Generation||valid.Value.Grant.FileCount>IntakeMaxIndexed)return null;
+        var valid=await ResolveIntakeContextAsync(id,draftId,command.Generation,owner,db,mount,ct,retiredGeneration);
+        var present=targetState!=IntakeTargetState.Absent;var indexed=targetState==IntakeTargetState.Indexed;
+        var max=IntakeMaxIndexed+(indexed?1:0);
+        if(valid==null||valid.Value.Grant.CanonicalGeneration!=command.Generation||valid.Value.Grant.FileCount>max)return null;
         var (grant,context)=valid.Value;var root=context.Draft.Path;
         var target=root+"/"+command.TargetName;
         if(!MediaScanRootPlan.IsCanonicalPath(target)||!MediaScanRootPlan.Contains(root,target)||
@@ -127,7 +178,8 @@ internal static partial class LibraryRootDraftEndpoints
             !string.Equals(Path.GetDirectoryName(targetPhysical),Path.TrimEndingDirectorySeparator(physical),
                 OperatingSystem.IsWindows()?StringComparison.OrdinalIgnoreCase:StringComparison.Ordinal)||
             !string.Equals(Path.GetFileName(targetPhysical),command.TargetName,StringComparison.Ordinal)||
-            IntakeOverlapPhysical(fixture.StagingDirectory,physical)||File.Exists(targetPhysical)||Directory.Exists(targetPhysical))return null;
+            IntakeOverlapPhysical(fixture.StagingDirectory,physical)||Directory.Exists(targetPhysical)||File.Exists(targetPhysical)!=present||
+            present&&(!MediaCleanupService.NoLocalLink(mount,target,false)||new SeriesFolders(root,context.Library.SeriesFoldersJson).Resolve(target)!=target))return null;
         // Fixture staging must be disjoint from all mounted Local storage, not merely this library.
         foreach(var configured in catalog.Enabled)
         {
@@ -135,28 +187,29 @@ internal static partial class LibraryRootDraftEndpoints
             var mounted=IntakeLocalPath(mount,configured.MountPath);
             if(mounted==null||IntakeOverlapPhysical(fixture.StagingDirectory,mounted))return null;
         }
-        var directory=IntakeDirectoryProof(physical,command.TargetName,ct);
+        var directory=IntakeDirectoryProof(physical,command.TargetName,ct,present);
         if(directory==null)return null;
         var upper=target.ToUpperInvariant();
-        if(await db.MediaFiles.IgnoreQueryFilters().AnyAsync(f=>f.Path.ToUpper()==upper,ct)||
-            await db.MediaItems.IgnoreQueryFilters().AnyAsync(i=>i.DirectoryPath.ToUpper()==upper,ct)||
+        if(!indexed&&(await db.MediaFiles.IgnoreQueryFilters().AnyAsync(f=>f.Path.ToUpper()==upper,ct)||
+            await db.MediaItems.IgnoreQueryFilters().AnyAsync(i=>i.DirectoryPath.ToUpper()==upper,ct))||
             (await MediaDownloadTargetGuard.PendingTargetsAsync(db,ct)).Any(x=>
                 MediaActiveRootResolver.ContainsIgnoringCase(x.TargetPath,target)||
                 MediaActiveRootResolver.ContainsIgnoringCase(target,x.TargetPath)))return null;
         var entries=await db.MediaRootPilotFiles.AsNoTracking().Where(f=>f.DraftId==draftId).OrderBy(f=>f.Ordinal)
-            .Take(IntakeMaxIndexed+1).ToArrayAsync(ct);
-        if(entries.Length!=grant.FileCount||entries.Length>IntakeMaxIndexed||
+            .Take(max+1).ToArrayAsync(ct);
+        if(entries.Length!=grant.FileCount||entries.Length>max||
             entries.Select(e=>e.RelativePath).Distinct(StringComparer.OrdinalIgnoreCase).Count()!=entries.Length||
             entries.Select(e=>e.Ordinal).Distinct().Count()!=entries.Length||entries.Any(e=>e.Ordinal<=0||e.Ordinal>grant.FileCount||
-                !ValidPilotRelativePath(e.RelativePath)||e.RelativePath.Equals(command.TargetName,StringComparison.OrdinalIgnoreCase)||
-                e.Size<=0||e.ModifiedUtcTicks<DateTime.MinValue.Ticks||e.ModifiedUtcTicks>DateTime.MaxValue.Ticks))return null;
+                !ValidPilotRelativePath(e.RelativePath)||e.RelativePath.Equals(command.TargetName,StringComparison.OrdinalIgnoreCase)&&(!indexed||e.RelativePath!=command.TargetName)||
+                e.Size<=0||e.ModifiedUtcTicks<DateTime.MinValue.Ticks||e.ModifiedUtcTicks>DateTime.MaxValue.Ticks)||
+            indexed!=entries.Any(e=>e.RelativePath==command.TargetName)||present&&!IntakeTreeMatches(physical,command.TargetName,entries.Select(e=>e.RelativePath),ct))return null;
         // This bounded experiment only admits a clean, current canonical
         // catalog. It never adopts suppressed, missing, or old generation rows.
         var mediaFiles=await db.MediaFiles.IgnoreQueryFilters().AsNoTracking().Where(f=>f.SourceRootDraftId==draftId)
-            .OrderBy(f=>f.Id).Take(IntakeMaxIndexed+1).ToArrayAsync(ct);
+            .OrderBy(f=>f.Id).Take(max+1).ToArrayAsync(ct);
         var mediaItems=await db.MediaItems.IgnoreQueryFilters().AsNoTracking().Where(i=>i.SourceRootDraftId==draftId)
-            .OrderBy(i=>i.Id).Take(IntakeMaxIndexed+1).ToArrayAsync(ct);
-        if(mediaFiles.Length!=entries.Length||mediaItems.Length>IntakeMaxIndexed||
+            .OrderBy(i=>i.Id).Take(max+1).ToArrayAsync(ct);
+        if(mediaFiles.Length!=entries.Length||mediaItems.Length>max||
             mediaFiles.Select(f=>f.Path).Distinct(StringComparer.OrdinalIgnoreCase).Count()!=mediaFiles.Length||
             mediaItems.Any(i=>i.LibraryId!=id||i.Folded||i.Revision<0||i.SourceRootGeneration!=command.Generation||
                 i.SourceRootIdentity!=grant.ReservationIdentity||i.SourceRootVersion!=grant.ReservationVersion||
@@ -166,10 +219,20 @@ internal static partial class LibraryRootDraftEndpoints
                 f.SourceRootIdentity!=grant.ReservationIdentity||f.SourceRootVersion!=grant.ReservationVersion||
                 !mediaItems.Any(i=>i.Id==f.ItemId&&MediaScanRootPlan.Contains(i.DirectoryPath,f.Path))||
                 !entries.Any(e=>root+"/"+e.RelativePath==f.Path&&e.Size==f.Size)))return null;
+        MediaFile? targetFile=null;MediaItem? targetItem=null;
+        if(indexed)
+        {
+            targetFile=mediaFiles.SingleOrDefault(f=>f.Path==target);
+            targetItem=mediaItems.SingleOrDefault(i=>i.DirectoryPath==target);
+            if(targetFile==null||targetItem==null||targetFile.ItemId!=targetItem.Id||targetFile.ScrapeEnabled||
+                mediaFiles.Count(f=>f.ItemId==targetItem.Id)!=1||
+                await db.MediaFiles.IgnoreQueryFilters().CountAsync(f=>f.Path.ToUpper()==upper,ct)!=1||
+                await db.MediaItems.IgnoreQueryFilters().CountAsync(i=>i.DirectoryPath.ToUpper()==upper,ct)!=1)return null;
+        }
         var ids=mediaFiles.Select(f=>f.Id).ToArray();
         if(await db.MediaSuppressions.AsNoTracking().AnyAsync(s=>ids.Contains(s.FileId),ct))return null;
         var index=new List<object>(entries.Length);
-        var identities=new HashSet<(string,string,string)>();
+        var identities=new HashSet<(string,string,string)>();var nativeByPath=new Dictionary<string,NativeSourceVersion>(StringComparer.Ordinal);
         long total=0;
         foreach(var entry in entries)
         {
@@ -177,26 +240,44 @@ internal static partial class LibraryRootDraftEndpoints
             if(!MediaScanRootPlan.IsCanonicalPath(path)||entry.Size>long.MaxValue-total)return null;
             var native=AdditionalMetadataNativeProof(path,entry.Size,entry.ModifiedUtcTicks,mount);
             if(native==null||!identities.Add((native.Platform,native.Volume,native.FileId)))return null;
-            total+=entry.Size;index.Add(new{entry.Ordinal,entry.RelativePath,entry.Size,entry.ModifiedUtcTicks,native});
+            total+=entry.Size;nativeByPath.Add(path,native);index.Add(new{entry.Ordinal,entry.RelativePath,entry.Size,entry.ModifiedUtcTicks,native});
         }
         if(total!=grant.Bytes)return null;
         var seal=await BoundedNativeSourceHash.CaptureAsync(staged,IntakeMaxSize,ct);
         if(seal==null||seal.Sha256!=fixture.Sha256||identities.Contains((seal.Version.Platform,seal.Version.Volume,seal.Version.FileId)))return null;
+        NativeSourceSeal? targetSeal=null;
+        if(present)
+        {
+            targetSeal=await BoundedNativeSourceHash.CaptureAsync(targetPhysical,IntakeMaxSize,ct);
+            if(targetSeal==null||targetSeal.Sha256!=seal.Sha256||targetSeal.Version.Size!=seal.Version.Size||
+                (targetSeal.Version.Platform,targetSeal.Version.Volume,targetSeal.Version.FileId)==(seal.Version.Platform,seal.Version.Volume,seal.Version.FileId)||
+                (indexed?nativeByPath.GetValueOrDefault(target)!=targetSeal.Version:identities.Contains((targetSeal.Version.Platform,targetSeal.Version.Volume,targetSeal.Version.FileId))))return null;
+        }
         var publication=await AdditionalMetadataPublicationAsync(db,id,owner,ct);
         var meta=await IntakeMetaAsync(db,root,ct);
-        var current=await ResolvePilot(id,draftId,command.Generation,owner,db,mount,ct);
+        var current=await ResolveIntakeContextAsync(id,draftId,command.Generation,owner,db,mount,ct,retiredGeneration);
         if(publication==null||meta==null||current==null||current.Value.Grant.CanonicalGeneration!=command.Generation||
             current.Value.Context.Scope!=context.Scope||PilotContract(current.Value.Context)!=PilotContract(context)||
             Digest(JsonSerializer.Serialize(current.Value.Grant))!=Digest(JsonSerializer.Serialize(grant))||
             Digest(JsonSerializer.Serialize(current.Value.Context.State))!=Digest(JsonSerializer.Serialize(context.State))||
-            IntakeDirectoryProof(physical,command.TargetName,ct)!=directory||!MediaCleanupService.NoLocalLink(mount,root,true)||
+            IntakeDirectoryProof(physical,command.TargetName,ct,present)!=directory||!MediaCleanupService.NoLocalLink(mount,root,true)||
+            present&&(!IntakeTreeMatches(physical,command.TargetName,entries.Select(e=>e.RelativePath),ct)||targetSeal==null||
+                !BoundedNativeSourceHash.CurrentMatches(targetPhysical,targetSeal.Version))||
             !BoundedNativeSourceHash.CurrentMatches(staged,seal.Version))return null;
         return new(Digest(JsonSerializer.Serialize(new{context.State,context.Scope,contract=PilotContract(context),grant})),
             Digest(JsonSerializer.Serialize(new{index,mediaItems=mediaItems.Select(i=>new{i.Id,i.Revision,i.DirectoryPath,i.Status,i.UpdatedAt}),
                 mediaFiles=mediaFiles.Select(f=>new{f.Id,f.ItemId,f.Revision,f.Path,f.Size,f.Availability})})),
             directory,publication,meta,Digest(JsonSerializer.Serialize(new{
                 fixture.ConfigurationRevision,fixture.CandidateId,fixture.FileName,staging=Digest(fixture.StagingDirectory),fixture.Sha256})),
-            Digest(JsonSerializer.Serialize(seal.Version)),seal.Sha256,seal.Version.Size,target);
+            Digest(JsonSerializer.Serialize(seal.Version)),seal.Sha256,seal.Version.Size,target,
+            Digest(JsonSerializer.Serialize(new{context.State,context.Scope,contract=PilotContract(context),
+                grant.LibraryId,grant.DraftId,grant.OwnerId,grant.ReservationIdentity,grant.ReservationVersion,
+                grant.PrimaryIdentity,grant.PrimaryVersion,grant.ConfigurationDigest,grant.RuntimeDigest,grant.ContractDigest})),
+            Digest(JsonSerializer.Serialize(new{
+                items=mediaItems.Where(i=>i.Id!=targetItem?.Id).Select(i=>new{i.Id,i.Revision,i.DirectoryPath,i.Status,i.UpdatedAt,
+                    i.Title,i.Overview,i.FieldOwnersJson,i.Provenance}),
+                files=mediaFiles.Where(f=>f.Id!=targetFile?.Id).Select(f=>new{f.Id,f.ItemId,f.Revision,f.Path,f.Size,f.Availability,native=nativeByPath[f.Path]})})),
+            mediaFiles.Length-(indexed?1:0),targetSeal,targetFile?.Id,targetItem?.Id);
     }
     private static string IntakeRootKey(long id,long draft)=>FormattableString.Invariant($"{IntakePrefix}{id}:{draft}:");
     private static string IntakeKey(long id,long draft,string req)=>IntakeRootKey(id,draft)+req;
