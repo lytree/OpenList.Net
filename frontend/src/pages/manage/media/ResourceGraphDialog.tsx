@@ -4,12 +4,13 @@ import { confirmGraphAssociation, getResourceGraph, previewGraphAssociation, typ
 import { t } from "~/i18n"
 import { UiAlert, UiButton, UiDialog, UiDialogBackdrop, UiDialogBody, UiDialogFooter, UiDialogHeader, UiDialogPopup, UiDialogPortal, UiDialogTitle, UiSelect, UiSelectOption, UiTag } from "~/ui"
 import { humanSize } from "~/utils/format"
+import ResourceGraphMembershipDialog from "./ResourceGraphMembershipDialog"
 
 const knownErrors = new Set(["resource_graph_writes_closed", "resource_graph_protected", "resource_graph_not_found",
   "resource_graph_unauthorized", "resource_graph_busy", "resource_graph_source_unverified", "resource_graph_source_changed",
   "resource_graph_already_linked", "resource_graph_owner_changed", "resource_graph_unit_changed", "resource_graph_progress_review_required",
   "resource_graph_session_changed", "resource_graph_request_conflict", "resource_graph_preview_changed",
-  "resource_graph_confirmation_changed", "resource_graph_limit", "resource_graph_invalid", "resource_graph_receipt_review_required"])
+  "resource_graph_confirmation_changed", "resource_graph_limit", "resource_graph_invalid", "resource_graph_receipt_review_required", "resource_graph_target_unverified", "resource_graph_target_visibility_conflict"])
 
 export default defineComponent({
   name: "ResourceGraphDialog",
@@ -26,10 +27,11 @@ export default defineComponent({
     const notice = ref("")
     const noticeType = ref<"success" | "warning">("success")
     const busy = ref(false)
+    const membershipOpen = ref(false)
     const pending = ref<{ item: number; previewId: string; requestId: string; token: string } | null>(null)
     let sequence = 0
     const available = computed(() => (status.value?.files ?? []).filter(file => !file.resourceId && file.availability === "Available"))
-    const selectionLocked = computed(() => busy.value || pending.value !== null || status.value?.enabled !== true)
+    const selectionLocked = computed(() => busy.value || membershipOpen.value || pending.value !== null || status.value?.enabled !== true)
 
     function resetSelection() { fileId.value = 0; selectedUnit.value = ""; preview.value = null }
     async function load() {
@@ -65,7 +67,7 @@ export default defineComponent({
       if (props.open) void load()
     })
     onBeforeUnmount(() => { sequence++ })
-    function close() { if (!busy.value && !pending.value) props.onClose() }
+    function close() { if (!busy.value && !pending.value && !membershipOpen.value) props.onClose() }
     function changeFile(value: string | number | undefined) {
       if (selectionLocked.value) return
       fileId.value = Number(value) || 0
@@ -120,7 +122,7 @@ export default defineComponent({
       finally { if (seq === sequence) busy.value = false }
     }
 
-    return () => <UiDialog open={props.open} dismissible={!busy.value && !pending.value} closeOnEscape={!busy.value && !pending.value} onOpenChange={(open: boolean) => { if (!open) close() }}>
+    return () => <><UiDialog open={props.open} dismissible={!busy.value && !pending.value} closeOnEscape={!busy.value && !pending.value} onOpenChange={(open: boolean) => { if (!open) close() }}>
       <UiDialogPortal>
         <UiDialogBackdrop />
         <UiDialogPopup class="ol-resource-graph-dialog" closable={!busy.value && !pending.value}>
@@ -137,7 +139,8 @@ export default defineComponent({
                 {status.value.legacyLibraryId !== status.value.primaryLibraryId && <div>{tr("legacy_library")} #{status.value.legacyLibraryId}</div>}
                 <div class="ol-field-help">{tr("ownership_revision")} {status.value.ownershipRevision ?? "—"}</div>
                 {(status.value.memberships ?? []).map(link => <div key={link.libraryId} class="ol-field-help">
-                  {tr("membership")} #{link.libraryId} · {tr("planned_sources")} {link.plannedFileIds.length}
+                  {tr("membership")} {link.libraryName ?? "#" + link.libraryId} · {tr("planned_sources")} {link.plannedFileIds.length}
+                  {link.reason && <div>{errorText(link.reason)}</div>}
                 </div>)}
               </section>}
               {(status.value?.files ?? []).map(file => <div key={file.fileId} class="ol-graph-source">
@@ -168,11 +171,14 @@ export default defineComponent({
           <UiDialogFooter>
             <UiButton disabled={busy.value || pending.value !== null} onClick={close}>{t("global.close")}</UiButton>
             {!pending.value && <UiButton disabled={busy.value} onClick={() => void load()}>{tr("refresh")}</UiButton>}
+            {status.value?.enabled && status.value.ownershipRevision != null && !pending.value && <UiButton disabled={busy.value} onClick={()=>{membershipOpen.value=true}}>{tr("include_library")}</UiButton>}
             {preview.value && <UiButton type="primary" loading={busy.value} disabled={busy.value}
               onClick={() => void confirm()}>{pending.value && !busy.value ? tr("retry_exact") : tr("confirm")}</UiButton>}
           </UiDialogFooter>
         </UiDialogPopup>
       </UiDialogPortal>
     </UiDialog>
+      {membershipOpen.value && <ResourceGraphMembershipDialog itemId={props.itemId} files={status.value?.files ?? []} onClose={()=>{membershipOpen.value=false}} onChanged={load} />}
+    </>
   },
 })

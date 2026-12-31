@@ -185,6 +185,7 @@ internal sealed class ResourceGraphFoundation(OpenListDbContext db)
     {
         Require(confirmation.RequestId != Guid.Empty && confirmation.ActorId > 0, "manual command identity required");
         ValidateBinding(confirmation.Binding, "membership", confirmation.ItemId);
+        Require(confirmation.Binding == null || confirmation.EvidenceDigest is { Length: 64 } && confirmation.EvidenceDigest.All(Uri.IsHexDigit), "verified membership evidence digest required");
         var ids = confirmation.FileIds.Distinct().Order().ToArray();
         Require(ids.Length == confirmation.FileIds.Length && ids.Length <= 1000, "ambiguous or oversized source list");
         var fingerprint = Hash(new { Action = "library-membership", Command = confirmation with { FileIds = ids } });

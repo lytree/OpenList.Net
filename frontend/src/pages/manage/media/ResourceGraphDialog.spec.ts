@@ -11,6 +11,7 @@ vi.mock("~/api/media/resourceGraph", () => ({
   getResourceGraph: (...a: unknown[]) => api.status(...a),
   previewGraphAssociation: (...a: unknown[]) => api.preview(...a),
   confirmGraphAssociation: (...a: unknown[]) => api.confirm(...a),
+  getGraphMembershipTargets: vi.fn(), previewGraphMembership: vi.fn(), confirmGraphMembership: vi.fn(),
 }))
 const resp = (data: unknown) => ({ code: 200, message: "", data })
 const base: GraphStatus = { itemId: 9, title: "Synthetic work", enabled: true, visibility: "shadow_only",

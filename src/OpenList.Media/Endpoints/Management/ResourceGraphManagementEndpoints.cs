@@ -23,7 +23,7 @@ internal sealed record ResourceGraphRuntime(bool IsolatedEnabled);
 internal sealed record GraphAssociationInput(long FileId, Guid? ExistingUnitId = null);
 internal sealed record GraphAssociationConfirm(Guid PreviewId, Guid RequestId);
 
-internal static class ResourceGraphManagementEndpoints
+internal static partial class ResourceGraphManagementEndpoints
 {
     private static readonly MemoryCache Plans = new(new MemoryCacheOptions { SizeLimit = 64 });
     private static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(5);
@@ -40,6 +40,9 @@ internal static class ResourceGraphManagementEndpoints
         works.MapGet("", StatusAsync);
         works.MapPost("/association/preview", PreviewAsync);
         works.MapPost("/association/confirm", ConfirmAsync);
+        works.MapGet("/membership-targets", MembershipTargetsAsync);
+        works.MapPost("/memberships/preview", MembershipPreviewAsync);
+        works.MapPost("/memberships/confirm", MembershipConfirmAsync);
     }
 
     private static Resp<object> Fail(string reason, int code = 409) => Resp<object>.Fail(reason, code);
@@ -87,13 +90,27 @@ internal static class ResourceGraphManagementEndpoints
         var ownerChanged = ownership != null && (ownership.Archived || primaryId != item.LibraryId || primary == null);
         var currentFileIds = files.Where(x => !hidden.Contains(x.Id) && x.SourceRootDraftId == null).Select(x => x.Id).ToHashSet();
         var currentUnitIds = links.Where(x => currentFileIds.Contains(x.FileId)).Select(x => x.UnitId).ToHashSet();
+        // Planned links are not current ACL grants. If target visibility/protection
+        // changes, suppress the previously planned per-file matrix from status.
+        var membershipRows = new List<object>();
+        foreach (var link in membership)
+        {
+            var member = await db.MediaLibraries.AsNoTracking().SingleOrDefaultAsync(x => x.Id == link.LibraryId, ct);
+            var reason = member == null || await ProtectedAsync(db, link.LibraryId, ct)
+                ? "resource_graph_target_unverified"
+                : library.Private && !member.Private ? "resource_graph_target_visibility_conflict" : null;
+            membershipRows.Add(new { link.LibraryId, libraryName = member?.Name, link.Status, reason,
+                plannedFileIds = reason != null ? [] : planned.Where(p => p.LibraryId == link.LibraryId &&
+                    p.Status == "included" && currentFileIds.Contains(p.FileId)).Select(p => p.FileId).ToArray(),
+                validation = "requires_explicit_preview" });
+        }
         var ready = Enabled(http) && OperatingSystem.IsWindows() && !ownerChanged;
         return Success(new { itemId = id, title = item.Title, enabled = ready,
             reason = ownerChanged ? "resource_graph_owner_changed" : ready ? null : "resource_graph_writes_closed", visibility = "shadow_only",
             legacyLibraryId = item.LibraryId, primaryLibraryId = primaryId,
             primaryLibraryName = primary?.Name, ownershipRevision = ownership?.Revision, ownershipArchived = ownership?.Archived ?? false,
-            memberships = membership.Select(x => new { x.LibraryId, x.Status, plannedFileIds = planned.Where(p => p.LibraryId == x.LibraryId &&
-                p.Status == "included" && currentFileIds.Contains(p.FileId)).Select(p => p.FileId).ToArray() }),
+            memberships = membershipRows,
+
             units = units.Where(x => currentUnitIds.Contains(x.Id)).Select(x => new { unitId = x.Id, x.VersionLabel, x.Season, x.Episode, x.Segment }),
             files = files.Where(x => !hidden.Contains(x.Id) && x.SourceRootDraftId == null).Select(f => new
             {

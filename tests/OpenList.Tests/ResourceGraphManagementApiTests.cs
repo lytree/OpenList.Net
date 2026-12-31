@@ -16,7 +16,7 @@ namespace OpenList.Tests;
 [NotInParallel("WebIntegration")]
 public sealed class ResourceGraphManagementApiTests
 {
-    private sealed record FixtureIds(long LibraryId, long ItemId, long One, long Two, long Hidden);
+    private sealed record FixtureIds(long LibraryId, long ItemId, long One, long Two, long Hidden, long TargetA, long TargetB, long TargetC);
 
     private static async Task<FixtureIds> SeedAsync(TestWebAppFactory factory)
     {
@@ -24,11 +24,15 @@ public sealed class ResourceGraphManagementApiTests
         await factory.WriteFileAsync("qa/one.mp4", [1, 2, 3, 4]);
         await factory.WriteFileAsync("qa/two.mp4", [5, 6, 7, 8]);
         await factory.WriteFileAsync("qa/hidden.mp4", [9, 10, 11, 12]);
+        foreach (var target in new[] { "target-a", "target-b", "target-c" }) await factory.WriteFileAsync(target + "/fixture.txt", [1]);
         using var scope = factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
         var now = DateTimeOffset.UtcNow;
         var library = new MediaLibrary { Name = "Graph QA only", Path = "/test/qa", AutoScan = false, CreatedAt = now, UpdatedAt = now };
-        db.Add(library);
+        var targetA = new MediaLibrary { Name = "QA target A", Path = "/test/target-a", AutoScan = false, CreatedAt = now, UpdatedAt = now };
+        var targetB = new MediaLibrary { Name = "QA target B", Path = "/test/target-b", AutoScan = false, CreatedAt = now, UpdatedAt = now };
+        var targetC = new MediaLibrary { Name = "QA public target", Path = "/test/target-c", AutoScan = false, Private = false, CreatedAt = now, UpdatedAt = now };
+        db.AddRange(library, targetA, targetB, targetC);
         await db.SaveChangesAsync();
         var item = new MediaItem { LibraryId = library.Id, DirectoryPath = library.Path, Title = "Synthetic work",
             Revision = 2, CreatedAt = now, UpdatedAt = now };
@@ -40,7 +44,7 @@ public sealed class ResourceGraphManagementApiTests
         db.Add(new MediaDisplaySuppression { FileId = hidden.Id, ItemId = item.Id, LibraryId = library.Id });
         db.Add(new UserMediaFileState { UserId = 33, ItemId = item.Id, FileId = one.Id, PositionSeconds = 8, UpdatedAt = now });
         await db.SaveChangesAsync();
-        return new FixtureIds(library.Id, item.Id, one.Id, two.Id, hidden.Id);
+        return new FixtureIds(library.Id, item.Id, one.Id, two.Id, hidden.Id, targetA.Id, targetB.Id, targetC.Id);
     }
 
     private static async Task<JsonElement> Api(HttpClient client, string path, object? body = null)
@@ -138,11 +142,68 @@ public sealed class ResourceGraphManagementApiTests
         await System.IO.File.WriteAllBytesAsync(physical, [21, 22, 23, 24]);
         System.IO.File.SetLastWriteTimeUtc(physical, stamp);
         await Assert.That((await Api(admin, path + "/association/confirm", new { previewId = secondPreview, requestId = Guid.NewGuid() })).GetProperty("code").GetInt32()).IsEqualTo(409);
+        var targets = await Api(admin, path + "/membership-targets");
+        await Assert.That(targets.GetProperty("code").GetInt32()).IsEqualTo(200);
+        await Assert.That(targets.GetProperty("data").GetProperty("targets").GetArrayLength()).IsEqualTo(3);
+        await Assert.That((await Api(admin, path + "/memberships/preview", new { libraryId = ids.TargetA, fileIds = new[] { ids.One, ids.One } })).GetProperty("code").GetInt32()).IsEqualTo(400);
+        await Assert.That((await Api(admin, path + "/memberships/preview", new { libraryId = ids.TargetA, fileIds = new[] { ids.Two } })).GetProperty("code").GetInt32()).IsEqualTo(409);
+
+        var membershipPreviewResponse = await Api(admin, path + "/memberships/preview", new { libraryId = ids.TargetA, fileIds = new[] { ids.One } });
+        await Assert.That(membershipPreviewResponse.GetProperty("code").GetInt32()).IsEqualTo(200);
+        var membershipPreview = membershipPreviewResponse.GetProperty("data");
+        await Assert.That(membershipPreview.GetProperty("sources").GetArrayLength()).IsEqualTo(1);
+        await Assert.That(membershipPreview.GetProperty("primaryLibraryId").GetInt64()).IsEqualTo(ids.LibraryId);
+        var membershipRequest = new { previewId = membershipPreview.GetProperty("previewId").GetGuid(), requestId = Guid.NewGuid() };
+        await Assert.That((await Api(other, path + "/memberships/confirm", membershipRequest)).GetProperty("code").GetInt32()).IsEqualTo(409);
+        var membershipConfirmed = await Api(admin, path + "/memberships/confirm", membershipRequest);
+        await Assert.That(membershipConfirmed.GetProperty("code").GetInt32()).IsEqualTo(200);
+        await Assert.That(membershipConfirmed.GetProperty("data").GetProperty("libraryId").GetInt64()).IsEqualTo(ids.TargetA);
+        await Assert.That((await Api(admin, path + "/memberships/confirm", membershipRequest)).GetProperty("data").GetProperty("ownershipRevision").GetInt64()).IsEqualTo(2L);
+        await Assert.That((await Api(admin, path + "/association/confirm", membershipRequest)).GetProperty("code").GetInt32()).IsEqualTo(409);
+
+        // Source changed outside the application after membership preview,
+        // while logical file ID, path, byte count and last-write time remain the same.
+        var staleMembership = await Api(admin, path + "/memberships/preview", new { libraryId = ids.TargetB, fileIds = new[] { ids.One } });
+        await Assert.That(staleMembership.GetProperty("code").GetInt32()).IsEqualTo(200);
+        var onePhysical = factory.ResolvePath("qa/one.mp4");
+        var oneStamp = System.IO.File.GetLastWriteTimeUtc(onePhysical);
+        System.IO.File.Move(onePhysical, factory.ResolvePath("qa/one-replaced-original.tmp"));
+        await System.IO.File.WriteAllBytesAsync(onePhysical, [31, 32, 33, 34]);
+        System.IO.File.SetLastWriteTimeUtc(onePhysical, oneStamp);
+        await Assert.That((await Api(admin, path + "/memberships/confirm", new { previewId = staleMembership.GetProperty("data").GetProperty("previewId").GetGuid(), requestId = Guid.NewGuid() })).GetProperty("code").GetInt32()).IsEqualTo(409);
+        await Assert.That((await Api(admin, path + "/memberships/preview", new { libraryId = ids.TargetB, fileIds = new[] { ids.One } })).GetProperty("code").GetInt32()).IsEqualTo(409);
+        var metadata = (await Api(admin, path + "/memberships/preview", new { libraryId = ids.TargetB, fileIds = Array.Empty<long>() })).GetProperty("data");
+        await Assert.That(metadata.GetProperty("mode").GetString()).IsEqualTo("metadata_only");
+        await Assert.That(metadata.GetProperty("sources").GetArrayLength()).IsEqualTo(0);
+        var metadataConfirm = await Api(admin, path + "/memberships/confirm", new { previewId = metadata.GetProperty("previewId").GetGuid(), requestId = Guid.NewGuid() });
+        await Assert.That(metadataConfirm.GetProperty("code").GetInt32()).IsEqualTo(200);
+        var graphStatus = (await Api(admin, path)).GetProperty("data");
+        var membershipRows = graphStatus.GetProperty("memberships").EnumerateArray().ToArray();
+        await Assert.That(membershipRows.Length).IsEqualTo(3);
+        await Assert.That(membershipRows.Single(x => x.GetProperty("libraryId").GetInt64() == ids.TargetA).GetProperty("plannedFileIds").GetArrayLength()).IsEqualTo(1);
+        await Assert.That(membershipRows.Single(x => x.GetProperty("libraryId").GetInt64() == ids.TargetB).GetProperty("plannedFileIds").GetArrayLength()).IsEqualTo(0);
+        await Assert.That(graphStatus.GetProperty("primaryLibraryId").GetInt64()).IsEqualTo(ids.LibraryId);
+        using (var changeVisibility = factory.Services.CreateScope())
+        {
+            var db = changeVisibility.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            var primary = await db.MediaLibraries.SingleAsync(x => x.Id == ids.LibraryId);
+            primary.Private = true;
+            await db.SaveChangesAsync();
+        }
+        await Assert.That((await Api(admin, path + "/memberships/preview", new { libraryId = ids.TargetC, fileIds = Array.Empty<long>() })).GetProperty("code").GetInt32()).IsEqualTo(409);
+        var visibilityStatus = (await Api(admin, path)).GetProperty("data").GetProperty("memberships").EnumerateArray()
+            .Single(x => x.GetProperty("libraryId").GetInt64() == ids.TargetA);
+        await Assert.That(visibilityStatus.GetProperty("reason").GetString()).IsEqualTo("resource_graph_target_visibility_conflict");
+        await Assert.That(visibilityStatus.GetProperty("plannedFileIds").GetArrayLength()).IsEqualTo(0);
+        await Assert.That((await Api(admin, path + "/memberships/confirm", membershipRequest)).GetProperty("code").GetInt32()).IsEqualTo(409);
         using (var verify = factory.Services.CreateScope())
         {
             var db = verify.ServiceProvider.GetRequiredService<OpenListDbContext>();
             await Assert.That(await db.Set<ResourceCatalogEntry>().CountAsync()).IsEqualTo(1);
-            await Assert.That(await db.Set<ResourceGraphReceipt>().CountAsync()).IsEqualTo(1);
+            await Assert.That(await db.Set<ResourceGraphReceipt>().CountAsync()).IsEqualTo(3);
+            await Assert.That(await db.Set<MediaLibraryItemLink>().CountAsync()).IsEqualTo(3);
+            await Assert.That(await db.Set<MediaLibrarySourceLink>().CountAsync(x => x.LibraryId == ids.TargetA)).IsEqualTo(1);
+            await Assert.That(await db.Set<MediaLibrarySourceLink>().CountAsync(x => x.LibraryId == ids.TargetB)).IsEqualTo(0);
             var proof = await new ResourceGraphFoundation(db).ReadConfirmedSourceEvidenceAsync(ids.ItemId, ids.One, resource, default);
             await Assert.That(proof is { Length: 64 } && proof.All(Uri.IsHexDigit)).IsTrue();
             await Assert.That(await db.MediaFiles.CountAsync()).IsEqualTo(3);
@@ -192,6 +253,6 @@ public sealed class ResourceGraphManagementApiTests
         var error = (await stderr).Replace(browserToken, "[synthetic token redacted]");
         Console.WriteLine(output);
         if (process.ExitCode != 0) throw new InvalidOperationException("isolated Edge resource graph failed: " + error);
-        await Assert.That(output.Contains("PASS real retry reuses exact ticket and request")).IsTrue();
+        await Assert.That(output.Contains("PASS real retry reuses exact ticket and request") && output.Contains("PASS actual inclusion exact receipt replay")).IsTrue();
     }
 }
