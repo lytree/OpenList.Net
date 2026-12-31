@@ -1,0 +1,47 @@
+# 05 · 首期插件宿主与 SDK 落地记录
+
+> **实施记录 · 2027-01-01**　[返回总体设计](./README.md) · [文档索引](../README.md)
+
+本页记录 `02-plugin-sdk.md` 中「2B 插件宿主与基础 SDK」在仓库中的实际落地范围，以及尚未实施的部分。规划稿仍为设计建议，实现以本页与代码为准。
+
+## 已交付
+
+### SDK 契约项目
+
+| 项目 | 内容 |
+| --- | --- |
+| `src/OpenList.Plugin.Abstractions` | 插件标识、清单模型（`plugin.json`）、配置字段描述、错误分类（未配置 / 鉴权过期 / 限流 / 暂时不可用 / 确认不存在 / 冲突 / 不支持 / 取消）、调用上下文与宿主服务；不引用 EF / Server。 |
+| `src/OpenList.Plugin.Storage` | `IStoragePlugin` 与挂载会话：列目录（游标与完整性标记）、`Stat`（版本与可选稳定 ID）、范围读取；写入 / 条件写入与移动通过可选接口 `IStorageWriteSession`、`IStorageMoveSession` 声明，只读插件无需实现。 |
+| `src/OpenList.Plugin.Scraper` | `IScraperPlugin`：搜索候选（来源、编号、匹配理由、置信度）、详情（字段 / 类型 / 人员 / 图片描述，缺省字段表示未知）、按图片标识读取图片流；无文件作品也能调用。 |
+
+### 宿主 `src/OpenList.Plugin.Hosting`
+
+- **清单校验**：id / SemVer / SDK 兼容范围（`>=`、`<`、`^`、`~`、`x`、`||`）/ `net10.0` / 运行时标识 / 入口程序集与入口类型 / 能力声明（首期仅放行 `storage`、`scraper`，其余能力类型为保留未发布）/ 配置字段模式校验。第三方声明 `legacyAliases` 或占用宿主保留驱动名 / 来源别名会被拒绝。
+- **包安全预检**：zip 大小、条目数、展开体积上限，拒绝路径越界、重复路径、符号链接、缺失 `plugin.json` 或入口程序集；清单检查阶段不执行入口代码。预检结果与包 SHA-256 绑定。
+- **安装与版本切换**：确认后展开到独立版本目录 `<dataDir>/packages/<id>/<version>/` 并登记待生效版本，重启服务后生效；升级保留上一版本用于回退；预装包从 `<baseDir>/plugins/**` 读取，外部包与状态记录保存在数据库同目录的 `plugins/` 下（可由 `OpenList__Plugins__DataDirectory` 覆盖）。
+- **启用 / 停用 / 回退 / 卸载**：先返回影响预览，凭预览确认提交；相同 `requestId` 与相同操作内容返回第一次结果，不同内容返回冲突。停用与卸载默认保留配置和业务数据；Windows 上已加载程序集占用包目录时进入 `pending-deletions.txt` 待下次启动清理。
+- **隔离加载**：每个插件使用独立可回收 `AssemblyLoadContext` 与依赖解析器，SDK 契约程序集由宿主共享；清单能力与实现类型逐一核对；不兼容、缺依赖、加载异常、提供方重复只阻止受影响插件，其余插件与主程序继续工作。
+- **注册表**：`PluginHost.StorageProviders` / `ScraperProviders` 按能力类型与提供方 ID 查找，调用方不依赖具体插件类型；调用上下文携带实例配置、修订号与取消信号。
+- **配置存储**：实例配置保存在 `<dataDir>/settings/<pluginId>/<instanceId>.json`；按声明类型 / 必填 / 范围 / 选项校验，敏感字段只写、读取时脱敏且空值表示未改动，保存带修订号并发检查并返回是否需要重启。
+- **恢复入口**：`OpenList__Plugins__SkipExternal=true` 跳过全部外部安装插件，仅加载预装插件，保留其配置与安装文件。
+
+### 管理 API 与界面
+
+- `GET /api/admin/plugins`：运行版本、待生效版本、可回退版本、兼容性、脱敏错误、能力、配置字段、信任提示。
+- `POST /api/admin/plugins/install/preview`：上传 zip（multipart 字段 `package`）返回预检结果、能力、冲突与警告；`POST /api/admin/plugins/install/confirm` 确认安装（`previewId` + `requestId`）。
+- `POST /api/admin/plugins/{id}/actions`：`enable` / `disable` / `rollback` / `uninstall`；不带 `previewId` 返回影响预览，带 `previewId` 确认提交。
+- `GET/POST /api/admin/plugins/{id}/instances/{instanceId}/settings`：读取脱敏表单 / 按修订号保存。
+- 管理台新增 `/@manage/plugins` 页面（侧栏「系统 → 插件」）：查看状态与错误、上传预检安装、操作预览确认、实例配置表单；新增中文 / 英文语言包。
+
+### 官方示例预装插件
+
+- `plugins/official/ReadOnlyStorage`（`official.readonly-storage` / `readonly-sample`）：只读云盘示例，实现列目录、`Stat`、范围读取，不实现写 / 移动可选能力。
+- `plugins/official/OfflineScraper`（`official.offline-scraper` / `offline-sample`）：离线假刮削器，内置固定作品、人员与 SVG 图片，不访问网络。
+- 两者与服务端共用同一套 SDK 与清单格式；服务端构建 / 发布目标会把入口 DLL 与 `plugin.json` 复制到输出目录的 `plugins/official/<包>/`，桌面端复用服务端程序集目录因此同样可加载。
+
+## 尚未实施（按规划稿后续推进）
+
+- 资源身份与作品模型（`01-resource-model.md`）：`Resource` / `ResourceIdentity` / `LocationHistory` / `DiscoveryCandidate`、跨库收录与主管库、`PlaybackUnit` 与跨源续播、片源级权限与迁移。目前媒体仍沿用现有 `MediaItem.LibraryId` 单库模型。
+- 现有官方云盘驱动与刮削器迁移到插件 SDK：当前仍走 `DriverBase` 自动发现与 `IMetadataProvider` 注册；宿主已预留 `ReservedProviderIds` 防止第三方占用现有驱动名。
+- 入库三入口统一预览确认、资源目录发现候选、每库三种刮削策略、独立资料存储、目录智能同步与迁移演练。
+- 第二至四期能力契约：字幕、离线下载、文件预览、消息通知、自动化事件（当前清单校验会把保留能力类型判为未发布）。

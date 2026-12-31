@@ -86,6 +86,7 @@ const GROUPS: ModuleGroup[] = [
     { key: "settings", path: "/@manage/settings", icon: Setting },
     { key: "users", path: "/@manage/users", icon: User },
     { key: "backup-restore", path: "/@manage/backup-restore", icon: FolderOpened },
+    { key: "plugins", path: "/@manage/plugins", icon: Coin },
     { key: "about", path: "/@manage/about", icon: InfoFilled },
   ] },
 ]

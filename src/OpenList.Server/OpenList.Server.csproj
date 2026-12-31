@@ -40,5 +40,44 @@
          and so `dotnet ef` (which uses this as startup-project) can locate them. -->
     <ProjectReference Include="..\OpenList.Migrations.Sqlite\OpenList.Migrations.Sqlite.csproj" />
     <ProjectReference Include="..\OpenList.Migrations.Postgres\OpenList.Migrations.Postgres.csproj" />
+    <ProjectReference Include="..\OpenList.Plugin.Hosting\OpenList.Plugin.Hosting.csproj" />
+    <!-- 官方示例插件随服务端 / 桌面发布包预装；只参与构建排序，不进编译引用。 -->
+    <ProjectReference Include="..\..\plugins\official\ReadOnlyStorage\OpenList.Plugin.Official.ReadOnlyStorage.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="..\..\plugins\official\OfflineScraper\OpenList.Plugin.Official.OfflineScraper.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
+  <!-- 把独立构建的官方插件包（入口 dll + plugin.json）复制到输出 / 发布目录的 plugins/official/<包>/。 -->
+  <Target Name="CopyOfficialPluginsToOutput" AfterTargets="Build">
+    <ItemGroup>
+      <OfficialPluginFiles Include="$(MSBuildThisFileDirectory)..\..\plugins\official\ReadOnlyStorage\bin\$(Configuration)\net10.0\OpenList.Plugin.Official.ReadOnlyStorage.dll">
+        <DestinationFolder>$(OutDir)plugins\official\readonly-storage</DestinationFolder>
+      </OfficialPluginFiles>
+      <OfficialPluginFiles Include="$(MSBuildThisFileDirectory)..\..\plugins\official\ReadOnlyStorage\plugin.json">
+        <DestinationFolder>$(OutDir)plugins\official\readonly-storage</DestinationFolder>
+      </OfficialPluginFiles>
+      <OfficialPluginFiles Include="$(MSBuildThisFileDirectory)..\..\plugins\official\OfflineScraper\bin\$(Configuration)\net10.0\OpenList.Plugin.Official.OfflineScraper.dll">
+        <DestinationFolder>$(OutDir)plugins\official\offline-scraper</DestinationFolder>
+      </OfficialPluginFiles>
+      <OfficialPluginFiles Include="$(MSBuildThisFileDirectory)..\..\plugins\official\OfflineScraper\plugin.json">
+        <DestinationFolder>$(OutDir)plugins\official\offline-scraper</DestinationFolder>
+      </OfficialPluginFiles>
+    </ItemGroup>
+    <Copy SourceFiles="@(OfficialPluginFiles)" DestinationFiles="@(OfficialPluginFiles->'%(DestinationFolder)\%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+  </Target>
+  <Target Name="CopyOfficialPluginsToPublish" AfterTargets="Publish">
+    <ItemGroup>
+      <OfficialPublishPluginFiles Include="$(MSBuildThisFileDirectory)..\..\plugins\official\ReadOnlyStorage\bin\$(Configuration)\net10.0\OpenList.Plugin.Official.ReadOnlyStorage.dll">
+        <DestinationFolder>$(PublishDir)plugins\official\readonly-storage</DestinationFolder>
+      </OfficialPublishPluginFiles>
+      <OfficialPublishPluginFiles Include="$(MSBuildThisFileDirectory)..\..\plugins\official\ReadOnlyStorage\plugin.json">
+        <DestinationFolder>$(PublishDir)plugins\official\readonly-storage</DestinationFolder>
+      </OfficialPublishPluginFiles>
+      <OfficialPublishPluginFiles Include="$(MSBuildThisFileDirectory)..\..\plugins\official\OfflineScraper\bin\$(Configuration)\net10.0\OpenList.Plugin.Official.OfflineScraper.dll">
+        <DestinationFolder>$(PublishDir)plugins\official\offline-scraper</DestinationFolder>
+      </OfficialPublishPluginFiles>
+      <OfficialPublishPluginFiles Include="$(MSBuildThisFileDirectory)..\..\plugins\official\OfflineScraper\plugin.json">
+        <DestinationFolder>$(PublishDir)plugins\official\offline-scraper</DestinationFolder>
+      </OfficialPublishPluginFiles>
+    </ItemGroup>
+    <Copy SourceFiles="@(OfficialPublishPluginFiles)" DestinationFiles="@(OfficialPublishPluginFiles->'%(DestinationFolder)\%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+  </Target>
 </Project>

@@ -1,5 +1,6 @@
 {
   "sidemenu": {
+    "plugins": "Plugins",
     "media-import": "Media import",
     "media-rss": "RSS subscriptions",
     "media-content-grade": "Content classification",

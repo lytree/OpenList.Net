@@ -62,6 +62,9 @@ public sealed class AppConfiguration
     /// <summary>MCP 服务器配置。</summary>
     public MCPConfig MCP { get; set; } = new();
 
+    /// <summary>插件宿主配置（独立安装包目录、跳过外部插件恢复入口、包大小上限）。</summary>
+    public PluginsConfig Plugins { get; set; } = new();
+
     /// <summary>
     /// 媒体域出站代理（刮削 / 封面 / 字幕 / 找资源）。空或 <c>none</c> / <c>direct</c> 表示不配置。
     /// <para>
@@ -105,7 +108,29 @@ public sealed class AppConfiguration
 
         if (Log.MaxSize < 1 || Log.MaxBackups < 1 || Log.MaxAge < 1)
             throw new InvalidOperationException("Log.MaxSize/MaxBackups/MaxAge must be >= 1.");
+
+        if (Plugins.MaxPackageBytes < 1)
+            throw new InvalidOperationException("Plugins.MaxPackageBytes must be >= 1.");
     }
+}
+
+/// <summary>插件宿主配置（<c>OpenList__Plugins__*</c>）。</summary>
+public sealed class PluginsConfig
+{
+    /// <summary>
+    /// 独立安装包、预检暂存、启停记录与实例配置的持久目录。
+    /// 留空时使用数据库文件所在目录下的 <c>plugins</c> 子目录，避免随程序升级丢失。
+    /// </summary>
+    public string DataDirectory { get; set; } = string.Empty;
+
+    /// <summary>预装插件目录；留空时使用程序目录下的 <c>plugins</c>。</summary>
+    public string PreinstalledDirectory { get; set; } = string.Empty;
+
+    /// <summary>为 true 时跳过全部外部安装插件，仅加载预装插件（管理后台不可用时的恢复入口）。</summary>
+    public bool SkipExternal { get; set; }
+
+    /// <summary>单个插件包允许的最大字节数（默认 64 MB）。</summary>
+    public long MaxPackageBytes { get; set; } = 64L * 1024 * 1024;
 }
 
 /// <summary>

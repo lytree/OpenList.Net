@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- 官方示例：离线假刮削器。不访问网络，用于验证刮削契约与来源隔离。 -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>OpenList.Plugin.Official.OfflineScraper</RootNamespace>
+    <AssemblyName>OpenList.Plugin.Official.OfflineScraper</AssemblyName>
+    <!-- 预装插件随服务端发布时保持固定输出目录，避免受发布 RID 影响复制路径。 -->
+    <AppendRuntimeIdentifierToOutputPath>false</AppendRuntimeIdentifierToOutputPath>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\src\OpenList.Plugin.Scraper\OpenList.Plugin.Scraper.csproj" />
+  </ItemGroup>
+</Project>

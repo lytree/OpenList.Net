@@ -1,0 +1,44 @@
+{
+  "id": "official.readonly-storage",
+  "version": "1.0.0",
+  "displayName": {
+    "zh-CN": "只读示例存储",
+    "en-US": "Read-only sample storage"
+  },
+  "description": {
+    "zh-CN": "官方示例插件：提供固定的只读目录树，用于验证插件加载、调用、停用与回退。",
+    "en-US": "Official sample plugin: a fixed read-only tree used to verify plugin loading, invocation, disable and rollback."
+  },
+  "sdkRange": ">=1.0.0 <2.0.0",
+  "targetFramework": "net10.0",
+  "runtimeIds": ["any"],
+  "entryAssembly": "OpenList.Plugin.Official.ReadOnlyStorage.dll",
+  "entryType": "OpenList.Plugin.Official.ReadOnlyStorage.ReadOnlyStoragePlugin",
+  "capabilities": [
+    {
+      "type": "storage",
+      "providerId": "readonly-sample",
+      "contractVersion": "1.0",
+      "configSchemaVersion": 1
+    }
+  ],
+  "legacyAliases": [],
+  "settings": [
+    {
+      "key": "rootLabel",
+      "kind": "string",
+      "required": false,
+      "maxLength": 128,
+      "label": { "zh-CN": "根目录标签", "en-US": "Root label" },
+      "help": { "zh-CN": "仅用于示例配置表单展示。", "en-US": "Displayed in the sample settings form only." }
+    },
+    {
+      "key": "readOnlyNotice",
+      "kind": "secret",
+      "required": false,
+      "sensitive": true,
+      "label": { "zh-CN": "示例访问令牌", "en-US": "Sample access token" },
+      "help": { "zh-CN": "敏感字段只写：读取时不返回值，提交空值表示未改动。", "en-US": "Write-only secret: never returned on read; empty means unchanged." }
+    }
+  ]
+}

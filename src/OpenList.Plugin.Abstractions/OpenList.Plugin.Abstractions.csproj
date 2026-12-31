@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    插件公共契约：只包含清单模型、错误模型与宿主服务接口。
+    约束：不得引用 EF / Infrastructure / Server / Media，第三方插件只需引用本包与所需能力包。
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>OpenList.Plugin.Abstractions</RootNamespace>
+    <AssemblyName>OpenList.Plugin.Abstractions</AssemblyName>
+  </PropertyGroup>
+</Project>

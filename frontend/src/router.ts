@@ -394,6 +394,12 @@ const routes: RouteRecordRaw[] = [
         meta: { title: "manage.sidemenu.backup-restore" },
       },
       {
+        path: "plugins",
+        name: "manage-plugins",
+        component: () => import("~/pages/manage/plugins/Plugins"),
+        meta: { title: "manage.sidemenu.plugins" },
+      },
+      {
         path: "about",
         name: "about",
         component: () => import("~/pages/manage/about/About"),

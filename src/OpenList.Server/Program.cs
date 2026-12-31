@@ -20,6 +20,7 @@ using OpenList.Infrastructure.TaskRecovery;
 using OpenList.Infrastructure.Thumbnails;
 using OpenList.Infrastructure.Transcode;
 using OpenList.Media;
+using OpenList.Plugin.Hosting;
 using OpenList.Server.Endpoints;
 using OpenList.Server.Hosting;
 using OpenList.Server.Middleware;
@@ -314,6 +315,44 @@ try
     // 注册细节、生命周期约定与依赖方向见 src/OpenList.Media/MediaModule.cs。
     // ---------------------------------------------------------------------
     builder.Services.AddMediaModule(mediaProxy);
+    // ---------------------------------------------------------------------
+    // 插件宿主（OpenList.Plugin.Hosting）：首期发布云盘与刮削 SDK 契约。
+    // 独立安装包、启停记录与实例配置保存在数据库同目录的 plugins/ 下，避免随程序升级丢失；
+    // 预装插件从程序目录的 plugins/ 读取。启动时先于存储加载完成注册。
+    // ---------------------------------------------------------------------
+    builder.Services.AddSingleton(sp =>
+    {
+        var dbDir = Path.GetDirectoryName(Path.GetFullPath(appConfig.Database.DBFile)) ?? AppContext.BaseDirectory;
+        var dataDirectory = string.IsNullOrWhiteSpace(appConfig.Plugins.DataDirectory)
+            ? Path.Combine(dbDir, "plugins")
+            : Path.GetFullPath(appConfig.Plugins.DataDirectory);
+        var preinstalledDirectory = string.IsNullOrWhiteSpace(appConfig.Plugins.PreinstalledDirectory)
+            ? Path.Combine(AppContext.BaseDirectory, "plugins")
+            : Path.GetFullPath(appConfig.Plugins.PreinstalledDirectory);
+        var options = new PluginHostOptions
+        {
+            DataDirectory = dataDirectory,
+            PreinstalledDirectory = preinstalledDirectory,
+            SkipExternal = appConfig.Plugins.SkipExternal,
+            MaxPackageBytes = appConfig.Plugins.MaxPackageBytes,
+        };
+        try
+        {
+            // 现有驱动名保留给官方迁移，第三方插件不能占用同名来源。
+            foreach (var name in sp.GetRequiredService<MountService>().DriverTypes.Keys)
+                options.ReservedProviderIds.Add(name);
+        }
+        catch
+        {
+            // 驱动枚举失败不应阻塞启动；保留默认保留名（tmdb/code）。
+        }
+        return options;
+    });
+    builder.Services.AddSingleton<PluginStateStore>();
+    builder.Services.AddSingleton<PluginSettingsStore>();
+    builder.Services.AddSingleton<PluginReceiptStore>();
+    builder.Services.AddSingleton<PluginHost>();
+    builder.Services.AddSingleton<PluginInstaller>();
     // FileSystemService is a singleton; the 4-arg constructor wires in ISignService,
     // IOfflineDownloadService (both singletons) and the IObjsUpdateHooks registry so
     // AddOfflineDownloadAsync and incremental index publishing can delegate.
@@ -542,6 +581,8 @@ try
     app.MapMeApi();
     // Phase 3: Admin (storage + driver + user management)
     app.MapAdminApi();
+    // 插件管理：运行版本 / 待生效版本、安装预检与确认、启停 / 回退 / 卸载、脱敏配置表单。
+    app.MapPluginApi();
     app.MapBackupApi();
     // Phase 4: Filesystem operations
     app.MapFsApi();
@@ -639,6 +680,9 @@ try
         // 只 Console.WriteLine 的话用户根本看不到自己第一次的登录密码。
         await DbInitializer.InitializeAsync(
             db, appConfig, app.Environment.IsDevelopment(), logger: startupLogger);
+
+        // 先按启用清单加载插件并注册能力，再加载存储挂载与后台任务。
+        await scope.ServiceProvider.GetRequiredService<PluginHost>().LoadAsync();
 
         // Load all enabled storages into the mount filesystem FIRST: restart reconciliation
         // (RestoreAsync) resolves destination storages and queries download tools in the background.

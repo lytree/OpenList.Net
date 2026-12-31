@@ -1,0 +1,27 @@
+{
+  "id": "official.offline-scraper",
+  "version": "1.0.0",
+  "displayName": {
+    "zh-CN": "离线示例刮削器",
+    "en-US": "Offline sample scraper"
+  },
+  "description": {
+    "zh-CN": "官方示例插件：内置离线假数据，不访问网络，用于验证刮削契约、候选与图片读取。",
+    "en-US": "Official sample plugin with offline fixture data used to verify scraper contracts, candidates and artwork reads."
+  },
+  "sdkRange": ">=1.0.0 <2.0.0",
+  "targetFramework": "net10.0",
+  "runtimeIds": ["any"],
+  "entryAssembly": "OpenList.Plugin.Official.OfflineScraper.dll",
+  "entryType": "OpenList.Plugin.Official.OfflineScraper.OfflineScraperPlugin",
+  "capabilities": [
+    {
+      "type": "scraper",
+      "providerId": "offline-sample",
+      "contractVersion": "1.0",
+      "configSchemaVersion": 1
+    }
+  ],
+  "legacyAliases": [],
+  "settings": []
+}

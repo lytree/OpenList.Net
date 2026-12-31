@@ -1,5 +1,6 @@
 {
   "sidemenu": {
+    "plugins": "插件",
     "media-import": "入库工作台",
     "media-rss": "RSS 订阅",
     "media-content-grade": "内容分级",

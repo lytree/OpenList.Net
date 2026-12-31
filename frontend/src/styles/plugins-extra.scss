@@ -1,0 +1,133 @@
+.ol-plugins-page {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ol-plugins-sub {
+  margin: 0 0 8px;
+  color: var(--ol-text-color-secondary, #606266);
+  font-size: 13px;
+}
+
+.ol-plugins-file {
+  display: none;
+}
+
+.ol-plugins-diagnostics {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ol-plugins-card {
+  padding: 4px 0;
+}
+
+.ol-plugins-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  justify-content: space-between;
+  align-items: flex-start;
+}
+
+.ol-plugins-head-main {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 320px;
+}
+
+.ol-plugins-name-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.ol-plugins-name {
+  font-size: 15px;
+}
+
+.ol-plugins-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--ol-text-color-secondary, #606266);
+}
+
+.ol-plugins-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.ol-plugins-caps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ol-plugins-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: flex-end;
+}
+
+.ol-plugins-settings {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--ol-border-color-light, #e4e7ed);
+}
+
+.ol-plugins-settings-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ol-plugins-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-width: 520px;
+}
+
+.ol-plugins-field-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.ol-plugins-required {
+  color: var(--ol-color-danger, #f56c6c);
+  font-style: normal;
+}
+
+.ol-plugins-field-help {
+  font-size: 12px;
+  color: var(--ol-text-color-secondary, #909399);
+}
+
+.ol-plugins-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 6px 10px;
+  border: 1px solid var(--ol-border-color, #dcdfe6);
+  border-radius: 6px;
+  background: var(--ol-fill-color-blank, transparent);
+  color: inherit;
+  font-size: 13px;
+}
+
+.ol-plugins-settings-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
