@@ -424,3 +424,12 @@ M2d-1 随 v0.18.0 正式发布（CI 2/2、Release 19/19、14 个发行包与各�
 - 管理 API `/api/media/manage/client/jellyfin/protected/pair/confirm`、`revoke` 由独立有效Web JWT同账号明确批准、撤销；4KiB有限精确JSON，不接受设备名/DeviceId/摘要等外部伪造字段。配对码单用2分钟，通过有界当前注册表对设备 token 的SHA256准确反查（不返回原始token、不暴露摘要），复核账号标记、双因素状态、恢复epoch、用户cutoff和活跃设备。批准前后的独立Web与设备会话及当前完整出版proof重新证明，5分钟内存授权，不写DB/备份；返回随机撤销回执，仅同账号撤销用途；退出/撤销/过期及已观察出版变化拒绝且不复活。另一个设备即使同账号也不能借用。
 - 目录严格单批准库：最小 DTO Id、ParentId、清理路径型标题后的 Name、Type、ProductionYear、IsFolder；不返回真实文件路径、源签名、引用的其他库、图片、字幕、文件播放能力。出版行版本与可见ID交集先过滤再分页，bounded start/limit，响应前独立最新scope及设备会话复证，维护许可和根读租约覆盖实际 IResult 发送。旧标准路径及任何猜测受保护播放、图片、HLS、收藏仍拒绝；后续42B3再独立证明小源direct。
 - 验收（2026-12-31）：Windows构建0错误/11既有警告，受保护配对模型、真实默认门禁、会话反查和并发回执单用7/7、Jellyfin5/5、物理路径3/3、Web播放grant模型5/5、实际出版17/17，共37/37无跳过。Linux ext4严谨原生版本，SDK10.0.405构建0错误/26既有警告；PostgreSQL17.12独立真实Kestrel六组6/6（新配对/隐藏分页、双门禁各自拒绝、混合旧库、冻结ACL、生产默认）、Linux配对/旧库/物理/既有grant模型20/20，总26/26。独立PG55438正常关闭。无EF改动、前端或真实数据改动、生产开关与5244未动。
+
+### 42B3A：受保护设备专属小源直读（实验，不是标准 Jellyfin 自动兼容）
+
+- 两个实验运行时同时启用且同源回环请求，默认均 false；原 Jellyfin /Items、/Videos、/HLS、图片/字幕和个人状态等旧路径不扩大。专属 /jellyfin/Protected/Items/{id}/Files 仅列当前已证明 transport 候选，不含真实路径、VFS签名或远端URL，显式使用 exact canonical item/file ID 申请 /Playback。候选并不代替字节授权。
+- 针对当前已批准设备会话的独立随机 header 能力 X-OpenList-Protected-Playback；另需同一个设备的原有有效 header。内存64总/每账号2，90秒绝对/单调期限且不得超过5分钟配对授权，精确绑定批准世代、账号、文件、条目、出版与源证据摘要。退出、主动撤销、Web回执撤销、过期、已观察权限/出版/源改变均拒绝，重新配对不复活旧grant；普通 Web 播放grant、普通设备token、query、跨项跨设备拒绝。
+- 仅既有受保护≤32MiB自足MP4 manifest，申请与每个GET/HEAD独立完整源SHA、MP4结构和读前后proof验证，fresh DB与设备当前会话重证；已验证私有字节数组唯一响应源。复用既有小源读取全局2槽，维护许可/根读租约持有至实际IResult送完，HTTP单Range/HEAD无路径、无通用用户token链接，不接受多Range或If-Range；no-store/nosniff/same-origin。已经发送的字节不可追回。未支持大源、旧FFmpeg/HLS、任意其它容器，标准外部客户端适配及真实远程网络需要独立设计。
+- 42B3B再证明图片及精确文件字幕，42B4大源/其它外部消费者。正式5244/启用门禁不改、无EF或真实媒体数据改动。
+
+验收（2026-12-31）：Windows 构建0错误/15既有警告，五类40/40（配对/直读grant9、物理路径3、旧Jellyfin5、既有Web grant5、真实出版18），均无跳过；Windows FFmpeg合成1600×900、10秒22,118,545字节，真实HTTP全流与双Header FFmpeg完整解码300帧，真实长读验证根写租约拒绝，精确Range/HEAD、两种token跨用途拒绝、跨来源、跨设备、同mtime同长度内容变更、主动撤销及新配对世代等通过。Linux ext4 SDK10.0.405 构建0错误/26既有警告；PostgreSQL17.12五个独立真实Kestrel测试5/5（direct、pair、双门禁、mixed），22,670,642字节合成10秒视频同样真实HTTP全流及FFmpeg 300帧；Linux四类22/22，总27/27无跳过，独立PG55438正常关闭。当前第42B3A仅隔离本地提交，未经本批单独推送授权，不包含于已推送的main 5465009。

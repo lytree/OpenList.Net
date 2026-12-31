@@ -18,9 +18,10 @@ internal static partial class ClientMediaEndpoints
 {
     // An opt-in extension, not a widening of ordinary Jellyfin paths.
     // The default registrations for BOTH runtime switches are false.
-    private static bool ProtectedClientEnabled(IServiceProvider services)=>
-        services.GetRequiredService<ContentPublicationRuntime>().IsolatedEnabled&&
-        services.GetRequiredService<ProtectedJellyfinClientRuntime>().IsolatedEnabled;
+    private static bool ProtectedClientEnabled(HttpContext http)=>
+        http.RequestServices.GetRequiredService<ContentPublicationRuntime>().IsolatedEnabled&&
+        http.RequestServices.GetRequiredService<ProtectedJellyfinClientRuntime>().IsolatedEnabled&&
+        ContentPlaybackGrantEndpoints.Local(http);
 
     private static void MapProtectedClient(IEndpointRouteBuilder app,IEndpointRouteBuilder jellyfin)
     {
@@ -30,6 +31,11 @@ internal static partial class ClientMediaEndpoints
         group.MapGet("/Libraries",(Delegate)((HttpContext http)=>ProtectedCatalog(http,null,null)));
         group.MapGet("/Libraries/{libraryId}/Items",(HttpContext http,string libraryId)=>ProtectedCatalog(http,libraryId,null));
         group.MapGet("/Items/{itemId}",(HttpContext http,string itemId)=>ProtectedCatalog(http,null,itemId));
+        group.MapGet("/Items/{itemId}/Files",(HttpContext http,string itemId)=>ProtectedCatalog(http,null,itemId,files:true));
+        group.MapPost("/Items/{itemId}/Playback",(HttpContext http,string itemId)=>IssueProtectedDirect(http,itemId));
+        group.MapMethods("/Items/{itemId}/Files/{fileId}/Stream",["GET","HEAD"],
+            (HttpContext http,string itemId,string fileId)=>StreamProtectedDirect(http,itemId,fileId));
+        group.MapPost("/Playback/Revoke",(Delegate)((HttpContext http)=>RevokeProtectedDirect(http)));
 
         var web=app.MapGroup("/api/media/manage/client/jellyfin/protected/pair")
             .RequireAuthorization().WithMetadata(new DisableCorsAttribute());
@@ -40,6 +46,8 @@ internal static partial class ClientMediaEndpoints
     {
         http.Response.Headers.CacheControl="no-store";
         http.Response.Headers["Referrer-Policy"]="no-referrer";
+        http.Response.Headers.XContentTypeOptions="nosniff";
+        http.Response.Headers["Cross-Origin-Resource-Policy"]="same-origin";
     }
 
     // Protected extension requests are header-authenticated only; ordinary
@@ -91,7 +99,7 @@ internal static partial class ClientMediaEndpoints
     {
         PrivateClientResponse(http);
         var services=http.RequestServices;
-        if(!ProtectedClientEnabled(services))return Results.NotFound();
+        if(!ProtectedClientEnabled(http))return Results.NotFound();
         if(http.Request.Query.Count!=0||http.Request.ContentLength is >0)return Results.BadRequest();
         using var permit=services.GetRequiredService<IOperationMaintenanceGate>().TryEnterBackgroundOperation();
         if(permit==null)return Results.StatusCode(503);
@@ -131,7 +139,7 @@ internal static partial class ClientMediaEndpoints
     {
         PrivateClientResponse(http);
         var services=http.RequestServices;
-        if(!ProtectedClientEnabled(services))return Results.NotFound();
+        if(!ProtectedClientEnabled(http))return Results.NotFound();
         var db=services.GetRequiredService<OpenListDbContext>();var mount=services.GetRequiredService<MountService>();
         using var permit=services.GetRequiredService<IOperationMaintenanceGate>().TryEnterBackgroundOperation();
         using var lease=permit==null?null:MediaRootOwnershipLease.TryRead(db);
@@ -175,7 +183,7 @@ internal static partial class ClientMediaEndpoints
     {
         PrivateClientResponse(http);
         var services=http.RequestServices;
-        if(!ProtectedClientEnabled(services))return Results.NotFound();
+        if(!ProtectedClientEnabled(http))return Results.NotFound();
         using var permit=services.GetRequiredService<IOperationMaintenanceGate>().TryEnterBackgroundOperation();
         if(permit==null)return Results.StatusCode(503);
         var db=services.GetRequiredService<OpenListDbContext>();
@@ -191,7 +199,7 @@ internal static partial class ClientMediaEndpoints
     {
         PrivateClientResponse(http);
         var services=http.RequestServices;
-        if(!ProtectedClientEnabled(services))return Results.NotFound();
+        if(!ProtectedClientEnabled(http))return Results.NotFound();
         if(http.Request.Query.Count!=0)return Results.BadRequest();
         using var permit=services.GetRequiredService<IOperationMaintenanceGate>().TryEnterBackgroundOperation();
         if(permit==null)return Results.StatusCode(503);
@@ -238,11 +246,11 @@ internal static partial class ClientMediaEndpoints
     // Capture and check exact permission twice, under the root/maintenance
     // lease. Never reuse the legacy list mapper (it may expose unreviewed
     // associations or source information). Send only this narrow DTO.
-    private static async Task<IResult> ProtectedCatalog(HttpContext http,string? libraryId,string? itemId)
+    private static async Task<IResult> ProtectedCatalog(HttpContext http,string? libraryId,string? itemId,bool files=false)
     {
         PrivateClientResponse(http);
         var services=http.RequestServices;
-        if(!ProtectedClientEnabled(services))return Results.NotFound();
+        if(!ProtectedClientEnabled(http))return Results.NotFound();
         int start=0,limit=50;
         if(libraryId!=null?!ProtectedPaging(http.Request,out start,out limit):http.Request.Query.Count!=0)
             return Results.BadRequest();
@@ -278,7 +286,19 @@ internal static partial class ClientMediaEndpoints
                 if(item<=0||itemId!=Id('c',item))return Results.NotFound();
                 var row=await rows.SingleOrDefaultAsync(i=>i.Id==item,ct);
                 if(row==null)return Results.NotFound();
-                payload=new {Id=Id('c',row.Id),ParentId=Id('b',id),Name=ClientLabel(row.Title,"Protected item"),
+                if(files)
+                {
+                    var eligible=scope.Transport.Select(t=>t.FileId).ToArray();
+                    var matching=from f in db.MediaFiles.AsNoTracking().Where(f=>f.ItemId==item&&scope.Files.Contains(f.Id)&&eligible.Contains(f.Id))
+                        join r in db.MediaContentPublishedRows.AsNoTracking().Where(r=>r.LibraryId==id&&r.ItemId==item&&r.FileId>0)
+                            on new {FileId=f.Id,FileRevision=(long?)f.Revision} equals new {r.FileId,r.FileRevision}
+                        orderby f.Id
+                        select new {f.Id,Size=r.Size};
+                    var sources=await matching.Take(16).ToArrayAsync(ct);
+                    payload=new {Items=sources.Select(f=>new{Id=Id('d',f.Id),ItemId=Id('c',item),f.Size,
+                        Container="mp4",SupportsDirectPlay=true,SupportsTranscoding=false}).ToArray(),TotalRecordCount=sources.Length};
+                }
+                else payload=new {Id=Id('c',row.Id),ParentId=Id('b',id),Name=ClientLabel(row.Title,"Protected item"),
                     Type=ProtectedKind(row.Type),ProductionYear=row.Year,IsFolder=false};
             }
             else if(libraryId!=null)

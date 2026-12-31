@@ -25,7 +25,7 @@ internal static class ContentPlaybackGrantEndpoints
 {
     internal const string Prefix="/api/media/playback/protected";
     internal const string GrantHeader="X-OpenList-Playback-Grant";
-    private static readonly SemaphoreSlim SourceBudget=new(2);
+    internal static readonly SemaphoreSlim SourceBudget=new(2);
     private static readonly SemaphoreSlim TranscodeBudget=new(1);
     private sealed record CodeRequest(string Code);
     private sealed record RevokeRequest(string Token);
@@ -47,7 +47,7 @@ internal static class ContentPlaybackGrantEndpoints
         group.MapMethods("/mpv-stream",["GET","HEAD"],(Delegate)((HttpContext http)=>StreamAsync(http,ContentPlaybackGrantKind.ManagedStream))).AllowAnonymous();
     }
 
-    private static bool Local(HttpContext http)
+    internal static bool Local(HttpContext http)
     {
         // Do not accept external or browser cross-origin use even when a
         // capability is leaked. Explicit loopback Host + socket + same-origin.

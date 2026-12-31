@@ -147,4 +147,55 @@ public sealed class ProtectedJellyfinDeviceGrantStoreTests
         await Assert.That(store.RevokeByReceipt(receipt,7)).IsFalse();
         await Assert.That(store.InspectApproved(d)).IsNull();
     }
+
+    [Test]
+    public async Task Direct_Exact_Device_And_Approval_Generation_No_Revival()
+    {
+        var c=new Clock();var store=new ProtectedJellyfinDeviceGrantStore(c);var d=Device(c);var lib=Library();
+        var receipt=store.ApproveWithReceipt(store.Begin(d),7,d,lib)!;
+        var approval=store.CaptureApproval(d)!;
+        var binding=new ContentPlaybackBinding(d.ActorId,lib.LibraryId,19,21,1,2,lib.PublicationId,lib.EvidenceDigest,new('C',64),lib.ScopeDigest);
+        await Assert.That(store.IssueDirect(approval,binding with{LargeSource=true})).IsNull();
+        await Assert.That(store.IssueDirect(approval,binding with{ActorId=8})).IsNull();
+        await Assert.That(store.IssueDirect(approval,binding with{ScopeDigest=new('E',64)})).IsNull();
+        var issued=store.IssueDirect(approval,binding);
+        await Assert.That(issued).IsNotNull();
+        var token=issued!.Value.Token;
+        var grant=store.FindDirect(token,d,19,21)!;
+        await Assert.That(grant.Binding).IsEqualTo(binding);
+        await Assert.That(store.FindDirect(token,d,19,22)).IsNull();
+        await Assert.That(store.FindDirect(token,Device(c,7,'b'),19,21)).IsNull();
+        await Assert.That(store.FindDirect(receipt,d,19,21)).IsNull();
+        await Assert.That(store.IsDirectCurrent(token,grant)).IsTrue();
+        await Assert.That(store.RevokeByReceipt(receipt,7)).IsTrue();
+        await Assert.That(store.IsDirectCurrent(token,grant)).IsFalse();
+        receipt=store.ApproveWithReceipt(store.Begin(d),7,d,lib)!;
+        var next=store.CaptureApproval(d)!;
+        await Assert.That(next.Generation==approval.Generation).IsFalse();
+        await Assert.That(store.IssueDirect(approval,binding)).IsNull();
+        await Assert.That(store.FindDirect(token,d,19,21)).IsNull();
+        await Assert.That(store.IssueDirect(next,binding)).IsNotNull();
+    }
+
+    [Test]
+    public async Task Direct_Bounded_Short_Monotonic_Lifetime_And_Revoke()
+    {
+        var c=new Clock();var store=new ProtectedJellyfinDeviceGrantStore(c);var d=Device(c);var lib=Library();
+        await Assert.That(store.Approve(store.Begin(d),7,d,lib)).IsTrue();
+        var approval=store.CaptureApproval(d)!;
+        var binding=new ContentPlaybackBinding(d.ActorId,lib.LibraryId,19,21,1,2,lib.PublicationId,lib.EvidenceDigest,new('C',64),lib.ScopeDigest);
+        var first=store.IssueDirect(approval,binding)!.Value;
+        var second=store.IssueDirect(approval,binding with{FileId=22})!.Value;
+        await Assert.That(store.IssueDirect(approval,binding with{FileId=23})).IsNull();
+        await Assert.That(store.RevokeDirect(first.Token,Device(c,7,'b'))).IsFalse();
+        await Assert.That(store.FindDirect(first.Token,d,19,21)).IsNotNull();
+        await Assert.That(store.RevokeDirect(first.Token,d)).IsTrue();
+        await Assert.That(store.FindDirect(first.Token,d,19,21)).IsNull();
+        c.Stamp+=ProtectedJellyfinDeviceGrantStore.DirectLifetime.Ticks;
+        await Assert.That(store.FindDirect(second.Token,d,19,22)).IsNull();
+        await Assert.That(store.IsApprovalCurrent(approval)).IsTrue();
+        var next=store.IssueDirect(approval,binding)!.Value;
+        await Assert.That(store.IsApproved(d,lib with{ScopeDigest=new('D',64)})).IsFalse();
+        await Assert.That(store.FindDirect(next.Token,d,19,21)).IsNull();
+    }
 }

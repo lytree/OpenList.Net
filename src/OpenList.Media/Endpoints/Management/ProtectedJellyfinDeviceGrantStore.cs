@@ -9,7 +9,7 @@ internal sealed record ProtectedJellyfinClientRuntime(bool IsolatedEnabled);
 internal sealed record ProtectedJellyfinDeviceProof(long ActorId,string SessionDigest,string AccountStamp,DateTimeOffset SignedInAt);
 internal sealed record ProtectedJellyfinLibraryProof(long LibraryId,string PublicationId,string EvidenceDigest,string ScopeDigest);
 
-internal sealed class ProtectedJellyfinDeviceGrantStore(TimeProvider clock)
+internal sealed partial class ProtectedJellyfinDeviceGrantStore(TimeProvider clock)
 {
     internal const int MaxPending=64,MaxApproved=64,MaxPerActor=2;
     internal static readonly TimeSpan PairLifetime=TimeSpan.FromMinutes(2),GrantLifetime=TimeSpan.FromMinutes(5);
@@ -43,6 +43,7 @@ internal sealed class ProtectedJellyfinDeviceGrantStore(TimeProvider clock)
             pending.Remove(p.Key);
         foreach(var p in approved.Where(p=>Expired(p.Value.Expiry,p.Value.Start,GrantLifetime,now)||!Valid(p.Value.Device,now)).ToArray())
             approved.Remove(p.Key);
+        PruneDirect(now);
     }
     internal string? Begin(ProtectedJellyfinDeviceProof device)
     {

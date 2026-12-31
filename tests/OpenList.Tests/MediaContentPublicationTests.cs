@@ -2845,4 +2845,225 @@ public sealed class MediaContentPublicationTests
         }
         finally{Environment.SetEnvironmentVariable("OPENLIST_JELLYFIN",previous);}
     }
+
+    [Test]
+    public async Task Experimental_Protected_Jellyfin_Direct_Exact_Bytes_Device_And_Pair_Generation()
+    {
+        var previous=Environment.GetEnvironmentVariable("OPENLIST_JELLYFIN");
+        Environment.SetEnvironmentVariable("OPENLIST_JELLYFIN","1");
+        try
+        {
+            await using var factory=new TestWebAppFactory(contentRuntime:true,testServices:s=>
+                s.AddSingleton(new GlobalTokenEpoch(null)).AddSingleton(new ProtectedJellyfinClientRuntime(true)));
+            factory.UseKestrel(k=>k.Listen(IPAddress.Loopback,0));
+            using var web=factory.CreateClient();using var device=factory.CreateClient();using var second=factory.CreateClient();
+            using var anon=factory.CreateClient();
+            await factory.SeedStorageAsync();
+            var fixture=Environment.GetEnvironmentVariable("OPENLIST_PROTECTED_DEVICE_VIDEO");
+            var video=string.IsNullOrEmpty(fixture)?SpriteFixture():File.ReadAllBytes(fixture);
+            await Assert.That(LibraryRootDraftEndpoints.IsSelfContainedTransportMp4(video)).IsTrue();
+            var small=SpriteFixture();var external=small.ToArray();var urlOffset=external.AsSpan().IndexOf("url "u8);external[urlOffset+7]=0;
+            await Assert.That(LibraryRootDraftEndpoints.IsSelfContainedTransportMp4(external)).IsFalse();
+            await factory.WriteFileAsync("primary/Good/movie.mp4",video);
+            await factory.WriteFileAsync("primary/Neighbor/neighbor.mp4",small);
+            await factory.WriteFileAsync("primary/External/external.mp4",external);
+            await factory.WriteFileAsync("primary/Pending/pending.mp4",small);
+            await factory.WriteFileAsync("legacy/Legacy/legacy.mp4",small);
+            var pass=Guid.NewGuid().ToString("N");await factory.SeedUserAsync("directDevice",pass);
+            await Login(web,"directDevice",pass);
+            var lib=await CreateAndScan(web,"/test/primary");_=await CreateAndScan(web,"/test/legacy");
+            long actor;Dictionary<string,(long Item,long File)> entries;
+            await using(var service=factory.Services.CreateAsyncScope())
+            {
+                var db=service.ServiceProvider.GetRequiredService<OpenListDbContext>();
+                actor=await db.Users.Where(u=>u.Username=="directDevice").Select(u=>u.Id).SingleAsync();
+                entries=(await db.MediaFiles.IgnoreQueryFilters().AsNoTracking().ToListAsync()).ToDictionary(x=>x.Path,x=>(x.ItemId,x.Id));
+            }
+            var good=entries["/test/primary/Good/movie.mp4"];
+            var neighbor=entries["/test/primary/Neighbor/neighbor.mp4"];
+            var bad=entries["/test/primary/External/external.mp4"];
+            var pending=entries["/test/primary/Pending/pending.mp4"];
+            var legacy=entries["/test/legacy/Legacy/legacy.mp4"];
+            var grade="media/manage/content-grade/libraries/"+lib;
+            await Save(web,grade,new{expectedRevision=0,scope="library",grade="ordinary",visibility="public",review="approved"});
+            await Save(web,grade,new{expectedRevision=1,scope="file",fileId=pending.File,review="pending"});
+            await Freeze(factory,web,lib,2,actor,transport:true);
+            string Id(char kind,long n)=>kind+n.ToString("x31");
+            string Item(long i)=>"/jellyfin/Protected/Items/"+Id('c',i);
+            string Stream((long Item,long File) p)=>Item(p.Item)+"/Files/"+Id('d',p.File)+"/Stream";
+            const string pair="/jellyfin/Protected/Pair",confirm="/api/media/manage/client/jellyfin/protected/pair/confirm",
+                revoke="/api/media/manage/client/jellyfin/protected/pair/revoke",header="X-OpenList-Protected-Playback";
+            async Task DeviceLogin(HttpClient client)
+            {
+                using var response=await anon.PostAsJsonAsync("/jellyfin/Users/AuthenticateByName",new{Username="directDevice",Pw=pass});
+                await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                var json=await response.Content.ReadFromJsonAsync<JsonElement>();
+                client.DefaultRequestHeaders.Remove("X-Emby-Token");
+                client.DefaultRequestHeaders.TryAddWithoutValidation("X-Emby-Token",json.GetProperty("AccessToken").GetString());
+            }
+            async Task<string> Approve(HttpClient client)
+            {
+                using var p=await client.PostAsync(pair,null);
+                await Assert.That(p.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                var j=await p.Content.ReadFromJsonAsync<JsonElement>();var code=j.GetProperty("PairCode").GetString();
+                using var a=await web.PostAsJsonAsync(confirm,new{pairCode=code,libraryId=lib});
+                await Assert.That(a.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                return (await a.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("data").GetProperty("receipt").GetString()!;
+            }
+            async Task Status(HttpClient client,string path,HttpStatusCode status,HttpMethod? method=null,object? data=null,string? token=null,string? range=null)
+            {
+                using var req=new HttpRequestMessage(method??HttpMethod.Get,path);
+                if(data!=null)req.Content=JsonContent.Create(data);
+                if(token!=null)req.Headers.TryAddWithoutValidation(header,token);
+                if(range!=null)req.Headers.TryAddWithoutValidation("Range",range);
+                using var response=await client.SendAsync(req);
+                if(response.StatusCode!=status)throw new Exception($"Unexpected {response.StatusCode}, expected {status}, route {path.Split('?')[0]}");
+            }
+            async Task<string> Issue(HttpClient client,(long Item,long File) entry)
+            {
+                using var response=await client.PostAsJsonAsync(Item(entry.Item)+"/Playback",new{mediaSourceId=Id('d',entry.File)});
+                if(response.StatusCode!=HttpStatusCode.OK)throw new Exception("Issue returned "+response.StatusCode);
+                await Assert.That(response.Headers.CacheControl!.NoStore).IsTrue();
+                var j=await response.Content.ReadFromJsonAsync<JsonElement>();
+                await Assert.That(j.GetProperty("StreamUrl").GetString()).IsEqualTo(Stream(entry));
+                await Assert.That(j.GetProperty("SupportsDirectPlay").GetBoolean()).IsTrue();
+                await Assert.That(j.GetProperty("SupportsTranscoding").GetBoolean()).IsFalse();
+                return j.GetProperty("PlaybackGrant").GetString()!;
+            }
+            await DeviceLogin(device);await DeviceLogin(second);
+            await Status(device,Item(good.Item)+"/Files",HttpStatusCode.NotFound);
+            await Status(device,Item(good.Item)+"/Playback",HttpStatusCode.NotFound,HttpMethod.Post,new{mediaSourceId=Id('d',good.File)});
+            var receipt=await Approve(device);
+            using(var resp=await device.GetAsync(Item(good.Item)+"/Files"))
+            {
+                await Assert.That(resp.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                var list=await resp.Content.ReadFromJsonAsync<JsonElement>();
+                await Assert.That(list.GetProperty("TotalRecordCount").GetInt32()).IsEqualTo(1);
+                var row=list.GetProperty("Items")[0];
+                await Assert.That(row.GetProperty("Id").GetString()).IsEqualTo(Id('d',good.File));
+                await Assert.That(row.GetProperty("Size").GetInt64()).IsEqualTo(video.LongLength);
+                await Assert.That(row.TryGetProperty("Path",out _)).IsFalse();
+            }
+            using(var resp=await device.GetAsync(Item(bad.Item)+"/Files"))
+            {
+                await Assert.That(resp.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                await Assert.That((await resp.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("TotalRecordCount").GetInt32()).IsEqualTo(0);
+            }
+            await Status(device,Item(pending.Item)+"/Files",HttpStatusCode.NotFound);
+            await Status(device,Item(legacy.Item)+"/Files",HttpStatusCode.NotFound);
+            foreach(var target in new[]{bad,pending,legacy})
+                await Status(device,Item(target.Item)+"/Playback",HttpStatusCode.NotFound,HttpMethod.Post,new{mediaSourceId=Id('d',target.File)});
+            await Status(device,Item(good.Item)+"/Playback",HttpStatusCode.NotFound,HttpMethod.Post,new{mediaSourceId=Id('d',neighbor.File)});
+            var token=await Issue(device,good);
+            var webGrant=(await Api(web,"media/playback/protected/direct",new{itemId=good.Item,fileId=good.File})).GetProperty("url").GetString()!;
+            var oldWebToken=webGrant[(webGrant.IndexOf("grant=",StringComparison.Ordinal)+6)..];
+            await Status(device,Stream(good),HttpStatusCode.NotFound,token:oldWebToken);
+            await Status(anon,"/api/media/playback/protected/direct-stream?grant="+token,HttpStatusCode.NotFound);
+            using(var cross=new HttpRequestMessage(HttpMethod.Get,Stream(good)))
+            {
+                cross.Headers.Add(header,token);cross.Headers.TryAddWithoutValidation("Origin","https://invalid.example");
+                using var response=await device.SendAsync(cross);
+                await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+                await Assert.That(response.Headers.Contains("Access-Control-Allow-Origin")).IsFalse();
+            }
+            await Status(device,Stream(good),HttpStatusCode.NotFound);
+            await Status(device,Stream(good)+"?grant="+token,HttpStatusCode.NotFound);
+            await Status(device,Stream(neighbor),HttpStatusCode.NotFound,token:token);
+            await Status(device,Stream(good),HttpStatusCode.NotFound,token:receipt);
+            await Status(second,Stream(good),HttpStatusCode.NotFound,token:token);
+            var secondReceipt=await Approve(second);
+            await Status(second,Stream(good),HttpStatusCode.NotFound,token:token);
+            await Status(web,revoke,HttpStatusCode.OK,HttpMethod.Post,new{receipt=secondReceipt});
+            using(var req=new HttpRequestMessage(HttpMethod.Get,Stream(good)))
+            {
+                req.Headers.Add(header,token);req.Headers.Range=new System.Net.Http.Headers.RangeHeaderValue(0,7);
+                using var response=await device.SendAsync(req);
+                await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.PartialContent);
+                await Assert.That(response.Headers.CacheControl!.NoStore).IsTrue();
+                await Assert.That(response.Headers.GetValues("X-Content-Type-Options").Single()).IsEqualTo("nosniff");
+                await Assert.That(response.Content.Headers.ContentType!.MediaType).IsEqualTo("video/mp4");
+                await Assert.That((await response.Content.ReadAsByteArrayAsync()).SequenceEqual(video[..8])).IsTrue();
+            }
+            using(var req=new HttpRequestMessage(HttpMethod.Head,Stream(good)))
+            {
+                req.Headers.Add(header,token);
+                using var response=await device.SendAsync(req);
+                await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                await Assert.That(response.Content.Headers.ContentLength).IsEqualTo(video.LongLength);
+                await Assert.That((await response.Content.ReadAsByteArrayAsync()).Length).IsEqualTo(0);
+            }
+            using(var head=new HttpRequestMessage(HttpMethod.Head,Stream(good)))
+            {
+                head.Headers.Add(header,token);head.Headers.Range=new System.Net.Http.Headers.RangeHeaderValue(0,7);
+                using var response=await device.SendAsync(head);
+                await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.PartialContent);
+                await Assert.That(response.Content.Headers.ContentLength).IsEqualTo(8L);
+                await Assert.That((await response.Content.ReadAsByteArrayAsync()).Length).IsEqualTo(0);
+            }
+            await Status(device,Stream(good),HttpStatusCode.RequestedRangeNotSatisfiable,token:token,range:"not-a-range");
+            await Status(device,Stream(good),HttpStatusCode.RequestedRangeNotSatisfiable,token:token,range:"bytes=0-1,4-5");
+            await Status(device,Stream(good),HttpStatusCode.RequestedRangeNotSatisfiable,token:token,range:$"bytes={video.Length+1}-");
+            await Status(device,"/jellyfin/Videos/"+Id('d',good.File)+"/stream",HttpStatusCode.NotFound);
+            await Status(device,"/jellyfin/Videos/"+Id('d',good.File)+"/main.m3u8",HttpStatusCode.NotFound);
+            // Optional real larger MP4 proves root read lease remains held while
+            // the HTTP receiver is paused, not merely while constructing IResult.
+            if(video.Length>=8*1024*1024)
+            {
+                using var req=new HttpRequestMessage(HttpMethod.Get,Stream(good));req.Headers.Add(header,token);
+                using var held=await device.SendAsync(req,HttpCompletionOption.ResponseHeadersRead);
+                await Assert.That(held.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                await using var scope=factory.Services.CreateAsyncScope();
+                using var writer=OpenList.Media.Services.MediaRootOwnershipLease.TryWrite(scope.ServiceProvider.GetRequiredService<OpenListDbContext>());
+                await Assert.That(writer==null).IsTrue();
+                // Full actual response bytes, not only a header/Range test.
+                await Assert.That((await held.Content.ReadAsByteArrayAsync()).SequenceEqual(video)).IsTrue();
+            }
+            // Optional real FFmpeg client decodes the full HTTP stream using
+            // both scoped headers (only synthetic device/account credentials).
+            var ffmpeg=Environment.GetEnvironmentVariable("OPENLIST_PROTECTED_DEVICE_FFMPEG");
+            if(!string.IsNullOrEmpty(ffmpeg))
+            {
+                var startInfo=new System.Diagnostics.ProcessStartInfo(ffmpeg)
+                {UseShellExecute=false,RedirectStandardOutput=true,RedirectStandardError=true,CreateNoWindow=true};
+                var deviceToken=device.DefaultRequestHeaders.GetValues("X-Emby-Token").Single();
+                foreach(var arg in new[]{"-hide_banner","-loglevel","error","-nostdin","-headers",
+                    $"X-Emby-Token: {deviceToken}\r\n{header}: {token}\r\n",
+                    "-i",new Uri(device.BaseAddress!,Stream(good)).ToString(),"-an","-progress","pipe:1","-nostats","-f","null","-"})
+                    startInfo.ArgumentList.Add(arg);
+                using var process=new System.Diagnostics.Process{StartInfo=startInfo};
+                if(!process.Start())throw new Exception("Protected device FFmpeg did not start");
+                var outputTask=process.StandardOutput.ReadToEndAsync();var errorTask=process.StandardError.ReadToEndAsync();
+                try{await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(45));}
+                catch(TimeoutException){if(!process.HasExited)process.Kill(entireProcessTree:true);throw;}
+                var progress=await outputTask;_=await errorTask;
+                await Assert.That(process.ExitCode).IsEqualTo(0);
+                var frames=progress.Split('\n',StringSplitOptions.RemoveEmptyEntries).Where(l=>l.StartsWith("frame=",StringComparison.Ordinal))
+                    .Select(l=>int.Parse(l[6..].Trim(),System.Globalization.CultureInfo.InvariantCulture)).LastOrDefault();
+                var expected=Environment.GetEnvironmentVariable("OPENLIST_PROTECTED_DEVICE_EXPECT_FRAMES");
+                if(!string.IsNullOrEmpty(expected))await Assert.That(frames).IsEqualTo(int.Parse(expected,System.Globalization.CultureInfo.InvariantCulture));
+                else await Assert.That(frames>0).IsTrue();
+                Console.WriteLine($"Protected device actual FFmpeg decoded {frames} frames");
+            }
+            var path=factory.ResolvePath("primary/Good/movie.mp4");
+            var mtime=File.GetLastWriteTimeUtc(path);
+            var altered=video.ToArray();altered[^1]^=1;
+            File.WriteAllBytes(path,altered);File.SetLastWriteTimeUtc(path,mtime);
+            await Status(device,Stream(good),HttpStatusCode.NotFound,token:token,range:"bytes=0-7");
+            File.WriteAllBytes(path,video);File.SetLastWriteTimeUtc(path,mtime);
+            await Status(device,Stream(good),HttpStatusCode.NotFound,token:token,range:"bytes=0-7");
+            token=await Issue(device,good);
+            await Status(device,"/jellyfin/Protected/Playback/Revoke",HttpStatusCode.NoContent,HttpMethod.Post,token:token);
+            await Status(device,Stream(good),HttpStatusCode.NotFound,token:token);
+            token=await Issue(device,good);
+            await Status(web,revoke,HttpStatusCode.OK,HttpMethod.Post,new{receipt});
+            receipt=await Approve(device);
+            await Status(device,Stream(good),HttpStatusCode.NotFound,token:token);
+            token=await Issue(device,good);
+            await Status(device,"/jellyfin/Sessions/Logout",HttpStatusCode.NoContent,HttpMethod.Post);
+            await Status(device,Stream(good),HttpStatusCode.Unauthorized,token:token);
+            await DeviceLogin(device);_=await Approve(device);
+            await Status(device,Stream(good),HttpStatusCode.NotFound,token:token);
+        }
+        finally{Environment.SetEnvironmentVariable("OPENLIST_JELLYFIN",previous);}
+    }
 }
