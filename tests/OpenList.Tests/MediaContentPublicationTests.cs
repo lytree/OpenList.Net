@@ -163,7 +163,7 @@ public sealed class MediaContentPublicationTests
             using(var blocked=await guest.GetAsync("/jellyfin/System/Info/Public"))
                 await Assert.That(blocked.StatusCode).IsEqualTo(HttpStatusCode.ServiceUnavailable);
             // Incomplete consumers cannot accidentally run in experimental mode.
-            await Api(guest,"media/items/"+entries["pub"].Item+"/credits",code:409);
+            await Api(guest,"media/items/"+entries["pub"].Item+"/image",code:409);
 
             // Resource ACL is evaluated live, not copied from a stale snapshot.
             await factory.SeedMetaAsync(new Meta{Path="/test/primary/Meta",Password="qa-secret",PSub=true});
@@ -247,6 +247,153 @@ public sealed class MediaContentPublicationTests
     }
 
     [Test]
+    public async Task Experimental_Association_Metadata_List_Detail_Credits_And_Tags_Share_Visibility()
+    {
+        await using var factory=new TestWebAppFactory(contentRuntime:true);
+        factory.UseKestrel(k=>k.Listen(IPAddress.Loopback,0));
+        using var owner=factory.CreateClient();using var guest=factory.CreateClient();using var other=factory.CreateClient();
+        await Assert.That(guest.BaseAddress!.IsLoopback&&guest.BaseAddress.Port!=5244).IsTrue();
+        await factory.SeedStorageAsync();
+        foreach(var name in new[]{"Public/pub","Pending/pending","Restricted/restricted","Meta/meta"})
+            await factory.WriteFileAsync("primary/"+name+".mp4",[1,2,3,4]);
+        await factory.WriteFileAsync("legacy/legacy.mp4",[5,6,7]);
+        var pass=Guid.NewGuid().ToString("N");
+        await factory.SeedUserAsync("assocOwner",pass);await factory.SeedUserAsync("assocOther",pass);
+        await Login(owner,"assocOwner",pass);await Login(other,"assocOther",pass);
+        var lib=await CreateAndScan(owner,"/test/primary");
+        var legacyLib=await CreateAndScan(owner,"/test/legacy");
+        long actor,sharedPerson,hiddenPerson,restrictedPerson,metaPerson,oldVisible,oldHidden;
+        long sharedStudio,hiddenStudio,metaStudio,sharedSeries,hiddenSeries,metaSeries;
+        long sharedTag,hiddenTag,metaTag,emptyTag;
+        Dictionary<string,(long File,long Item,string Path)> entries;
+        await using(var scope=factory.Services.CreateAsyncScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            actor=await db.Users.Where(u=>u.Username=="assocOwner").Select(u=>u.Id).SingleAsync();
+            var rows=await (from f in db.MediaFiles.IgnoreQueryFilters() join i in db.MediaItems.IgnoreQueryFilters()
+                            on f.ItemId equals i.Id where i.LibraryId==lib||i.LibraryId==legacyLib select f).AsNoTracking().ToListAsync();
+            entries=rows.ToDictionary(f=>Path.GetFileNameWithoutExtension(f.Path),f=>(f.Id,f.ItemId,f.Path));
+            var now=DateTimeOffset.UtcNow;
+            MediaPerson Person(string name)=>new(){Name=name,ProfilePath="/test/primary/Pending/pending.mp4",
+                AliasesJson="[\"unverified alias\"]",CreatedAt=now,UpdatedAt=now};
+            var p1=Person("Shared person");var p2=Person("Hidden only person");
+            var p3=Person("Restricted only person");var p4=Person("Meta only person");
+            var old1=Person("Old visible alias");var old2=Person("Old hidden alias");
+            db.MediaPersons.AddRange(p1,p2,p3,p4,old1,old2);
+            var s1=new MediaStudio{Name="Shared studio",CreatedAt=now};var s2=new MediaStudio{Name="Hidden only studio",CreatedAt=now};
+            var s3=new MediaStudio{Name="Meta only studio",CreatedAt=now};
+            db.MediaStudios.AddRange(s1,s2,s3);
+            var se1=new MediaSeries{Name="Shared series",CreatedAt=now};var se2=new MediaSeries{Name="Hidden only series",CreatedAt=now};
+            var se3=new MediaSeries{Name="Meta only series",CreatedAt=now};
+            db.MediaSeries.AddRange(se1,se2,se3);
+            MediaTag Tag(string name)=>new(){Name=name,CreatedAt=now,UpdatedAt=now};
+            var t1=Tag("Shared tag");var t2=Tag("Hidden only tag");var t3=Tag("Meta only tag");var t4=Tag("Empty tag");
+            db.MediaTags.AddRange(t1,t2,t3,t4);
+            await db.SaveChangesAsync();
+            old1.MergedIntoId=p1.Id;old2.MergedIntoId=p2.Id;
+            (sharedPerson,hiddenPerson,restrictedPerson,metaPerson,oldVisible,oldHidden)=(p1.Id,p2.Id,p3.Id,p4.Id,old1.Id,old2.Id);
+            (sharedStudio,hiddenStudio,metaStudio)=(s1.Id,s2.Id,s3.Id);
+            (sharedSeries,hiddenSeries,metaSeries)=(se1.Id,se2.Id,se3.Id);
+            (sharedTag,hiddenTag,metaTag,emptyTag)=(t1.Id,t2.Id,t3.Id,t4.Id);
+            void Credit(string item,long person,string role)=>db.MediaItemPersons.Add(new(){ItemId=entries[item].Item,PersonId=person,Role=role});
+            void AttachTag(string item,long tag)=>db.MediaItemTags.Add(new(){ItemId=entries[item].Item,TagId=tag});
+            Credit("pub",p1.Id,"actor");Credit("pending",p1.Id,"director");
+            Credit("restricted",p1.Id,"creator");Credit("legacy",p1.Id,"writer");
+            Credit("pending",p2.Id,"actor");Credit("restricted",p3.Id,"actor");Credit("meta",p4.Id,"actor");
+            foreach(var key in new[]{"pub","pending","restricted","legacy"})AttachTag(key,t1.Id);
+            AttachTag("pending",t2.Id);AttachTag("meta",t3.Id);
+            foreach(var key in entries.Keys)
+            {
+                var item=await db.MediaItems.IgnoreQueryFilters().SingleAsync(i=>i.Id==entries[key].Item);
+                item.StudioId=key=="pending"?s2.Id:key=="meta"?s3.Id:s1.Id;
+                item.SeriesId=key=="pending"?se2.Id:key=="meta"?se3.Id:se1.Id;
+                if(key=="pub"){item.PosterPath=entries["pending"].Path;item.BackdropPath=entries["pending"].Path;}
+            }
+            await db.SaveChangesAsync();
+        }
+        var grade="media/manage/content-grade/libraries/"+lib;
+        await Save(owner,grade,new{expectedRevision=0,scope="library",grade="ordinary",visibility="public",review="approved"});
+        await Save(owner,grade,new{expectedRevision=1,scope="file",fileId=entries["restricted"].File,grade="restricted",review="approved"});
+        await Save(owner,grade,new{expectedRevision=2,scope="file",fileId=entries["pending"].File,review="pending"});
+        await Freeze(factory,owner,lib,3,actor);
+        static bool Null(JsonElement node,string key)=>!node.TryGetProperty(key,out var value)||value.ValueKind==JsonValueKind.Null;
+        static Dictionary<long,JsonElement> ById(JsonElement value)=>value.EnumerateArray().ToDictionary(i=>i.GetProperty("id").GetInt64());
+        async Task<Dictionary<long,JsonElement>> Rows(HttpClient client,string kind)=>
+            ById((await Api(client,"media/"+kind+"?per_page=200")).GetProperty("content"));
+        async Task CheckItemPage(HttpClient client,string route,long[] ids)
+        {
+            var page=await Api(client,route);
+            await Assert.That(page.GetProperty("total").GetInt32()).IsEqualTo(ids.Length);
+            var items=ById(page.GetProperty("content"));
+            await Assert.That(items.Keys.ToHashSet().SetEquals(ids)).IsTrue();
+            if(items.TryGetValue(entries["pub"].Item,out var item))
+                await Assert.That(Null(item,"poster_path")&&Null(item,"backdrop_path")).IsTrue();
+        }
+        var visibleGuest=new[]{entries["pub"].Item,entries["legacy"].Item};
+        var visibleOwner=visibleGuest.Append(entries["restricted"].Item).ToArray();
+        var persons=await Rows(guest,"persons");
+        await Assert.That(persons.Keys.ToHashSet().SetEquals(new[]{sharedPerson,metaPerson})).IsTrue();
+        await Assert.That(persons[sharedPerson].GetProperty("item_count").GetInt32()).IsEqualTo(2);
+        await Assert.That(persons[sharedPerson].GetProperty("roles").EnumerateArray().Select(r=>r.GetString()).ToHashSet()
+            .SetEquals(new[]{"actor","writer"})).IsTrue();
+        await Assert.That(Null(persons[sharedPerson],"profile_path")).IsTrue();
+        var detail=await Api(guest,"media/persons/"+oldVisible);
+        await Assert.That(detail.GetProperty("person").GetProperty("id").GetInt64()).IsEqualTo(sharedPerson);
+        await Assert.That(Null(detail.GetProperty("person"),"profile_path")&&Null(detail.GetProperty("person"),"aliases")).IsTrue();
+        var works=detail.GetProperty("items").EnumerateArray().Select(i=>i.GetProperty("item")).ToArray();
+        await Assert.That(works.Select(i=>i.GetProperty("id").GetInt64()).ToHashSet().SetEquals(visibleGuest)).IsTrue();
+        var publicWork=works.Single(i=>i.GetProperty("id").GetInt64()==entries["pub"].Item);
+        await Assert.That(Null(publicWork,"poster_path")&&Null(publicWork,"backdrop_path")).IsTrue();
+        await CheckItemPage(guest,"media/persons/"+sharedPerson+"/items",visibleGuest);
+        await Api(guest,"media/persons/"+hiddenPerson,code:404);await Api(guest,"media/persons/"+oldHidden,code:404);
+        await Api(guest,"media/persons/"+oldHidden+"/items",code:404);await Api(guest,"media/persons/"+restrictedPerson,code:404);
+        await Api(owner,"media/persons/"+hiddenPerson+"/items",code:404);
+        await CheckItemPage(owner,"media/persons/"+sharedPerson+"/items",visibleOwner);
+        var otherPersons=await Rows(other,"persons");
+        await Assert.That(otherPersons[sharedPerson].GetProperty("item_count").GetInt32()).IsEqualTo(3);
+        await Assert.That(otherPersons.ContainsKey(restrictedPerson)).IsTrue();
+        var credits=await Api(guest,"media/items/"+entries["pub"].Item+"/credits");
+        await Assert.That(credits.GetArrayLength()).IsEqualTo(1);
+        await Assert.That(Null(credits[0],"profilePath")&&Null(credits[0],"profile_path")).IsTrue();
+        await Api(owner,"media/items/"+entries["pending"].Item+"/credits",code:404);
+        foreach(var (kind,shared,hidden,meta) in new[]{("studios",sharedStudio,hiddenStudio,metaStudio),("series",sharedSeries,hiddenSeries,metaSeries)})
+        {
+            var list=await Rows(guest,kind);
+            await Assert.That(list.Keys.ToHashSet().SetEquals(new[]{shared,meta})).IsTrue();
+            await Assert.That(list[shared].GetProperty("item_count").GetInt32()).IsEqualTo(2);
+            await Assert.That((await Api(guest,"media/"+kind+"/"+shared)).GetProperty("item_count").GetInt32()).IsEqualTo(2);
+            await CheckItemPage(guest,"media/"+kind+"/"+shared+"/items",visibleGuest);
+            await CheckItemPage(owner,"media/"+kind+"/"+shared+"/items",visibleOwner);
+            await Api(owner,"media/"+kind+"/"+hidden,code:404);await Api(owner,"media/"+kind+"/"+hidden+"/items",code:404);
+        }
+        var tags=ById(await Api(guest,"media/tags"));
+        await Assert.That(tags.Keys.ToHashSet().SetEquals(new[]{sharedTag,metaTag,emptyTag})).IsTrue();
+        await Assert.That(tags[sharedTag].GetProperty("item_count").GetInt32()).IsEqualTo(2);
+        await Assert.That(tags[emptyTag].GetProperty("item_count").GetInt32()).IsEqualTo(0);
+        await CheckItemPage(guest,"media/tags/"+sharedTag+"/items",visibleGuest);
+        await CheckItemPage(owner,"media/tags/"+sharedTag+"/items",visibleOwner);
+        await CheckItemPage(guest,"media/tags/"+emptyTag+"/items",[]);
+        await Api(owner,"media/tags/"+hiddenTag+"/items",code:404);
+        await Assert.That(ById(await Api(guest,"media/items/"+entries["pub"].Item+"/tags")).ContainsKey(sharedTag)).IsTrue();
+        await Api(owner,"media/items/"+entries["pending"].Item+"/tags",code:404);
+        await Api(guest,"media/persons/"+sharedPerson+"/image",code:409);
+        await Api(guest,"media/items/"+entries["pub"].Item+"/image",code:409);
+        await factory.SeedMetaAsync(new Meta{Path="/test/primary/Meta",Password="qa-test-secret",PSub=true});
+        await Assert.That((await Rows(guest,"persons")).ContainsKey(metaPerson)).IsFalse();
+        await Api(guest,"media/persons/"+metaPerson,code:404);
+        await Api(guest,"media/studios/"+metaStudio,code:404);await Api(guest,"media/series/"+metaSeries,code:404);
+        await Assert.That(ById(await Api(guest,"media/tags")).ContainsKey(metaTag)).IsFalse();
+        await Api(guest,"media/tags/"+metaTag+"/items",code:404);
+        await Assert.That((await Rows(owner,"persons")).ContainsKey(metaPerson)).IsTrue();
+        await using(var scope=factory.Services.CreateAsyncScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            await Assert.That(await db.MediaItemTags.CountAsync(r=>r.TagId==hiddenTag)).IsEqualTo(1);
+            await Assert.That(await db.MediaItemPersons.CountAsync(r=>r.PersonId==hiddenPerson)).IsEqualTo(1);
+            await Assert.That(await db.MediaPersons.Where(p=>p.Id==sharedPerson).Select(p=>p.ProfilePath).SingleAsync()).IsEqualTo(entries["pending"].Path);
+        }
+    }
+    [Test]
     public async Task Private_Additional_Root_Publication_Does_Not_Expand_Owner_Authority()
     {
         await using var factory=new TestWebAppFactory(contentRuntime:true);
@@ -293,9 +440,41 @@ public sealed class MediaContentPublicationTests
             await Assert.That((await response.Content.ReadAsByteArrayAsync()).SequenceEqual(new byte[]{4,5})).IsTrue();
         }
         using(var response=await other.GetAsync(stream))await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+        long extraFile;
+        await using(var scope=factory.Services.CreateAsyncScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            extraFile=await db.MediaFiles.IgnoreQueryFilters().Where(f=>f.ItemId==extra).Select(f=>f.Id).SingleAsync();
+        }
+        await Api(owner,"media/items/"+extra+"/state",new{favorite=true,progress_seconds=10});
+        await Api(owner,"media/files/"+extraFile+"/state",new{position_seconds=10,duration_seconds=120});
+        await Api(owner,"media/watch/report",new{item_id=extra,file_id=extraFile,token="root-owner-watch",position_seconds=10,duration_seconds=120});
+        await Api(owner,"media/files/"+extraFile+"/bookmarks",new{marks=new[]{5.0},intro=1.0,outro=2.0,version=0});
+        var playlist=(await Api(owner,"media/playlists",new{name="Private additional root"})).GetProperty("id").GetInt64();
+        await Api(owner,"media/playlists/"+playlist+"/items",new{item_id=extra});
+        await Assert.That((await Api(owner,"media/items/"+extra+"/state")).GetProperty("favorite").GetBoolean()).IsTrue();
+        await Assert.That((await Api(owner,"media/playlists/"+playlist)).GetProperty("items").GetArrayLength()).IsEqualTo(1);
+        await Api(other,"media/items/"+extra+"/state",code:404);
+        await Api(other,"media/items/"+extra+"/state",new{favorite=true},404);
+        await Api(other,"media/files/"+extraFile+"/bookmarks",code:404);
+        await Api(other,"media/watch/report",new{item_id=extra,file_id=extraFile,token="denied-other-root",position_seconds=10},404);
+        await Api(other,"media/playlists/"+playlist,code:404);
         await Api(owner,pilot+"/disable",new{});
         using(var response=await owner.GetAsync(stream))await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
         await Api(owner,list,code:404);
+        await Api(owner,"media/items/"+extra+"/state",code:404);
+        await Api(owner,"media/files/"+extraFile+"/bookmarks",code:404);
+        await Assert.That((await Api(owner,"media/playlists/"+playlist)).GetProperty("items").GetArrayLength()).IsEqualTo(0);
+        await using(var scope=factory.Services.CreateAsyncScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            await Assert.That(await db.UserMediaStates.AnyAsync(s=>s.UserId==actor&&s.ItemId==extra&&s.Favorite)).IsTrue();
+            await Assert.That(await db.UserMediaFileStates.AnyAsync(s=>s.UserId==actor&&s.FileId==extraFile)).IsTrue();
+            await Assert.That(await db.MediaWatchSessions.AnyAsync(s=>s.UserId==actor&&s.FileId==extraFile&&s.Token=="root-owner-watch")).IsTrue();
+            await Assert.That(await db.MediaWatchSessions.AnyAsync(s=>s.Token=="denied-other-root")).IsFalse();
+            await Assert.That(await db.Set<PlaybackMarks>().AnyAsync(s=>s.UserId==actor&&s.FileId==extraFile)).IsTrue();
+            await Assert.That(await db.MediaPlaylistItems.AnyAsync(s=>s.PlaylistId==playlist&&s.ItemId==extra)).IsTrue();
+        }
         await Assert.That(File.ReadAllBytes(factory.ResolvePath("extra/additional.mp4")).SequenceEqual(new byte[]{4,5,6})).IsTrue();
     }
 

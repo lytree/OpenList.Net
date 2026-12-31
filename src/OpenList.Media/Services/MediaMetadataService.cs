@@ -940,7 +940,7 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
                           {
                               PersonId = p.Id,
                               Name = p.Name,
-                              ProfilePath = p.ProfilePath,
+                              ProfilePath = _db.FilterContentDisplay ? null : p.ProfilePath,
                               Role = r.Role,
                               Character = r.Character,
                               Order = r.Order,
@@ -969,6 +969,15 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
             .Where(x => visibleLibs.Contains(x.Item.LibraryId) && _libraries.CanSeeItem(user, x.Item))
             .Select(x => new PersonAggregateItem { Item = x.Item, Role = x.Role, Character = x.Character })
             .ToList();
+        if(_db.FilterContentDisplay)
+        {
+            if(visible.Count==0||person.MergedIntoId!=null)
+                return Resp<PersonAggregate>.Fail("person not found",RespCodes.NotFound);
+            // Merged aliases and global image paths have no per-source evidence.
+            person.ProfilePath=null;
+            person.AliasesJson=null;
+            foreach(var entry in visible) MediaLibraryService.MaskUnauditedArt(_db,entry.Item);
+        }
         return Resp<PersonAggregate>.Ok(new PersonAggregate { Person = person, Items = visible });
     }
 

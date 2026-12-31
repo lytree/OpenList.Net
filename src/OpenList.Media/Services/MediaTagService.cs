@@ -41,6 +41,20 @@ public sealed class MediaTagService : IMediaTagService
     {
         var tags = await _db.MediaTags.AsNoTracking().ToListAsync(ct);
         if (tags.Count == 0) return Resp<List<MediaTagSummary>>.Ok([]);
+        if(_db.FilterContentDisplay)
+        {
+            var visible=(await LoadContentVisibleItemsAsync(user,ct)).Select(i=>i.Id).ToArray();
+            // Links themselves have no query filter. Raw links are consulted only
+            // to distinguish globally empty tags from tags with hidden members.
+            var grouped=await _db.MediaItemTags.AsNoTracking().Where(r=>visible.Contains(r.ItemId))
+                .GroupBy(r=>r.TagId).Select(g=>new{TagId=g.Key,Count=g.Count()}).ToListAsync(ct);
+            var counts=grouped.ToDictionary(g=>g.TagId,g=>g.Count);
+            var linked=(await _db.MediaItemTags.AsNoTracking().Select(r=>r.TagId).Distinct().ToListAsync(ct)).ToHashSet();
+            return Resp<List<MediaTagSummary>>.Ok(tags
+                .Where(t=>counts.ContainsKey(t.Id)||!linked.Contains(t.Id))
+                .Select(t=>ToSummary(t,counts.GetValueOrDefault(t.Id)))
+                .OrderByDescending(t=>t.ItemCount).ThenBy(t=>t.Name,StringComparer.CurrentCulture).ToList());
+        }
 
         // 可见库集合：登录用户全可见；游客排除私有库（与 MediaLibraryService.CanSeeLibrary 同口径）。
         var libs = await _db.MediaLibraries.AsNoTracking()
@@ -256,6 +270,17 @@ public sealed class MediaTagService : IMediaTagService
         if (itemIds.Count == 0)
             return Resp<PageResp<MediaItem>>.Ok(new PageResp<MediaItem> { Content = [], Total = 0 });
 
+        if(_db.FilterContentDisplay)
+        {
+            var ids=itemIds.ToHashSet();
+            var visible=(await LoadContentVisibleItemsAsync(user,ct)).Where(i=>ids.Contains(i.Id))
+                .OrderByDescending(i=>i.CreatedAt).ThenByDescending(i=>i.Id).ToList();
+            if(visible.Count==0)return Resp<PageResp<MediaItem>>.Fail("tag not found",RespCodes.NotFound);
+            var take=Math.Clamp(perPage,1,200);
+            return Resp<PageResp<MediaItem>>.Ok(new PageResp<MediaItem>{
+                Content=visible.Skip((Math.Max(page,1)-1)*take).Take(take).ToList(),Total=visible.Count});
+        }
+
         var libs = await _db.MediaLibraries.AsNoTracking()
             .Select(l => new { l.Id, l.Private })
             .ToListAsync(ct);
@@ -295,6 +320,15 @@ public sealed class MediaTagService : IMediaTagService
             .Where(r => r.TagId == tagId
                 && _db.MediaItems.Any(i => i.Id == r.ItemId && visibleLibIds.Contains(i.LibraryId)))
             .CountAsync(ct);
+    }
+
+    private async Task<List<MediaItem>> LoadContentVisibleItemsAsync(User user,CancellationToken ct)
+    {
+        var libraries=(await _libraries.ListAsync(user,ct)).Data?.Select(l=>l.Id).ToHashSet()??[];
+        var rows=await _db.MediaItems.AsNoTracking().ToListAsync(ct);
+        var visible=rows.Where(i=>libraries.Contains(i.LibraryId)&&_libraries.CanSeeItem(user,i)).ToList();
+        foreach(var item in visible)MediaLibraryService.MaskUnauditedArt(_db,item);
+        return visible;
     }
 
     private static MediaTagSummary ToSummary(MediaTag tag, int count) => new()

@@ -55,6 +55,17 @@ public static class MediaEndpoints
             @"^/api/media/(?:items/[0-9]+/(?:state|progress/clear)|files/[0-9]+/(?:state|bookmarks)|playlists/[0-9]+/(?:update|delete|items(?:/remove|/reorder)?))$"));
     }
 
+    // Ordinary association metadata only. Image bytes, sprite and writes remain
+    // blocked until they have their own source evidence and byte-level checks.
+    private static bool IsAuditedAssociationRead(HttpRequest request)
+    {
+        if(!HttpMethods.IsGet(request.Method)&&!HttpMethods.IsHead(request.Method))return false;
+        var path=request.Path.Value??"";
+        return path is "/api/media/persons" or "/api/media/studios" or "/api/media/series" or "/api/media/tags" ||
+            System.Text.RegularExpressions.Regex.IsMatch(path,
+            @"^/api/media/(?:(?:persons|studios|series)/[0-9]+(?:/items)?|tags/[0-9]+/items|items/[0-9]+/(?:credits|tags))$");
+    }
+
     private static bool IsAuditedContentRead(HttpRequest request)
     {
         var path=request.Path.Value??"";
@@ -95,7 +106,7 @@ public static class MediaEndpoints
         if(scope.ProtectedLibraries.Length==0)return await next(context);
         var personalRead=IsAuditedPersonalRead(http.Request);
         var personalWrite=IsAuditedPersonalWrite(http.Request);
-        if(!IsAuditedContentRead(http.Request)&&!personalRead&&!personalWrite)
+        if(!IsAuditedContentRead(http.Request)&&!IsAuditedAssociationRead(http.Request)&&!personalRead&&!personalWrite)
             return Results.Ok(Resp.Fail("content consumer not enabled",409));
         if((personalRead||personalWrite)&&http.User.UserId() is not >0)
             return Results.Unauthorized();
@@ -193,7 +204,7 @@ public static class MediaEndpoints
                 // only exposed inside the explicit isolated content experiment.
                 if(db?.FilterContentDisplay==true)
                 {
-                    read|=IsAuditedPersonalRead(http.Request);
+                    read|=IsAuditedPersonalRead(http.Request)||IsAuditedAssociationRead(http.Request);
                     personalWrite|=IsAuditedPersonalWrite(http.Request);
                 }
                 var mount = http.RequestServices.GetService<MountService>();

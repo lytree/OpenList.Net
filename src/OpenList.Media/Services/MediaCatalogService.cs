@@ -131,7 +131,9 @@ public sealed class MediaCatalogService : IMediaCatalogService
             .Distinct()
             .ToListAsync(ct);
         if (itemIds.Count == 0)
-            return Resp<PageResp<MediaItem>>.Ok(new PageResp<MediaItem>());
+            return _db.FilterContentDisplay
+                ? Resp<PageResp<MediaItem>>.Fail("person not found", RespCodes.NotFound)
+                : Resp<PageResp<MediaItem>>.Ok(new PageResp<MediaItem>());
 
         var items = await LoadVisibleItemsAsync(null, user, ct);
         var idSet = itemIds.ToHashSet();
@@ -141,6 +143,8 @@ public sealed class MediaCatalogService : IMediaCatalogService
             .ThenBy(i => i.Title, StringComparer.CurrentCulture)
             .ToList();
 
+        if(_db.FilterContentDisplay&&rows.Count==0)
+            return Resp<PageResp<MediaItem>>.Fail("association not found",RespCodes.NotFound);
         var p1 = Math.Max(1, page);
         var size = Math.Clamp(perPage, 1, 200);
         return Resp<PageResp<MediaItem>>.Ok(new PageResp<MediaItem>
@@ -461,11 +465,14 @@ public sealed class MediaCatalogService : IMediaCatalogService
         if (row is null) return Resp<MediaTaxonomySummary>.Fail($"{kind} not found", RespCodes.NotFound);
 
         var items = await LoadVisibleItemsAsync(null, user, ct);
+        var count=items.Count(i=>keyOf(i)==id);
+        if(_db.FilterContentDisplay&&count==0)
+            return Resp<MediaTaxonomySummary>.Fail($"{kind} not found",RespCodes.NotFound);
         return Resp<MediaTaxonomySummary>.Ok(new MediaTaxonomySummary
         {
             Id = row.Id,
             Name = row.Name,
-            ItemCount = items.Count(i => keyOf(i) == id),
+            ItemCount = count,
         });
     }
 
@@ -527,6 +534,8 @@ public sealed class MediaCatalogService : IMediaCatalogService
             .ThenBy(i => i.Title, StringComparer.CurrentCulture)
             .ToList();
 
+        if(_db.FilterContentDisplay&&rows.Count==0)
+            return Resp<PageResp<MediaItem>>.Fail("association not found",RespCodes.NotFound);
         var p1 = Math.Max(1, page);
         var size = Math.Clamp(perPage, 1, 200);
         return Resp<PageResp<MediaItem>>.Ok(new PageResp<MediaItem>
@@ -547,13 +556,15 @@ public sealed class MediaCatalogService : IMediaCatalogService
         var visibleLibIds = (await LoadVisibleLibrariesAsync(user, ct)).Select(l => l.Id).ToHashSet();
         return items
             .Where(i => visibleLibIds.Contains(i.LibraryId))
-            .Where(i => MediaLibraryService.IsPathVisible(user, i.DirectoryPath))
+            .Where(i => _db.FilterContentDisplay ? _libraries.CanSeeItem(user,i) : MediaLibraryService.IsPathVisible(user,i.DirectoryPath))
             .ToList();
     }
 
     /// <summary>加载当前用户可见的条目 id 集合（含库可见性与路径过滤）。</summary>
     private async Task<HashSet<long>> LoadVisibleItemIdsAsync(long? libraryId, User user, CancellationToken ct)
     {
+        if(_db.FilterContentDisplay)
+            return (await LoadVisibleItemsAsync(libraryId,user,ct)).Select(i=>i.Id).ToHashSet();
         var rows = await _db.MediaItems.AsNoTracking()
             .Select(i => new { i.Id, i.LibraryId, i.DirectoryPath })
             .ToListAsync(ct);
