@@ -2,6 +2,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
+using Microsoft.EntityFrameworkCore.Metadata;
 using OpenList.Media.Domain;
 using OpenList.Media.Domain.Abstractions;
 using OpenList.Core.Configuration;
@@ -73,6 +74,28 @@ public class SchemaAdoptionTests
         await db.Database.MigrateAsync();
         // 旧版 WebDAV 等列由启动时的兼容步骤补齐，恢复演练必须与实际启动顺序一致。
         await DbInitializer.MigrateSchemaAsync(db, pg != null, default);
+        // A historical schema without graph tables is adopted from the relational model.
+        // Every graph index, including uniqueness/deduplication guards, must physically
+        // exist before the migration history can be considered equivalent to a fresh DB.
+        var expectedGraphIndexes = db.GetService<IDesignTimeModel>().Model.GetEntityTypes()
+            .Where(e => e.GetTableName() is string table &&
+                (table.StartsWith("x_resource_", StringComparison.Ordinal) ||
+                 table is "x_media_file_resource_links" or "x_media_playback_units" or "x_media_library_item_links" or
+                     "x_media_library_source_links" or "x_media_work_ownership" or "x_media_unit_progress"))
+            .SelectMany(e => e.GetIndexes().Select(i => i.GetDatabaseName()!)).ToHashSet(StringComparer.Ordinal);
+        await Assert.That(expectedGraphIndexes.Count).IsGreaterThanOrEqualTo(5);
+        var graphConnection = db.Database.GetDbConnection();
+        if (graphConnection.State != System.Data.ConnectionState.Open) await graphConnection.OpenAsync();
+        await using (var graphIndexCommand = graphConnection.CreateCommand())
+        {
+            graphIndexCommand.CommandText = pg == null
+                ? "SELECT name FROM sqlite_master WHERE type='index';"
+                : "SELECT indexname FROM pg_indexes WHERE schemaname=current_schema();";
+            var actualIndexes = new HashSet<string>(StringComparer.Ordinal);
+            await using var graphIndexReader = await graphIndexCommand.ExecuteReaderAsync();
+            while (await graphIndexReader.ReadAsync()) actualIndexes.Add(graphIndexReader.GetString(0));
+            await Assert.That(expectedGraphIndexes.Except(actualIndexes).ToList()).IsEmpty();
+        }
         await Assert.That(await db.MediaContentDrafts.CountAsync()).IsEqualTo(0);
         await Assert.That(await db.MediaContentDraftRules.CountAsync()).IsEqualTo(0);
         var migratedRoot = await db.MediaLibraries.AsNoTracking().SingleAsync(l => l.Path == "/legacy/root");

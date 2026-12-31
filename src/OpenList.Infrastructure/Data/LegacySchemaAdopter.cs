@@ -79,10 +79,8 @@ internal static class LegacySchemaAdopter
 
         // 空模型 → 当前模型 = 「这个库应该长什么样」。里面既有 CreateTable 也有 AddColumn/索引等；
         // 我们只取 CreateTable —— 已有表的列由 MigrateSchemaAsync 管，见类型注释。
-        var createTables = db.GetService<IMigrationsModelDiffer>()
-            .GetDifferences(null, relational)
-            .OfType<CreateTableOperation>()
-            .ToList();
+        var modelOperations = db.GetService<IMigrationsModelDiffer>().GetDifferences(null, relational);
+        var createTables = modelOperations.OfType<CreateTableOperation>().ToList();
 
         var missing = new List<MigrationOperation>();
         foreach (var op in createTables)
@@ -94,6 +92,12 @@ internal static class LegacySchemaAdopter
                 continue;
             missing.Add(op);
         }
+
+        // CreateTable does not include EF's separate CreateIndex operations. Restore the
+        // *current* model's indexes for each new table before stamping history, including
+        // unique resource identities/paths and the candidate queue's deduplication key.
+        var missingTableNames = missing.OfType<CreateTableOperation>().Select(t => t.Name).ToHashSet(StringComparer.Ordinal);
+        missing.AddRange(modelOperations.OfType<CreateIndexOperation>().Where(i => missingTableNames.Contains(i.Table)));
 
         // 无历史的存量媒体表也需要 A3 列。复用对应 provider 的迁移默认值，
         // 避免在接管时给已经存在的列重复应用迁移。
@@ -120,8 +124,10 @@ internal static class LegacySchemaAdopter
             }
             foreach (var index in migration.UpOperations.OfType<CreateIndexOperation>())
             {
-                if (missing.OfType<CreateTableOperation>().Any(t => t.Name == index.Table)
-                    || missing.OfType<AddColumnOperation>().Any(c => c.Table == index.Table && index.Columns.Contains(c.Name)))
+                // The current model already supplied all indexes for newly created tables.
+                if (!missingTableNames.Contains(index.Table)
+                    && missing.OfType<AddColumnOperation>().Any(c => c.Table == index.Table && index.Columns.Contains(c.Name))
+                    && !missing.OfType<CreateIndexOperation>().Any(i => i.Name == index.Name && i.Table == index.Table))
                     missing.Add(index);
             }
         }
