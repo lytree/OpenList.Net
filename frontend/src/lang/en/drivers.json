@@ -1186,6 +1186,8 @@
     "root_folder_path-tips": "Root path within bucket (e.g. /photos)",
     "secret_access_key": "Secret access key",
     "secret_access_key-tips": "Secret access key",
+    "sdk_match_version": "SDK conditional update (experimental)",
+    "sdk_match_version-tips": "Enable only after separately verifying atomic If-Match updates on this HTTPS bucket. Off by default; direct upload alone does not verify conditional updates.",
     "session_token": "Session token",
     "session_token-tips": "Temporary session token (optional)",
     "sign_url_expire": "Sign url expire",

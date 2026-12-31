@@ -9,6 +9,8 @@ using System.Net;
 namespace OpenList.Infrastructure.Services;
 
 /// <summary>SDK projection of a single already-mounted built-in driver. Never creates another mount or writes credentials.</summary>
+public sealed record OfficialStorageWriteAuthorization(string VirtualPath, StorageWriteMode Mode, string? ExpectedVersion, long Length, string Sha256);
+
 public sealed class OfficialStorageSdkBridge : IStoragePlugin
 {
     public static IReadOnlyList<string> SupportedDrivers { get; } =
@@ -20,10 +22,12 @@ public sealed class OfficialStorageSdkBridge : IStoragePlugin
     private readonly long _revision;
     private readonly Func<CancellationToken, Task<Storage?>> _current;
     private readonly Func<string, CancellationToken, Task<bool>> _authorize;
+    private readonly Func<OfficialStorageWriteAuthorization, CancellationToken, Task<bool>>? _authorizeWrite;
     public string InstanceId => $"storage:{_id}";
 
     public OfficialStorageSdkBridge(MountService mount, Storage storage, long revision,
-        Func<CancellationToken, Task<Storage?>> current, Func<string, CancellationToken, Task<bool>> authorize)
+        Func<CancellationToken, Task<Storage?>> current, Func<string, CancellationToken, Task<bool>> authorize,
+        Func<OfficialStorageWriteAuthorization, CancellationToken, Task<bool>>? authorizeWrite = null)
     {
         ArgumentNullException.ThrowIfNull(current);
         ArgumentNullException.ThrowIfNull(authorize);
@@ -40,6 +44,7 @@ public sealed class OfficialStorageSdkBridge : IStoragePlugin
         _revision = revision;
         _current = current;
         _authorize = authorize;
+        _authorizeWrite = authorizeWrite;
     }
 
     private void CheckContext(PluginInvocationContext context)
@@ -86,7 +91,9 @@ public sealed class OfficialStorageSdkBridge : IStoragePlugin
             if (!_driver.System!.DirectoryExists(new UPath(root))) throw PluginErrors.Unavailable("Storage root cannot be verified.");
             return true;
         });
-        return new Session(this, root, request.Context.CancellationToken);
+        return _authorizeWrite is not null && _driver is IStorageNativeConditionalWriter native && native.NativeConditionalWriteEnabled
+            ? new WritableSession(this, root, request.Context.CancellationToken, native)
+            : new Session(this, root, request.Context.CancellationToken);
     }
 
     private static string Canonical(string path)
@@ -101,6 +108,11 @@ public sealed class OfficialStorageSdkBridge : IStoragePlugin
     private static string Join(string root, string path) => root == "/" ? path : path == "/" ? root : root + path;
     private static string Parent(string path) => path.LastIndexOf('/') <= 0 ? "/" : path[..path.LastIndexOf('/')];
     private static string Name(string path) => path[(path.LastIndexOf('/') + 1)..];
+    private static StorageObjectInfo WithIdentity(StorageObjectInfo row, NativeStorageIdentity identity) => new()
+    {
+        Path = row.Path, Name = row.Name, IsDirectory = row.IsDirectory, Size = row.Size, ModifiedAt = row.ModifiedAt,
+        StableId = identity.StableId, Version = identity.Version,
+    };
 
     private static async Task<T> Safe<T>(Func<Task<T>> work)
     {
@@ -114,14 +126,18 @@ public sealed class OfficialStorageSdkBridge : IStoragePlugin
         catch (Exception) { throw PluginErrors.Unavailable("Official storage result unavailable."); }
     }
 
-    private sealed class Session(OfficialStorageSdkBridge bridge, string root, CancellationToken sessionToken) : IStorageMountSession
+    private class Session(OfficialStorageSdkBridge bridge, string root, CancellationToken sessionToken) : IStorageMountSession
     {
         private sealed record Page(string Parent, StorageObjectInfo[] Rows, int Next, bool Complete, DateTimeOffset Expiry);
         private readonly Dictionary<string, Page> _cursors = new(StringComparer.Ordinal);
         private volatile bool _disposed;
         private const int MaxRows = 10000;
         private IFileSystem FileSystem => bridge._driver.System!;
-        private async Task Check(string path, CancellationToken ct)
+        protected OfficialStorageSdkBridge Bridge => bridge;
+        protected string Root => root;
+        protected CancellationToken SessionToken => sessionToken;
+        public string? StableStorageId => (bridge._driver as IStorageNativeIdentityReader)?.StableStorageIdentity;
+        protected async Task Check(string path, CancellationToken ct)
         {
             if (_disposed) throw PluginErrors.Conflict("Storage session is closed.");
             sessionToken.ThrowIfCancellationRequested();
@@ -157,6 +173,14 @@ public sealed class OfficialStorageSdkBridge : IStoragePlugin
                 rows.Add(new StorageObjectInfo { Path = logical, Name = Name(logical), IsDirectory = item.IsDirectory,
                     Size = item.IsDirectory ? 0 : item.Length, ModifiedAt = item.LastWriteTime == default ? null :
                         new DateTimeOffset(item.LastWriteTime.ToUniversalTime()) });
+            }
+            await Check(path, ct);
+            if (bridge._driver is IStorageNativeIdentityReader native)
+            {
+                var identities = await native.ReadNativeDirectoryIdentitiesAsync(relative,
+                    rows.Select(x => new NativeStorageObservation(x.Name, x.IsDirectory, x.Size)).ToArray(), ct);
+                for (int i = 0; i < rows.Count; i++)
+                    if (identities.TryGetValue(rows[i].Name, out var identity)) rows[i] = WithIdentity(rows[i], identity);
             }
             await Check(path, ct);
             return (rows.OrderBy(x => x.Path, StringComparer.Ordinal).ToArray(), complete);
@@ -215,7 +239,14 @@ public sealed class OfficialStorageSdkBridge : IStoragePlugin
             }
             var result = await ReadDirectory(Parent(path), ct);
             var row = result.Rows.FirstOrDefault(x => x.Path == path);
-            return row ?? throw PluginErrors.Unavailable("Storage object absence is not authoritative.");
+            if (row is null) throw PluginErrors.Unavailable("Storage object absence is not authoritative.");
+            if (bridge._driver is IStorageNativeIdentityReader native)
+            {
+                var identity = await native.ReadNativeIdentityAsync(Join(root, path), row.IsDirectory, row.Size, ct);
+                if (identity is not null) row = WithIdentity(row, identity);
+            }
+            await Check(path, ct);
+            return row;
         });
 
         public Task<Stream> OpenReadAsync(string path, long? offset, long? length, CancellationToken cancellationToken) => Safe(async () =>
@@ -269,6 +300,70 @@ public sealed class OfficialStorageSdkBridge : IStoragePlugin
             lock (_cursors) _cursors.Clear();
             return ValueTask.CompletedTask;
         }
+    }
+
+    private sealed class WritableSession(OfficialStorageSdkBridge bridge, string root, CancellationToken sessionToken,
+        IStorageNativeConditionalWriter native) : Session(bridge, root, sessionToken), IStorageWriteSession
+    {
+        public Task<StorageWriteResult> WriteAsync(StorageWriteRequest request, CancellationToken cancellationToken) => Safe(async () =>
+        {
+            if (request.Context is null) throw PluginErrors.InvalidRequest("Conditional write requires a bound invocation context.");
+            Bridge.CheckContext(request.Context);
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, SessionToken, request.Context.CancellationToken);
+            var ct = linked.Token;
+            if (!native.NativeConditionalWriteEnabled || Bridge._authorizeWrite is null)
+                throw PluginErrors.NotSupported("Native conditional write is disabled.");
+            var path = Canonical(request.Path);
+            if (path == "/" || request.Content is null || request.Length is not long length || length is < 0 or > 16 * 1024 * 1024)
+                throw PluginErrors.InvalidRequest("Conditional write requires a bounded exact content length and non-root target.");
+            if (request.Mode == StorageWriteMode.Overwrite || request.Mode == StorageWriteMode.MatchVersion && !native.NativeMatchVersionEnabled)
+                return new StorageWriteResult { Outcome = StorageWriteOutcome.NotSupported, Message = "This conditional write mode is not enabled." };
+            if (request.Mode is not (StorageWriteMode.CreateOnly or StorageWriteMode.MatchVersion) ||
+                (request.Mode == StorageWriteMode.MatchVersion && string.IsNullOrWhiteSpace(request.ExpectedVersion)) ||
+                (request.Mode == StorageWriteMode.CreateOnly && request.ExpectedVersion is not null))
+                throw PluginErrors.InvalidRequest("Conditional write mode and expected version do not match.");
+            await Check(Parent(path), ct);
+            await Check(path, ct);
+            byte[] content = new byte[(int)length];
+            try { await request.Content.ReadExactlyAsync(content.AsMemory(), ct); }
+            catch (EndOfStreamException) { throw PluginErrors.InvalidRequest("Conditional write content is shorter than declared length."); }
+            if (await request.Content.ReadAsync(new byte[1].AsMemory(), ct) != 0)
+                throw PluginErrors.InvalidRequest("Conditional write content exceeds declared length.");
+            var sha = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(content));
+            var authorization = new OfficialStorageWriteAuthorization(Join(Bridge._mountPath, Join(Root, path)),
+                request.Mode, request.ExpectedVersion, length, sha);
+            await Check(path, ct);
+            if (!await Bridge._authorizeWrite(authorization, ct))
+                throw PluginErrors.InvalidRequest("Conditional write is not authorized.");
+            await Check(path, ct);
+            NativeConditionalWriteResult result;
+            try
+            {
+                result = await native.WriteNativeConditionallyAsync(Join(Root, path), content, request.ExpectedVersion, ct);
+                if (result.Conflict)
+                    return new StorageWriteResult { Outcome = StorageWriteOutcome.Conflict, Message = "Target existence or version changed." };
+                await Check(path, ct);
+            }
+            catch (HttpRequestException e) when (e.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+            {
+                throw PluginErrors.AuthExpired("Conditional storage write was denied.");
+            }
+            catch (ArgumentException)
+            {
+                throw PluginErrors.InvalidRequest("Conditional storage write version or path is invalid.");
+            }
+            catch (Exception)
+            {
+                // A cancellation, stale ACL/config, network error or failed receipt after attempted
+                // mutation is not a safe automatic retry. Human reconciliation is mandatory.
+                throw new PluginException(PluginErrorKind.Unknown, "Conditional write outcome requires reconciliation.", retryable: false);
+            }
+            return new StorageWriteResult
+            {
+                Outcome = request.Mode == StorageWriteMode.CreateOnly ? StorageWriteOutcome.Created : StorageWriteOutcome.Updated,
+                Object = new StorageObjectInfo { Path = path, Name = Name(path), Size = length, Version = result.Version }
+            };
+        });
     }
 
     private sealed class AuthorizedReadStream(Stream source, long remaining, Func<CancellationToken, Task> validate) : Stream

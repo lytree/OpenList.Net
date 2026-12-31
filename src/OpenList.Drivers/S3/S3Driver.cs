@@ -32,6 +32,7 @@ public sealed partial class S3Driver : DriverBase, IVerifiedDirectUploader, IFil
         new() { Name = "root_folder_path", Help = "Root path within bucket (e.g. /photos)", ValueType = typeof(string) },
         new() { Name = "use_ssl", Help = "Use HTTPS", ValueType = typeof(bool), Default = true },
         new() { Name = "direct_upload", Help = "Enable only after verifying conditional PUT, SHA-256 and CORS on this HTTPS bucket", ValueType = typeof(bool), Default = false },
+        new() { Name = "sdk_match_version", Help = "Enable only after separately verifying atomic If-Match updates on this HTTPS bucket", ValueType = typeof(bool), Default = false },
         new() { Name = "session_token", Help = "Temporary session token (optional)", ValueType = typeof(string) },
     ];
 
@@ -112,6 +113,9 @@ public sealed class S3Addition
 {
     [JsonPropertyName("direct_upload")]
     public bool DirectUpload { get; set; }
+
+    [JsonPropertyName("sdk_match_version")]
+    public bool SdkMatchVersion { get; set; }
 
     /// <summary>S3 兼容服务的端点 URL。</summary>
     [JsonPropertyName("endpoint")]

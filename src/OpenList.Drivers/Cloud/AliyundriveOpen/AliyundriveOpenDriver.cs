@@ -29,7 +29,7 @@ namespace OpenList.Drivers.Cloud.AliyundriveOpen;
 /// </list>
 /// </para>
 /// </summary>
-public sealed class AliyundriveOpenDriver : CloudDriverBase, IStorageCapacityProvider, IFileSystemLinkProvider, IFileSystemUploader
+public sealed partial class AliyundriveOpenDriver : CloudDriverBase, IStorageCapacityProvider, IFileSystemLinkProvider, IFileSystemUploader
 {
     /// <summary>云盘 API 根地址，对齐 Go <c>API_URL</c>。</summary>
     internal const string ApiUrl = "https://openapi.alipan.com";
@@ -445,13 +445,16 @@ public sealed class AliyundriveOpenDriver : CloudDriverBase, IStorageCapacityPro
     /// </summary>
     /// <param name="fileId">目录 id。</param>
     /// <param name="ct">取消令牌。</param>
-    internal async Task<List<AliyunFile>> GetFilesAsync(string fileId, CancellationToken ct = default)
+    internal async Task<List<AliyunFile>> GetFilesAsync(string fileId, CancellationToken ct = default, int? maximumPages = null)
     {
         var all = new List<AliyunFile>();
         var marker = string.Empty;
+        var seenMarkers = new HashSet<string>(StringComparer.Ordinal);
+        int pages = 0;
 
         while (true)
         {
+            if (maximumPages.HasValue && ++pages > maximumPages.Value) throw new IOException("Aliyun identity enumeration exceeds the page budget.");
             // 空值统一发空字符串（而非 null）：服务端对 null 的接受度不明确，Go 也是发 ""。
             var body = new Dictionary<string, object?>
             {
@@ -469,6 +472,7 @@ public sealed class AliyundriveOpenDriver : CloudDriverBase, IStorageCapacityPro
             all.AddRange(page.Items);
 
             if (string.IsNullOrEmpty(page.NextMarker)) break;
+            if (!seenMarkers.Add(page.NextMarker)) throw new IOException("Aliyun directory cursor repeated.");
             marker = page.NextMarker;
         }
 
