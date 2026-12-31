@@ -628,7 +628,7 @@ public sealed class AliyundriveOpenDriver : CloudDriverBase, IStorageCapacityPro
 
         var registration = _callback
             ?? throw new CallbackCapacityException("Aliyun callback limiter is unavailable (driver not initialized)");
-        var reader = new CallbackRangeReader(url, file.Size, registration);
+        var reader = new CallbackRangeReader(url, file.Size, registration, HttpClient);
         return new FileLink
         {
             RangeReader = (start, length, token) => reader.OpenAsync(start, length, token),
