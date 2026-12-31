@@ -3206,6 +3206,180 @@ public sealed class MediaContentPublicationTests
     }
 
     [Test]
+    public async Task Experimental_Additional_Root_Rename_Prepares_Only_And_Requires_Exact_Owner()
+    {
+        await using var factory=new TestWebAppFactory(contentRuntime:true,testServices:s=>
+        {
+            s.AddSingleton(new GlobalTokenEpoch(null));s.AddSingleton(new AdditionalRootRenameRuntime(true));
+        });
+        factory.UseKestrel(k=>k.Listen(IPAddress.Loopback,0));
+        using var owner=factory.CreateClient();using var other=factory.CreateClient();using var otherSession=factory.CreateClient();using var guest=factory.CreateClient();
+        await factory.SeedStorageAsync();var source=SpriteFixture();
+        await factory.WriteFileAsync("primary/Primary/movie.mp4",source);
+        await factory.WriteFileAsync("extra/Additional/movie.mp4",source);
+        var pass=Guid.NewGuid().ToString("N");await factory.SeedUserAsync("renameOwner",pass);await factory.SeedUserAsync("renameOther",pass);
+        await Login(owner,"renameOwner",pass);await Login(other,"renameOther",pass);
+        await Task.Delay(1100);await Login(otherSession,"renameOwner",pass);
+        var id=await CreateAndScan(owner,"/test/primary",true);
+        var root="media/manage/library/libraries/"+id+"/roots";
+        var staged=await Api(owner,root+"/preview",new{paths=new[]{"/test/extra"}});
+        var drafts=await Api(owner,root+"/confirm",new{previewId=staged.GetProperty("previewId").GetString(),requestId=Guid.NewGuid().ToString("N")});
+        var draft=drafts.GetProperty("drafts")[0].GetProperty("id").GetInt64();
+        var reserve=await Api(owner,root+"/"+draft+"/reservation/preview",new{action="reserve"});
+        await Api(owner,root+"/"+draft+"/reservation/confirm",new{previewId=reserve.GetProperty("previewId").GetString(),requestId=Guid.NewGuid().ToString("N")});
+        var pilot=root+"/"+draft+"/pilot";
+        async Task<string> Index(bool refresh)
+        {
+            var p=await Api(owner,pilot+"/preview",new{syncCanonical=refresh});
+            var result=await Api(owner,pilot+"/confirm",new{previewId=p.GetProperty("previewId").GetString(),requestId=Guid.NewGuid().ToString("N")});
+            return result.GetProperty("generation").GetString()!;
+        }
+        var gen=await Index(false);await Api(owner,pilot+"/canonical",new{generation=gen});
+        long actor,item,file,rev,fileRev,primaryFile,primaryItem;
+        await using(var scope=factory.Services.CreateAsyncScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            actor=await db.Users.Where(u=>u.Username=="renameOwner").Select(u=>u.Id).SingleAsync();
+            var extra=await db.MediaItems.IgnoreQueryFilters().Where(i=>i.LibraryId==id&&i.SourceRootDraftId==draft).SingleAsync();
+            var extraFile=await db.MediaFiles.IgnoreQueryFilters().Where(f=>f.ItemId==extra.Id).SingleAsync();
+            var primary=await db.MediaItems.IgnoreQueryFilters().Where(i=>i.LibraryId==id&&i.SourceRootDraftId==null).SingleAsync();
+            item=extra.Id;rev=extra.Revision;file=extraFile.Id;fileRev=extraFile.Revision;primaryItem=primary.Id;
+            primaryFile=await db.MediaFiles.IgnoreQueryFilters().Where(f=>f.ItemId==primary.Id).Select(f=>f.Id).SingleAsync();
+        }
+        var endpoint=root+"/"+draft+"/canonical/items/"+item+"/files/"+file+"/rename";
+        object Command(string name,string? generation=null,long? itemRevision=null,long? sourceRevision=null)=>
+            new{generation=generation??gen,expectedRevision=itemRevision??rev,expectedFileRevision=sourceRevision??fileRev,newName=name};
+        async Task<string> Preview(string name)
+        {
+            var p=await Api(owner,endpoint+"/preview",Command(name));
+            await Assert.That(p.GetProperty("preparedOnly").GetBoolean()&&!p.GetProperty("writeGrant").GetBoolean()).IsTrue();
+            return p.GetProperty("previewId").GetString()!;
+        }
+        async Task<JsonElement> Confirm(string token,string request,int code=200,HttpClient? client=null)
+            =>await Api(client??owner,endpoint+"/confirm",new{previewId=token,requestId=request},code);
+        var state=await Api(owner,endpoint);
+        await Assert.That(state.GetProperty("generation").GetString()).IsEqualTo(gen);
+        await Assert.That(state.GetProperty("fileRevision").GetInt64()).IsEqualTo(fileRev);
+        await Api(other,endpoint,code:409);await Api(other,endpoint+"/preview",Command("other.mp4"),409);
+        await Api(owner,root+"/"+draft+"/canonical/items/"+primaryItem+"/files/"+primaryFile+"/rename",code:409);
+        await Api(owner,endpoint+"/preview",Command("movie.MP4"),409);
+        await Api(owner,endpoint+"/preview",Command("unacceptable.mkv"),409);
+        foreach(var invalid in new[]{"../other.mp4","dir\\other.mp4","C:other.mp4","bad?.mp4","CON.mp4","LPT¹.mp4"," N.mp4","N.mp4 ","N.mp4.","bad.txt"})
+            await Api(owner,endpoint+"/preview",Command(invalid),400);
+        await Api(owner,endpoint+"/preview",Command("wrong-rev.mp4",itemRevision:rev+1),409);
+        await Api(owner,endpoint+"/preview",Command("wrong-file-rev.mp4",sourceRevision:fileRev+1),409);
+        await Api(owner,endpoint+"/preview",new{generation=gen,expectedRevision=rev,expectedFileRevision=fileRev,newName="extra.mp4",path="/test/primary/movie.mp4"},400);
+        using(var denied=await guest.PostAsJsonAsync("/api/"+endpoint+"/preview",Command("guest.mp4")))
+            await Assert.That(denied.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden).IsTrue();
+        using(var cross=new HttpRequestMessage(HttpMethod.Post,"/api/"+endpoint+"/preview"))
+        {
+            cross.Headers.Add("Origin","https://elsewhere.invalid");cross.Content=JsonContent.Create(Command("cross.mp4"));
+            using var denied=await owner.SendAsync(cross);await Assert.That(denied.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+        }
+        var path=factory.ResolvePath("extra/Additional/movie.mp4");var mtime=File.GetLastWriteTimeUtc(path);
+        var target=factory.ResolvePath("extra/Additional/renamed.mp4");
+        var token=await Preview("renamed.mp4");var request=Guid.NewGuid().ToString("N");
+        await Confirm(token,request,409,otherSession);await Confirm(token,request,409,other);
+        // An indexed destination is also a conflict when its physical file
+        // is absent. Do not treat historical database rows as free targets.
+        await using(var scope=factory.Services.CreateAsyncScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            var conflict=new MediaFile{ItemId=primaryItem,Path="/test/extra/Additional/RENAMED.mp4",Size=1};
+            db.MediaFiles.Add(conflict);await db.SaveChangesAsync();
+            await Api(owner,endpoint+"/preview",Command("renamed.mp4"),409);
+            await Confirm(token,request,409);
+            db.MediaFiles.Remove(conflict);await db.SaveChangesAsync();
+        }
+        var collision=factory.ResolvePath("extra/Additional/RENAMED.mp4");
+        await File.WriteAllBytesAsync(collision,[1]);
+        await Api(owner,endpoint+"/preview",Command("renamed.mp4"),409);await Confirm(token,request,409);
+        File.Delete(collision);Directory.CreateDirectory(collision);
+        await Api(owner,endpoint+"/preview",Command("renamed.mp4"),409);Directory.Delete(collision);
+        var changed=source.ToArray();changed[^1]^=1;
+        await Task.Delay(30);File.WriteAllBytes(path,changed);File.SetLastWriteTimeUtc(path,mtime);
+        await Confirm(token,request,409);
+        File.WriteAllBytes(path,source);File.SetLastWriteTimeUtc(path,mtime);
+        token=await Preview("renamed.mp4");
+        var result=(await Confirm(token,request)).GetProperty("receipt");
+        await Assert.That(result.GetProperty("state").GetString()).IsEqualTo("prepared");
+        await Assert.That(result.GetProperty("sourceFilesUnchanged").GetBoolean()&&!result.GetProperty("writeGrant").GetBoolean()).IsTrue();
+        await Assert.That((await Confirm(token,request)).GetProperty("replayed").GetBoolean()).IsTrue();
+        await Confirm(token,Guid.NewGuid().ToString("N"),409);
+        await Confirm(Guid.NewGuid().ToString("N"),request,409);
+        var history=endpoint+"/intents/"+request;
+        var receipt=await Api(owner,history);await Assert.That(receipt.GetProperty("historicalOnly").GetBoolean()).IsTrue();
+        await Assert.That(!receipt.GetRawText().Contains("/test/",StringComparison.Ordinal)).IsTrue();
+        using(var denied=await other.GetAsync("/api/"+history))await Assert.That(denied.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+        var histories=await Api(owner,endpoint+"/intents");await Assert.That(histories.GetProperty("receipts").GetArrayLength()).IsEqualTo(1);
+        await Assert.That((await Api(other,endpoint+"/intents")).GetProperty("receipts").GetArrayLength()).IsEqualTo(0);
+        await Assert.That(!histories.GetRawText().Contains("/test/",StringComparison.Ordinal)).IsTrue();
+        var stale=await Preview("refresh.mp4");gen=await Index(true);
+        await Confirm(stale,Guid.NewGuid().ToString("N"),409);
+        await Api(owner,history); // immutable historical receipt, never an execution grant
+        var refreshed=await Api(owner,endpoint);
+        rev=refreshed.GetProperty("revision").GetInt64();fileRev=refreshed.GetProperty("fileRevision").GetInt64();
+        var staleMount=await Preview("remount.mp4");
+        await using(var scope=factory.Services.CreateAsyncScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            var mount=scope.ServiceProvider.GetRequiredService<MountService>();
+            var storage=await db.Storages.AsNoTracking().SingleAsync(s=>s.MountPath=="/test");
+            await mount.UnloadAsync("/test");await mount.LoadAsync(storage);
+        }
+        await Confirm(staleMount,Guid.NewGuid().ToString("N"),409);await Api(owner,endpoint,code:409);
+        gen=await Index(true);refreshed=await Api(owner,endpoint);
+        rev=refreshed.GetProperty("revision").GetInt64();fileRev=refreshed.GetProperty("fileRevision").GetInt64();
+        var beforePublication=await Preview("before-publication.mp4");
+        var grade="media/manage/content-grade/libraries/"+id;
+        await Save(owner,grade,new{expectedRevision=0,scope="library",grade="ordinary",visibility="private",review="approved"});
+        var pub=await Freeze(factory,owner,id,1,actor);
+        await Confirm(beforePublication,Guid.NewGuid().ToString("N"),409);
+        await Api(owner,endpoint+"/preview",Command("protected.mp4"),409);
+        var lifecycle=grade+"/publication";
+        async Task Transition(string action,long epoch)
+        {
+            var p=await Api(owner,lifecycle+"/preview",new{publicationId=pub,expectedRevision=1,expectedEpoch=epoch,action});
+            await Api(owner,lifecycle+"/confirm",new{previewId=p.GetProperty("previewId").GetString(),requestId=Guid.NewGuid().ToString("N")});
+        }
+        await Transition("disable",1);await Api(owner,endpoint+"/preview",Command("disabled.mp4"),409);
+        await Transition("revoke",2);
+        var allowed=await Preview("revoked.mp4");await Confirm(allowed,Guid.NewGuid().ToString("N"));
+        await using(var scope=factory.Services.CreateAsyncScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            var row=await db.MediaFiles.IgnoreQueryFilters().AsNoTracking().SingleAsync(f=>f.Id==file);
+            var original=await db.MediaItems.IgnoreQueryFilters().AsNoTracking().SingleAsync(i=>i.Id==item);
+            await Assert.That(row.Path=="/test/extra/Additional/movie.mp4"&&row.Revision==fileRev&&
+                original.Revision==rev&&row.SourceRootGeneration==gen&&original.SourceRootGeneration==gen).IsTrue();
+            var decisions=await db.Set<MediaDecision>().AsNoTracking().Where(r=>r.UserId==actor&&r.RequestId.StartsWith("additional-rename:"+id+":")).ToListAsync();
+            await Assert.That(decisions.Count).IsEqualTo(2);
+            await Assert.That(decisions.All(r=>r.Input.Contains("additional-rename-intent-v1",StringComparison.Ordinal)&&
+                r.Input.Contains("OldPath",StringComparison.Ordinal)&&r.Input.Contains("NewPath",StringComparison.Ordinal)&&
+                r.Result.Contains("\"WriteGrant\":false",StringComparison.Ordinal))).IsTrue();
+            var publication=await db.MediaContentPublications.AsNoTracking().SingleAsync(h=>h.LibraryId==id);
+            var pointer=await db.MediaContentPublicationStates.AsNoTracking().SingleAsync(s=>s.LibraryId==id);
+            await Assert.That(pointer.Revoked&&!pointer.Active&&pointer.Epoch==3).IsTrue();
+            await Assert.That(await LibraryRootDraftEndpoints.VerifyArchivedPublicationAsync(db,publication,pointer,default)).IsTrue();
+        }
+        await Assert.That(File.Exists(path)&&File.ReadAllBytes(path).SequenceEqual(source)&&!File.Exists(target)&&File.GetLastWriteTimeUtc(path)==mtime).IsTrue();
+    }
+
+    [Test]
+    public async Task Additional_Root_Rename_Default_Gate_Independent_From_Metadata_And_Publication()
+    {
+        await using var factory=new TestWebAppFactory(contentRuntime:true,testServices:s=>s.AddSingleton(new AdditionalRootMetadataRuntime(true)));
+        factory.UseKestrel(k=>k.Listen(IPAddress.Loopback,0));using var owner=factory.CreateClient();
+        var pass=Guid.NewGuid().ToString("N");await factory.SeedUserAsync("noRenameGate",pass);await Login(owner,"noRenameGate",pass);
+        var endpoint="/api/media/manage/library/libraries/1/roots/1/canonical/items/1/files/1/rename";
+        using(var response=await owner.GetAsync(endpoint))await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+        using(var response=await owner.GetAsync(endpoint+"/intents/"+Guid.NewGuid()))await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+        using(var response=await owner.GetAsync(endpoint+"/intents"))await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+        using(var response=await owner.PostAsJsonAsync(endpoint+"/preview",new{}))await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+        using(var response=await owner.PostAsJsonAsync(endpoint+"/confirm",new{}))await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+    }
+
+    [Test]
     public async Task Additional_Root_Metadata_Default_Gate_Independent_From_Publication()
     {
         await using var factory=new TestWebAppFactory(contentRuntime:true);
