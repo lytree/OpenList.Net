@@ -80,3 +80,31 @@ public sealed class MediaContentArtworkManifest
     public string EvidenceJson { get; set; } = "";
     public string EvidenceDigest { get; set; } = "";
 }
+
+/// <summary>Independent, durable experimental visibility pointer. Missing or inactive
+/// never makes a stored publication ordinary. Epoch changes on every lifecycle transition.</summary>
+public sealed class MediaContentPublicationState
+{
+    public long LibraryId { get; set; }
+    public string PublicationId { get; set; } = "";
+    public long Revision { get; set; }
+    public long Epoch { get; set; }
+    public bool Active { get; set; }
+    public string ArchiveDigest { get; set; } = "";
+    public long UpdatedBy { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
+}
+
+/// <summary>Append-only private publication evidence; no media bytes or user grants.
+/// Separate from serving rows so a missing current header cannot imply ordinary access.</summary>
+public sealed class MediaContentPublicationHistory
+{
+    public long LibraryId { get; set; }
+    public long Revision { get; set; }
+    public string PublicationId { get; set; } = "";
+    public long OwnerId { get; set; }
+    public string PublicationDigest { get; set; } = "";
+    public string ArchiveDigest { get; set; } = "";
+    public string ArchiveJson { get; set; } = "";
+    public DateTimeOffset CreatedAt { get; set; }
+}

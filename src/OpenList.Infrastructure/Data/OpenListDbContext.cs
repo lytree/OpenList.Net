@@ -35,13 +35,23 @@ public sealed class OpenListDbContext : DbContext
         // 许可覆盖整个保存过程，而不只是入口检查：恢复与保存谁先取得状态由锁决定，
         // 不会出现“检查通过后恢复开始，随后普通写入落入恢复事务”的竞态。
         using var lease = _maintenance?.EnterBackgroundOperation();
+        GuardPublicationHistory();
         MediaTextIndex.Sync(this,true,default).GetAwaiter().GetResult();
         return base.SaveChanges(acceptAllChangesOnSuccess);
+    }
+
+    // Ordinary tracked EF writes can append evidence but cannot rewrite or
+    // remove it; controlled full backup restoration is a separate raw-SQL path.
+    private void GuardPublicationHistory()
+    {
+        if(ChangeTracker.Entries<MediaContentPublicationHistory>().Any(e=>e.State is EntityState.Modified or EntityState.Deleted))
+            throw new InvalidOperationException("publication history is append-only");
     }
 
     public override async Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
     {
         using var lease = _maintenance?.EnterBackgroundOperation();
+        GuardPublicationHistory();
         await MediaTextIndex.Sync(this,false,cancellationToken);
         return await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
     }
@@ -70,6 +80,8 @@ public sealed class OpenListDbContext : DbContext
     public DbSet<MediaContentProjection> MediaContentProjections => Set<MediaContentProjection>();
     public DbSet<MediaContentProjectionRow> MediaContentProjectionRows => Set<MediaContentProjectionRow>();
     public DbSet<MediaContentPublication> MediaContentPublications => Set<MediaContentPublication>();
+    public DbSet<MediaContentPublicationState> MediaContentPublicationStates => Set<MediaContentPublicationState>();
+    public DbSet<MediaContentPublicationHistory> MediaContentPublicationHistories => Set<MediaContentPublicationHistory>();
     public DbSet<MediaContentPublishedRow> MediaContentPublishedRows => Set<MediaContentPublishedRow>();
     public DbSet<MediaContentArtworkManifest> MediaContentArtworkManifests => Set<MediaContentArtworkManifest>();
     public DbSet<MediaContentPersonArtworkManifest> MediaContentPersonArtworkManifests => Set<MediaContentPersonArtworkManifest>();

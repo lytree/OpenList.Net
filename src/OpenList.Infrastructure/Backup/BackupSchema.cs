@@ -110,6 +110,8 @@ public static class BackupSchema
             ["media_content_projections"] = 17,
             ["media_content_projection_rows"] = 18,
             ["media_content_publications"] = 17,
+            ["media_content_publication_states"] = 17,
+            ["media_content_publication_histories"] = 17,
             ["media_content_published_rows"] = 18,
             ["media_content_artwork_manifests"] = 18,
             ["media_content_sidecar_manifests"] = 18,

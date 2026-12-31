@@ -109,8 +109,11 @@ internal static partial class LibraryRootDraftEndpoints
     {
         var pubs=await db.MediaContentPublications.AsNoTracking().OrderBy(p=>p.LibraryId)
             .Take(RuntimeMaxLibraries+1).ToArrayAsync(ct);
-        if(pubs.Length==0)return new([],[],[],null,[],null,null,mount,[]);
-        if(pubs.Length>RuntimeMaxLibraries)return null;
+        var protectedIds=await ProtectedPublicationLibraryIdsAsync(db,ct);
+        if(protectedIds.Length==0)return new([],[],[],null,[],null,null,mount,[]);
+        // No serving header means its historical root cannot be proven. Fail the
+        // compatibility request closed instead of guessing ordinary ownership.
+        if(pubs.Length>RuntimeMaxLibraries||!protectedIds.SequenceEqual(pubs.Select(p=>p.LibraryId)))return null;
         const int maxLibraries=256,maxPaths=256;
         var libraries=await db.MediaLibraries.AsNoTracking().OrderBy(l=>l.Id)
             .Take(maxLibraries+1).ToArrayAsync(ct);

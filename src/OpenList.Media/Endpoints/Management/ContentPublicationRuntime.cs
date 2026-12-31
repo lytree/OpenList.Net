@@ -88,7 +88,9 @@ internal static partial class LibraryRootDraftEndpoints
         await using var tx=await db.Database.BeginTransactionAsync(IsolationLevel.Serializable,ct);
         try
         {
-            if(await db.MediaContentPublications.AnyAsync(p=>p.LibraryId==id,ct))return null;
+            if(await db.MediaContentPublications.AnyAsync(p=>p.LibraryId==id,ct)||
+                await db.MediaContentPublicationStates.AnyAsync(p=>p.LibraryId==id,ct)||
+                await db.MediaContentPublicationHistories.AnyAsync(p=>p.LibraryId==id,ct))return null;
             var prior=await db.MediaContentProjections.AsNoTracking().SingleOrDefaultAsync(p=>p.LibraryId==id,ct);
             if(prior==null||prior.OwnerId!=owner||prior.ProjectionId!=projectionId||prior.FileCount>RuntimeMaxFiles)return null;
             var build=await BuildProjectionAsync(owner,id,prior.DraftRevision,db,mount,ct);
@@ -140,6 +142,21 @@ internal static partial class LibraryRootDraftEndpoints
             // The large-source evidence is separate and independently opt-in.
             var large=includeLargePlayback?await FreezeLargePlaybackAsync(header,evidence,context,db,mount,ct):null;
             if(large!=null)db.MediaContentLargePlaybackManifests.Add(large);
+            var archive=JsonSerializer.Serialize(new {header,rows=evidence,artwork=art,sidecars,persons,sprites,transport,large});
+            if(System.Text.Encoding.UTF8.GetByteCount(archive)>32*1024*1024)return null;
+            var archiveDigest=Digest(archive);
+            db.MediaContentPublicationHistories.Add(new MediaContentPublicationHistory
+            {
+                LibraryId=id,Revision=header.Revision,PublicationId=header.PublicationId,OwnerId=owner,
+                PublicationDigest=header.EvidenceDigest,ArchiveDigest=archiveDigest,ArchiveJson=archive,CreatedAt=header.CreatedAt
+            });
+            // Existing internal integration fixture remains the only initial
+            // activation path. No production route or configuration can call it.
+            db.MediaContentPublicationStates.Add(new MediaContentPublicationState
+            {
+                LibraryId=id,Revision=header.Revision,PublicationId=header.PublicationId,Epoch=1,Active=true,
+                ArchiveDigest=archiveDigest,UpdatedBy=owner,UpdatedAt=header.CreatedAt
+            });
             await db.SaveChangesAsync(ct);
             var final=await BuildProjectionAsync(owner,id,prior.DraftRevision,db,mount,ct);
             var verified=await GradeContextAsync(id,owner,db,mount,ct);
@@ -174,6 +191,14 @@ internal static partial class LibraryRootDraftEndpoints
         (root.DraftId==0?file.RootDraftId==null&&file.RootIdentity==null&&file.RootVersion==null&&file.Generation==null:
             file.RootDraftId==root.DraftId&&file.RootIdentity==root.Identity&&file.RootVersion==root.Version&&file.Generation==root.Generation);
 
+    // Union of durable protection markers and serving evidence: an absent
+    // pointer, missing header, or inactive publication is not ordinary content.
+    internal static Task<long[]> ProtectedPublicationLibraryIdsAsync(OpenListDbContext db,CancellationToken ct)
+        => db.MediaContentPublications.AsNoTracking().Select(p=>p.LibraryId)
+            .Union(db.MediaContentPublicationStates.AsNoTracking().Select(p=>p.LibraryId))
+            .Union(db.MediaContentPublicationHistories.AsNoTracking().Select(p=>p.LibraryId))
+            .OrderBy(id=>id).Take(RuntimeMaxLibraries+1).ToArrayAsync(ct);
+
     // Reassess the publication against the current source, indexed membership,
     // exact file stamp, library ceiling, and live resource meta ACL.
     internal static async Task<ContentReadScope> CaptureContentReadScopeAsync(User user,OpenListDbContext db,
@@ -182,8 +207,18 @@ internal static partial class LibraryRootDraftEndpoints
         var pubs=await db.MediaContentPublications.AsNoTracking().OrderBy(p=>p.LibraryId).Take(RuntimeMaxLibraries+1).ToArrayAsync(ct);
         if(pubs.Length>RuntimeMaxLibraries||pubs.Sum(p=>(long)Math.Max(0,p.FileCount))>RuntimeMaxFiles||pubs.Sum(p=>(long)Math.Max(0,p.ItemCount)+Math.Max(0,p.FileCount))>RuntimeMaxRows)
             throw new InvalidOperationException("content publication scope exceeds rollout limits");
-        var libs=pubs.Select(p=>p.LibraryId).ToArray();
+        var libs=await ProtectedPublicationLibraryIdsAsync(db,ct);
+        if(libs.Length>RuntimeMaxLibraries)throw new InvalidOperationException("content protection scope exceeds rollout limits");
         if(libs.Length==0)return new(libs,[],[],[],"none");
+        var states=await db.MediaContentPublicationStates.AsNoTracking().Where(s=>libs.Contains(s.LibraryId))
+            .OrderBy(s=>s.LibraryId).ToArrayAsync(ct);
+        var histories=await (from s in db.MediaContentPublicationStates.AsNoTracking()
+                             join h in db.MediaContentPublicationHistories.AsNoTracking()
+                                 on new{s.LibraryId,s.Revision} equals new{h.LibraryId,h.Revision}
+                             where libs.Contains(s.LibraryId)
+                             select new{h.LibraryId,h.Revision,h.PublicationId,h.OwnerId,h.PublicationDigest,h.ArchiveDigest})
+            .ToDictionaryAsync(h=>h.LibraryId,ct);
+        var pointers=states.ToDictionary(s=>s.LibraryId);
         var metas=await db.Metas.AsNoTracking().OrderBy(m=>m.Id).Take(RuntimeMaxMetas+1).ToArrayAsync(ct);
         if(metas.Length>RuntimeMaxMetas)throw new InvalidOperationException("resource ACL scope exceeds rollout limits");
         // Do not infer access from a failed meta read. This direct DB query
@@ -206,6 +241,11 @@ internal static partial class LibraryRootDraftEndpoints
         var readable=await MediaRootReadScope.CaptureAsync(db,mount,ct);
         foreach(var pub in pubs)
         {
+            if(!pointers.TryGetValue(pub.LibraryId,out var state)||!state.Active||state.Epoch<=0||
+                state.PublicationId!=pub.PublicationId||state.Revision!=pub.Revision||state.UpdatedBy<=0||
+                !histories.TryGetValue(pub.LibraryId,out var history)||history.PublicationId!=pub.PublicationId||
+                history.OwnerId!=pub.OwnerId||history.PublicationDigest!=pub.EvidenceDigest||
+                history.ArchiveDigest.Length!=64||history.ArchiveDigest!=state.ArchiveDigest)continue;
             if(pub.OwnerId<=0||pub.PrimaryVersion<=0||pub.Revision!=1||pub.ItemCount<0||pub.FileCount<0||
                 pub.ItemCount>ProjectionMaxItems||pub.FileCount>RuntimeMaxFiles)continue;
             GradeContext? context;
@@ -284,6 +324,6 @@ internal static partial class LibraryRootDraftEndpoints
         var spriteHints=sprites.GroupBy(a=>a.FileId).Where(g=>g.Count()==1).Select(g=>g.Single()).OrderBy(a=>a.FileId).ToArray();
         var transportHints=transport.GroupBy(a=>a.FileId).Where(g=>g.Count()==1).Select(g=>g.Single()).OrderBy(a=>a.FileId).ToArray();
         var largeHints=largePlayback.GroupBy(a=>a.FileId).Where(g=>g.Count()==1).Select(g=>g.Single()).OrderBy(a=>a.FileId).ToArray();
-        return new(libs,visible,ids,fs,Digest(JsonSerializer.Serialize(new {pubs=pubs.Select(p=>new {p.LibraryId,p.PublicationId,p.EvidenceDigest}),visible,ids,fs,art,tracks,personArt,spriteHints,transportHints,largeHints}))) {Artwork=art,Sidecars=tracks,PersonArtwork=personArt,Sprites=spriteHints,Transport=transportHints,LargePlayback=largeHints};
+        return new(libs,visible,ids,fs,Digest(JsonSerializer.Serialize(new {libs,pubs=pubs.Select(p=>new {p.LibraryId,p.PublicationId,p.EvidenceDigest}),states=states.Select(s=>new {s.LibraryId,s.PublicationId,s.Revision,s.Epoch,s.Active,s.ArchiveDigest}),visible,ids,fs,art,tracks,personArt,spriteHints,transportHints,largeHints}))) {Artwork=art,Sidecars=tracks,PersonArtwork=personArt,Sprites=spriteHints,Transport=transportHints,LargePlayback=largeHints};
     }
 }

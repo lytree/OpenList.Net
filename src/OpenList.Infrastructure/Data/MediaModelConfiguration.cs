@@ -124,6 +124,26 @@ internal static class MediaModelConfiguration
             e.Property(r => r.EvidenceDigest).HasMaxLength(64);
             e.HasOne<MediaLibrary>().WithOne().HasForeignKey<MediaContentPublication>(r => r.LibraryId).OnDelete(DeleteBehavior.Cascade);
         });
+        // Durable guard/history deliberately do not cascade with the serving header
+        // or a deleted library. A missing current record must not unlock old content.
+        b.Entity<MediaContentPublicationState>(e =>
+        {
+            e.ToTable(prefix + "media_content_publication_states");
+            e.HasKey(r => r.LibraryId);
+            e.Property(r => r.LibraryId).ValueGeneratedNever();
+            e.Property(r => r.PublicationId).HasMaxLength(32).IsConcurrencyToken();
+            e.Property(r => r.Epoch).IsConcurrencyToken();
+            e.Property(r => r.ArchiveDigest).HasMaxLength(64);
+        });
+        b.Entity<MediaContentPublicationHistory>(e =>
+        {
+            e.ToTable(prefix + "media_content_publication_histories");
+            e.HasKey(r => new { r.LibraryId, r.Revision });
+            e.Property(r => r.PublicationId).HasMaxLength(32);
+            e.Property(r => r.PublicationDigest).HasMaxLength(64);
+            e.Property(r => r.ArchiveDigest).HasMaxLength(64);
+            e.HasIndex(r => r.PublicationId).IsUnique();
+        });
         b.Entity<MediaContentSidecarManifest>(e =>
         {
             e.ToTable(prefix + "media_content_sidecar_manifests");

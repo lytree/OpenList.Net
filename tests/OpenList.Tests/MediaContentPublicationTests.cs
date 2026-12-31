@@ -354,7 +354,7 @@ public sealed class MediaContentPublicationTests
             var previous=db.Database.GetMigrations().Last(m=>m.EndsWith("_AddContentPublicationSprites",StringComparison.Ordinal));
             bool rejected=false;
             try{await db.GetService<IMigrator>().MigrateAsync(previous);}
-            catch(System.Data.Common.DbException ex){rejected=ex is Npgsql.PostgresException pg&&pg.SqlState=="P0001"&&pg.MessageText.Contains("Clear content transport")||
+            catch(System.Data.Common.DbException ex){rejected=ex is Npgsql.PostgresException pg&&pg.SqlState=="P0001"&&(pg.MessageText.Contains("Clear content transport")||pg.MessageText.Contains("Clear content publication lifecycle"))||
                 ex is Microsoft.Data.Sqlite.SqliteException sqlite&&sqlite.SqliteErrorCode==19;}
             await Assert.That(rejected).IsTrue();await db.Database.MigrateAsync();
             var config=new DatabaseConfig{Type=db.Database.IsNpgsql()?"postgres":"sqlite"};
@@ -772,7 +772,7 @@ public sealed class MediaContentPublicationTests
             var previous=db.Database.GetMigrations().Last(m=>m.EndsWith("_AddContentPublicationTransport",StringComparison.Ordinal));
             bool rejected=false;
             try{await db.GetService<IMigrator>().MigrateAsync(previous);}
-            catch(System.Data.Common.DbException ex){rejected=ex is Npgsql.PostgresException pg&&pg.SqlState=="P0001"&&pg.MessageText.Contains("Clear content large playback")||
+            catch(System.Data.Common.DbException ex){rejected=ex is Npgsql.PostgresException pg&&pg.SqlState=="P0001"&&(pg.MessageText.Contains("Clear content large playback")||pg.MessageText.Contains("Clear content publication lifecycle"))||
                 ex is Microsoft.Data.Sqlite.SqliteException sqlite&&sqlite.SqliteErrorCode==19;}
             await Assert.That(rejected).IsTrue();await db.Database.MigrateAsync();
             var config=new DatabaseConfig{Type=db.Database.IsNpgsql()?"postgres":"sqlite"};
@@ -1011,7 +1011,7 @@ public sealed class MediaContentPublicationTests
             var previous=db.Database.GetMigrations().Last(m=>m.EndsWith("_AddContentPublicationPersonArtwork",StringComparison.Ordinal));
             bool rejected=false;
             try{await db.GetService<IMigrator>().MigrateAsync(previous);}
-            catch(System.Data.Common.DbException ex){rejected=ex is Npgsql.PostgresException pg&&pg.SqlState=="P0001"&&pg.MessageText.Contains("Clear content sprite")||
+            catch(System.Data.Common.DbException ex){rejected=ex is Npgsql.PostgresException pg&&pg.SqlState=="P0001"&&(pg.MessageText.Contains("Clear content sprite")||pg.MessageText.Contains("Clear content publication lifecycle"))||
                 ex is Microsoft.Data.Sqlite.SqliteException sqlite&&sqlite.SqliteErrorCode==19;}
             await Assert.That(rejected).IsTrue();await db.Database.MigrateAsync();
             var config=new DatabaseConfig{Type=db.Database.IsNpgsql()?"postgres":"sqlite"};
@@ -1143,7 +1143,7 @@ public sealed class MediaContentPublicationTests
             var previous=db.Database.GetMigrations().Last(m=>m.EndsWith("_AddContentPublicationArtwork",StringComparison.Ordinal));
             bool rejected=false;
             try{await db.GetService<IMigrator>().MigrateAsync(previous);}
-            catch(System.Data.Common.DbException ex){rejected=ex is Npgsql.PostgresException pg&&pg.SqlState=="P0001"&&pg.MessageText.Contains("Clear content sidecar")||
+            catch(System.Data.Common.DbException ex){rejected=ex is Npgsql.PostgresException pg&&pg.SqlState=="P0001"&&(pg.MessageText.Contains("Clear content sidecar")||pg.MessageText.Contains("Clear content publication lifecycle"))||
                 ex is Microsoft.Data.Sqlite.SqliteException sqlite&&sqlite.SqliteErrorCode==19;}
             await Assert.That(rejected).IsTrue();
             await db.Database.MigrateAsync();
@@ -1483,7 +1483,7 @@ public sealed class MediaContentPublicationTests
             var previous=db.Database.GetMigrations().Last(m=>m.EndsWith("_AddContentPublicationSidecars",StringComparison.Ordinal));
             bool rejected=false;
             try{await db.GetService<IMigrator>().MigrateAsync(previous);}
-            catch(System.Data.Common.DbException ex){rejected=ex is Npgsql.PostgresException pg&&pg.SqlState=="P0001"&&pg.MessageText.Contains("Clear content person artwork")||
+            catch(System.Data.Common.DbException ex){rejected=ex is Npgsql.PostgresException pg&&pg.SqlState=="P0001"&&(pg.MessageText.Contains("Clear content person artwork")||pg.MessageText.Contains("Clear content publication lifecycle"))||
                 ex is Microsoft.Data.Sqlite.SqliteException sqlite&&sqlite.SqliteErrorCode==19;}
             await Assert.That(rejected).IsTrue();
             await db.Database.MigrateAsync();
@@ -2279,7 +2279,7 @@ public sealed class MediaContentPublicationTests
             var prior=db.Database.GetMigrations().Last(m=>m.EndsWith("_AddContentPolicyPublication",StringComparison.Ordinal));
             bool rejected=false;
             try{await db.GetService<IMigrator>().MigrateAsync(prior);}
-            catch(System.Data.Common.DbException ex){rejected=ex is Npgsql.PostgresException pg&&pg.SqlState=="P0001"&&pg.MessageText.Contains("Clear content artwork")||
+            catch(System.Data.Common.DbException ex){rejected=ex is Npgsql.PostgresException pg&&pg.SqlState=="P0001"&&(pg.MessageText.Contains("Clear content artwork")||pg.MessageText.Contains("Clear content publication lifecycle"))||
                 ex is Microsoft.Data.Sqlite.SqliteException sqlite&&sqlite.SqliteErrorCode==19;}
             await Assert.That(rejected).IsTrue();
             await db.Database.MigrateAsync();
@@ -2316,6 +2316,153 @@ public sealed class MediaContentPublicationTests
         await Check(guest,"Good",HttpStatusCode.NotFound);
         await Check(owner,"Good",HttpStatusCode.OK,data:png);
         await Check(owner,"Good",HttpStatusCode.OK,"backdrop",jpeg);
+    }
+
+
+    [Test]
+    public async Task Experimental_Publication_State_History_And_Missing_Header_Fail_Closed()
+    {
+        await using var factory=new TestWebAppFactory(contentRuntime:true);
+        factory.UseKestrel(k=>k.Listen(IPAddress.Loopback,0));
+        using var owner=factory.CreateClient();using var guest=factory.CreateClient();
+        await factory.SeedStorageAsync();
+        await factory.WriteFileAsync("primary/Published/published.mp4",[1,2,3]);
+        await factory.WriteFileAsync("ordinary/Ordinary/ordinary.mp4",[4,5,6]);
+        var pass=Guid.NewGuid().ToString("N");
+        await factory.SeedUserAsync("lifecycleOwner",pass);await Login(owner,"lifecycleOwner",pass);
+        var id=await CreateAndScan(owner,"/test/primary");
+        var ordinary=await CreateAndScan(owner,"/test/ordinary");
+        var grade="media/manage/content-grade/libraries/"+id;
+        await Save(owner,grade,new{expectedRevision=0,scope="library",grade="ordinary",visibility="public",review="approved"});
+        long actor,item;
+        await using(var scope=factory.Services.CreateAsyncScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            actor=await db.Users.Where(u=>u.Username=="lifecycleOwner").Select(u=>u.Id).SingleAsync();
+            item=await db.MediaItems.IgnoreQueryFilters().Where(i=>i.LibraryId==id).Select(i=>i.Id).SingleAsync();
+        }
+        var publication=await Freeze(factory,owner,id,1,actor);
+        string List(long lib)=>"media/items?library_id="+lib;
+        await Assert.That((await Api(guest,List(id))).GetProperty("total").GetInt32()).IsEqualTo(1);
+        await Assert.That((await Api(guest,List(ordinary))).GetProperty("total").GetInt32()).IsEqualTo(1);
+        string initialDigest,archiveDigest;
+        async Task<ContentReadScope> Current()
+        {
+            await using var scope=factory.Services.CreateAsyncScope();
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            var user=await db.Users.AsNoTracking().SingleAsync(u=>u.Id==actor);
+            return await LibraryRootDraftEndpoints.CaptureContentReadScopeAsync(user,db,
+                scope.ServiceProvider.GetRequiredService<MountService>(),default);
+        }
+        async Task Denied()
+        {
+            var current=await Current();
+            await Assert.That(current.ProtectedLibraries.Contains(id)).IsTrue();
+            await Assert.That(current.VisibleLibraries.Contains(id)).IsFalse();
+            await Assert.That(current.Items.Contains(item)).IsFalse();
+            await Api(guest,List(id),code:404);
+            await Api(owner,"media/items/"+item,code:404);
+            await Assert.That((await Api(guest,List(ordinary))).GetProperty("total").GetInt32()).IsEqualTo(1);
+        }
+        var first=await Current();initialDigest=first.Digest;
+        await Assert.That(first.Items.Contains(item)).IsTrue();
+        await using(var scope=factory.Services.CreateAsyncScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            var state=await db.MediaContentPublicationStates.AsNoTracking().SingleAsync(s=>s.LibraryId==id);
+            var history=await db.MediaContentPublicationHistories.SingleAsync(h=>h.LibraryId==id);
+            var header=await db.MediaContentPublications.AsNoTracking().SingleAsync(h=>h.LibraryId==id);
+            archiveDigest=history.ArchiveDigest;
+            await Assert.That(state.Active&&state.Epoch==1&&state.PublicationId==publication&&state.ArchiveDigest==archiveDigest).IsTrue();
+            await Assert.That(history.PublicationDigest).IsEqualTo(header.EvidenceDigest);
+            await Assert.That(archiveDigest).IsEqualTo(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+                System.Text.Encoding.UTF8.GetBytes(history.ArchiveJson))));
+            using var archive=JsonDocument.Parse(history.ArchiveJson);
+            await Assert.That(archive.RootElement.GetProperty("header").GetProperty("PublicationId").GetString()).IsEqualTo(publication);
+            await Assert.That(archive.RootElement.GetProperty("rows").GetArrayLength()).IsEqualTo(header.ItemCount+header.FileCount);
+            history.ArchiveJson="{}";
+            await Assert.ThrowsAsync<InvalidOperationException>(async ()=>await db.SaveChangesAsync());
+            db.ChangeTracker.Clear();
+            var oldest=db.Database.GetMigrations().Last(m=>m.EndsWith("_AddContentLargePlaybackManifest",StringComparison.Ordinal));
+            bool refused=false;
+            try{await db.GetService<IMigrator>().MigrateAsync(oldest);}
+            catch(System.Data.Common.DbException ex){refused=ex is Npgsql.PostgresException pg&&pg.SqlState=="P0001"&&
+                    pg.MessageText.Contains("Clear content publication")||ex is Microsoft.Data.Sqlite.SqliteException sqlite&&sqlite.SqliteErrorCode==19;}
+            await Assert.That(refused).IsTrue();
+            await db.Database.MigrateAsync();
+            await db.MediaContentPublicationStates.Where(s=>s.LibraryId==id)
+                .ExecuteUpdateAsync(s=>s.SetProperty(p=>p.Active,false).SetProperty(p=>p.Epoch,2));
+        }
+        await Denied();
+        await using(var scope=factory.Services.CreateAsyncScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            // Test-only corruption/transition: same header with new epoch must
+            // invalidate previously captured authorization even if visible again.
+            await db.MediaContentPublicationStates.Where(s=>s.LibraryId==id)
+                .ExecuteUpdateAsync(s=>s.SetProperty(p=>p.Active,true).SetProperty(p=>p.Epoch,3));
+        }
+        var again=await Current();
+        await Assert.That(again.Items.Contains(item)).IsTrue();
+        await Assert.That(again.Digest!=initialDigest).IsTrue();
+        await using(var scope=factory.Services.CreateAsyncScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            await db.MediaContentPublicationStates.Where(s=>s.LibraryId==id)
+                .ExecuteUpdateAsync(s=>s.SetProperty(p=>p.ArchiveDigest,new string('0',64)));
+        }
+        await Denied();
+        await using(var scope=factory.Services.CreateAsyncScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            await db.MediaContentPublicationStates.Where(s=>s.LibraryId==id).ExecuteDeleteAsync();
+        }
+        await Denied();
+        await using(var scope=factory.Services.CreateAsyncScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            // A historical marker survives loss of current header/rows, and
+            // the old compatibility path cannot prove the physical boundary.
+            await db.MediaContentPublications.Where(p=>p.LibraryId==id).ExecuteDeleteAsync();
+            await Assert.That(await db.MediaContentPublicationHistories.CountAsync(h=>h.LibraryId==id)).IsEqualTo(1);
+            await Assert.That(await LibraryRootDraftEndpoints.CaptureJellyfinLegacyScopeAsync(db,
+                scope.ServiceProvider.GetRequiredService<MountService>(),default)).IsNull();
+        }
+        await Denied();
+    }
+
+
+    [Test]
+    public async Task Experimental_Legacy_Publication_Migration_Does_Not_Infer_Activation()
+    {
+        await using var factory=new TestWebAppFactory(contentRuntime:true);
+        using var owner=factory.CreateClient();using var guest=factory.CreateClient();
+        await factory.SeedStorageAsync();await factory.WriteFileAsync("legacy/One/one.mp4",[1,2,3]);
+        var pass=Guid.NewGuid().ToString("N");await factory.SeedUserAsync("oldPublicationOwner",pass);
+        await Login(owner,"oldPublicationOwner",pass);
+        var id=await CreateAndScan(owner,"/test/legacy");
+        await using(var scope=factory.Services.CreateAsyncScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            var library=await db.MediaLibraries.AsNoTracking().SingleAsync(l=>l.Id==id);
+            var actor=await db.Users.AsNoTracking().SingleAsync(u=>u.Username=="oldPublicationOwner");
+            var prior=db.Database.GetMigrations().Last(m=>m.EndsWith("_AddContentLargePlaybackManifest",StringComparison.Ordinal));
+            // Empty lifecycle migration may be downgraded. A pre-existing
+            // immutable publication is then stored in the legacy schema.
+            await db.GetService<IMigrator>().MigrateAsync(prior);
+            await Assert.That(await DbInitializer.TableExistsAsync(db,"x_media_content_publication_states",db.Database.IsNpgsql(),default)).IsFalse();
+            db.MediaContentPublications.Add(new MediaContentPublication{LibraryId=id,PublicationId=Guid.NewGuid().ToString("N"),
+                Revision=1,OwnerId=actor.Id,PrimaryIdentity=library.RootIdentity,PrimaryVersion=library.RootVersion,
+                SourceProof=new string('1',64),EvidenceDigest=new string('2',64),CreatedAt=DateTimeOffset.UtcNow});
+            await db.SaveChangesAsync();
+            await db.Database.MigrateAsync();
+            await Assert.That(await db.MediaContentPublications.CountAsync(p=>p.LibraryId==id)).IsEqualTo(1);
+            await Assert.That(await db.MediaContentPublicationStates.CountAsync()).IsEqualTo(0);
+            await Assert.That(await db.MediaContentPublicationHistories.CountAsync()).IsEqualTo(0);
+            var protectedIds=await LibraryRootDraftEndpoints.ProtectedPublicationLibraryIdsAsync(db,default);
+            await Assert.That(protectedIds.Contains(id)).IsTrue();
+        }
+        await Api(guest,"media/items?library_id="+id,code:404);
     }
 
     [Test]
@@ -2376,6 +2523,8 @@ public sealed class MediaContentPublicationTests
         await Assert.That(await DbInitializer.TableExistsAsync(db,"x_media_content_publications",db.Database.IsNpgsql(),default)).IsFalse();
         await db.Database.MigrateAsync();
         await Assert.That(await db.MediaContentPublications.CountAsync()).IsEqualTo(0);
+        await db.Database.ExecuteSqlRawAsync("""DROP TABLE "x_media_content_publication_states";""");
+        await db.Database.ExecuteSqlRawAsync("""DROP TABLE "x_media_content_publication_histories";""");
         await db.Database.ExecuteSqlRawAsync("""DROP TABLE "x_media_content_large_playback_manifests";""");
         await db.Database.ExecuteSqlRawAsync("""DROP TABLE "x_media_content_transport_manifests";""");
         await db.Database.ExecuteSqlRawAsync("""DROP TABLE "x_media_content_sprite_manifests";""");
@@ -2386,6 +2535,8 @@ public sealed class MediaContentPublicationTests
         await db.Database.ExecuteSqlRawAsync("""DROP TABLE "x_media_content_publications";""");
         await ContentDraftSchema.EnsureAsync(db,db.Database.IsNpgsql(),default);
         await ContentDraftSchema.EnsureAsync(db,db.Database.IsNpgsql(),default);
+        await Assert.That(await db.MediaContentPublicationStates.CountAsync()).IsEqualTo(0);
+        await Assert.That(await db.MediaContentPublicationHistories.CountAsync()).IsEqualTo(0);
         await Assert.That(await db.MediaContentPublishedRows.CountAsync()).IsEqualTo(0);
         await Assert.That(await db.MediaContentArtworkManifests.CountAsync()).IsEqualTo(0);
         await Assert.That(await db.MediaContentSidecarManifests.CountAsync()).IsEqualTo(0);
