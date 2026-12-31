@@ -19,7 +19,8 @@ internal sealed class OfficialSdkBridgeBindings(PluginHost host, MountService mo
 {
     internal Task<IStorageMountSession> OpenStorageAsync(Storage snapshot, long revision, string root,
         Func<CancellationToken, Task<Storage?>> current,
-        Func<string, CancellationToken, Task<bool>> authorize, CancellationToken ct = default)
+        Func<string, CancellationToken, Task<bool>> authorize, CancellationToken ct = default,
+        Func<OfficialStorageWriteAuthorization, CancellationToken, Task<bool>>? authorizeWrite = null)
     {
         var providerId = OfficialStorageSdkCatalog.ProviderIdFor(snapshot.Driver);
         var request = new StorageMountRequest
@@ -31,7 +32,7 @@ internal sealed class OfficialSdkBridgeBindings(PluginHost host, MountService mo
             }
         };
         return host.OpenTrustedStorageAsync(providerId,
-            () => OfficialStorageSdkCatalog.Bind(providerId, mount, snapshot, revision, current, authorize), request, ct);
+            () => OfficialStorageSdkCatalog.Bind(providerId, mount, snapshot, revision, current, authorize, authorizeWrite), request, ct);
     }
 
     internal async Task<(IScraperPlugin Plugin, PluginInvocationContext Context)> BindScraperAsync(
