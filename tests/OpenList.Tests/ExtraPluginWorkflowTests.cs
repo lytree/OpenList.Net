@@ -103,6 +103,7 @@ public class ExtraPluginWorkflowTests
         var replay=await new PluginWorkflowRuntime(host).SubmitDownloadAsync("offline","default",request);
         await Assert.That(replay.State).IsEqualTo(PluginOperationState.Completed);
         await Assert.That(replay.Attempts).IsEqualTo(1);
+        await runtime.VerifyDownloadArtifactAsync("offline","default",request,recovered.Artifacts!.Single());
         await using var stream=await runtime.OpenDownloadArtifactAsync("offline","default",request,recovered.Artifacts!.Single(),1,2);
         using var output=new MemoryStream(); await stream.CopyToAsync(output);
         await Assert.That(Convert.ToHexString(output.ToArray())).IsEqualTo("0203");
@@ -182,5 +183,117 @@ public class ExtraPluginWorkflowTests
         catch(PluginHostException ex) when(ex.Code==PluginHostErrorCode.Unavailable){denied=true;}
         await Assert.That(denied).IsTrue();
         await Assert.That(File.ReadAllText(copy)).IsEqualTo(ciphertext);
+    }
+    [Test]
+    public async Task Pending_Install_Recovers_Both_Move_Boundaries_With_Atomic_Receipt()
+    {
+        using var f=new Fixture();
+        var store=new PluginStateStore(f.Options);
+        foreach(var afterMove in new[]{false,true})
+        {
+            var id=afterMove?"sample.crash-postmove":"sample.crash-premove";
+            var stagingName=".staging-"+Guid.NewGuid().ToString("N");
+            var package=Path.Combine(f.Options.DataDirectory,"packages",id);
+            var staging=Path.Combine(package,stagingName);
+            var final=Path.Combine(package,"1.0.0");
+            Directory.CreateDirectory(staging);
+            File.WriteAllText(Path.Combine(staging,"fixture.txt"),"synthetic-package");
+            var receipt=new PluginReceiptRecord{RequestId="request-"+id,Action="install.confirm",Fingerprint="fingerprint",ResultJson="{\"accepted\":true}"};
+            store.BeginPendingInstall(new(id,"1.0.0",stagingName,PluginStateStore.HashPackageTree(staging,f.Options),null,
+                new PluginStateEntry{Enabled=true,DesiredVersion="1.0.0",PendingVersion="1.0.0"},receipt));
+            if(afterMove) Directory.Move(staging,final);
+            var persisted=new PluginStateStore(f.Options);
+            var result=persisted.RecoverPendingLifecycle();
+            await Assert.That(result.PendingInstall).IsNull();
+            await Assert.That(result.Plugins[id].DesiredVersion).IsEqualTo("1.0.0");
+            await Assert.That(Directory.Exists(final)).IsTrue();
+            await Assert.That(new PluginReceiptStore(f.Options).TryReplay(receipt.RequestId,receipt.Fingerprint)).IsEqualTo(receipt.ResultJson);
+        }
+    }
+
+    [Test]
+    public async Task Pending_Install_Rejects_Changed_Extracted_Bytes_Without_State_Or_Receipt()
+    {
+        using var f=new Fixture();
+        var store=new PluginStateStore(f.Options);
+        var id="sample.crash-invalid";
+        var stagingName=".staging-"+Guid.NewGuid().ToString("N");
+        var staging=Path.Combine(f.Options.DataDirectory,"packages",id,stagingName);
+        Directory.CreateDirectory(staging);
+        var file=Path.Combine(staging,"fixture.txt");
+        File.WriteAllText(file,"synthetic-package");
+        var receipt=new PluginReceiptRecord{RequestId="request-invalid",Action="install.confirm",Fingerprint="fingerprint",ResultJson="{}"};
+        store.BeginPendingInstall(new(id,"1.0.0",stagingName,PluginStateStore.HashPackageTree(staging,f.Options),null,
+            new PluginStateEntry{Enabled=true,DesiredVersion="1.0.0",PendingVersion="1.0.0"},receipt));
+        File.WriteAllText(file,"modified-package");
+        bool denied=false;
+        try {new PluginStateStore(f.Options).RecoverPendingLifecycle();}
+        catch(PluginHostException ex) when(ex.Code==PluginHostErrorCode.Unavailable){denied=true;}
+        await Assert.That(denied).IsTrue();
+        var state=store.Load();
+        await Assert.That(state.PendingInstall is not null).IsTrue();
+        await Assert.That(state.Plugins.ContainsKey(id)).IsFalse();
+        await Assert.That(state.LifecycleReceipts.ContainsKey(receipt.RequestId)).IsFalse();
+        await Assert.That(File.ReadAllText(file)).IsEqualTo("modified-package");
+    }
+    [Test]
+    public async Task Legacy_Pending_Deletion_Migration_Preserves_Exact_Evidence_And_Never_Deletes_Reinstalled()
+    {
+        using var f=new Fixture();
+        var store=new PluginStateStore(f.Options);
+        var root=Path.Combine(f.Options.DataDirectory,"packages");
+        var removed="sample.legacy-removed"; var active="sample.legacy-active";
+        var stale=Path.Combine(root,removed); var live=Path.Combine(root,active);
+        Directory.CreateDirectory(stale);Directory.CreateDirectory(live);
+        File.WriteAllText(Path.Combine(stale,"old.txt"),"stale");
+        File.WriteAllText(Path.Combine(live,"safe.txt"),"active");
+        store.Mutate(s=>s.Plugins.Add(active,new PluginStateEntry{Enabled=true,DesiredVersion="1.0.0"}));
+        var legacy=Path.Combine(f.Options.DataDirectory,"pending-deletions.txt");
+        var bytes=Encoding.UTF8.GetBytes("packages/"+removed+"\npackages/"+active+"\n../outside\n");
+        File.WriteAllBytes(legacy,bytes);
+        var state=store.RecoverPendingLifecycle();
+        var digest=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes));
+        var archive=Path.Combine(f.Options.DataDirectory,"pending-deletions.legacy."+digest+".txt");
+        await Assert.That(File.Exists(legacy)).IsFalse();
+        await Assert.That(Convert.ToHexString(File.ReadAllBytes(archive))).IsEqualTo(Convert.ToHexString(bytes));
+        await Assert.That(state.LegacyDeletionMigrations[digest].RejectedLines).IsEqualTo(1);
+        await Assert.That(state.LegacyDeletionMigrations[digest].ActiveLines).IsEqualTo(1);
+        await Assert.That(Directory.Exists(stale)).IsFalse();
+        await Assert.That(File.Exists(Path.Combine(live,"safe.txt"))).IsTrue();
+        // Simulate restored old queue and reinstalled plugin. The same approved
+        // migration fingerprint is replayed, not a new delete authorization.
+        Directory.CreateDirectory(stale);File.WriteAllText(Path.Combine(stale,"new.txt"),"reinstalled");
+        store.Mutate(s=>s.Plugins.Add(removed,new PluginStateEntry{Enabled=true,DesiredVersion="2.0.0"}));
+        File.WriteAllBytes(legacy,bytes);
+        var recovered=new PluginStateStore(f.Options).RecoverPendingLifecycle();
+        await Assert.That(recovered.LegacyDeletionMigrations.Count).IsEqualTo(1);
+        await Assert.That(File.Exists(Path.Combine(stale,"new.txt"))).IsTrue();
+    }
+
+    [Test]
+    public async Task Notification_Frequency_Is_Persisted_Per_Scope_And_Replays_Not_Charged()
+    {
+        using var f=new Fixture();await using var host=await f.Load();var clock=new Clock();
+        var runtime=new PluginWorkflowRuntime(host,clock);
+        for(var i=0;i<30;i++)
+            await Assert.That((await runtime.DeliverNotificationAsync("offline","default",new("message-"+i,NotificationTopic.TaskFailed,1))).State).IsEqualTo(PluginOperationState.Completed);
+        var fresh=new PluginWorkflowRuntime(host,clock);
+        await Denied(()=>fresh.DeliverNotificationAsync("offline","default",new("message-30",NotificationTopic.TaskFailed,1)));
+        await Assert.That((await fresh.DeliverNotificationAsync("offline","default",new("message-0",NotificationTopic.TaskFailed,1))).Attempts).IsEqualTo(1);
+        clock.Now+=TimeSpan.FromMinutes(2);
+        await Assert.That((await fresh.DeliverNotificationAsync("offline","default",new("message-30",NotificationTopic.TaskFailed,1))).State).IsEqualTo(PluginOperationState.Completed);
+    }
+
+    [Test]
+    public async Task Disabled_Extra_Provider_Rejects_Retained_Reference()
+    {
+        using var f=new Fixture(); await using var host=await f.Load();
+        host.TryGetSubtitleProvider("offline",out var retained);
+        var state=new PluginStateStore(f.Options);
+        var installer=new PluginInstaller(host,state,new PluginReceiptStore(f.Options));
+        var preview=installer.PreviewAction("sample.offline-capabilities","disable");
+        installer.ConfirmAction(preview.PreviewId,"disable-extra");
+        await Assert.That(host.TryGetSubtitleProvider("offline",out _)).IsFalse();
+        await Denied(()=>retained.SearchAsync("default",new("work","unit","Synthetic","en")));
     }
 }

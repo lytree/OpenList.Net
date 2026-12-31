@@ -216,7 +216,7 @@ public sealed partial class PluginHost : IAsyncDisposable
             // Never process pending deletions or revive previously disabled
             // packages when the state ledger cannot be read.
             PluginStateDocument state;
-            try { state = _stateStore.Load(); }
+            try { state = _stateStore.RecoverPendingLifecycle(); }
             catch (PluginHostException)
             {
                 _diagnostics.Add(new PluginDiagnostic("state.unavailable", "插件状态记录不可读取，插件保持停用；修复记录后重启。"));
@@ -224,7 +224,7 @@ public sealed partial class PluginHost : IAsyncDisposable
                 return;
             }
 
-            PluginPendingDeletions.Process(_options, state);
+            // Legacy pending deletion evidence is now migrated by the state ledger recovery.
             var packages = DiscoverPackages(state, _diagnostics);
 
             // 预装插件优先按 ID 分组；外部安装包按状态指向的版本。

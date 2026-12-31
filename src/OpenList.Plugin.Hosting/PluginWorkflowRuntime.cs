@@ -118,6 +118,16 @@ public sealed class PluginWorkflowRuntime
         return await provider.OpenFetchAsync(instanceId, new(new(receipt.OperationId, receipt.ExternalTaskId), artifact, offset, length), ct, binding.Revision);
     }
 
+    /// <summary>Verify the entire staged artifact against its declared SHA-256 before a controlled importer may consider it.</summary>
+    public async Task VerifyDownloadArtifactAsync(string providerId,string instanceId,DownloadSubmitRequest request,
+        DownloadArtifact artifact,CancellationToken ct=default)
+    {
+        ExtraPluginProvider.Require(artifact.Sha256 is {Length:64} && artifact.Sha256.All(char.IsAsciiHexDigit),"A full SHA-256 is required for verified intake.");
+        await using var stream=await OpenDownloadArtifactAsync(providerId,instanceId,request,artifact,0,null,ct);
+        var digest=Convert.ToHexString(await SHA256.HashDataAsync(stream,ct));
+        if(!string.Equals(digest,artifact.Sha256,StringComparison.OrdinalIgnoreCase))
+            throw PluginErrors.Conflict("Staged download digest does not match the reviewed artifact.");
+    }
     public async Task<PluginOperationOutcome<NotificationReceipt>> DeliverNotificationAsync(string providerId, string instanceId,
         NotificationRequest request, CancellationToken ct = default)
     {
@@ -233,6 +243,8 @@ internal sealed class PluginWorkflowJournal(string dataDirectory, TimeProvider t
         {
             try { return new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); }
             catch (IOException) when (i < 99) { Thread.Sleep(20); }
+            catch (IOException) { break; }
+            catch (UnauthorizedAccessException) { break; }
         }
         throw PluginErrors.Unavailable("Plugin journal is busy.");
     }
@@ -297,11 +309,27 @@ internal sealed class PluginWorkflowJournal(string dataDirectory, TimeProvider t
         var now = time.GetUtcNow();
         if (previous is not null && (previous.Status != JournalStatus.RetryLater || previous.NextAttemptAt > now))
             return new(previous, false);
+        if(kind=="notification") CheckNotificationFrequency(binding,now);
         var row = new WorkflowRow(kind, binding, id, digest, attempts, previous is null ? 1 : previous.Attempts + 1,
             Guid.NewGuid().ToString("N"), JournalStatus.Unknown, now);
         if (row.Attempts > attempts) throw PluginErrors.Unavailable("Plugin attempts exhausted.");
         Write(path, row);
         return new(row, true);
+    }
+
+    private void CheckNotificationFrequency(PluginOperationBinding binding,DateTimeOffset now)
+    {
+        // Replays do not enter this check. Counting durable attempts before admission
+        // prevents a caller from bypassing the ceiling with ever-changing message IDs.
+        var window=now-TimeSpan.FromMinutes(1);
+        var count=0;
+        foreach(var path in Directory.EnumerateFiles(Path.Combine(_root,"operations"),"*.json"))
+        {
+            var row=Read<WorkflowRow>(path) ?? throw PluginErrors.Unavailable("Plugin operation record disappeared.");
+            if(row.Binding is null)throw PluginErrors.Unavailable("Plugin operation record is invalid.");
+            if(row.Kind=="notification" && row.Binding.Scope==binding.Scope && row.UpdatedAt>=window && (count+=row.Attempts)>=30)
+                throw new PluginException(PluginErrorKind.RateLimited,"Plugin notification frequency exceeds permitted ceiling.",retryable:true,retryAfter:TimeSpan.FromMinutes(1));
+        }
     }
 
     internal WorkflowRow RequireRecord(string kind, PluginOperationBinding binding, string id, string digest)
@@ -345,7 +373,7 @@ internal sealed class PluginWorkflowJournal(string dataDirectory, TimeProvider t
     private StoredPluginEvent? ReadEvent(string id)
     {
         var row = Read<StoredPluginEvent>(EventPath(id));
-        if (row is not null && (row.Event.EventId != id || !PluginEventProvider.ValidEvent(row.Event) ||
+        if (row is not null && (row.Event is null || row.Event.EventId != id || !PluginEventProvider.ValidEvent(row.Event) ||
             row.Digest != Digest(row.Event) || row.Depth is < 0 or > 8))
             throw PluginErrors.Unavailable("Plugin event record is invalid.");
         return row;
@@ -392,7 +420,7 @@ internal sealed class PluginWorkflowJournal(string dataDirectory, TimeProvider t
         using var gate = Gate();
         var rows = Directory.EnumerateFiles(Path.Combine(_root, "events"), "*.json")
             .Select(p => Read<StoredPluginEvent>(p) ?? throw PluginErrors.Unavailable("Plugin event record disappeared."))
-            .Select(x => ReadEvent(x.Event.EventId)?.Event ?? throw PluginErrors.Unavailable("Plugin event record disappeared."));
+            .Select(x => x.Event is null ? throw PluginErrors.Unavailable("Plugin event record invalid.") : ReadEvent(x.Event.EventId)?.Event ?? throw PluginErrors.Unavailable("Plugin event record disappeared."));
         return rows.OrderBy(e => e.OccurredAt).ThenBy(e => e.EventId, StringComparer.Ordinal).Take(limit).ToArray();
     }
 }

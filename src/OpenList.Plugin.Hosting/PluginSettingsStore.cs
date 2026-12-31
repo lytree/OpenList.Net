@@ -91,6 +91,7 @@ public sealed class PluginSettingsStore
         await _gate.WaitAsync(ct);
         try
         {
+            using var diskGate=EnterDiskGate();
             var stored = ReadUnlocked(file);
             return new PluginSettingsSnapshot
             {
@@ -111,6 +112,7 @@ public sealed class PluginSettingsStore
         _gate.Wait();
         try
         {
+            using var diskGate=EnterDiskGate();
             return new Dictionary<string, string?>(ReadUnlocked(file).Values, StringComparer.OrdinalIgnoreCase);
         }
         finally
@@ -125,6 +127,7 @@ public sealed class PluginSettingsStore
         _gate.Wait();
         try
         {
+            using var diskGate=EnterDiskGate();
             var stored = ReadUnlocked(file);
             return new PluginSettingsSnapshot
             {
@@ -141,6 +144,7 @@ public sealed class PluginSettingsStore
         _gate.Wait();
         try
         {
+            using var diskGate=EnterDiskGate();
             return ReadUnlocked(file).Revision;
         }
         finally
@@ -178,6 +182,7 @@ public sealed class PluginSettingsStore
         try
         {
             var file = GetPath(pluginId, normalizedInstance);
+            using var diskGate=EnterDiskGate();
             var stored = ReadUnlocked(file);
             if (expectedRevision != stored.Revision)
                 throw new PluginHostException(PluginHostErrorCode.Conflict, "配置已被修改，请刷新后重试。");
@@ -353,12 +358,43 @@ public sealed class PluginSettingsStore
         return Path.Combine(_root, pluginId, instanceId + ".json");
     }
 
-    private string Scope(string file) => Path.GetRelativePath(_root,file).Replace('\\','/').ToUpperInvariant();
+    private string Scope(string file)
+    { var relative=Path.GetRelativePath(_root,file).Replace((char)92,(char)47); return OperatingSystem.IsWindows() ? relative.ToUpperInvariant():relative; }
 
+    private static bool IsLink(string path)
+    {
+        try {return (File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0;}
+        catch(FileNotFoundException){return false;}
+        catch(DirectoryNotFoundException){return false;}
+    }
+    private void RequireTrusted(string file)
+    {
+        if(IsLink(_root)||IsLink(Path.GetDirectoryName(file)!)||IsLink(file))
+            throw new PluginHostException(PluginHostErrorCode.Unavailable,"Plugin settings path is not trusted.");
+    }
+    private FileStream EnterDiskGate()
+    {
+        if(IsLink(_root)) throw new PluginHostException(PluginHostErrorCode.Unavailable,"Plugin settings path is not trusted.");
+        Directory.CreateDirectory(_root);
+        var path=Path.Combine(_root,"settings.lock");
+        for(var i=0;i<100;i++)
+        {
+            try
+            {
+                if(IsLink(path)) throw new PluginHostException(PluginHostErrorCode.Unavailable,"Plugin settings lock is not trusted.");
+                return new FileStream(path,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);
+            }
+            catch(IOException) when(i<99){Thread.Sleep(20);}
+            catch(IOException){break;}
+            catch(UnauthorizedAccessException){break;}
+        }
+        throw new PluginHostException(PluginHostErrorCode.Unavailable,"Plugin settings are locked.");
+    }
     private StoredSettings ReadUnlocked(string file)
     {
         try
         {
+            RequireTrusted(file);
             if (!File.Exists(file)) return new StoredSettings();
             if (new FileInfo(file).Length > 16*1024*1024) throw new JsonException();
             var json = File.ReadAllText(file);
@@ -396,6 +432,7 @@ public sealed class PluginSettingsStore
 
     private void WriteUnlocked(string file, StoredSettings stored)
     {
+        RequireTrusted(file);
         Directory.CreateDirectory(Path.GetDirectoryName(file)!);
         var temp = file + ".tmp-" + Guid.NewGuid().ToString("N");
         try

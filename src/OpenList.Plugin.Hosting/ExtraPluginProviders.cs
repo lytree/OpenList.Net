@@ -337,6 +337,7 @@ internal sealed class PluginReadOnlyStream(Stream inner, long remaining, bool ex
 {
     private long _left = remaining;
     private int _disposed;
+    private bool _endChecked;
     public override bool CanRead => _disposed == 0 && inner.CanRead;
     public override bool CanSeek => false;
     public override bool CanWrite => false;
@@ -356,12 +357,30 @@ internal sealed class PluginReadOnlyStream(Stream inner, long remaining, bool ex
     public override int Read(Span<byte> buffer)
     {
         var count = Bound(buffer.Length);
-        return count == 0 ? 0 : Consume(inner.Read(buffer[..count]), count);
+        if(count==0)
+        {
+            if(exact && buffer.Length>0 && !_endChecked)
+            {
+                if(inner.Read(buffer[..1])!=0)throw new IOException("Staged content exceeds the verified range.");
+                _endChecked=true;
+            }
+            return 0;
+        }
+        return Consume(inner.Read(buffer[..count]),count);
     }
     public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken ct = default)
     {
         var count = Bound(buffer.Length);
-        return count == 0 ? 0 : Consume(await inner.ReadAsync(buffer[..count], ct), count);
+        if(count==0)
+        {
+            if(exact && buffer.Length>0 && !_endChecked)
+            {
+                if(await inner.ReadAsync(buffer[..1],ct)!=0)throw new IOException("Staged content exceeds the verified range.");
+                _endChecked=true;
+            }
+            return 0;
+        }
+        return Consume(await inner.ReadAsync(buffer[..count],ct),count);
     }
     public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
         ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
