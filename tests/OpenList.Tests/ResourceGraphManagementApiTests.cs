@@ -42,7 +42,15 @@ public sealed class ResourceGraphManagementApiTests
         var one = File("one.mp4"); var two = File("two.mp4"); var hidden = File("hidden.mp4");
         db.AddRange(one, two, hidden); await db.SaveChangesAsync();
         db.Add(new MediaDisplaySuppression { FileId = hidden.Id, ItemId = item.Id, LibraryId = library.Id });
-        db.Add(new UserMediaFileState { UserId = 33, ItemId = item.Id, FileId = one.Id, PositionSeconds = 8, UpdatedAt = now });
+        db.AddRange(
+            new UserMediaFileState { UserId = 33, ItemId = item.Id, FileId = one.Id, PositionSeconds = 8, AudioTrack = "a0", SubtitleTrack = "s0", UpdatedAt = now },
+            new UserMediaFileState { UserId = 34, ItemId = item.Id, FileId = one.Id, PositionSeconds = 3, Watched = false, UpdatedAt = now },
+            new UserMediaState { UserId = 33, ItemId = item.Id, Favorite = true, UserRating = 8, ProgressSeconds = 8, UpdatedAt = now },
+            new UserMediaState { UserId = 34, ItemId = item.Id, Favorite = false, ProgressSeconds = 3, UpdatedAt = now },
+            new MediaWatchSession { UserId = 33, ItemId = item.Id, FileId = one.Id, Token = "synthetic-session-a",
+                StartedAt = now.AddMinutes(-1), LastAt = now, LastPositionSeconds = 8, WatchedSeconds = 5 },
+            new MediaWatchSession { UserId = 34, ItemId = item.Id, FileId = one.Id, Token = "synthetic-session-b",
+                StartedAt = now.AddMinutes(-1), LastAt = now, LastPositionSeconds = 3, WatchedSeconds = 2 });
         await db.SaveChangesAsync();
         return new FixtureIds(library.Id, item.Id, one.Id, two.Id, hidden.Id, targetA.Id, targetB.Id, targetC.Id);
     }
@@ -161,6 +169,61 @@ public sealed class ResourceGraphManagementApiTests
         await Assert.That((await Api(admin, path + "/memberships/confirm", membershipRequest)).GetProperty("data").GetProperty("ownershipRevision").GetInt64()).IsEqualTo(2L);
         await Assert.That((await Api(admin, path + "/association/confirm", membershipRequest)).GetProperty("code").GetInt32()).IsEqualTo(409);
 
+        // Scope changes only update this library's planned matrix. No legacy source,
+        // resource identity, playback unit, or other membership is removed.
+        var scopePreview = (await Api(admin, path + "/memberships/preview", new
+            { libraryId = ids.TargetA, fileIds = Array.Empty<long>(), action = "replace_sources" })).GetProperty("data");
+        await Assert.That(scopePreview.GetProperty("operation").GetString()).IsEqualTo("replace_sources");
+        var scopeRequest = new { previewId = scopePreview.GetProperty("previewId").GetGuid(), requestId = Guid.NewGuid(), action = "replace_sources" };
+        await Assert.That((await Api(admin, path + "/memberships/confirm", scopeRequest)).GetProperty("code").GetInt32()).IsEqualTo(200);
+        await Assert.That((await Api(admin, path + "/memberships/confirm", scopeRequest)).GetProperty("data").GetProperty("ownershipRevision").GetInt64()).IsEqualTo(3L);
+        await Assert.That((await Api(admin, path + "/memberships/preview", new
+            { libraryId = ids.TargetA, fileIds = Array.Empty<long>(), action = "replace_sources" })).GetProperty("code").GetInt32()).IsEqualTo(409);
+        using (var state = factory.Services.CreateScope())
+        {
+            var db = state.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            await Assert.That((await db.Set<MediaLibrarySourceLink>().SingleAsync(x => x.LibraryId == ids.TargetA)).Status).IsEqualTo("excluded");
+            await Assert.That((await db.Set<MediaLibrarySourceLink>().SingleAsync(x => x.LibraryId == ids.LibraryId)).Status).IsEqualTo("included");
+        }
+        var restoreScope = (await Api(admin, path + "/memberships/preview", new
+            { libraryId = ids.TargetA, fileIds = new[] { ids.One }, action = "replace_sources" })).GetProperty("data");
+        await Assert.That((await Api(admin, path + "/memberships/confirm", new
+            { previewId = restoreScope.GetProperty("previewId").GetGuid(), requestId = Guid.NewGuid(), action = "replace_sources" })).GetProperty("code").GetInt32()).IsEqualTo(200);
+        await Assert.That((await Api(admin, path + "/memberships/preview", new
+            { libraryId = ids.LibraryId, fileIds = Array.Empty<long>(), action = "remove" })).GetProperty("code").GetInt32()).IsEqualTo(409);
+
+        // An unavailable secondary root can be removed without any physical-path
+        // operation by the application. We temporarily move only the test fixture.
+        var targetPhysical = factory.ResolvePath("target-a");
+        var unavailableTarget = factory.ResolvePath("target-a-unavailable");
+        Directory.Move(targetPhysical, unavailableTarget);
+        var removal = (await Api(admin, path + "/memberships/preview", new
+            { libraryId = ids.TargetA, fileIds = Array.Empty<long>(), action = "remove" })).GetProperty("data");
+        await Assert.That(removal.GetProperty("plannedSourceCount").GetInt32()).IsEqualTo(1);
+        var removalRequest = new { previewId = removal.GetProperty("previewId").GetGuid(), requestId = Guid.NewGuid(), action = "remove" };
+        await Assert.That((await Api(other, path + "/memberships/confirm", removalRequest)).GetProperty("code").GetInt32()).IsEqualTo(409);
+        var removed = await Api(admin, path + "/memberships/confirm", removalRequest);
+        await Assert.That(removed.GetProperty("code").GetInt32()).IsEqualTo(200);
+        await Assert.That(removed.GetProperty("data").GetProperty("status").GetString()).IsEqualTo("excluded");
+        await Assert.That((await Api(admin, path + "/memberships/confirm", removalRequest)).GetProperty("data").GetProperty("ownershipRevision").GetInt64()).IsEqualTo(5L);
+        using (var state = factory.Services.CreateScope())
+        {
+            var db = state.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            await Assert.That((await db.Set<MediaLibraryItemLink>().SingleAsync(x => x.LibraryId == ids.TargetA)).Status).IsEqualTo("excluded");
+            await Assert.That((await db.Set<MediaLibrarySourceLink>().SingleAsync(x => x.LibraryId == ids.TargetA)).Status).IsEqualTo("excluded");
+            await Assert.That(await db.Set<ResourceCatalogEntry>().CountAsync()).IsEqualTo(1);
+            await Assert.That(await db.MediaFiles.CountAsync()).IsEqualTo(3);
+            await Assert.That((await db.UserMediaFileStates.SingleAsync(x => x.UserId == 33)).PositionSeconds).IsEqualTo(8L);
+            await Assert.That(System.IO.File.Exists(factory.ResolvePath("qa/one.mp4"))).IsTrue();
+        }
+        Directory.Move(unavailableTarget, targetPhysical);
+        var reincludeTargets = (await Api(admin, path + "/membership-targets")).GetProperty("data").GetProperty("targets").EnumerateArray();
+        await Assert.That(reincludeTargets.Single(x => x.GetProperty("libraryId").GetInt64() == ids.TargetA).GetProperty("reinclude").GetBoolean()).IsTrue();
+        var reinclude = (await Api(admin, path + "/memberships/preview", new { libraryId = ids.TargetA,
+            fileIds = new[] { ids.One } })).GetProperty("data");
+        await Assert.That(reinclude.GetProperty("operation").GetString()).IsEqualTo("reinclude");
+        await Assert.That((await Api(admin, path + "/memberships/confirm", new
+            { previewId = reinclude.GetProperty("previewId").GetGuid(), requestId = Guid.NewGuid() })).GetProperty("code").GetInt32()).IsEqualTo(200);
         // Source changed outside the application after membership preview,
         // while logical file ID, path, byte count and last-write time remain the same.
         var staleMembership = await Api(admin, path + "/memberships/preview", new { libraryId = ids.TargetB, fileIds = new[] { ids.One } });
@@ -200,15 +263,27 @@ public sealed class ResourceGraphManagementApiTests
         {
             var db = verify.ServiceProvider.GetRequiredService<OpenListDbContext>();
             await Assert.That(await db.Set<ResourceCatalogEntry>().CountAsync()).IsEqualTo(1);
-            await Assert.That(await db.Set<ResourceGraphReceipt>().CountAsync()).IsEqualTo(3);
+            await Assert.That(await db.Set<ResourceGraphReceipt>().CountAsync()).IsEqualTo(7);
             await Assert.That(await db.Set<MediaLibraryItemLink>().CountAsync()).IsEqualTo(3);
             await Assert.That(await db.Set<MediaLibrarySourceLink>().CountAsync(x => x.LibraryId == ids.TargetA)).IsEqualTo(1);
             await Assert.That(await db.Set<MediaLibrarySourceLink>().CountAsync(x => x.LibraryId == ids.TargetB)).IsEqualTo(0);
             var proof = await new ResourceGraphFoundation(db).ReadConfirmedSourceEvidenceAsync(ids.ItemId, ids.One, resource, default);
             await Assert.That(proof is { Length: 64 } && proof.All(Uri.IsHexDigit)).IsTrue();
             await Assert.That(await db.MediaFiles.CountAsync()).IsEqualTo(3);
-            await Assert.That((await db.UserMediaFileStates.SingleAsync()).PositionSeconds).IsEqualTo(8L);
-            await Assert.That((await db.Set<MediaUnitProgress>().SingleAsync()).PositionSeconds).IsEqualTo(8L);
+            await Assert.That((await db.UserMediaFileStates.SingleAsync(x => x.UserId == 33)).PositionSeconds).IsEqualTo(8L);
+            await Assert.That((await db.Set<MediaUnitProgress>().SingleAsync(x => x.UserId == 33)).PositionSeconds).IsEqualTo(8L);
+            await Assert.That(await db.UserMediaFileStates.CountAsync()).IsEqualTo(2);
+            await Assert.That((await db.UserMediaFileStates.SingleAsync(x => x.UserId == 34)).PositionSeconds).IsEqualTo(3L);
+            await Assert.That((await db.UserMediaFileStates.SingleAsync(x => x.UserId == 33)).AudioTrack).IsEqualTo("a0");
+            await Assert.That((await db.UserMediaFileStates.SingleAsync(x => x.UserId == 33)).SubtitleTrack).IsEqualTo("s0");
+            await Assert.That((await db.Set<MediaUnitProgress>().SingleAsync(x => x.UserId == 34)).PositionSeconds).IsEqualTo(3L);
+            await Assert.That(await db.UserMediaStates.CountAsync()).IsEqualTo(2);
+            await Assert.That((await db.UserMediaStates.SingleAsync(x => x.UserId == 33)).Favorite).IsTrue();
+            await Assert.That((await db.UserMediaStates.SingleAsync(x => x.UserId == 33)).UserRating).IsEqualTo(8);
+            await Assert.That((await db.UserMediaStates.SingleAsync(x => x.UserId == 34)).Favorite).IsFalse();
+            await Assert.That(await db.MediaWatchSessions.CountAsync()).IsEqualTo(2);
+            await Assert.That((await db.MediaWatchSessions.SingleAsync(x => x.UserId == 33)).WatchedSeconds).IsEqualTo(5L);
+            await Assert.That((await db.MediaWatchSessions.SingleAsync(x => x.UserId == 34)).WatchedSeconds).IsEqualTo(2L);
             var lib = await db.MediaLibraries.SingleAsync(x => x.Id == ids.LibraryId);
             db.Add(new MediaContentDraft { LibraryId = lib.Id, PrimaryIdentity = lib.RootIdentity, PrimaryVersion = lib.RootVersion,
                 Revision = 1, UpdatedBy = 1, UpdatedAt = DateTimeOffset.UtcNow });
@@ -253,6 +328,6 @@ public sealed class ResourceGraphManagementApiTests
         var error = (await stderr).Replace(browserToken, "[synthetic token redacted]");
         Console.WriteLine(output);
         if (process.ExitCode != 0) throw new InvalidOperationException("isolated Edge resource graph failed: " + error);
-        await Assert.That(output.Contains("PASS real retry reuses exact ticket and request") && output.Contains("PASS actual inclusion exact receipt replay")).IsTrue();
+        await Assert.That(output.Contains("PASS real retry reuses exact ticket and request") && output.Contains("PASS actual inclusion exact receipt replay") && output.Contains("PASS actual removal exact action and request replay") && output.Contains("PASS actual explicit reinclusion keeps original resource identity")).IsTrue();
     }
 }

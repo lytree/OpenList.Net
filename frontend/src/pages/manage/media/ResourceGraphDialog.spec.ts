@@ -91,4 +91,21 @@ describe("resource graph management dialog", () => {
     expect(document.body.textContent).not.toContain("Retry same request")
     expect(api.confirm).toHaveBeenCalledTimes(1)
   })
+  it("shows history but offers actions only for included secondary libraries", async () => {
+    api.status.mockResolvedValue(resp({ ...base, ownershipRevision: 3, memberships: [
+      { libraryId: 1, libraryName: "QA primary", status: "included", plannedFileIds: [8] },
+      { libraryId: 2, libraryName: "QA secondary", status: "included", plannedFileIds: [8] },
+      { libraryId: 3, libraryName: "Blocked secondary", status: "included", plannedFileIds: [], reason: "resource_graph_target_visibility_conflict" },
+      { libraryId: 4, libraryName: "Former secondary", status: "excluded", plannedFileIds: [] },
+    ] }))
+    await show()
+    const buttons = [...document.querySelectorAll<HTMLButtonElement>('[data-slot="dialog-popup"] button')].map(x=>x.getAttribute("aria-label"))
+    expect(buttons).toContain("Change planned sources QA secondary")
+    expect(buttons).toContain("Remove library inclusion QA secondary")
+    expect(buttons).toContain("Remove library inclusion Blocked secondary")
+    expect(buttons).not.toContain("Change planned sources Blocked secondary")
+    expect(buttons).not.toContain("Remove library inclusion QA primary")
+    expect(buttons).not.toContain("Remove library inclusion Former secondary")
+    expect(document.body.textContent).toContain("Removed (history) Former secondary")
+  })
 })

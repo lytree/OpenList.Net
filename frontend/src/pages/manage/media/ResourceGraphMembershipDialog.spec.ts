@@ -4,7 +4,7 @@ import { setLocale } from "~/i18n"
 import { UiCheckbox, UiSelect } from "~/ui"
 import { setToken } from "~/api/client"
 import ResourceGraphMembershipDialog from "./ResourceGraphMembershipDialog"
-import type { GraphFile, GraphMembershipPreview } from "~/api/media/resourceGraph"
+import type { GraphFile, GraphMembershipPreview, GraphMembershipAction, GraphMembership } from "~/api/media/resourceGraph"
 
 const api = vi.hoisted(() => ({ targets: vi.fn(), preview: vi.fn(), confirm: vi.fn() }))
 vi.mock("~/api/media/resourceGraph", () => ({
@@ -20,7 +20,7 @@ const files: GraphFile[] = [
 ]
 const preview: GraphMembershipPreview = { previewId: "22222222-2222-2222-2222-222222222222",
   expiresAt: "2027-01-01T00:00:00Z", itemId: 9, primaryLibraryId: 1, primaryLibraryName: "QA primary",
-  targetLibraryId: 2, targetLibraryName: "QA target", targetPrivate: true, mode: "metadata_only",
+  targetLibraryId: 2, targetLibraryName: "QA target", targetPrivate: true, mode: "metadata_only", operation: "include",
   sources: [], visibility: "shadow_only" }
 
 let wrapper: ReturnType<typeof mount> | undefined
@@ -40,9 +40,9 @@ function button(label: string) {
   if (!element) throw Error("button missing: " + label)
   return element
 }
-async function show() {
+async function show(operation: GraphMembershipAction = "include", membership: GraphMembership | null = null) {
   const close = vi.fn(), changed = vi.fn().mockResolvedValue(undefined)
-  const w = mount(ResourceGraphMembershipDialog, { props: { itemId: 9, files, onClose: close, onChanged: changed }, attachTo: document.body })
+  const w = mount(ResourceGraphMembershipDialog, { props: { itemId: 9, files, operation, membership, onClose: close, onChanged: changed }, attachTo: document.body })
   wrapper = w; await flushPromises(); return { w, close, changed }
 }
 
@@ -55,7 +55,7 @@ describe("resource graph inclusion confirmation", () => {
     w.findAllComponents(UiSelect)[1].vm.$emit("update:modelValue", "metadata_only"); await flushPromises()
     api.preview.mockResolvedValue(resp(preview))
     button("Verify and preview").click(); await flushPromises()
-    expect(api.preview).toHaveBeenCalledWith(9, 2, [])
+    expect(api.preview).toHaveBeenCalledWith(9, 2, [], "include")
     expect(document.body.textContent).toContain("QA primary")
     expect(document.body.textContent).toContain("QA target")
     expect(document.body.textContent).toContain("Metadata only (0 sources)")
@@ -76,12 +76,45 @@ describe("resource graph inclusion confirmation", () => {
     w.findAllComponents(UiSelect)[0].vm.$emit("update:modelValue", 2); await flushPromises()
     api.preview.mockResolvedValue(resp({ ...preview, mode: "explicit_sources", sources: [{ fileId: 11, path: files[0].path, size: 4 }] }))
     button("Verify and preview").click(); await flushPromises()
-    expect(api.preview).toHaveBeenCalledWith(9, 2, [11])
+    expect(api.preview).toHaveBeenCalledWith(9, 2, [11], "include")
     api.confirm.mockResolvedValueOnce({ code: undefined, message: "network" }).mockResolvedValueOnce(resp({ itemId: 9, libraryId: 2, ownershipRevision: 2 }))
     button("Confirm inclusion").click(); await flushPromises()
     expect(button("Close").disabled).toBe(true)
     button("Close").click(); expect(close).not.toHaveBeenCalled()
     button("Retry same request").click(); await flushPromises()
     expect(api.confirm.mock.calls[0]).toEqual(api.confirm.mock.calls[1])
+  })
+  it("changes only the fixed target scope after an explicit replacement preview", async () => {
+    const { w, changed } = await show("replace_sources", { libraryId: 2, libraryName: "QA target", status: "included", plannedFileIds: [11] })
+    expect(api.targets).not.toHaveBeenCalled()
+    expect(document.body.textContent).toContain("Change planned sources")
+    expect(button("Verify and preview").disabled).toBe(true)
+    expect(w.findAllComponents(UiSelect)).toHaveLength(1)
+    w.findAllComponents(UiSelect)[0].vm.$emit("update:modelValue", "metadata_only"); await flushPromises()
+    api.preview.mockResolvedValue(resp({ ...preview, operation: "replace_sources" }))
+    button("Verify and preview").click(); await flushPromises()
+    expect(api.preview).toHaveBeenCalledWith(9, 2, [], "replace_sources")
+    api.confirm.mockResolvedValue(resp({ itemId: 9, libraryId: 2, ownershipRevision: 3 }))
+    button("Confirm scope change").click(); await flushPromises()
+    expect(api.confirm.mock.calls[0][3]).toBe("replace_sources")
+    expect(changed).toHaveBeenCalledOnce()
+    expect(document.body.textContent).toContain("Planned sources changed")
+  })
+  it("reviews logical removal without source selection and preserves the remove action after an unknown reply", async () => {
+    const { w, changed } = await show("remove", { libraryId: 2, libraryName: "QA target", status: "included", plannedFileIds: [11] })
+    expect(w.findAllComponents(UiSelect)).toHaveLength(0)
+    expect(document.body.textContent).toContain("Original work, files, other libraries, favorites and viewing history")
+    api.preview.mockResolvedValue(resp({ ...preview, mode: "remove", operation: "remove", plannedSourceCount: 1 }))
+    button("Review removal impact").click(); await flushPromises()
+    expect(api.preview).toHaveBeenCalledWith(9, 2, [], "remove")
+    api.confirm.mockResolvedValueOnce({ code: undefined, message: "lost" })
+      .mockResolvedValueOnce(resp({ itemId: 9, libraryId: 2, ownershipRevision: 4, status: "excluded" }))
+    button("Confirm removal").click(); await flushPromises()
+    expect(button("Close").disabled).toBe(true)
+    button("Retry same request").click(); await flushPromises()
+    expect(api.confirm.mock.calls[0]).toEqual(api.confirm.mock.calls[1])
+    expect(api.confirm.mock.calls[0][3]).toBe("remove")
+    expect(changed).toHaveBeenCalledOnce()
+    expect(document.body.textContent).toContain("Target library logically removed")
   })
 })

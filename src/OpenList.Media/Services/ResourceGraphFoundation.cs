@@ -21,8 +21,16 @@ internal sealed record ConfirmLegacyAssociation(Guid RequestId, long ActorId, lo
     LegacyAssociationObservation Observation, Guid? ExistingUnitId = null, long? ExpectedUnitRevision = null, GraphReceiptBinding? Binding = null, string? EvidenceDigest = null);
 internal sealed record AssociationResult(long ItemId, long FileId, Guid ResourceId, Guid UnitId);
 internal sealed record ConfirmLibraryMembership(Guid RequestId, long ActorId, long ItemId,
-    long ExpectedOwnershipRevision, long LibraryId, long[] FileIds, GraphReceiptBinding? Binding = null, string? EvidenceDigest = null);
+    long ExpectedOwnershipRevision, long LibraryId, long[] FileIds, GraphReceiptBinding? Binding = null, string? EvidenceDigest = null,
+    string Operation = "include", long? ExpectedMembershipRevision = null, GraphPlannedSource[]? ExpectedExistingSources = null);
 internal sealed record MembershipResult(long ItemId, long LibraryId, long OwnershipRevision);
+internal sealed record GraphPlannedSource(long FileId, long Revision, string Status);
+internal sealed record GraphMembershipState(long Revision, string Status, GraphPlannedSource[] Sources);
+internal sealed record ConfirmMembershipRemoval(Guid RequestId, long ActorId, long ItemId,
+    long ExpectedOwnershipRevision, long LibraryId, long ExpectedMembershipRevision,
+    GraphPlannedSource[] ExpectedSources, GraphReceiptBinding? Binding, string? EvidenceDigest);
+internal sealed record MembershipRemovalResult(long ItemId, long LibraryId, long OwnershipRevision, long MembershipRevision, string Status);
+
 
 internal sealed class ResourceGraphFoundation(OpenListDbContext db)
 {
@@ -181,10 +189,26 @@ internal sealed class ResourceGraphFoundation(OpenListDbContext db)
         return result;
     }
 
+    internal async Task<GraphMembershipState?> ReadMembershipStateAsync(long itemId, long libraryId, CancellationToken ct)
+    {
+        var row = await db.Set<MediaLibraryItemLink>().AsNoTracking().SingleOrDefaultAsync(x =>
+            x.ItemId == itemId && x.LibraryId == libraryId, ct);
+        if (row == null) return null;
+        var sources = await db.Set<MediaLibrarySourceLink>().AsNoTracking().Where(x => x.ItemId == itemId && x.LibraryId == libraryId)
+            .OrderBy(x => x.FileId).Take(1001).Select(x => new GraphPlannedSource(x.FileId, x.Revision, x.Status)).ToArrayAsync(ct);
+        Require(sources.Length <= 1000 && sources.All(x => x.Status is "included" or "excluded") &&
+            row.Status is "included" or "excluded", "invalid membership state");
+        return new GraphMembershipState(row.Revision, row.Status, sources);
+    }
+
+    internal static bool SameMembershipState(GraphMembershipState? a, GraphMembershipState? b) =>
+        a == null ? b == null : b != null && a.Revision == b.Revision && a.Status == b.Status && a.Sources.SequenceEqual(b.Sources);
+
     public async Task<MembershipResult> ConfirmMembershipAsync(ConfirmLibraryMembership confirmation, CancellationToken ct = default)
     {
         Require(confirmation.RequestId != Guid.Empty && confirmation.ActorId > 0, "manual command identity required");
-        ValidateBinding(confirmation.Binding, "membership", confirmation.ItemId);
+        Require(confirmation.Operation is "include" or "reinclude" or "replace_sources", "invalid membership operation");
+        ValidateBinding(confirmation.Binding, confirmation.Operation == "replace_sources" ? "membership_scope" : "membership", confirmation.ItemId);
         Require(confirmation.Binding == null || confirmation.EvidenceDigest is { Length: 64 } && confirmation.EvidenceDigest.All(Uri.IsHexDigit), "verified membership evidence digest required");
         var ids = confirmation.FileIds.Distinct().Order().ToArray();
         Require(ids.Length == confirmation.FileIds.Length && ids.Length <= 1000, "ambiguous or oversized source list");
@@ -196,22 +220,87 @@ internal sealed class ResourceGraphFoundation(OpenListDbContext db)
             return replay;
         }
         var work = await db.Set<MediaWorkOwnership>().SingleAsync(x => x.ItemId == confirmation.ItemId, ct);
-        Require(!work.Archived && work.PrimaryLibraryId.HasValue && work.Revision == confirmation.ExpectedOwnershipRevision,
-            "shadow ownership changed");
-        Require(await db.MediaItems.IgnoreQueryFilters().AnyAsync(x => x.Id == work.ItemId && x.LibraryId == work.PrimaryLibraryId, ct)
-            && await db.MediaLibraries.AnyAsync(x => x.Id == confirmation.LibraryId, ct)
-            && !await db.Set<MediaLibraryItemLink>().AnyAsync(x => x.ItemId == work.ItemId && x.LibraryId == confirmation.LibraryId, ct),
-            "legacy work or target library unavailable/already linked");
+        Require(!work.Archived && work.PrimaryLibraryId.HasValue && work.Revision == confirmation.ExpectedOwnershipRevision &&
+            work.PrimaryLibraryId != confirmation.LibraryId, "shadow ownership changed");
+        Require(await db.MediaItems.IgnoreQueryFilters().AnyAsync(x => x.Id == work.ItemId && x.LibraryId == work.PrimaryLibraryId &&
+            x.SourceRootDraftId == null, ct) && await db.MediaLibraries.AnyAsync(x => x.Id == confirmation.LibraryId, ct),
+            "legacy work or target library unavailable");
+        Require(await db.Set<MediaLibraryItemLink>().AnyAsync(x => x.ItemId == work.ItemId && x.LibraryId == work.PrimaryLibraryId && x.Status == "included", ct), "primary membership no longer current");
+        var row = await db.Set<MediaLibraryItemLink>().SingleOrDefaultAsync(x => x.ItemId == work.ItemId && x.LibraryId == confirmation.LibraryId, ct);
+        var old = await db.Set<MediaLibrarySourceLink>().Where(x => x.ItemId == work.ItemId && x.LibraryId == confirmation.LibraryId)
+            .OrderBy(x => x.FileId).ToListAsync(ct);
+        var oldMatrix = old.Select(x => new GraphPlannedSource(x.FileId, x.Revision, x.Status)).ToArray();
+        Require(oldMatrix.SequenceEqual(confirmation.ExpectedExistingSources ?? []) &&
+            (confirmation.Operation == "include" ? row == null && confirmation.ExpectedMembershipRevision == null
+                : row != null && row.Revision == confirmation.ExpectedMembershipRevision &&
+                    row.Status == (confirmation.Operation == "reinclude" ? "excluded" : "included")),
+            "membership or source matrix changed");
+        Require(confirmation.Operation != "replace_sources" ||
+            !ids.SequenceEqual(old.Where(x => x.Status == "included").Select(x => x.FileId)), "membership scope unchanged");
         var domainFiles = await db.Set<MediaFileResourceLink>().Where(x => x.ItemId == work.ItemId && ids.Contains(x.FileId))
             .Select(x => x.FileId).ToListAsync(ct);
         Require(domainFiles.Count == ids.Length && await db.MediaFiles.IgnoreQueryFilters()
-            .CountAsync(x => x.ItemId == work.ItemId && ids.Contains(x.Id), ct) == ids.Length,
+            .CountAsync(x => x.ItemId == work.ItemId && ids.Contains(x.Id) && x.SourceRootDraftId == null, ct) == ids.Length,
             "selected source is not a current legacy work file");
-        db.Add(new MediaLibraryItemLink { LibraryId = confirmation.LibraryId, ItemId = work.ItemId });
-        foreach (var id in ids)
+        if (row == null)
+            db.Add(new MediaLibraryItemLink { LibraryId = confirmation.LibraryId, ItemId = work.ItemId });
+        else
+        {
+            row.Status = "included";
+            row.Revision++;
+        }
+        // A removed source remains a historical relationship row. No resource,
+        // legacy file, unit progress or other library's source row is deleted.
+        foreach (var link in old)
+        {
+            var desired = ids.Contains(link.FileId) ? "included" : "excluded";
+            if (link.Status == desired) continue;
+            link.Status = desired;
+            link.Revision++;
+        }
+        foreach (var id in ids.Where(id => old.All(x => x.FileId != id)))
             db.Add(new MediaLibrarySourceLink { LibraryId = confirmation.LibraryId, ItemId = work.ItemId, FileId = id });
         work.Revision++;
         var result = new MembershipResult(work.ItemId, confirmation.LibraryId, work.Revision);
+        Receipt(confirmation.RequestId, confirmation.ActorId, fingerprint, result, confirmation.Binding, confirmation.EvidenceDigest);
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+        return result;
+    }
+
+    public async Task<MembershipRemovalResult> ConfirmMembershipRemovalAsync(ConfirmMembershipRemoval confirmation,
+        CancellationToken ct = default)
+    {
+        Require(confirmation.RequestId != Guid.Empty && confirmation.ActorId > 0, "manual command identity required");
+        ValidateBinding(confirmation.Binding, "membership_remove", confirmation.ItemId);
+        Require(confirmation.Binding == null || confirmation.EvidenceDigest is { Length: 64 } && confirmation.EvidenceDigest.All(Uri.IsHexDigit), "verified membership removal evidence required");
+        var fingerprint = Hash(new { Action = "library-membership-remove", Command = confirmation });
+        await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+        if (await ReplayAsync<MembershipRemovalResult>(confirmation.RequestId, confirmation.ActorId, fingerprint, ct) is { } replay)
+        {
+            await tx.CommitAsync(ct);
+            return replay;
+        }
+        var work = await db.Set<MediaWorkOwnership>().SingleAsync(x => x.ItemId == confirmation.ItemId, ct);
+        Require(!work.Archived && work.PrimaryLibraryId.HasValue && work.Revision == confirmation.ExpectedOwnershipRevision &&
+            work.PrimaryLibraryId != confirmation.LibraryId, "primary library removal requires transfer");
+        Require(await db.MediaItems.IgnoreQueryFilters().AnyAsync(x => x.Id == work.ItemId &&
+            x.LibraryId == work.PrimaryLibraryId && x.SourceRootDraftId == null, ct), "legacy primary no longer current");
+        Require(await db.Set<MediaLibraryItemLink>().AnyAsync(x => x.ItemId == work.ItemId && x.LibraryId == work.PrimaryLibraryId && x.Status == "included", ct), "primary membership no longer current");
+        var row = await db.Set<MediaLibraryItemLink>().SingleAsync(x => x.ItemId == work.ItemId && x.LibraryId == confirmation.LibraryId, ct);
+        var links = await db.Set<MediaLibrarySourceLink>().Where(x => x.ItemId == work.ItemId && x.LibraryId == confirmation.LibraryId)
+            .OrderBy(x => x.FileId).ToListAsync(ct);
+        Require(row.Status == "included" && row.Revision == confirmation.ExpectedMembershipRevision &&
+            links.Select(x => new GraphPlannedSource(x.FileId, x.Revision, x.Status)).SequenceEqual(confirmation.ExpectedSources),
+            "membership or source matrix changed");
+        row.Status = "excluded"; row.Revision++;
+        foreach (var link in links.Where(x => x.Status != "excluded"))
+        {
+            link.Status = "excluded";
+            link.Revision++;
+        }
+        work.Revision++;
+        var result = new MembershipRemovalResult(work.ItemId, confirmation.LibraryId, work.Revision, row.Revision, row.Status);
         Receipt(confirmation.RequestId, confirmation.ActorId, fingerprint, result, confirmation.Binding, confirmation.EvidenceDigest);
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);

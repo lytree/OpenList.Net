@@ -1,10 +1,11 @@
 import { computed, defineComponent, onBeforeUnmount, ref, watch } from "vue"
 import { getToken } from "~/api/client"
-import { confirmGraphAssociation, getResourceGraph, previewGraphAssociation, type GraphPreview, type GraphStatus } from "~/api/media/resourceGraph"
+import { confirmGraphAssociation, getResourceGraph, previewGraphAssociation, type GraphPreview, type GraphStatus, type GraphMembership, type GraphMembershipAction } from "~/api/media/resourceGraph"
 import { t } from "~/i18n"
-import { UiAlert, UiButton, UiDialog, UiDialogBackdrop, UiDialogBody, UiDialogFooter, UiDialogHeader, UiDialogPopup, UiDialogPortal, UiDialogTitle, UiSelect, UiSelectOption, UiTag } from "~/ui"
+import { UiAlert, UiButton, UiDialog, UiDialogBackdrop, UiDialogBody, UiDialogFooter, UiDialogHeader, UiDialogPopup, UiDialogPortal, UiDialogTitle, UiIcon, UiSelect, UiSelectOption, UiTag } from "~/ui"
 import { humanSize } from "~/utils/format"
 import ResourceGraphMembershipDialog from "./ResourceGraphMembershipDialog"
+import { Delete, Edit } from "~/ui/icons"
 
 const knownErrors = new Set(["resource_graph_writes_closed", "resource_graph_protected", "resource_graph_not_found",
   "resource_graph_unauthorized", "resource_graph_busy", "resource_graph_source_unverified", "resource_graph_source_changed",
@@ -28,11 +29,17 @@ export default defineComponent({
     const noticeType = ref<"success" | "warning">("success")
     const busy = ref(false)
     const membershipOpen = ref(false)
+    const membershipOperation = ref<GraphMembershipAction>("include")
+    const membershipTarget = ref<GraphMembership | null>(null)
     const pending = ref<{ item: number; previewId: string; requestId: string; token: string } | null>(null)
     let sequence = 0
     const available = computed(() => (status.value?.files ?? []).filter(file => !file.resourceId && file.availability === "Available"))
     const selectionLocked = computed(() => busy.value || membershipOpen.value || pending.value !== null || status.value?.enabled !== true)
 
+    function openMembership(operation: GraphMembershipAction, link: GraphMembership | null = null) {
+      if (selectionLocked.value) return
+      membershipOperation.value = operation; membershipTarget.value = link; membershipOpen.value = true
+    }
     function resetSelection() { fileId.value = 0; selectedUnit.value = ""; preview.value = null }
     async function load() {
       if (!props.open || pending.value) return
@@ -138,9 +145,21 @@ export default defineComponent({
                 <div>{tr("primary_library")} <UiTag size="small">{status.value.primaryLibraryName ?? "#" + status.value.primaryLibraryId}</UiTag></div>
                 {status.value.legacyLibraryId !== status.value.primaryLibraryId && <div>{tr("legacy_library")} #{status.value.legacyLibraryId}</div>}
                 <div class="ol-field-help">{tr("ownership_revision")} {status.value.ownershipRevision ?? "—"}</div>
-                {(status.value.memberships ?? []).map(link => <div key={link.libraryId} class="ol-field-help">
-                  {tr("membership")} {link.libraryName ?? "#" + link.libraryId} · {tr("planned_sources")} {link.plannedFileIds.length}
-                  {link.reason && <div>{errorText(link.reason)}</div>}
+                {(status.value.memberships ?? []).map(link => <div key={link.libraryId} class="ol-graph-membership-row">
+                  <div class="ol-field-help ol-graph-path">
+                    {tr(link.status === "excluded" ? "removed_membership" : "membership")} {link.libraryName ?? "#" + link.libraryId}
+                    {" · "}{tr("planned_sources")} {link.plannedFileIds.length}
+                    {link.reason && <div>{errorText(link.reason)}</div>}
+                  </div>
+                  {status.value?.enabled && link.status === "included" && link.libraryId !== status.value.primaryLibraryId &&
+                    <div class="ol-graph-membership-actions">
+                      {!link.reason && <span title={tr("change_scope")}><UiButton size="small" text={true} disabled={selectionLocked.value}
+                        aria-label={tr("change_scope") + " " + (link.libraryName ?? link.libraryId)}
+                        onClick={() => openMembership("replace_sources", link)}><UiIcon><Edit /></UiIcon></UiButton></span>}
+                      <span title={tr("remove_library")}><UiButton size="small" text={true} disabled={selectionLocked.value}
+                        aria-label={tr("remove_library") + " " + (link.libraryName ?? link.libraryId)}
+                        onClick={() => openMembership("remove", link)}><UiIcon><Delete /></UiIcon></UiButton></span>
+                    </div>}
                 </div>)}
               </section>}
               {(status.value?.files ?? []).map(file => <div key={file.fileId} class="ol-graph-source">
@@ -171,14 +190,14 @@ export default defineComponent({
           <UiDialogFooter>
             <UiButton disabled={busy.value || pending.value !== null} onClick={close}>{t("global.close")}</UiButton>
             {!pending.value && <UiButton disabled={busy.value} onClick={() => void load()}>{tr("refresh")}</UiButton>}
-            {status.value?.enabled && status.value.ownershipRevision != null && !pending.value && <UiButton disabled={busy.value} onClick={()=>{membershipOpen.value=true}}>{tr("include_library")}</UiButton>}
+            {status.value?.enabled && status.value.ownershipRevision != null && !pending.value && <UiButton disabled={busy.value} onClick={()=>openMembership("include")}>{tr("include_library")}</UiButton>}
             {preview.value && <UiButton type="primary" loading={busy.value} disabled={busy.value}
               onClick={() => void confirm()}>{pending.value && !busy.value ? tr("retry_exact") : tr("confirm")}</UiButton>}
           </UiDialogFooter>
         </UiDialogPopup>
       </UiDialogPortal>
     </UiDialog>
-      {membershipOpen.value && <ResourceGraphMembershipDialog itemId={props.itemId} files={status.value?.files ?? []} onClose={()=>{membershipOpen.value=false}} onChanged={load} />}
+      {membershipOpen.value && <ResourceGraphMembershipDialog itemId={props.itemId} files={status.value?.files ?? []} operation={membershipOperation.value} membership={membershipTarget.value} onClose={()=>{membershipOpen.value=false;membershipTarget.value=null}} onChanged={load} />}
     </>
   },
 })

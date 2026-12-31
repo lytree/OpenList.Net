@@ -48,8 +48,9 @@ export const previewGraphAssociation = (itemId: number, fileId: number, existing
 export const confirmGraphAssociation = (itemId: number, previewId: string, requestId: string) =>
   http.post<GraphReceipt>(root(itemId) + "/association/confirm", { previewId, requestId }) as Promise<Resp<GraphReceipt>>
 
-export interface GraphMembershipTarget { libraryId: number; name: string; private: boolean; reason?: string | null }
+export interface GraphMembershipTarget { libraryId: number; name: string; private: boolean; reason?: string | null; reinclude?: boolean }
 export interface GraphMembershipTargets { targets: GraphMembershipTarget[]; visibility: "shadow_only"; primaryLibraryId: number }
+export type GraphMembershipAction = "include" | "replace_sources" | "remove"
 export interface GraphMembershipPreview {
   previewId: string
   expiresAt: string
@@ -58,16 +59,18 @@ export interface GraphMembershipPreview {
   primaryLibraryName: string
   targetLibraryId: number
   targetLibraryName: string
-  targetPrivate: boolean
+  targetPrivate?: boolean | null
   sources: Array<{ fileId: number; path: string; size: number }>
-  mode: "metadata_only" | "explicit_sources"
+  mode: "metadata_only" | "explicit_sources" | "remove"
+  operation?: "include" | "reinclude" | "replace_sources" | "remove"
+  plannedSourceCount?: number
   visibility: "shadow_only"
 }
-export interface GraphMembershipReceipt { itemId: number; libraryId: number; ownershipRevision: number }
+export interface GraphMembershipReceipt { itemId: number; libraryId: number; ownershipRevision: number; status?: string }
 
 export const getGraphMembershipTargets = (itemId: number) =>
   http.get<GraphMembershipTargets>(root(itemId) + "/membership-targets") as Promise<Resp<GraphMembershipTargets>>
-export const previewGraphMembership = (itemId: number, libraryId: number, fileIds: number[]) =>
-  http.post<GraphMembershipPreview>(root(itemId) + "/memberships/preview", { libraryId, fileIds }) as Promise<Resp<GraphMembershipPreview>>
-export const confirmGraphMembership = (itemId: number, previewId: string, requestId: string) =>
-  http.post<GraphMembershipReceipt>(root(itemId) + "/memberships/confirm", { previewId, requestId }) as Promise<Resp<GraphMembershipReceipt>>
+export const previewGraphMembership = (itemId: number, libraryId: number, fileIds: number[], action: GraphMembershipAction = "include") =>
+  http.post<GraphMembershipPreview>(root(itemId) + "/memberships/preview", { libraryId, fileIds, action }) as Promise<Resp<GraphMembershipPreview>>
+export const confirmGraphMembership = (itemId: number, previewId: string, requestId: string, action: GraphMembershipAction = "include") =>
+  http.post<GraphMembershipReceipt>(root(itemId) + "/memberships/confirm", { previewId, requestId, action }) as Promise<Resp<GraphMembershipReceipt>>

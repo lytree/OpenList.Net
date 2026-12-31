@@ -315,3 +315,7 @@
 }
 .ol-graph-selection { justify-content: flex-start; }
 .ol-graph-selection .ol-graph-path { flex: 1; }
+
+.ol-graph-membership-row { display: flex; align-items: center; gap: 6px; justify-content: space-between; min-width: 0; }
+.ol-graph-membership-row .ol-graph-path { flex: 1; }
+.ol-graph-membership-actions { display: inline-flex; gap: 2px; flex-shrink: 0; }

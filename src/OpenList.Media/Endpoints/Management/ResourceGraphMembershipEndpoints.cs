@@ -14,8 +14,8 @@ using OpenList.Vfs;
 
 namespace OpenList.Media.Endpoints;
 
-internal sealed record GraphMembershipInput(long LibraryId, long[]? FileIds);
-internal sealed record GraphMembershipConfirm(Guid PreviewId, Guid RequestId);
+internal sealed record GraphMembershipInput(long LibraryId, long[]? FileIds, string Action = "include");
+internal sealed record GraphMembershipConfirm(Guid PreviewId, Guid RequestId, string Action = "include");
 
 internal static partial class ResourceGraphManagementEndpoints
 {
@@ -26,7 +26,7 @@ internal static partial class ResourceGraphManagementEndpoints
         bool Private, string ConfigurationDigest, string RuntimeDigest);
     private sealed record MembershipSource(SourceSnapshot Source, Guid ResourceId, Guid UnitId,
         long LinkRevision, long ResourceRevision, string OriginalEvidence);
-    private sealed record MembershipPlan(long ItemId, long OwnerRevision, TargetSnapshot Primary, TargetSnapshot Target,
+    private sealed record MembershipPlan(long ItemId, long OwnerRevision, string Operation, GraphMembershipState? Existing, TargetSnapshot Primary, TargetSnapshot Target,
         MembershipSource[] Sources, ContentPlaybackAuthProof Auth, long ActorId, DateTimeOffset ExpiresAt, long StartStamp);
 
     private static async Task<MediaWorkOwnership?> CurrentWorkAsync(OpenListDbContext db, long id, CancellationToken ct)
@@ -50,17 +50,19 @@ internal static partial class ResourceGraphManagementEndpoints
         if (work?.PrimaryLibraryId is not long primaryId) return Fail("resource_graph_owner_changed");
         var primary = await db.MediaLibraries.AsNoTracking().SingleOrDefaultAsync(x => x.Id == primaryId, ct);
         if (primary == null) return Fail("resource_graph_owner_changed");
-        var included = await db.Set<MediaLibraryItemLink>().AsNoTracking().Where(x => x.ItemId == id)
+        var included = await db.Set<MediaLibraryItemLink>().AsNoTracking().Where(x => x.ItemId == id && x.Status == "included")
             .Select(x => x.LibraryId).Take(101).ToListAsync(ct);
         if (included.Count > 100) return Fail("resource_graph_limit");
         var libraries = await db.MediaLibraries.AsNoTracking().Where(x => !included.Contains(x.Id))
             .OrderBy(x => x.Name).ThenBy(x => x.Id).Take(101).ToListAsync(ct);
         if (libraries.Count > 100) return Fail("resource_graph_limit");
+        var excluded = await db.Set<MediaLibraryItemLink>().AsNoTracking().Where(x => x.ItemId == id && x.Status == "excluded").Select(x => x.LibraryId).Take(101).ToArrayAsync(ct);
+        if (excluded.Length > 100) return Fail("resource_graph_limit");
         var candidates = new List<object>();
         foreach (var library in libraries)
         {
             if (await ProtectedAsync(db, library.Id, ct)) continue;
-            candidates.Add(new { libraryId = library.Id, library.Name, library.Private,
+            candidates.Add(new { libraryId = library.Id, library.Name, library.Private, reinclude = excluded.Contains(library.Id),
                 reason = primary.Private && !library.Private ? "resource_graph_target_visibility_conflict" : null });
         }
         return Success(new { targets = candidates, visibility = "shadow_only", primaryLibraryId = primaryId });
@@ -121,7 +123,7 @@ internal static partial class ResourceGraphManagementEndpoints
     private static string MembershipEvidence(MembershipPlan plan) =>
         Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
         {
-            plan.ItemId, plan.OwnerRevision,
+            plan.ItemId, plan.OwnerRevision, plan.Operation, plan.Existing,
             Primary = new { plan.Primary.LibraryId, plan.Primary.Identity, plan.Primary.Version, plan.Primary.Private },
             Target = new { plan.Target.LibraryId, plan.Target.Identity, plan.Target.Version, plan.Target.Private },
             Sources = plan.Sources.Select(s => new { s.Source.FileId, s.ResourceId, s.UnitId, s.LinkRevision, s.ResourceRevision, s.OriginalEvidence })
@@ -132,6 +134,8 @@ internal static partial class ResourceGraphManagementEndpoints
     {
         NoCache(http);
         if (!Enabled(http) || !OperatingSystem.IsWindows()) return Fail("resource_graph_writes_closed", 403);
+        if (input.Action == "remove") return await MembershipRemovalPreviewAsync(id, input, http, db, gate, clock);
+        if (input.Action is not ("include" or "replace_sources")) return Fail("resource_graph_invalid", 400);
         if (id <= 0 || input.LibraryId <= 0 || input.FileIds == null || input.FileIds.Length > MembershipSourceLimit ||
             input.FileIds.Any(x => x <= 0) || input.FileIds.Distinct().Count() != input.FileIds.Length)
             return Fail("resource_graph_invalid", 400);
@@ -144,8 +148,15 @@ internal static partial class ResourceGraphManagementEndpoints
         if (roots == null) return Fail("resource_graph_busy");
         var work = await CurrentWorkAsync(db, id, ct);
         if (work?.PrimaryLibraryId is not long primaryId || primaryId == input.LibraryId) return Fail("resource_graph_owner_changed");
-        if (await db.Set<MediaLibraryItemLink>().AsNoTracking().AnyAsync(x => x.ItemId == id && x.LibraryId == input.LibraryId, ct))
-            return Fail("resource_graph_membership_exists");
+        var graph = new ResourceGraphFoundation(db);
+        GraphMembershipState? existing;
+        try { existing = await graph.ReadMembershipStateAsync(id, input.LibraryId, ct); }
+        catch (InvalidOperationException) { return Fail("resource_graph_membership_changed"); }
+        if (input.Action == "include" && existing?.Status == "included") return Fail("resource_graph_membership_exists");
+        if (input.Action == "replace_sources" && existing?.Status != "included") return Fail("resource_graph_membership_changed");
+        var operation = input.Action == "replace_sources" ? "replace_sources" : existing == null ? "include" : "reinclude";
+        if (operation == "replace_sources" && ids.SequenceEqual(existing!.Sources.Where(x => x.Status == "included").Select(x => x.FileId)))
+            return Fail("resource_graph_scope_unchanged");
         using var first = MediaLibraryLease.TryAcquire(db, Math.Min(primaryId, input.LibraryId));
         using var second = first == null ? null : MediaLibraryLease.TryAcquire(db, Math.Max(primaryId, input.LibraryId));
         if (second == null) return Fail("resource_graph_busy");
@@ -157,16 +168,17 @@ internal static partial class ResourceGraphManagementEndpoints
         if (sources == null) return Fail("resource_graph_membership_source_unverified");
         var refreshedWork = await CurrentWorkAsync(db, id, ct);
         if (refreshedWork == null || refreshedWork.Revision != work.Revision ||
-            refreshedWork.PrimaryLibraryId != primaryId || await CaptureTargetAsync(primaryId, db, mount, ct) != primary ||
+            refreshedWork.PrimaryLibraryId != primaryId || !ResourceGraphFoundation.SameMembershipState(existing, await graph.ReadMembershipStateAsync(id, input.LibraryId, ct)) ||
+            await CaptureTargetAsync(primaryId, db, mount, ct) != primary ||
             await CaptureTargetAsync(input.LibraryId, db, mount, ct) != target) return Fail("resource_graph_owner_changed");
         var fresh = await ContentPlaybackGrantEndpoints.AuthenticatedAsync(http, db);
         if (fresh?.Proof != auth.Value.Proof) return Fail("resource_graph_session_changed", 403);
         var previewId = Guid.NewGuid();
         var expiry = clock.GetUtcNow().Add(Lifetime);
-        MembershipPlans.Set(previewId, new MembershipPlan(id, work.Revision, primary, target, sources,
+        MembershipPlans.Set(previewId, new MembershipPlan(id, work.Revision, operation, existing, primary, target, sources,
             auth.Value.Proof, auth.Value.Actor.Id, expiry, clock.GetTimestamp()),
             new MemoryCacheEntryOptions().SetSize(1).SetAbsoluteExpiration(Lifetime));
-        return Success(new { previewId, expiresAt = expiry, itemId = id, ownershipRevision = work.Revision,
+        return Success(new { previewId, expiresAt = expiry, itemId = id, ownershipRevision = work.Revision, operation,
             primaryLibraryId = primaryId, primaryLibraryName = primary.Name, targetLibraryId = target.LibraryId,
             targetLibraryName = target.Name, targetPrivate = target.Private,
             sources = sources.Select(x => new { fileId = x.Source.FileId, x.Source.Path, x.Source.Size }),
@@ -178,11 +190,13 @@ internal static partial class ResourceGraphManagementEndpoints
     {
         NoCache(http);
         if (!Enabled(http) || !OperatingSystem.IsWindows()) return Fail("resource_graph_writes_closed", 403);
+        if (input.Action == "remove") return await MembershipRemovalConfirmAsync(id, input, http, db, gate, clock);
+        if (input.Action is not ("include" or "replace_sources")) return Fail("resource_graph_invalid", 400);
         if (id <= 0 || input.PreviewId == Guid.Empty || input.RequestId == Guid.Empty) return Fail("resource_graph_invalid", 400);
         var ct = http.RequestAborted;
         var auth = await ContentPlaybackGrantEndpoints.AuthenticatedAsync(http, db);
         if (auth == null || auth.Value.Actor.Id <= 0) return Fail("resource_graph_unauthorized", 403);
-        var binding = new GraphReceiptBinding(input.PreviewId, auth.Value.Proof.TokenDigest, auth.Value.Proof.ActorDigest, "membership", id);
+        var binding = new GraphReceiptBinding(input.PreviewId, auth.Value.Proof.TokenDigest, auth.Value.Proof.ActorDigest, input.Action == "replace_sources" ? "membership_scope" : "membership", id);
         var graph = new ResourceGraphFoundation(db);
         try
         {
@@ -201,6 +215,7 @@ internal static partial class ResourceGraphManagementEndpoints
         catch (InvalidOperationException) { return Fail("resource_graph_request_conflict"); }
         if (!MembershipPlans.TryGetValue(input.PreviewId, out MembershipPlan? plan) || plan == null ||
             plan.ActorId != auth.Value.Actor.Id || plan.Auth != auth.Value.Proof || plan.ItemId != id ||
+            (plan.Operation == "replace_sources") != (input.Action == "replace_sources") ||
             clock.GetUtcNow() >= plan.ExpiresAt || clock.GetTimestamp() < plan.StartStamp ||
             clock.GetElapsedTime(plan.StartStamp) >= Lifetime) return Fail("resource_graph_preview_changed");
         using var permit = gate.TryEnterBackgroundOperation();
@@ -211,8 +226,11 @@ internal static partial class ResourceGraphManagementEndpoints
         var work = await CurrentWorkAsync(db, id, ct);
         if (work == null || work.Revision != plan.OwnerRevision || work.PrimaryLibraryId != plan.Primary.LibraryId)
             return Fail("resource_graph_owner_changed");
-        if (await db.Set<MediaLibraryItemLink>().AsNoTracking().AnyAsync(x => x.ItemId == id && x.LibraryId == plan.Target.LibraryId, ct))
-            return Fail("resource_graph_membership_exists");
+        GraphMembershipState? currentMembership;
+        try { currentMembership = await graph.ReadMembershipStateAsync(id, plan.Target.LibraryId, ct); }
+        catch (InvalidOperationException) { return Fail("resource_graph_membership_changed"); }
+        if (!ResourceGraphFoundation.SameMembershipState(plan.Existing, currentMembership))
+            return Fail("resource_graph_membership_changed");
         var primary = await CaptureTargetAsync(plan.Primary.LibraryId, db, mount, ct);
         var target = await CaptureTargetAsync(plan.Target.LibraryId, db, mount, ct);
         if (primary != plan.Primary || target != plan.Target || primary == null || target == null || primary.Private && !target.Private)
@@ -237,7 +255,8 @@ internal static partial class ResourceGraphManagementEndpoints
             try
             {
                 result = await graph.ConfirmMembershipAsync(new ConfirmLibraryMembership(input.RequestId, auth.Value.Actor.Id, id,
-                    work.Revision, target.LibraryId, ids, binding, MembershipEvidence(plan)), ct);
+                    work.Revision, target.LibraryId, ids, binding, MembershipEvidence(plan), plan.Operation,
+                    plan.Existing?.Revision, plan.Existing?.Sources), ct);
             }
             catch (DbUpdateConcurrencyException) { return Fail("resource_graph_confirmation_changed"); }
             catch (Exception ex) when (ex is InvalidOperationException or DbUpdateException or IOException or TimeoutException)

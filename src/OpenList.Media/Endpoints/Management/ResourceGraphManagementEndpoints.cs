@@ -100,7 +100,7 @@ internal static partial class ResourceGraphManagementEndpoints
                 ? "resource_graph_target_unverified"
                 : library.Private && !member.Private ? "resource_graph_target_visibility_conflict" : null;
             membershipRows.Add(new { link.LibraryId, libraryName = member?.Name, link.Status, reason,
-                plannedFileIds = reason != null ? [] : planned.Where(p => p.LibraryId == link.LibraryId &&
+                plannedFileIds = reason != null || link.Status != "included" ? [] : planned.Where(p => p.LibraryId == link.LibraryId &&
                     p.Status == "included" && currentFileIds.Contains(p.FileId)).Select(p => p.FileId).ToArray(),
                 validation = "requires_explicit_preview" });
         }
