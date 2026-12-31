@@ -569,3 +569,13 @@ M2d-1 随 v0.18.0 正式发布（CI 2/2、Release 19/19、14 个发行包与各�
 - 大于 100 字符的专用内部分配前缀及严格持久化回执，绑定原请求、候选、配置、owner、证据摘要及前后 revision。同一精确请求可只读历史回执，不能重获执行权。数据库事务失败则全部回滚；不将普通数据库元数据审计宣称为不可逆物理操作历史。
 - Windows 24 组 224/224（含新增两项端到端用例和四组现有刮削测试 85 项）；Linux 179/179（真实 PostgreSQL 17.12 37/37，Linux 基础回归 57/57，刮削相关 85/85）；合计 403 项，零失败/跳过。Windows 构建 0 error / 15 既有 warning，Linux 0 error / 26 既有 warning，合成 HLS 1750/300 帧，临时 PG 正常停止。覆盖配置变更、超时、恶意候选、跨账户/会话、同 size/mtime 字节变化、NFO/人工保护、发布撤销、故障回滚及历史回执。
 - 下一批 44E：独立受控下载/入库候选及人工审阅，严格区分合成暂存、物理执行与正式授权；不启用真实外部刮削、真实下载或物理写入。正式服务/数据未变。
+
+### 44E-1：附加根暂存候选与人工准入审阅（合成实验，不执行下载/入库）
+
+- 新增独立 AdditionalRootIntakeRuntime，正式 DI 固定 false/null；只有隔离测试宿主注册预先存在的合成暂存文件、固定 candidateId、配置 revision 和 SHA-256。接口 /libraries/{id}/roots/{draftId}/intake/preview、/confirm，严格 4 KiB JSON、同源/环回、当前 owner/JWT、5 分钟票据；无用户提交的物理路径、URL、下载工具、凭据或外部调用。
+- 合成暂存目录与所有启用 Local 挂载的物理路径分离，文件完整 SHA-256 + 原生句柄版本封印，最大 16 MiB；Windows NTFS/Linux 支持的本地文件契约检查单链接、非 reparse、完整读取前后版本一致。不接受缺失、超限、哈希错误、内容变化或不可证明的路径，不写文件。目标只允许根直属 ASCII 安全视频文件名 mp4/mkv/webm、保持同后缀，拒绝路径穿越、保留设备名、大小写碰撞、索引/历史目录冲突、嵌套或禁用挂载、待执行下载目标、根过滤不匹配。
+- 当前私有附加根需要有效预约、同 owner 的 enabled canonical pilot，最多 64 项，校验所有索引项真实原生版本、当前同世代 canonical item/file ID、revision、size 和可用性，无抑制、不明/历史记录。目标根原生目录枚举、mount/config/contract/path、Meta ACL（重叠密码、隐藏、WebDAV 限制直接拒绝）、完整 Meta 指纹及未发布/已验证撤销状态绑定。审核不把外部文件系统瞬态观测宣称为原子写权限。
+- 确认只在 Serializable 事务写专用 MediaDecision 审阅记录，事务前后完整源、目标和当前权限复核；同世代重复候选或目标拒绝，防伪造及故障回滚。精确历史回执与 owner/request/ticket 绑定，重启可读，状态 reviewed_not_imported，admissionOnly/historicalOnly=true，writeGrant/transferQueued/catalogCreated/playbackGrant 全 false。无下载、复制、导入、自动扫描或自动激活，原文件、ID、索引、任务及发布保留；旧下载、RSS、恢复权限不扩大。这是数据库审阅而非物理执行证据，不声称其具有禁止旧备份恢复的不可逆语义。
+- 验收覆盖错误 owner/同账号另一 JWT/guest/跨源、伪造 URL/非法命名/后缀、源文件同 size/mtime 内容变化、超限、现有源/目录版本变化、大小写冲突、stale generation/Meta、active/disabled/revoked publication、SaveChanges 后异常回滚、重复/重启历史、原始文件与下载/RSS/任务/canonical 内容不变、旧下载防线仍拒绝附加根。
+- Windows 27 组 285/285（47 项 publication 及新增下载/RSS/恢复 59 项），Linux 57 组 240/240（真实 PostgreSQL 17.12 39 项，每组独立库 + Linux 201 项），合计 525 项零失败/跳过。Windows 构建 0 errors / 15 既有 warnings；Linux 0 errors / 26 既有 warnings；合成 HLS 1750/300 帧，PG 55438 正常关闭。正式服务/用户文件/正式数据库未改。
+- 下一批 44E-2：区分经审阅的暂存候选、独立观察到的目标文件与真实入库，围绕相同摘要、稳定 ID、明确的新索引和显式重新 canonicalize 进行合成闭环。不擅自启用正式下载器/任意文件复制或授权真实外部访问；未能证明真实路径原子约束时保持物理写入关闭，再推进 45 管理 UI/46 readiness。

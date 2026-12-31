@@ -3095,6 +3095,200 @@ public sealed class MediaContentPublicationTests
     }
 
     [Test]
+    public async Task Experimental_Additional_Root_Intake_Staged_File_Review_Only()
+    {
+        var stagedDirectory=Directory.CreateTempSubdirectory("ol-intake-fixture-");
+        var stagePath=Path.Combine(stagedDirectory.FullName,"staged.mp4");
+        var bytes=SpriteFixture();
+        await File.WriteAllBytesAsync(stagePath,bytes);
+        var sha=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes));
+        var fixture=new AdditionalRootIntakeFixture(Guid.NewGuid().ToString("N"),Guid.NewGuid().ToString("N"),
+            stagedDirectory.FullName,"staged.mp4",sha);
+        var probe=new NativeBoundaryRollbackProbe();
+        try
+        {
+            await using var factory=new TestWebAppFactory(contentRuntime:true,testServices:s=>
+            {
+                s.AddSingleton(new GlobalTokenEpoch(null));s.AddSingleton(new AdditionalRootIntakeRuntime(true,fixture));
+                s.AddDbContext<OpenListDbContext>(o=>o.AddInterceptors(probe));
+            });
+            factory.UseKestrel(k=>k.Listen(IPAddress.Loopback,0));
+            using var owner=factory.CreateClient();using var other=factory.CreateClient();using var second=factory.CreateClient();using var guest=factory.CreateClient();
+            await factory.SeedStorageAsync();
+            await factory.WriteFileAsync("primary/Primary/movie.mp4",bytes);
+            await factory.WriteFileAsync("extra/Additional/movie.mp4",bytes);
+            var existingPath=factory.ResolvePath("extra/Additional/movie.mp4");
+            var target=factory.ResolvePath("extra/Import.mp4");
+            var password=Guid.NewGuid().ToString("N");
+            await factory.SeedUserAsync("intakeOwner",password);await factory.SeedUserAsync("intakeOther",password);
+            await Login(owner,"intakeOwner",password);await Login(other,"intakeOther",password);await Task.Delay(1100);await Login(second,"intakeOwner",password);
+            var id=await CreateAndScan(owner,"/test/primary",true);var roots="media/manage/library/libraries/"+id+"/roots";
+            var start=await Api(owner,roots+"/preview",new{paths=new[]{"/test/extra"}});
+            var drafts=await Api(owner,roots+"/confirm",new{previewId=start.GetProperty("previewId").GetString(),requestId=Guid.NewGuid().ToString("N")});
+            var draft=drafts.GetProperty("drafts")[0].GetProperty("id").GetInt64();
+            var reserve=await Api(owner,roots+"/"+draft+"/reservation/preview",new{action="reserve"});
+            await Api(owner,roots+"/"+draft+"/reservation/confirm",new{previewId=reserve.GetProperty("previewId").GetString(),requestId=Guid.NewGuid().ToString("N")});
+            var pilot=roots+"/"+draft+"/pilot";
+            async Task<string> Index(bool canonical)
+            {
+                var p=await Api(owner,pilot+"/preview",new{syncCanonical=canonical});
+                return (await Api(owner,pilot+"/confirm",new{previewId=p.GetProperty("previewId").GetString(),requestId=Guid.NewGuid().ToString("N")})).GetProperty("generation").GetString()!;
+            }
+            var generation=await Index(false);await Api(owner,pilot+"/canonical",new{generation});
+            var endpoint=roots+"/"+draft+"/intake";
+            string Request()=>Guid.NewGuid().ToString("N");
+            object Command(string? gen=null,string? candidate=null,string name="Import.mp4")=>new{
+                generation=gen??generation,candidateId=candidate??fixture.CandidateId,targetName=name};
+            async Task<JsonElement> Preview(int code=200,HttpClient? client=null,string name="Import.mp4")=>
+                await Api(client??owner,endpoint+"/preview",Command(name:name),code);
+            async Task<JsonElement> Confirm(JsonElement plan,string request,int code=200,HttpClient? client=null)=>
+                await Api(client??owner,endpoint+"/confirm",new{previewId=plan.GetProperty("previewId").GetString(),requestId=request},code);
+
+            async Task<(string Catalog,int Downloads,int Episodes,int Rss,int Tasks,int Receipts)> State()
+            {
+                await using var scope=factory.Services.CreateAsyncScope();
+                var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+                var items=await db.MediaItems.IgnoreQueryFilters().AsNoTracking().OrderBy(i=>i.Id).Select(i=>new{i.Id,i.Revision,i.DirectoryPath,i.Status,i.Title}).ToArrayAsync();
+                var files=await db.MediaFiles.IgnoreQueryFilters().AsNoTracking().OrderBy(f=>f.Id).Select(f=>new{f.Id,f.ItemId,f.Revision,f.Path,f.Size,f.Availability}).ToArrayAsync();
+                var grant=await db.MediaRootPilots.AsNoTracking().SingleAsync(g=>g.DraftId==draft);
+                var rows=await db.MediaRootPilotFiles.AsNoTracking().OrderBy(f=>f.Ordinal).Where(f=>f.DraftId==draft).ToArrayAsync();
+                return (JsonSerializer.Serialize(new{items,files,grant,rows}),await db.MediaDownloads.CountAsync(),await db.Set<EpisodeDownload>().CountAsync(),
+                    await db.MediaRssCandidates.CountAsync(),await db.BackgroundTasks.CountAsync(),await db.Set<MediaDecision>().CountAsync(r=>r.RequestId.StartsWith("openlist.media.internal.additional-root.synthetic-intake.admission-review.audit.v1:")));
+            }
+            var baseline=await State();
+            await Preview(409,other);
+            await Api(owner,endpoint+"/preview",Command(candidate:Request()),409);
+            foreach(var name in new[]{"../Import.mp4","folder/Import.mp4","CON.mp4","file.mp4:stream","file.mp4.","file.exe",".hidden.mp4"})
+                await Api(owner,endpoint+"/preview",Command(name:name),400);
+            await Api(owner,endpoint+"/preview",Command(name:"Import.mkv"),409);
+            await Api(owner,endpoint+"/preview",new{generation,candidateId=fixture.CandidateId,targetName="Import.mp4",url="https://invalid.example"},400);
+            using(var denied=await guest.PostAsJsonAsync("/api/"+endpoint+"/preview",Command()))
+                await Assert.That(denied.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden).IsTrue();
+            using(var cross=new HttpRequestMessage(HttpMethod.Post,"/api/"+endpoint+"/preview"))
+            {
+                cross.Headers.Add("Origin","https://elsewhere.invalid");cross.Content=JsonContent.Create(Command());
+                using var denied=await owner.SendAsync(cross);await Assert.That(denied.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+            }
+            var plan=await Preview();
+            await Assert.That(plan.GetProperty("contentSha256").GetString()).IsEqualTo(sha);
+            await Assert.That(plan.GetProperty("size").GetInt64()).IsEqualTo((long)bytes.Length);
+            await Assert.That(plan.GetRawText().Contains(stagedDirectory.FullName.Replace("\\","\\\\"),StringComparison.Ordinal)).IsFalse();
+            await Confirm(plan,Request(),409,second);await Confirm(plan,Request(),409,other);
+
+            // Same size and mtime are not sufficient to reopen a changed staged artifact.
+            var stamp=File.GetLastWriteTimeUtc(stagePath);var modified=bytes.ToArray();modified[0]^=1;
+            await File.WriteAllBytesAsync(stagePath,modified);File.SetLastWriteTimeUtc(stagePath,stamp);
+            await Confirm(plan,Request(),409);await Preview(409);
+            await File.WriteAllBytesAsync(stagePath,bytes);File.SetLastWriteTimeUtc(stagePath,stamp);
+            using(var large=File.Open(stagePath,FileMode.Open,FileAccess.Write,FileShare.None))large.SetLength(16L*1024*1024+1);
+            await Preview(409);
+            await File.WriteAllBytesAsync(stagePath,bytes);File.SetLastWriteTimeUtc(stagePath,stamp);
+            var existingStamp=File.GetLastWriteTimeUtc(existingPath);
+            plan=await Preview();
+            await File.WriteAllBytesAsync(existingPath,modified);File.SetLastWriteTimeUtc(existingPath,existingStamp);
+            await Confirm(plan,Request(),409);
+            await File.WriteAllBytesAsync(existingPath,bytes);File.SetLastWriteTimeUtc(existingPath,existingStamp);
+
+            plan=await Preview();
+            await using(var scope=factory.Services.CreateAsyncScope())
+            {
+                var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+                await db.MediaFiles.IgnoreQueryFilters().Where(f=>f.SourceRootDraftId==draft)
+                    .ExecuteUpdateAsync(s=>s.SetProperty(f=>f.Revision,f=>f.Revision+1));
+            }
+            await Confirm(plan,Request(),409);
+            plan=await Preview();await factory.WriteFileAsync("extra/import.MP4",bytes);
+            await Confirm(plan,Request(),409);await Preview(409);
+            File.Delete(factory.ResolvePath("extra/import.MP4"));
+            plan=await Preview();var oldGeneration=generation;generation=await Index(true);
+            await Confirm(plan,Request(),409);await Api(owner,endpoint+"/preview",Command(gen:oldGeneration),409);
+            plan=await Preview();
+            await factory.SeedMetaAsync(new Meta{Path="/test/extra",Hide=".*",HideSub=true});
+            await Confirm(plan,Request(),409);await Preview(409);
+            await using(var scope=factory.Services.CreateAsyncScope())
+            {
+                var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+                await db.Metas.Where(m=>m.Path=="/test/extra").ExecuteDeleteAsync();
+            }
+            factory.InvalidateSignCache();
+            plan=await Preview();
+            long actor;await using(var scope=factory.Services.CreateAsyncScope())
+            {
+                var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+                actor=await db.Users.Where(u=>u.Username=="intakeOwner").Select(u=>u.Id).SingleAsync();
+            }
+            var grade="media/manage/content-grade/libraries/"+id;
+            await Save(owner,grade,new{expectedRevision=0,scope="library",grade="ordinary",visibility="private",review="approved"});
+            var pub=await Freeze(factory,owner,id,1,actor);
+            await Confirm(plan,Request(),409);await Preview(409);
+            async Task Transition(string action,long epoch)
+            {
+                var p=await Api(owner,grade+"/publication/preview",new{publicationId=pub,expectedRevision=1,expectedEpoch=epoch,action});
+                await Api(owner,grade+"/publication/confirm",new{previewId=p.GetProperty("previewId").GetString(),requestId=Request()});
+            }
+            await Transition("disable",1);await Preview(409);
+            await Transition("revoke",2);
+            baseline=await State();
+            plan=await Preview();var request=Request();
+            probe.Arm("openlist.media.internal.additional-root.synthetic-intake.admission-review.audit.v1:");
+            await Confirm(plan,request,409);await Assert.That(probe.Faults).IsEqualTo(1);
+            await Assert.That(await State()).IsEqualTo(baseline);
+            var result=await Confirm(plan,request);
+            var receipt=result.GetProperty("receipt");
+            await Assert.That(receipt.GetProperty("state").GetString()).IsEqualTo("reviewed_not_imported");
+            foreach(var field in new[]{"writeGrant","transferQueued","catalogCreated","playbackGrant"})
+                await Assert.That(receipt.GetProperty(field).GetBoolean()).IsFalse();
+            foreach(var field in new[]{"historicalOnly","admissionOnly","stagedFileUnchanged"})
+                await Assert.That(receipt.GetProperty(field).GetBoolean()).IsTrue();
+            await Assert.That(result.GetProperty("replayed").GetBoolean()).IsFalse();
+            var after=await State();
+            await Assert.That(after).IsEqualTo((baseline.Catalog,baseline.Downloads,baseline.Episodes,baseline.Rss,baseline.Tasks,baseline.Receipts+1));
+            await Assert.That(File.Exists(target)).IsFalse();
+            await Assert.That(File.ReadAllBytes(stagePath).SequenceEqual(bytes)).IsTrue();
+            await Assert.That(File.ReadAllBytes(existingPath).SequenceEqual(bytes)).IsTrue();
+            await Assert.That((await Confirm(plan,request)).GetProperty("replayed").GetBoolean()).IsTrue();
+            await Confirm(plan,request,409,other);
+            var duplicate=await Preview(name:"Another.mp4");await Confirm(duplicate,Request(),409);
+            await Confirm(plan,Request(),409);
+            await using(var scope=factory.Services.CreateAsyncScope())
+            {
+                var guard=scope.ServiceProvider.GetRequiredService<OpenList.Infrastructure.TaskRecovery.IOfflineMediaTargetGuard>();
+                await Assert.ThrowsAsync<OpenList.Infrastructure.TaskRecovery.OfflineMediaTargetConflictException>(async()=>
+                {using var denied=await guard.CaptureAsync(id,"/test/extra",default);});
+                var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+                var row=await db.Set<MediaDecision>().AsNoTracking().SingleAsync(r=>r.RequestId.StartsWith("openlist.media.internal.additional-root.synthetic-intake.admission-review.audit.v1:"));
+                await Assert.That(row.Input.Contains(stagedDirectory.FullName.Replace("\\","\\\\"),StringComparison.Ordinal)).IsFalse();
+                await Assert.That(row.Result.Contains(stagedDirectory.FullName.Replace("\\","\\\\"),StringComparison.Ordinal)).IsFalse();
+            }
+            await using var restarted=await factory.RestartFixtureAsync();restarted.UseKestrel(k=>k.Listen(IPAddress.Loopback,0));
+            using var reopened=restarted.CreateClient();await Login(reopened,"intakeOwner",password);
+            await Assert.That((await Confirm(plan,request,client:reopened)).GetProperty("replayed").GetBoolean()).IsTrue();
+            await Assert.That(File.Exists(target)).IsFalse();
+        }
+        finally
+        {
+            File.Delete(stagePath);stagedDirectory.Delete();
+        }
+    }
+
+    [Test]
+    public async Task Additional_Root_Intake_Default_And_Missing_Fixture_Deny()
+    {
+        const string endpoint="/api/media/manage/library/libraries/1/roots/1/intake";
+        var fixture=new AdditionalRootIntakeFixture(Guid.NewGuid().ToString("N"),Guid.NewGuid().ToString("N"),"never-resolved","fixture.mp4",new string('A',64));
+        async Task Check(string name,bool force)
+        {
+            await using var factory=new TestWebAppFactory(contentRuntime:true,testServices:s=>
+                s.AddSingleton(new AdditionalRootIntakeRuntime(force,force?null:fixture)));
+            factory.UseKestrel(k=>k.Listen(IPAddress.Loopback,0));using var owner=factory.CreateClient();
+            var pass=Guid.NewGuid().ToString("N");await factory.SeedUserAsync(name,pass);await Login(owner,name,pass);
+            using(var preview=await owner.PostAsJsonAsync(endpoint+"/preview",new{}))await Assert.That(preview.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+            using(var confirm=await owner.PostAsJsonAsync(endpoint+"/confirm",new{}))await Assert.That(confirm.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+        }
+        await Check("intakeDefaultGate",false);await Check("intakeMissingFixture",true);
+    }
+
+    [Test]
     public async Task Experimental_Additional_Root_Scrape_Explicit_Candidate_Review_Only()
     {
         var fixture=new AdditionalScrapeTestFixture();var probe=new NativeBoundaryRollbackProbe();

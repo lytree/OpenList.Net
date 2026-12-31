@@ -54,6 +54,7 @@ internal static partial class LibraryRootDraftEndpoints
         g.MapPost("/libraries/{id:long}/roots/{draftId:long}/pilot/canonical/clear", ClearCanonicalPilotAsync);
         g.MapAdditionalRootMetadata();
         g.MapAdditionalRootScrape();
+        g.MapAdditionalRootIntake();
         g.MapAdditionalRootRename();
         g.MapAdditionalRootRenameExecution();
         g.MapAdditionalRootRenameResolution();
