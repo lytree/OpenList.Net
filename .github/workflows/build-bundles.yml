@@ -271,6 +271,7 @@ jobs:
           Layout:
             app/             OpenList.Server (single exe) + appsettings.json + VERSION
             app/plugins/official/  Preinstalled independent plugin DLLs and manifests
+            app/plugin-samples/    Optional offline five-capability sample (explicit install)
             cli/             openlist (single exe) — password recovery, storage admin
             host/            Shared .NET runtime (hostfxr) — used by app/ and cli/
             shared/          Shared .NET runtime (frameworks) — used by app/ and cli/
@@ -457,6 +458,7 @@ jobs:
           # apphost. Keep the shipped tree before cleaning the staging area.
           mkdir -p plugins
           mv .stage/server/plugins/official plugins/
+          mv .stage/server/plugin-samples .
           node ../scripts/verify-plugin-bundle.mjs .
           rm -rf .stage
 
@@ -502,6 +504,7 @@ jobs:
             frontend/               OpenList SPA (Vue 3, built from this repo)
             config/                 Editable settings (appsettings.json)
             plugins/official/       Preinstalled independent plugin DLLs and manifests
+            plugin-samples/         Optional offline five-capability sample (explicit install)
 
           The three executables are single-file: the assemblies they need are inside each exe,
           independently installed official plugins remain in plugins/official/.

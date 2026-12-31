@@ -17,9 +17,10 @@ public class ExtraPluginWorkflowTests
     {
         public string Root {get;} = Path.Combine(Path.GetTempPath(),"OpenListExtra-"+Guid.NewGuid().ToString("N"));
         public PluginHostOptions Options {get;}
-        public Fixture()
+        public Fixture(bool preinstalled=true)
         {
             Options = new() {DataDirectory=Path.Combine(Root,"data"),PreinstalledDirectory=Path.Combine(Root,"preinstalled")};
+            if(!preinstalled) return;
             var path=Path.Combine(Options.PreinstalledDirectory,"samples","offline");
             Directory.CreateDirectory(path);
             var assembly=typeof(OfflineCapabilitiesPlugin).Assembly.Location;
@@ -295,5 +296,35 @@ public class ExtraPluginWorkflowTests
         installer.ConfirmAction(preview.PreviewId,"disable-extra");
         await Assert.That(host.TryGetSubtitleProvider("offline",out _)).IsFalse();
         await Denied(()=>retained.SearchAsync("default",new("work","unit","Synthetic","en")));
+    }
+    [Test]
+    public async Task Optional_Sample_Zip_Requires_Explicit_Install_Then_Loads_All_Five_Contracts()
+    {
+        using var hostFixture=new Fixture(preinstalled:false);
+        using var sampleFixture=new Fixture();
+        var package=Environment.GetEnvironmentVariable("OPENLIST_EXTRA_PUBLISHED_ZIP");
+        if(string.IsNullOrEmpty(package))
+        {
+            package=Path.Combine(sampleFixture.Root,"sample.zip");
+            System.IO.Compression.ZipFile.CreateFromDirectory(Path.Combine(sampleFixture.Options.PreinstalledDirectory,"samples","offline"),package);
+        }
+        // The actually published package, when supplied, is opened read-only.
+        await using(var host=await hostFixture.Load())
+        {
+            await Assert.That(host.TryGetSubtitleProvider("offline",out _)).IsFalse();
+            var store=new PluginStateStore(hostFixture.Options);
+            var installer=new PluginInstaller(host,store,new PluginReceiptStore(hostFixture.Options));
+            await using var input=File.OpenRead(package);
+            var preview=await installer.CreateInstallPreviewAsync(input,input.Length);
+            await Assert.That(preview.Valid).IsTrue();
+            await installer.ConfirmInstallAsync(preview.PreviewId,"install-offline-capabilities");
+            await Assert.That(host.TryGetSubtitleProvider("offline",out _)).IsFalse();
+        }
+        await using var fresh=await hostFixture.Load();
+        await Assert.That(fresh.TryGetSubtitleProvider("offline",out _)).IsTrue();
+        await Assert.That(fresh.TryGetDownloadProvider("offline",out _)).IsTrue();
+        await Assert.That(fresh.TryGetPreviewProvider("offline",out _)).IsTrue();
+        await Assert.That(fresh.TryGetNotificationProvider("offline",out _)).IsTrue();
+        await Assert.That(fresh.TryGetEventProvider("offline",out _)).IsTrue();
     }
 }

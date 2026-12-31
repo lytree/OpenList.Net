@@ -1,7 +1,7 @@
 // Verify the official, independently loadable plugin files adjacent to the server.
 // Called in release staging for both server and desktop layouts.
 import assert from "node:assert/strict"
-import { readFileSync, statSync, realpathSync, lstatSync } from "node:fs"
+import { readFileSync, statSync, realpathSync, lstatSync, existsSync } from "node:fs"
 import { resolve, join, dirname, relative, isAbsolute } from "node:path"
 
 const [directory] = process.argv.slice(2)
@@ -29,3 +29,22 @@ for (const [folder, id, dll] of packages) {
   console.log("PASS independent official package", id, value.version, bytes.length)
 }
 
+
+const sample = join(root, "plugin-samples", "offline-capabilities")
+const sampleManifest = join(sample, "plugin.json")
+const sampleDll = join(sample, "OpenList.Plugin.Sample.OfflineCapabilities.dll")
+const sampleZip = join(root, "plugin-samples", "offline-capabilities.zip")
+for (const file of [sampleManifest, sampleDll, sampleZip]) {
+  assert(lstatSync(file).isFile() && !lstatSync(file).isSymbolicLink(), "Invalid optional sample file: " + file)
+  assert(statSync(file).size > 0, "Empty optional sample file: " + file)
+  const rel = relative(root, realpathSync(file))
+  assert(!isAbsolute(rel) && !rel.startsWith(".."), "Sample escaped bundle directory")
+}
+const sampleValue = JSON.parse(readFileSync(sampleManifest, "utf8"))
+assert.equal(sampleValue.id, "sample.offline-capabilities")
+assert.equal(sampleValue.entryAssembly, "OpenList.Plugin.Sample.OfflineCapabilities.dll")
+assert.deepEqual(sampleValue.capabilities.map(c => c.type).sort(), ["download", "event", "notification", "preview", "subtitle"])
+assert.equal(readFileSync(sampleDll).subarray(0, 2).toString("ascii"), "MZ")
+assert.equal(readFileSync(sampleZip).subarray(0, 2).toString("ascii"), "PK")
+assert(!existsSync(join(root, "plugins", "samples")), "Optional sample must not be auto-discovered by the host")
+console.log("PASS optional independent sample ZIP (five capabilities, not preinstalled)", sampleValue.id)
