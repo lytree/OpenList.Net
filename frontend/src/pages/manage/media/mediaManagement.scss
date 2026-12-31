@@ -147,3 +147,29 @@
   .ol-grade-diff { grid-template-columns:minmax(0,1fr); }
   .ol-grade-workbench .ol-library-actions { gap:8px; }
 }
+
+/* Existing processing profile capabilities, not invented whole-library modes. */
+.ol-policy-editor { display:grid;gap:12px;min-width:0; }
+.ol-policy-card,.ol-policy-card > .ui-card__body { display:grid;gap:10px;min-width:0; }
+.ol-policy-card h3 { margin:0;font-size:14px; }
+.ol-policy-card p { margin:0; }
+.ol-policy-capabilities { display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;min-width:0; }
+.ol-policy-capabilities > div { display:grid;gap:4px;border:1px solid var(--ol-border);border-radius:var(--ol-radius-sm);padding:10px;min-width:0; }
+.ol-policy-capabilities p { font-size:12px;color:var(--ol-text-muted);overflow-wrap:anywhere; }
+.ol-policy-field-list { display:grid;gap:4px;min-width:0;max-height:480px;overflow:auto; }
+.ol-policy-field-row { display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;white-space:normal;padding:8px; }
+.ol-policy-field-row > strong { min-width:0;overflow-wrap:anywhere; }
+.ol-policy-card .ui-form .ui-select,.ol-policy-card .ui-form .ui-input { width:100%;min-width:0; }
+.ol-policy-card .ui-form-item { margin-bottom:8px; }
+.ol-policy-preferences { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px; }
+.ol-policy-flags { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;min-width:0; }
+.ol-policy-check { display:flex;align-items:center;min-width:0; }
+.ol-policy-file { display:flex;align-items:center;flex-wrap:wrap;gap:6px;min-width:0;font-size:13px; }
+.ol-policy-file input { max-width:100%;min-width:0; }
+.ol-policy-value-row { display:grid;grid-template-columns:minmax(80px,.65fr) repeat(2,minmax(0,1fr)) minmax(100px,.8fr);gap:6px;border-top:1px solid var(--ol-border);padding:8px 0;min-width:0;overflow-wrap:anywhere; }
+.ol-policy-value-row > * { min-width:0;white-space:normal;overflow-wrap:anywhere; }
+.ol-policy-native-dialog { max-width:min(1120px,calc(100vw - 16px));max-height:90dvh;overflow:auto;background:var(--ol-bg-surface);color:var(--ol-text);border:1px solid var(--ol-border);border-radius:var(--ol-radius-md); }
+@media(max-width:900px) {
+  .ol-policy-workbench .ui-button,.ol-policy-field-row,.ol-policy-workbench .ui-checkbox { min-height:44px;min-width:44px; }
+  .ol-policy-capabilities,.ol-policy-preferences,.ol-policy-value-row { grid-template-columns:minmax(0,1fr); }
+}
