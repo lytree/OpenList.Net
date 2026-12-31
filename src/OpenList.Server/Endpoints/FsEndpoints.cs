@@ -434,6 +434,11 @@ public static class FsEndpoints
             return Results.Ok(await svc.OtherAsync(path, req.Method ?? "", u));
         });
 
+        // Optional fallback preview. Same file access filter as /fs/get; never expose raw links or credentials to the plugin.
+        g.MapPost("/plugin-preview/availability", (FsGetReq req,HttpContext ctx,IFileSystemService fs,IMetaService meta,MountService mounts,CancellationToken ct)=>
+            PluginFilePreviewEndpoints.RunAsync(req,ctx,fs,meta,mounts,probe:true,ct));
+        g.MapPost("/plugin-preview", (FsGetReq req,HttpContext ctx,IFileSystemService fs,IMetaService meta,MountService mounts,CancellationToken ct)=>
+            PluginFilePreviewEndpoints.RunAsync(req,ctx,fs,meta,mounts,probe:false,ct));
         // --- Torrent endpoints ---
         // /fs/torrent/{parse,rapid_upload,upload_parse,generate} 路由已在 MapTorrentApi 中注册，
         // 此处保留遗留 /torrent/list|info|add|cancel stub 供旧客户端使用。
@@ -611,7 +616,7 @@ public static class FsEndpoints
         };
     }
 
-    private static async Task<IResult?> AccessGateAsync(
+    internal static async Task<IResult?> AccessGateAsync(
         IMetaService meta, User user, string path, string? password, CancellationToken ct)
         => MetaAccess.CanAccess(user, await NearestMetaAsync(meta, path, ct), path, password)
             ? null

@@ -448,6 +448,7 @@ export default defineComponent({
         // 统一给子组件一个可靠的媒体源，避免每个组件各写一遍兜底逻辑
         src: mediaUrl.value,
         download_url: downloadUrl.value,
+        ...(current.value?.key === "download" ? { directoryPassword: props.password } : {}),
         // 归档预览据此判断条目类型，与主列表保持同一套可配置扩展名
         typeExts: typeExts.value,
       }

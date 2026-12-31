@@ -38,5 +38,6 @@
     <ProjectReference Include="..\OpenList.Media.Domain\OpenList.Media.Domain.csproj" />
     <ProjectReference Include="..\OpenList.Infrastructure\OpenList.Infrastructure.csproj" />
     <ProjectReference Include="..\OpenList.Plugin.Scraper\OpenList.Plugin.Scraper.csproj" />
+    <ProjectReference Include="..\OpenList.Plugin.Hosting\OpenList.Plugin.Hosting.csproj" />
   </ItemGroup>
 </Project>
