@@ -25,7 +25,7 @@ import {
   toast,
 } from "~/ui"
 import { VexTable, VexColumn } from "~/components/table"
-import { ArrowLeft, Film, MagicStick, Refresh } from "~/ui/icons"
+import { ArrowLeft, Film, Link, MagicStick, Refresh } from "~/ui/icons"
 import {
   MediaItemStatus,
   ORGANIZE_PATTERNS,
@@ -59,6 +59,7 @@ import { useScrollMemory } from "~/composables/useScrollMemory"
 import { t } from "~/i18n"
 import { formatDuration, humanSize } from "~/utils/format"
 import OrganizePreviewDialog from "./OrganizePreviewDialog"
+import ResourceGraphDialog from "./ResourceGraphDialog"
 import { useIsPhone } from "~/composables/useIsPhone"
 import { stageMediaManagement, clearMediaManagement } from "~/composables/mediaManagementIntent"
 import "./mediaManagement.scss"
@@ -379,6 +380,10 @@ export default defineComponent({
       finally{if(!disposed&&ticket===fileSeq)filesLoading.value=false}
     }
 
+    const graphItem = ref<MediaItem | null>(null)
+    function openGraph(item: MediaItem) {
+      if (!loading.value && !pageLocked.value) graphItem.value = item
+    }
     function openFiles(item: MediaItem) {
       if(loading.value||pageLocked.value)return
       filesItem.value = item
@@ -584,7 +589,7 @@ export default defineComponent({
     }
 
     // ---- 展示 ------------------------------------------------------------
-    const pageLocked=computed(()=>catalogBusy.value||batchTagOpen.value||batchEditOpen.value||filesVisible.value||scrapeDialog.value||organizeBatchOpen.value||!!pendingOrganize.value||organizeBusy.value)
+    const pageLocked=computed(()=>catalogBusy.value||batchTagOpen.value||batchEditOpen.value||filesVisible.value||!!graphItem.value||scrapeDialog.value||organizeBatchOpen.value||!!pendingOrganize.value||organizeBusy.value)
     const pages = computed(() => Math.max(1, Math.ceil(total.value / PAGE_SIZE)))
     async function repair(file:MissingMediaFile){
       const item=filesItem.value
@@ -760,7 +765,7 @@ export default defineComponent({
               <UiCheckbox aria-label={row.title} modelValue={selectedIds.value.has(row.id)} disabled={pageLocked.value||loading.value||!!row.additional_read_only||!!row.content_protected} onUpdate:modelValue={()=>toggleSelect(row.id)}/>
               <div><strong>{row.title}</strong><p class="ol-field-help">{row.directory_path}</p><span class="ol-field-help">{libraryName.value.get(row.library_id)??"#"+row.library_id} · {providerLabel(row)}</span></div>
               <UiTag type={statusType(row.status)} size="small">{statusLabel(row.status)}</UiTag>
-              <div class="ol-library-actions"><UiButton size="small" disabled={pageLocked.value||loading.value||!!row.additional_read_only||!!row.content_protected} onClick={()=>openScrape(row)}>{tr("action_scrape")}</UiButton><UiButton size="small" disabled={pageLocked.value||loading.value} onClick={()=>openFiles(row)}>{tr("action_files")}</UiButton></div>
+              <div class="ol-library-actions"><UiButton size="small" disabled={pageLocked.value||loading.value||!!row.additional_read_only||!!row.content_protected} onClick={()=>openScrape(row)}>{tr("action_scrape")}</UiButton><UiButton size="small" disabled={pageLocked.value||loading.value} onClick={()=>openFiles(row)}>{tr("action_files")}</UiButton><UiButton size="small" text={true} disabled={pageLocked.value||loading.value} aria-label={t("media.resource_graph.title")} onClick={()=>openGraph(row)}><UiIcon><Link /></UiIcon></UiButton></div>
             </div>)}
             {!items.value.length&&<div class="ol-library-empty">{loading.value?t("global.loading"):listError.value?tr("list_failed"):tr("empty_list")}</div>}
           </div>:<VexTable data={items.value} size="small" style={{ width: "100%" }} v-loading={loading.value}>
@@ -843,6 +848,11 @@ export default defineComponent({
                         <UiIcon>
                           <MagicStick />
                         </UiIcon>
+                      </UiButton>
+                    </span>
+                    <span title={t("media.resource_graph.title")}>
+                      <UiButton size="small" text={true} aria-label={t("media.resource_graph.title")} disabled={pageLocked.value||loading.value} onClick={() => openGraph(row)}>
+                        <UiIcon><Link /></UiIcon>
                       </UiButton>
                     </span>
                     <span title={t("media.items.action_files")}>
@@ -1129,6 +1139,8 @@ export default defineComponent({
           onCancelBatch={() => void cancelOrganizeBatch()}
           onCancel={closeOrganizeBatch}
         />
+
+        {graphItem.value && <ResourceGraphDialog open={true} itemId={graphItem.value.id} onClose={() => { graphItem.value = null }} />}
 
         <ScrapeDialog
           visible={scrapeDialog.value}

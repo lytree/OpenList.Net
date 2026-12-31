@@ -27,5 +27,6 @@ internal static class MediaManagementEndpoints
         MediaBridgeEndpoints.MapEpisodeRoutes(manage.MapGroup("/episode"));
         MediaBridgeEndpoints.MapGovernanceRoutes(manage.MapGroup("/governance"));
         manage.MapGroup("/catalog").MapCatalogManagement();
+        manage.MapResourceGraphManagement();
     }
 }

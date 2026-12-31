@@ -7,19 +7,21 @@ using OpenList.Infrastructure.Data;
 using OpenList.Infrastructure.Services;
 using OpenList.Media.Domain;
 
-namespace OpenList.Infrastructure.ResourceGraph;
+namespace OpenList.Media.Services;
 
-// This is intentionally NOT registered in DI and has no HTTP route. The caller must
+// The write service is deliberately not registered in DI. Its experimental caller must
 // eventually provide independently verified VFS evidence and authenticated manual confirmation.
-// The current foundation records database evidence only; it cannot open files or authorize access.
+// The foundation records database evidence only; its caller must independently verify an actual source.
+internal sealed record GraphReceiptBinding(Guid PreviewId, string TokenDigest, string ActorDigest, string Action, long ItemId);
+internal sealed record GraphReceiptEnvelope<T>(GraphReceiptBinding Binding, T Result, string? EvidenceDigest = null);
 internal sealed record LegacyAssociationObservation(long StorageId, string StorageIdentity,
     string Path, long Size);
 internal sealed record ConfirmLegacyAssociation(Guid RequestId, long ActorId, long ItemId,
     long ExpectedItemRevision, long FileId, long ExpectedFileRevision, long PrimaryLibraryId,
-    LegacyAssociationObservation Observation, Guid? ExistingUnitId = null, long? ExpectedUnitRevision = null);
+    LegacyAssociationObservation Observation, Guid? ExistingUnitId = null, long? ExpectedUnitRevision = null, GraphReceiptBinding? Binding = null, string? EvidenceDigest = null);
 internal sealed record AssociationResult(long ItemId, long FileId, Guid ResourceId, Guid UnitId);
 internal sealed record ConfirmLibraryMembership(Guid RequestId, long ActorId, long ItemId,
-    long ExpectedOwnershipRevision, long LibraryId, long[] FileIds);
+    long ExpectedOwnershipRevision, long LibraryId, long[] FileIds, GraphReceiptBinding? Binding = null, string? EvidenceDigest = null);
 internal sealed record MembershipResult(long ItemId, long LibraryId, long OwnershipRevision);
 
 internal sealed class ResourceGraphFoundation(OpenListDbContext db)
@@ -39,23 +41,68 @@ internal sealed class ResourceGraphFoundation(OpenListDbContext db)
         if (!condition) throw new InvalidOperationException(reason);
     }
 
+    private static void ValidateBinding(GraphReceiptBinding? binding, string action, long itemId)
+    {
+        if (binding == null) return; // prior shadow-only commands have no HTTP receipt context.
+        Require(binding.PreviewId != Guid.Empty && binding.Action == action && binding.ItemId == itemId &&
+            binding.TokenDigest is { Length: 64 } && binding.TokenDigest.All(Uri.IsHexDigit) &&
+            binding.ActorDigest is { Length: 64 } && binding.ActorDigest.All(Uri.IsHexDigit),
+            "invalid graph API receipt binding");
+    }
     private async Task<T?> ReplayAsync<T>(Guid requestId, long actorId, string fingerprint, CancellationToken ct)
         where T : class
     {
         var receipt = await db.Set<ResourceGraphReceipt>().AsNoTracking().SingleOrDefaultAsync(x => x.RequestId == requestId, ct);
         if (receipt == null) return null;
         Require(receipt.ActorId == actorId && receipt.Fingerprint == fingerprint, "request receipt binding mismatch");
-        return JsonSerializer.Deserialize<T>(receipt.ResultJson) ?? throw new InvalidOperationException("invalid graph receipt");
+                return Decode<T>(receipt.ResultJson);
     }
 
-    private void Receipt<T>(Guid requestId, long actorId, string fingerprint, T result) =>
+    private static T Decode<T>(string resultJson) where T : class
+    {
+        using var doc = JsonDocument.Parse(resultJson);
+        return (doc.RootElement.TryGetProperty("Binding", out _)
+            ? JsonSerializer.Deserialize<GraphReceiptEnvelope<T>>(resultJson)?.Result
+            : JsonSerializer.Deserialize<T>(resultJson)) ?? throw new InvalidOperationException("invalid graph receipt");
+    }
+
+    internal async Task<T?> ReplayApiReceiptAsync<T>(Guid requestId, long actorId, GraphReceiptBinding binding,
+        CancellationToken ct) where T : class
+    {
+        var receipt = await db.Set<ResourceGraphReceipt>().AsNoTracking().SingleOrDefaultAsync(x => x.RequestId == requestId, ct);
+        if (receipt == null) return null;
+        using var doc = JsonDocument.Parse(receipt.ResultJson);
+        Require(receipt.ActorId == actorId && doc.RootElement.TryGetProperty("Binding", out _), "request receipt binding mismatch");
+        var envelope = JsonSerializer.Deserialize<GraphReceiptEnvelope<T>>(receipt.ResultJson);
+        Require(envelope != null && envelope.Binding == binding, "request receipt binding mismatch");
+        return envelope!.Result;
+    }
+
+    internal async Task<string?> ReadConfirmedSourceEvidenceAsync(long itemId, long fileId, Guid resourceId, CancellationToken ct)
+    {
+        var history = await db.Set<ResourceLocationHistory>().AsNoTracking().Where(x => x.ResourceId == resourceId &&
+            x.Result == "initial-observation").Take(2).ToArrayAsync(ct);
+        if (history.Length != 1) return null;
+        var receipt = await db.Set<ResourceGraphReceipt>().AsNoTracking().SingleOrDefaultAsync(x => x.RequestId == history[0].OperationId, ct);
+        if (receipt == null) return null;
+        using var doc = JsonDocument.Parse(receipt.ResultJson);
+        if (!doc.RootElement.TryGetProperty("Binding", out _)) return null;
+        var envelope = JsonSerializer.Deserialize<GraphReceiptEnvelope<AssociationResult>>(receipt.ResultJson);
+        if (envelope == null || envelope.Binding == null || envelope.Result == null || envelope.Binding.Action != "association" || envelope.Binding.ItemId != itemId ||
+            envelope.Result.ItemId != itemId || envelope.Result.FileId != fileId || envelope.Result.ResourceId != resourceId ||
+            envelope.EvidenceDigest is not { Length: 64 } digest || !digest.All(Uri.IsHexDigit)) return null;
+        return digest;
+    }
+    private void Receipt<T>(Guid requestId, long actorId, string fingerprint, T result, GraphReceiptBinding? binding, string? evidenceDigest) =>
         db.Add(new ResourceGraphReceipt { RequestId = requestId, ActorId = actorId,
-            Fingerprint = fingerprint, ResultJson = JsonSerializer.Serialize(result), RecordedAt = DateTimeOffset.UtcNow });
+            Fingerprint = fingerprint, ResultJson = binding == null ? JsonSerializer.Serialize(result) : JsonSerializer.Serialize(new GraphReceiptEnvelope<T>(binding, result, evidenceDigest)), RecordedAt = DateTimeOffset.UtcNow });
 
     public async Task<AssociationResult> ConfirmLegacyAssociationAsync(ConfirmLegacyAssociation confirmation,
         CancellationToken ct = default)
     {
         Require(confirmation.RequestId != Guid.Empty && confirmation.ActorId > 0, "manual command identity required");
+        ValidateBinding(confirmation.Binding, "association", confirmation.ItemId);
+        Require(confirmation.Binding == null || confirmation.EvidenceDigest is { Length: 64 } && confirmation.EvidenceDigest.All(Uri.IsHexDigit), "verified native observation digest required");
         var fingerprint = Hash(new { Action = "legacy-association", Command = confirmation });
         await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
         if (await ReplayAsync<AssociationResult>(confirmation.RequestId, confirmation.ActorId, fingerprint, ct) is { } replay)
@@ -128,7 +175,7 @@ internal sealed class ResourceGraphFoundation(OpenListDbContext db)
         db.Add(new MediaFileResourceLink { FileId = file.Id, ItemId = item.Id, UnitId = unit.Id, ResourceId = resource.Id });
         db.Add(new MediaLibrarySourceLink { LibraryId = library.Id, ItemId = item.Id, FileId = file.Id });
         var result = new AssociationResult(item.Id, file.Id, resource.Id, unit.Id);
-        Receipt(confirmation.RequestId, confirmation.ActorId, fingerprint, result);
+        Receipt(confirmation.RequestId, confirmation.ActorId, fingerprint, result, confirmation.Binding, confirmation.EvidenceDigest);
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
         return result;
@@ -137,6 +184,7 @@ internal sealed class ResourceGraphFoundation(OpenListDbContext db)
     public async Task<MembershipResult> ConfirmMembershipAsync(ConfirmLibraryMembership confirmation, CancellationToken ct = default)
     {
         Require(confirmation.RequestId != Guid.Empty && confirmation.ActorId > 0, "manual command identity required");
+        ValidateBinding(confirmation.Binding, "membership", confirmation.ItemId);
         var ids = confirmation.FileIds.Distinct().Order().ToArray();
         Require(ids.Length == confirmation.FileIds.Length && ids.Length <= 1000, "ambiguous or oversized source list");
         var fingerprint = Hash(new { Action = "library-membership", Command = confirmation with { FileIds = ids } });
@@ -163,7 +211,7 @@ internal sealed class ResourceGraphFoundation(OpenListDbContext db)
             db.Add(new MediaLibrarySourceLink { LibraryId = confirmation.LibraryId, ItemId = work.ItemId, FileId = id });
         work.Revision++;
         var result = new MembershipResult(work.ItemId, confirmation.LibraryId, work.Revision);
-        Receipt(confirmation.RequestId, confirmation.ActorId, fingerprint, result);
+        Receipt(confirmation.RequestId, confirmation.ActorId, fingerprint, result, confirmation.Binding, confirmation.EvidenceDigest);
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
         return result;

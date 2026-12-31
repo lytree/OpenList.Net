@@ -5,7 +5,7 @@ using OpenList.Core.Configuration;
 using OpenList.Core.Models;
 using OpenList.Infrastructure.Data;
 using OpenList.Infrastructure.Backup;
-using OpenList.Infrastructure.ResourceGraph;
+using OpenList.Media.Services;
 using OpenList.Infrastructure.Services;
 using OpenList.Media.Domain;
 

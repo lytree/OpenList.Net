@@ -19,6 +19,8 @@
 
 前端沿用 Vue TSX、现有 UI 组件、真实路径、中文与英文语言包。窄屏将多列预览改成可展开的逐行确认，不能隐藏目标库和版本。现有路由见 [`frontend/src/router.ts:78–120`](../../frontend/src/router.ts#L78-L120)、[`L319–358`](../../frontend/src/router.ts#L319-L358)。资源页逻辑见 [`frontend/src/pages/home/index.tsx:124–163`](../../frontend/src/pages/home/index.tsx#L124-L163)。
 
+> **2A-2a 隔离实现状态：** 新增只管理影子关系的 GET /api/media/manage/works/{id}/resource-graph 与同组 /association/preview、/association/confirm；原有正式入库路由暂未扩展。作品管理页由图标打开当前真实关系窗口。默认生产可查看，影子写门关闭；只有独立测试注入启用后才允许当前注入实例中的 loopback 管理员进行本地 NTFS 人工确认。不授予新播放权限，不创建/修改实际资源，不自动迁移既有观看记录。详见 [实施记录](./05-implementation-status.md)。
+
 ## API 边界
 
 ### 入库与关联

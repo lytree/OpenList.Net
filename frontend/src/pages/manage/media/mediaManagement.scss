@@ -285,3 +285,31 @@
 }
 .ol-review-field .ui-checkbox[data-state=checked] .ui-checkbox__indicator { background-color:var(--ui-primary);border-color:var(--ui-primary);color:var(--ui-primary-foreground); }
 .ol-review-field .ol-review-comparison > div:only-child { grid-column:1/-1; }
+.ol-resource-graph-dialog {
+  width: min(680px, calc(100vw - 24px));
+}
+.ol-graph-facts {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--ol-border, rgba(128, 128, 128, .25));
+  border-radius: 10px;
+  min-width: 0;
+}
+.ol-graph-source {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  justify-content: space-between;
+  min-width: 0;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--ol-border, rgba(128, 128, 128, .2));
+}
+.ol-graph-path {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 540px) {
+  .ol-graph-source { align-items: flex-start; gap: 8px; }
+  .ol-graph-source .ol-graph-path { flex: 1; }
+}
