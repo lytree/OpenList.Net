@@ -290,7 +290,21 @@ public class MediaManagementMigrationApiTests
     }
 
     [Test]
-    public async Task All_129_Registered_Management_Routes_Have_No_Legacy_Alias()
+    public async Task All_Registered_Management_Routes_Have_No_Legacy_Alias_And_Appropriate_Authorization()
+    {
+        var previous = Environment.GetEnvironmentVariable("OPENLIST_JELLYFIN");
+        try
+        {
+            foreach (var jellyfinRegistered in new[] { false, true })
+            {
+                Environment.SetEnvironmentVariable("OPENLIST_JELLYFIN", jellyfinRegistered ? "1" : null);
+                await AssertCurrentManagementRoutes(jellyfinRegistered);
+            }
+        }
+        finally { Environment.SetEnvironmentVariable("OPENLIST_JELLYFIN", previous); }
+    }
+
+    private static async Task AssertCurrentManagementRoutes(bool jellyfinRegistered)
     {
         await using var factory = new TestWebAppFactory();
         using var client = factory.CreateClient();
@@ -299,10 +313,21 @@ public class MediaManagementMigrationApiTests
                 .Select(method => (Path: "/" + (route.RoutePattern.RawText ?? "").TrimStart('/'), Method: method, Route: route)))
             .ToArray();
         var canonical = endpoints.Where(e => e.Path.StartsWith("/api/media/manage/", StringComparison.Ordinal)).ToArray();
-        await Assert.That(canonical.Length).IsEqualTo(129);
+        // 165 administrator routes; optional protocol registration adds two deliberately account-scoped pairing actions. Runtime protected playback gates stay disabled.
+        const string pairing = "/api/media/manage/client/jellyfin/protected/pair/";
+        var consumerPairing = canonical.Where(e => e.Path.StartsWith(pairing, StringComparison.Ordinal)).ToArray();
+        await Assert.That(canonical.Length).IsEqualTo(jellyfinRegistered ? 167 : 165);
+        await Assert.That(consumerPairing.Length).IsEqualTo(jellyfinRegistered ? 2 : 0);
+        if (jellyfinRegistered)
+        {
+            await Assert.That(consumerPairing.Any(e => e.Path == pairing + "confirm" && e.Method == "POST")).IsTrue();
+            await Assert.That(consumerPairing.Any(e => e.Path == pairing + "revoke" && e.Method == "POST")).IsTrue();
+        }
         foreach (var entry in canonical)
         {
             var alias = entry.Path;
+            var isConsumerPairing = entry.Path.StartsWith(pairing, StringComparison.Ordinal);
+            if (isConsumerPairing) alias = entry.Path.Replace("/api/media/manage/client/", "/api/media/client/", StringComparison.Ordinal);
             foreach (var group in new[] { "association", "profile", "tagging", "library", "episode", "governance", "catalog" })
                 alias = alias.Replace("/api/media/manage/" + group, "/api/media", StringComparison.Ordinal);
             alias = alias.Replace("/api/media/manage/cleanup", "/api/media/cleanup", StringComparison.Ordinal)
@@ -352,7 +377,14 @@ public class MediaManagementMigrationApiTests
             var matches = endpoints.Where(e => e.Path == alias && e.Method == entry.Method).ToArray();
             await Assert.That(matches.Length).IsEqualTo(0);
             await Assert.That(entry.Route.Metadata.GetMetadata<IAllowAnonymous>() is null).IsTrue();
-            await Assert.That(entry.Route.Metadata.GetOrderedMetadata<IAuthorizeData>().Any(a => a.Policy == "admin")).IsTrue();
+            var authorization = entry.Route.Metadata.GetOrderedMetadata<IAuthorizeData>();
+            // Pairing uses current authenticated account and independent proof/gates, not site-admin privilege.
+            if (isConsumerPairing)
+            {
+                await Assert.That(authorization.Any()).IsTrue();
+                await Assert.That(authorization.Any(a => a.Policy == "admin")).IsFalse();
+            }
+            else await Assert.That(authorization.Any(a => a.Policy == "admin")).IsTrue();
         }
     }
 }

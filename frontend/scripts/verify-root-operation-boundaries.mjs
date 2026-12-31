@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { mkdirSync, mkdtempSync, writeFileSync, readFileSync, existsSync } from "node:fs"
-import { join } from "node:path"
+import { join, resolve, relative } from "node:path"
 import { tmpdir } from "node:os"
 
 const { BASE, ADMIN_PASS, QA_ISOLATED } = process.env
@@ -84,5 +84,7 @@ await req("media/manage/organize/operations/" + positive.id + "/undo", {})
 assert.deepEqual(readFileSync(safeFile), safe)
 assert.deepEqual(readFileSync(protectedFile), original)
 assert.deepEqual(readFileSync(trashed), Buffer.from([41, 42, 43]))
-assert.equal((await req("media/items/" + oldItem.id + "/files"))[0].path, mount + "/primary/nested/protected.mp4")
-console.log("PASS isolated API: stale parent rename/delete/restore refused, unsafe trash and overlapping new root refused, same-prefix sibling rename/undo works, all protected bytes and historical IDs retained")
+// Historical parent catalog rows must no longer be exposed through the consumer read path after child ownership changes.
+await req("media/items/" + oldItem.id + "/files", undefined, 404)
+if(process.env.QA_DB_FILE){const location=relative(resolve(tmpdir()),resolve(process.env.QA_DB_FILE)).split(String.fromCharCode(92)).join("/");assert(/^openlist-readiness-[^/]+\/verify-root-operation-boundaries\/data\/qa\.db$/.test(location),"only the isolated readiness DB is allowed");const {DatabaseSync}=await import("node:sqlite");const db=new DatabaseSync(process.env.QA_DB_FILE,{readOnly:true});try{const kept=db.prepare("SELECT Id,ItemId,Path FROM x_media_files WHERE Id=?").get(oldFile.id);assert.equal(kept.ItemId,oldItem.id);assert.equal(kept.Path,mount+"/primary/nested/protected.mp4")}finally{db.close()}}
+console.log("PASS isolated API: stale parent rename/delete/restore refused, unsafe trash and overlapping new root refused, same-prefix sibling rename/undo works, all protected bytes retained, historical parent reads rejected")

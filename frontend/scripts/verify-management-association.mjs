@@ -52,9 +52,9 @@ try {
   await page.getByRole("dialog").getByRole("button",{name:"Cancel",exact:true}).click()
   assert.equal((await links()).length,0)
   await page.getByRole("button",{name:"Preview intake",exact:true}).click()
-  await page.getByRole("dialog").locator("input[type=checkbox]").check()
+  await page.getByRole("dialog").getByRole("checkbox",{name:path,exact:true}).click()
   await page.getByRole("dialog").getByRole("button",{name:/Add to library · 1/}).click()
-  await page.locator(".ol-media-management").getByText("Operation confirmed. Source files remain unchanged.",{exact:true}).waitFor()
+  await page.locator(".ol-media-management").getByText("This receipt reports only the explicit selection. Source files remain unchanged.",{exact:true}).waitFor()
   const [linked]=await links()
   assert(linked.fileId)
   assert.deepEqual(readFileSync(join(root,name)),bytes)
@@ -76,9 +76,9 @@ try {
   assert.deepEqual(readFileSync(join(root,name)),bytes)
   const profileBefore=await api("media/manage/profile/libraries/"+library.id+"/profile")
   await page.goto(BASE+"/@manage/media-policy?library="+library.id)
-  const editor=page.locator(".ol-profile-editor.is-embedded")
+  const editor=page.locator(".ol-policy-editor")
   await editor.getByText("Disable online metadata matching",{exact:true}).waitFor()
-  assert.equal(await editor.getByLabel("Disable online metadata matching").isChecked(),true)
+  assert.equal(await editor.getByRole("checkbox",{name:"Disable online metadata matching",exact:true}).isChecked(),true)
   assert.deepEqual(await api("media/manage/profile/libraries/"+library.id+"/profile"),profileBefore)
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true)
   await page.setViewportSize({width:1440,height:900})
@@ -129,12 +129,11 @@ try {
   const libRow=page.locator(".vxe-body--row").filter({hasText:"QA Management"}).first()
   await libRow.waitFor()
   const libraryEndpoint="/api/media/manage/library/libraries/"+library.id
-  await page.locator('[title="Edit"] button:visible').first().click()
-  const libraryDialog=page.getByRole("dialog")
-  await libraryDialog.locator("input").first().fill("QA Management renamed")
+  await page.getByRole("button",{name:"QA Management",exact:true}).click()
+  await page.getByRole("textbox",{name:"Name",exact:true}).fill("QA Management renamed")
   const [libraryWrite]=await Promise.all([
     page.waitForResponse(r=>r.request().method()==="POST" && new URL(r.url()).pathname===libraryEndpoint+"/update"),
-    libraryDialog.getByRole("button",{name:"Save",exact:true}).click(),
+    page.locator(".ol-library-footer").getByRole("button",{name:"Save",exact:true}).click(),
   ])
   assert.equal((await libraryWrite.json()).code,200)
   assert.equal((await api("media/libraries/"+library.id)).name,"QA Management renamed")
@@ -142,7 +141,7 @@ try {
   await renamed.waitFor()
   const [scanRequest]=await Promise.all([
     page.waitForResponse(r=>r.request().method()==="POST" && new URL(r.url()).pathname===libraryEndpoint+"/scan"),
-    page.locator('[title="Scan"] button:visible').first().click(),
+    page.getByRole("button",{name:"Scan",exact:true}).click(),
   ])
   assert.equal((await scanRequest.json()).code,200)
   let scanState
