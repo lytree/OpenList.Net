@@ -68,12 +68,14 @@ COPY src/OpenList.Plugin.Notification/OpenList.Plugin.Notification.csproj src/Op
 COPY src/OpenList.Plugin.Event/OpenList.Plugin.Event.csproj src/OpenList.Plugin.Event/
 COPY plugins/official/ReadOnlyStorage/OpenList.Plugin.Official.ReadOnlyStorage.csproj plugins/official/ReadOnlyStorage/
 COPY plugins/official/OfflineScraper/OpenList.Plugin.Official.OfflineScraper.csproj plugins/official/OfflineScraper/
+COPY plugins/samples/OfflineCapabilities/OpenList.Plugin.Sample.OfflineCapabilities.csproj plugins/samples/OfflineCapabilities/
 RUN dotnet restore src/OpenList.Server/OpenList.Server.csproj
 
 # Copy source and publish. MSBuild version props are forwarded so the assemblies
 # carry the tag-derived metadata (visible via file properties / dotnet --version).
 COPY src/ src/
 COPY plugins/official/ plugins/official/
+COPY plugins/samples/ plugins/samples/
 RUN dotnet publish src/OpenList.Server/OpenList.Server.csproj \
       -c Release -o /app/publish \
       -p:Version="$VERSION" \
@@ -84,7 +86,10 @@ RUN dotnet publish src/OpenList.Server/OpenList.Server.csproj \
  && test -s /app/publish/plugins/official/readonly-storage/plugin.json \
  && test -s /app/publish/plugins/official/readonly-storage/OpenList.Plugin.Official.ReadOnlyStorage.dll \
  && test -s /app/publish/plugins/official/offline-scraper/plugin.json \
- && test -s /app/publish/plugins/official/offline-scraper/OpenList.Plugin.Official.OfflineScraper.dll
+ && test -s /app/publish/plugins/official/offline-scraper/OpenList.Plugin.Official.OfflineScraper.dll \
+ && test -s /app/publish/plugin-samples/offline-capabilities/plugin.json \
+ && test -s /app/publish/plugin-samples/offline-capabilities/OpenList.Plugin.Sample.OfflineCapabilities.dll \
+ && test -s /app/publish/plugin-samples/offline-capabilities.zip
 
 # Persist build metadata alongside the binary for runtime build-info display.
 RUN printf 'semver=%s\nassemblyVer=%s\nfileVer=%s\ninformationalVer=%s\nsha=%s\n' \

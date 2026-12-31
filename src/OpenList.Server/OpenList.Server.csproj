@@ -44,6 +44,7 @@
     <!-- 官方示例插件随服务端 / 桌面发布包预装；只参与构建排序，不进编译引用。 -->
     <ProjectReference Include="..\..\plugins\official\ReadOnlyStorage\OpenList.Plugin.Official.ReadOnlyStorage.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="..\..\plugins\official\OfflineScraper\OpenList.Plugin.Official.OfflineScraper.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="..\..\plugins\samples\OfflineCapabilities\OpenList.Plugin.Sample.OfflineCapabilities.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
   <!-- 把独立构建的官方插件包（入口 dll + plugin.json）复制到输出 / 发布目录的 plugins/official/<包>/。 -->
   <Target Name="CopyOfficialPluginsToOutput" AfterTargets="Build">
@@ -79,5 +80,22 @@
       </OfficialPublishPluginFiles>
     </ItemGroup>
     <Copy SourceFiles="@(OfficialPublishPluginFiles)" DestinationFiles="@(OfficialPublishPluginFiles->'%(DestinationFolder)\%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+  </Target>
+  <!-- The synthetic capability package is shipped for explicit admin installation only.
+       Never place it under plugins/, where startup discovers preinstalled packages. -->
+  <Target Name="CopyOfflineCapabilitySample" AfterTargets="Build">
+    <PropertyGroup>
+      <OfflineCapabilitySource>$(MSBuildThisFileDirectory)../../plugins/samples/OfflineCapabilities</OfflineCapabilitySource>
+      <OfflineCapabilityOutput>$(OutDir)plugin-samples/offline-capabilities</OfflineCapabilityOutput>
+    </PropertyGroup>
+    <Copy SourceFiles="$(OfflineCapabilitySource)/bin/$(Configuration)/net10.0/OpenList.Plugin.Sample.OfflineCapabilities.dll;$(OfflineCapabilitySource)/plugin.json" DestinationFolder="$(OfflineCapabilityOutput)" SkipUnchangedFiles="true" />
+  </Target>
+  <Target Name="PublishOfflineCapabilitySample" AfterTargets="Publish">
+    <PropertyGroup>
+      <OfflineCapabilitySource>$(MSBuildThisFileDirectory)../../plugins/samples/OfflineCapabilities</OfflineCapabilitySource>
+      <OfflineCapabilityPublish>$(PublishDir)plugin-samples/offline-capabilities</OfflineCapabilityPublish>
+    </PropertyGroup>
+    <Copy SourceFiles="$(OfflineCapabilitySource)/bin/$(Configuration)/net10.0/OpenList.Plugin.Sample.OfflineCapabilities.dll;$(OfflineCapabilitySource)/plugin.json" DestinationFolder="$(OfflineCapabilityPublish)" SkipUnchangedFiles="true" />
+    <ZipDirectory SourceDirectory="$(OfflineCapabilityPublish)" DestinationFile="$(PublishDir)plugin-samples/offline-capabilities.zip" Overwrite="true" />
   </Target>
 </Project>
