@@ -34,6 +34,14 @@ public sealed class MediaContentPublishedRow
     public string? Path { get; set; }
     public string Audience { get; set; } = "blocked";
 }
+public sealed class MediaContentSidecarManifest
+{
+    public long LibraryId { get; set; }
+    public string PublicationId { get; set; } = "";
+    public string EvidenceJson { get; set; } = "";
+    public string EvidenceDigest { get; set; } = "";
+}
+
 public sealed class MediaContentArtworkManifest
 {
     public long LibraryId { get; set; }

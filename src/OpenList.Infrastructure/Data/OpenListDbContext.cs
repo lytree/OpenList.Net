@@ -72,6 +72,7 @@ public sealed class OpenListDbContext : DbContext
     public DbSet<MediaContentPublication> MediaContentPublications => Set<MediaContentPublication>();
     public DbSet<MediaContentPublishedRow> MediaContentPublishedRows => Set<MediaContentPublishedRow>();
     public DbSet<MediaContentArtworkManifest> MediaContentArtworkManifests => Set<MediaContentArtworkManifest>();
+    public DbSet<MediaContentSidecarManifest> MediaContentSidecarManifests => Set<MediaContentSidecarManifest>();
     // Request-scoped, never set for background management. The internal
     // experimental consumer cannot be enabled by production configuration.
     public bool FilterContentDisplay { get; set; }
@@ -81,6 +82,7 @@ public sealed class OpenListDbContext : DbContext
     public long[] ContentReadableFiles { get; set; } = [];
     public Dictionary<long,string> ContentPosterEvidence { get; set; } = [];
     public Dictionary<long,string> ContentBackdropEvidence { get; set; } = [];
+    public Dictionary<string,string> ContentSidecarEvidence { get; set; } = [];
     /// <summary>媒体库扫描历史表。</summary>
     public DbSet<MediaScanLog> MediaScanLogs => Set<MediaScanLog>();
     /// <summary>媒体条目表。</summary>

@@ -3,6 +3,9 @@ using System.Text;
 using OpenList.Core.Models;
 using OpenList.Core.Security;
 using OpenList.Media.Domain.Abstractions;
+using Microsoft.Extensions.DependencyInjection;
+using OpenList.Infrastructure.Data;
+using OpenList.Infrastructure.Services;
 
 namespace OpenList.Media.Endpoints;
 
@@ -19,15 +22,21 @@ internal static class DanmakuEndpoints
     internal static RouteGroupBuilder MapDanmakuEndpoints(this RouteGroupBuilder g)
     {
         // GET /api/media/items/{id}/danmaku — 条目目录里的弹幕文件（同名优先）
-        g.MapGet("/items/{id:long}/danmaku", async (long id, ClaimsPrincipal principal, IDanmakuService danmaku) =>
-            Results.Ok(await danmaku.ListFilesAsync(id, principal.ToUser()))).AllowAnonymous();
+        g.MapGet("/items/{id:long}/danmaku", async (long id, HttpContext ctx, ClaimsPrincipal principal, IDanmakuService danmaku, OpenListDbContext db) =>
+        {
+            if(db.FilterContentDisplay)return await LibraryRootDraftEndpoints.ListPublishedSidecarsAsync(id,"danmaku",db,ctx);
+            return Results.Ok(await danmaku.ListFilesAsync(id, principal.ToUser()));
+        }).AllowAnonymous();
 
         // GET /api/media/items/{id}/danmaku/raw?file= — 读取弹幕文本（前端自己解析 XML/JSON）
-        g.MapGet("/items/{id:long}/danmaku/raw", async (
+        g.MapGet("/items/{id:long}/danmaku/raw", async Task<IResult> (
             long id, HttpContext ctx, ClaimsPrincipal principal, IDanmakuService danmaku) =>
         {
             var file = MediaQuery.Text(ctx.Request.Query, "file");
             if (string.IsNullOrWhiteSpace(file)) return Results.BadRequest("file is required");
+            var db=ctx.RequestServices.GetRequiredService<OpenListDbContext>();
+            if(db.FilterContentDisplay)return await LibraryRootDraftEndpoints.ServePublishedSidecarAsync(id,"danmaku",file,db,
+                ctx.RequestServices.GetRequiredService<MountService>(),ctx);
             var resp = await danmaku.ReadFileAsync(id, file, principal.ToUser(), ctx.RequestAborted);
             if (resp.Code != 200 || resp.Data is null)
                 return Results.Json(Resp.Fail(resp.Message, resp.Code), statusCode: StatusCodes.Status404NotFound);

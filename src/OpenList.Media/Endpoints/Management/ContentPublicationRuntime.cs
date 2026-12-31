@@ -21,6 +21,7 @@ internal sealed record ArtworkHint(long ItemId,string Kind,string Digest);
 internal sealed record ContentReadScope(long[] ProtectedLibraries,long[] VisibleLibraries,long[] Items,long[] Files,string Digest)
 {
     internal ArtworkHint[] Artwork {get;init;}=[];
+    internal SidecarHint[] Sidecars {get;init;}=[];
     internal void Apply(OpenListDbContext db)
     {
         db.FilterContentDisplay=ProtectedLibraries.Length>0;
@@ -30,6 +31,7 @@ internal sealed record ContentReadScope(long[] ProtectedLibraries,long[] Visible
         db.ContentReadableFiles=Files;
         db.ContentPosterEvidence=Artwork.Where(a=>a.Kind=="poster").ToDictionary(a=>a.ItemId,a=>a.Digest);
         db.ContentBackdropEvidence=Artwork.Where(a=>a.Kind=="backdrop").ToDictionary(a=>a.ItemId,a=>a.Digest);
+        db.ContentSidecarEvidence=Sidecars.ToDictionary(a=>a.Id,a=>a.Digest);
     }
 }
 
@@ -113,12 +115,15 @@ internal static partial class LibraryRootDraftEndpoints
             db.MediaContentPublishedRows.AddRange(evidence);
             var art=await FreezeArtworkAsync(header,evidence,context,db,mount,ct);
             if(art!=null)db.MediaContentArtworkManifests.Add(art);
+            var sidecars=await FreezeSidecarsAsync(header,evidence,context,db,mount,ct);
+            if(sidecars!=null)db.MediaContentSidecarManifests.Add(sidecars);
             await db.SaveChangesAsync(ct);
             var final=await BuildProjectionAsync(owner,id,prior.DraftRevision,db,mount,ct);
             var verified=await GradeContextAsync(id,owner,db,mount,ct);
             if(final.Fingerprint!=build.Fingerprint||verified==null||GradeProofDigest(verified)!=header.SourceProof||
                 evidence.Any(r=>r.FileId!=0&&r.Audience!="blocked"&&SourceWriteTicks(mount,r.Path,r.Size)!=r.SourceWriteTicksUtc)||
-                art!=null&&!await VerifyArtworkManifestSourcesAsync(art,header,mount,ct))
+                art!=null&&!await VerifyArtworkManifestSourcesAsync(art,header,mount,ct)||
+                sidecars!=null&&!await VerifySidecarManifestSourcesAsync(sidecars,header,mount,ct))
                 return null;
             await tx.CommitAsync(ct);
             return header.PublicationId;
@@ -164,6 +169,7 @@ internal static partial class LibraryRootDraftEndpoints
         var readableItems=new HashSet<long>();
         var readableFiles=new HashSet<long>();
         var artwork=new List<ArtworkHint>();
+        var sidecars=new List<SidecarHint>();
         var readable=await MediaRootReadScope.CaptureAsync(db,mount,ct);
         foreach(var pub in pubs)
         {
@@ -231,10 +237,12 @@ internal static partial class LibraryRootDraftEndpoints
                 foreach(var file in current)readableFiles.Add(file.Id);
             }
             artwork.AddRange(await CaptureArtworkHintsAsync(pub,snapshot,context,user,readableItems,metas,readable,db,mount,ct));
+            sidecars.AddRange(await CaptureSidecarHintsAsync(pub,snapshot,context,user,readableItems,readableFiles,metas,readable,db,mount,ct));
         }
         var ids=readableItems.Order().ToArray();var fs=readableFiles.Order().ToArray();
         var visible=visibleLibraries.Order().ToArray();
         var art=artwork.OrderBy(a=>a.ItemId).ThenBy(a=>a.Kind,StringComparer.Ordinal).ToArray();
-        return new(libs,visible,ids,fs,Digest(JsonSerializer.Serialize(new {pubs=pubs.Select(p=>new {p.LibraryId,p.PublicationId,p.EvidenceDigest}),visible,ids,fs,art}))) {Artwork=art};
+        var tracks=sidecars.OrderBy(a=>a.ItemId).ThenBy(a=>a.Id,StringComparer.Ordinal).ToArray();
+        return new(libs,visible,ids,fs,Digest(JsonSerializer.Serialize(new {pubs=pubs.Select(p=>new {p.LibraryId,p.PublicationId,p.EvidenceDigest}),visible,ids,fs,art,tracks}))) {Artwork=art,Sidecars=tracks};
     }
 }

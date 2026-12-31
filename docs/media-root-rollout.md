@@ -318,3 +318,13 @@ M2d-1 随 v0.18.0 正式发布（CI 2/2、Release 19/19、14 个发行包与各�
 - 人物头像、sprite、混合旧库实验下的兼容读取、字幕/弹幕和外部播放仍未覆盖；生产 DI 固定 false，继续分组验收，不开放激活。本阶段真实 Web 对照由 frontend/scripts/verify-content-artwork.mjs 配合可选 OPENLIST_ARTWORK_EDGE_SCRIPT 在隔离 TestWebAppFactory.UseKestrel 执行；可设置 OPENLIST_ARTWORK_EDGE_REPORT 保存逐组 JSONL，严禁使用正式地址或真实媒体。
 
 验收（2026-12-31）：Windows 36实际测试类347/347，最终出版6/6（既有两用例扩充，不重复计数），Web91文件632/632、TS/生产build、双EF模型无待迁移。真实 Edge 隔离 Kestrel + 最终SPA 12/12：390/1440 × 明暗 × 正常/同尺寸同mtime篡改/Meta隐藏；库卡片及详情真实加载合法PNG/JPEG，篡改时GET被拒绝并显示占位、隐藏时不请求poster，未授权无路径、无原文件缩略图请求、无远程请求/JS异常/横向溢出，窄屏背景图本来CSS隐藏但字节成功解码。真实云 Linux SDK10.0.405 build 0 errors/26既有warnings，PostgreSQL17.12 15组15/15及迁移/接管/持久4/4；主根真实 Kestrel 备份还原后SQL清单1/图片证据3/出版1，私有附加根备份还原后清单1/图片证据2/出版1/启用pilot0，owner仍拒绝旧额外根读取、历史记录保留；55438已关闭。仅合成数据/真实回环，未推送、发版、部署或开启正式运行范围。
+
+
+### M2d-8：字幕与弹幕独立受控旁车证据（内部实验）
+
+- 初次冻结独立 `media_content_sidecar_manifests`，按库与出版 ID、既有视频证据摘要、根来源证明绑定独立摘要；每条绑定条目 ID/版本、文件 ID/版本、确切视频路径、旁车路径、用途/格式、大小/UTC mtime/SHA256 和随机 opaque ID。既有无证据出版不会补录或自动授权。只接受明确有效 Local 主根或当前 canonical 私有附加根 owner，预约不构成授权；同实际视频父目录、当前驱动一致、排除其他逻辑/物理根及 symlink/junction，不以第一部视频兜底。
+- 每次发现限制 128 个目录/4096 个物理目录项、64 份证据/128 次候选读取、2 MiB 单份/32 MiB 尝试总字节；保护有效视频的唯一 stem 和明确语言后缀，遇到共享或重叠 stem 拒绝。只接受有结构的 UTF-8 SRT/VTT、明确 `.danmaku.xml` 或 JSON（现有 c/m 结构），拒绝 DTD、外部实体、任意 XML/JSON、其他字幕格式和无关命名。此为阶段保守子集，不表示所有合法字幕格式都已支持。
+- 只读清单返回 `published:<opaque id>`、文件名、格式、已获授权的视频路径，不返回旁车 VFS 路径；清单范围摘要结合当前出版、条目全部可读、真实文件、根归属、资源 Meta ACL、stat 和目录归属。实际 GET raw 仅接收同条目同用途证据 ID，限长读取及 EOF、SHA256、格式、当前范围前后复核，成功 `text/plain; charset=utf-8`、no-store、nosniff。缺失或同尺寸同 mtime 改写均不能返回字节，清单 stat 提示不构成字节授权。新文件和旧出版无证据、跨条目/种类、任意路径、远端代理都不授权。额外源关闭及非空备份恢复后旧访问不能复活；双 EF 加法迁移、非空回退拒绝和缺表接管。
+- 正式 DI 仍固定 false，未开放激活入口。旧非实验行为保持；实验混合旧库旁车、人物图/sprite、字幕下载、弹幕远程拉取/保存、MPV/Jellyfin/签名均未开放。普通访客已有播放器按 opaque query 和 video_path 匹配；附加根播放器仍受 restrictedSource 限制，本批仅完成后端只读通道，真实播放端的受控轨道提示、交互与浏览器验收留下一批，不应解开外部请求和写操作。
+
+验收（2026-12-31）：Windows 36 类实际测试 348/348，无失败/跳过；出版 7/7（新增主根动态 Kestrel SRT/VTT/XML/JSON 实际字节、无证据、非法格式、邻项、待审、同尺寸同mtime篡改、ACL、非空降级及真实备份恢复；增强私有附加根 owner、他人/游客、跨项、停用/恢复）；Web 91 文件 632/632、TS/生产 build，双 EF 模型无待迁移。云端准确 WIP Linux build 0 errors/26 既有 warnings，真实 PostgreSQL 17.12 16 组 16/16 及迁移/接管/持久 4/4；SQL 主根恢复后出版1、sidecar manifest1/证据5；私有附加根恢复后 manifest1/证据1/启用pilot0；55438 已关闭。均为合成资料、隔离回环；未操作正式 5244、真实媒体或原工作目录，未推送/发版/替换。

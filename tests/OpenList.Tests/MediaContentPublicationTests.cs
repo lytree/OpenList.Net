@@ -67,6 +67,135 @@ public sealed class MediaContentPublicationTests
     }
 
     [Test]
+    public async Task Experimental_Published_Sidecars_Real_Kestrel_Use_Opaque_Immutable_Evidence()
+    {
+        await using var factory=new TestWebAppFactory(contentRuntime:true);
+        factory.UseKestrel(k=>k.Listen(IPAddress.Loopback,0));
+        using var owner=factory.CreateClient();using var guest=factory.CreateClient();
+        await factory.SeedStorageAsync();
+        byte[] Bytes(string s)=>System.Text.Encoding.UTF8.GetBytes(s);
+        byte[] srt=Bytes("1\n00:00:01,000 --> 00:00:02,000\nFirst\n");
+        byte[] vtt=Bytes("WEBVTT\n\n00:01.000 --> 00:02.000\nSecond\n");
+        byte[] xml=Bytes("<i><d p='1,1,25,16777215'>Synthetic</d></i>");
+        byte[] json=Bytes("""[{"c":"1,1,25,16777215","m":"Synthetic"}]""");
+        foreach(var name in new[]{"Good/movie","Neighbor/neighbor","Pending/pending","Bad/bad","Ambiguous/clip","Ambiguous/clip.en"})
+            await factory.WriteFileAsync("primary/"+name+".mp4",[1,2,3]);
+        await factory.WriteFileAsync("primary/Good/movie.srt",srt);
+        await factory.WriteFileAsync("primary/Good/movie.en.vtt",vtt);
+        await factory.WriteFileAsync("primary/Good/movie.danmaku.xml",xml);
+        await factory.WriteFileAsync("primary/Good/movie.danmaku.json",json);
+        await factory.WriteFileAsync("primary/Good/unrelated.srt",srt);
+        await factory.WriteFileAsync("primary/Neighbor/neighbor.srt",srt);
+        await factory.WriteFileAsync("primary/Pending/pending.srt",srt);
+        await factory.WriteFileAsync("primary/Bad/bad.srt",Bytes("not a subtitle"));
+        await factory.WriteFileAsync("primary/Bad/bad.danmaku.xml",Bytes("<!DOCTYPE i [<!ENTITY x SYSTEM 'file:///invalid'>]><i><d p='1,1,25,16777215'>&x;</d></i>"));
+        await factory.WriteFileAsync("primary/Bad/bad.danmaku.json",Bytes("""{"secret":"not a danmaku"}"""));
+        await factory.WriteFileAsync("primary/Ambiguous/clip.en.srt",srt);
+        var pass=Guid.NewGuid().ToString("N");
+        await factory.SeedUserAsync("sidecarOwner",pass);
+        await Login(owner,"sidecarOwner",pass);
+        long lib=await CreateAndScan(owner,"/test/primary"),actor;
+        Dictionary<string,(long Item,long File)> ids;
+        await using(var scope=factory.Services.CreateAsyncScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            actor=await db.Users.Where(u=>u.Username=="sidecarOwner").Select(u=>u.Id).SingleAsync();
+            var files=await (from f in db.MediaFiles.IgnoreQueryFilters() join i in db.MediaItems.IgnoreQueryFilters() on f.ItemId equals i.Id
+                where i.LibraryId==lib select f).ToListAsync();
+            ids=files.ToDictionary(f=>Path.GetFileNameWithoutExtension(f.Path),f=>(f.ItemId,f.Id));
+        }
+        var grade="media/manage/content-grade/libraries/"+lib;
+        await Save(owner,grade,new{expectedRevision=0,scope="library",grade="ordinary",visibility="public",review="approved"});
+        await Save(owner,grade,new{expectedRevision=1,scope="file",fileId=ids["pending"].File,review="pending"});
+        await Freeze(factory,owner,lib,2,actor);
+        async Task<JsonElement[]> List(HttpClient client,string movie,string kind)
+            =>(await Api(client,$"media/items/{ids[movie].Item}/{kind}")).EnumerateArray().ToArray();
+        async Task Check(HttpClient client,string movie,string kind,string key,HttpStatusCode status,byte[]? data=null)
+        {
+            using var response=await client.GetAsync($"/api/media/items/{ids[movie].Item}/{kind}/raw?file={Uri.EscapeDataString(key)}");
+            await Assert.That(response.StatusCode).IsEqualTo(status);
+            if(data!=null)
+            {
+                await Assert.That((await response.Content.ReadAsByteArrayAsync()).SequenceEqual(data)).IsTrue();
+                await Assert.That(response.Headers.CacheControl!.NoStore).IsTrue();
+                await Assert.That(response.Headers.GetValues("X-Content-Type-Options").Single()).IsEqualTo("nosniff");
+                await Assert.That(response.Content.Headers.ContentType!.MediaType).IsEqualTo("text/plain");
+            }
+        }
+        var subs=await List(guest,"movie","subtitles");
+        var dan=await List(guest,"movie","danmaku");
+        await Assert.That(subs.Length).IsEqualTo(2);await Assert.That(dan.Length).IsEqualTo(2);
+        string Key(JsonElement[] rows,string format)=>rows.Single(r=>r.GetProperty("format").GetString()==format).GetProperty("path").GetString()!;
+        var srtKey=Key(subs,"srt");
+        await Assert.That(subs.Concat(dan).All(r=>r.GetProperty("path").GetString()!.StartsWith("published:")&&
+            r.GetProperty("video_path").GetString()=="/test/primary/Good/movie.mp4")).IsTrue();
+        await Check(guest,"movie","subtitles",srtKey,HttpStatusCode.OK,srt);
+        await Check(guest,"movie","subtitles",Key(subs,"vtt"),HttpStatusCode.OK,vtt);
+        await Check(guest,"movie","danmaku",Key(dan,"xml"),HttpStatusCode.OK,xml);
+        await Check(guest,"movie","danmaku",Key(dan,"json"),HttpStatusCode.OK,json);
+        await Check(guest,"neighbor","subtitles",srtKey,HttpStatusCode.NotFound);
+        await Check(guest,"movie","danmaku",srtKey,HttpStatusCode.NotFound);
+        await Check(guest,"movie","subtitles","/test/primary/Good/movie.srt",HttpStatusCode.NotFound);
+        await Check(guest,"movie","subtitles","https://invalid.example/movie.srt",HttpStatusCode.NotFound);
+        foreach(var title in new[]{"pending","bad","clip","clip.en"})
+            await Assert.That((await List(guest,title,"subtitles")).Length).IsEqualTo(0);
+        await Assert.That((await List(guest,"bad","danmaku")).Length).IsEqualTo(0);
+        await factory.WriteFileAsync("primary/Good/movie.zh.srt",srt);
+        await Assert.That((await List(guest,"movie","subtitles")).Length).IsEqualTo(2);
+        var path=factory.ResolvePath("primary/Good/movie.srt");
+        var stamp=File.GetLastWriteTimeUtc(path);
+        File.WriteAllBytes(path,Bytes("1\n00:00:01,000 --> 00:00:02,000\nOther\n"));File.SetLastWriteTimeUtc(path,stamp);
+        await Assert.That((await List(guest,"movie","subtitles")).Length).IsEqualTo(2);
+        await Check(guest,"movie","subtitles",srtKey,HttpStatusCode.NotFound);
+        File.WriteAllBytes(path,srt);File.SetLastWriteTimeUtc(path,stamp);
+        await Check(guest,"movie","subtitles",srtKey,HttpStatusCode.OK,srt);
+        File.Delete(path);
+        await Assert.That((await List(guest,"movie","subtitles")).Length).IsEqualTo(1);
+        await Check(guest,"movie","subtitles",srtKey,HttpStatusCode.NotFound);
+        File.WriteAllBytes(path,srt);File.SetLastWriteTimeUtc(path,stamp);
+        await factory.SeedMetaAsync(new Meta{Path="/test/primary/Good",Hide="^movie[.]srt$",HideSub=true});
+        await Assert.That((await List(guest,"movie","subtitles")).Length).IsEqualTo(1);
+        await Check(guest,"movie","subtitles",srtKey,HttpStatusCode.NotFound);
+        await Check(owner,"movie","subtitles",srtKey,HttpStatusCode.OK,srt);
+        using var archive=new MemoryStream();
+        await using(var scope=factory.Services.CreateAsyncScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            var manifest=await db.MediaContentSidecarManifests.AsNoTracking().SingleAsync(m=>m.LibraryId==lib);
+            await Assert.That(JsonDocument.Parse(manifest.EvidenceJson).RootElement.GetArrayLength()).IsEqualTo(5);
+            var previous=db.Database.GetMigrations().Last(m=>m.EndsWith("_AddContentPublicationArtwork",StringComparison.Ordinal));
+            bool rejected=false;
+            try{await db.GetService<IMigrator>().MigrateAsync(previous);}
+            catch(System.Data.Common.DbException ex){rejected=ex is Npgsql.PostgresException pg&&pg.SqlState=="P0001"&&pg.MessageText.Contains("Clear content sidecar")||
+                ex is Microsoft.Data.Sqlite.SqliteException sqlite&&sqlite.SqliteErrorCode==19;}
+            await Assert.That(rejected).IsTrue();
+            await db.Database.MigrateAsync();
+            var config=new DatabaseConfig{Type=db.Database.IsNpgsql()?"postgres":"sqlite"};
+            await new FullBackupService(db,config,new BackupMaintenanceGate()).ExportAsync(archive,null);
+            await db.MediaContentSidecarManifests.ExecuteDeleteAsync();
+        }
+        await Assert.That((await List(owner,"movie","subtitles")).Length).IsEqualTo(0);
+        await Check(owner,"movie","subtitles",srtKey,HttpStatusCode.NotFound);
+        archive.Position=0;
+        await using(var scope=factory.Services.CreateAsyncScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            var config=new DatabaseConfig{Type=db.Database.IsNpgsql()?"postgres":"sqlite"};
+            await new FullBackupService(db,config,new BackupMaintenanceGate()).RestoreAsync(archive,null,null);
+            await Assert.That(await db.MediaContentSidecarManifests.CountAsync()).IsEqualTo(1);
+        }
+        await Check(guest,"movie","subtitles",srtKey,HttpStatusCode.NotFound);
+        await Check(owner,"movie","subtitles",srtKey,HttpStatusCode.OK,srt);
+        await using(var scope=factory.Services.CreateAsyncScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            await db.Storages.Where(s=>s.MountPath=="/test").ExecuteUpdateAsync(s=>s.SetProperty(m=>m.Disabled,true));
+        }
+        await Check(owner,"movie","subtitles",srtKey,HttpStatusCode.NotFound);
+    }
+
+
+    [Test]
     public async Task Experimental_Frozen_Publication_Real_Kestrel_Intersects_Source_ACL_And_Fails_Closed()
     {
         var previous=Environment.GetEnvironmentVariable("OPENLIST_JELLYFIN");
@@ -403,6 +532,8 @@ public sealed class MediaContentPublicationTests
         await factory.SeedStorageAsync();
         await factory.WriteFileAsync("primary/main.mp4",[1,2,3]);
         await factory.WriteFileAsync("extra/additional.mp4",[4,5,6]);
+        var track=System.Text.Encoding.UTF8.GetBytes("1\n00:00:01,000 --> 00:00:02,000\nPrivate\n");
+        await factory.WriteFileAsync("extra/additional.srt",track);
         byte[] art;
         using(var bitmap=new SkiaSharp.SKBitmap(8,8))
         {
@@ -446,6 +577,23 @@ public sealed class MediaContentPublicationTests
         await Assert.That(items.Length).IsEqualTo(2);
         var extraDto=items.Single(i=>i.GetProperty("directory_path").GetString()=="/test/extra/additional.mp4");
         var extra=extraDto.GetProperty("id").GetInt64();
+        var mainId=items.Single(i=>i.GetProperty("id").GetInt64()!=extra).GetProperty("id").GetInt64();
+        var tracks=(await Api(owner,"media/items/"+extra+"/subtitles")).EnumerateArray().ToArray();
+        await Assert.That(tracks.Length).IsEqualTo(1);
+        var key=tracks[0].GetProperty("path").GetString()!;
+        await Assert.That(key.StartsWith("published:")).IsTrue();
+        await Assert.That((await Api(other,"media/items/"+extra+"/subtitles")).GetArrayLength()).IsEqualTo(0);
+        await Assert.That((await Api(guest,"media/items/"+extra+"/subtitles")).GetArrayLength()).IsEqualTo(0);
+        async Task CheckExtraTrack(HttpClient client,HttpStatusCode expected,long? item=null)
+        {
+            using var response=await client.GetAsync("/api/media/items/"+(item??extra)+"/subtitles/raw?file="+Uri.EscapeDataString(key));
+            await Assert.That(response.StatusCode).IsEqualTo(expected);
+            if(expected==HttpStatusCode.OK)await Assert.That((await response.Content.ReadAsByteArrayAsync()).SequenceEqual(track)).IsTrue();
+        }
+        await CheckExtraTrack(owner,HttpStatusCode.OK);
+        await CheckExtraTrack(other,HttpStatusCode.NotFound);
+        await CheckExtraTrack(guest,HttpStatusCode.NotFound);
+        await CheckExtraTrack(owner,HttpStatusCode.NotFound,mainId);
         async Task CheckExtraImage(HttpClient client,HttpStatusCode expected,string kind="poster")
         {
             using var response=await client.GetAsync("/api/media/items/"+extra+"/image?kind="+kind);
@@ -520,6 +668,7 @@ public sealed class MediaContentPublicationTests
             await new FullBackupService(db,config,new BackupMaintenanceGate()).ExportAsync(archive,null);
         }
         await Api(owner,pilot+"/disable",new{});
+        await CheckExtraTrack(owner,HttpStatusCode.NotFound);
         await CheckExtraImage(owner,HttpStatusCode.NotFound);
         using(var response=await owner.GetAsync(stream))await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
         await Api(owner,list,code:404);
@@ -543,9 +692,11 @@ public sealed class MediaContentPublicationTests
             var config=new DatabaseConfig{Type=db.Database.IsNpgsql()?"postgres":"sqlite"};
             await new FullBackupService(db,config,new BackupMaintenanceGate()).RestoreAsync(archive,null,null);
             await Assert.That(await db.MediaContentArtworkManifests.AnyAsync(m=>m.LibraryId==id)).IsTrue();
+            await Assert.That(await db.MediaContentSidecarManifests.AnyAsync(m=>m.LibraryId==id)).IsTrue();
             await Assert.That(await db.MediaRootPilots.Where(p=>p.DraftId==root).Select(p=>p.Enabled).SingleAsync()).IsFalse();
         }
         await CheckExtraImage(owner,HttpStatusCode.NotFound);
+        await CheckExtraTrack(owner,HttpStatusCode.NotFound);
         await Api(owner,list,code:404);
         await Assert.That(File.ReadAllBytes(factory.ResolvePath("extra/additional.mp4")).SequenceEqual(new byte[]{4,5,6})).IsTrue();
     }
@@ -829,6 +980,7 @@ public sealed class MediaContentPublicationTests
         await Assert.That(await DbInitializer.TableExistsAsync(db,"x_media_content_publications",db.Database.IsNpgsql(),default)).IsFalse();
         await db.Database.MigrateAsync();
         await Assert.That(await db.MediaContentPublications.CountAsync()).IsEqualTo(0);
+        await db.Database.ExecuteSqlRawAsync("""DROP TABLE "x_media_content_sidecar_manifests";""");
         await db.Database.ExecuteSqlRawAsync("""DROP TABLE "x_media_content_artwork_manifests";""");
         await db.Database.ExecuteSqlRawAsync("""DROP TABLE "x_media_content_published_rows";""");
         await db.Database.ExecuteSqlRawAsync("""DROP TABLE "x_media_content_publications";""");
