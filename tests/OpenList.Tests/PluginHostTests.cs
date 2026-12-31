@@ -241,7 +241,7 @@ public class PluginHostTests
             TargetFramework = "net8.0",
             EntryAssembly = "../evil.dll",
             EntryType = "X.Y, Some.Assembly",
-            Capabilities = [new PluginCapabilityManifest { Type = "subtitle", ProviderId = "x", ContractVersion = "1.0", ConfigSchemaVersion = 0 }],
+            Capabilities = [new PluginCapabilityManifest { Type = "unsupported-future", ProviderId = "x", ContractVersion = "1.0", ConfigSchemaVersion = 0 }],
             Settings = [new PluginSettingField { Key = "bad key", Kind = PluginSettingKind.Select }],
         };
         var structural = PluginManifestValidator.ValidateStructure(bad);
@@ -249,7 +249,7 @@ public class PluginHostTests
         await Assert.That(structural.Any(i => i.Code == "manifest.version")).IsTrue();
         await Assert.That(structural.Any(i => i.Code == "manifest.entryAssembly")).IsTrue();
         await Assert.That(structural.Any(i => i.Code == "manifest.entryType")).IsTrue();
-        await Assert.That(structural.Any(i => i.Code == "capability.notReleased")).IsTrue();
+        await Assert.That(structural.Any(i => i.Code == "capability.unknown")).IsTrue();
         await Assert.That(structural.Any(i => i.Code == "capability.configSchemaVersion")).IsTrue();
         await Assert.That(structural.Any(i => i.Code == "settings.select")).IsTrue();
 

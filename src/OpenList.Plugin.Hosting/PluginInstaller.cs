@@ -616,6 +616,9 @@ public sealed class PluginInstaller
         // 同一清单内重复声明也会被结构校验发现；这里补充与当前已注册提供方的即时对照。
         foreach (var cap in manifest.Capabilities)
         {
+            if (_host.RegisteredExtraOwner(cap.Type, cap.ProviderId) is { } owner &&
+                !string.Equals(owner, manifest.Id, StringComparison.OrdinalIgnoreCase))
+                issues.Add(new PluginIssue("conflict.provider", $"{cap.Type}/{cap.ProviderId} already belongs to {owner}."));
             if (cap.Type.Equals(PluginSdk.StorageCapability, StringComparison.OrdinalIgnoreCase) &&
                 _host.StorageProviders.TryGetValue(cap.ProviderId, out var sp) &&
                 !string.Equals(sp.PluginId, manifest.Id, StringComparison.OrdinalIgnoreCase))

@@ -10,6 +10,9 @@ public sealed class PluginHostOptions
     public string DataDirectory { get; set; } = Path.Combine(AppContext.BaseDirectory, "plugins-data");
 
     /// <summary>随程序发布的预装插件目录（每个子目录一个包，含 plugin.json）。</summary>
+    /// <summary>Optional separately backed up owner-only Unix key directory; Windows uses current-user DPAPI.</summary>
+    public string? SecretKeyDirectory { get; set; }
+
     public string PreinstalledDirectory { get; set; } = Path.Combine(AppContext.BaseDirectory, "plugins");
 
     /// <summary>为 true 时跳过全部外部安装插件，仅加载预装插件（管理后台不可用时的恢复入口）。</summary>
@@ -56,6 +59,8 @@ public sealed class PluginHostOptions
         {
             PluginSdk.StorageCapability => "1.0",
             PluginSdk.ScraperCapability => "1.0",
+            PluginSdk.SubtitleCapability or PluginSdk.DownloadCapability or PluginSdk.PreviewCapability or
+                PluginSdk.NotificationCapability or PluginSdk.EventCapability => "1.0",
             _ => null,
         };
 }

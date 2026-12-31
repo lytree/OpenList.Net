@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>OpenList.Plugin.Download</RootNamespace>
+    <AssemblyName>OpenList.Plugin.Download</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\OpenList.Plugin.Abstractions\OpenList.Plugin.Abstractions.csproj" />
+  </ItemGroup>
+</Project>

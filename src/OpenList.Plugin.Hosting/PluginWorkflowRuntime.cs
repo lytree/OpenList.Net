@@ -1,0 +1,398 @@
+using System.Security.Cryptography;
+using System.Text.Json;
+using OpenList.Plugin.Abstractions;
+using OpenList.Plugin.Download;
+using OpenList.Plugin.Notification;
+using OpenList.Plugin.Event;
+
+namespace OpenList.Plugin.Hosting;
+
+internal sealed record PluginOperationBinding(string PluginId, string ProviderId, string Version, string InstanceId, long Revision)
+{
+    public string Scope => PluginId.ToUpperInvariant() + ":" + ProviderId.ToUpperInvariant() + ":" + InstanceId.ToUpperInvariant();
+}
+public enum PluginOperationState { Completed, Unknown, RetryLater, AttemptsExhausted }
+public sealed record PluginOperationOutcome<T>(PluginOperationState State, T? Receipt = default,
+    int Attempts = 0, DateTimeOffset? NextAttemptAt = null);
+
+/// <summary>
+/// Host-owned durable coordination. Callers must supply a previously authorized download
+/// source and opaque staging grant. These operations never grant access to a library,
+/// create resources, send real notifications, or execute proposed automation actions on their own.
+/// </summary>
+public sealed class PluginWorkflowRuntime
+{
+    private readonly PluginHost _host;
+    private readonly PluginWorkflowJournal _journal;
+    private readonly TimeProvider _time;
+    public PluginWorkflowRuntime(PluginHost host, TimeProvider? time = null)
+    {
+        _host = host;
+        _time = time ?? TimeProvider.System;
+        _journal = new PluginWorkflowJournal(host.Options.DataDirectory, _time);
+    }
+
+    private PluginDownloadProvider Downloader(string providerId) =>
+        _host.TryGetDownloadProvider(providerId, out var p) ? p : throw PluginErrors.Unavailable("Download provider is disabled or unavailable.");
+    private PluginNotificationProvider Notifier(string providerId) =>
+        _host.TryGetNotificationProvider(providerId, out var p) ? p : throw PluginErrors.Unavailable("Notification provider is disabled or unavailable.");
+    private PluginEventProvider Handler(string providerId) =>
+        _host.TryGetEventProvider(providerId, out var p) ? p : throw PluginErrors.Unavailable("Event provider is disabled or unavailable.");
+    private static void ValidateDownload(DownloadSubmitRequest request) =>
+        ExtraPluginProvider.Require(PluginDownloadProvider.ValidSubmit(request), "Invalid download request.");
+
+    public async Task<PluginOperationOutcome<DownloadSubmission>> SubmitDownloadAsync(string providerId, string instanceId,
+        DownloadSubmitRequest request, CancellationToken ct = default)
+    {
+        ValidateDownload(request);
+        ct.ThrowIfCancellationRequested();
+        var provider = Downloader(providerId);
+        var binding = provider.Binding(instanceId);
+        var claim = _journal.Claim("download-submit", binding, request.OperationId, PluginWorkflowJournal.Digest(request), 1);
+        if (!claim.Acquired) return claim.Row.ToOutcome<DownloadSubmission>();
+        try
+        {
+            var result = await provider.SubmitAsync(instanceId, request, ct, binding.Revision);
+            return _journal.Complete(claim.Row, result).ToOutcome<DownloadSubmission>();
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            // Acceptance may have reached the provider. Preserve the prior claim.
+            throw;
+        }
+        catch (PluginException) { return claim.Row.ToOutcome<DownloadSubmission>(); }
+    }
+
+    /// <summary>After restart, reconcile the same request by its original idempotency key, never by re-submitting.</summary>
+    public async Task<DownloadStatus> RecoverDownloadAsync(string providerId, string instanceId,
+        DownloadSubmitRequest request, CancellationToken ct = default)
+    {
+        ValidateDownload(request);
+        var provider = Downloader(providerId);
+        var binding = provider.Binding(instanceId);
+        var row = _journal.RequireRecord("download-submit", binding, request.OperationId, PluginWorkflowJournal.Digest(request));
+        var receipt = row.ToOutcome<DownloadSubmission>().Receipt;
+        var current = await provider.GetStatusAsync(instanceId, new(request.OperationId, receipt?.ExternalTaskId), ct, binding.Revision);
+        // Unknown/NotFound alone is not proof that a submission never happened.
+        if (receipt is null && current.ExternalTaskId is not null &&
+            current.State is not (DownloadState.Unknown or DownloadState.NotFound))
+            _journal.Complete(row, new DownloadSubmission(request.OperationId, current.ExternalTaskId));
+        return current;
+    }
+
+    public async Task<PluginOperationOutcome<DownloadStatus>> CancelDownloadAsync(string providerId, string instanceId,
+        DownloadSubmitRequest request, string cancellationId, CancellationToken ct = default)
+    {
+        ValidateDownload(request);
+        ExtraPluginProvider.Require(ExtraPluginProvider.Token(cancellationId), "Invalid cancellation identifier.");
+        ct.ThrowIfCancellationRequested();
+        var provider = Downloader(providerId);
+        var binding = provider.Binding(instanceId);
+        var original = _journal.RequireRecord("download-submit", binding, request.OperationId, PluginWorkflowJournal.Digest(request));
+        var submission = original.ToOutcome<DownloadSubmission>().Receipt ??
+            throw PluginErrors.Conflict("Reconcile the submitted download before cancellation.");
+        // Exactly one cancellation operation per download. A new request ID may not
+        // bypass an unknown prior attempt; query again before manual reconciliation.
+        var digest = PluginWorkflowJournal.Digest(new { cancellationId, Submission = submission });
+        var claim = _journal.Claim("download-cancel", binding, request.OperationId, digest, 1);
+        if (!claim.Acquired) return claim.Row.ToOutcome<DownloadStatus>();
+        try
+        {
+            var result = await provider.CancelAsync(instanceId, new(submission.OperationId, submission.ExternalTaskId), ct, binding.Revision);
+            if (result.State == DownloadState.Unknown) return claim.Row.ToOutcome<DownloadStatus>();
+            return _journal.Complete(claim.Row, result).ToOutcome<DownloadStatus>();
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (PluginException) { return claim.Row.ToOutcome<DownloadStatus>(); }
+    }
+
+    public async Task<Stream> OpenDownloadArtifactAsync(string providerId, string instanceId, DownloadSubmitRequest request,
+        DownloadArtifact artifact, long offset = 0, long? length = null, CancellationToken ct = default)
+    {
+        ValidateDownload(request);
+        var provider = Downloader(providerId);
+        var binding = provider.Binding(instanceId);
+        var original = _journal.RequireRecord("download-submit", binding, request.OperationId, PluginWorkflowJournal.Digest(request));
+        var receipt = original.ToOutcome<DownloadSubmission>().Receipt ??
+            throw PluginErrors.Conflict("Reconcile the submitted download before fetching artifacts.");
+        return await provider.OpenFetchAsync(instanceId, new(new(receipt.OperationId, receipt.ExternalTaskId), artifact, offset, length), ct, binding.Revision);
+    }
+
+    public async Task<PluginOperationOutcome<NotificationReceipt>> DeliverNotificationAsync(string providerId, string instanceId,
+        NotificationRequest request, CancellationToken ct = default)
+    {
+        ExtraPluginProvider.Require(PluginNotificationProvider.ValidMessage(request), "Invalid notification request.");
+        ct.ThrowIfCancellationRequested();
+        var provider = Notifier(providerId);
+        var binding = provider.Binding(instanceId);
+        var claim = _journal.Claim("notification", binding, request.MessageId, PluginWorkflowJournal.Digest(request), 3);
+        if (!claim.Acquired) return claim.Row.ToOutcome<NotificationReceipt>();
+        try
+        {
+            var receipt = await provider.SendAsync(instanceId, request, ct, binding.Revision);
+            return receipt.Delivery switch
+            {
+                NotificationDelivery.Delivered => _journal.Complete(claim.Row, receipt).ToOutcome<NotificationReceipt>(),
+                NotificationDelivery.DefinitelyNotDelivered => _journal.PlanRetry(claim.Row, receipt, Delay(claim.Row.Attempts, receipt.RetryAfter)).ToOutcome<NotificationReceipt>(),
+                _ => claim.Row.ToOutcome<NotificationReceipt>()
+            };
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (PluginException) { return claim.Row.ToOutcome<NotificationReceipt>(); }
+    }
+
+    private static TimeSpan Delay(int attempts, TimeSpan? min)
+    {
+        var backoff = TimeSpan.FromSeconds(Math.Pow(2, attempts));
+        return min is { } specified && specified > backoff ? specified : backoff;
+    }
+
+    /// <summary>Persist a business event after its owning transaction has committed.</summary>
+    public PluginEvent RecordEvent(PluginEvent @event) => _journal.RecordEvent(@event);
+    public PluginEvent? FindEvent(string eventId) => _journal.FindEvent(eventId);
+    public IReadOnlyList<PluginEvent> ListEvents(int limit = 100) => _journal.ListEvents(limit);
+
+    /// <summary>Durable delivery to one subscriber. Actions are merely proposals in its receipt, not executed here.</summary>
+    public async Task<PluginOperationOutcome<EventHandlerResult>> DeliverEventAsync(string providerId, string instanceId,
+        string eventId, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        var @event = _journal.FindEvent(eventId) ?? throw PluginErrors.NotFound("Event does not exist.");
+        var provider = Handler(providerId);
+        var binding = provider.Binding(instanceId);
+        var claim = _journal.Claim("event-delivery", binding, @event.EventId, PluginWorkflowJournal.Digest(@event), 3);
+        if (!claim.Acquired) return claim.Row.ToOutcome<EventHandlerResult>();
+        try
+        {
+            var result = await provider.HandleAsync(instanceId, @event, ct, binding.Revision);
+            return _journal.Complete(claim.Row, result).ToOutcome<EventHandlerResult>();
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (PluginException ex) when (ex.Retryable)
+        {
+            // Handler contract is pure action proposals. Only declared retryable
+            // failures are scheduled; unknown/cancelled attempts stay unresolved.
+            return _journal.PlanRetry<EventHandlerResult>(claim.Row, null, Delay(claim.Row.Attempts, ex.RetryAfter)).ToOutcome<EventHandlerResult>();
+        }
+        catch (PluginException) { return claim.Row.ToOutcome<EventHandlerResult>(); }
+    }
+}
+
+internal enum JournalStatus { Unknown, Completed, RetryLater, AttemptsExhausted }
+internal sealed record WorkflowRow(string Kind, PluginOperationBinding Binding, string Id, string Digest,
+    int MaxAttempts, int Attempts, string AttemptId, JournalStatus Status, DateTimeOffset UpdatedAt,
+    DateTimeOffset? NextAttemptAt = null, string? ReceiptJson = null)
+{
+    public PluginOperationOutcome<T> ToOutcome<T>()
+    {
+        T? receipt = default;
+        try
+        {
+            if (ReceiptJson is not null)
+                receipt = JsonSerializer.Deserialize<T>(ReceiptJson) ?? throw new JsonException("Missing receipt.");
+        }
+        catch (JsonException) { throw PluginErrors.Unavailable("Durable plugin receipt is invalid."); }
+        return new(Status switch { JournalStatus.Completed => PluginOperationState.Completed, JournalStatus.Unknown => PluginOperationState.Unknown, JournalStatus.RetryLater => PluginOperationState.RetryLater, _ => PluginOperationState.AttemptsExhausted }, receipt, Attempts, NextAttemptAt);
+    }
+}
+internal sealed record WorkflowClaim(WorkflowRow Row, bool Acquired);
+internal sealed record StoredPluginEvent(PluginEvent Event, string Digest, int Depth);
+
+/// <summary>
+/// One durable record per key, write-to-new-and-rename, disk flush before replacing.
+/// A separate cross-process file lock serializes journal transitions, never external calls.
+/// Unknown claims are never silently evicted or re-issued. Records contain digests and
+/// typed receipts only (not download URLs, plugin exceptions, free text or credentials).
+/// </summary>
+internal sealed class PluginWorkflowJournal(string dataDirectory, TimeProvider time)
+{
+    private const int MaxRecords = 50000, MaxRecordBytes = 1024 * 1024;
+    private readonly string _root = Path.GetFullPath(Path.Combine(dataDirectory, "workflow-journal"));
+    internal static string Digest<T>(T value) =>
+        Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(value)));
+    private static string HashKey(string key) => Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(key)));
+    private string OperationPath(string kind, PluginOperationBinding binding, string id) =>
+        Path.Combine(_root, "operations", HashKey(kind + "\n" + binding.Scope + "\n" + id) + ".json");
+    private string EventPath(string id) => Path.Combine(_root, "events", HashKey(id) + ".json");
+
+    private static void RequireDirectory(string dir)
+    {
+        Directory.CreateDirectory(dir);
+        if ((File.GetAttributes(dir) & FileAttributes.ReparsePoint) != 0)
+            throw PluginErrors.Unavailable("Plugin journal path is not trusted.");
+    }
+    private FileStream Gate()
+    {
+        RequireDirectory(_root);
+        RequireDirectory(Path.Combine(_root, "operations"));
+        RequireDirectory(Path.Combine(_root, "events"));
+        var path = Path.Combine(_root, "journal.lock");
+        if (File.Exists(path) && (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+            throw PluginErrors.Unavailable("Plugin journal lock is not trusted.");
+        for (var i = 0; i < 100; i++)
+        {
+            try { return new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); }
+            catch (IOException) when (i < 99) { Thread.Sleep(20); }
+        }
+        throw PluginErrors.Unavailable("Plugin journal is busy.");
+    }
+
+    private static T? Read<T>(string path) where T : class
+    {
+        if (!File.Exists(path)) return null;
+        try
+        {
+            var info = new FileInfo(path);
+            if (info.Length <= 0 || info.Length > MaxRecordBytes || (info.Attributes & FileAttributes.ReparsePoint) != 0)
+                throw new JsonException("Invalid journal record.");
+            return JsonSerializer.Deserialize<T>(File.ReadAllBytes(path)) ?? throw new JsonException("Invalid journal record.");
+        }
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
+        { throw PluginErrors.Unavailable("Plugin journal record is unreadable; original record retained."); }
+    }
+
+    private static void Write<T>(string path, T doc)
+    {
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(doc);
+        if (bytes.Length > MaxRecordBytes) throw PluginErrors.InvalidRequest("Plugin journal record exceeds limit.");
+        if (!File.Exists(path) && Directory.EnumerateFiles(Path.GetDirectoryName(path)!, "*.json").Take(MaxRecords).Count() >= MaxRecords)
+            throw PluginErrors.Unavailable("Plugin journal capacity reached; no previous receipts are evicted.");
+        var temp = path + ".tmp-" + Guid.NewGuid().ToString("N");
+        try
+        {
+            using (var writer = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 16384, FileOptions.WriteThrough))
+            {
+                writer.Write(bytes);
+                writer.Flush(flushToDisk: true);
+            }
+            File.Move(temp, path, overwrite: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        { throw PluginErrors.Unavailable("Plugin journal record could not be committed."); }
+        finally { if (File.Exists(temp)) { try { File.Delete(temp); } catch (IOException) { } catch (UnauthorizedAccessException) { } } }
+    }
+
+    private static WorkflowRow? ReadRow(string path, string kind, PluginOperationBinding binding, string id, string digest)
+    {
+        var row = Read<WorkflowRow>(path);
+        if (row is null) return null;
+        if (row.Kind != kind || row.Id != id || row.Digest != digest || row.Binding != binding)
+            throw PluginErrors.Conflict("Plugin operation identity, request, version or configuration changed.");
+        if (row.MaxAttempts is < 1 or > 3 || row.Attempts < 1 || row.Attempts > row.MaxAttempts ||
+            !Guid.TryParseExact(row.AttemptId, "N", out _) || !Enum.IsDefined(row.Status) ||
+            row.Status == JournalStatus.Completed && string.IsNullOrEmpty(row.ReceiptJson) ||
+            row.Status == JournalStatus.RetryLater && row.NextAttemptAt is null ||
+            row.Status != JournalStatus.RetryLater && row.NextAttemptAt is not null)
+            throw PluginErrors.Unavailable("Durable plugin operation is invalid.");
+        return row;
+    }
+
+    internal WorkflowClaim Claim(string kind, PluginOperationBinding binding, string id, string digest, int attempts)
+    {
+        using var gate = Gate();
+        var path = OperationPath(kind, binding, id);
+        var previous = ReadRow(path, kind, binding, id, digest);
+        if (previous is not null && (previous.MaxAttempts != attempts))
+            throw PluginErrors.Conflict("Plugin attempt policy changed.");
+        var now = time.GetUtcNow();
+        if (previous is not null && (previous.Status != JournalStatus.RetryLater || previous.NextAttemptAt > now))
+            return new(previous, false);
+        var row = new WorkflowRow(kind, binding, id, digest, attempts, previous is null ? 1 : previous.Attempts + 1,
+            Guid.NewGuid().ToString("N"), JournalStatus.Unknown, now);
+        if (row.Attempts > attempts) throw PluginErrors.Unavailable("Plugin attempts exhausted.");
+        Write(path, row);
+        return new(row, true);
+    }
+
+    internal WorkflowRow RequireRecord(string kind, PluginOperationBinding binding, string id, string digest)
+    {
+        using var gate = Gate();
+        return ReadRow(OperationPath(kind, binding, id), kind, binding, id, digest) ??
+            throw PluginErrors.NotFound("Plugin operation was not recorded.");
+    }
+    internal WorkflowRow Complete<T>(WorkflowRow attempt, T result)
+    {
+        using var gate = Gate();
+        var path = OperationPath(attempt.Kind, attempt.Binding, attempt.Id);
+        var current = ReadRow(path, attempt.Kind, attempt.Binding, attempt.Id, attempt.Digest)
+            ?? throw PluginErrors.Unavailable("Plugin operation record disappeared.");
+        var receipt = JsonSerializer.Serialize(result);
+        if (current.Status == JournalStatus.Completed && current.ReceiptJson == receipt) return current;
+        if (current.Status != JournalStatus.Unknown || current.AttemptId != attempt.AttemptId)
+            throw PluginErrors.Conflict("Plugin operation receipt conflicts with a recorded attempt.");
+        var finished = current with { Status = JournalStatus.Completed, UpdatedAt = time.GetUtcNow(), ReceiptJson = receipt };
+        Write(path, finished);
+        return finished;
+    }
+
+    internal WorkflowRow PlanRetry<T>(WorkflowRow attempt, T? receipt, TimeSpan delay)
+    {
+        using var gate = Gate();
+        var path = OperationPath(attempt.Kind, attempt.Binding, attempt.Id);
+        var current = ReadRow(path, attempt.Kind, attempt.Binding, attempt.Id, attempt.Digest)
+            ?? throw PluginErrors.Unavailable("Plugin operation record disappeared.");
+        if (current.Status != JournalStatus.Unknown || current.AttemptId != attempt.AttemptId)
+            throw PluginErrors.Conflict("Plugin retry conflicted with a recorded attempt.");
+        var now = time.GetUtcNow();
+        var exhausted = current.Attempts >= current.MaxAttempts;
+        var next = current with { Status = exhausted ? JournalStatus.AttemptsExhausted : JournalStatus.RetryLater,
+            UpdatedAt = now, NextAttemptAt = exhausted ? null : now + delay,
+            ReceiptJson = receipt is null ? null : JsonSerializer.Serialize(receipt) };
+        Write(path, next);
+        return next;
+    }
+
+    private StoredPluginEvent? ReadEvent(string id)
+    {
+        var row = Read<StoredPluginEvent>(EventPath(id));
+        if (row is not null && (row.Event.EventId != id || !PluginEventProvider.ValidEvent(row.Event) ||
+            row.Digest != Digest(row.Event) || row.Depth is < 0 or > 8))
+            throw PluginErrors.Unavailable("Plugin event record is invalid.");
+        return row;
+    }
+
+    internal PluginEvent RecordEvent(PluginEvent @event)
+    {
+        ExtraPluginProvider.Require(PluginEventProvider.ValidEvent(@event), "Invalid event envelope.");
+        using var gate = Gate();
+        var digest = Digest(@event);
+        var previous = ReadEvent(@event.EventId);
+        if (previous is not null)
+        {
+            if (previous.Digest != digest) throw PluginErrors.Conflict("Event identity was reused with different content.");
+            return previous.Event;
+        }
+        var depth = 0;
+        var cursor = @event.CausationId;
+        var seen = new HashSet<string>(StringComparer.Ordinal) { @event.EventId };
+        while (cursor is not null)
+        {
+            if (!seen.Add(cursor) || ++depth > 8) throw PluginErrors.Conflict("Automation causation cycle or depth limit.");
+            var parent = ReadEvent(cursor) ?? throw PluginErrors.Conflict("Automation causation is not durable.");
+            if (parent.Event.CorrelationId != @event.CorrelationId || parent.Event.OccurredAt > @event.OccurredAt ||
+                parent.Event.Type == @event.Type && parent.Event.ResourceId == @event.ResourceId &&
+                parent.Event.WorkId == @event.WorkId && parent.Event.Revision == @event.Revision)
+                throw PluginErrors.Conflict("Automation causation does not match, or repeats the same action subject.");
+            cursor = parent.Event.CausationId;
+        }
+        Write(EventPath(@event.EventId), new StoredPluginEvent(@event, digest, depth));
+        return @event;
+    }
+
+    internal PluginEvent? FindEvent(string id)
+    {
+        ExtraPluginProvider.Require(ExtraPluginProvider.Token(id), "Invalid event identity.");
+        using var gate = Gate();
+        return ReadEvent(id)?.Event;
+    }
+
+    internal IReadOnlyList<PluginEvent> ListEvents(int limit)
+    {
+        ExtraPluginProvider.Require(limit is > 0 and <= 500, "Invalid event page limit.");
+        using var gate = Gate();
+        var rows = Directory.EnumerateFiles(Path.Combine(_root, "events"), "*.json")
+            .Select(p => Read<StoredPluginEvent>(p) ?? throw PluginErrors.Unavailable("Plugin event record disappeared."))
+            .Select(x => ReadEvent(x.Event.EventId)?.Event ?? throw PluginErrors.Unavailable("Plugin event record disappeared."));
+        return rows.OrderBy(e => e.OccurredAt).ThenBy(e => e.EventId, StringComparer.Ordinal).Take(limit).ToArray();
+    }
+}
