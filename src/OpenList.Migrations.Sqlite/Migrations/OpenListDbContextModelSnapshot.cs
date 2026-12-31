@@ -1353,6 +1353,31 @@ namespace OpenList.Migrations.Sqlite.Migrations
                     b.ToTable("x_media_content_sidecar_manifests", (string)null);
                 });
 
+            modelBuilder.Entity("OpenList.Media.Domain.MediaContentSpriteManifest", b =>
+                {
+                    b.Property<long>("LibraryId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("EvidenceDigest")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("EvidenceJson")
+                        .IsRequired()
+                        .HasMaxLength(1048576)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("PublicationId")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("LibraryId");
+
+                    b.ToTable("x_media_content_sprite_manifests", (string)null);
+                });
+
             modelBuilder.Entity("OpenList.Media.Domain.MediaDecision", b =>
                 {
                     b.Property<long>("Id")
@@ -3280,6 +3305,15 @@ namespace OpenList.Migrations.Sqlite.Migrations
                     b.HasOne("OpenList.Media.Domain.MediaContentPublication", null)
                         .WithOne()
                         .HasForeignKey("OpenList.Media.Domain.MediaContentSidecarManifest", "LibraryId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("OpenList.Media.Domain.MediaContentSpriteManifest", b =>
+                {
+                    b.HasOne("OpenList.Media.Domain.MediaContentPublication", null)
+                        .WithOne()
+                        .HasForeignKey("OpenList.Media.Domain.MediaContentSpriteManifest", "LibraryId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });

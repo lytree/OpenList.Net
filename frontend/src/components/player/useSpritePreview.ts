@@ -1,20 +1,34 @@
 import { mediaSpriteMeta, mediaSpriteUrl, type MediaSpriteMeta } from "~/api/media"
 import { formatClock } from "./playbackSource"
+import { getToken } from "~/api/client"
 
 export function useSpritePreview(
   host: () => HTMLElement | null,
   duration: () => number,
   itemId: () => number,
   fileId: () => number,
+  restricted: () => boolean = () => false,
+  publishedAvailable: () => boolean = () => false,
 ) {
   let meta: MediaSpriteMeta | null = null
   let requested = false
+  let protectedBlob = ""
+  let protectedToken = ""
+  let generation = 0
+  let abort: AbortController | undefined
   let el: HTMLDivElement | null = null
   let control: HTMLElement | null = null
   let move: ((event: MouseEvent) => void) | null = null
   let leave: (() => void) | null = null
+  let lastHover: MouseEvent | null = null
 
   function dispose() {
+    generation++
+    abort?.abort()
+    abort = undefined
+    if (protectedBlob) URL.revokeObjectURL(protectedBlob)
+    protectedBlob = ""
+    protectedToken = ""
     if (control && move) control.removeEventListener("mousemove", move)
     if (control && leave) control.removeEventListener("mouseleave", leave)
     el?.remove()
@@ -22,9 +36,16 @@ export function useSpritePreview(
     control = null
     move = null
     leave = null
+    lastHover = null
   }
 
   function paint(event: MouseEvent) {
+    if (restricted() && protectedBlob && protectedToken !== getToken()) {
+      reset()
+      ensure()
+      return
+    }
+    if (restricted() && publishedAvailable() && !requested) void load(true)
     const owner = control
     const tip = el
     if (!owner || !tip) return
@@ -42,13 +63,17 @@ export function useSpritePreview(
     const current = meta
     if (current) {
       const cells = current.columns * current.rows
-      const index = Math.min(cells - 1, Math.max(0, Math.floor(ratio * cells)))
+      // A short protected video may populate fewer than all 100 cells.
+      // Use the actual extraction interval instead of stretching blank cells.
+      const slot = restricted() ? ratio * total / current.interval_seconds : ratio * cells
+      const index = Math.min(cells - 1, Math.max(0, Math.floor(slot)))
       const col = index % current.columns
       const row = Math.floor(index / current.columns)
       tip.classList.remove("is-time-only")
       tip.style.setProperty("--ol-sprite-w", `${current.frame_width}px`)
       tip.style.setProperty("--ol-sprite-h", `${current.frame_height}px`)
-      tip.style.backgroundImage = `url(${mediaSpriteUrl(itemId(), fileId())})`
+      const imageUrl = restricted() ? protectedBlob : mediaSpriteUrl(itemId(), fileId())
+      tip.style.backgroundImage = imageUrl ? `url(${imageUrl})` : ""
       tip.style.backgroundSize = `${current.frame_width * current.columns}px ${current.frame_height * current.rows}px`
       tip.style.backgroundPosition = `-${col * current.frame_width}px -${row * current.frame_height}px`
     } else {
@@ -86,22 +111,84 @@ export function useSpritePreview(
 
     el = tip
     control = owner
-    move = (event) => paint(event)
+    move = (event) => { lastHover = event; paint(event) }
     leave = () => {
+      lastHover = null
       if (el) el.hidden = true
+      // Do not retain a released authorization between protected hover sessions.
+      if (restricted()) {
+        generation++
+        abort?.abort()
+        abort = undefined
+        if (protectedBlob) URL.revokeObjectURL(protectedBlob)
+        protectedBlob = ""
+        protectedToken = ""
+        meta = null
+        requested = false
+        el?.style.removeProperty("background-image")
+      }
     }
     owner.addEventListener("mousemove", move)
     owner.addEventListener("mouseleave", leave)
   }
 
-  async function load() {
-    const id = itemId()
-    if (requested || !id) return
+  async function load(hover = false) {
+    const id = itemId(), fid = fileId()
+    const protectedSource = restricted()
+    if (requested || !id || protectedSource && (!hover || !fid || !publishedAvailable())) return
     requested = true
-    const fid = fileId()
-    const resp = await mediaSpriteMeta(id, fid)
-    if (id !== itemId() || fid !== fileId()) return
-    if (resp.code === 200 && resp.data) meta = resp.data
+    const request = ++generation
+    if (!protectedSource) {
+      const resp = await mediaSpriteMeta(id, fid).catch(() => null)
+      if (request !== generation || id !== itemId() || fid !== fileId() || restricted()) return
+      if (resp?.code === 200 && resp.data) meta = resp.data
+      return
+    }
+    const controller = abort = new AbortController()
+    const token = getToken()
+    const current = () => request === generation && restricted() && publishedAvailable() &&
+      id === itemId() && fid === fileId() && token === getToken()
+    const path = "/api/media/items/" + id + "/sprite?file_id=" + fid
+    const options: RequestInit = { redirect: "error", cache: "no-store", signal: controller.signal,
+      headers: token ? { Authorization: token } : {} }
+    try {
+      // A protected hover needs a single authorized binary response; layout
+      // metadata travels in its headers, avoiding a second expensive decode.
+      const image = await fetch(path, options)
+      if (!current() || !image.ok || !image.headers.get("content-type")?.toLowerCase().startsWith("image/jpeg")) return
+      const m: MediaSpriteMeta = {
+        url: path,
+        columns: Number(image.headers.get("x-sprite-columns")),
+        rows: Number(image.headers.get("x-sprite-rows")),
+        frame_width: Number(image.headers.get("x-sprite-frame-width")),
+        frame_height: Number(image.headers.get("x-sprite-frame-height")),
+        interval_seconds: Number(image.headers.get("x-sprite-interval-seconds")),
+      }
+      if (m.columns !== 10 || m.rows !== 10 || m.frame_width !== 160 || m.frame_height !== 90 ||
+          !Number.isFinite(m.interval_seconds) || m.interval_seconds <= 0) return
+      const length = Number(image.headers.get("content-length"))
+      if (Number.isFinite(length) && length > 4 * 1024 * 1024) return
+      const reader = image.body?.getReader()
+      if (!reader) return
+      const chunks: Uint8Array<ArrayBuffer>[] = []
+      let size = 0
+      try {
+        while (true) {
+          const { done, value } = await reader.read()
+          if (done) break
+          size += value.length
+          if (!current() || size > 4 * 1024 * 1024) { await reader.cancel(); return }
+          chunks.push(new Uint8Array(value))
+        }
+      } finally { reader.releaseLock() }
+      if (!current() || size < 5) return
+      protectedBlob = URL.createObjectURL(new Blob(chunks, { type: "image/jpeg" }))
+      protectedToken = token
+      meta = m
+      if (lastHover) paint(lastHover)
+    } catch {
+      // Protected preview failure falls back to time-only, not the old path.
+    }
   }
 
   /** 换集 / 换文件：拆掉旧浮层并允许按新 itemId/fileId 重新拉元数据。 */

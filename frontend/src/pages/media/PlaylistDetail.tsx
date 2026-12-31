@@ -485,6 +485,7 @@ export default defineComponent({
               nextLabel={nextLabel.value}
               externalPlayers={externalPlayers.value}
               restrictedSource={mediaTrackPolicy(active).restricted}
+              publishedSpriteAvailable={active.content_protected === true && activeFile?.published_sprite_available === true}
               onSourceError={clearTracks}
               startAt={startAt.value}
               autoplay={true}

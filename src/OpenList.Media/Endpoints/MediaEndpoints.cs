@@ -72,7 +72,7 @@ public static class MediaEndpoints
         var get=HttpMethods.IsGet(request.Method)||HttpMethods.IsHead(request.Method);
         return get&&(path is "/api/media/items" or "/api/media/libraries" or "/api/media/home" or
             "/api/media/stats" or "/api/media/facets" or "/api/media/search" ||
-            System.Text.RegularExpressions.Regex.IsMatch(path,@"^/api/media/(?:items/[0-9]+(?:/files|/stream|/image|/(?:subtitles|danmaku)(?:/raw)?)?|libraries/[0-9]+)$"))||
+            System.Text.RegularExpressions.Regex.IsMatch(path,@"^/api/media/(?:items/[0-9]+(?:/files|/stream|/image|/sprite|/(?:subtitles|danmaku)(?:/raw)?)?|libraries/[0-9]+)$"))||
             HttpMethods.IsPost(request.Method)&&path=="/api/media/items/query";
     }
 
@@ -205,7 +205,7 @@ public static class MediaEndpoints
                 if(db?.FilterContentDisplay==true)
                 {
                     read|=IsAuditedPersonalRead(http.Request)||IsAuditedAssociationRead(http.Request)||
-                        get&&System.Text.RegularExpressions.Regex.IsMatch(route,@"^/api/media/items/[0-9]+/(?:image|(?:subtitles|danmaku)(?:/raw)?)$");
+                        get&&System.Text.RegularExpressions.Regex.IsMatch(route,@"^/api/media/items/[0-9]+/(?:image|sprite|(?:subtitles|danmaku)(?:/raw)?)$");
                     personalWrite|=IsAuditedPersonalWrite(http.Request);
                 }
                 var mount = http.RequestServices.GetService<MountService>();

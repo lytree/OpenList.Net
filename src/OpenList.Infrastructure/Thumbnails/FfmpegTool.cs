@@ -337,6 +337,63 @@ public sealed class FfmpegProcessRunner : IDisposable
         }
     }
 
+    /// <summary>Decode an already authorized bounded byte snapshot via stdin.
+    /// Callers pin the demuxer and protocol whitelist; no file or URL is supplied.</summary>
+    public async Task<byte[]?> RunBoundedPipeAsync(string exe,IReadOnlyList<string> args,byte[] input,int maxOutputBytes,
+        TimeSpan timeout,CancellationToken ct)
+    {
+        if(input.Length==0||maxOutputBytes<=0)return null;
+        var start=new ProcessStartInfo(exe){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,
+            RedirectStandardOutput=true,RedirectStandardError=true};
+        foreach(var arg in args)start.ArgumentList.Add(arg);
+        using var process=new Process{StartInfo=start};
+        try{if(!process.Start())return null;}
+        catch{return null;}
+        _running[process.Id]=process;
+        using var deadline=CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(timeout);
+        using var registration=deadline.Token.Register(()=>KillTree(process));
+        try
+        {
+            async Task WriteInput()
+            {
+                try
+                {
+                    await process.StandardInput.BaseStream.WriteAsync(input,deadline.Token);
+                    process.StandardInput.Close();
+                }
+                catch{KillTree(process);throw;}
+            }
+            async Task<byte[]> ReadOutput()
+            {
+                try
+                {
+                    using var ms=new MemoryStream();
+                    byte[] buffer=new byte[32*1024];
+                    int n;
+                    while((n=await process.StandardOutput.BaseStream.ReadAsync(buffer,deadline.Token))!=0)
+                    {
+                        if(ms.Length+n>maxOutputBytes)throw new IOException("pipe output exceeds budget");
+                        ms.Write(buffer,0,n);
+                    }
+                    return ms.ToArray();
+                }
+                catch{KillTree(process);throw;}
+            }
+            var write=WriteInput();var read=ReadOutput();
+            var drain=process.StandardError.BaseStream.CopyToAsync(Stream.Null,deadline.Token);
+            var wait=process.WaitForExitAsync(deadline.Token);
+            await Task.WhenAll(write,read,drain,wait);
+            return !deadline.IsCancellationRequested&&process.ExitCode==0?await read:null;
+        }
+        catch(Exception ex) when(ex is not OutOfMemoryException){return null;}
+        finally
+        {
+            KillTree(process);
+            _running.TryRemove(process.Id,out _);
+        }
+    }
+
     internal static void KillTree(Process process)
     {
         try

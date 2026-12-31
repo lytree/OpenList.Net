@@ -26,6 +26,7 @@ export default defineComponent({
     preview: Boolean,
     // Attached-root catalog playback is site-local and source read-only.
     restrictedSource: Boolean,
+    publishedSpriteAvailable: Boolean,
     refreshSource: Function as PropType<(seconds: number) => Promise<boolean | void>>,
     toolbarTarget: Object as PropType<HTMLElement>,
     rotateTarget: Object as PropType<HTMLElement>,
@@ -470,6 +471,7 @@ export default defineComponent({
             <VideoJsStage
               src={props.src}
               restrictedSource={props.restrictedSource}
+              publishedSpriteAvailable={props.publishedSpriteAvailable}
               refreshSource={props.refreshSource}
               startAt={props.startAt}
               autoplay={props.autoplay}

@@ -57,6 +57,7 @@ export default defineComponent({
   props: {
     src: { type: String, required: true },
     restrictedSource: Boolean,
+    publishedSpriteAvailable: Boolean,
     poster: { type: String, default: "" },
     /** 起播位置（秒），来自条目的 `progress_seconds`。只消费一次。 */
     startAt: { type: Number, default: 0 },
@@ -475,6 +476,7 @@ export default defineComponent({
             if (seq !== switchSeq) return
             if (refreshed === false) {
               failure.value = { code, qualityId: context.qualityId }
+              if (props.restrictedSource) sprite.reset()
               emit("error", code, fallbackActions(context.qualityId))
               return
             }
@@ -509,6 +511,7 @@ export default defineComponent({
       // 重试预算已用完，所有自动降级都失败：记录明确原因与仍可手动换用的备选方式。
       attemptUsed.value = context.attempt
       failure.value = { code, qualityId: context.qualityId }
+      if (props.restrictedSource) sprite.reset()
       emit("error", code, fallbackActions(context.qualityId))
     }
 
@@ -708,7 +711,8 @@ export default defineComponent({
       return Number.isFinite(value) && value > 0 ? value : 0
     }
 
-    const sprite = useSpritePreview(() => hostRef.value, durationOf, () => props.restrictedSource ? 0 : props.itemId, () => props.restrictedSource ? 0 : props.fileId)
+    const sprite = useSpritePreview(() => hostRef.value, durationOf,
+      () => props.itemId, () => props.fileId, () => props.restrictedSource, () => props.publishedSpriteAvailable)
     // ---- 画面旋转 ----
     function applyRotation() {
       const root = hostRef.value
@@ -1014,6 +1018,10 @@ export default defineComponent({
     watch(
       [() => props.src, () => props.filePath],
       ([, path], [, oldPath]) => {
+        if (props.restrictedSource) {
+          sprite.reset()
+          sprite.ensure()
+        }
         if (path && path === oldPath && active.qualityId === "original" && active.seq === switchSeq) {
           active = { ...active, seq: ++switchSeq }
           hlsSource = props.src
@@ -1061,7 +1069,7 @@ export default defineComponent({
     )
 
     watch(
-      () => [props.itemId, props.fileId],
+      () => [props.itemId, props.fileId, props.restrictedSource, props.publishedSpriteAvailable],
       () => {
         sprite.reset()
         sprite.ensure()

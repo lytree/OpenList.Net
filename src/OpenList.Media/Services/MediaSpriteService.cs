@@ -9,6 +9,7 @@ using OpenList.Core.Interfaces;
 using OpenList.Infrastructure.Services;
 using OpenList.Infrastructure.Thumbnails;
 using OpenList.Vfs;
+using SkiaSharp;
 
 namespace OpenList.Media.Services;
 
@@ -154,6 +155,49 @@ public sealed class MediaSpriteService
             if (lazy.IsValueCreated && lazy.Value.IsCompleted)
                 _inflight.TryRemove(new KeyValuePair<string, Lazy<Task<SpriteResult>>>(key, lazy));
         }
+    }
+
+    // Separate experimental path: exact immutable, fast-start MP4 bytes from
+    // a verified publication, never the legacy path/URL or shared cache.
+    internal async Task<SpriteResult> GetPublishedAsync(byte[] snapshot,int durationSeconds,CancellationToken ct)
+    {
+        var options=await ReadOptionsAsync(ct);
+        if(!options.Enabled||!options.VideoEnabled)return SpriteResult.Unsupported("disabled");
+        if(snapshot.Length is <=0 or >32*1024*1024||durationSeconds is <=0 or >1800)
+            return SpriteResult.Unsupported("bounded-source");
+        var ffmpeg=await _ffmpeg.ResolveAsync(options.FfmpegPath,ct);
+        if(ffmpeg==null)return SpriteResult.Failed("ffmpeg-unavailable");
+        var interval=Math.Max(0.1,durationSeconds/(double)(GridSize*GridSize));
+        var data=await _runner.RunBoundedPipeAsync(ffmpeg.Executable,BuildPublishedArguments(interval),snapshot,
+            4*1024*1024,TimeSpan.FromSeconds(30),ct);
+        if(data==null||data.Length<5||!data.AsSpan().StartsWith(new byte[]{255,216,255})||
+            !data.AsSpan().EndsWith(new byte[]{255,217}))return SpriteResult.Failed("decode-failed");
+        using var skData=SKData.CreateCopy(data);
+        using var codec=SKCodec.Create(skData);
+        if(codec==null||codec.EncodedFormat!=SKEncodedImageFormat.Jpeg||
+            codec.Info.Width!=GridSize*FrameWidth||codec.Info.Height!=GridSize*FrameHeight)
+            return SpriteResult.Failed("invalid-raster");
+        if(codec.FrameCount>1)return SpriteResult.Failed("invalid-raster");
+        var info=new SKImageInfo(codec.Info.Width,codec.Info.Height,SKColorType.Bgra8888,SKAlphaType.Premul);
+        using var bitmap=new SKBitmap(info);
+        if(bitmap.GetPixels()==IntPtr.Zero||codec.GetPixels(info,bitmap.GetPixels())!=SKCodecResult.Success)
+            return SpriteResult.Failed("invalid-raster");
+        return SpriteResult.Ok(data,new(GridSize,GridSize,FrameWidth,FrameHeight,interval),false);
+    }
+
+    internal static List<string> BuildPublishedArguments(double intervalSeconds)
+    {
+        var fps=(1d/intervalSeconds).ToString("0.######",CultureInfo.InvariantCulture);
+        var filter=string.Create(CultureInfo.InvariantCulture,
+            $"fps={fps},scale={FrameWidth}:{FrameHeight}:force_original_aspect_ratio=decrease:flags=lanczos,"+
+            $"pad={FrameWidth}:{FrameHeight}:(ow-iw)/2:(oh-ih)/2,tile={GridSize}x{GridSize}");
+        // Pipe is the only permitted protocol; MOV references and absolute
+        // references are disabled, no playlist/auto detection or network input.
+        return ["-hide_banner","-nostdin","-loglevel","error","-protocol_whitelist","pipe",
+            "-f","mov","-enable_drefs","0","-use_absolute_path","0","-max_alloc","67108864",
+            "-threads","1","-max_pixels","16777216","-i","pipe:0","-map","0:v:0","-an","-sn","-dn",
+            "-filter_threads","1","-vf",filter,"-frames:v","1","-threads","1","-q:v","5",
+            "-f","image2pipe","-vcodec","mjpeg","pipe:1"];
     }
 
     // ---- 生成 ----

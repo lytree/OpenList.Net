@@ -182,6 +182,8 @@ public sealed class MediaFile
     public int? Season { get; set; }
     [NotMapped, JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public int? Episode { get; set; }
+    [NotMapped, JsonPropertyName("published_sprite_available"), JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public bool? PublishedSpriteAvailable { get; set; }
     public MediaAvailability Availability { get; set; }
     public DateTimeOffset? MissingSince { get; set; }
     [JsonIgnore] public string? LastVerifiedRunId { get; set; }

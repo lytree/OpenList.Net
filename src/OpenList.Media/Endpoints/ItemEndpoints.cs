@@ -336,6 +336,17 @@ internal static class ItemEndpoints
             var file = requested.Count == 0 ? files.Data[0] :
                 long.TryParse(requested, out var fileId) ? files.Data.FirstOrDefault(f => f.Id == fileId) : null;
             if (file is null) return Results.NotFound();
+            var db=ctx.RequestServices.GetRequiredService<OpenListDbContext>();
+            if(db.FilterContentDisplay)
+            {
+                // An isolated mixed legacy catalog must not enable a legacy
+                // path-based decoder through the newly allowlisted route.
+                if(!db.ContentProtectedLibraries.Contains(item.Data.LibraryId)||requested.Count!=1||
+                    !long.TryParse(requested,out var exactId)||exactId!=file.Id)
+                    return Results.NotFound();
+                return await LibraryRootDraftEndpoints.ServePublishedSpriteAsync(id,item.Data.LibraryId,file.Id,db,
+                    ctx.RequestServices.GetRequiredService<MountService>(),sprites,ctx);
+            }
             var result = await sprites.GetAsync(file.Path, file.DurationSeconds, ctx.RequestAborted);
 
             if (result.Status == SpriteStatus.Ok && result.Data is not null && result.Meta is not null)
