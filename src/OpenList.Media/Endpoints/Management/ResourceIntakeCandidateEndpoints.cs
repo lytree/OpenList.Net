@@ -50,12 +50,13 @@ internal static partial class ResourceGraphManagementEndpoints
                 return Fail("resource_graph_unauthorized", 403);
             return Success(new { enabled = Enabled(http) && OperatingSystem.IsWindows(),
                 origins = new[] { "scan_preview", "manual_selection", "completed_download" },
-                schedulerHook = false, downloadHook = false, readOnly = true, associationAllowed = false, queueAllowed = Enabled(http) && OperatingSystem.IsWindows() });
+                schedulerHook = false, downloadHook = false, readOnly = true, associationAllowed = false, queueAllowed = Enabled(http) && OperatingSystem.IsWindows(), decisionAllowed = Enabled(http) && OperatingSystem.IsWindows() });
         });
         group.MapGet("/libraries/{id:long}/completed-downloads", IntakeCompletedDownloadsAsync);
         group.MapPost("/libraries/{id:long}/preview", IntakeCandidatePreviewAsync);
         group.MapPost("/libraries/{id:long}/review", IntakeCandidateReviewAsync);
         MapIntakeQueue(group);
+        MapIntakeDecisions(group);
     }
 
 

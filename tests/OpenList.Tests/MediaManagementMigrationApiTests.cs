@@ -313,10 +313,10 @@ public class MediaManagementMigrationApiTests
                 .Select(method => (Path: "/" + (route.RoutePattern.RawText ?? "").TrimStart('/'), Method: method, Route: route)))
             .ToArray();
         var canonical = endpoints.Where(e => e.Path.StartsWith("/api/media/manage/", StringComparison.Ordinal)).ToArray();
-        // 179 administrator routes (including 14 gated resource graph/intake endpoints); optional protocol registration adds two deliberately account-scoped pairing actions. Runtime protected playback gates stay disabled.
+        // 182 administrator routes (including 17 gated resource graph/intake endpoints); optional protocol registration adds two deliberately account-scoped pairing actions. Runtime protected playback gates stay disabled.
         const string pairing = "/api/media/manage/client/jellyfin/protected/pair/";
         var consumerPairing = canonical.Where(e => e.Path.StartsWith(pairing, StringComparison.Ordinal)).ToArray();
-        await Assert.That(canonical.Length).IsEqualTo(jellyfinRegistered ? 181 : 179);
+        await Assert.That(canonical.Length).IsEqualTo(jellyfinRegistered ? 184 : 182);
         await Assert.That(consumerPairing.Length).IsEqualTo(jellyfinRegistered ? 2 : 0);
         const string graph = "/api/media/manage/works/{id:long}/resource-graph";
         const string intake = "/api/media/manage/resource-intake";
@@ -328,7 +328,9 @@ public class MediaManagementMigrationApiTests
             (graph + "/ownership/transfer/preview", "POST"), (graph + "/ownership/transfer/confirm", "POST"),
             (intake + "/status", "GET"), (intake + "/libraries/{id:long}/completed-downloads", "GET"),
             (intake + "/libraries/{id:long}/preview", "POST"), (intake + "/libraries/{id:long}/review", "POST"),
-            (intake + "/libraries/{id:long}/queue", "GET"), (intake + "/libraries/{id:long}/queue/enqueue", "POST")
+            (intake + "/libraries/{id:long}/queue", "GET"), (intake + "/libraries/{id:long}/queue/enqueue", "POST"),
+            (intake + "/libraries/{id:long}/queue/{queueId:long}/targets", "GET"),
+            (intake + "/libraries/{id:long}/queue/decision/preview", "POST"), (intake + "/libraries/{id:long}/queue/decision/confirm", "POST")
         };
         var graphRoutes = canonical.Where(e => e.Path.StartsWith(graph, StringComparison.Ordinal) ||
             e.Path.StartsWith(intake + "/", StringComparison.Ordinal)).ToArray();

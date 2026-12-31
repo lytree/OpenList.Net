@@ -261,6 +261,41 @@ public sealed class ResourceWorkGraphTests
         }
     }
 
+    [Test]
+    public async Task Joined_Intake_Association_Rolls_Back_And_Commits_Queue_And_Explicit_Unit_Together()
+    {
+        await using var fixture=await Fixture.CreateAsync();long itemId,fileId,libId,storageId,queueId;string identity;
+        await using(var db=fixture.Open())
+        {
+            await db.Database.MigrateAsync();var storage=new Storage {MountPath="/fixture",Driver="Local",Addition="{}",CreatedAt=Now,UpdatedAt=Now,Modified=Now};
+            var library=new MediaLibrary {Name="QA",Path="/fixture/qa",Type=MediaLibraryType.Mixed,CreatedAt=Now,UpdatedAt=Now};db.AddRange(storage,library);await db.SaveChangesAsync();libId=library.Id;storageId=storage.Id;identity=MountService.ConfiguredIdentity(storageId,storage.MountPath,storage.Driver,storage.Addition);
+            var item=new MediaItem {LibraryId=libId,DirectoryPath="/fixture/qa/tv",Type=MediaLibraryType.TvShow,Title="Synthetic TV",Revision=7,CreatedAt=Now,UpdatedAt=Now};db.Add(item);await db.SaveChangesAsync();itemId=item.Id;
+            var file=new MediaFile {ItemId=itemId,Path="/fixture/qa/tv/e1.mp4",Size=4,Revision=2,Availability=MediaAvailability.Available,CreatedAt=Now};db.Add(file);
+            var queue=new ResourceIntakeQueueEntry {LibraryId=libId,StorageId=storageId,StorageIdentity=identity,PathDigest="path",VirtualPath=file.Path,ContextDigest="context",ObservationDigest="observed",Origin="manual_selection",ObservedAt=Now,LastRequestId=Guid.NewGuid()};db.Add(queue);await db.SaveChangesAsync();fileId=file.Id;queueId=queue.Id;
+        }
+        var command=new ConfirmLegacyAssociation(Guid.NewGuid(),5,itemId,7,fileId,2,libId,new LegacyAssociationObservation(storageId,identity,"/fixture/qa/tv/e1.mp4",4));
+        var spec=new GraphNewUnitSpec("QA edition",1,1,2);
+        await using(var db=fixture.Open())
+        {
+            await RejectAsync<InvalidOperationException>(()=>new ResourceGraphFoundation(db).ConfirmLegacyAssociationAsync(command,joinTransaction:true,newUnit:spec));
+            await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
+            await new ResourceGraphFoundation(db).ConfirmLegacyAssociationAsync(command,joinTransaction:true,newUnit:spec);
+            var row=await db.Set<ResourceIntakeQueueEntry>().SingleAsync(x=>x.Id==queueId);row.Status="admitted";row.Revision++;await db.SaveChangesAsync();await tx.RollbackAsync();
+        }
+        await using(var db=fixture.Open())
+        {
+            await Assert.That(await db.Set<ResourceCatalogEntry>().CountAsync()).IsEqualTo(0);await Assert.That(await db.Set<ResourceGraphReceipt>().CountAsync()).IsEqualTo(0);
+            var row=await db.Set<ResourceIntakeQueueEntry>().SingleAsync(x=>x.Id==queueId);await Assert.That(row.Status).IsEqualTo("pending");
+            await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
+            var result=await new ResourceGraphFoundation(db).ConfirmLegacyAssociationAsync(command,joinTransaction:true,newUnit:spec);
+            row.Status="admitted";row.Revision++;await db.SaveChangesAsync();await tx.CommitAsync();
+            var unit=await db.Set<MediaPlaybackUnit>().SingleAsync(x=>x.Id==result.UnitId);await Assert.That(unit.Season).IsEqualTo(1);await Assert.That(unit.Episode).IsEqualTo(1);await Assert.That(unit.Segment).IsEqualTo(2);await Assert.That(unit.VersionLabel).IsEqualTo("QA edition");
+        }
+        await using(var db=fixture.Open())
+        {
+            await Assert.That(await db.Set<ResourceCatalogEntry>().CountAsync()).IsEqualTo(1);await Assert.That(await db.Set<ResourceGraphReceipt>().CountAsync()).IsEqualTo(1);await Assert.That((await db.Set<ResourceIntakeQueueEntry>().SingleAsync(x=>x.Id==queueId)).Status).IsEqualTo("admitted");
+        }
+    }
     private sealed class Fixture(string path, string? pg, string? schema, string? fullPg) : IAsyncDisposable
     {
         public static async Task<Fixture> CreateAsync()

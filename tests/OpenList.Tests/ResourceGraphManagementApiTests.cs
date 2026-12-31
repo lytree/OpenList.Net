@@ -623,4 +623,95 @@ public sealed class ResourceGraphManagementApiTests
         await Assert.That(await db.MediaFiles.CountAsync()).IsEqualTo(3);
         await Assert.That(await db.Set<UserMediaFileState>().CountAsync()).IsEqualTo(2);
     }
+    [Test]
+    public async Task Durable_Intake_Explicit_Create_Attach_Acknowledge_Reject_And_Exact_Receipts()
+    {
+        await using var factory=new TestWebAppFactory(false,s=>{s.Replace(ServiceDescriptor.Singleton(new ResourceGraphRuntime(true)));s.AddSingleton(new GlobalTokenEpoch(null));});
+        factory.UseKestrel(k=>k.Listen(IPAddress.Loopback,0));
+        using var admin=factory.CreateClient();using var other=factory.CreateClient();var ids=await SeedAsync(factory);await Login(admin);await Login(other);
+        var root=$"media/manage/resource-intake/libraries/{ids.LibraryId}";
+        if(!OperatingSystem.IsWindows()){await Assert.That((await Api(admin,root+"/queue/decision/preview",new {queueId=1,expectedRevision=1,action="reject",reason="manual"})).GetProperty("code").GetInt32()).IsEqualTo(403);return;}
+        await factory.WriteFileAsync("qa/new-work/a.mp4",[1,3,5,7]);await factory.WriteFileAsync("qa/new-work/b.mp4",[2,4,6,8]);await factory.WriteFileAsync("qa/reject.mp4",[1,2,3]);
+        async Task<long> Enqueue(string path)
+        {
+            var p=await Api(admin,root+"/preview",new {origin="manual_selection",paths=new[]{path}});
+            await Assert.That(p.GetProperty("code").GetInt32()).IsEqualTo(200);var d=p.GetProperty("data");
+            var r=await Api(admin,root+"/queue/enqueue",new {previewId=d.GetProperty("previewId").GetGuid(),requestId=Guid.NewGuid(),candidateIds=new[]{d.GetProperty("candidates")[0].GetProperty("candidateId").GetGuid()}});
+            await Assert.That(r.GetProperty("code").GetInt32()).IsEqualTo(200);
+            return r.GetProperty("data").GetProperty("result").GetProperty("rows")[0].GetProperty("id").GetInt64();
+        }
+        async Task<JsonElement> Preview(object x)
+        {var r=await Api(admin,root+"/queue/decision/preview",x);await Assert.That(r.GetProperty("code").GetInt32()).IsEqualTo(200);return r.GetProperty("data");}
+        async Task<JsonElement> Confirm(JsonElement p)
+        {var r=await Api(admin,root+"/queue/decision/confirm",new {previewId=p.GetProperty("previewId").GetGuid(),requestId=Guid.NewGuid()});await Assert.That(r.GetProperty("code").GetInt32()).IsEqualTo(200);return r.GetProperty("data").GetProperty("result");}
+        var a=await Enqueue("/test/qa/new-work/a.mp4");
+        var targets=(await Api(admin,root+$"/queue/{a}/targets")).GetProperty("data");await Assert.That(targets.GetProperty("createAllowed").GetBoolean()).IsTrue();
+        var planned=await Preview(new {queueId=a,expectedRevision=1,action="create",title="QA explicit movie",type=0,versionLabel="Director cut"});
+        var command=new {previewId=planned.GetProperty("previewId").GetGuid(),requestId=Guid.NewGuid()};
+        await Assert.That((await Api(other,root+"/queue/decision/confirm",command)).GetProperty("code").GetInt32()).IsNotEqualTo(200);
+        var confirmed=await Api(admin,root+"/queue/decision/confirm",command);await Assert.That(confirmed.GetProperty("code").GetInt32()).IsEqualTo(200);
+        var actual=confirmed.GetProperty("data").GetProperty("result");var item=actual.GetProperty("itemId").GetInt64();var unit=actual.GetProperty("unitId").GetGuid();
+        await Assert.That(actual.GetProperty("status").GetString()).IsEqualTo("admitted");
+        var replay=(await Api(admin,root+"/queue/decision/confirm",command)).GetProperty("data").GetProperty("result");await Assert.That(replay.GetProperty("itemId").GetInt64()).IsEqualTo(item);
+        var b=await Enqueue("/test/qa/new-work/b.mp4");
+        await Assert.That((await Api(admin,root+"/queue/decision/preview",new {queueId=b,expectedRevision=1,action="create",title="Duplicate",type=0})).GetProperty("code").GetInt32()).IsNotEqualTo(200);
+        var second=await Confirm(await Preview(new {queueId=b,expectedRevision=1,action="attach",itemId=item,unitId=unit}));
+        await Assert.That(second.GetProperty("itemId").GetInt64()).IsEqualTo(item);await Assert.That(second.GetProperty("unitId").GetGuid()).IsEqualTo(unit);
+        var old=await Enqueue("/test/qa/one.mp4");
+        var legacy=await Confirm(await Preview(new {queueId=old,expectedRevision=1,action="attach",itemId=ids.ItemId,versionLabel="legacy explicit"}));
+        await Assert.That(legacy.GetProperty("fileId").GetInt64()).IsEqualTo(ids.One);
+                var oldGraph=$"media/manage/works/{ids.ItemId}/resource-graph";
+        var oldPreview=(await Api(admin,oldGraph+"/association/preview",new {fileId=ids.Two})).GetProperty("data");
+        var existingLink=await Api(admin,oldGraph+"/association/confirm",new {previewId=oldPreview.GetProperty("previewId").GetGuid(),requestId=Guid.NewGuid()});
+        await Assert.That(existingLink.GetProperty("code").GetInt32()).IsEqualTo(200);
+        var existing=await Enqueue("/test/qa/two.mp4");
+        var ack=await Confirm(await Preview(new {queueId=existing,expectedRevision=1,action="acknowledge",itemId=ids.ItemId}));
+        await Assert.That(ack.GetProperty("status").GetString()).IsEqualTo("acknowledged");
+        await Assert.That(ack.GetProperty("fileId").GetInt64()).IsEqualTo(ids.Two);
+        var reject=await Enqueue("/test/qa/reject.mp4");var denied=await Confirm(await Preview(new {queueId=reject,expectedRevision=1,action="reject",reason="not_media"}));
+        await Assert.That(denied.GetProperty("status").GetString()).IsEqualTo("rejected");
+                await factory.WriteFileAsync("qa/tv/e1.mp4",[2,2,2]);await factory.WriteFileAsync("qa/tv/e2.mp4",[3,3,3]);
+        var episode1=await Enqueue("/test/qa/tv/e1.mp4");
+        await Assert.That((await Api(admin,root+"/queue/decision/preview",new {queueId=episode1,expectedRevision=1,action="create",title="QA TV",type=1})).GetProperty("code").GetInt32()).IsNotEqualTo(200);
+        var tv=await Confirm(await Preview(new {queueId=episode1,expectedRevision=1,action="create",title="QA TV",type=1,versionLabel="HD",season=1,episode=1}));
+        var tvItem=tv.GetProperty("itemId").GetInt64();var tvUnit=tv.GetProperty("unitId").GetGuid();
+        var episode2=await Enqueue("/test/qa/tv/e2.mp4");
+        await Assert.That((await Api(admin,root+"/queue/decision/preview",new {queueId=episode2,expectedRevision=1,action="attach",itemId=tvItem,versionLabel="HD",season=1,episode=1})).GetProperty("code").GetInt32()).IsNotEqualTo(200);
+        var tvNext=await Confirm(await Preview(new {queueId=episode2,expectedRevision=1,action="attach",itemId=tvItem,versionLabel="HD",season=1,episode=2}));
+        await Assert.That(tvNext.GetProperty("unitId").GetGuid()).IsNotEqualTo(tvUnit);
+        using var scope=factory.Services.CreateScope();var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+        await Assert.That(await db.Set<MediaPlaybackUnit>().CountAsync(x=>x.ItemId==tvItem&&x.Season==1&&(x.Episode==1||x.Episode==2))).IsEqualTo(2);
+        await Assert.That(await db.MediaItems.IgnoreQueryFilters().CountAsync()).IsEqualTo(3);
+        await Assert.That(await db.MediaFiles.IgnoreQueryFilters().CountAsync()).IsEqualTo(7);
+        await Assert.That(await db.Set<ResourceCatalogEntry>().CountAsync()).IsEqualTo(6);
+        await Assert.That(await db.Set<MediaPlaybackUnit>().CountAsync()).IsEqualTo(5);
+        await Assert.That(await db.Set<MediaPlaybackUnit>().Where(x=>x.Id==unit).Select(x=>x.VersionLabel).SingleAsync()).IsEqualTo("Director cut");
+        await Assert.That(await db.Set<ResourceIntakeQueueEntry>().CountAsync(x=>x.Status=="admitted")).IsEqualTo(5);
+        await Assert.That(await db.Set<ResourceIntakeQueueEntry>().CountAsync(x=>x.Status=="rejected")).IsEqualTo(1);
+        await Assert.That(await db.Set<MediaUnitProgress>().CountAsync()).IsEqualTo(2);
+        await Assert.That(await db.Set<UserMediaFileState>().CountAsync()).IsEqualTo(2);
+        await Assert.That(await db.Set<UserMediaState>().CountAsync()).IsEqualTo(2);
+        await Assert.That(await db.Set<ResourceGraphReceipt>().CountAsync()).IsEqualTo(20);
+    }
+    [Test]
+    public async Task Isolated_Real_Edge_Durable_Intake_Decision_When_Explicitly_Requested()
+    {
+        var script=Environment.GetEnvironmentVariable("OPENLIST_RESOURCE_INTAKE_DECISION_EDGE_SCRIPT");
+        if(string.IsNullOrWhiteSpace(script))return;
+        if(!OperatingSystem.IsWindows()||!File.Exists(script))throw new InvalidOperationException("invalid Edge decision script");
+        await using var factory=new TestWebAppFactory(false,s=>s.Replace(ServiceDescriptor.Singleton(new ResourceGraphRuntime(true))));
+        factory.UseKestrel(k=>k.Listen(IPAddress.Loopback,0));using var admin=factory.CreateClient();var ids=await SeedAsync(factory);
+        foreach(var width in new[]{1440,390})foreach(var theme in new[]{"light","dark"})await factory.WriteFileAsync($"qa/decision-{width}-{theme}/a.mp4",[1,2,3,4]);
+        await Login(admin);var address=admin.BaseAddress!;await Assert.That(address.IsLoopback&&address.Port!=5244&&address.Port!=8787).IsTrue();
+        var psi=new System.Diagnostics.ProcessStartInfo("node"){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true,WorkingDirectory=Path.GetDirectoryName(script)!};
+        psi.ArgumentList.Add(script);psi.ArgumentList.Add(address.GetLeftPart(UriPartial.Authority));var token=admin.DefaultRequestHeaders.GetValues("Authorization").Single();psi.Environment["OPENLIST_RESOURCE_INTAKE_EDGE_TOKEN"]=token;
+        using var process=System.Diagnostics.Process.Start(psi)??throw new InvalidOperationException("Edge runner unavailable");var stdout=process.StandardOutput.ReadToEndAsync();var stderr=process.StandardError.ReadToEndAsync();using var timeout=new CancellationTokenSource(TimeSpan.FromMinutes(3));
+        try{await process.WaitForExitAsync(timeout.Token);}catch(OperationCanceledException){process.Kill(entireProcessTree:true);throw;}
+        var output=(await stdout).Replace(token,"[synthetic token redacted]");Console.WriteLine(output);var error=(await stderr).Replace(token,"[synthetic token redacted]");if(process.ExitCode!=0)throw new InvalidOperationException("isolated Edge decision failed: "+error);
+        await Assert.That(output.Contains("PASS explicit admission removed pending row 390 dark")).IsTrue();
+        using var scope=factory.Services.CreateScope();var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+        await Assert.That(await db.MediaItems.IgnoreQueryFilters().CountAsync()).IsEqualTo(5);await Assert.That(await db.MediaFiles.IgnoreQueryFilters().CountAsync()).IsEqualTo(7);await Assert.That(await db.Set<ResourceCatalogEntry>().CountAsync()).IsEqualTo(4);
+        await Assert.That(await db.Set<ResourceIntakeQueueEntry>().CountAsync(x=>x.Status=="admitted")).IsEqualTo(4);await Assert.That(await db.Set<ResourceGraphReceipt>().CountAsync()).IsEqualTo(12);
+        await Assert.That(await db.Set<UserMediaState>().CountAsync()).IsEqualTo(2);await Assert.That(await db.Set<UserMediaFileState>().CountAsync()).IsEqualTo(2);
+    }
 }
