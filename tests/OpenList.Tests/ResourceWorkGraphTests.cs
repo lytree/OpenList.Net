@@ -199,7 +199,8 @@ public sealed class ResourceWorkGraphTests
                 new MediaFileResourceLink { FileId = 21, ItemId = 11, UnitId = unit, ResourceId = resource },
                 new MediaLibrarySourceLink { LibraryId = 3, ItemId = 11, FileId = 21 },
                 new MediaUnitProgress { UserId = 7, UnitId = unit, PositionSeconds = 123, UpdatedAt = Now },
-                new ResourceGraphReceipt { RequestId = operation, ActorId = 7, Fingerprint = "receipt", ResultJson = "{}", RecordedAt = Now });
+                new ResourceGraphReceipt { RequestId = operation, ActorId = 7, Fingerprint = "receipt", ResultJson = "{}", RecordedAt = Now },
+                new ResourceIntakeQueueEntry { LibraryId=3, StorageId=1, StorageIdentity="scope", PathDigest="path", VirtualPath="/qa/one", ObservationDigest="observed", ContextDigest="context", Origin="manual_selection", LastRequestId=operation, ObservedAt=Now });
             await db.SaveChangesAsync();
         }
         byte[] archive;
@@ -208,7 +209,7 @@ public sealed class ResourceWorkGraphTests
             var service = new FullBackupService(db, source.Config, new BackupMaintenanceGate(), TimeProvider.System);
             using var ms = new MemoryStream();
             var manifest = await service.ExportAsync(ms, phrase);
-            await Assert.That(manifest.Tables.Count(x => x.Name.StartsWith("x_resource_", StringComparison.Ordinal) && x.Rows > 0)).IsEqualTo(5);
+            await Assert.That(manifest.Tables.Count(x => x.Name.StartsWith("x_resource_", StringComparison.Ordinal) && x.Rows > 0)).IsEqualTo(6);
             archive = ms.ToArray();
         }
         await using (var db = target.Open())
@@ -238,6 +239,13 @@ public sealed class ResourceWorkGraphTests
             await Assert.That((await db.Set<MediaLibrarySourceLink>().SingleAsync()).FileId).IsEqualTo(21);
             await Assert.That((await db.Set<MediaUnitProgress>().SingleAsync()).PositionSeconds).IsEqualTo(123L);
             await Assert.That((await db.Set<ResourceGraphReceipt>().SingleAsync()).RequestId).IsEqualTo(operation);
+            await Assert.That((await db.Set<ResourceIntakeQueueEntry>().SingleAsync()).Revision).IsEqualTo(1L);
+            // A known older archive cannot erase a subsequent candidate revision.
+            var queue=await db.Set<ResourceIntakeQueueEntry>().SingleAsync(); queue.Revision=2; queue.ObservationDigest="reobserved";
+            await db.SaveChangesAsync();
+            var queueService=new FullBackupService(db,target.Config,new BackupMaintenanceGate(),TimeProvider.System);
+            using(var oldQueue=new MemoryStream(archive,writable:false)) await RejectAsync<BackupException>(()=>queueService.RestoreAsync(oldQueue,phrase,Path.Combine(Path.GetTempPath(),"resource-intake-backup-reject-"+Guid.NewGuid().ToString("N"))));
+            await Assert.That((await db.Set<ResourceIntakeQueueEntry>().AsNoTracking().SingleAsync()).Revision).IsEqualTo(2L);
             // A known older archive cannot erase a subsequent graph confirmation receipt.
             var later = Guid.NewGuid();
             db.Add(new ResourceGraphReceipt { RequestId = later, ActorId = 7, Fingerprint = "new-receipt",

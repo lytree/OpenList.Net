@@ -24,7 +24,7 @@ export default defineComponent({
     const libraryId=ref<number>(), selected=computed(()=>choices.value.find(l=>l.id===libraryId.value))
     const loading=ref(false), loaded=ref(false), error=ref(""), displayDone=ref(false), displayBusy=ref(false), displayUncertain=ref(false)
     const displayRequest=requestKey()
-    const intakeAvailable=ref(false),intakeMode=ref(false)
+    const intakeAvailable=ref(false),intakeMode=ref(false),queueAllowed=ref(false)
     let seq=0, disposed=false
     const selection=useMediaSelection(async receipt=>{
       if(receipt.applied.length&&intent?.kind==="import")localStorage.setItem("files.showMedia","1")
@@ -45,8 +45,8 @@ export default defineComponent({
       } catch {if(!disposed&&current===seq){error.value=tr("load_failed");libraries.value=[];libraryId.value=undefined}}
       finally {if(!disposed&&current===seq)loading.value=false}
     }
-    onMounted(()=>{if(!intent||intent.kind==="import"){void load();const token=getToken();void resourceIntakeStatus().then(r=>{if(!disposed&&token===getToken()&&r.code===200&&r.data?.enabled&&r.data.readOnly&&!r.data.associationAllowed)intakeAvailable.value=true}).catch(()=>{})}})
-    watch(getToken,()=>{intakeAvailable.value=false;intakeMode.value=false})
+    onMounted(()=>{if(!intent||intent.kind==="import"){void load();const token=getToken();void resourceIntakeStatus().then(r=>{if(!disposed&&token===getToken()&&r.code===200&&r.data?.enabled&&r.data.readOnly&&!r.data.associationAllowed){intakeAvailable.value=true;queueAllowed.value=r.data.queueAllowed===true}}).catch(()=>{})}})
+    watch(getToken,()=>{intakeAvailable.value=false;intakeMode.value=false;queueAllowed.value=false})
     function returnToSource() {
       if(locked.value)return
       const from=intent?.returnTo
@@ -97,7 +97,7 @@ export default defineComponent({
       {!intakeMode.value&&<UiAlert type="info" showIcon={true} title={tr("no_move")} closable={false}/>}
       {(error.value||selection.error.value&&!selection.open.value)&&<UiAlert type={displayUncertain.value||selection.uncertain.value?"warning":"error"} title={error.value||selection.error.value} closable={false}/>}
       {displayDone.value&&<UiAlert type="success" title={tr("confirmed")} closable={false}/>}
-      {intakeMode.value?<ResourceIntakeReviewPanel libraries={libraries.value} initialPaths={paths.value} initialLibraryId={libraryId.value||0}/>:intent?.kind==="display"?<UiCard shadow="never" class="ol-import-result">
+      {intakeMode.value?<ResourceIntakeReviewPanel libraries={libraries.value} initialPaths={paths.value} initialLibraryId={libraryId.value||0} queueAllowed={queueAllowed.value}/>:intent?.kind==="display"?<UiCard shadow="never" class="ol-import-result">
         <h3>{t(intent.link.hidden?"ops.restore_display":"ops.hide_display")}</h3>
         <p class="ol-media-management-path">{intent.link.path}</p><p class="ol-field-help">{t("ops.display_hint")}</p>
         <UiButton type="primary" disabled={displayBusy.value||displayDone.value} loading={displayBusy.value} onClick={()=>void display()}>

@@ -101,6 +101,24 @@ internal static class ResourceWorkGraphConfiguration
             e.Property(x => x.Revision).IsConcurrencyToken();
             e.HasOne<MediaPlaybackUnit>().WithMany().HasForeignKey(x => x.UnitId).OnDelete(DeleteBehavior.Restrict);
         });
+
+        b.Entity<ResourceIntakeQueueEntry>(e =>
+        {
+            e.ToTable(prefix + "resource_intake_queue");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.StorageIdentity).HasMaxLength(64);
+            e.Property(x => x.PathDigest).HasMaxLength(64);
+            e.Property(x => x.VirtualPath).HasMaxLength(4096);
+            e.Property(x => x.ObservationDigest).HasMaxLength(64);
+            e.Property(x => x.ContextDigest).HasMaxLength(64);
+            e.Property(x => x.Origin).HasMaxLength(32);
+            e.Property(x => x.ObservationState).HasMaxLength(32);
+            e.Property(x => x.Status).HasMaxLength(24);
+            e.Property(x => x.Revision).IsConcurrencyToken();
+            e.HasIndex(x => new { x.LibraryId, x.StorageIdentity, x.PathDigest }).IsUnique();
+            e.HasIndex(x => new { x.LibraryId, x.Status, x.Id });
+        });
+
         b.Entity<ResourceGraphReceipt>(e =>
         {
             e.ToTable(prefix + "resource_graph_receipts");

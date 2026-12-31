@@ -16,13 +16,15 @@ internal sealed class ResourceGraphRestoreGuard
     private const int MaxRecords = 10_000;
     private const int MaxText = 8192;
     private readonly Dictionary<Guid, string> _receipts;
+    private readonly Dictionary<long, string> _queue;
     private readonly Dictionary<(Guid Operation, Guid Resource), string> _locations;
 
     private ResourceGraphRestoreGuard(Dictionary<Guid, string> receipts,
-        Dictionary<(Guid Operation, Guid Resource), string> locations)
+        Dictionary<(Guid Operation, Guid Resource), string> locations, Dictionary<long, string> queue)
     {
         _receipts = receipts;
         _locations = locations;
+        _queue = queue;
     }
 
     private static BackupException Refused(string detail) => new("Resource graph restore refused: " + detail, 409);
@@ -45,7 +47,8 @@ internal sealed class ResourceGraphRestoreGuard
         var locations = await db.Set<ResourceLocationHistory>().AsNoTracking()
             .Select(l => new { l.OperationId, l.ResourceId, l.PreviousPath, l.CurrentPath, l.Result, l.RecordedAt })
             .Take(MaxRecords + 1).ToListAsync(ct);
-        if (receipts.Count > MaxRecords || locations.Count > MaxRecords)
+        var queue = await db.Set<ResourceIntakeQueueEntry>().AsNoTracking().Take(MaxRecords + 1).ToListAsync(ct);
+        if (receipts.Count > MaxRecords || locations.Count > MaxRecords || queue.Count > MaxRecords)
             throw Refused("evidence history exceeds recovery limits");
         if (receipts.Any(r => r.ResultJson.Length > MaxText || r.Fingerprint.Length > 64) ||
             locations.Any(l => l.CurrentPath.Length > 4096 || (l.PreviousPath?.Length ?? 0) > 4096 || l.Result.Length > 32))
@@ -55,14 +58,16 @@ internal sealed class ResourceGraphRestoreGuard
             r => Digest(new { r.RequestId, r.ActorId, r.Fingerprint, r.ResultJson, RecordedAt = r.RecordedAt.UtcDateTime }));
         var locationHashes = locations.ToDictionary(l => (l.OperationId, l.ResourceId),
             l => Digest(new { l.OperationId, l.ResourceId, l.PreviousPath, l.CurrentPath, l.Result, RecordedAt = l.RecordedAt.UtcDateTime }));
-        return new ResourceGraphRestoreGuard(receiptHashes, locationHashes);
+        var queueHashes = queue.ToDictionary(q => q.Id, q => Digest(new { q.Id, q.LibraryId, q.StorageId, q.StorageIdentity, q.PathDigest, q.VirtualPath, q.ObservationDigest, q.ContextDigest, q.Origin, q.DownloadId, q.Size, q.ObservationState, q.Status, q.Revision, ObservedAt = q.ObservedAt.UtcDateTime, q.LastRequestId }));
+        return new ResourceGraphRestoreGuard(receiptHashes, locationHashes, queueHashes);
     }
 
     internal async Task VerifyAsync(OpenListDbContext db, CancellationToken ct)
     {
         var restored = await CaptureAsync(db, ct);
         if (_receipts.Any(x => !restored._receipts.TryGetValue(x.Key, out var value) || value != x.Value) ||
-            _locations.Any(x => !restored._locations.TryGetValue(x.Key, out var value) || value != x.Value))
+            _locations.Any(x => !restored._locations.TryGetValue(x.Key, out var value) || value != x.Value) ||
+            _queue.Any(x => !restored._queue.TryGetValue(x.Key, out var value) || value != x.Value))
             throw Refused("backup omits or changes previously confirmed operation evidence");
     }
 }

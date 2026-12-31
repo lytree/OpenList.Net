@@ -115,3 +115,26 @@ public sealed class ResourceGraphReceipt
     public string ResultJson { get; set; } = "";
     public DateTimeOffset RecordedAt { get; set; }
 }
+
+/// <summary>A durable discovery observation, never a resource, association or permission grant.
+/// One row per library + mount configuration + normalized current path. Re-observation increments
+/// the revision while the append-only request receipt records earlier explicit observations.</summary>
+public sealed class ResourceIntakeQueueEntry
+{
+    public long Id { get; set; }
+    public long LibraryId { get; set; }
+    public long StorageId { get; set; }
+    public string StorageIdentity { get; set; } = "";
+    public string PathDigest { get; set; } = "";
+    public string VirtualPath { get; set; } = "";
+    public string ObservationDigest { get; set; } = "";
+    public string ContextDigest { get; set; } = "";
+    public string Origin { get; set; } = "";
+    public long? DownloadId { get; set; }
+    public long Size { get; set; }
+    public string ObservationState { get; set; } = "";
+    public string Status { get; set; } = "pending";
+    public long Revision { get; set; } = 1;
+    public DateTimeOffset ObservedAt { get; set; }
+    public Guid LastRequestId { get; set; }
+}

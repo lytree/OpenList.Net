@@ -7,7 +7,7 @@ import { stageMediaManagement, clearMediaManagement } from "~/composables/mediaM
 import MediaImportWorkbench from "./MediaImportWorkbench"
 
 const api=vi.hoisted(()=>({list:vi.fn(),preview:vi.fn(),confirm:vi.fn(),relink:vi.fn(),display:vi.fn(),push:vi.fn(),intakeStatus:vi.fn()}))
-vi.mock("~/api/media/resourceIntake", () => ({resourceIntakeStatus:(...args:unknown[])=>api.intakeStatus(...args),resourceIntakeDownloads:vi.fn(),resourceIntakePreview:vi.fn(),resourceIntakeReview:vi.fn()}))
+vi.mock("~/api/media/resourceIntake", () => ({resourceIntakeStatus:(...args:unknown[])=>api.intakeStatus(...args),resourceIntakeDownloads:vi.fn(),resourceIntakePreview:vi.fn(),resourceIntakeReview:vi.fn(),resourceIntakeQueue:vi.fn(),resourceIntakeEnqueue:vi.fn()}))
 vi.mock("vue-router",()=>({useRouter:()=>({push:api.push})}))
 vi.mock("~/api/media",()=>({mediaListLibraries:(...args:unknown[])=>api.list(...args)}))
 vi.mock("~/api/media/association",()=>({

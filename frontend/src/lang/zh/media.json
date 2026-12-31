@@ -1,5 +1,15 @@
 {
   "resource_intake": {
+      "queue_title": "待确认候选队列",
+      "queue_refresh": "刷新",
+      "queue_notice": "已保存的观察记录不是媒体作品、资源身份或播放权限。",
+      "queue_empty": "暂无待确认观察记录。",
+      "queue_more": "更多",
+      "queue_add": "保存到待确认队列",
+      "queue_retry": "重试原请求",
+      "queue_uncertain": "保存结果未知。继续前请重试完全相同的请求。",
+      "queue_saved": "已保存待确认观察，未关联或授予播放权限",
+      "requires_reobservation": "观察记录需要重新核验",
     "title": "只读入库候选",
     "standard": "正式入库",
     "notice": "仅核验当前来源候选。不会复制、登记、绑定资源或授权播放；原文件与用户历史不变。",

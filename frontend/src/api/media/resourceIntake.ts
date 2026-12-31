@@ -18,10 +18,18 @@ export interface IntakeDownload { id: number; targetDirectory: string; completed
 const root = "/media/manage/resource-intake"
 const library = (id:number) => root + "/libraries/" + id
 export const resourceIntakeStatus = () =>
-  http.get<{enabled:boolean;readOnly:boolean;associationAllowed:boolean}>(root + "/status") as Promise<Resp<{enabled:boolean;readOnly:boolean;associationAllowed:boolean}>>
+  http.get<{enabled:boolean;readOnly:boolean;associationAllowed:boolean;queueAllowed?:boolean}>(root + "/status") as Promise<Resp<{enabled:boolean;readOnly:boolean;associationAllowed:boolean;queueAllowed?:boolean}>>
 export const resourceIntakeDownloads = (id:number) =>
   http.get<{libraryId:number;downloads:IntakeDownload[];readOnly:true}>(library(id)+"/completed-downloads") as Promise<Resp<{libraryId:number;downloads:IntakeDownload[];readOnly:true}>>
 export const resourceIntakePreview = (id:number,origin:IntakeOrigin,paths:string[],downloadId?:number) =>
   http.post<IntakePreview>(library(id)+"/preview",{origin,paths:origin==="manual_selection"?paths:[],downloadId:origin==="completed_download"?downloadId:null}) as Promise<Resp<IntakePreview>>
 export const resourceIntakeReview = (id:number,previewId:string,candidateIds:string[]) =>
   http.post<IntakeReview>(library(id)+"/review",{previewId,candidateIds}) as Promise<Resp<IntakeReview>>
+
+export interface IntakeQueueCandidate { id:number; revision:number; origin:IntakeOrigin; observedAt:string; status:string; verified:boolean; path:string|null; size:number|null; state:string }
+export interface IntakeQueue { libraryId:number; candidates:IntakeQueueCandidate[]; next:number|null; persisted:true; associationAllowed:false; playbackGrant:false }
+export interface IntakeQueueResult { result:{libraryId:number;candidateIds:string[];rows:{id:number;revision:number;disposition:string}[]};persisted:true;associationAllowed:false;playbackGrant:false }
+export const resourceIntakeQueue=(id:number,after=0)=>
+  http.get<IntakeQueue>(library(id)+"/queue",{params:{after,limit:20}}) as Promise<Resp<IntakeQueue>>
+export const resourceIntakeEnqueue=(id:number,previewId:string,requestId:string,candidateIds:string[])=>
+  http.post<IntakeQueueResult>(library(id)+"/queue/enqueue",{previewId,requestId,candidateIds}) as Promise<Resp<IntakeQueueResult>>

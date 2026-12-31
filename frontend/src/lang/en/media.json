@@ -1,5 +1,15 @@
 {
   "resource_intake": {
+      "queue_title": "Pending discovery queue",
+      "queue_refresh": "Refresh",
+      "queue_notice": "Saved observations are not media items, resource identities or playback permissions.",
+      "queue_empty": "No pending observations.",
+      "queue_more": "More",
+      "queue_add": "Save to pending queue",
+      "queue_retry": "Retry the same request",
+      "queue_uncertain": "The save result is unknown. Retry exactly the same request before continuing.",
+      "queue_saved": "Pending observations saved; no association or playback permission granted",
+      "requires_reobservation": "Observation requires renewed verification",
     "title": "Read-only intake candidates",
     "standard": "Standard import",
     "notice": "Review current source candidates only. Nothing is copied, registered, linked or granted playback access. Existing files and user history remain unchanged.",

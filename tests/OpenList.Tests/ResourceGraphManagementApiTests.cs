@@ -571,9 +571,56 @@ public sealed class ResourceGraphManagementApiTests
         await Assert.That(await final.Set<ResourceDiscoveryCandidate>().CountAsync()).IsEqualTo(0);
         await Assert.That(await final.MediaScanLogs.CountAsync()).IsEqualTo(0);
         await Assert.That(await final.Set<ResourceCatalogEntry>().CountAsync()).IsEqualTo(0);
-        await Assert.That(await final.Set<ResourceGraphReceipt>().CountAsync()).IsEqualTo(0);
+        var queued=Environment.GetEnvironmentVariable("OPENLIST_RESOURCE_INTAKE_EDGE_QUEUE")=="1";
+        await Assert.That(await final.Set<ResourceIntakeQueueEntry>().CountAsync()).IsEqualTo(queued?1:0);
+        await Assert.That(await final.Set<ResourceGraphReceipt>().CountAsync()).IsEqualTo(queued?4:0);
         await Assert.That(await final.MediaItems.IgnoreQueryFilters().CountAsync()).IsEqualTo(1);
         await Assert.That(await final.MediaFiles.IgnoreQueryFilters().CountAsync()).IsEqualTo(3);
         await Assert.That(await final.Set<UserMediaState>().CountAsync()).IsEqualTo(2);
+    }
+    [Test]
+    public async Task Explicit_Durable_Intake_Queue_Deduplicates_And_Does_Not_Associate()
+    {
+        await using var factory = new TestWebAppFactory(false, s => { s.Replace(ServiceDescriptor.Singleton(new ResourceGraphRuntime(true))); s.AddSingleton(new GlobalTokenEpoch(null)); });
+        factory.UseKestrel(k => k.Listen(IPAddress.Loopback, 0));
+        using var admin = factory.CreateClient();
+        using var other = factory.CreateClient();
+        var ids = await SeedAsync(factory);
+        await Login(admin); await Login(other);
+        var root = $"media/manage/resource-intake/libraries/{ids.LibraryId}";
+        if (!OperatingSystem.IsWindows()) { await Assert.That((await Api(admin, root + "/queue")).GetProperty("code").GetInt32()).IsEqualTo(403); return; }
+        await factory.WriteFileAsync("qa/fresh.mp4", [1,2,3,4]);
+        var first = (await Api(admin, root + "/preview", new { origin="manual_selection", paths=new[]{"/test/qa/fresh.mp4"} })).GetProperty("data");
+        var candidate=first.GetProperty("candidates")[0].GetProperty("candidateId").GetGuid();
+        var body=new {previewId=first.GetProperty("previewId").GetGuid(),requestId=Guid.NewGuid(),candidateIds=new[]{candidate}};
+        await Assert.That((await Api(other,root+"/queue/enqueue",body)).GetProperty("code").GetInt32()).IsNotEqualTo(200);
+        var stored=(await Api(admin,root+"/queue/enqueue",body));
+        await Assert.That(stored.GetProperty("code").GetInt32()).IsEqualTo(200);
+        var item=stored.GetProperty("data").GetProperty("result").GetProperty("rows")[0];
+        await Assert.That(item.GetProperty("disposition").GetString()).IsEqualTo("added");
+        var queueId=item.GetProperty("id").GetInt64();
+        var replay=(await Api(admin,root+"/queue/enqueue",body)).GetProperty("data").GetProperty("result").GetProperty("rows")[0];
+        await Assert.That(replay.GetProperty("id").GetInt64()).IsEqualTo(queueId);
+        var next=(await Api(admin,root+"/preview",new {origin="manual_selection",paths=new[]{"/test/qa/fresh.mp4"}})).GetProperty("data");
+        var repeat=(await Api(admin,root+"/queue/enqueue",new {previewId=next.GetProperty("previewId").GetGuid(),requestId=Guid.NewGuid(),candidateIds=new[]{next.GetProperty("candidates")[0].GetProperty("candidateId").GetGuid()}})).GetProperty("data").GetProperty("result").GetProperty("rows")[0];
+        await Assert.That(repeat.GetProperty("id").GetInt64()).IsEqualTo(queueId);
+        await Assert.That(repeat.GetProperty("disposition").GetString()).IsEqualTo("existing");
+        var listing=(await Api(admin,root+"/queue?limit=1")).GetProperty("data").GetProperty("candidates");
+        await Assert.That(listing.GetArrayLength()).IsEqualTo(1);
+        await Assert.That(listing[0].GetProperty("verified").GetBoolean()).IsTrue();
+        await factory.WriteFileAsync("qa/fresh.mp4", [5,6,7,8]);
+        listing=(await Api(admin,root+"/queue")).GetProperty("data").GetProperty("candidates");
+        await Assert.That(listing[0].GetProperty("verified").GetBoolean()).IsFalse();
+        await Assert.That(listing[0].GetProperty("path").ValueKind).IsEqualTo(JsonValueKind.Null);
+        var revised=(await Api(admin,root+"/preview",new {origin="manual_selection",paths=new[]{"/test/qa/fresh.mp4"}})).GetProperty("data");
+        var updated=(await Api(admin,root+"/queue/enqueue",new {previewId=revised.GetProperty("previewId").GetGuid(),requestId=Guid.NewGuid(),candidateIds=new[]{revised.GetProperty("candidates")[0].GetProperty("candidateId").GetGuid()}})).GetProperty("data").GetProperty("result").GetProperty("rows")[0];
+        await Assert.That(updated.GetProperty("revision").GetInt64()).IsEqualTo(2L);
+        using var scope=factory.Services.CreateScope();
+        var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+        await Assert.That(await db.Set<ResourceIntakeQueueEntry>().CountAsync()).IsEqualTo(1);
+        await Assert.That(await db.Set<ResourceGraphReceipt>().CountAsync()).IsEqualTo(3);
+        await Assert.That(await db.Set<ResourceCatalogEntry>().CountAsync()).IsEqualTo(0);
+        await Assert.That(await db.MediaFiles.CountAsync()).IsEqualTo(3);
+        await Assert.That(await db.Set<UserMediaFileState>().CountAsync()).IsEqualTo(2);
     }
 }

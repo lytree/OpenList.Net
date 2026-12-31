@@ -160,6 +160,7 @@ public static class BackupSchema
             ["media_file_resource_links"] = 44,
             ["media_library_source_links"] = 45,
             ["media_unit_progress"] = 45,
+            ["resource_intake_queue"] = 46,
             ["resource_graph_receipts"] = 46,
         };
         return tables
