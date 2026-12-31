@@ -146,6 +146,18 @@ internal sealed class ContentPlaybackGrantStore(TimeProvider clock,ProtectedJell
     internal bool IsCurrentStream(string? token,ContentPlaybackGrant prior)=>
         FindStream(token,prior.Kind)==prior;
 
+    // Only after a durable lifecycle commit under the exclusive root lease.
+    // The epoch is the authority; this frees memory/decoder quotas immediately.
+    internal void RevokeLibrary(long library)
+    {
+        if(library<=0)return;
+        lock(_gate)
+        {
+            foreach(var pair in _grants.Where(g=>g.Value.Binding.LibraryId==library).ToArray())
+                _grants.Remove(pair.Key);
+        }
+    }
+
     internal bool Revoke(string? token,long actor)
     {
         var hash=HashToken(token);if(hash==null||actor<=0)return false;

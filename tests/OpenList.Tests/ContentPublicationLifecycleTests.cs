@@ -35,4 +35,31 @@ public sealed class ContentPublicationLifecycleTests
         await Assert.That(LibraryRootDraftEndpoints.ApplyPublicationTransition(state,Expect(),owner,"activate",true,now)).IsFalse();
         await Assert.That(state.Epoch).IsEqualTo(long.MaxValue);
     }
+
+    private sealed class LifecycleClock:TimeProvider
+    {
+        internal DateTimeOffset Now=new(2026,1,1,0,0,0,TimeSpan.Zero);
+        internal long Stamp=1000;
+        public override DateTimeOffset GetUtcNow()=>Now;
+        public override long TimestampFrequency=>TimeSpan.TicksPerSecond;
+        public override long GetTimestamp()=>Stamp;
+    }
+
+    [Test]
+    public async Task Preview_Ticket_Absolute_Monotonic_And_Backwards_Clock_Boundaries()
+    {
+        var clock=new LifecycleClock();var start=clock.Stamp;var expiry=clock.Now.AddMinutes(5);
+        await Assert.That(LibraryRootDraftEndpoints.LifecycleTicketCurrent(start,expiry,clock)).IsTrue();
+        clock.Stamp=start-1;
+        await Assert.That(LibraryRootDraftEndpoints.LifecycleTicketCurrent(start,expiry,clock)).IsFalse();
+        clock.Stamp=start+TimeSpan.FromMinutes(5).Ticks-1;
+        clock.Now=expiry.AddTicks(-1);
+        await Assert.That(LibraryRootDraftEndpoints.LifecycleTicketCurrent(start,expiry,clock)).IsTrue();
+        clock.Now=expiry;
+        await Assert.That(LibraryRootDraftEndpoints.LifecycleTicketCurrent(start,expiry,clock)).IsFalse();
+        clock.Now=expiry.AddMinutes(-10);
+        clock.Stamp=start+TimeSpan.FromMinutes(5).Ticks;
+        await Assert.That(LibraryRootDraftEndpoints.LifecycleTicketCurrent(start,expiry,clock)).IsFalse();
+    }
+
 }

@@ -128,6 +128,19 @@ internal sealed partial class ProtectedJellyfinDeviceGrantStore(TimeProvider clo
             return false;
         }
     }
+    // Only the committed lifecycle transition caller may remove all device
+    // generation approvals scoped to the precise affected library.
+    internal void RevokeLibrary(long library)
+    {
+        if(library<=0)return;
+        lock(gate)
+        {
+            foreach(var pair in approved.Where(p=>p.Value.Library.LibraryId==library).ToArray())
+                approved.Remove(pair.Key);
+            PruneDirect(clock.GetUtcNow());
+        }
+    }
+
     internal bool Revoke(ProtectedJellyfinDeviceProof device)
     {
         lock(gate)

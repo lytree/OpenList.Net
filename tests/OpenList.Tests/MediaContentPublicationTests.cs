@@ -2499,6 +2499,152 @@ public sealed class MediaContentPublicationTests
         await Api(guest,"media/items?library_id="+id,code:404);
     }
 
+
+    [Test]
+    public async Task Experimental_Publication_Lifecycle_Admin_Preview_Confirm_And_Revocation_Real_Kestrel()
+    {
+        var priorJellyfin=Environment.GetEnvironmentVariable("OPENLIST_JELLYFIN");
+        Environment.SetEnvironmentVariable("OPENLIST_JELLYFIN","1");
+        try
+        {
+            await using var factory=new TestWebAppFactory(contentRuntime:true,testServices:s=>
+            {
+                s.AddSingleton(new GlobalTokenEpoch(null));s.AddSingleton(new ProtectedJellyfinClientRuntime(true));
+            });
+            factory.UseKestrel(k=>k.Listen(IPAddress.Loopback,0));
+            using var owner=factory.CreateClient();using var anotherOwnerSession=factory.CreateClient();
+            using var other=factory.CreateClient();using var guest=factory.CreateClient();using var device=factory.CreateClient();
+            await factory.SeedStorageAsync();
+            var video=SpriteFixture();
+            await factory.WriteFileAsync("primary/Good/movie.mp4",video);
+            await factory.WriteFileAsync("ordinary/One/other.mp4",video);
+            var pass=Guid.NewGuid().ToString("N");
+            await factory.SeedUserAsync("lifecycleAdmin",pass);await factory.SeedUserAsync("lifecycleOther",pass);
+            await Login(owner,"lifecycleAdmin",pass);await Login(other,"lifecycleOther",pass);
+            await Task.Delay(1100);
+            await Login(anotherOwnerSession,"lifecycleAdmin",pass);
+            await Assert.That(owner.DefaultRequestHeaders.GetValues("Authorization").Single()!=
+                anotherOwnerSession.DefaultRequestHeaders.GetValues("Authorization").Single()).IsTrue();
+            var id=await CreateAndScan(owner,"/test/primary");
+            var ordinary=await CreateAndScan(owner,"/test/ordinary");
+            long actor,item,file;
+            await using(var scope=factory.Services.CreateAsyncScope())
+            {
+                var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+                actor=await db.Users.Where(u=>u.Username=="lifecycleAdmin").Select(u=>u.Id).SingleAsync();
+                item=await db.MediaItems.IgnoreQueryFilters().Where(i=>i.LibraryId==id).Select(i=>i.Id).SingleAsync();
+                file=await db.MediaFiles.IgnoreQueryFilters().Where(f=>f.ItemId==item).Select(f=>f.Id).SingleAsync();
+            }
+            var grade="media/manage/content-grade/libraries/"+id;
+            await Save(owner,grade,new{expectedRevision=0,scope="library",grade="ordinary",visibility="public",review="approved"});
+            var pub=await Freeze(factory,owner,id,1,actor,transport:true);
+            var lifecycle=grade+"/publication";
+            var list="media/items?library_id="+id;
+            string Id(char k,long n)=>k+n.ToString("x31");
+            var clientItem="/jellyfin/Protected/Items/"+Id('c',item);
+            async Task<string> IssueWeb()
+                =>(await Api(owner,"media/playback/protected/direct",new{itemId=item,fileId=file})).GetProperty("url").GetString()!;
+            async Task Status(HttpClient client,string url,HttpStatusCode expected,string? token=null)
+            {
+                using var req=new HttpRequestMessage(HttpMethod.Get,url);
+                if(token!=null)req.Headers.Add("X-OpenList-Protected-Playback",token);
+                using var resp=await client.SendAsync(req);
+                await Assert.That(resp.StatusCode).IsEqualTo(expected);
+            }
+            async Task<(string Url,string Token)> PairAndIssue()
+            {
+                using var p=await device.PostAsync("/jellyfin/Protected/Pair",null);
+                await Assert.That(p.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                var code=(await p.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("PairCode").GetString()!;
+                await Api(owner,"media/manage/client/jellyfin/protected/pair/confirm",new{pairCode=code,libraryId=id});
+                using var resp=await device.PostAsJsonAsync(clientItem+"/Playback",new{mediaSourceId=Id('d',file)});
+                await Assert.That(resp.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                var j=await resp.Content.ReadFromJsonAsync<JsonElement>();
+                return (j.GetProperty("StreamUrl").GetString()!,j.GetProperty("PlaybackGrant").GetString()!);
+            }
+            using(var login=await guest.PostAsJsonAsync("/jellyfin/Users/AuthenticateByName",new{Username="lifecycleAdmin",Pw=pass}))
+            {
+                await Assert.That(login.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                device.DefaultRequestHeaders.Add("X-Emby-Token",(await login.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("AccessToken").GetString()!);
+            }
+            var originalWeb=await IssueWeb();var originalDevice=await PairAndIssue();
+            await Status(guest,originalWeb,HttpStatusCode.OK);
+            await Status(device,originalDevice.Url,HttpStatusCode.OK,originalDevice.Token);
+            await Api(other,lifecycle,code:404);
+            var initial=(await Api(owner,lifecycle)).GetProperty("state");
+            await Assert.That(initial.GetProperty("epoch").GetInt64()).IsEqualTo(1);
+            await Assert.That(initial.GetProperty("active").GetBoolean()).IsTrue();
+            object Command(string action,long epoch)=>new{publicationId=pub,expectedRevision=1,expectedEpoch=epoch,action};
+            async Task<string> Preview(string action,long epoch)
+                =>(await Api(owner,lifecycle+"/preview",Command(action,epoch))).GetProperty("previewId").GetString()!;
+            async Task<JsonElement> Confirm(string token,string requestId,int code=200,HttpClient? client=null)
+                =>await Api(client??owner,lifecycle+"/confirm",new{previewId=token,requestId},code);
+            await Api(other,lifecycle+"/preview",Command("disable",1),code:404);
+            await Api(owner,lifecycle+"/preview",Command("disable",2),code:409);
+            await Api(owner,lifecycle+"/preview",new{publicationId=pub,expectedRevision=1,expectedEpoch=1,action="disable",unexpected=true},code:400);
+            using(var cross=new HttpRequestMessage(HttpMethod.Post,"/api/"+lifecycle+"/preview"))
+            {
+                cross.Headers.Add("Origin","https://elsewhere.invalid");cross.Content=JsonContent.Create(Command("disable",1));
+                using var denied=await owner.SendAsync(cross);
+                await Assert.That(denied.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+            }
+            var disable=await Preview("disable",1);var disableRequest=Guid.NewGuid().ToString("N");
+            await Confirm(disable,disableRequest,409,anotherOwnerSession);
+            var disabled=await Confirm(disable,disableRequest);
+            await Assert.That(disabled.GetProperty("receipt").GetProperty("epoch").GetInt64()).IsEqualTo(2);
+            await Assert.That(disabled.GetProperty("receipt").GetProperty("active").GetBoolean()).IsFalse();
+            await Assert.That((await Confirm(disable,disableRequest)).GetProperty("replayed").GetBoolean()).IsTrue();
+            await Api(guest,list,code:404);
+            await Assert.That((await Api(guest,"media/items?library_id="+ordinary)).GetProperty("total").GetInt32()).IsEqualTo(1);
+            // Do not probe either old grant until after reactivation: otherwise
+            // observing the inactive state could itself remove the grant.
+            // Prove the capability was actually removed immediately, not just
+            // left in memory to disappear when the disabled source is observed.
+            var oldToken=originalWeb.Split("grant=",StringSplitOptions.None).Last();
+            await Assert.That(factory.Services.GetRequiredService<ContentPlaybackGrantStore>()
+                .FindStream(oldToken,ContentPlaybackGrantKind.DirectStream)).IsNull();
+
+            // Editable draft and frozen publication remain independent.
+            await Save(owner,grade,new{expectedRevision=1,scope="library",grade="restricted",visibility="private",review="rejected"});
+            var activate=await Preview("activate",2);
+            var path=factory.ResolvePath("primary/Good/movie.mp4");
+            var stamp=File.GetLastWriteTimeUtc(path);var changed=video.ToArray();changed[^1]^=1;
+            File.WriteAllBytes(path,changed);File.SetLastWriteTimeUtc(path,stamp);
+            await Confirm(activate,Guid.NewGuid().ToString("N"),409);
+            await Api(guest,list,code:404);
+            File.WriteAllBytes(path,video);File.SetLastWriteTimeUtc(path,stamp);
+            var active=await Confirm(await Preview("activate",2),Guid.NewGuid().ToString("N"));
+            await Assert.That(active.GetProperty("receipt").GetProperty("epoch").GetInt64()).IsEqualTo(3);
+            // No old Web or device grant revives even though the source and
+            // publication identity are exactly the same as before disabling.
+            await Status(guest,originalWeb,HttpStatusCode.NotFound);
+            await Status(device,originalDevice.Url,HttpStatusCode.NotFound,originalDevice.Token);
+            var freshWeb=await IssueWeb();var freshDevice=await PairAndIssue();
+            await Status(guest,freshWeb,HttpStatusCode.OK);
+            await Status(device,freshDevice.Url,HttpStatusCode.OK,freshDevice.Token);
+
+            // Lowering authority is possible even with a changed source.
+            File.WriteAllBytes(path,changed);File.SetLastWriteTimeUtc(path,stamp);
+            var revoked=await Confirm(await Preview("revoke",3),Guid.NewGuid().ToString("N"));
+            await Assert.That(revoked.GetProperty("receipt").GetProperty("revoked").GetBoolean()).IsTrue();
+            await Assert.That(revoked.GetProperty("receipt").GetProperty("epoch").GetInt64()).IsEqualTo(4);
+            File.WriteAllBytes(path,video);File.SetLastWriteTimeUtc(path,stamp);
+            await Api(owner,lifecycle+"/preview",Command("activate",4),code:409);
+            await Api(guest,list,code:404);
+            await Status(guest,freshWeb,HttpStatusCode.NotFound);
+            await Status(device,freshDevice.Url,HttpStatusCode.NotFound,freshDevice.Token);
+            await using(var scope=factory.Services.CreateAsyncScope())
+            {
+                var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+                var state=await db.MediaContentPublicationStates.AsNoTracking().SingleAsync(s=>s.LibraryId==id);
+                await Assert.That(state.Revoked&&!state.Active&&state.Epoch==4).IsTrue();
+                await Assert.That(await db.MediaContentPublicationHistories.CountAsync(h=>h.LibraryId==id)).IsEqualTo(1);
+                await Assert.That(await db.Set<MediaDecision>().CountAsync(r=>r.UserId==actor&&r.RequestId.StartsWith("publication-lifecycle:"+id+":"))).IsEqualTo(3);
+            }
+        }
+        finally{Environment.SetEnvironmentVariable("OPENLIST_JELLYFIN",priorJellyfin);}
+    }
+
     [Test]
     public async Task Production_Default_Does_Not_Activate_Stored_Publication()
     {
@@ -2518,6 +2664,8 @@ public sealed class MediaContentPublicationTests
             await Assert.That(scope.ServiceProvider.GetRequiredService<ContentPublicationRuntime>().IsolatedEnabled).IsFalse();
         }
         await Freeze(factory,owner,id,1,actor);
+        using(var endpoint=await owner.GetAsync("/api/"+grade+"/publication"))
+            await Assert.That(endpoint.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
         var list=await Api(guest,"media/items?library_id="+id);
         await Assert.That(list.GetProperty("total").GetInt32()).IsEqualTo(1);
         var legacyItem=list.GetProperty("content")[0];

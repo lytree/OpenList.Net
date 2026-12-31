@@ -13,7 +13,7 @@ namespace OpenList.Media.Endpoints;
 
 // No production config setting, constructor is internal, and the default
 // registration is disabled. Only isolated integration tests replace it.
-// No HTTP route can create or activate a publication.
+// Initial freeze remains internal; lifecycle routes are experimental and loopback-only.
 internal sealed record ContentPublicationRuntime(bool IsolatedEnabled);
 
 internal sealed record ArtworkHint(long ItemId,string Kind,string Digest);
@@ -75,7 +75,7 @@ internal static partial class LibraryRootDraftEndpoints
         catch(NotSupportedException){return null;}
     }
 
-    // Internal, initial-only freeze; deliberately no activation endpoint and
+    // Internal, initial-only freeze; explicit experiment lifecycle is separate and
     // no mutable pointer to a replaceable draft/candidate.
     internal static async Task<string?> FreezeContentPublicationAsync(long owner,long id,string projectionId,
         OpenListDbContext db,MountService mount,CancellationToken ct,bool includeTransport=false,bool includeLargePlayback=false)
