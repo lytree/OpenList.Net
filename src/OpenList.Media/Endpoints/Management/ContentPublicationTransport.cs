@@ -70,7 +70,13 @@ internal static partial class LibraryRootDraftEndpoints
         if(top==null||top.Any(b=>b.Type is not ("ftyp" or "moov" or "mdat" or "free" or "skip" or "wide"))||
             ExactlyOneBox(top,"ftyp")==null)return false;
         var moov=ExactlyOneBox(top,"moov");
-        if(moov==null)return false;
+        return moov!=null&&IsSelfContainedTransportMovie(bytes,moov,ref budget);
+    }
+
+    // Shared bounded movie metadata validation. No sample payload is read or
+    // trusted here; the large-source caller separately checks chunk extents.
+    private static bool IsSelfContainedTransportMovie(ReadOnlySpan<byte> bytes,Mp4Box moov,ref int budget)
+    {
         var movie=Mp4Boxes(bytes,moov.Start,moov.End,ref budget);
         if(movie==null||movie.Any(b=>b.Type is not ("mvhd" or "trak" or "udta" or "meta" or "free" or "skip" or "iods")))
             return false;
@@ -147,19 +153,27 @@ internal static partial class LibraryRootDraftEndpoints
     private static bool TransportAllowed(TransportEvidence r,MediaContentPublishedRow item,MediaContentPublishedRow file,
         GradeContext context,GradeRoot source,MediaRootReadScope scope,MountService mount)
     {
-        if(!ValidTransportEvidence(r)||item.ItemId!=r.ItemId||item.ItemRevision!=r.ItemRevision||file.ItemId!=r.ItemId||
-            file.ItemRevision!=r.ItemRevision||file.FileId!=r.FileId||file.FileRevision!=r.FileRevision||
-            file.Path!=r.Path||file.Size!=r.Size||file.SourceWriteTicksUtc!=r.WriteTicksUtc||file.Audience=="blocked"||item.Audience=="blocked"||
+        if(!ValidTransportEvidence(r))return false;
+        return ExactPlaybackSourceAllowed(r.ItemId,r.ItemRevision,r.FileId,r.FileRevision,r.Path,r.Size,r.WriteTicksUtc,
+            item,file,context,source,scope,mount);
+    }
+
+    private static bool ExactPlaybackSourceAllowed(long itemId,long itemRevision,long fileId,long fileRevision,string path,long size,long writeTicks,
+        MediaContentPublishedRow item,MediaContentPublishedRow file,GradeContext context,GradeRoot source,MediaRootReadScope scope,MountService mount)
+    {
+        if(item.ItemId!=itemId||item.ItemRevision!=itemRevision||file.ItemId!=itemId||
+            file.ItemRevision!=itemRevision||file.FileId!=fileId||file.FileRevision!=fileRevision||
+            file.Path!=path||file.Size!=size||file.SourceWriteTicksUtc!=writeTicks||file.Audience=="blocked"||item.Audience=="blocked"||
             file.RootDraftId!=source.DraftId||file.RootIdentity!=source.Identity||file.RootVersion!=source.Version||
-            file.Generation!=source.Generation||!MediaScanRootPlan.Contains(source.Path,r.Path)||
-            source.DraftId==0&&!scope.AllowsOwnedFile(item.LibraryId,r.Path))return false;
+            file.Generation!=source.Generation||!MediaScanRootPlan.Contains(source.Path,path)||
+            source.DraftId==0&&!scope.AllowsOwnedFile(item.LibraryId,path))return false;
         var ownKey=source.DraftId==0?$"primary:{item.LibraryId}":$"reservation:{source.DraftId}";
         var others=context.Ownership.Snapshot().Where(i=>i.LibraryId!=item.LibraryId||i.Key!=ownKey).Select(i=>i.Path).ToArray();
-        var driver=mount.FindDriverForPath(r.Path);
+        var driver=mount.FindDriverForPath(path);
         return driver?.GetType().FullName=="OpenList.Drivers.Local.LocalDriver"&&
             ReferenceEquals(driver,mount.FindDriverForPath(source.Path))&&
-            !others.Any(p=>!MediaScanRootPlan.IsCanonicalPath(p)||MediaActiveRootResolver.ContainsIgnoringCase(p,r.Path))&&
-            MediaCleanupService.NoLocalLink(mount,r.Path,true)&&!MediaRootReservations.LocalOverlap(mount,r.Path,others);
+            !others.Any(p=>!MediaScanRootPlan.IsCanonicalPath(p)||MediaActiveRootResolver.ContainsIgnoringCase(p,path))&&
+            MediaCleanupService.NoLocalLink(mount,path,true)&&!MediaRootReservations.LocalOverlap(mount,path,others);
     }
 
     // Verify the complete snapshot before it leaves the authorization boundary;

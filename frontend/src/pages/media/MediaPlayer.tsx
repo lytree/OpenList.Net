@@ -394,18 +394,21 @@ export default defineComponent({
     const stageHost = ref<HTMLElement>()
     let requesting = false
     const isCapability = (value: unknown): value is string => typeof value === "string" && /^[a-f0-9]{64}$/.test(value)
-    const protectedActions = computed(() =>
-      props.restrictedSource && props.protectedTransportAvailable && props.itemId > 0 && props.fileId > 0 &&
+    const protectedSession = computed(() =>
+      props.restrictedSource && props.itemId > 0 && props.fileId > 0 &&
       !!getToken() && ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname) &&
       apiBase === location.origin)
+    // Only the small-source transport evidence authorizes direct/mpv actions.
+    // Independent large-source HLS evidence can authorize compatibility alone.
+    const protectedActions = computed(() => protectedSession.value && props.protectedTransportAvailable)
     const transcodeLoading = ref(false)
     const compatibilitySource = ref("")
     let compat: {token: string; actor: string} | null = null
     let compatTimer: ReturnType<typeof setTimeout> | null = null
     let compatEpoch = 0
     let compatAlive = true
-    const canTranscode = computed(() => protectedActions.value && (props.protectedTranscodeAvailable || props.protectedHlsAvailable))
-    const preferHls = computed(() => !props.protectedTranscodeAvailable && props.protectedHlsAvailable)
+    const canTranscode = computed(() => protectedSession.value && ((props.protectedTransportAvailable && props.protectedTranscodeAvailable) || props.protectedHlsAvailable))
+    const preferHls = computed(() => !(props.protectedTransportAvailable && props.protectedTranscodeAvailable) && props.protectedHlsAvailable)
     const compatibilityLabel = computed(() => locale.value.startsWith("zh")
       ? (transcodeLoading.value ? "正在转码…" : compatibilitySource.value ? "返回原画" : preferHls.value ? "分片兼容转码" : "兼容转码")
       : (transcodeLoading.value ? "Transcoding…" : compatibilitySource.value ? "Return to original" : preferHls.value ? "Segmented compatibility" : "Compatibility transcode"))
@@ -458,7 +461,7 @@ export default defineComponent({
       } finally { transcodeLoading.value = false }
     }
     watch([() => props.src, () => props.filePath, () => props.itemId, () => props.fileId,
-      () => props.restrictedSource, () => props.protectedTranscodeAvailable, () => props.protectedHlsAvailable, getToken], releaseCompatibility, {flush:"sync"})
+      () => props.restrictedSource, () => props.protectedTransportAvailable, () => props.protectedTranscodeAvailable, () => props.protectedHlsAvailable, getToken], releaseCompatibility, {flush:"sync"})
 
     async function requestProtected(kind: "direct" | "mpv") {
       if (!protectedActions.value || requesting) return

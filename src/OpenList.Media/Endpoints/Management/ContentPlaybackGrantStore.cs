@@ -7,7 +7,7 @@ namespace OpenList.Media.Endpoints;
 // scope/evidence. Never place a general user bearer token or path in a grant.
 internal enum ContentPlaybackGrantKind { MpvHandoff, ManagedStream, DirectStream, TranscodeStream, HlsStream }
 internal sealed record ContentPlaybackBinding(long ActorId,long LibraryId,long ItemId,long FileId,long ItemRevision,long FileRevision,
-    string PublicationId,string PublicationEvidenceDigest,string SourceEvidenceDigest,string ScopeDigest);
+    string PublicationId,string PublicationEvidenceDigest,string SourceEvidenceDigest,string ScopeDigest,bool LargeSource=false);
 internal sealed record ContentPlaybackAuthProof(string TokenDigest,string ActorDigest,DateTime ValidFromUtc,DateTime ValidToUtc);
 internal sealed record ContentGeneratedTranscode(ReadOnlyMemory<byte> Bytes,string Digest);
 internal sealed record ContentPlaybackGrant(ContentPlaybackGrantKind Kind,ContentPlaybackBinding Binding,ContentPlaybackAuthProof Session,
@@ -64,7 +64,7 @@ internal sealed class ContentPlaybackGrantStore(TimeProvider clock):IDisposable
     internal string? Create(ContentPlaybackGrantKind kind,ContentPlaybackBinding binding,TimeSpan ttl,
         ContentPlaybackAuthProof session,ContentPlaybackAuthProof? origin=null,byte[]? generated=null)
     {
-        if(!Enum.IsDefined(kind)||!ValidBinding(binding)||ttl<=TimeSpan.Zero||
+        if(!Enum.IsDefined(kind)||!ValidBinding(binding)||binding.LargeSource&&kind!=ContentPlaybackGrantKind.HlsStream||ttl<=TimeSpan.Zero||
             ttl>(kind==ContentPlaybackGrantKind.MpvHandoff?TimeSpan.FromSeconds(60):
                 GeneratedKind(kind)?TimeSpan.FromMinutes(5):TimeSpan.FromMinutes(15))||
             GeneratedKind(kind)!=(generated!=null)||

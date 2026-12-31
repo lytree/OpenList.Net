@@ -342,7 +342,19 @@ public sealed class FfmpegProcessRunner : IDisposable
     public async Task<byte[]?> RunBoundedPipeAsync(string exe,IReadOnlyList<string> args,byte[] input,int maxOutputBytes,
         TimeSpan timeout,CancellationToken ct)
     {
-        if(input.Length==0||maxOutputBytes<=0)return null;
+        using var source=new MemoryStream(input,writable:false);
+        return await RunBoundedPipeAsync(exe,args,source,input.LongLength,maxOutputBytes,timeout,ct);
+    }
+
+    // Caller supplies an independently verified, private seekable snapshot.
+    // Never passes a source filename to ffmpeg; input and output budgets are independent.
+    public async Task<byte[]?> RunBoundedPipeAsync(string exe,IReadOnlyList<string> args,Stream input,long maxInputBytes,
+        int maxOutputBytes,TimeSpan timeout,CancellationToken ct)
+    {
+        if(!input.CanRead||!input.CanSeek||maxInputBytes<=0||maxOutputBytes<=0||ct.IsCancellationRequested)return null;
+        long expected;
+        try{expected=input.Length-input.Position;}catch{return null;}
+        if(expected<=0||expected>maxInputBytes)return null;
         var start=new ProcessStartInfo(exe){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,
             RedirectStandardOutput=true,RedirectStandardError=true};
         foreach(var arg in args)start.ArgumentList.Add(arg);
@@ -359,8 +371,22 @@ public sealed class FfmpegProcessRunner : IDisposable
             {
                 try
                 {
-                    await process.StandardInput.BaseStream.WriteAsync(input,deadline.Token);
-                    process.StandardInput.Close();
+                    var buffer=System.Buffers.ArrayPool<byte>.Shared.Rent(128*1024);
+                    try
+                    {
+                        long remaining=expected;
+                        while(remaining>0)
+                        {
+                            int n=await input.ReadAsync(buffer.AsMemory(0,(int)Math.Min(remaining,128*1024)),deadline.Token);
+                            if(n<=0)throw new IOException("pipe input ended early");
+                            await process.StandardInput.BaseStream.WriteAsync(buffer.AsMemory(0,n),deadline.Token);
+                            remaining-=n;
+                        }
+                        if(await input.ReadAsync(buffer.AsMemory(0,1),deadline.Token)!=0)
+                            throw new IOException("pipe input changed or exceeds budget");
+                        process.StandardInput.Close();
+                    }
+                    finally{System.Buffers.ArrayPool<byte>.Shared.Return(buffer,clearArray:true);}
                 }
                 catch{KillTree(process);throw;}
             }

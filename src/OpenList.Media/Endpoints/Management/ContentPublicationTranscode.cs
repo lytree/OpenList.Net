@@ -24,12 +24,17 @@ internal static partial class LibraryRootDraftEndpoints
     }
     internal static ProtectedTranscodeInput? DescribeProtectedTranscodeInput(ReadOnlySpan<byte> bytes,bool hls=false)
     {
-        int maxSeconds=hls?ProtectedHlsMaxSeconds:ProtectedTranscodeMaxSeconds;
         if(!IsSelfContainedTransportMp4(bytes))return null;
         int budget=8192;
         var top=Mp4Boxes(bytes,0,bytes.Length,ref budget);
         var moov=ExactlyOneBox(top,"moov");
-        if(moov==null)return null;
+        return moov==null?null:DescribeProtectedTranscodeMovie(bytes,moov,hls);
+    }
+
+    private static ProtectedTranscodeInput? DescribeProtectedTranscodeMovie(ReadOnlySpan<byte> bytes,Mp4Box moov,bool hls)
+    {
+        int maxSeconds=hls?ProtectedHlsMaxSeconds:ProtectedTranscodeMaxSeconds;
+        int budget=8192;
         var movie=Mp4Boxes(bytes,moov.Start,moov.End,ref budget);
         var mvhd=ExactlyOneBox(movie,"mvhd");
         if(movie==null||mvhd==null)return null;

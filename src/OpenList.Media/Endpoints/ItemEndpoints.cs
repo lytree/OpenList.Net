@@ -266,7 +266,14 @@ internal static class ItemEndpoints
             // HEAD 只探测头，不打开文件流（云盘驱动打开一次就是一次真实请求）。
             if (HttpMethods.IsHead(ctx.Request.Method)) return Results.Empty;
 
-            await using var stream = mount.Root.OpenFile(upath, FileMode.Open, FileAccess.Read);
+            // A protected original can be read concurrently with its exact
+            // private compatibility snapshot. Share read only, not write or
+            // delete; leave other storage drivers and ordinary paths unchanged.
+            bool shareProtectedLocal = db.FilterContentDisplay && db.ContentReadableItems.Contains(id) &&
+                mount.FindDriverForPath(filePath)?.GetType().FullName=="OpenList.Drivers.Local.LocalDriver";
+            await using var stream = shareProtectedLocal
+                ? mount.Root.OpenFile(upath, FileMode.Open, FileAccess.Read, FileShare.Read)
+                : mount.Root.OpenFile(upath, FileMode.Open, FileAccess.Read);
             if (start > 0) stream.Seek(start, SeekOrigin.Begin);
             var buffer = new byte[81920];
             long remaining = end - start + 1;

@@ -51,7 +51,7 @@ public sealed class MediaContentPublicationTests
         var p=await Api(owner,grade+"/preview",command);
         await Api(owner,grade+"/confirm",new{previewId=p.GetProperty("previewId").GetString(),requestId=Guid.NewGuid().ToString("N")});
     }
-    private static async Task<string> Freeze(TestWebAppFactory factory,HttpClient owner,long id,long revision,long actor,bool transport=false)
+    private static async Task<string> Freeze(TestWebAppFactory factory,HttpClient owner,long id,long revision,long actor,bool transport=false,bool large=false)
     {
         var projection="media/manage/content-grade/libraries/"+id+"/projection";
         var p=await Api(owner,projection+"/preview",new{expectedRevision=revision});
@@ -60,9 +60,9 @@ public sealed class MediaContentPublicationTests
         await using var scope=factory.Services.CreateAsyncScope();
         var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
         var mount=scope.ServiceProvider.GetRequiredService<MountService>();
-        var published=await LibraryRootDraftEndpoints.FreezeContentPublicationAsync(actor,id,candidate,db,mount,default,transport);
+        var published=await LibraryRootDraftEndpoints.FreezeContentPublicationAsync(actor,id,candidate,db,mount,default,transport,large);
         await Assert.That(published).IsNotNull();
-        await Assert.That(await LibraryRootDraftEndpoints.FreezeContentPublicationAsync(actor,id,candidate,db,mount,default,transport)).IsNull();
+        await Assert.That(await LibraryRootDraftEndpoints.FreezeContentPublicationAsync(actor,id,candidate,db,mount,default,transport,large)).IsNull();
         return published!;
     }
 
@@ -684,6 +684,225 @@ public sealed class MediaContentPublicationTests
         using(var denied=await guest.GetAsync(prefix+"/hls/"+parts[0]))await Assert.That(denied.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
         File.WriteAllBytes(path,source);File.SetLastWriteTimeUtc(path,stamp);
         using(var denied=await guest.GetAsync(playlist))await Assert.That(denied.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+    }
+
+    [Test]
+    public async Task Experimental_Large_Local_Hls_Independent_Manifest_And_Native_Revocation()
+    {
+        await using var factory=new TestWebAppFactory(contentRuntime:true,testServices:s=>s.AddSingleton(new GlobalTokenEpoch(null)));
+        factory.UseKestrel(k=>k.Listen(IPAddress.Loopback,0));
+        using var owner=factory.CreateClient();using var guest=factory.CreateClient();using var other=factory.CreateClient();
+        await Assert.That(guest.BaseAddress!.IsLoopback&&guest.BaseAddress.Port!=5244).IsTrue();
+        await factory.SeedStorageAsync();
+        var ffmpeg=Environment.GetEnvironmentVariable("OPENLIST_PROTECTED_TRANSCODE_FFMPEG")??FindSpriteFfmpeg();
+        if(!string.IsNullOrEmpty(ffmpeg))
+        {
+            await factory.SetSettingAsync("transcode_ffmpeg_path",ffmpeg);
+            await factory.Services.GetRequiredService<OpenList.Infrastructure.Transcode.TranscodeOptionsProvider>().RefreshAsync();
+        }
+        var fixture=Environment.GetEnvironmentVariable("OPENLIST_PROTECTED_LARGE_SOURCE");
+        var path=factory.ResolvePath("primary/allowed.mp4");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        if(!string.IsNullOrWhiteSpace(fixture))
+            File.Copy(fixture,path);
+        else
+        {
+            // Small self-contained synthetic clip padded beyond the small
+            // consumer's budget. Actual decoding uses a separate real fixture.
+            var bytes=SpriteFixture();const int length=40*1024*1024;
+            using var stream=File.Create(path);
+            stream.Write(bytes);
+            var header=new byte[8];System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(header,(uint)(length-bytes.Length));
+            "free"u8.CopyTo(header.AsSpan(4));stream.Write(header);stream.SetLength(length);
+        }
+        long sourceBytes=new FileInfo(path).Length;
+        LibraryRootDraftEndpoints.LargeMp4Profile? profile;
+        NativeSourceVersion? version;
+        using(var source=File.OpenRead(path))
+        {
+            profile=LibraryRootDraftEndpoints.DescribeLargeMp4(source,default);
+            version=NativeSourceVersionReader.Capture(source.SafeFileHandle);
+        }
+        await Assert.That(profile).IsNotNull();
+        await Assert.That(sourceBytes>LibraryRootDraftEndpoints.TransportMaxBytes).IsTrue();
+        var password=Guid.NewGuid().ToString("N");
+        await factory.SeedUserAsync("largeOwner",password);await factory.SeedUserAsync("largeOther",password);
+        await Login(owner,"largeOwner",password);await Login(other,"largeOther",password);
+        var lib=await CreateAndScan(owner,"/test/primary");long actor,item,file;
+        await using(var scope=factory.Services.CreateAsyncScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            actor=await db.Users.Where(u=>u.Username=="largeOwner").Select(u=>u.Id).SingleAsync();
+            var row=await db.MediaFiles.IgnoreQueryFilters().SingleAsync();item=row.ItemId;file=row.Id;
+        }
+        await Save(owner,"media/manage/content-grade/libraries/"+lib,new{expectedRevision=0,scope="library",grade="ordinary",visibility="public",review="approved"});
+        await Freeze(factory,owner,lib,1,actor,transport:true,large:true);
+        var dto=(await Api(owner,"media/items/"+item+"/files"))[0];
+        await Assert.That(dto.GetProperty("published_transport_available").GetBoolean()).IsFalse();
+        await Assert.That(dto.GetProperty("published_transcode_available").GetBoolean()).IsFalse();
+        await Assert.That((await Api(guest,"media/items/"+item+"/files"))[0].GetProperty("published_hls_available").GetBoolean()).IsFalse();
+        const string prefix="/api/media/playback/protected";
+        var target=new{itemId=item,fileId=file};
+        foreach(var route in new[]{"/direct","/transcode","/mpv/request"})
+            using(var r=await owner.PostAsJsonAsync(prefix+route,target))await Assert.That(r.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+        using(var r=await guest.PostAsJsonAsync(prefix+"/hls",target))await Assert.That(r.StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
+        if(version==null)
+        {
+            await Assert.That(Environment.GetEnvironmentVariable("OPENLIST_NATIVE_VERSION_STRICT")=="1").IsFalse();
+            await Assert.That(dto.GetProperty("published_hls_available").GetBoolean()).IsFalse();
+            using var denied=await owner.PostAsJsonAsync(prefix+"/hls",target);
+            await Assert.That(denied.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+            return;
+        }
+        await Assert.That(dto.GetProperty("published_hls_available").GetBoolean()).IsTrue();
+        string digest;
+        using var archive=new MemoryStream();
+        await using(var scope=factory.Services.CreateAsyncScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            var manifest=await db.MediaContentLargePlaybackManifests.AsNoTracking().SingleAsync(m=>m.LibraryId==lib);
+            digest=manifest.EvidenceDigest;
+            var rows=JsonSerializer.Deserialize<LibraryRootDraftEndpoints.LargePlaybackEvidence[]>(manifest.EvidenceJson)!;
+            await Assert.That(rows.Length).IsEqualTo(1);
+            await Assert.That(rows[0].Seal.Version).IsEqualTo(version);
+            await Assert.That(rows[0].Profile).IsEqualTo(profile);
+            await Assert.That(rows[0].Size).IsEqualTo(sourceBytes);
+            await Assert.That(manifest.EvidenceJson.Contains(path,StringComparison.OrdinalIgnoreCase)).IsFalse();
+            await Assert.That(await db.MediaContentTransportManifests.CountAsync()).IsEqualTo(0);
+            var previous=db.Database.GetMigrations().Last(m=>m.EndsWith("_AddContentPublicationTransport",StringComparison.Ordinal));
+            bool rejected=false;
+            try{await db.GetService<IMigrator>().MigrateAsync(previous);}
+            catch(System.Data.Common.DbException ex){rejected=ex is Npgsql.PostgresException pg&&pg.SqlState=="P0001"&&pg.MessageText.Contains("Clear content large playback")||
+                ex is Microsoft.Data.Sqlite.SqliteException sqlite&&sqlite.SqliteErrorCode==19;}
+            await Assert.That(rejected).IsTrue();await db.Database.MigrateAsync();
+            var config=new DatabaseConfig{Type=db.Database.IsNpgsql()?"postgres":"sqlite"};
+            await new FullBackupService(db,config,new BackupMaintenanceGate()).ExportAsync(archive,null);
+            await db.MediaContentLargePlaybackManifests.ExecuteDeleteAsync();
+        }
+        await Assert.That((await Api(owner,"media/items/"+item+"/files"))[0].GetProperty("published_hls_available").GetBoolean()).IsFalse();
+        archive.Position=0;
+        await using(var scope=factory.Services.CreateAsyncScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            var config=new DatabaseConfig{Type=db.Database.IsNpgsql()?"postgres":"sqlite"};
+            await new FullBackupService(db,config,new BackupMaintenanceGate()).RestoreAsync(archive,null,null);
+            await Assert.That(await db.MediaContentLargePlaybackManifests.Select(m=>m.EvidenceDigest).SingleAsync()).IsEqualTo(digest);
+        }
+        // Actual decoder/browser is opt-in with a synthetic, genuinely large
+        // fast-start source, not the padded shape-only ordinary CI fixture.
+        if(!string.IsNullOrWhiteSpace(fixture)&&!string.IsNullOrEmpty(ffmpeg)&&File.Exists(ffmpeg))
+        {
+            await RunHlsEdgeAsync(owner,item,file,"large-owner");
+            // A real browser may still be reading the original large file
+            // while requesting compatibility. The read-only stream must not
+            // lock the native verifier out as if the source were tampered.
+            using var original=await guest.GetAsync("/api/media/items/"+item+"/stream?file="+Uri.EscapeDataString("/test/primary/allowed.mp4"),
+                HttpCompletionOption.ResponseHeadersRead);
+            await Assert.That(original.StatusCode).IsEqualTo(HttpStatusCode.OK);
+            await Assert.That(original.Content.Headers.ContentLength).IsEqualTo(sourceBytes);
+            using var issue=await owner.PostAsJsonAsync(prefix+"/hls",target);
+            await Assert.That(issue.StatusCode).IsEqualTo(HttpStatusCode.OK);
+            original.Dispose();
+            var url=(await issue.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("data").GetProperty("url").GetString()!;
+            var token=url.Split('=')[1];
+            using(var response=await guest.GetAsync(url))
+            {
+                await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                await Assert.That(response.Headers.CacheControl!.NoStore).IsTrue();
+                var text=await response.Content.ReadAsStringAsync();
+                var segments=text.Split('\n').Where(l=>l.StartsWith("s",StringComparison.Ordinal)&&l.Contains(".m4s?grant=")).ToArray();
+                await Assert.That(segments.Length>1).IsTrue();
+                var duration=text.Split('\n').Where(l=>l.StartsWith("#EXTINF:",StringComparison.Ordinal))
+                    .Sum(l=>double.Parse(l[8..].TrimEnd(','),System.Globalization.CultureInfo.InvariantCulture));
+                await Assert.That(Math.Abs(duration-profile!.Input.Seconds)<=0.5).IsTrue();
+                var init=prefix+"/hls/init.mp4?grant="+token;
+                var reads=await Task.WhenAll(guest.GetAsync(init),guest.GetAsync(prefix+"/hls/"+segments[0]));
+                foreach(var r in reads)using(r)await Assert.That(r.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                foreach(var segment in segments)
+                {
+                    using var r=await guest.GetAsync(prefix+"/hls/"+segment);
+                    await Assert.That(r.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                    await Assert.That((await r.Content.ReadAsByteArrayAsync()).AsSpan(4,4).SequenceEqual("moof"u8)).IsTrue();
+                }
+                using(var cross=await guest.GetAsync(prefix+"/direct-stream?grant="+token))
+                    await Assert.That(cross.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+                using(var cross=await other.PostAsJsonAsync(prefix+"/revoke",new{token}))
+                    await Assert.That(cross.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+                using(var head=await guest.SendAsync(new HttpRequestMessage(HttpMethod.Head,init)))
+                    await Assert.That(head.StatusCode).IsEqualTo(HttpStatusCode.OK);
+            }
+            // Actual FFmpeg decodes the whole HTTP HLS VOD from the isolated
+            // capability, without a user JWT or shared resource path.
+            var psi=new System.Diagnostics.ProcessStartInfo(ffmpeg){UseShellExecute=false,CreateNoWindow=true,
+                RedirectStandardOutput=true,RedirectStandardError=true};
+            foreach(var key in new[]{"http_proxy","HTTP_PROXY","https_proxy","HTTPS_PROXY","all_proxy","ALL_PROXY"})psi.Environment.Remove(key);
+            psi.Environment["NO_PROXY"]="127.0.0.1,localhost";
+            foreach(var arg in new[]{"-hide_banner","-v","error","-nostdin","-protocol_whitelist","http,tcp,pipe",
+                "-seekable","0","-allowed_extensions","mp4,m4s,m3u8","-i",new Uri(guest.BaseAddress!,url).AbsoluteUri,
+                "-map","0:v:0","-progress","pipe:1","-f","null","-"})psi.ArgumentList.Add(arg);
+            using(var decoder=System.Diagnostics.Process.Start(psi)!)
+            {
+                var stdout=decoder.StandardOutput.ReadToEndAsync();var stderr=decoder.StandardError.ReadToEndAsync();
+                using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(60));
+                try{await decoder.WaitForExitAsync(timeout.Token);}
+                catch(OperationCanceledException){if(!decoder.HasExited)decoder.Kill(entireProcessTree:true);throw;}
+                var decoded=await stdout;var error=await stderr;
+                if(decoder.ExitCode!=0)throw new InvalidOperationException("isolated large HLS decoder: "+error.Replace(token,"<redacted>",StringComparison.Ordinal));
+                var frames=decoded.Split('\n').Where(l=>l.StartsWith("frame=",StringComparison.Ordinal)).ToArray();
+                await Assert.That(frames.Length>0&&decoded.Contains("progress=end",StringComparison.Ordinal)).IsTrue();
+                int count=int.Parse(frames[^1][6..].Trim(),System.Globalization.CultureInfo.InvariantCulture);
+                await Assert.That(count>=100).IsTrue();
+                if(Math.Abs(profile!.Input.Seconds-12)<.1)await Assert.That(count).IsEqualTo(300);
+                var report=Environment.GetEnvironmentVariable("OPENLIST_PROTECTED_LARGE_FFMPEG_REPORT");
+                if(!string.IsNullOrWhiteSpace(report))
+                    await File.WriteAllTextAsync(report,JsonSerializer.Serialize(new{source_bytes=sourceBytes,seconds=profile.Input.Seconds,decoded_frames=count}));
+                Console.WriteLine($"Actual large protected HLS decoded {count} frames.");
+            }
+            // Resource hide/password rules constrain guests, not signed-in
+            // administrators, in this single-administrator product.
+            await factory.SeedMetaAsync(new Meta{Path="/test/primary",Hide="^allowed[.]mp4$",HideSub=true});
+            using(var denied=await guest.GetAsync("/api/media/items/"+item+"/stream?file="+Uri.EscapeDataString("/test/primary/allowed.mp4")))
+                await Assert.That(denied.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+            using(var permitted=await guest.GetAsync(url))await Assert.That(permitted.StatusCode).IsEqualTo(HttpStatusCode.OK);
+            // A current media suppression, however, removes the file from
+            // the exact publication intersection for every actor.
+            await using(var scope=factory.Services.CreateAsyncScope())
+            {
+                var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+                db.MediaSuppressions.Add(new(){FileId=file,ItemId=item,LibraryId=lib});
+                await db.SaveChangesAsync();
+            }
+            using(var denied=await guest.GetAsync(url))await Assert.That(denied.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+            using(var denied=await owner.PostAsJsonAsync(prefix+"/hls",target))await Assert.That(denied.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+            await using(var scope=factory.Services.CreateAsyncScope())
+            {
+                var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+                await db.Metas.Where(m=>m.Path=="/test/primary").ExecuteDeleteAsync();
+                await db.MediaSuppressions.Where(m=>m.FileId==file&&m.ItemId==item&&m.LibraryId==lib).ExecuteDeleteAsync();
+            }
+            using(var old=await guest.GetAsync(url))await Assert.That(old.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+            using(var next=await owner.PostAsJsonAsync(prefix+"/hls",target))
+            {
+                await Assert.That(next.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                url=(await next.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("data").GetProperty("url").GetString()!;
+            }
+            // Keep exact length and mtime, mutate a single byte. Native change
+            // stamp revokes the already-produced immutable output; restoration
+            // of that byte/mtime cannot resurrect the old grant.
+            var stamp=File.GetLastWriteTimeUtc(path);int lastByte;
+            using(var source=new FileStream(path,FileMode.Open,FileAccess.ReadWrite,FileShare.None))
+            {
+                source.Position=source.Length-1;lastByte=source.ReadByte();source.Position=source.Length-1;source.WriteByte((byte)(lastByte^1));
+            }
+            File.SetLastWriteTimeUtc(path,stamp);
+            using(var denied=await guest.GetAsync(url))await Assert.That(denied.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+            using(var denied=await owner.PostAsJsonAsync(prefix+"/hls",target))await Assert.That(denied.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+            using(var source=new FileStream(path,FileMode.Open,FileAccess.Write,FileShare.None))
+            {source.Position=source.Length-1;source.WriteByte((byte)lastByte);}
+            File.SetLastWriteTimeUtc(path,stamp);
+            using(var denied=await guest.GetAsync(url))await Assert.That(denied.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+            await Assert.That((await Api(owner,"media/items/"+item+"/files"))[0].GetProperty("published_hls_available").GetBoolean()).IsFalse();
+        }
     }
 
     [Test]
@@ -2157,6 +2376,7 @@ public sealed class MediaContentPublicationTests
         await Assert.That(await DbInitializer.TableExistsAsync(db,"x_media_content_publications",db.Database.IsNpgsql(),default)).IsFalse();
         await db.Database.MigrateAsync();
         await Assert.That(await db.MediaContentPublications.CountAsync()).IsEqualTo(0);
+        await db.Database.ExecuteSqlRawAsync("""DROP TABLE "x_media_content_large_playback_manifests";""");
         await db.Database.ExecuteSqlRawAsync("""DROP TABLE "x_media_content_transport_manifests";""");
         await db.Database.ExecuteSqlRawAsync("""DROP TABLE "x_media_content_sprite_manifests";""");
         await db.Database.ExecuteSqlRawAsync("""DROP TABLE "x_media_content_person_artwork_manifests";""");
@@ -2172,6 +2392,7 @@ public sealed class MediaContentPublicationTests
         await Assert.That(await db.MediaContentPersonArtworkManifests.CountAsync()).IsEqualTo(0);
         await Assert.That(await db.MediaContentSpriteManifests.CountAsync()).IsEqualTo(0);
         await Assert.That(await db.MediaContentTransportManifests.CountAsync()).IsEqualTo(0);
+        await Assert.That(await db.MediaContentLargePlaybackManifests.CountAsync()).IsEqualTo(0);
         await Assert.That(await db.Storages.CountAsync()).IsEqualTo(1);
     }
 }

@@ -6,7 +6,8 @@ const token=process.env.OPENLIST_HLS_EDGE_TOKEN||""
 const prefix="/api/media/playback/protected"
 assert.equal(new URL(base).hostname,"127.0.0.1");assert.notEqual(new URL(base).port,"5244")
 assert([item,file,playlist].every(v=>/^\d+$/.test(v)))
-assert(["owner","guest","denied","playlist"].includes(mode))
+assert(["owner","guest","denied","playlist","large-owner"].includes(mode))
+const large=mode==="large-owner",initialTime=large?1.5:9,seekTime=large?8:45
 const browser=await chromium.launch({headless:true,channel:"msedge",args:["--autoplay-policy=no-user-gesture-required"]})
 try {
   for(const theme of (process.env.OPENLIST_HLS_EDGE_QUICK?["light"]:["light","dark"]))for(const width of (process.env.OPENLIST_HLS_EDGE_QUICK?[390]:[390,1440])){
@@ -60,8 +61,9 @@ try {
       if(mode==="guest")assert.equal(await button.count(),0)
       else{
         await page.waitForFunction(()=>window.__media().video?.readyState>=2,{},{timeout:20000})
-        await page.evaluate(()=>{const {tech}=window.__media();tech.pause();tech.currentTime=9;tech.playbackRate=1.25})
-        await page.waitForFunction(()=>{const {tech}=window.__media();return tech&&!tech.seeking&&Math.abs(tech.currentTime-9)<.4})
+        if(large)assert.equal(await page.locator(".ol-player-external").count(),0)
+        await page.evaluate(time=>{const {tech}=window.__media();tech.pause();tech.currentTime=time;tech.playbackRate=1.25},initialTime)
+        await page.waitForFunction(time=>{const {tech}=window.__media();return tech&&!tech.seeking&&Math.abs(tech.currentTime-time)<.4},initialTime)
         await host.hover()
         assert.match(await button.innerText(),/Segmented compatibility|分片兼容转码/)
         await trace("original ready")
@@ -70,7 +72,7 @@ try {
           await page.waitForFunction(()=>{const {host,video}=window.__media();return host?.getAttribute("src")?.includes("/hls/index.m3u8?grant=")&&video?.readyState>=2},{},{timeout:process.env.OPENLIST_HLS_EDGE_QUICK?25000:90000})
         }catch(e){await trace("switch timeout");throw e}
         await trace("HLS ready")
-        await page.waitForFunction(()=>{const {tech}=window.__media();return tech.paused&&!tech.seeking&&Math.abs(tech.currentTime-9)<.5},{},{timeout:20000})
+        await page.waitForFunction(time=>{const {tech}=window.__media();return tech.paused&&!tech.seeking&&Math.abs(tech.currentTime-time)<.5},initialTime,{timeout:20000})
         assert.equal(await button.getAttribute("aria-pressed"),"true")
         const state=await page.evaluate(()=>{const {host,tech,video}=window.__media();return {manifest:host.getAttribute("src"),time:tech.currentTime,rate:tech.playbackRate,actual:video.currentSrc}})
         assert.equal(state.rate,1.25)
@@ -78,8 +80,8 @@ try {
         assert(statuses.some(r=>r.path==="index.m3u8"&&r.code===200))
         assert(statuses.some(r=>r.path==="init.mp4"&&[200,206].includes(r.code)))
 
-        await page.evaluate(()=>{const {tech}=window.__media();tech.playbackRate=1;tech.currentTime=45})
-        await page.waitForFunction(()=>{const {tech,video}=window.__media();return !tech.seeking&&Math.abs(tech.currentTime-45)<.5&&video.readyState>=2},{},{timeout:20000})
+        await page.evaluate(time=>{const {tech}=window.__media();tech.playbackRate=1;tech.currentTime=time},seekTime)
+        await page.waitForFunction(time=>{const {tech,video}=window.__media();return !tech.seeking&&Math.abs(tech.currentTime-time)<.5&&video.readyState>=2},seekTime,{timeout:20000})
         const quality=await page.evaluate(()=>new Promise(async(resolve,reject)=>{
           const {tech,video}=window.__media(),before=video.getVideoPlaybackQuality()
           await tech.play().catch(reject)
@@ -87,15 +89,17 @@ try {
           function tick(){if(++count>=12){clearTimeout(timeout);tech.pause();const q=video.getVideoPlaybackQuality();resolve({frames:q.totalVideoFrames-before.totalVideoFrames,dropped:q.droppedVideoFrames-before.droppedVideoFrames})}else video.requestVideoFrameCallback(tick)}
           video.requestVideoFrameCallback(tick)
         }))
-        frames=quality.frames;dropped=quality.dropped;assert(frames>=12);assert(parts.size>=2);assert(parts.has("s11.m4s")||parts.has("s12.m4s")||parts.has("s10.m4s"),"seek did not fetch later fragment")
+        frames=quality.frames;dropped=quality.dropped;assert(frames>=12);assert(parts.size>=2);assert(large?parts.has("s2.m4s"):(parts.has("s11.m4s")||parts.has("s12.m4s")||parts.has("s10.m4s")),"seek did not fetch later fragment")
         await host.hover();await button.click()
         await page.waitForFunction(()=>{const {host,video}=window.__media();return !host?.getAttribute("src")?.includes("/hls/index.m3u8?grant=")&&video?.readyState>=2})
         assert.equal(await button.getAttribute("aria-pressed"),"false")
         await page.waitForFunction(async url=>(await fetch(url,{credentials:"omit",cache:"no-store"})).status===404,state.manifest)
         // Revoke the second explicit session, then trigger the player's real
         // failure path (the small fixture may already be fully buffered).
-        await host.hover();await button.click()
-        await page.waitForFunction(()=>{const {host,video}=window.__media();return host?.getAttribute("src")?.includes("/hls/index.m3u8?grant=")&&video?.readyState>=2},{},{timeout:90000})
+        await host.hover();await trace("second before");await button.click()
+        await trace("second clicked")
+        try { await page.waitForFunction(()=>{const {host,video}=window.__media();return host?.getAttribute("src")?.includes("/hls/index.m3u8?grant=")&&video?.readyState>=2},{},{timeout:process.env.OPENLIST_HLS_EDGE_QUICK?30000:90000}) }
+        catch(e){await trace("second switch timeout");throw e}
         const second=await page.evaluate(()=>window.__media().host.getAttribute("src"))
         await page.evaluate(async ({url,prefix,token})=>{
           const grant=new URL(url).searchParams.get("grant")

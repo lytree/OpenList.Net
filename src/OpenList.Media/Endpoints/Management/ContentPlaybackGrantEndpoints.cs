@@ -180,7 +180,9 @@ internal static class ContentPlaybackGrantEndpoints
             var auth=await AuthenticatedAsync(http,db);
             if(auth==null)return Results.NotFound();
             var initial=await ReadVerifiedAsync(http,db,mount,auth.Value.Actor,auth.Value.Proof,null,request.ItemId,request.FileId);
-            if(initial==null||!TranscodeAllowed(initial.Value.Evidence,mount,hls))return Results.NotFound();
+            if(initial==null)
+                return hls?await IssueLargeHlsAsync(http,db,mount,store,auth.Value.Actor,auth.Value.Proof,request):Results.NotFound();
+            if(!TranscodeAllowed(initial.Value.Evidence,mount,hls))return Results.NotFound();
             if(!store.CanCreateTranscode(auth.Value.Actor.Id))return Results.StatusCode(429);
             var tool=await services.GetRequiredService<FfmpegTool>().ResolveAsync(
                 services.GetRequiredService<TranscodeOptionsProvider>().Current.FfmpegPath,ct);
@@ -203,6 +205,49 @@ internal static class ContentPlaybackGrantEndpoints
         }
         catch(Exception ex) when(ex is not OperationCanceledException and not OutOfMemoryException){return Results.NotFound();}
         finally{if(sourceSlot)SourceBudget.Release();TranscodeBudget.Release();}
+    }
+
+    // Runs under the existing root read lease and both concurrency budgets.
+    // Large evidence has a distinct binding and never issues direct, mpv or
+    // compatibility-stream grants. No fallback to path-based transcoding.
+    private static async Task<IResult> IssueLargeHlsAsync(HttpContext http,OpenListDbContext db,MountService mount,
+        ContentPlaybackGrantStore store,User actor,ContentPlaybackAuthProof session,PlaybackSelection request)
+    {
+        if(!SessionAlive(http,actor,session))return Results.NotFound();
+        var ct=http.RequestAborted;var services=http.RequestServices;
+        var initial=await LibraryRootDraftEndpoints.ResolveLargePlaybackAsync(actor,request.ItemId,request.FileId,db,mount,ct);
+        if(initial==null)return Results.NotFound();
+        if(!store.CanCreateTranscode(actor.Id))return Results.StatusCode(429);
+        var tool=await services.GetRequiredService<FfmpegTool>().ResolveAsync(
+            services.GetRequiredService<TranscodeOptionsProvider>().Current.FfmpegPath,ct);
+        if(tool==null)return Results.StatusCode(503);
+        var generated=await LibraryRootDraftEndpoints.GenerateLargePlaybackAsync(initial.Value.Evidence,mount,
+            services.GetRequiredService<FfmpegProcessRunner>(),tool.Executable,ct);
+        if(generated==null)return Results.StatusCode(415);
+        var fresh=await LoadActorAsync(db,actor.Id,ct);
+        if(fresh==null||!SessionAlive(http,fresh,session))return Results.NotFound();
+        var after=await LibraryRootDraftEndpoints.ResolveLargePlaybackAsync(fresh,request.ItemId,request.FileId,db,mount,ct);
+        if(after==null||after.Value.Binding!=initial.Value.Binding||after.Value.Evidence!=initial.Value.Evidence||
+            !SessionAlive(http,fresh,session))return Results.NotFound();
+        var token=store.Create(ContentPlaybackGrantKind.HlsStream,after.Value.Binding,TimeSpan.FromMinutes(5),session,generated:generated);
+        if(token==null)return Results.StatusCode(429);
+        var grant=store.FindStream(token,ContentPlaybackGrantKind.HlsStream);
+        return grant==null?Results.NotFound():Results.Ok(Resp<DirectGrant>.Ok(new(Prefix+"/hls/index.m3u8?grant="+token,grant.ExpiresAt)));
+    }
+
+    private static async Task<bool> VerifyLargeGrantAsync(HttpContext http,OpenListDbContext db,MountService mount,
+        User actor,ContentPlaybackGrant grant)
+    {
+        if(grant.Kind!=ContentPlaybackGrantKind.HlsStream||!grant.Binding.LargeSource||grant.Origin!=null||
+            !SessionAlive(http,actor,grant.Session))return false;
+        var ct=http.RequestAborted;var b=grant.Binding;
+        var source=await LibraryRootDraftEndpoints.ResolveLargePlaybackAsync(actor,b.ItemId,b.FileId,db,mount,ct);
+        if(source==null||source.Value.Binding!=b)return false;
+        var fresh=await LoadActorAsync(db,actor.Id,ct);
+        if(fresh==null||!SessionAlive(http,fresh,grant.Session))return false;
+        var after=await LibraryRootDraftEndpoints.ResolveLargePlaybackAsync(fresh,b.ItemId,b.FileId,db,mount,ct);
+        return after!=null&&after.Value.Binding==b&&after.Value.Evidence==source.Value.Evidence&&
+            SessionAlive(http,fresh,grant.Session);
     }
 
     private static async Task<IResult> ConsumeAsync(HttpContext http,string? code)
@@ -283,14 +328,26 @@ internal static class ContentPlaybackGrantEndpoints
                 if(ContentPlaybackGrantStore.GeneratedKind(kind))store.Revoke(token,b.ActorId);
                 return Results.NotFound();
             }
-            var snapshot=await ReadVerifiedAsync(http,db,mount,actor,grant.Session,grant.Origin,b.ItemId,b.FileId,b);
-            if(snapshot==null||!store.IsCurrentStream(token,grant)||
-                ContentPlaybackGrantStore.GeneratedKind(kind)&&!TranscodeAllowed(snapshot.Value.Evidence,mount,kind==ContentPlaybackGrantKind.HlsStream))
+            byte[] payload;
+            if(b.LargeSource)
             {
-                if(ContentPlaybackGrantStore.GeneratedKind(kind))store.Revoke(token,b.ActorId);
-                return Results.NotFound();
+                // Current identity/ACL revalidation, not another large-source
+                // read on each segment. Generated bytes are already sealed.
+                if(!await VerifyLargeGrantAsync(http,db,mount,actor,grant)||!store.IsCurrentStream(token,grant))
+                {store.Revoke(token,b.ActorId);return Results.NotFound();}
+                payload=[];
             }
-            byte[] payload=snapshot.Value.Bytes;
+            else
+            {
+                var snapshot=await ReadVerifiedAsync(http,db,mount,actor,grant.Session,grant.Origin,b.ItemId,b.FileId,b);
+                if(snapshot==null||!store.IsCurrentStream(token,grant)||
+                    ContentPlaybackGrantStore.GeneratedKind(kind)&&!TranscodeAllowed(snapshot.Value.Evidence,mount,kind==ContentPlaybackGrantKind.HlsStream))
+                {
+                    if(ContentPlaybackGrantStore.GeneratedKind(kind))store.Revoke(token,b.ActorId);
+                    return Results.NotFound();
+                }
+                payload=snapshot.Value.Bytes;
+            }
             string mime="video/mp4";bool allowRange=true;
             if(ContentPlaybackGrantStore.GeneratedKind(kind))
             {

@@ -25,6 +25,7 @@ internal sealed record ContentReadScope(long[] ProtectedLibraries,long[] Visible
     internal PersonArtworkHint[] PersonArtwork {get;init;}=[];
     internal SpriteHint[] Sprites {get;init;}=[];
     internal TransportHint[] Transport {get;init;}=[];
+    internal LargePlaybackHint[] LargePlayback {get;init;}=[];
     internal void Apply(OpenListDbContext db)
     {
         db.FilterContentDisplay=ProtectedLibraries.Length>0;
@@ -42,7 +43,7 @@ internal sealed record ContentReadScope(long[] ProtectedLibraries,long[] Visible
         db.ContentSpriteEvidence=Sprites.ToDictionary(a=>a.FileId,a=>a.Digest);
         db.ContentTransportEvidence=Transport.ToDictionary(a=>a.FileId,a=>a.Digest);
         db.ContentTranscodeFiles=Transport.Where(a=>a.TranscodeEligible).Select(a=>a.FileId).ToHashSet();
-        db.ContentHlsFiles=Transport.Where(a=>a.HlsEligible).Select(a=>a.FileId).ToHashSet();
+        db.ContentHlsFiles=Transport.Where(a=>a.HlsEligible).Select(a=>a.FileId).Concat(LargePlayback.Select(a=>a.FileId)).ToHashSet();
     }
 }
 
@@ -77,7 +78,7 @@ internal static partial class LibraryRootDraftEndpoints
     // Internal, initial-only freeze; deliberately no activation endpoint and
     // no mutable pointer to a replaceable draft/candidate.
     internal static async Task<string?> FreezeContentPublicationAsync(long owner,long id,string projectionId,
-        OpenListDbContext db,MountService mount,CancellationToken ct,bool includeTransport=false)
+        OpenListDbContext db,MountService mount,CancellationToken ct,bool includeTransport=false,bool includeLargePlayback=false)
     {
         if(owner<=0||!Guid.TryParseExact(projectionId,"N",out _))return null;
         using var roots=MediaRootOwnershipLease.TryWrite(db);
@@ -136,6 +137,9 @@ internal static partial class LibraryRootDraftEndpoints
             // independent of thumbnail settings. No old publication is amended.
             var transport=includeTransport?await FreezeTransportAsync(header,evidence,context,db,mount,ct):null;
             if(transport!=null)db.MediaContentTransportManifests.Add(transport);
+            // The large-source evidence is separate and independently opt-in.
+            var large=includeLargePlayback?await FreezeLargePlaybackAsync(header,evidence,context,db,mount,ct):null;
+            if(large!=null)db.MediaContentLargePlaybackManifests.Add(large);
             await db.SaveChangesAsync(ct);
             var final=await BuildProjectionAsync(owner,id,prior.DraftRevision,db,mount,ct);
             var verified=await GradeContextAsync(id,owner,db,mount,ct);
@@ -145,7 +149,8 @@ internal static partial class LibraryRootDraftEndpoints
                 sidecars!=null&&!await VerifySidecarManifestSourcesAsync(sidecars,header,mount,ct)||
                 persons!=null&&!await VerifyPersonArtworkManifestSourcesAsync(persons,header,db,mount,ct)||
                 sprites!=null&&!await VerifySpriteManifestSourcesAsync(sprites,header,mount,ct)||
-                transport!=null&&!await VerifyTransportManifestSourcesAsync(transport,header,mount,ct))
+                transport!=null&&!await VerifyTransportManifestSourcesAsync(transport,header,mount,ct)||
+                large!=null&&!await VerifyLargePlaybackManifestSourcesAsync(large,header,mount,ct))
                 return null;
             await tx.CommitAsync(ct);
             return header.PublicationId;
@@ -195,6 +200,7 @@ internal static partial class LibraryRootDraftEndpoints
         var persons=new List<PersonArtworkHint>();
         var sprites=new List<SpriteHint>();
         var transport=new List<TransportHint>();
+        var largePlayback=new List<LargePlaybackHint>();
         var personPointers=await db.MediaContentPersonArtworkManifests.AsNoTracking().AnyAsync(m=>libs.Contains(m.LibraryId),ct)
             ?await PersonArtworkPathIndexAsync(db,ct):new Dictionary<string,PersonArtworkPointer>(StringComparer.OrdinalIgnoreCase);
         var readable=await MediaRootReadScope.CaptureAsync(db,mount,ct);
@@ -268,6 +274,7 @@ internal static partial class LibraryRootDraftEndpoints
             persons.AddRange(await CapturePersonArtworkHintsAsync(pub,snapshot,items,context,user,readableItems,metas,readable,personPointers,db,mount,ct));
             sprites.AddRange(await CaptureSpriteHintsAsync(pub,snapshot,context,user,readableItems,readableFiles,metas,readable,db,mount,ct));
             transport.AddRange(await CaptureTransportHintsAsync(pub,snapshot,context,user,readableItems,readableFiles,metas,readable,db,mount,ct));
+            largePlayback.AddRange(await CaptureLargePlaybackHintsAsync(pub,snapshot,context,user,readableItems,readableFiles,metas,readable,db,mount,ct));
         }
         var ids=readableItems.Order().ToArray();var fs=readableFiles.Order().ToArray();
         var visible=visibleLibraries.Order().ToArray();
@@ -276,6 +283,7 @@ internal static partial class LibraryRootDraftEndpoints
         var personArt=persons.GroupBy(a=>a.PersonId).Where(g=>g.Count()==1).Select(g=>g.Single()).OrderBy(a=>a.PersonId).ToArray();
         var spriteHints=sprites.GroupBy(a=>a.FileId).Where(g=>g.Count()==1).Select(g=>g.Single()).OrderBy(a=>a.FileId).ToArray();
         var transportHints=transport.GroupBy(a=>a.FileId).Where(g=>g.Count()==1).Select(g=>g.Single()).OrderBy(a=>a.FileId).ToArray();
-        return new(libs,visible,ids,fs,Digest(JsonSerializer.Serialize(new {pubs=pubs.Select(p=>new {p.LibraryId,p.PublicationId,p.EvidenceDigest}),visible,ids,fs,art,tracks,personArt,spriteHints,transportHints}))) {Artwork=art,Sidecars=tracks,PersonArtwork=personArt,Sprites=spriteHints,Transport=transportHints};
+        var largeHints=largePlayback.GroupBy(a=>a.FileId).Where(g=>g.Count()==1).Select(g=>g.Single()).OrderBy(a=>a.FileId).ToArray();
+        return new(libs,visible,ids,fs,Digest(JsonSerializer.Serialize(new {pubs=pubs.Select(p=>new {p.LibraryId,p.PublicationId,p.EvidenceDigest}),visible,ids,fs,art,tracks,personArt,spriteHints,transportHints,largeHints}))) {Artwork=art,Sidecars=tracks,PersonArtwork=personArt,Sprites=spriteHints,Transport=transportHints,LargePlayback=largeHints};
     }
 }

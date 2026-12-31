@@ -93,6 +93,21 @@ describe("受控短片兼容转码", () => {
   beforeEach(() => setToken("isolated-test-user"))
   afterEach(() => setToken(""))
 
+  it("大型媒体仅有 HLS 证据时不启用直链或 mpv，并在撤销时清除会话", async () => {
+    const hls = "/api/media/playback/protected/hls/index.m3u8?grant="+grant
+    const post = vi.spyOn(http,"post").mockResolvedValue({code:200,message:"",data:{url:hls,expiresAt:new Date(Date.now()+60_000).toISOString()}})
+    const wrapper = mount(MediaPlayer,{props:{...scoped,protectedTransportAvailable:false,protectedTranscodeAvailable:false,protectedHlsAvailable:true}})
+    const stage=wrapper.findComponent({name:"VideoJsStage"})
+    expect(wrapper.find(".ol-player-external").exists()).toBe(false)
+    await wrapper.get(".ol-player-compatibility").trigger("click");await flushPromises()
+    expect(stage.props("compatibilitySource")).toBe(hls)
+    expect(post).toHaveBeenCalledWith("/media/playback/protected/hls",{itemId:12,fileId:9})
+    await wrapper.setProps({protectedHlsAvailable:false})
+    expect(stage.props("compatibilitySource")).toBe("")
+    expect(wrapper.find(".ol-player-compatibility").exists()).toBe(false)
+    expect(post).toHaveBeenCalledWith("/media/playback/protected/revoke",{token:grant})
+  })
+
   it("仅证据可用时显式换源，回原画时撤销能力且不触碰父组件原源", async () => {
     const post = vi.spyOn(http,"post").mockResolvedValue(response())
     const wrapper = mount(MediaPlayer, {props:scoped})
