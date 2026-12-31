@@ -10,7 +10,7 @@ namespace OpenList.Infrastructure.Services;
 // Append-only quarantine record. No member of this ledger is an execution
 // token, and no worker consumes it. Its long reserved key cannot collide
 // with existing client-supplied <=100-character or GUID request IDs.
-public static class AdditionalRenameExecutionLedger
+public static partial class AdditionalRenameExecutionLedger
 {
     public const string Prefix="openlist.media.internal.additional-root.rename-execution-quarantine.audit.v1:";
     public const string Marker="additional-rename-execution-quarantine-v1";
@@ -37,16 +37,10 @@ public static class AdditionalRenameExecutionLedger
     private static bool Bounded(string? text)=>text is {Length:>0 and <=MaxRecordChars};
     public static Receipt CreateReceipt(Header h)=>new(h.LibraryId,h.DraftId,h.ItemId,h.FileId,h.IntentRequestId,h.ExecutionRequestId,
         "review_required","attempting",h.RecordedAt,false,true,false,true);
-    public static Task<bool> BlocksRootAsync(OpenListDbContext db,long id,long draftId,CancellationToken ct)
-    {
-        var prefix=RootPrefix(id,draftId);
-        return ReservedRows(db).AnyAsync(r=>r.RequestId.StartsWith(prefix),ct);
-    }
-    public static Task<bool> BlocksLibraryAsync(OpenListDbContext db,long id,CancellationToken ct)
-    {
-        var prefix=LibraryPrefix(id);
-        return ReservedRows(db).AnyAsync(r=>r.RequestId.StartsWith(prefix),ct);
-    }
+    public static Task<bool> BlocksRootAsync(OpenListDbContext db,long id,long draftId,CancellationToken ct)=>
+        BlocksScopeAsync(db,RootPrefix(id,draftId),ResolutionRootPrefix(id,draftId),ct);
+    public static Task<bool> BlocksLibraryAsync(OpenListDbContext db,long id,CancellationToken ct)=>
+        BlocksScopeAsync(db,LibraryPrefix(id),ResolutionLibraryPrefix(id),ct);
 
     public static (Header Header,Receipt Receipt)? Read(MediaDecision row)
     {

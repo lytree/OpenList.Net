@@ -19,21 +19,47 @@ internal sealed class RenameExecutionRestoreGuard
     private static async Task<Dictionary<string,Evidence>> CaptureEvidenceAsync(OpenListDbContext db,CancellationToken ct)
     {
         var rows=AdditionalRenameExecutionLedger.ReservedRows(db);
-        if(await rows.AnyAsync(r=>r.Input.Length>AdditionalRenameExecutionLedger.MaxRecordChars||r.Result.Length>AdditionalRenameExecutionLedger.MaxRecordChars,ct))
+        var resolutions=AdditionalRenameExecutionLedger.ResolutionRows(db);
+        int max=AdditionalRenameExecutionLedger.MaxRows, chars=AdditionalRenameExecutionLedger.MaxRecordChars;
+        if(await rows.AnyAsync(r=>r.Input.Length>chars||r.Result.Length>chars,ct)||
+            await resolutions.AnyAsync(r=>r.Input.Length>chars||r.Result.Length>chars,ct))
             throw Rejected("Execution audit exceeds limits.");
-        var found=await rows.OrderBy(r=>r.Id).Take(AdditionalRenameExecutionLedger.MaxRows+1).ToArrayAsync(ct);
-        if(found.Length>AdditionalRenameExecutionLedger.MaxRows)throw Rejected("Execution audit exceeds limits.");
-        var roots=new HashSet<(long,long)>();var evidence=new Dictionary<string,Evidence>(StringComparer.Ordinal);
+        var found=await rows.OrderBy(r=>r.Id).Take(max+1).ToArrayAsync(ct);
+        var resolved=await resolutions.OrderBy(r=>r.Id).Take(max+1).ToArrayAsync(ct);
+        if(found.Length>max||resolved.Length>max)throw Rejected("Execution audit exceeds limits.");
+        var pendingRoots=new HashSet<(long,long)>();var evidence=new Dictionary<string,Evidence>(StringComparer.Ordinal);
+        var paired=new HashSet<long>();
+        void Remember(MediaDecision row)
+        {
+            if(!evidence.TryAdd(row.RequestId,new Evidence(row.Id,row.UserId,row.RequestId,
+                AdditionalRenameExecutionLedger.Digest(row.Input),AdditionalRenameExecutionLedger.Digest(row.Result),row.CreatedAt)))
+                throw Rejected("Duplicate execution evidence.");
+        }
         foreach(var row in found)
         {
             var parsed=AdditionalRenameExecutionLedger.Read(row);
-            if(parsed==null||!roots.Add((parsed.Value.Header.LibraryId,parsed.Value.Header.DraftId))||
-                !await AdditionalRenameExecutionLedger.QuarantineRetainedAsync(db,parsed.Value.Header,false,ct))
-                throw Rejected("Invalid or missing execution quarantine or prepared evidence.");
-            if(!evidence.TryAdd(row.RequestId,new Evidence(row.Id,row.UserId,row.RequestId,
-                AdditionalRenameExecutionLedger.Digest(row.Input),AdditionalRenameExecutionLedger.Digest(row.Result),row.CreatedAt)))
-                throw Rejected("Duplicate execution audit.");
+            if(parsed==null)throw Rejected("Invalid execution quarantine.");
+            var h=parsed.Value.Header;
+            var prep=await AdditionalRenameExecutionLedger.PreparationAsync(db,h,ct);
+            if(prep==null)throw Rejected("Missing prepared evidence.");
+            var key=AdditionalRenameExecutionLedger.ResolutionKey(h.LibraryId,h.DraftId,h.ItemId,h.FileId,Guid.ParseExact(h.IntentRequestId,"N"));
+            var matching=resolved.Where(r=>r.RequestId==key).ToArray();
+            if(matching.Length==0)
+            {
+                if(!pendingRoots.Add((h.LibraryId,h.DraftId))||
+                    !await AdditionalRenameExecutionLedger.QuarantineRetainedAsync(db,h,false,ct))
+                    throw Rejected("Invalid or missing unresolved quarantine.");
+            }
+            else
+            {
+                if(matching.Length!=1||!paired.Add(matching[0].Id)||
+                    AdditionalRenameExecutionLedger.ReadResolution(matching[0],row)==null)
+                    throw Rejected("Invalid resolution evidence.");
+                Remember(matching[0]);
+            }
+            Remember(row);Remember(prep);
         }
+        if(paired.Count!=resolved.Length)throw Rejected("Orphaned resolution evidence.");
         return evidence;
     }
 
