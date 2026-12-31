@@ -1113,6 +1113,31 @@ namespace OpenList.Migrations.Postgres.Migrations
                     b.ToTable("x_media_content_draft_rules", (string)null);
                 });
 
+            modelBuilder.Entity("OpenList.Media.Domain.MediaContentPersonArtworkManifest", b =>
+                {
+                    b.Property<long>("LibraryId")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("EvidenceDigest")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("EvidenceJson")
+                        .IsRequired()
+                        .HasMaxLength(1048576)
+                        .HasColumnType("character varying(1048576)");
+
+                    b.Property<string>("PublicationId")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.HasKey("LibraryId");
+
+                    b.ToTable("x_media_content_person_artwork_manifests", (string)null);
+                });
+
             modelBuilder.Entity("OpenList.Media.Domain.MediaContentProjection", b =>
                 {
                     b.Property<long>("LibraryId")
@@ -3288,6 +3313,15 @@ namespace OpenList.Migrations.Postgres.Migrations
                     b.HasOne("OpenList.Media.Domain.MediaContentDraft", null)
                         .WithMany()
                         .HasForeignKey("LibraryId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("OpenList.Media.Domain.MediaContentPersonArtworkManifest", b =>
+                {
+                    b.HasOne("OpenList.Media.Domain.MediaContentPublication", null)
+                        .WithOne()
+                        .HasForeignKey("OpenList.Media.Domain.MediaContentPersonArtworkManifest", "LibraryId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });

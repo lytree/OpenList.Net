@@ -15,7 +15,7 @@ internal static class ContentDraftSchema
         const string drafts = "x_media_content_drafts", rules = "x_media_content_draft_rules";
         if (!await DbInitializer.TableExistsAsync(db,"x_media_libraries",postgres,ct)) return;
         var missing = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var table in new[]{drafts,rules,"x_media_content_projections","x_media_content_projection_rows","x_media_content_publications","x_media_content_published_rows","x_media_content_artwork_manifests","x_media_content_sidecar_manifests"})
+        foreach (var table in new[]{drafts,rules,"x_media_content_projections","x_media_content_projection_rows","x_media_content_publications","x_media_content_published_rows","x_media_content_artwork_manifests","x_media_content_sidecar_manifests","x_media_content_person_artwork_manifests"})
             if (!await DbInitializer.TableExistsAsync(db,table,postgres,ct)) missing.Add(table);
         if (missing.Count > 0)
         {

@@ -413,6 +413,220 @@ public sealed class MediaContentPublicationTests
     }
 
     [Test]
+    public async Task Experimental_Person_Artwork_Binds_Exact_Credit_And_Current_Visible_Source()
+    {
+        await using var factory=new TestWebAppFactory(contentRuntime:true);
+        factory.UseKestrel(k=>k.Listen(IPAddress.Loopback,0));
+        using var owner=factory.CreateClient();using var guest=factory.CreateClient();using var other=factory.CreateClient();
+        await factory.SeedStorageAsync();
+        byte[] Image()
+        {
+            using var bitmap=new SkiaSharp.SKBitmap(8,8);
+            bitmap.Erase(SkiaSharp.SKColors.CadetBlue);
+            using var image=SkiaSharp.SKImage.FromBitmap(bitmap);
+            using var data=image.Encode(SkiaSharp.SKEncodedImageFormat.Png,90);
+            return data.ToArray();
+        }
+        byte[] PngComment(byte[] png,byte x)
+        {
+            var chunk=new byte[15];System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(chunk.AsSpan(0,4),3);
+            "tEXt"u8.CopyTo(chunk.AsSpan(4,4));chunk[8]=(byte)'k';chunk[9]=0;chunk[10]=x;
+            uint crc=0xffffffff;
+            for(var i=4;i<11;i++){crc^=chunk[i];for(var bit=0;bit<8;bit++)crc=(crc&1)!=0?(crc>>1)^0xedb88320U:crc>>1;}
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(chunk.AsSpan(11,4),~crc);
+            return png[..^12].Concat(chunk).Concat(png[^12..]).ToArray();
+        }
+        var raw=Image();var png=PngComment(raw,(byte)'a');var changed=PngComment(raw,(byte)'b');
+        foreach(var name in new[]{"Good/movie","Pending/pending","Auth/auth","Bad/bad"})
+            await factory.WriteFileAsync("primary/"+name+".mp4",[1,2,3,4]);
+        await factory.WriteFileAsync("primary/root-a.mp4",[1,2,3,4]);
+        await factory.WriteFileAsync("primary/root-b.mp4",[1,2,3,4]);
+        await factory.WriteFileAsync("legacy/legacy.mp4",[5,6,7]);
+        await factory.WriteFileAsync("primary/Good/Proof Person.png",png);
+        await factory.WriteFileAsync("primary/Pending/Pending Person.png",png);
+        await factory.WriteFileAsync("primary/Auth/Auth Person.png",png);
+        await factory.WriteFileAsync("primary/Good/Duplicate.png",png);
+        await factory.WriteFileAsync("primary/Good/Misnamed.png",png);
+        await factory.WriteFileAsync("primary/Bad/Invalid Person.png",[1,2,3]);
+        await factory.WriteFileAsync("primary/Ambiguous Person.png",png);
+        await factory.WriteFileAsync("legacy/Foreign Person.png",png);
+        var pass=Guid.NewGuid().ToString("N");
+        await factory.SeedUserAsync("personOwner",pass);await factory.SeedUserAsync("personOther",pass);
+        await Login(owner,"personOwner",pass);await Login(other,"personOther",pass);
+        long lib=await CreateAndScan(owner,"/test/primary");await CreateAndScan(owner,"/test/legacy");
+        long actor,proof,alias,auth,hidden,foreign,remote,duplicate,duplicate2,wrongName,invalid,ambiguous,proofCredit;
+        Dictionary<string,(long Item,long File)> ids;
+        await using(var scope=factory.Services.CreateAsyncScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            actor=await db.Users.Where(u=>u.Username=="personOwner").Select(u=>u.Id).SingleAsync();
+            ids=(await db.MediaFiles.IgnoreQueryFilters().AsNoTracking().ToListAsync()).ToDictionary(f=>Path.GetFileNameWithoutExtension(f.Path),f=>(f.ItemId,f.Id));
+            var now=DateTimeOffset.UtcNow;
+            MediaPerson Person(string name,string path)=>new(){Name=name,ProfilePath=path,CreatedAt=now,UpdatedAt=now};
+            var good=Person("Proof Person","/test/primary/Good/Proof Person.png");
+            var old=Person("Old alias","/test/primary/Good/Proof Person.png");
+            var authP=Person("Auth Person","/test/primary/Auth/Auth Person.png");
+            var hiddenP=Person("Pending Person","/test/primary/Pending/Pending Person.png");
+            var foreignP=Person("Foreign Person","/test/legacy/Foreign Person.png");
+            var remoteP=Person("Remote Person","https://invalid.example/remote.png");
+            var dup=Person("Duplicate","/test/primary/Good/Duplicate.png");
+            var dup2=Person("Duplicate other","/test/primary/Good/Duplicate.png");
+            var wrong=Person("Wrong Person","/test/primary/Good/Misnamed.png");
+            var bad=Person("Invalid Person","/test/primary/Bad/Invalid Person.png");
+            var amb=Person("Ambiguous Person","/test/primary/Ambiguous Person.png");
+            db.MediaPersons.AddRange(good,old,authP,hiddenP,foreignP,remoteP,dup,dup2,wrong,bad,amb);
+            await db.SaveChangesAsync();
+            old.MergedIntoId=good.Id;
+            (proof,alias,auth,hidden,foreign,remote,duplicate,duplicate2,wrongName,invalid,ambiguous)=(good.Id,old.Id,authP.Id,hiddenP.Id,foreignP.Id,remoteP.Id,dup.Id,dup2.Id,wrong.Id,bad.Id,amb.Id);
+            MediaItemPerson Credit(string item,long person,string role)
+            {var c=new MediaItemPerson{ItemId=ids[item].Item,PersonId=person,Role=role};db.MediaItemPersons.Add(c);return c;}
+            var exact=Credit("movie",proof,"actor");
+            Credit("pending",proof,"director");Credit("legacy",proof,"writer");
+            Credit("auth",auth,"actor");Credit("movie",auth,"writer");
+            Credit("pending",hidden,"actor");Credit("movie",hidden,"writer");
+            Credit("movie",foreign,"actor");Credit("legacy",foreign,"actor");
+            foreach(var id in new[]{remote,duplicate,duplicate2,wrongName})Credit("movie",id,"actor");
+            Credit("bad",invalid,"actor");Credit("root-a",ambiguous,"actor");
+            await db.SaveChangesAsync();proofCredit=exact.Id;
+        }
+        var grade="media/manage/content-grade/libraries/"+lib;
+        await Save(owner,grade,new{expectedRevision=0,scope="library",grade="ordinary",visibility="public",review="approved"});
+        await Save(owner,grade,new{expectedRevision=1,scope="file",fileId=ids["pending"].File,review="pending"});
+        await Save(owner,grade,new{expectedRevision=2,scope="file",fileId=ids["auth"].File,grade="restricted",review="approved"});
+        await Freeze(factory,owner,lib,3,actor);
+        async Task Check(HttpClient client,long id,HttpStatusCode expected,byte[]? bytes=null)
+        {
+            using var response=await client.GetAsync("/api/media/persons/"+id+"/image");
+            await Assert.That(response.StatusCode).IsEqualTo(expected);
+            if(bytes!=null)
+            {
+                await Assert.That((await response.Content.ReadAsByteArrayAsync()).SequenceEqual(bytes)).IsTrue();
+                await Assert.That(response.Headers.CacheControl!.NoStore).IsTrue();
+                await Assert.That(response.Headers.GetValues("X-Content-Type-Options").Single()).IsEqualTo("nosniff");
+                await Assert.That(response.Content.Headers.ContentType!.MediaType).IsEqualTo("image/png");
+            }
+        }
+        async Task Hint(HttpClient client,long id,bool available)
+        {
+            var detail=(await Api(client,"media/persons/"+id)).GetProperty("person");
+            await Assert.That(detail.GetProperty("profile_available").GetBoolean()).IsEqualTo(available);
+            await Assert.That(!detail.TryGetProperty("profile_path",out var p)||p.ValueKind==JsonValueKind.Null).IsTrue();
+        }
+        await Hint(guest,proof,true);await Hint(owner,auth,true);await Hint(guest,auth,false);
+        await Check(guest,proof,HttpStatusCode.OK,png);await Check(owner,auth,HttpStatusCode.OK,png);
+        await Check(other,auth,HttpStatusCode.OK,png);await Check(guest,auth,HttpStatusCode.NotFound);
+        await Check(guest,alias,HttpStatusCode.NotFound);
+        foreach(var id in new[]{hidden,foreign,remote,duplicate,duplicate2,wrongName,invalid,ambiguous})
+        {await Hint(guest,id,false);await Check(guest,id,HttpStatusCode.NotFound);}
+        var list=(await Api(guest,"media/persons?keyword=Proof")).GetProperty("content")[0];
+        await Assert.That(list.GetProperty("profile_available").GetBoolean()).IsTrue();
+        var search=(await Api(guest,"media/search?q=Proof")).GetProperty("persons")[0];
+        await Assert.That(search.GetProperty("profile_available").GetBoolean()).IsTrue();
+        var credits=(await Api(guest,"media/items/"+ids["movie"].Item+"/credits")).EnumerateArray().ToArray();
+        await Assert.That(credits.Single(r=>r.GetProperty("personId").GetInt64()==proof).GetProperty("profileAvailable").GetBoolean()).IsTrue();
+        await RunPersonArtworkEdgeAsync(guest,proof,wrongName,"visible");
+        var path=factory.ResolvePath("primary/Good/Proof Person.png");var stamp=File.GetLastWriteTimeUtc(path);
+        File.WriteAllBytes(path,changed);File.SetLastWriteTimeUtc(path,stamp);
+        await Hint(guest,proof,true);await Check(guest,proof,HttpStatusCode.NotFound);
+        await RunPersonArtworkEdgeAsync(guest,proof,wrongName,"tampered");
+        File.WriteAllBytes(path,png);File.SetLastWriteTimeUtc(path,stamp);
+        await Check(guest,proof,HttpStatusCode.OK,png);
+        await factory.SeedMetaAsync(new Meta{Path="/test/primary/Good",Hide="^Proof Person[.]png$",HideSub=true});
+        await Hint(guest,proof,false);await Check(guest,proof,HttpStatusCode.NotFound);await Check(owner,proof,HttpStatusCode.OK,png);
+        await RunPersonArtworkEdgeAsync(guest,proof,wrongName,"hidden");
+        using var archive=new MemoryStream();
+        await using(var scope=factory.Services.CreateAsyncScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            var manifest=await db.MediaContentPersonArtworkManifests.AsNoTracking().SingleAsync(m=>m.LibraryId==lib);
+            await Assert.That(JsonDocument.Parse(manifest.EvidenceJson).RootElement.GetArrayLength()).IsEqualTo(2);
+            var previous=db.Database.GetMigrations().Last(m=>m.EndsWith("_AddContentPublicationSidecars",StringComparison.Ordinal));
+            bool rejected=false;
+            try{await db.GetService<IMigrator>().MigrateAsync(previous);}
+            catch(System.Data.Common.DbException ex){rejected=ex is Npgsql.PostgresException pg&&pg.SqlState=="P0001"&&pg.MessageText.Contains("Clear content person artwork")||
+                ex is Microsoft.Data.Sqlite.SqliteException sqlite&&sqlite.SqliteErrorCode==19;}
+            await Assert.That(rejected).IsTrue();
+            await db.Database.MigrateAsync();
+            var config=new DatabaseConfig{Type=db.Database.IsNpgsql()?"postgres":"sqlite"};
+            await new FullBackupService(db,config,new BackupMaintenanceGate()).ExportAsync(archive,null);
+            await db.MediaItemPersons.Where(c=>c.Id==proofCredit).ExecuteDeleteAsync();
+        }
+        // The person remains visible through the ordinary legacy entry, but
+        // removal of the precise approved source credit revokes the image.
+        await Hint(owner,proof,false);await Check(owner,proof,HttpStatusCode.NotFound);
+        await using(var scope=factory.Services.CreateAsyncScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            await db.MediaContentPersonArtworkManifests.ExecuteDeleteAsync();
+        }
+        await Hint(owner,auth,false);await Check(owner,auth,HttpStatusCode.NotFound);
+        archive.Position=0;
+        await using(var scope=factory.Services.CreateAsyncScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            var config=new DatabaseConfig{Type=db.Database.IsNpgsql()?"postgres":"sqlite"};
+            await new FullBackupService(db,config,new BackupMaintenanceGate()).RestoreAsync(archive,null,null);
+            await Assert.That(await db.MediaContentPersonArtworkManifests.CountAsync()).IsEqualTo(1);
+        }
+        await Check(guest,proof,HttpStatusCode.NotFound);await Check(owner,proof,HttpStatusCode.OK,png);
+        await Check(owner,auth,HttpStatusCode.OK,png);
+        long newDuplicate;
+        await using(var scope=factory.Services.CreateAsyncScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            var now=DateTimeOffset.UtcNow;
+            var duplicatePointer=new MediaPerson{Name="Later duplicate pointer",ProfilePath="/test/primary/Good/Proof Person.png",CreatedAt=now,UpdatedAt=now};
+            db.MediaPersons.Add(duplicatePointer);await db.SaveChangesAsync();newDuplicate=duplicatePointer.Id;
+        }
+        await Hint(owner,proof,false);await Check(owner,proof,HttpStatusCode.NotFound);
+        await using(var scope=factory.Services.CreateAsyncScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            await db.MediaPersons.Where(p=>p.Id==newDuplicate).ExecuteDeleteAsync();
+            await db.MediaPersons.Where(p=>p.Id==proof).ExecuteUpdateAsync(s=>s.SetProperty(p=>p.MergedIntoId,(long?)wrongName));
+        }
+        await Check(owner,proof,HttpStatusCode.NotFound);
+        await using(var scope=factory.Services.CreateAsyncScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            await db.MediaPersons.Where(p=>p.Id==proof).ExecuteUpdateAsync(s=>s.SetProperty(p=>p.MergedIntoId,(long?)null));
+        }
+        await Check(owner,proof,HttpStatusCode.OK,png);
+        await using(var scope=factory.Services.CreateAsyncScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            await db.MediaPersons.Where(p=>p.Id==proof).ExecuteUpdateAsync(s=>s.SetProperty(p=>p.ProfilePath,"/test/legacy/Foreign Person.png"));
+        }
+        await Hint(owner,proof,false);await Check(owner,proof,HttpStatusCode.NotFound);
+        await using(var scope=factory.Services.CreateAsyncScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            await db.Storages.Where(s=>s.MountPath=="/test").ExecuteUpdateAsync(s=>s.SetProperty(m=>m.Disabled,true));
+        }
+        await Check(owner,auth,HttpStatusCode.NotFound);
+    }
+
+    private static async Task RunPersonArtworkEdgeAsync(HttpClient client,long person,long noArt,string mode)
+    {
+        var script=Environment.GetEnvironmentVariable("OPENLIST_PERSON_ARTWORK_EDGE_SCRIPT");
+        if(string.IsNullOrWhiteSpace(script))return;
+        var address=client.BaseAddress!;
+        if(!address.IsLoopback||address.Port==5244||!File.Exists(script))throw new InvalidOperationException("invalid isolated browser fixture");
+        var psi=new System.Diagnostics.ProcessStartInfo("node"){UseShellExecute=false,CreateNoWindow=true,
+            WorkingDirectory=Path.GetDirectoryName(script)!,RedirectStandardOutput=true,RedirectStandardError=true};
+        foreach(var arg in new[]{script,address.GetLeftPart(UriPartial.Authority),person.ToString(),noArt.ToString(),mode})psi.ArgumentList.Add(arg);
+        psi.Environment["OPENLIST_PERSON_ARTWORK_EDGE_TOKEN"]=client.DefaultRequestHeaders.TryGetValues("Authorization",out var tokens)?tokens.Single():"";
+        using var process=System.Diagnostics.Process.Start(psi)??throw new InvalidOperationException("Edge runner unavailable");
+        var stdout=process.StandardOutput.ReadToEndAsync();var stderr=process.StandardError.ReadToEndAsync();
+        using var timeout=new CancellationTokenSource(TimeSpan.FromMinutes(3));
+        try{await process.WaitForExitAsync(timeout.Token);}
+        catch(OperationCanceledException){if(!process.HasExited)process.Kill(entireProcessTree:true);throw;}
+        var output=await stdout;var error=await stderr;
+        Console.WriteLine(output);if(process.ExitCode!=0)throw new InvalidOperationException("Edge person artwork fixture failed: "+error);
+    }
+
+
+    [Test]
     public async Task Experimental_Association_Metadata_List_Detail_Credits_And_Tags_Share_Visibility()
     {
         await using var factory=new TestWebAppFactory(contentRuntime:true);
@@ -542,7 +756,7 @@ public sealed class MediaContentPublicationTests
         await Api(owner,"media/tags/"+hiddenTag+"/items",code:404);
         await Assert.That(ById(await Api(guest,"media/items/"+entries["pub"].Item+"/tags")).ContainsKey(sharedTag)).IsTrue();
         await Api(owner,"media/items/"+entries["pending"].Item+"/tags",code:404);
-        await Api(guest,"media/persons/"+sharedPerson+"/image",code:409);
+        using(var deniedImage=await guest.GetAsync("/api/media/persons/"+sharedPerson+"/image")) await Assert.That(deniedImage.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
         using(var noArt=await guest.GetAsync("/api/media/items/"+entries["pub"].Item+"/image"))await Assert.That(noArt.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
         await factory.SeedMetaAsync(new Meta{Path="/test/primary/Meta",Password="qa-test-secret",PSub=true});
         await Assert.That((await Rows(guest,"persons")).ContainsKey(metaPerson)).IsFalse();
@@ -582,6 +796,7 @@ public sealed class MediaContentPublicationTests
             art=png.ToArray();
         }
         await factory.WriteFileAsync("extra/additional-poster.png",art);
+        await factory.WriteFileAsync("extra/additional-person-Extra Portrait.png",art);
         await factory.WriteFileAsync("primary/main-fanart.png",art);
         var pass=Guid.NewGuid().ToString("N");
         await factory.SeedUserAsync("additionalOwner",pass);await factory.SeedUserAsync("additionalOther",pass);
@@ -598,7 +813,7 @@ public sealed class MediaContentPublicationTests
         await Api(owner,pilot+"/canonical",new{generation=grant.GetProperty("generation").GetString()});
         var grade="media/manage/content-grade/libraries/"+id;
         await Save(owner,grade,new{expectedRevision=0,scope="library",grade="ordinary",visibility="public",review="approved"});
-        long actor;
+        long actor,extraPerson,mainPerson;
         await using(var scope=factory.Services.CreateAsyncScope())
         {
             var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
@@ -608,6 +823,14 @@ public sealed class MediaContentPublicationTests
             source.BackdropPath="/test/primary/main-fanart.png"; // cross-root pointer must never authorize
             var main=await db.MediaItems.IgnoreQueryFilters().SingleAsync(i=>i.LibraryId==id&&i.SourceRootDraftId==null);
             main.PosterPath="/test/extra/additional-poster.png"; // reverse direction also denied
+            var now=DateTimeOffset.UtcNow;
+            var portrait=new MediaPerson{Name="Extra Portrait",ProfilePath="/test/extra/additional-person-Extra Portrait.png",CreatedAt=now,UpdatedAt=now};
+            var noPortrait=new MediaPerson{Name="Main no portrait",CreatedAt=now,UpdatedAt=now};
+            db.MediaPersons.AddRange(portrait,noPortrait);
+            await db.SaveChangesAsync();
+            extraPerson=portrait.Id;mainPerson=noPortrait.Id;
+            db.MediaItemPersons.AddRange(new MediaItemPerson{ItemId=source.Id,PersonId=extraPerson,Role="actor"},
+                new MediaItemPerson{ItemId=main.Id,PersonId=mainPerson,Role="actor"});
             await db.SaveChangesAsync();
         }
         await Freeze(factory,owner,id,1,actor);
@@ -653,6 +876,20 @@ public sealed class MediaContentPublicationTests
         await Assert.That(extraDto.GetProperty("backdrop_available").GetBoolean()).IsFalse();
         await Assert.That(!extraDto.TryGetProperty("poster_path",out var storedArt)||storedArt.ValueKind==JsonValueKind.Null).IsTrue();
         await CheckExtraImage(owner,HttpStatusCode.OK);
+        async Task CheckPerson(HttpClient client,HttpStatusCode status)
+        {
+            using var response=await client.GetAsync("/api/media/persons/"+extraPerson+"/image");
+            await Assert.That(response.StatusCode).IsEqualTo(status);
+            if(status==HttpStatusCode.OK)
+            {
+                await Assert.That((await response.Content.ReadAsByteArrayAsync()).SequenceEqual(art)).IsTrue();
+                await Assert.That(response.Headers.CacheControl!.NoStore).IsTrue();
+            }
+        }
+        var portraitDto=(await Api(owner,"media/persons/"+extraPerson)).GetProperty("person");
+        await Assert.That(portraitDto.GetProperty("profile_available").GetBoolean()).IsTrue();
+        await CheckPerson(owner,HttpStatusCode.OK);await CheckPerson(other,HttpStatusCode.NotFound);await CheckPerson(guest,HttpStatusCode.NotFound);
+        await RunPersonArtworkEdgeAsync(owner,extraPerson,mainPerson,"extra");
         await CheckExtraImage(owner,HttpStatusCode.NotFound,"backdrop");
         await CheckExtraImage(other,HttpStatusCode.NotFound);
         await CheckExtraImage(guest,HttpStatusCode.NotFound);
@@ -717,6 +954,7 @@ public sealed class MediaContentPublicationTests
             await new FullBackupService(db,config,new BackupMaintenanceGate()).ExportAsync(archive,null);
         }
         await Api(owner,pilot+"/disable",new{});
+        await CheckPerson(owner,HttpStatusCode.NotFound);
         await CheckExtraTrack(owner,HttpStatusCode.NotFound);
         await CheckExtraImage(owner,HttpStatusCode.NotFound);
         using(var response=await owner.GetAsync(stream))await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
@@ -742,9 +980,11 @@ public sealed class MediaContentPublicationTests
             await new FullBackupService(db,config,new BackupMaintenanceGate()).RestoreAsync(archive,null,null);
             await Assert.That(await db.MediaContentArtworkManifests.AnyAsync(m=>m.LibraryId==id)).IsTrue();
             await Assert.That(await db.MediaContentSidecarManifests.AnyAsync(m=>m.LibraryId==id)).IsTrue();
+            await Assert.That(await db.MediaContentPersonArtworkManifests.AnyAsync(m=>m.LibraryId==id)).IsTrue();
             await Assert.That(await db.MediaRootPilots.Where(p=>p.DraftId==root).Select(p=>p.Enabled).SingleAsync()).IsFalse();
         }
         await CheckExtraImage(owner,HttpStatusCode.NotFound);
+        await CheckPerson(owner,HttpStatusCode.NotFound);
         await CheckExtraTrack(owner,HttpStatusCode.NotFound);
         await Api(owner,list,code:404);
         await Assert.That(File.ReadAllBytes(factory.ResolvePath("extra/additional.mp4")).SequenceEqual(extraVideo)).IsTrue();
@@ -1032,6 +1272,7 @@ public sealed class MediaContentPublicationTests
         await Assert.That(await DbInitializer.TableExistsAsync(db,"x_media_content_publications",db.Database.IsNpgsql(),default)).IsFalse();
         await db.Database.MigrateAsync();
         await Assert.That(await db.MediaContentPublications.CountAsync()).IsEqualTo(0);
+        await db.Database.ExecuteSqlRawAsync("""DROP TABLE "x_media_content_person_artwork_manifests";""");
         await db.Database.ExecuteSqlRawAsync("""DROP TABLE "x_media_content_sidecar_manifests";""");
         await db.Database.ExecuteSqlRawAsync("""DROP TABLE "x_media_content_artwork_manifests";""");
         await db.Database.ExecuteSqlRawAsync("""DROP TABLE "x_media_content_published_rows";""");
@@ -1040,6 +1281,8 @@ public sealed class MediaContentPublicationTests
         await ContentDraftSchema.EnsureAsync(db,db.Database.IsNpgsql(),default);
         await Assert.That(await db.MediaContentPublishedRows.CountAsync()).IsEqualTo(0);
         await Assert.That(await db.MediaContentArtworkManifests.CountAsync()).IsEqualTo(0);
+        await Assert.That(await db.MediaContentSidecarManifests.CountAsync()).IsEqualTo(0);
+        await Assert.That(await db.MediaContentPersonArtworkManifests.CountAsync()).IsEqualTo(0);
         await Assert.That(await db.Storages.CountAsync()).IsEqualTo(1);
     }
 }

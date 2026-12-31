@@ -100,6 +100,7 @@ public sealed class MediaCatalogService : IMediaCatalogService
                 Name = p.Name,
                 TmdbId = p.TmdbId,
                 ProfilePath = _db.FilterContentDisplay ? null : p.ProfilePath,
+                ProfileAvailable = _db.FilterContentDisplay?_db.ContentPersonArtworkEvidence.ContainsKey(p.Id):null,
                 ItemCount = aggregate[p.Id].ItemCount,
                 Roles = aggregate[p.Id].Roles,
             })
@@ -347,6 +348,7 @@ public sealed class MediaCatalogService : IMediaCatalogService
                 Name = p.Name,
                 TmdbId = p.TmdbId,
                 ProfilePath = _db.FilterContentDisplay ? null : p.ProfilePath,
+                ProfileAvailable = _db.FilterContentDisplay?_db.ContentPersonArtworkEvidence.ContainsKey(p.Id):null,
                 ItemCount = aggregate[p.Id].Count,
                 Roles = aggregate[p.Id].Roles,
             })

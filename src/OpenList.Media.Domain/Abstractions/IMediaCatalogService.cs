@@ -87,6 +87,8 @@ public sealed class MediaPersonSummary
     /// <summary>头像路径，可为空。</summary>
     [JsonPropertyName("profile_path")]
     public string? ProfilePath { get; set; }
+    [JsonPropertyName("profile_available"), JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public bool? ProfileAvailable { get; set; }
     /// <summary>关联条目数（仅统计当前用户可见的条目）。</summary>
     [JsonPropertyName("item_count")]
     public int ItemCount { get; set; }

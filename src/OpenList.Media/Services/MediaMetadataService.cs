@@ -945,6 +945,8 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
                               Character = r.Character,
                               Order = r.Order,
                           }).ToListAsync(ct);
+        if(_db.FilterContentDisplay)
+            foreach(var row in rows)row.ProfileAvailable=_db.ContentPersonArtworkEvidence.ContainsKey(row.PersonId);
         return Resp<List<MediaItemPersonCredit>>.Ok(rows);
     }
 
@@ -974,6 +976,7 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
             if(visible.Count==0||person.MergedIntoId!=null)
                 return Resp<PersonAggregate>.Fail("person not found",RespCodes.NotFound);
             // Merged aliases and global image paths have no per-source evidence.
+            person.ProfileAvailable=_db.ContentPersonArtworkEvidence.ContainsKey(person.Id);
             person.ProfilePath=null;
             person.AliasesJson=null;
             foreach(var entry in visible) MediaLibraryService.MaskUnauditedArt(_db,entry.Item);

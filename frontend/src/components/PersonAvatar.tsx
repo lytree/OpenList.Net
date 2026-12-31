@@ -21,12 +21,15 @@ export default defineComponent({
     name: { type: String, default: "" },
     /** 后端 `profile_path`：外链 URL 或 VFS 路径；空表示没有头像。 */
     profilePath: { type: String as PropType<string | null | undefined>, default: null },
+    /** Explicit protected availability is a hint; never fallback to a raw path. */
+    profileAvailable: { type: Boolean as PropType<boolean | undefined>, default: undefined },
+    compact: { type: Boolean, default: false },
     large: { type: Boolean, default: false },
   },
   setup(props) {
     const failed = ref(false)
     watch(
-      () => props.personId,
+      () => [props.personId, props.profileAvailable, props.profilePath],
       () => {
         failed.value = false
       },
@@ -34,7 +37,14 @@ export default defineComponent({
 
     return () => {
       const cls = props.large ? "ol-media-avatar is-lg" : "ol-media-avatar"
-      if (props.profilePath && !failed.value) {
+      const available = props.profileAvailable === undefined ? Boolean(props.profilePath) : props.profileAvailable
+      if (props.compact) {
+        return available && !failed.value
+          ? <img class="ol-search-avatar" src={mediaPersonImageLink(props.personId)} alt={props.name}
+              loading="lazy" onError={() => { failed.value = true }} />
+          : <span class="ol-search-avatar is-letter">{nameInitial(props.name)}</span>
+      }
+      if (available && !failed.value) {
         return (
           <div class={cls}>
             <img

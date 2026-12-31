@@ -68,6 +68,7 @@ export interface MediaPersonSummary {
   name: string
   tmdb_id?: string | null
   profile_path?: string | null
+  profile_available?: boolean
   item_count: number
   /** `director` / `actor` / `writer` 等，可能多个。 */
   roles: string[]
@@ -86,6 +87,7 @@ export interface MediaPerson {
   name: string
   tmdb_id?: string | null
   profile_path?: string | null
+  profile_available?: boolean
   /** 别名（JSON 数组字符串；合并人物时把被并掉的名字记在这里）。 */
   aliases?: string | null
   /** 被合并进的人物 id；非空表示该人物已并入目标，旧 id 会解析到目标。 */
@@ -117,6 +119,7 @@ export interface TastePersonWeight {
   personId: number
   name: string
   profilePath?: string | null
+  profileAvailable?: boolean
   weight: number
 }
 

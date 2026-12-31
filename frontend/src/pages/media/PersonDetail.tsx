@@ -287,9 +287,10 @@ export default defineComponent({
 
           <div class="ol-media-person-head">
             <PersonAvatar
-              personId={personId.value}
+              personId={person.value?.id ?? personId.value}
               name={person.value?.name ?? ""}
               profilePath={person.value?.profile_path}
+              profileAvailable={person.value?.profile_available}
               large={true}
             />
             <div class="ol-media-person-head-meta">

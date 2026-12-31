@@ -1,4 +1,5 @@
 using OpenList.Core.Models;
+using System.Text.Json.Serialization;
 
 namespace OpenList.Media.Domain.Abstractions;
 
@@ -85,6 +86,8 @@ public sealed class MediaItemPersonCredit
     public string Name { get; set; } = string.Empty;
     /// <summary>头像路径。</summary>
     public string? ProfilePath { get; set; }
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public bool? ProfileAvailable { get; set; }
     /// <summary>角色类型。</summary>
     public string Role { get; set; } = string.Empty;
     /// <summary>饰演角色名。</summary>

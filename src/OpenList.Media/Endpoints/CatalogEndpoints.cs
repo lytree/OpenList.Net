@@ -2,6 +2,8 @@ using System.Security.Claims;
 using OpenList.Core.Interfaces;
 using OpenList.Core.Security;
 using OpenList.Media.Domain.Abstractions;
+using OpenList.Infrastructure.Data;
+using OpenList.Infrastructure.Services;
 
 namespace OpenList.Media.Endpoints;
 
@@ -82,11 +84,16 @@ internal static class CatalogEndpoints
             HttpContext ctx,
             ClaimsPrincipal principal,
             IMediaMetadataService metadata,
-            IFileSystemService fs) =>
+            IFileSystemService fs,OpenListDbContext db,MountService mount) =>
         {
             var user = principal.ToUser();
             var person = await metadata.GetPersonAsync(id, user, ctx.RequestAborted);
             if (person.Code != 200 || person.Data is null) return Results.NotFound();
+            if(db.FilterContentDisplay)
+            {
+                if(person.Data.Person.Id!=id)return Results.NotFound();
+                return await LibraryRootDraftEndpoints.ServePublishedPersonArtworkAsync(id,db,mount,ctx);
+            }
             return await MediaImages.ServeAsync(person.Data.Person.ProfilePath, user, fs, ctx, ctx.RequestAborted);
         }).AllowAnonymous();
 

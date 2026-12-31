@@ -19,6 +19,8 @@ public sealed class MediaPerson
     /// <summary>头像路径（VFS 或外部 URL），可为空。</summary>
     [JsonPropertyName("profile_path")]
     public string? ProfilePath { get; set; }
+    [NotMapped, JsonPropertyName("profile_available"), JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public bool? ProfileAvailable { get; set; }
     /// <summary>
     /// 别名（JSON 数组字符串）。人物合并时把被并掉的名字记在这里，
     /// 后续按名匹配仍能命中同一个人；集合视图见 <see cref="Aliases"/>。

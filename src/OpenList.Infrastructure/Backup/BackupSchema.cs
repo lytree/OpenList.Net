@@ -113,6 +113,7 @@ public static class BackupSchema
             ["media_content_published_rows"] = 18,
             ["media_content_artwork_manifests"] = 18,
             ["media_content_sidecar_manifests"] = 18,
+            ["media_content_person_artwork_manifests"] = 18,
             ["media_library_root_drafts"] = 19,
             ["media_root_pilots"] = 20,
             ["media_root_pilot_files"] = 21,

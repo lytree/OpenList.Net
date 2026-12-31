@@ -110,6 +110,8 @@ public sealed class TastePersonWeight
     public string Name { get; set; } = string.Empty;
     /// <summary>头像路径。</summary>
     public string? ProfilePath { get; set; }
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public bool? ProfileAvailable { get; set; }
     /// <summary>加权次数。</summary>
     public int Weight { get; set; }
 }

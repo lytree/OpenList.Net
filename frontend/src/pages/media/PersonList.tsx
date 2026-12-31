@@ -136,6 +136,7 @@ export default defineComponent({
                     personId={person.id}
                     name={person.name}
                     profilePath={person.profile_path}
+                    profileAvailable={person.profile_available}
                   />
                   <div class="ol-media-person-name" title={person.name}>
                     {person.name}

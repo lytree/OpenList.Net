@@ -22,6 +22,7 @@ internal sealed record ContentReadScope(long[] ProtectedLibraries,long[] Visible
 {
     internal ArtworkHint[] Artwork {get;init;}=[];
     internal SidecarHint[] Sidecars {get;init;}=[];
+    internal PersonArtworkHint[] PersonArtwork {get;init;}=[];
     internal void Apply(OpenListDbContext db)
     {
         db.FilterContentDisplay=ProtectedLibraries.Length>0;
@@ -34,6 +35,8 @@ internal sealed record ContentReadScope(long[] ProtectedLibraries,long[] Visible
         db.ContentSidecarEvidence=Sidecars.ToDictionary(a=>a.Id,a=>a.Digest);
         db.ContentSubtitleItems=Sidecars.Where(a=>a.Kind=="subtitle").Select(a=>a.ItemId).ToHashSet();
         db.ContentDanmakuItems=Sidecars.Where(a=>a.Kind=="danmaku").Select(a=>a.ItemId).ToHashSet();
+        db.ContentPersonArtworkEvidence=PersonArtwork.ToDictionary(a=>a.PersonId,a=>a.Digest);
+        db.ContentPersonArtworkLibraries=PersonArtwork.ToDictionary(a=>a.PersonId,a=>a.LibraryId);
     }
 }
 
@@ -119,13 +122,16 @@ internal static partial class LibraryRootDraftEndpoints
             if(art!=null)db.MediaContentArtworkManifests.Add(art);
             var sidecars=await FreezeSidecarsAsync(header,evidence,context,db,mount,ct);
             if(sidecars!=null)db.MediaContentSidecarManifests.Add(sidecars);
+            var persons=await FreezePersonArtworkAsync(header,evidence,context,db,mount,ct);
+            if(persons!=null)db.MediaContentPersonArtworkManifests.Add(persons);
             await db.SaveChangesAsync(ct);
             var final=await BuildProjectionAsync(owner,id,prior.DraftRevision,db,mount,ct);
             var verified=await GradeContextAsync(id,owner,db,mount,ct);
             if(final.Fingerprint!=build.Fingerprint||verified==null||GradeProofDigest(verified)!=header.SourceProof||
                 evidence.Any(r=>r.FileId!=0&&r.Audience!="blocked"&&SourceWriteTicks(mount,r.Path,r.Size)!=r.SourceWriteTicksUtc)||
                 art!=null&&!await VerifyArtworkManifestSourcesAsync(art,header,mount,ct)||
-                sidecars!=null&&!await VerifySidecarManifestSourcesAsync(sidecars,header,mount,ct))
+                sidecars!=null&&!await VerifySidecarManifestSourcesAsync(sidecars,header,mount,ct)||
+                persons!=null&&!await VerifyPersonArtworkManifestSourcesAsync(persons,header,db,mount,ct))
                 return null;
             await tx.CommitAsync(ct);
             return header.PublicationId;
@@ -172,6 +178,9 @@ internal static partial class LibraryRootDraftEndpoints
         var readableFiles=new HashSet<long>();
         var artwork=new List<ArtworkHint>();
         var sidecars=new List<SidecarHint>();
+        var persons=new List<PersonArtworkHint>();
+        var personPointers=await db.MediaContentPersonArtworkManifests.AsNoTracking().AnyAsync(m=>libs.Contains(m.LibraryId),ct)
+            ?await PersonArtworkPathIndexAsync(db,ct):new Dictionary<string,PersonArtworkPointer>(StringComparer.OrdinalIgnoreCase);
         var readable=await MediaRootReadScope.CaptureAsync(db,mount,ct);
         foreach(var pub in pubs)
         {
@@ -240,11 +249,13 @@ internal static partial class LibraryRootDraftEndpoints
             }
             artwork.AddRange(await CaptureArtworkHintsAsync(pub,snapshot,context,user,readableItems,metas,readable,db,mount,ct));
             sidecars.AddRange(await CaptureSidecarHintsAsync(pub,snapshot,context,user,readableItems,readableFiles,metas,readable,db,mount,ct));
+            persons.AddRange(await CapturePersonArtworkHintsAsync(pub,snapshot,items,context,user,readableItems,metas,readable,personPointers,db,mount,ct));
         }
         var ids=readableItems.Order().ToArray();var fs=readableFiles.Order().ToArray();
         var visible=visibleLibraries.Order().ToArray();
         var art=artwork.OrderBy(a=>a.ItemId).ThenBy(a=>a.Kind,StringComparer.Ordinal).ToArray();
         var tracks=sidecars.OrderBy(a=>a.ItemId).ThenBy(a=>a.Id,StringComparer.Ordinal).ToArray();
-        return new(libs,visible,ids,fs,Digest(JsonSerializer.Serialize(new {pubs=pubs.Select(p=>new {p.LibraryId,p.PublicationId,p.EvidenceDigest}),visible,ids,fs,art,tracks}))) {Artwork=art,Sidecars=tracks};
+        var personArt=persons.GroupBy(a=>a.PersonId).Where(g=>g.Count()==1).Select(g=>g.Single()).OrderBy(a=>a.PersonId).ToArray();
+        return new(libs,visible,ids,fs,Digest(JsonSerializer.Serialize(new {pubs=pubs.Select(p=>new {p.LibraryId,p.PublicationId,p.EvidenceDigest}),visible,ids,fs,art,tracks,personArt}))) {Artwork=art,Sidecars=tracks,PersonArtwork=personArt};
     }
 }

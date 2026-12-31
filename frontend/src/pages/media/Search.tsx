@@ -4,13 +4,13 @@ import { UiButton, UiEmpty, UiIcon, UiInput } from "~/ui"
 import { Document, Folder, Search } from "~/ui/icons"
 import {
   mediaBatchStates,
-  mediaPersonImageLink,
   mediaSearch,
   mediaUpdateState,
   type MediaItem,
   type MediaSearchResult,
 } from "~/api/media"
 import MediaGrid from "~/components/MediaGrid"
+import PersonAvatar from "~/components/PersonAvatar"
 import { fsSearch, type SearchNode } from "~/api/fs"
 import { useUserStore } from "~/stores/user"
 import { useSettingsStore } from "~/stores/settings"
@@ -262,18 +262,8 @@ export default defineComponent({
                         class="ol-search-chip is-person"
                         to={{ name: "media-person", params: { id: person.id } }}
                       >
-                        {person.profile_path ? (
-                          <img
-                            class="ol-search-avatar"
-                            src={mediaPersonImageLink(person.id)}
-                            alt={person.name}
-                            loading="lazy"
-                          />
-                        ) : (
-                          <span class="ol-search-avatar is-letter">
-                            {(person.name || "?").slice(0, 1)}
-                          </span>
-                        )}
+                        <PersonAvatar compact personId={person.id} name={person.name}
+                          profilePath={person.profile_path} profileAvailable={person.profile_available} />
                         <span class="ol-search-chip-name">{person.name}</span>
                         <span class="ol-search-chip-count">{person.item_count}</span>
                       </RouterLink>

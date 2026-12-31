@@ -282,6 +282,7 @@ public sealed class UserMediaStateService : IUserMediaStateService
                     PersonId = g.Key.Id,
                     Name = g.Key.Name,
                     ProfilePath = _db.FilterContentDisplay?null:g.Key.ProfilePath,
+                    ProfileAvailable = _db.FilterContentDisplay?_db.ContentPersonArtworkEvidence.ContainsKey(g.Key.Id):null,
                     Weight = g.Sum(x => itemWeights.GetValueOrDefault(x.ItemId)),
                 })
                 .OrderByDescending(p => p.Weight)
