@@ -212,16 +212,11 @@ internal static partial class LibraryRootDraftEndpoints
                 var mapping=latest==null?null:NativeAttemptMapping(latest,mount,fixture);
                 var current=await ContentPlaybackGrantEndpoints.AuthenticatedAsync(http,db);
                 var durable=await AdditionalRenameExecutionLedger.NativeAttemptRows(db).SingleOrDefaultAsync(r=>r.Id==attempt.Id,ct);
-                var attemptPrefix=FormattableString.Invariant($"{AdditionalRenameExecutionLedger.NativeAttemptPrefix}{id}:{draftId}:");
-                var outcomePrefix=FormattableString.Invariant($"{AdditionalRenameExecutionLedger.NativeOutcomePrefix}{id}:{draftId}:");
                 var resolutionKey=AdditionalRenameExecutionLedger.ResolutionKey(id,draftId,itemId,fileId,intent);
                 if(latest==null||mapping==null||!NativeAttemptMatches(latest,mapping,plan)||durable==null||
                     AdditionalRenameExecutionLedger.ReadNativeAttempt(durable,latest.Audit)?.Header!=header||
                     current==null||current.Value.Proof!=plan.Auth||!LifecycleTicketCurrent(plan.MonotonicStart,plan.ExpiresAt,clock)||
-                    await AdditionalRenameExecutionLedger.NativeAttemptRows(db).CountAsync(r=>r.RequestId.StartsWith(
-                        attemptPrefix),ct)!=1||
-                    await AdditionalRenameExecutionLedger.NativeOutcomeRows(db).AnyAsync(r=>r.RequestId.StartsWith(
-                        outcomePrefix),ct)||
+                    !await AdditionalRenameExecutionLedger.SoleAttemptPendingAsync(db,a.Value.Header,ct)||
                     await AdditionalRenameExecutionLedger.ResolutionRows(db).AnyAsync(r=>r.RequestId==
                         resolutionKey,ct))
                     return LifecycleSuccess(new{receipt,historicalOnly=true,syntheticFixtureOnly=true,outcome=(object?)null});

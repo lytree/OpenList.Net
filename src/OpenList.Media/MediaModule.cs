@@ -82,6 +82,7 @@ public static class MediaModule
         services.AddSingleton(new OpenList.Media.Endpoints.AdditionalRootRenameExecutionRuntime(false));
         services.AddSingleton(new OpenList.Media.Endpoints.AdditionalRootRenameResolutionRuntime(false));
         services.AddSingleton(new OpenList.Media.Endpoints.AdditionalRootNativeAttemptRuntime(false,null));
+        services.AddSingleton(new OpenList.Media.Endpoints.AdditionalRootRejectedReconciliationRuntime(false));
         services.AddSingleton<OpenList.Media.Endpoints.ContentPlaybackGrantStore>();
         services.AddSingleton(new OpenList.Media.Endpoints.ProtectedJellyfinClientRuntime(false));
         services.AddSingleton<OpenList.Media.Endpoints.ProtectedJellyfinDeviceGrantStore>();

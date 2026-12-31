@@ -38,9 +38,9 @@ public static partial class AdditionalRenameExecutionLedger
     public static Receipt CreateReceipt(Header h)=>new(h.LibraryId,h.DraftId,h.ItemId,h.FileId,h.IntentRequestId,h.ExecutionRequestId,
         "review_required","attempting",h.RecordedAt,false,true,false,true);
     public static async Task<bool> BlocksRootAsync(OpenListDbContext db,long id,long draftId,CancellationToken ct)=>
-        await NativeBoundaryExistsAsync(db,id,draftId,ct)||await BlocksScopeAsync(db,RootPrefix(id,draftId),ResolutionRootPrefix(id,draftId),ct);
+        await BlocksScopeAsync(db,id,draftId,ct);
     public static async Task<bool> BlocksLibraryAsync(OpenListDbContext db,long id,CancellationToken ct)=>
-        await NativeBoundaryExistsAsync(db,id,null,ct)||await BlocksScopeAsync(db,LibraryPrefix(id),ResolutionLibraryPrefix(id),ct);
+        await BlocksScopeAsync(db,id,null,ct);
 
     public static (Header Header,Receipt Receipt)? Read(MediaDecision row)
     {

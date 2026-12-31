@@ -3950,7 +3950,13 @@ public sealed class MediaContentPublicationTests
     [Test]
     public Task Experimental_Native_Attempt_Synthetic_NTFS_Outcome_Fault_Or_Platform_Refusal()=>VerifyNativeAttemptBoundary(true,true);
 
-    private async Task VerifyNativeAttemptBoundary(bool real,bool outcomeFault)
+    [Test]
+    public Task Experimental_Known_Native_Rejection_Reconciliation_And_Fresh_Index()=>VerifyNativeAttemptBoundary(false,false,true);
+
+    [Test]
+    public Task Experimental_Known_Native_Rejection_Changed_Source_Remains_Quarantined()=>VerifyNativeAttemptBoundary(false,false,true,true);
+
+    private async Task VerifyNativeAttemptBoundary(bool real,bool outcomeFault,bool reconcile=false,bool changedSource=false)
     {
         var probe=new NativeBoundaryRollbackProbe();var fixture=new NativeAttemptSyntheticFixture(real);
         await using var factory=new TestWebAppFactory(contentRuntime:true,testServices:s=>
@@ -3958,6 +3964,7 @@ public sealed class MediaContentPublicationTests
             s.AddSingleton(new GlobalTokenEpoch(null));s.AddSingleton(new AdditionalRootRenameRuntime(true));
             s.AddSingleton(new AdditionalRootRenameExecutionRuntime(true));s.AddSingleton(new AdditionalRootRenameResolutionRuntime(true));
             s.AddSingleton(new AdditionalRootNativeAttemptRuntime(true,fixture));
+            s.AddSingleton(new AdditionalRootRejectedReconciliationRuntime(true));
             s.AddDbContext<OpenListDbContext>(o=>o.AddInterceptors(probe));
         });
         factory.UseKestrel(k=>k.Listen(IPAddress.Loopback,0));
@@ -3993,9 +4000,16 @@ public sealed class MediaContentPublicationTests
                 revision=pf.Revision,hidden=false,requestId=raw});
             await Assert.That(await AdditionalRenameExecutionLedger.NativeAttemptRows(db).CountAsync()).IsEqualTo(0);
             await Assert.That(await db.Set<MediaDecision>().AnyAsync(r=>r.RequestId==raw)).IsTrue();
+            var rejectionPrefix=AdditionalRenameExecutionLedger.RejectedReconciliationPrefix;
+            var rejectionRaw=rejectionPrefix+new string('y',100-rejectionPrefix.Length);
+            await Assert.That(rejectionRaw.Length<AdditionalRenameExecutionLedger.RejectedReconciliationMinimumKeyChars).IsTrue();
+            await Api(owner,"media/manage/association/files/"+pf.Id+"/display",new{libraryId=id,itemId=primary.Id,path="/test/primary/Primary/movie.mp4",
+                revision=pf.Revision,hidden=false,requestId=rejectionRaw});
+            await Assert.That(await AdditionalRenameExecutionLedger.RejectedReconciliationRows(db).CountAsync()).IsEqualTo(0);
+            await Assert.That(await db.Set<MediaDecision>().AnyAsync(r=>r.RequestId==rejectionRaw)).IsTrue();
         }
         var rename=root+"/"+draft+"/canonical/items/"+item+"/files/"+file+"/rename";
-        var execution=rename+"/execution";var native=execution+"/native-attempt";var resolution=execution+"/resolution";
+        var execution=rename+"/execution";var native=execution+"/native-attempt";var resolution=execution+"/resolution";var reconciliation=execution+"/rejected-reconciliation";
         var p=await Api(owner,rename+"/preview",new{generation=gen,expectedRevision=rev,expectedFileRevision=fileRev,newName="renamed.mp4"});
         var intent=Guid.NewGuid().ToString("N");await Api(owner,rename+"/confirm",new{previewId=p.GetProperty("previewId").GetString(),requestId=intent});
         var ep=await Api(owner,execution+"/preview",new{intentRequestId=intent});
@@ -4124,10 +4138,125 @@ public sealed class MediaContentPublicationTests
             await Restore(corrupted,true);
         }
         await Restore(current,false);
+        if(real||outcomeFault)await Api(owner,reconciliation+"/preview",new{intentRequestId=intent},409);
+        string? reconciliationPreview=null,reconciliationRequest=null,reconciliationInput=null,reconciliationResult=null;
+        if(reconcile)
+        {
+            await Api(other,reconciliation+"/preview",new{intentRequestId=intent},409);
+            await Api(owner,reconciliation+"/preview",new{intentRequestId=intent,extra=true},400);
+            var rp=await Api(owner,reconciliation+"/preview",new{intentRequestId=intent});
+            await Assert.That(rp.GetProperty("willReconcileRejected").GetBoolean()&&rp.GetProperty("historicalAttemptRecorded").GetBoolean()&&
+                !rp.GetProperty("nativeCalled").GetBoolean()&&!rp.GetProperty("writeGrant").GetBoolean()&&
+                !rp.GetProperty("pilotEnabled").GetBoolean()&&rp.GetProperty("requiresFreshIndex").GetBoolean()).IsTrue();
+            reconciliationPreview=rp.GetProperty("previewId").GetString()!;reconciliationRequest=Guid.NewGuid().ToString("N");
+            object ReconcileCommand()=>Confirmation(reconciliationPreview!,reconciliationRequest!);
+            await Api(other,reconciliation+"/confirm",ReconcileCommand(),409);
+            if(changedSource)
+            {
+                var changed=bytes.ToArray();changed[^1]^=1;
+                await Task.Delay(30);File.WriteAllBytes(fixture.Source,changed);File.SetLastWriteTimeUtc(fixture.Source,stamp);
+                await Api(owner,reconciliation+"/confirm",ReconcileCommand(),409);
+                await Api(owner,reconciliation+"/preview",new{intentRequestId=intent},409);
+                await Api(owner,pilot+"/preview",new{},409);
+                await Assert.That((await Api(owner,pilot)).GetProperty("status").GetString()).IsEqualTo("review_required");
+                await using var changedScope=factory.Services.CreateAsyncScope();var changedDb=changedScope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+                await Assert.That(await AdditionalRenameExecutionLedger.RejectedReconciliationRows(changedDb).CountAsync()).IsEqualTo(0);
+                await Assert.That(fixture.Calls==1&&File.ReadAllBytes(fixture.Source).SequenceEqual(changed)&&!File.Exists(fixture.Target)).IsTrue();
+                return;
+            }
+            await Api(second,reconciliation+"/confirm",ReconcileCommand(),409);
+            File.WriteAllBytes(fixture.Target,bytes);await Api(owner,reconciliation+"/confirm",ReconcileCommand(),409);File.Delete(fixture.Target);
+            probe.Arm(AdditionalRenameExecutionLedger.RejectedReconciliationPrefix);
+            await Api(owner,reconciliation+"/confirm",ReconcileCommand(),409);
+            await Assert.That(probe.Faults).IsEqualTo(2);
+            await using(var scope=factory.Services.CreateAsyncScope())
+            {
+                var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+                await Assert.That(await AdditionalRenameExecutionLedger.RejectedReconciliationRows(db).CountAsync()).IsEqualTo(0);
+                await Assert.That(await AdditionalRenameExecutionLedger.BlocksRootAsync(db,id,draft,default)).IsTrue();
+            }
+            rp=await Api(owner,reconciliation+"/preview",new{intentRequestId=intent});
+            reconciliationPreview=rp.GetProperty("previewId").GetString()!;reconciliationRequest=Guid.NewGuid().ToString("N");
+            var rr=await Api(owner,reconciliation+"/confirm",ReconcileCommand());var receipt2=rr.GetProperty("receipt");
+            await Assert.That(receipt2.GetProperty("state").GetString()).IsEqualTo("reconciled_rejected");
+            await Assert.That(receipt2.GetProperty("historicalAttemptRecorded").GetBoolean()&&
+                !receipt2.GetProperty("nativeCalled").GetBoolean()&&!receipt2.GetProperty("writeGrant").GetBoolean()&&
+                !receipt2.GetProperty("requiresManualReview").GetBoolean()&&!receipt2.GetProperty("pilotEnabled").GetBoolean()&&
+                receipt2.GetProperty("requiresFreshIndex").GetBoolean()).IsTrue();
+            await Assert.That((await Api(owner,reconciliation+"/confirm",ReconcileCommand())).GetProperty("replayed").GetBoolean()).IsTrue();
+            await Api(owner,reconciliation+"/confirm",Confirmation(reconciliationPreview,Guid.NewGuid().ToString("N")),409);
+            await Api(owner,reconciliation+"/preview",new{intentRequestId=intent},409);
+            await Assert.That((await Api(owner,pilot)).GetProperty("status").GetString()).IsEqualTo("disabled");
+            await Api(owner,pilot+"/files?generation="+gen,code:409);
+            using(var denied=await other.GetAsync("/api/"+reconciliation+"/"+intent))await Assert.That(denied.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+            await using(var scope=factory.Services.CreateAsyncScope())
+            {
+                var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+                var a=await AdditionalRenameExecutionLedger.ReservedRows(db).SingleAsync();
+                var n=await AdditionalRenameExecutionLedger.NativeAttemptRows(db).SingleAsync();
+                var o=await AdditionalRenameExecutionLedger.NativeOutcomeRows(db).SingleAsync();
+                var c=await AdditionalRenameExecutionLedger.RejectedReconciliationRows(db).SingleAsync();
+                reconciliationInput=c.Input;reconciliationResult=c.Result;
+                await Assert.That(AdditionalRenameExecutionLedger.ReadRejectedReconciliation(c,o,n,a)!=null).IsTrue();
+                await Assert.That(await AdditionalRenameExecutionLedger.BlocksLibraryAsync(db,id,default)).IsFalse();
+                var old=await db.MediaFiles.IgnoreQueryFilters().SingleAsync(f=>f.Id==file);
+                await Assert.That(old.Path=="/test/extra/Additional/movie.mp4"&&old.Revision==fileRev&&old.SourceRootGeneration==gen).IsTrue();
+            }
+            await Restore(current,true);
+            using var reconciledBackup=await Backup();
+            await using(var scope=factory.Services.CreateAsyncScope())
+            {
+                var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+                var c=await AdditionalRenameExecutionLedger.RejectedReconciliationRows(db).Select(r=>r.Id).SingleAsync();
+                await db.Set<MediaDecision>().Where(r=>r.Id==c).ExecuteUpdateAsync(s=>s.SetProperty(r=>r.Result,"{}"));
+                await Assert.That(await AdditionalRenameExecutionLedger.BlocksRootAsync(db,id,draft,default)).IsTrue();
+            }
+            using var corruptedReconciliation=await Backup();
+            await using(var scope=factory.Services.CreateAsyncScope())
+            {
+                var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+                var c=await AdditionalRenameExecutionLedger.RejectedReconciliationRows(db).Select(r=>r.Id).SingleAsync();
+                await db.Set<MediaDecision>().Where(r=>r.Id==c).ExecuteUpdateAsync(s=>s.SetProperty(r=>r.Result,reconciliationResult!));
+            }
+            await Restore(corruptedReconciliation,true);await Restore(reconciledBackup,false);
+        }
         await using var restarted=await factory.RestartFixtureAsync();
         restarted.UseKestrel(k=>k.Listen(IPAddress.Loopback,0));using var reopened=restarted.CreateClient();await Login(reopened,"attemptOwner",pass);
-        await Assert.That((await Api(reopened,pilot)).GetProperty("status").GetString()).IsEqualTo("review_required");
+        await Assert.That((await Api(reopened,pilot)).GetProperty("status").GetString()).IsEqualTo(reconcile?"disabled":"review_required");
         await Assert.That((await Api(reopened,native+"/confirm",Confirmation(preview,request))).GetProperty("replayed").GetBoolean()).IsTrue();
+        if(reconcile)
+        {
+            var rr=await Api(reopened,reconciliation+"/"+intent);
+            await Assert.That(rr.GetProperty("historicalOnly").GetBoolean()&&!rr.GetRawText().Contains("/test/")).IsTrue();
+            await Assert.That((await Api(reopened,reconciliation+"/confirm",Confirmation(reconciliationPreview!,reconciliationRequest!))).GetProperty("replayed").GetBoolean()).IsTrue();
+            var p2=await Api(reopened,pilot+"/preview",new{syncCanonical=false});
+            var activation=await Api(reopened,pilot+"/confirm",new{previewId=p2.GetProperty("previewId").GetString(),requestId=Guid.NewGuid().ToString("N")});
+            var gen2=activation.GetProperty("generation").GetString()!;
+            await Assert.That(gen2!=gen).IsTrue();await Api(reopened,pilot+"/canonical",new{generation=gen2});
+            await using(var scope=restarted.Services.CreateAsyncScope())
+            {
+                var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+                var old=await db.MediaFiles.IgnoreQueryFilters().SingleAsync(f=>f.Id==file);
+                var oldItem=await db.MediaItems.IgnoreQueryFilters().SingleAsync(f=>f.Id==item);
+                await Assert.That(old.ItemId==item&&old.Path=="/test/extra/Additional/movie.mp4"&&old.SourceRootGeneration==gen2).IsTrue();
+                rev=oldItem.Revision;fileRev=old.Revision;
+                var c=await AdditionalRenameExecutionLedger.RejectedReconciliationRows(db).SingleAsync();
+                await Assert.That(c.Input==reconciliationInput&&c.Result==reconciliationResult).IsTrue();
+            }
+            // Historical native evidence must not lock a later independent
+            // unattempted intent, but the original attempted intent cannot use C3A.
+            var p3=await Api(reopened,rename+"/preview",new{generation=gen2,expectedRevision=rev,expectedFileRevision=fileRev,newName="later.mp4"});
+            var intent3=Guid.NewGuid().ToString("N");
+            await Api(reopened,rename+"/confirm",new{previewId=p3.GetProperty("previewId").GetString(),requestId=intent3});
+            var q3=await Api(reopened,execution+"/preview",new{intentRequestId=intent3});
+            await Api(reopened,execution+"/confirm",new{intentRequestId=intent3,previewId=q3.GetProperty("previewId").GetString(),requestId=Guid.NewGuid().ToString("N")});
+            var r3=await Api(reopened,resolution+"/preview",new{intentRequestId=intent3});
+            await Api(reopened,resolution+"/confirm",new{intentRequestId=intent3,previewId=r3.GetProperty("previewId").GetString(),requestId=Guid.NewGuid().ToString("N")});
+            await Assert.That((await Api(reopened,pilot)).GetProperty("status").GetString()).IsEqualTo("disabled");
+            await using var laterScope=restarted.Services.CreateAsyncScope();var laterDb=laterScope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            using var mixed=new MemoryStream();var backup=new FullBackupService(laterDb,new DatabaseConfig{Type=laterDb.Database.IsNpgsql()?"postgres":"sqlite"},new BackupMaintenanceGate());
+            await backup.ExportAsync(mixed,null);mixed.Position=0;await backup.RestoreAsync(mixed,null,null);
+        }
         await Api(reopened,resolution+"/preview",new{intentRequestId=intent},409);
         await Assert.That(fixture.Calls).IsEqualTo(1);
         await using(var scope=restarted.Services.CreateAsyncScope())
@@ -4157,6 +4286,9 @@ public sealed class MediaContentPublicationTests
             factory.UseKestrel(k=>k.Listen(IPAddress.Loopback,0));using var owner=factory.CreateClient();
             var name=forceWithoutFixture?"noNativeFixtureForced":"noNativeFixtureDefault";var pass=Guid.NewGuid().ToString("N");await factory.SeedUserAsync(name,pass);await Login(owner,name,pass);
             using(var denied=await owner.PostAsJsonAsync(endpoint+"/preview",new{intentRequestId=Guid.NewGuid().ToString("N")}))
+                await Assert.That(denied.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+            var reconciliationEndpoint=endpoint.Replace("native-attempt","rejected-reconciliation",StringComparison.Ordinal);
+            using(var denied=await owner.PostAsJsonAsync(reconciliationEndpoint+"/preview",new{intentRequestId=Guid.NewGuid().ToString("N")}))
                 await Assert.That(denied.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
             if(!forceWithoutFixture)
             {
