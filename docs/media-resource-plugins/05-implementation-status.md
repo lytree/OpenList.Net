@@ -398,3 +398,8 @@ Windows Release 0 错误；真实管理员随机 Kestrel / Edge 组3/3、资源�
 ### S0-c5 额外根普通目录生产者（2027-01-01）
 
 既有 canonical 索引及清理保留 raw 历史和目录类型；Windows 合成真实API 1/1。独立作品尚未开放。[实施记录](standalone-directory-canonical-c5.md)。
+
+
+### S1 前置真正独立作品 NULL + 数据库无文件结构（2027-01-01）
+
+注册 dual-provider shape/guard 与旧接管、同版备份；Windows 16/16 定向已通过，真实 PG 独立验收中。无独立业务 API、正式迁移或新授权。[实施记录](standalone-work-no-file-schema-s1a.md)。
