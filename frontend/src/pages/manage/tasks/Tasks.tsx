@@ -46,6 +46,7 @@ import type { TaskInfo } from "~/api/types"
 import { formatTime, humanSize } from "~/utils/format"
 import { t } from "~/i18n"
 import PluginDownloadCandidatePanel from "./PluginDownloadCandidatePanel"
+import PrimarySyncTasksPanel from "./PrimarySyncTasksPanel"
 
 /**
  * 任务管理（M2）。
@@ -807,6 +808,8 @@ export default defineComponent({
             </VexColumn>
           </VexTable>
         </UiCard>
+
+        <PrimarySyncTasksPanel />
 
         <UiCard shadow="never">
           <div class="ol-manage-toolbar">

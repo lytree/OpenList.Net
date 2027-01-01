@@ -22,6 +22,7 @@ internal static class PrimaryMetadataEndpoints
         group.MapGet("/works/{id:long}/metadata-history", HistoryAsync);
         group.MapGet("/works/{id:long}/metadata-asset/{kind}", AssetAsync);
         group.MapGet("/works/{id:long}/sync", SyncStatusAsync);
+        group.MapGet("/sync/tasks", PrimarySyncTasksEndpoint.ListAsync);
         group.MapPost("/works/{id:long}/sync/target", SyncTargetAsync);
         group.MapPost("/sync/{id:guid}/resolve", SyncResolveAsync);
     }
@@ -36,7 +37,7 @@ internal static class PrimaryMetadataEndpoints
     };
 
     private static Resp<object> Denied() => Resp<object>.Fail("primary_metadata_closed",403);
-    private static bool Enabled(HttpContext http)
+    internal static bool Enabled(HttpContext http)
     {
         http.Response.Headers.CacheControl = "no-store";
         http.Response.Headers.XContentTypeOptions = "nosniff";
