@@ -373,3 +373,8 @@ Windows Release 0 错误；真实管理员随机 Kestrel / Edge 组3/3、资源�
 ### S0-b 作品来源基础（2027-01-01）
 
 > S0-b 已实现严格目录型来源字段及双提供方加法迁移/接管；实际 Windows 93/93 + 独立 PostgreSQL 8/8。`DirectoryPath` 仍非空、无独立作品业务入口：[S0-b 实施与验收](standalone-work-origin-foundation.md)。
+
+
+### S0-c1 普通目录消费者（2027-01-01）
+
+已完成普通 scanner/series/Missing typed directory projection，严格保持 WorkOrigin=0；Windows 定向14/14，实际 PG 与全量联合回归待最终阶段。未开放独立无路径作品：[实施记录](standalone-directory-processing-c1.md)。
