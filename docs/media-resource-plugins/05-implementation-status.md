@@ -370,6 +370,29 @@ Windows Release 0 错误；真实管理员随机 Kestrel / Edge 组3/3、资源�
 - 该精确综合 Windows SDK10.0.405 Release build 0错误、29既有警告；实际SQLite/回环和任务回归27/27（PrimarySyncTasksApi2、PrimaryMetadataApi9、MediaManagementMigrationApi4、TaskService12），0失败0跳过。随后顺序运行完整Frontend Vitest（4 workers，无并行后端）114/114文件、749/749测试，0失败，114.08s；TypeScript/生产build exit0，既有chunk和dashjs CommonJS提示。原双方已验真实Edge与先前跨平台证据保留，不假称本次再次运行或简单加总。新增同步回执查询尚无真实PG专项验证。Windows脱敏证据ZIP 2219 bytes，SHA256 `262c4b9ef1a0b02dcbe4106ce57bbbac0424fb1ebca57d720612f700a83f0482`，Library `libfile_fde3_f-625249f0adbc8191b8a75e21d1a6baf2_3ff19058bffc8191853cb2dd5fdfac3b`。本记录仅文档，无生产门或正式数据动作，未修改main、未推送、未部署。
 
 
+### 主控元数据来源优先级可视化（2027-01-01）
+
+- 基线 `3f38e9e5d90af406ba5cb9a562170cba0547552f`，代码提交 `3b8cc9641219643985c01697c19ce124889586c3`。复用管理后台 `/@manage/media` 所选媒体库及 `/@manage/media-items` 资源与作品关联中的同一个主控元数据面板。取消逗号分隔 provider ID 自由输入，改成有序列表、显式添加/移除/上移/下移，使用现有 policy revision 的 PUT 作为唯一保存动作，不自动添加、排序或删除，也不把草稿顺序作为已生效配置。旧版响应没有目录则只读显示已保存顺序；目录中缺失的历史已选别名仍明确显示为未知，禁止隐式保存，只有人工移除并选定已知来源后才允许保存。无来源、重复来源及超过既有16项约束不得保存。
+- 现有 GET `/api/media/manage/library/{library}/primary-metadata-policy` 添加可空 `sourceCatalog`（source/status），无新路由、数据表、授权或写权限，也不改变原政策 revision/门禁。来源由真实 `OfficialPrimaryMetadataProviderResolver` 和 `OfficialScraperSdkAdapter.SupportedSources`（tmdb/code）提供，使用当前 host DispatchAvailable、精确唯一注册和本地 IsConfiguredAsync 区分已配置、未配置、不可调度、不可用。CodeSourceChain 的内置来源可用判断和自定义模板、TMDB key 均仅本地配置读取；目录读取不调用 Search/Get/真实网络、不绑定SDK实例或读取图像。已配置不等于可联网或适用当前作品，预览仍执行既有实时权限、政策及 provider 验证，所选首个不可用来源仍停止请求，不静默跳过。不显示凭证、配置详细值或内部状态异常文本。
+- Windows 隔离实际 SQLite/Kestrel 主控元数据 API 9/9（含实际浏览器，1m23.630s），官方 resolver 最终1/1（20.719s，使用已注册合成 HTTP handler，查询目录和禁用后再次读取时请求计数不增加）；默认关闭真实服务不返回目录。无真实 PG 测试，不接触正式数据库、5244、真实资源或外部刮削服务。现有自动运行门禁和实际预览/应用、缺失字段补齐、原图、历史/目录同步、人工字段所有权保护合同不变。
+- 最终生产 frontend 实际 Windows Edge 单独1/1（39.558s，作为同一9项中的重复检查不累加），66/66浏览断言、14张截图（`openlist-primary-metadata-edge-ZqjPrs`）。1440/390双主题作品入口及1440浅色/390深色真实媒体库管理入口；显式添加两个真实合成目录来源、草稿变更不写服务器、实际PUT/读回两个相反顺序及人工移除；兼容情况从实际已保存的 GET 投影去除目录或移除该历史别名，验证原顺序保留、不可保存且无额外PUT。四种 work 布局及两种库配置布局无横溢出，最终两张库配置截图人工核对。首次 Edge 历史取消测试因上次保存的自动刷新尚未结束而拦截错请求，已改为等待实际保存 readback 和历史加载终结，未降低断言。真实 checked-in 浏览器脚本同时覆盖原历史/独立图片、手工标题保护和错误回退。
+- 仍未覆盖：更细的各 provider 凭证及子来源配置界面、实际联网可用性验证、跨作品同步任务收件箱、无文件作品创建和资源库多关联入口。此批不是自动刮削开放或任何正式环境启用。
+
+- 最终前端完整回归 固定4 workers：113/113文件、750/750测试、0失败，135.80秒；元数据面板定向9/9，最终全量覆盖旧API语言及策略只读和人工顺序编辑；TypeScript及生产构建均通过（已有第三方包警告），未重复累计。
+### 资源列表中现有多条媒体关联的明确选择（2027-01-01）
+
+- 基于已验收 `63d64c6` 独立修复资源列表：现有管理员 `POST /api/media/manage/association/files/links` 已按允许路径返回普通 MediaFile↔MediaItem.LibraryId 多行；客户端旧 `Map.set(path,link)` 丢掉同路径前一行。现在仅按本次确切请求路径分组并保留不同LibraryId/ItemId/FileId，重复一致行去重，冲突修订重复不猜测目标；不添加、推导或扩大任何关联。单条保持旧显示、缺失、隐藏及导航/管理hand-off；多条显示数目，打开作品/展示管理前显式选择显示的库ID、作品ID、标题和状态，选择时再核对当前原路径与完整回执身份/版本，沿现有路由/原显示hand-off、原用户写权限；不直接调用展示写API。目录、账号/令牌、刷新改变时清除旧选择。无后端变动、Graph source-link 不被当作新路径授权，无实际播放权限变化、未经现有消费授权的新Graph多库展示仍另行核验。
+- 独立Web新增纯分组/精确选择3与实际选择对话框3；定向5文件21/21（含既有association API2、行操作5、ListRows8），0失败，TypeScript、生产build exit0（既有chunk/dashjs提示）。完整Web实际116/116文件755/755，0失败，105.94秒、4workers。独立真实Edge运行实际HomePage和FileAssociationPicker，合成既有API只读响应及目的地stub捕获实际导航/管理hand-off：7/7、15次读取、0业务mutation、0 JS错误。三条同路径同时可见，单条可见直接正确item/file，单条隐藏旧hand-off，多条明确选择第二库准确导航、选择第三库准确原hand-off、深色取消无操作。1440×900资源浅色、选择器浅/深三张真实截图。证据ZIP 151973 bytes、SHA256 `a1e756b79cc4f550de028e3aaf39cf20a517df6805a0267091c98ad996d3ace8`，Library `libfile_fde3_f-32bd2f6109988191b2c1e82bfc33f0c2_3ff19058bffc8191853cb2dd5fdfac3b`；不宣称实际新增Graph关联、真实数据或目的地页面全面验收。临时fixture已移除，无正式服务或远程写入。
+- 另按03审查无文件作品创建，当前 `MediaItem.DirectoryPath` 为VFS标准绝对路径的非空string，同库 `(LibraryId,DirectoryPath)` 唯一；既有正常新建通过真实路径选择与文件关联事务。需求明确无路径、无文件，因此不得用空值（同库第二项冲突）、虚拟/伪造路径或绕过关联/主管约束制造作品。后续需独立设计无文件模型及双库迁移，审查扫描/转存/删除/目录唯一和历史消费者，再实现合法手工创建与主管归属；此批不改模型、不创建任何无文件假数据，也不纳入未完成工作。
+
+### 2027-01-01 17:28 · 已验收三批的本地独立综合（待主分支快进）
+
+- 本次以主分支 `63d64c6023515b8a034b5a8c83a6a4e05171c3a3` 为基，仅合入已验收来源优先级 `82f09d2bb7565c03bacf9f78276ff53b7ce790cc`、多库关联选择 `7d2661895986127f461d966372f901da4ebf861f` 与无文件作品 S0 的仅测试/文档演练 `a6b72ac6cde5f9f634212004118312a9cbf771d6`。两次冲突只在本文件追加段，双方全部旧行 UTF-8 核对丢失 0；两处主控 service/endpoint 非重叠自动合并保留原同步资格查询与新 catalog。其他 21 个候选文件 blob 精确继承（来源11、多库7、S0三项）；不合入 S0-b 迁移开发、HLS 拓展或未验候选。综合源码 `7cf7d5029265d2d8d35162403659ac0b20b0cd15`（tree `1af39a9688f055e2dcc0b2590fba267624466a9a`）。
+- 精确综合 Windows .NET SDK 10.0.405 Release compile 0 错/29 既有警告，前端实际离线锁定依赖 328 项复用，TypeScript/生产 Vite 构建成功；全 Web 116/116 文件、758/758 用例、0 失败，153.56s（固定 4 workers）。
+- 后端分组最终 47 个不同用例通过：PrimaryMetadataApi 9（原首次 8 + 真实 Edge 1 单独复验）、OfficialPrimaryMetadataResolver 1、PrimarySyncTasksApi 2、MediaManagementMigrationApi 4、TaskService 12、StandaloneWorkSchemaRehearsal 3、ResourceWorkGraph 8、SchemaAdoption 8，合成 SQLite 和本地配置/迁移回归；S0 本次 Windows PostgreSQL 仅生成 DDL，既有候选真实 PostgreSQL 演练证据保留但非本次综合实库复测。无最终失败/跳过，不重复累加复跑。
+- 真实 Edge 首轮唯一 404 因独立测试进程未显式指定静态产物绝对 `OpenList__DistDir`，纠正后实际读回断言暴露旧 Playwright 1.64.1 `waitForFunction` 异步谓词未 await（本机 coreBundle.js 中 predicate() 返回 Promise 就立即 fulfill），可能提前结束而 Node GET 仍读旧值。只修改该 fixture `9e46556a3fc5ffcb60afc92f61e6e341c9a02c6a`（tree `bcf9761a33d66a66570e3c398bc78b2e07903d23`）：单次原 PUT 等真实同路径响应 200/code200，再以明确 awaited、无缓存 GET 读回原顺序/删除结果（30 秒边界；原 3 次保存与各 check 保留，不重试写入、不改产品）。复验真实 Edge 1/1 38.432s，14 张真实图、66/66 原检查全部通过，包含实际持久化、重新排序、明确删除及人工标题保留。S0 首次证据目录命名未满足原护栏，仅建立合规独立 temp/openlist-standalone-* 目录后 3/3 通过，未改 S0 测试。
+- 本批仅独立源码、合成测试及文档，不操作生产数据库、正式服务、主分支或远端。产品无尚未开启的新 S0-b 迁移或新增独立作品入口。
+
 ### S0-b 作品来源基础（2027-01-01）
 
 > S0-b 已实现严格目录型来源字段及双提供方加法迁移/接管；实际 Windows 93/93 + 独立 PostgreSQL 8/8。`DirectoryPath` 仍非空、无独立作品业务入口：[S0-b 实施与验收](standalone-work-origin-foundation.md)。

@@ -27,6 +27,9 @@ internal sealed class PrimaryMetadataService(OpenListDbContext db, TimeProvider 
             stamp.PolicyRevision,stamp.ItemRevision,stamp.ItemFingerprint),source,ct);
         return result?.Name==source?result:null;
     }
+    internal async Task<IReadOnlyList<PrimaryMetadataSourceStatus>?> SourceCatalogAsync(long library, CancellationToken ct) =>
+        resolver == null ? null : await resolver.ListSourcesAsync(library, ct);
+
     internal static string[] Sources(PrimaryMetadataPolicy p) =>
         JsonSerializer.Deserialize<string[]>(p.SourcesJson) ?? [];
 

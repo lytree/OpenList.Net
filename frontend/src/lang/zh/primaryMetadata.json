@@ -5,7 +5,7 @@
   "manual": "完全手动",
   "confirm_first": "首次确认，后续补缺",
   "automatic": "全自动",
-  "sources": "按优先级输入来源标识，以英文逗号分隔",
+  "sources": "刮削来源优先级",
   "language": "语言",
   "save": "保存策略",
   "preview": "搜索预览",
@@ -55,5 +55,18 @@
   "compare_field": "字段",
   "history_cancelled": "已取消加载",
   "field_title": "标题",
-  "history_assets": "独立图片"
+  "history_assets": "独立图片",
+  "source_notice": "按已保存的顺序从上到下尝试，修改保存后生效。配置状态来自本地，并不证明来源可联网或适用于当前作品。已选来源不可用时会停止请求。",
+  "source_catalog_unavailable": "服务器未提供来源目录，现有顺序仅供查看。",
+  "source_empty": "尚未选择来源。",
+  "source_available": "可添加来源",
+  "source_status_configured": "已配置",
+  "source_status_unconfigured": "未配置",
+  "source_status_disabled": "已禁用或不可调度",
+  "source_status_unavailable": "不可用",
+  "source_status_unknown": "未知来源",
+  "source_up": "上移",
+  "source_down": "下移",
+  "source_remove": "移除",
+  "source_add": "添加"
 }

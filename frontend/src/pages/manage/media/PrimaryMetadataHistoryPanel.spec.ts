@@ -6,12 +6,12 @@ import PrimaryMetadataHistoryPanel from "./PrimaryMetadataHistoryPanel"
 import PrimaryMetadataPanel from "./PrimaryMetadataPanel"
 import type { PrimaryHistory, PrimaryPreview } from "~/api/media/primaryMetadata"
 
-const api = vi.hoisted(() => ({ history: vi.fn(), asset: vi.fn(), policy: vi.fn(), sync: vi.fn(), preview: vi.fn(), apply: vi.fn() }))
+const api = vi.hoisted(() => ({ history: vi.fn(), asset: vi.fn(), policy: vi.fn(), sync: vi.fn(), preview: vi.fn(), apply: vi.fn(), save:vi.fn() }))
 vi.mock("~/api/media/primaryMetadata", () => ({
   readPrimaryHistory: (...a:unknown[])=>api.history(...a), readPrimaryAsset:(...a:unknown[])=>api.asset(...a),
   readPrimaryPolicy:(...a:unknown[])=>api.policy(...a), readPrimarySync:(...a:unknown[])=>api.sync(...a),
   previewPrimary:(...a:unknown[])=>api.preview(...a), applyPrimary:(...a:unknown[])=>api.apply(...a),
-  savePrimaryPolicy:vi.fn(), refreshPrimary:vi.fn(), addPrimaryTarget:vi.fn(), resolvePrimary:vi.fn(),
+  savePrimaryPolicy:(...a:unknown[])=>api.save(...a), refreshPrimary:vi.fn(), addPrimaryTarget:vi.fn(), resolvePrimary:vi.fn(),
 }))
 const response = (data: unknown) => ({code:200,message:"",data})
 const noHistory: PrimaryHistory = {revisions:[],images:[],operations:[]}
@@ -74,6 +74,38 @@ describe("primary metadata history panel",()=>{
     api.history.mockResolvedValue(response({...populated,images:[...populated.images,{revision:2,kind:"backdrop",contentType:"image/jpeg",source:"fixture"}]}));api.asset.mockImplementation((_id,kind)=>kind==="poster"?Promise.resolve(null):Promise.reject(new Error("internal location")))
     wrapper=mount(PrimaryMetadataHistoryPanel,{props:{itemId:10}});await flushPromises()
     expect(wrapper.find('[data-primary-asset="poster"]').text()).toContain("No stored image");expect(wrapper.find('[data-primary-asset="backdrop"]').text()).toContain("Preview unavailable");expect(wrapper.text()).not.toContain("internal location")
+  })
+  it("keeps saved order separate from explicit draft changes and saves exact order",async()=>{
+    const base={libraryId:1,revision:3,mode:"manual",language:"en",sources:["fixture"],sourceCatalog:[{source:"fixture",status:"configured"},{source:"spare",status:"unconfigured"}]}
+    api.policy.mockResolvedValue(response(base));api.save.mockResolvedValue(response({}))
+    wrapper=mount(PrimaryMetadataPanel,{props:{libraryId:1}});await flushPromises()
+    await wrapper.find('button[aria-label="Add spare"]').trigger("click")
+    await wrapper.find('button[aria-label="Move up spare"]').trigger("click")
+    expect(wrapper.findAll("[data-primary-source]").map(x=>x.attributes("data-primary-source"))).toEqual(["spare","fixture"])
+    expect(api.save).not.toHaveBeenCalled()
+    await button("Save policy").trigger("click");await flushPromises()
+    expect(api.save).toHaveBeenCalledWith(1,{...base,sources:["spare","fixture"]})
+  })
+  it("keeps unknown saved sources and prevents writes until explicitly corrected",async()=>{
+    const base={libraryId:1,revision:3,mode:"manual",language:"en",sources:["missing","fixture"],sourceCatalog:[{source:"fixture",status:"configured"}]}
+    api.policy.mockResolvedValue(response(base))
+    wrapper=mount(PrimaryMetadataPanel,{props:{libraryId:1}});await flushPromises()
+    expect(wrapper.find('[data-primary-source="missing"]').text()).toContain("Unknown source")
+    expect(button("Save policy").attributes("disabled")).toBeDefined()
+    expect(api.save).not.toHaveBeenCalled()
+    await wrapper.find('button[aria-label="Remove missing"]').trigger("click")
+    expect(button("Save policy").attributes("disabled")).toBeUndefined()
+    expect(api.save).not.toHaveBeenCalled()
+  })
+  it("shows older server source order read-only with no guessed provider",async()=>{
+    api.policy.mockResolvedValue(response({libraryId:1,revision:3,mode:"manual",language:"en",sources:["fixture"]}))
+    wrapper=mount(PrimaryMetadataPanel,{props:{libraryId:1}});await flushPromises()
+    expect(wrapper.text()).toContain("Existing priority is shown read-only")
+    expect(wrapper.find('[data-primary-source="fixture"]').exists()).toBe(true)
+    expect(wrapper.find('[data-primary-sources] button').exists()).toBe(false)
+    expect(wrapper.find("input").attributes("disabled")).toBeDefined()
+    expect(button("Save policy").attributes("disabled")).toBeDefined()
+    expect(api.save).not.toHaveBeenCalled()
   })
   it("compares only current and candidate business fields and labels protected and unknown fields",async()=>{
     api.policy.mockResolvedValue(response({libraryId:1,revision:1,mode:"manual",sources:["fixture"],language:"en"}));api.sync.mockResolvedValue(response({targets:[],receipts:[]}))

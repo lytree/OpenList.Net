@@ -411,3 +411,8 @@
 .ol-primary-compare-row > span, .ol-primary-compare-head > span { min-width:0; white-space:pre-wrap; overflow-wrap:anywhere; }
 .ol-primary-compare-row > span:first-child { display:flex; flex-wrap:wrap; gap:3px; align-items:center; }
 .ol-primary-compare-head { font-weight:600; }
+.ol-primary-sources { display: grid; gap: 8px; min-width: 0; }
+.ol-primary-source-list { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; min-width: 0; }
+.ol-primary-source-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 0; justify-content: space-between; min-width: 0; }
+.ol-primary-source-label { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-width: 0; overflow-wrap: anywhere; }
+.ol-primary-source-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
