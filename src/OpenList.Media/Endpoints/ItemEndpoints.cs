@@ -172,8 +172,16 @@ internal static class ItemEndpoints
         }).AllowAnonymous();
 
         // GET /api/media/items/{id}
-        g.MapGet("/items/{id:long}", async (long id, ClaimsPrincipal principal, IMediaLibraryService libraries) =>
-            Results.Ok(await libraries.GetItemAsync(id, principal.ToUser()))).AllowAnonymous();
+        g.MapGet("/items/{id:long}", async (long id, ClaimsPrincipal principal, IMediaLibraryService libraries,OpenListDbContext db,CancellationToken ct) =>
+        {
+            var user=principal.ToUser();
+            using var lease=MediaRootOwnershipLease.TryRead(db);
+            if(lease==null)return Results.Ok(Resp.Fail("item not found",404));
+            var item=await libraries.GetItemAsync(id,user,ct);
+            if(item.Code==200&&libraries is MediaLibraryService real&&(await real.PersonalClaimScopesAsync(user,[id],ct)).GetValueOrDefault(id)?.Allowed.Count==0)
+                return Results.Ok(Resp.Fail("item not found",404));
+            return Results.Ok(item);
+        }).AllowAnonymous();
 
         g.MapGet("/items/{id:long}/missing", async (long id, ClaimsPrincipal principal,
             IMediaLibraryService libraries, OpenListDbContext db,HttpContext http, CancellationToken ct) =>

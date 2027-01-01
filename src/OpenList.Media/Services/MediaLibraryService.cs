@@ -62,6 +62,39 @@ public sealed class MediaLibraryService : IMediaLibraryService
     // when its current file/link and exact owner/fence remain provable. This is
     // not a playback grant and deliberately does not require physical bytes for
     // ordinary Missing rows.
+    internal sealed record PersonalClaimScope(HashSet<long> Allowed,HashSet<long> Available);
+
+    // Return only items whose known file evidence meets the permanent claim fence.
+    // An unrelated ordinary item (including a historical item with no files) retains
+    // its existing semantics. Raw identifiers establish denial, never a new grant.
+    internal async Task<Dictionary<long,PersonalClaimScope>> PersonalClaimScopesAsync(User user,IEnumerable<long> itemIds,CancellationToken ct)
+    {
+        var result=new Dictionary<long,PersonalClaimScope>();
+        foreach(var batch in itemIds.Where(x=>x>0).Distinct().Chunk(64))
+            await Check(batch);
+        return result;
+        async Task Check(long[] batch)
+        {
+            var files=await _db.MediaFiles.IgnoreQueryFilters().AsNoTracking().Where(f=>batch.Contains(f.ItemId))
+                .Select(f=>new {f.Id,f.ItemId,f.Path,f.Availability}).Take(20001).ToListAsync(ct);
+            if(files.Count>20000)
+            {
+                if(batch.Length>1){foreach(var id in batch)await Check([id]);}
+                else result[batch[0]]=new([],[]);
+                return;
+            }
+            if(files.Count==0)return;
+            var paths=await PluginLandingQuarantine.AllowedReadPathsAsync(_db,_mounts,files.Select(f=>f.Path),ct);
+            var safe=paths==null?new HashSet<long>():await PluginLandingQuarantine.FilterMediaFileIdsAsync(_db,
+                files.Where(f=>paths.Contains(f.Path)).Select(f=>f.Id),ct);
+            foreach(var group in files.GroupBy(f=>f.ItemId))
+            {
+                if(group.All(f=>safe.Contains(f.Id)))continue;
+                var allowed=await PersonalFileIdsAsync(user,group.Key,group.Where(f=>safe.Contains(f.Id)).Select(f=>f.Id),ct);
+                result[group.Key]=new(allowed,group.Where(f=>allowed.Contains(f.Id)&&f.Availability!=MediaAvailability.Missing).Select(f=>f.Id).ToHashSet());
+            }
+        }
+    }
     internal async Task<HashSet<long>> PersonalFileIdsAsync(User user,long itemId,IEnumerable<long> input,CancellationToken ct)
     {
         var ids=input.Where(x=>x>0).Distinct().Take(20001).ToArray();
