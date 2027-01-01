@@ -32,7 +32,10 @@ public sealed class StandaloneWorkManagementApiTests
     [Test]
     public async Task Default_gate_has_no_library_or_creation_access()
     {
-        await using var factory=new TestWebAppFactory();using var admin=factory.CreateClient();await Login(admin);
+        using var database=await StandaloneApiTestDatabase.BeforeHostAsync();
+        await using var factory=new TestWebAppFactory();
+        if(database.IsPostgres)factory.UseKestrel(k=>k.Listen(IPAddress.Loopback,0));
+        using var admin=factory.CreateClient();await database.VerifyHostAsync(factory,admin);await Login(admin);
         await Assert.That((await Api(admin,Path+"/capability")).GetProperty("enabled").GetBoolean()).IsFalse();
         await Api(admin,Path+"/libraries",code:403);
         await Api(admin,Path+"/libraries/1/preview",new {title="not opened",type=0},403);
@@ -43,8 +46,10 @@ public sealed class StandaloneWorkManagementApiTests
     [Test]
     public async Task Explicit_admin_private_library_creates_real_distinct_null_ids_with_atomic_receipt_and_preserves_legacy_history()
     {
+        using var database=await StandaloneApiTestDatabase.BeforeHostAsync();
         await using var factory=new TestWebAppFactory(false,s=>{s.Replace(ServiceDescriptor.Singleton(new StandaloneWorkRuntime(true,1)));s.AddSingleton(new GlobalTokenEpoch(null));});
         factory.UseKestrel(k=>k.Listen(IPAddress.Loopback,0));using var admin=factory.CreateClient();using var ordinary=factory.CreateClient();
+        await database.VerifyHostAsync(factory,admin);
         await factory.SeedStorageAsync();await factory.WriteFileAsync("standalone-fixture/ordinary.txt",[1]);await factory.WriteFileAsync("public-fixture/ordinary.txt",[2]);
         await factory.SeedUserAsync("standalone-reader","synthetic-reader-pass");await Login(admin);await Login(ordinary,"standalone-reader","synthetic-reader-pass");
         await Assert.That((await Api(admin,Path+"/capability")).GetProperty("enabled").GetBoolean()).IsTrue();

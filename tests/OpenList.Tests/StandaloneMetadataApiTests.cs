@@ -37,8 +37,11 @@ public sealed class StandaloneMetadataApiTests
     [Test]
     public async Task Default_gate_is_closed_even_with_authenticated_admin()
     {
+        using var database = await StandaloneApiTestDatabase.BeforeHostAsync();
         await using var factory = new TestWebAppFactory();
+        if (database.IsPostgres) factory.UseKestrel(k => k.Listen(IPAddress.Loopback, 0));
         using var admin = factory.CreateClient();
+        await database.VerifyHostAsync(factory, admin);
         await Login(admin);
         await Assert.That((await Api(admin, Manage + "/capability")).GetProperty("enabled").GetBoolean()).IsFalse();
         await Api(admin, Read + "/libraries/1/works", code:403);
@@ -48,6 +51,7 @@ public sealed class StandaloneMetadataApiTests
     [Test]
     public async Task Real_isolated_metadata_requires_current_two_layer_explicit_grant_and_never_exposes_a_source()
     {
+        using var database = await StandaloneApiTestDatabase.BeforeHostAsync();
         await using var factory = new TestWebAppFactory(false, s =>
         {
             s.Replace(ServiceDescriptor.Singleton(new StandaloneWorkRuntime(true, 1)));
@@ -61,6 +65,7 @@ public sealed class StandaloneMetadataApiTests
         using var reader = factory.CreateClient();
         using var other = factory.CreateClient();
         using var anonymous = factory.CreateClient();
+        await database.VerifyHostAsync(factory, admin);
         await factory.SeedStorageAsync();
         await factory.WriteFileAsync("standalone-meta-private/ordinary.txt", [1, 2, 3]);
         await factory.WriteFileAsync("standalone-meta-other/ordinary.txt", [4]);

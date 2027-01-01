@@ -35,8 +35,11 @@ public sealed class StandaloneManualMetadataApiTests
     [Test]
     public async Task Default_primary_gate_denies_manual_mutation()
     {
+        using var database = await StandaloneApiTestDatabase.BeforeHostAsync();
         await using var factory = new TestWebAppFactory();
+        if (database.IsPostgres) factory.UseKestrel(k => k.Listen(IPAddress.Loopback, 0));
         using var admin = factory.CreateClient();
+        await database.VerifyHostAsync(factory, admin);
         await Login(admin);
         await Assert.That((await Api(admin, Path + "/capability")).GetProperty("manualMetadataEnabled").GetBoolean()).IsFalse();
         await Api(admin, Path + "/libraries/1/works/1/metadata/history", code:403);
@@ -46,6 +49,7 @@ public sealed class StandaloneManualMetadataApiTests
     [Test]
     public async Task Real_manual_edit_preserves_identity_owner_and_initial_history_and_offline_invalidates_preview()
     {
+        using var database = await StandaloneApiTestDatabase.BeforeHostAsync();
         await using var factory = new TestWebAppFactory(false, s =>
         {
             s.Replace(ServiceDescriptor.Singleton(new StandaloneWorkRuntime(true, 1)));
@@ -54,6 +58,7 @@ public sealed class StandaloneManualMetadataApiTests
         });
         factory.UseKestrel(k => k.Listen(IPAddress.Loopback, 0));
         using var admin = factory.CreateClient();
+        await database.VerifyHostAsync(factory, admin);
         await factory.SeedStorageAsync();
         await factory.WriteFileAsync("manual-standalone/ordinary.txt", [1, 2, 3]);
         await Login(admin);
