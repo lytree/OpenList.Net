@@ -6,3 +6,7 @@
 - 备份维持原版本/列/权限合同，支持同版真正独立 NULL 及普通历史，预检先读作品、记录独立 ID，检查文件表交叉关系；实际恢复仍受 DB 触发器。首次试验发现 BackupSchema.Null 解码为 DBNull，已修复，不将其转换为假路径。旧普通 backup contract 不放宽。
 - Windows 最终定向16/16：Standalone14/14（含 Windows PG provider SQL 生成 1 项仅设计、真实 SQLite 其余，最新 schema 备份/降级/普通历史及两方向单写并发），普通C4同版备份删除1/1、普通C5 canonical真实合成HTTP1/1；0失败/0跳过。独立真实PG正在验收，未提前启用业务；不含全项目综合回归。已生成源码ZIP SHA256 `fbb3f26578714ce9e3fa7cbcae8363a44231a6d74ee4ce61887aa2aa57ae1809` (6,127,176 bytes) Library `libfile_fde3_f-8d7618c5c0b48191b324b8579dfa301c_3ff19058bffc8191853cb2dd5fdfac3b`，git注释精确提交、1739文件可读。Windows成功证据 SHA256 `71744635bd17b534883a1537274e203506cc7ef15e48c62235f448d65bee7a16` (2152 bytes) Library `libfile_fde3_f-1b5ea24417a48191b12378dfb49af6b5_3ff19058bffc8191853cb2dd5fdfac3b`。
 - 下一最小业务片：仅默认关闭的后台明确私有普通库，管理员当前JWT/明确指定账号，preview/confirm/RequestId receipt，使用真实 ItemId，事务内验证不撞旧历史 ID，零文件/播放单元/资源/源链接，普通读取继续 Origin0。不能将此次数据库结构候选冒称已开启业务或正式迁移。
+
+## 独立真实 PostgreSQL 补验
+
+独立云临时 PostgreSQL 17（随机 TCP 58187，非正式库）对精确源码 `fe5fef9` 初测 2/3：一条 RepeatableRead 的真实 SQLSTATE 40001 已出现，但 EF 将 DbUpdateException 包在 InvalidOperationException 内，旧测试观察失败且未完成该条终断言。仅修正测试异常捕获，严格匹配 PG + RR + DbUpdateException 内层 PostgresException 40001，不改变生产 DDL、原检查和终态断言。补验精确云 tree `e138059e3d0c7da873d2fb45082884f8dc331df3`，测试归一 blob `37d8472632676892c3b630c974ffa2013bc87150`，新的专用空 DB 实际 3/3、0失败/跳过：真实注册迁移、同版备份、普通/orphan历史、拒绝降级以及双向 RC23514/RR40001 并发；最终只允许一种状态，真实临时服务已关闭。Windows 原精确生产代码 16/16，测试补丁本地独立提交 `a8c67abc556f92d645f36d898ec7b08f3828cf3a`（blob 与云精确一致；tree包含已记录文档），无生产启用。其他 PG 用例证据与最终综合回归分开统计。

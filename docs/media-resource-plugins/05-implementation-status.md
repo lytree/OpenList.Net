@@ -403,3 +403,9 @@ Windows Release 0 错误；真实管理员随机 Kestrel / Edge 组3/3、资源�
 ### S1 前置真正独立作品 NULL + 数据库无文件结构（2027-01-01）
 
 注册 dual-provider shape/guard 与旧接管、同版备份；Windows 16/16 定向已通过，真实 PG 独立验收中。无独立业务 API、正式迁移或新授权。[实施记录](standalone-work-no-file-schema-s1a.md)。
+
+S1 前置补验：真实独立 PG3/3，RC23514/RR40001双向竞争终态通过；仅测试严格异常包装修正，正式门仍关闭。
+
+### S1 后台独立无文件作品新建（2027-01-01）
+
+默认关闭的指定管理员、普通私有库显式预览/确认、真实 ItemId+NULL、新建收据及普通索引隔离。Windows合成真实API2项通过，Vue3/3+typecheck/build通过；Edge未启动（OOM），最终综合验收。无File/Unit/Resource/源授权，无正式迁移。[实施记录](standalone-work-metadata-create-s1.md)。
