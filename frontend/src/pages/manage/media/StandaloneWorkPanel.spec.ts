@@ -5,8 +5,9 @@ import { setLocale } from "~/i18n"
 import { UiInput,UiSelect } from "~/ui"
 import StandaloneWorkPanel from "./StandaloneWorkPanel"
 
-const api=vi.hoisted(()=>({capability:vi.fn(),libraries:vi.fn(),works:vi.fn(),preview:vi.fn(),confirm:vi.fn()}))
+const api=vi.hoisted(()=>({capability:vi.fn(),libraries:vi.fn(),works:vi.fn(),preview:vi.fn(),confirm:vi.fn(),manualHistory:vi.fn(),manualPreview:vi.fn(),manualConfirm:vi.fn()}))
 vi.mock("~/api/media/standaloneWorks",()=>({standaloneCapability:(...a:unknown[])=>api.capability(...a),standaloneLibraries:(...a:unknown[])=>api.libraries(...a),standaloneWorks:(...a:unknown[])=>api.works(...a),previewStandalone:(...a:unknown[])=>api.preview(...a),confirmStandalone:(...a:unknown[])=>api.confirm(...a)}))
+vi.mock("~/api/media/standaloneManualMetadata",()=>({standaloneManualHistory:(...a:unknown[])=>api.manualHistory(...a),previewStandaloneManual:(...a:unknown[])=>api.manualPreview(...a),confirmStandaloneManual:(...a:unknown[])=>api.manualConfirm(...a)}))
 let wrapper:ReturnType<typeof mount>|undefined
 const button=(text:string)=>[...document.querySelectorAll<HTMLButtonElement>("button")].find(b=>b.textContent?.trim()===text)!
 const metadata={title:"Synthetic work",type:0,originalTitle:null,year:null,overview:null}
@@ -36,6 +37,20 @@ describe("standalone metadata management panel",()=>{
     button("Retry same request").click();await flushPromises()
     expect(api.confirm).toHaveBeenCalledTimes(2);expect(api.confirm.mock.calls[1]).toEqual(api.confirm.mock.calls[0]);expect(api.confirm.mock.calls[0][0]).toBe(7)
     expect(document.body.textContent).toContain("Standalone work created #42")
+  })
+  it("renders manual edit only with its explicit capability and reads history after selection",async()=>{
+    api.capability.mockResolvedValue({code:200,data:{enabled:true,isolatedOnly:true,manualMetadataEnabled:true}})
+    api.libraries.mockResolvedValue({code:200,data:{libraries:[{id:7,name:"Synthetic private",type:2}],nextAfterId:null}})
+    const work={...metadata,itemId:42,libraryId:7,revision:1,createdAt:"2027-01-01T00:00:00Z"}
+    api.works.mockResolvedValue({code:200,data:{works:[work],nextAfterId:null}})
+    api.manualHistory.mockResolvedValue({code:200,data:{current:work,creation:work,fields:{title:"manual"},revisions:[],nextAfterRevision:null,fileCount:0,sourceGrant:false}})
+    wrapper=mount(StandaloneWorkPanel,{attachTo:document.body});await flushPromises();button("Standalone works (no files)").click();await flushPromises()
+    wrapper.findAllComponents(UiSelect)[0].vm.$emit("update:modelValue",7);await flushPromises()
+    expect(api.manualHistory).not.toHaveBeenCalled();button("Edit metadata and history").click();await flushPromises()
+    expect(api.manualHistory).toHaveBeenCalledWith(7,42,undefined)
+    expect(document.body.textContent).toContain("Original creation snapshot")
+    expect(button("Create work")).toBeUndefined()
+    expect(api.manualConfirm).not.toHaveBeenCalled()
   })
   it("drops late library data on account change, never starts a confirmation",async()=>{
     api.capability.mockResolvedValueOnce({code:200,data:{enabled:true,isolatedOnly:true}}).mockResolvedValue({code:200,data:{enabled:false,isolatedOnly:true}})

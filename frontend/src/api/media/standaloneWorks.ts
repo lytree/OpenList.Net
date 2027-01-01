@@ -9,7 +9,7 @@ export interface StandalonePreview {previewId:string;expiresAt:string;libraryId:
 export interface StandaloneConfirmation {result:StandaloneWork;origin:"standalone";directoryPath:null;fileCount:0;playbackGrant:false}
 export interface StandaloneCommand {previewId:string;requestId:string}
 const path="/media/manage/standalone-works"
-export const standaloneCapability=()=>http.get<{enabled:boolean;isolatedOnly:boolean}>(path+"/capability") as Promise<Resp<{enabled:boolean;isolatedOnly:boolean}>>
+export const standaloneCapability=()=>http.get<{enabled:boolean;isolatedOnly:boolean;manualMetadataEnabled?:boolean}>(path+"/capability") as Promise<Resp<{enabled:boolean;isolatedOnly:boolean;manualMetadataEnabled?:boolean}>>
 export const standaloneLibraries=(afterId?:number)=>http.get<{libraries:StandaloneLibrary[];nextAfterId:number|null}>(path+"/libraries",{params:{afterId}}) as Promise<Resp<{libraries:StandaloneLibrary[];nextAfterId:number|null}>>
 export const standaloneWorks=(libraryId:number,afterId?:number)=>http.get<{works:StandaloneWork[];nextAfterId:number|null}>(path+`/libraries/${libraryId}`,{params:{afterId}}) as Promise<Resp<{works:StandaloneWork[];nextAfterId:number|null}>>
 export const previewStandalone=(libraryId:number,input:StandaloneMetadata)=>http.post<StandalonePreview>(path+`/libraries/${libraryId}/preview`,input) as Promise<Resp<StandalonePreview>>

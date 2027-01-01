@@ -38,6 +38,7 @@ public sealed class StandaloneManualMetadataApiTests
         await using var factory = new TestWebAppFactory();
         using var admin = factory.CreateClient();
         await Login(admin);
+        await Assert.That((await Api(admin, Path + "/capability")).GetProperty("manualMetadataEnabled").GetBoolean()).IsFalse();
         await Api(admin, Path + "/libraries/1/works/1/metadata/history", code:403);
         await Api(admin, Path + "/libraries/1/works/1/metadata/preview", new { expectedRevision = 1, title = "Synthetic", year = 2026 }, 403);
     }
@@ -56,6 +57,7 @@ public sealed class StandaloneManualMetadataApiTests
         await factory.SeedStorageAsync();
         await factory.WriteFileAsync("manual-standalone/ordinary.txt", [1, 2, 3]);
         await Login(admin);
+        await Assert.That((await Api(admin, Path + "/capability")).GetProperty("manualMetadataEnabled").GetBoolean()).IsTrue();
         var lib = await Api(admin, "media/manage/library/libraries", new { name = "Synthetic manual metadata", path = "/test/manual-standalone", type = 2, auto_scan = false, @private = true });
         var libraryId = lib.GetProperty("id").GetInt64();
         var path = Path + "/libraries/" + libraryId;

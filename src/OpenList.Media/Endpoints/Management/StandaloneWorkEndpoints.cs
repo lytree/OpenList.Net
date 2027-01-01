@@ -92,7 +92,7 @@ internal static partial class StandaloneWorkEndpoints
             !db.MediaFiles.IgnoreQueryFilters().Any(f=>f.ItemId==i.Id)&&!db.Set<MediaPlaybackUnit>().Any(u=>u.ItemId==i.Id)&&
             !db.Set<MediaFileResourceLink>().Any(f=>f.ItemId==i.Id)&&!db.Set<MediaLibrarySourceLink>().Any(f=>f.ItemId==i.Id));
     private static async Task<Resp<object>> CapabilityAsync(HttpContext http,OpenListDbContext db)
-    {NoCache(http);return Ok(new {enabled=await AdminAsync(http,db)!=null,isolatedOnly=true});}
+    {NoCache(http);var enabled=await AdminAsync(http,db)!=null;return Ok(new {enabled,isolatedOnly=true,manualMetadataEnabled=enabled&&http.RequestServices.GetRequiredService<PrimaryMetadataRuntime>().IsolatedEnabled});}
     private static async Task<Resp<object>> LibrariesAsync(HttpContext http,OpenListDbContext db,long? afterId=null)
     {
         NoCache(http);var auth=await AdminAsync(http,db);if(auth==null)return Fail("standalone_work_closed",403);
