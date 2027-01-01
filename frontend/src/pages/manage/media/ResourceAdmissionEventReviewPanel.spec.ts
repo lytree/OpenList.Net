@@ -20,6 +20,26 @@ describe("Non-executable resource event review",()=>{
     const w=mount(Panel,{props:{libraryId:7}});await flushPromises();expect(w.find("[data-testid=admission-event-review]").exists()).toBe(false)
     expect(api.preview).not.toHaveBeenCalled()
   })
+  it("waits for the parent queue lease before first list and never repeats a completed first read",async()=>{
+    const w=mount(Panel,{props:{libraryId:7,locked:true}});await flushPromises();expect(api.list).not.toHaveBeenCalled()
+    await w.setProps({locked:false});await flushPromises();expect(api.list).toHaveBeenCalledTimes(1)
+    await w.setProps({locked:true});await w.setProps({locked:false});await flushPromises()
+    expect(api.list).toHaveBeenCalledTimes(1);expect(api.confirm).not.toHaveBeenCalled()
+    await w.setProps({locked:true,libraryId:8});await flushPromises();expect(api.list).toHaveBeenCalledTimes(1)
+    await w.setProps({locked:false});await flushPromises();expect(api.list).toHaveBeenLastCalledWith(8,undefined)
+  })
+  it("paginates exact opaque cursor through the real More button and retains only returned event rows",async()=>{
+    const cursor="a".repeat(32),second={...row,eventId:"C".repeat(64),queueId:43}
+    api.list.mockResolvedValueOnce(response({enabled:true,rows:[row],next:cursor,dispatchAllowed:false}))
+      .mockResolvedValueOnce(response({enabled:true,rows:[second,row],next:null,dispatchAllowed:false}))
+    const w=mount(Panel,{props:{libraryId:7}});await flushPromises()
+    expect(button(w,"More verified events")).toBeDefined()
+    await button(w,"More verified events").trigger("click");await flushPromises()
+    expect(api.list).toHaveBeenLastCalledWith(7,cursor)
+    expect(w.findAll("[data-testid=admission-event-row]")).toHaveLength(2)
+    expect(w.text()).toContain("CCCCCCCCCCCCCCCC");expect(button(w,"More verified events")).toBeUndefined()
+    expect(api.confirm).not.toHaveBeenCalled()
+  })
   it("requires preview and explicit confirmation then checks history without retry",async()=>{
     const w=mount(Panel,{props:{libraryId:7}});await flushPromises()
     expect(w.text()).toContain("does not dispatch");expect(api.confirm).not.toHaveBeenCalled()

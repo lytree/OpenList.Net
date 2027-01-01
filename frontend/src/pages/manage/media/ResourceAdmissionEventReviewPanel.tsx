@@ -20,7 +20,7 @@ export default defineComponent({
     const tr=(key:string)=>t("media.admission_event_review."+key)
     const enabled=ref(false),rows=ref<AdmissionEventRow[]>([]),next=ref<string|null>(null)
     const busy=ref(false),error=ref(""),selected=ref<AdmissionEventRow>(),review=ref<AdmissionEventReview>(),request=ref<AdmissionEventRequest>()
-    let sequence=0
+    let sequence=0,pendingInitial=true
     const invalidate=()=>{sequence++;enabled.value=false;rows.value=[];next.value=null;busy.value=false;error.value="";selected.value=undefined;review.value=undefined;request.value=undefined}
     function start(){
       const token=getToken(),library=props.libraryId,id=++sequence
@@ -28,7 +28,7 @@ export default defineComponent({
       return {library,active:()=>token===getToken()&&library===props.libraryId&&id===sequence}
     }
     async function load(more=false){
-      if(busy.value||request.value||!props.libraryId||!getToken())return
+      if(busy.value||props.locked||request.value||!props.libraryId||!getToken())return
       const {library,active}=start()
       if(!more){rows.value=[];next.value=null;selected.value=undefined;review.value=undefined}
       try{
@@ -43,8 +43,11 @@ export default defineComponent({
       }catch{if(active()){enabled.value=false;rows.value=[];next.value=null}}
       finally{if(active())busy.value=false}
     }
-    watch(()=>props.libraryId,()=>{invalidate();void load()},{immediate:true})
-    watch(getToken,invalidate)
+    function loadInitial(){if(pendingInitial&&!props.locked&&props.libraryId&&getToken()){pendingInitial=false;void load()}}
+    // The parent queue uses the same library lease. Do not compete with its first read.
+    watch(()=>props.libraryId,()=>{invalidate();pendingInitial=true;loadInitial()},{immediate:true})
+    watch(()=>props.locked,locked=>{if(!locked)loadInitial()})
+    watch(getToken,()=>{pendingInitial=false;invalidate()})
     onBeforeUnmount(invalidate)
     async function preview(row:AdmissionEventRow){
       if(busy.value||props.locked||request.value||!enabled.value||!row.reviewable||!rows.value.some(x=>x.eventId===row.eventId&&x.reviewable))return

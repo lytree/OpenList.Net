@@ -10,7 +10,7 @@ const events=ids.split(",");assert(events.length===4&&events.every(e=>/^[A-F0-9]
 const output=mkdtempSync(join(tmpdir(),"openlist-admission-event-review-edge-")),checks=[]
 const ck=(label,truth)=>{assert(truth,label);checks.push(label);console.log("PASS",label)}
 const browser=await chromium.launch({channel:"msedge",headless:true})
-let success=false
+let success=false,cursorReads=0
 try{
  for(const [index,[width,height,theme]] of [[1440,900,"light"],[1440,900,"dark"],[390,844,"light"],[390,844,"dark"]].entries()){
   const label=width+"-"+theme, page=await browser.newPage({locale:"en-US",viewport:{width,height}}),errors=[],writes=[]
@@ -20,15 +20,39 @@ try{
   await page.goto(base+"/@manage/media-import")
   await page.getByRole("button",{name:"Read-only intake candidates",exact:true}).click()
   const intake=page.locator(".ol-resource-intake")
-  await intake.getByRole("combobox").nth(1).click();await page.getByRole("option",{name:/Graph QA only/}).click()
-  const panel=page.getByTestId("admission-event-review")
-  await panel.waitFor()
-  const row=panel.getByTestId("admission-event-row").filter({hasText:events[index].slice(0,16)})
-  for(let i=0;i<4&&!(await row.count());i++){
-   const next=panel.getByRole("button",{name:"More verified events",exact:true})
-   const moreResponse=page.waitForResponse(r=>r.url().includes("/event-reviews?")&&r.request().method()==="GET");await next.click();await moreResponse
-   await page.waitForTimeout(200)
+  const listPath="/api/media/manage/resource-intake/libraries/"+library+"/event-reviews"
+  const listResponse=(cursor)=>page.waitForResponse(r=>{
+   const u=new URL(r.url());return r.request().method()==="GET"&&u.pathname===listPath&&u.searchParams.get("cursor")===cursor
+  })
+  const readPage=async(res)=>{
+   const body=await res.json();assert(body.code===200&&body.data?.enabled===true&&body.data.dispatchAllowed===false&&Array.isArray(body.data.rows),"unverified event page")
+   assert(body.data.next===null||/^[a-f0-9]{32}$/i.test(body.data.next),"invalid opaque cursor")
+   return body.data
   }
+  await intake.getByRole("combobox").nth(1).click()
+  const [initial]=await Promise.all([listResponse(null),page.getByRole("option",{name:/Graph QA only/}).click()])
+  let current=await readPage(initial)
+  const panel=page.getByTestId("admission-event-review");await panel.waitFor()
+  const row=panel.getByTestId("admission-event-row").filter({hasText:events[index].slice(0,16)})
+  ck(label+" verified initial list GET",current.rows.every(r=>/^[a-f0-9]{64}$/i.test(r.eventId)&&Number.isSafeInteger(r.queueId)))
+  // A background observer may temporarily exclude a row while it holds the
+  // library lease. Only refresh read-only list pages, bounded from page one.
+  let found=false,seen=new Set()
+  for(let i=0;i<10;i++){
+   if(current.rows.some(r=>r.eventId===events[index])){found=true;break}
+   if(current.next&&!seen.has(current.next)){
+    const cursor=current.next;seen.add(cursor)
+    const next=panel.getByRole("button",{name:"More verified events",exact:true})
+    const [response]=await Promise.all([listResponse(cursor),next.click()])
+    current=await readPage(response);cursorReads++
+    console.log("VERIFIED_CURSOR_GET",label,current.rows.length)
+   }else{
+    const refresh=panel.getByRole("button",{name:"Refresh events",exact:true})
+    const [response]=await Promise.all([listResponse(null),refresh.click()])
+    current=await readPage(response);seen.clear()
+   }
+  }
+  assert(found,"target event was not returned by bounded verified list pages")
   await row.waitFor()
   ck(label+" scoped opaque event only",!(await panel.innerText()).includes("a.mp4")&&!(await panel.innerText()).includes("Synthetic title")&&await row.getByText("Awaiting review",{exact:true}).count()===1)
   ck(label+" no writes before explicit preview",writes.length===0)
@@ -63,5 +87,6 @@ try{
   ck(label+" no runtime errors",errors.length===0)
   await page.close()
  }
+ ck("at least one actual opaque cursor GET",cursorReads>0)
  success=true
 }finally{await browser.close();writeFileSync(join(output,"result.json"),JSON.stringify({success,checks},null,2));console.log("ADMISSION_EVENT_REVIEW_EDGE_ARTIFACTS",output)}
