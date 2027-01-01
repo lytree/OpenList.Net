@@ -339,5 +339,6 @@ public sealed class OpenListDbContext : DbContext
         MediaModelConfiguration.Apply(b, prefix);
         ResourceWorkGraphConfiguration.Apply(b, prefix);
         PrimaryMetadataConfiguration.Apply(b, prefix);
+        MediaGraphConsumerGrantConfiguration.Apply(b, prefix);
     }
 }

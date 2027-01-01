@@ -41,6 +41,11 @@ public enum MediaItemStatus : int
 /// </summary>
 public sealed class MediaItem
 {
+    [NotMapped,JsonPropertyName("graph_managed"),JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public bool? GraphManaged { get; set; }
+    [NotMapped,JsonPropertyName("graph_libraries"),JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<MediaGraphLibraryView>? GraphLibraries { get; set; }
+
     // Additional source records are canonical identities, but read-only until every consumer is migrated.
     [JsonIgnore] public long? SourceRootDraftId { get; set; }
     [JsonIgnore] public string? SourceRootIdentity { get; set; }
@@ -173,6 +178,11 @@ public sealed class MediaItem
 /// </summary>
 public sealed class MediaFile
 {
+    [NotMapped,JsonPropertyName("unit_id"),JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? UnitId { get; set; }
+    [NotMapped,JsonPropertyName("version_label"),JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public string? VersionLabel { get; set; }
+    [NotMapped,JsonPropertyName("segment"),JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public int? Segment { get; set; }
+
     // Additional source records are canonical identities, but read-only until every consumer is migrated.
     [JsonIgnore] public long? SourceRootDraftId { get; set; }
     [JsonIgnore] public string? SourceRootIdentity { get; set; }
@@ -219,3 +229,5 @@ public sealed class MediaFile
     /// <summary>创建时间。</summary>
     public DateTimeOffset CreatedAt { get; set; }
 }
+
+public sealed record MediaGraphLibraryView(long Id,string Name);

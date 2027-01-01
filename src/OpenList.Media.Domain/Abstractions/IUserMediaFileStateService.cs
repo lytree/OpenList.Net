@@ -29,6 +29,10 @@ public interface IUserMediaFileStateService
 /// <summary>显式写回文件观看状态。所有字段可空：只改传了的那些。</summary>
 public sealed class UpdateFileWatchStateReq
 {
+    // Required for experimental unit progress changes; zero means no existing unit progress.
+    [JsonPropertyName("expected_unit_revision")]
+    public long? ExpectedUnitRevision { get; set; }
+
     /// <summary>播放位置（秒）。</summary>
     [JsonPropertyName("position_seconds")]
     public long? PositionSeconds { get; set; }

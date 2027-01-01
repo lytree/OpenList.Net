@@ -1,11 +1,13 @@
 import { onUnmounted, ref } from "vue"
 import {
   mediaReportWatch,
+  mediaUpdateFileState,
   mediaUpdateState,
   type MediaPlaybackLocation,
   type UserMediaFileState,
   type UserMediaState,
 } from "~/api/media"
+import { getToken } from "~/api/client"
 import { resumeSeconds } from "~/utils/mediaResume"
 import { createWatchTracker } from "~/utils/watchSession"
 
@@ -17,6 +19,9 @@ export interface PlaybackMeta {
   fileId: number
   title?: string
   path?: string
+  libraryId?: number
+  unitId?: string
+  unitRevision?: number
 }
 
 export interface PlaybackFinished {
@@ -34,6 +39,8 @@ export interface PlaybackControllerOptions {
   onState?: (itemId: number, state: UserMediaState | null) => void
   /** 一段播放结束（换文件 / 播完 / 关闭 / 卸载）时回调；只在确实存在会话时触发。 */
   onFinished?: (event: PlaybackFinished) => void
+  onUnitState?: (state: UserMediaFileState) => void
+  onUnitConflict?: () => void
 }
 
 /**
@@ -59,6 +66,26 @@ export function usePlaybackController(options: PlaybackControllerOptions) {
   let latest = 0
   let lastSavedSeconds = 0
   let lastSavedAt = 0
+  type UnitSession={token:string;revision:number;blocked:boolean;pending:Promise<void>}
+  const sessions=new Map<string,UnitSession>()
+  let unitSession:UnitSession|undefined
+
+  function submitUnit(current: PlaybackMeta, session: UnitSession, seconds:number, completed?:boolean, length?:number){
+    session.pending=session.pending.then(async()=>{
+      if(session.blocked||!session.token||getToken()!==session.token)return
+      try{
+        const response=await mediaUpdateFileState(current.fileId,{
+          expected_unit_revision:session.revision,position_seconds:completed?0:Math.max(0,Math.floor(seconds)),
+          duration_seconds:length && length>0?Math.floor(length):undefined,watched:completed?true:undefined,
+        },current.libraryId)
+        if(response.code!==200||response.data?.unit_id!==current.unitId||response.data.unit_revision==null){
+          session.blocked=true;options.onUnitConflict?.();return
+        }
+        session.revision=response.data.unit_revision
+        options.onUnitState?.(response.data)
+      }catch{session.blocked=true;options.onUnitConflict?.()}
+    })
+  }
 
   function saveState(
     itemId: number,
@@ -75,7 +102,7 @@ export function usePlaybackController(options: PlaybackControllerOptions) {
    * 暂停等显式事件传 `forced=true` 立即写回。
    */
   function persist(seconds: number, length = 0, forced = false) {
-    if (!meta || !tracker.active || !options.loggedIn()) return
+    if (!meta || (!tracker.active && !unitSession) || !options.loggedIn()) return
     latest = seconds
     if (!forced) {
       const moved = Math.abs(seconds - lastSavedSeconds) >= PLAYBACK_SAVE_INTERVAL
@@ -83,8 +110,8 @@ export function usePlaybackController(options: PlaybackControllerOptions) {
     }
     lastSavedSeconds = seconds
     lastSavedAt = Date.now()
-    tracker.beat(seconds, length)
-    saveState(meta.itemId, { progress_seconds: Math.floor(seconds) }, generation)
+    if(meta.unitId && unitSession) submitUnit(meta,unitSession,seconds,undefined,length)
+    else { tracker.beat(seconds,length);saveState(meta.itemId,{progress_seconds:Math.floor(seconds)},generation) }
   }
 
   /** 开一段新会话；上一段仍在进行时先自动收尾。 */
@@ -94,17 +121,25 @@ export function usePlaybackController(options: PlaybackControllerOptions) {
     startAt?: number
     title?: string
     path?: string
+    libraryId?: number
+    unitId?: string
+    unitRevision?: number
   }) {
     finish(false)
     generation++
-    meta = { itemId: next.itemId, fileId: next.fileId, title: next.title, path: next.path }
+    meta = { itemId: next.itemId, fileId: next.fileId, title: next.title, path: next.path,libraryId:next.libraryId,unitId:next.unitId,unitRevision:next.unitRevision }
     const startAt = Math.max(0, next.startAt ?? 0)
     currentSeconds.value = startAt
     duration.value = 0
     latest = lastSavedSeconds = startAt
     lastSavedAt = 0
     if (options.loggedIn() && next.itemId > 0 && next.fileId > 0) {
-      tracker.start(next.itemId, next.fileId, startAt)
+      if(next.unitId){
+        const token=getToken()??"",key=token+":"+next.unitId
+        const prior=sessions.get(key),revision=next.unitRevision??0
+        unitSession=prior && !prior.blocked && prior.revision>=revision ? prior : {token,revision,blocked:false,pending:Promise.resolve()}
+        sessions.set(key,unitSession)
+      }else tracker.start(next.itemId, next.fileId,startAt)
     }
   }
 
@@ -112,10 +147,15 @@ export function usePlaybackController(options: PlaybackControllerOptions) {
   function finish(completed = false) {
     if (!meta) return
     const current = meta
-    const wasActive = tracker.active
+    const currentUnit=unitSession;unitSession=undefined
+    const wasActive = tracker.active || Boolean(currentUnit)
     const position = Math.max(0, Math.floor(latest))
     meta = null
     if (!wasActive) return
+    if(currentUnit && current.unitId){
+      if(options.loggedIn())submitUnit(current,currentUnit,position,completed,duration.value)
+      return
+    }
     tracker.end(latest, completed)
     if (!completed && position > 0 && options.loggedIn()) {
       saveState(current.itemId, { progress_seconds: position }, generation)

@@ -1,4 +1,7 @@
 {
+  "graph_progress_conflict": "观看进度已变化，请刷新后继续",
+  "graph_library_scope": "媒体库范围",
+  "graph_all_permitted_libraries": "全部获准媒体库",
   "resource_intake": {
       "decision_acknowledge": "确认已核验关联",
       "decision_action": "选择明确操作",

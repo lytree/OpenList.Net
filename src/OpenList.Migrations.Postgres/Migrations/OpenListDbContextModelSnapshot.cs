@@ -1876,6 +1876,46 @@ namespace OpenList.Migrations.Postgres.Migrations
                     b.ToTable("x_media_follow_entries", (string)null);
                 });
 
+            modelBuilder.Entity("OpenList.Media.Domain.MediaGraphConsumerGrant", b =>
+                {
+                    b.Property<long>("UserId")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("LibraryId")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("ItemId")
+                        .HasColumnType("bigint");
+
+                    b.Property<Guid>("UnitId")
+                        .HasColumnType("uuid");
+
+                    b.Property<long>("FileId")
+                        .HasColumnType("bigint");
+
+                    b.Property<bool>("Allowed")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTimeOffset>("ChangedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<long>("ChangedBy")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("Revision")
+                        .IsConcurrencyToken()
+                        .HasColumnType("bigint");
+
+                    b.HasKey("UserId", "LibraryId", "ItemId", "UnitId", "FileId");
+
+                    b.HasIndex("LibraryId", "ItemId");
+
+                    b.ToTable("x_media_graph_consumer_grants", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_media_graph_consumer_grants_scope", " \"UserId\" >= 0 AND \"LibraryId\" > 0 AND \"ItemId\" >= 0 AND \"FileId\" >= 0 AND \"Revision\" > 0 AND (\"ItemId\" > 0 OR (\"UnitId\" = '00000000-0000-0000-0000-000000000000' AND \"FileId\" = 0)) AND (\"FileId\" = 0 OR \"UnitId\" <> '00000000-0000-0000-0000-000000000000') ");
+                        });
+                });
+
             modelBuilder.Entity("OpenList.Media.Domain.MediaItem", b =>
                 {
                     b.Property<long>("Id")

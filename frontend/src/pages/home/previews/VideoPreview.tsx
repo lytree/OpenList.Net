@@ -181,7 +181,7 @@ export default defineComponent({
         fileId: data.file_id,
         startAt: changed || watched > 5 ? watched : resume,
         title: data.title,
-        path,
+        path,unitId:data.unit_id,unitRevision:data.unit_revision??0,
       })
     }
 
@@ -313,6 +313,10 @@ export default defineComponent({
         <button onClick={() => { startAt.value = offer.value; offer.value = 0 }}>继续播放 {Math.floor(offer.value/60)}:{String(Math.floor(offer.value%60)).padStart(2,"0")}</button>
         <button onClick={() => { local?.clear(); changed = true; observedSeconds.value = last = offer.value = 0; restart.value++ }}>从头播放</button>
       </div>}
+      {location.value?.graph_libraries?.length ? <div data-graph-resource-libraries class="ol-media-facet-row" style="display:flex;flex-wrap:wrap;padding:6px 10px;gap:6px;">
+        <span>{t("media.graph_library_scope")}</span>
+        {location.value.graph_libraries.map(lib => <button key={lib.id} type="button" class="ol-media-chip-tag" onClick={()=>void router.push({name:"media-item",params:{id:location.value?.item_id},query:{library_id:lib.id,focus:location.value?.file_id}})}>{lib.name}</button>)}
+      </div>:null}
       <MediaPlayer key={JSON.stringify([props.path, restart.value])}
         preview={true}
         toolbarTarget={props.toolbarTarget}

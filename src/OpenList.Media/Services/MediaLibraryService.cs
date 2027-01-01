@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection;
 using OpenList.Media.Endpoints;
 using Microsoft.EntityFrameworkCore;
 using OpenList.Core.Interfaces;
@@ -20,15 +21,88 @@ public sealed class MediaLibraryService : IMediaLibraryService
     private readonly OpenListDbContext _db;
     private readonly TimeProvider _time;
     private readonly MountService? _mounts;
+    private readonly IServiceProvider? _services;
+    internal bool GraphConsumerEnabled => _mounts!=null &&
+        _services?.GetService<MediaGraphConsumerRuntime>()?.IsolatedEnabled==true;
+    private MediaGraphConsumerAccess GraphAccess => new(_db,_mounts!);
+    internal long? GraphLibraryId
+    {
+        get
+        {
+            var http=_services?.GetService<IHttpContextAccessor>()?.HttpContext;
+            if(http==null)return null;
+            if(http.Items.TryGetValue("media_graph_library_scope",out var value)&&value is long library)return library;
+            var raw=http.Request.Query["library_id"].ToString();
+            if(raw.Length==0)raw=http.Request.Query["libraryId"].ToString();
+            return raw.Length==0||raw=="0"?null:long.TryParse(raw,out var id)&&id>0?id:-1;
+        }
+    }
+    internal async Task<long[]> GraphVisibleIdsAsync(User user,long? libraryId,CancellationToken ct)
+    {
+        var rows=await _db.Set<MediaWorkOwnership>().AsNoTracking().Select(x=>x.ItemId).ToArrayAsync(ct);
+        var visible=new List<long>();
+        foreach(var id in rows)
+            if((await GraphAccess.VisibleMembershipsAsync(user,id,libraryId,ct)).Length>0)visible.Add(id);
+        return visible.ToArray();
+    }
+    internal async Task<IReadOnlyDictionary<long,Guid>?> GraphBindingsAsync(User user,long itemId,CancellationToken ct)
+        => GraphConsumerEnabled&&await GraphAccess.IsManagedAsync(itemId,ct)
+            ?await GraphAccess.ReadSourcesAsync(user,itemId,GraphLibraryId,ct):null;
+
+    internal async Task<IReadOnlyList<MediaGraphLibraryView>> GraphSourceLibrariesAsync(User user,long itemId,long fileId,CancellationToken ct)
+    {
+        var ids=await GraphAccess.VisibleMembershipsAsync(user,itemId,null,ct);
+        var approved=new List<long>();
+        foreach(var id in ids)if((await GraphAccess.ReadSourcesAsync(user,itemId,id,ct)).ContainsKey(fileId))approved.Add(id);
+        return await _db.MediaLibraries.AsNoTracking().Where(l=>approved.Contains(l.Id)).OrderBy(l=>l.Name)
+            .Select(l=>new MediaGraphLibraryView(l.Id,l.Name)).ToListAsync(ct);
+    }    internal async Task<bool> GraphManagedAsync(long itemId,CancellationToken ct)
+        => GraphConsumerEnabled&&await GraphAccess.IsManagedAsync(itemId,ct);
+    internal Task<string?> GraphArtworkAsync(User user,long itemId,string kind,CancellationToken ct)
+        => GraphAccess.ArtworkAsync(user,itemId,GraphLibraryId,kind,ct);
+    internal async Task<(string Path,byte[] Bytes)?> GraphArtworkBytesAsync(User user,long itemId,string kind,CancellationToken ct)
+    {
+        using var permit=_services?.GetService<IOperationMaintenanceGate>()?.TryEnterBackgroundOperation();
+        if(permit==null)return null;
+        using var lease=MediaRootOwnershipLease.TryRead(_db);
+        if(lease==null)return null;
+        var path=await GraphArtworkAsync(user,itemId,kind,ct);
+        if(path==null||_mounts==null)return null;
+        try
+        {
+            await using var opened=_mounts.Root.OpenFile(new OpenList.Vfs.UPath(path),FileMode.Open,FileAccess.Read,FileShare.Read);
+            if(opened.Length<0||opened.Length>MediaImages.MaxBytes||await GraphArtworkAsync(user,itemId,kind,ct)!=path)return null;
+            using var bytes=new MemoryStream();
+            await opened.CopyToAsync(bytes,ct);
+            return (path,bytes.ToArray());
+        }
+        catch(Exception e)when(e is IOException or UnauthorizedAccessException or ArgumentException){return null;}
+    }
+    internal async Task MaskGraphMetadataAsync(MediaItem item,User user,CancellationToken ct)
+    {
+        if(!GraphConsumerEnabled||!await GraphAccess.IsManagedAsync(item.Id,ct))return;
+        item.GraphManaged=true;
+        var ids=await GraphAccess.VisibleMembershipsAsync(user,item.Id,null,ct);
+        item.GraphLibraries=await _db.MediaLibraries.AsNoTracking().Where(l=>ids.Contains(l.Id)).OrderBy(l=>l.Name).Select(l=>new MediaGraphLibraryView(l.Id,l.Name)).ToListAsync(ct);
+        var poster=string.IsNullOrEmpty(item.PosterPath)?null:await GraphAccess.ArtworkAsync(user,item.Id,GraphLibraryId,"poster",ct);
+        var backdrop=string.IsNullOrEmpty(item.BackdropPath)?null:await GraphAccess.ArtworkAsync(user,item.Id,GraphLibraryId,"backdrop",ct);
+        item.LibraryId=GraphLibraryId is long current && ids.Contains(current)?current:ids.Contains(item.LibraryId)?item.LibraryId:ids.FirstOrDefault();
+        item.CandidateJson=null;item.FieldOwnersJson=null;
+        item.DirectoryPath="";
+        item.PosterPath=null; item.BackdropPath=null;
+        item.PosterAvailable=poster!=null;item.BackdropAvailable=backdrop!=null;
+        item.PublishedSubtitlesAvailable=false;item.PublishedDanmakuAvailable=false;
+    }
 
     /// <summary>创建媒体库管理服务实例。</summary>
     /// <param name="db">EF Core 数据库上下文。</param>
     /// <param name="time">时间源（可选，默认系统时钟）。</param>
-    public MediaLibraryService(OpenListDbContext db, TimeProvider? time = null, MountService? mounts = null)
+    public MediaLibraryService(OpenListDbContext db, TimeProvider? time = null, MountService? mounts = null, IServiceProvider? services = null)
     {
         _db = db;
         _time = time ?? TimeProvider.System;
         _mounts = mounts;
+        _services = services;
     }
 
     /// <inheritdoc />
@@ -210,6 +284,14 @@ public sealed class MediaLibraryService : IMediaLibraryService
             q = _db.MediaItems.AsNoTracking().Where(i => i.LibraryId == query.LibraryId);
         }
 
+        if(GraphConsumerEnabled)
+        {
+            long? requested=query.LibraryId>0?query.LibraryId:GraphLibraryId;
+            var graphVisible=await GraphVisibleIdsAsync(user,requested,ct);
+            var managed=_db.Set<MediaWorkOwnership>().Select(w=>w.ItemId);
+            var ordinary=q.Where(i=>!managed.Contains(i.Id));
+            q=ordinary.Union(_db.MediaItems.AsNoTracking().Where(i=>graphVisible.Contains(i.Id)));
+        }
         if (query.Status is not null) q = q.Where(i => i.Status == query.Status);
         if (query.Types is { Count: > 0 } types) q = q.Where(i => types.Contains(i.Type));
 
@@ -305,7 +387,7 @@ public sealed class MediaLibraryService : IMediaLibraryService
             q = q.Where(i => i.Year.HasValue && yearFilter.Contains(i.Year.Value));
         async Task Decorate(List<MediaItem> page)
         {
-            foreach(var item in page) MaskUnauditedArt(_db,item);
+            foreach(var item in page) { MaskUnauditedArt(_db,item); await MaskGraphMetadataAsync(item,user,ct); }
             if (profile is null || page.Count == 0) return;
             var template = LibraryExtraction.Preferences(profile).Card;
             var keys = rules.Where(r => r.Visible && r.Placement is "card" or "both").Select(r => r.Key).ToArray();
@@ -494,6 +576,7 @@ public sealed class MediaLibraryService : IMediaLibraryService
         if (!await CanSeeItemAsync(user, item, ct))
             return Resp<MediaItem>.Fail("item not found", RespCodes.NotFound);
         MaskUnauditedArt(_db,item);
+        await MaskGraphMetadataAsync(item,user,ct);
         return Resp<MediaItem>.Ok(item);
     }
 
@@ -532,9 +615,21 @@ public sealed class MediaLibraryService : IMediaLibraryService
                 return Resp<List<MediaFile>>.Fail("item not found", RespCodes.NotFound);
             files = files.Where(f => readable.AllowsOwnedFile(item.LibraryId, f.Path)).ToList();
         }
+        if(GraphConsumerEnabled && await GraphAccess.IsManagedAsync(item.Id,ct))
+        {
+            var allowed=await GraphAccess.ReadSourcesAsync(user,item.Id,GraphLibraryId,ct);
+            files=files.Where(f=>allowed.ContainsKey(f.Id)).ToList();
+            var unitIds=allowed.Values.Distinct().ToArray();
+            var units=await _db.Set<MediaPlaybackUnit>().AsNoTracking().Where(u=>unitIds.Contains(u.Id)).ToDictionaryAsync(u=>u.Id,ct);
+            foreach(var file in files)
+            {
+                var unit=units[allowed[file.Id]]; file.UnitId=unit.Id;file.VersionLabel=unit.VersionLabel;
+                file.Season=unit.Season;file.Episode=unit.Episode;file.Segment=unit.Segment;
+            }
+        }
         if (item.TypeBeforeGrouping.HasValue)
         {
-            foreach (var file in files) SeriesFolders.Identify(file, item.DirectoryPath);
+            foreach (var file in files) if(file.UnitId==null)SeriesFolders.Identify(file, item.DirectoryPath);
             files = SeriesFolders.Ordered(files);
         }
         if(_db.FilterContentDisplay && _db.ContentProtectedLibraries.Contains(item.LibraryId))
@@ -576,10 +671,13 @@ public sealed class MediaLibraryService : IMediaLibraryService
     /// </para>
     /// </summary>
     public bool CanSeeLibrary(User user, MediaLibrary library) => (!library.Private || user.Id != 0) &&
+        (!GraphConsumerEnabled || !_db.Set<MediaLibraryItemLink>().Any(x=>x.LibraryId==library.Id) ||
+            _db.Set<MediaGraphConsumerGrant>().Any(g=>g.UserId==user.Id&&g.LibraryId==library.Id&&g.ItemId==0&&g.UnitId==Guid.Empty&&g.FileId==0&&g.Allowed)) &&
         (!_db.FilterContentDisplay||!_db.ContentProtectedLibraries.Contains(library.Id)||_db.ContentReadableLibraries.Contains(library.Id));
 
     /// <summary>判断条目路径是否在用户根目录范围内（单用户产品下恒可见）。</summary>
     public bool CanSeeItem(User user, MediaItem item) =>
+        (!GraphConsumerEnabled||!_db.Set<MediaWorkOwnership>().Any(x=>x.ItemId==item.Id)) &&
         (!_db.FilterContentDisplay||!_db.ContentProtectedLibraries.Contains(item.LibraryId)||_db.ContentReadableItems.Contains(item.Id)) &&
         (item.AdditionalReadOnly
             ? user.Id > 0 && user.Id == _db.ReadableAdditionalOwnerId && _db.FilterMediaDisplay &&
@@ -596,6 +694,8 @@ public sealed class MediaLibraryService : IMediaLibraryService
     /// </summary>
     public async Task<bool> CanSeeItemAsync(User user, MediaItem item, CancellationToken ct = default)
     {
+        if(GraphConsumerEnabled && await GraphAccess.IsManagedAsync(item.Id,ct))
+            return (await GraphAccess.VisibleMembershipsAsync(user,item.Id,GraphLibraryId,ct)).Length>0;
         if (_db.FilterContentDisplay && _db.ContentProtectedLibraries.Contains(item.LibraryId) &&
             !_db.ContentReadableItems.Contains(item.Id)) return false;
         if (item.AdditionalReadOnly) return await LibraryRootDraftEndpoints.CanReadCanonicalItemAsync(item, user.Id, _db, _mounts, ct);

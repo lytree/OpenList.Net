@@ -172,6 +172,8 @@ public static class MediaEndpoints
             var http = context.HttpContext;
             // Keep the scan, repair and association endpoints on the full index.
             var path = http.Request.Path;
+            var graphRuntime=http.RequestServices.GetService<MediaGraphConsumerRuntime>();
+            if(graphRuntime?.IsolatedEnabled==true&&path.StartsWithSegments("/api/media/manage")&&http.User.UserId()!=graphRuntime.GrantAdminUserId)return Results.StatusCode(403);
             if ((!path.StartsWithSegments("/api/media/manage") && (HttpMethods.IsGet(http.Request.Method) || HttpMethods.IsHead(http.Request.Method)) && !path.StartsWithSegments("/api/media/libraries"))
                 || path.StartsWithSegments("/api/media/manage/review/queue")
                 || (HttpMethods.IsGet(http.Request.Method) && path.StartsWithSegments("/api/media/manage/episode"))
@@ -256,6 +258,7 @@ public static class MediaEndpoints
         g.MapCatalogEndpoints();   // facets / stats / home / persons
         g.MapFollowEndpoints();    // 关注更新流 / 想看 / 下载
         g.MapResourceSearchEndpoints(); // 找资源：按关键词搜索引站
+        g.MapMediaGraphReaderGrants();
         g.MapMediaManagement();    // canonical administrator routes
         g.MapTagEndpoints();       // 自定义标签：列表 / 新建 / 删除 / 合并 / 条目标签
         g.MapSubtitleEndpoints();  // 字幕搜索与写回

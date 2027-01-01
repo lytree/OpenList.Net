@@ -1835,6 +1835,46 @@ namespace OpenList.Migrations.Sqlite.Migrations
                     b.ToTable("x_media_follow_entries", (string)null);
                 });
 
+            modelBuilder.Entity("OpenList.Media.Domain.MediaGraphConsumerGrant", b =>
+                {
+                    b.Property<long>("UserId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("LibraryId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("ItemId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<Guid>("UnitId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("FileId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("Allowed")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTimeOffset>("ChangedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("ChangedBy")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("Revision")
+                        .IsConcurrencyToken()
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("UserId", "LibraryId", "ItemId", "UnitId", "FileId");
+
+                    b.HasIndex("LibraryId", "ItemId");
+
+                    b.ToTable("x_media_graph_consumer_grants", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_media_graph_consumer_grants_scope", " \"UserId\" >= 0 AND \"LibraryId\" > 0 AND \"ItemId\" >= 0 AND \"FileId\" >= 0 AND \"Revision\" > 0 AND (\"ItemId\" > 0 OR (\"UnitId\" = '00000000-0000-0000-0000-000000000000' AND \"FileId\" = 0)) AND (\"FileId\" = 0 OR \"UnitId\" <> '00000000-0000-0000-0000-000000000000') ");
+                        });
+                });
+
             modelBuilder.Entity("OpenList.Media.Domain.MediaItem", b =>
                 {
                     b.Property<long>("Id")

@@ -27,6 +27,15 @@ public sealed class UserMediaStateService : IUserMediaStateService
         _time = time ?? TimeProvider.System;
     }
 
+    private async Task ProjectGraphProgressAsync(UserMediaState state,User user,CancellationToken ct)
+    {
+        var bindings=await ((MediaLibraryService)_libraries).GraphBindingsAsync(user,state.ItemId,ct);
+        var units=bindings?.Values.Distinct().ToArray()??[];
+        var progress=await _db.Set<MediaUnitProgress>().AsNoTracking().Where(p=>p.UserId==user.Id&&units.Contains(p.UnitId)).ToListAsync(ct);
+        state.ProgressSeconds=progress.OrderByDescending(x=>x.LastPlayedAt).FirstOrDefault()?.PositionSeconds??0;
+        state.Watched=units.Length>0&&progress.Count==units.Length&&progress.All(x=>x.Watched);
+        state.LastPlayedAt=progress.OrderByDescending(x=>x.LastPlayedAt).FirstOrDefault()?.LastPlayedAt;
+    }
     /// <inheritdoc />
     public async Task<Resp<UserMediaState>> GetAsync(long itemId, User user, CancellationToken ct = default)
     {
@@ -34,11 +43,15 @@ public sealed class UserMediaStateService : IUserMediaStateService
         if (item is null) return Resp<UserMediaState>.Fail("item not found", RespCodes.NotFound);
         if (item.AdditionalReadOnly && !await _libraries.CanSeeItemAsync(user, item, ct))
             return Resp<UserMediaState>.Fail("item not found", RespCodes.NotFound);
-        if (!_libraries.CanSeeItem(user, item)) return Resp<UserMediaState>.Fail("permission denied", 403);
+        var graphManaged=_libraries is MediaLibraryService graph&&await graph.GraphManagedAsync(item.Id,ct);
+        if(graphManaged ? !await _libraries.CanSeeItemAsync(user,item,ct) : !_libraries.CanSeeItem(user,item))
+            return Resp<UserMediaState>.Fail("permission denied",403);
 
         var state = await _db.UserMediaStates.AsNoTracking()
             .FirstOrDefaultAsync(s => s.UserId == user.Id && s.ItemId == itemId, ct);
-        return Resp<UserMediaState>.Ok(state ?? new UserMediaState { UserId = user.Id, ItemId = itemId });
+        var result=state??new UserMediaState{UserId=user.Id,ItemId=itemId};
+        if(graphManaged) await ProjectGraphProgressAsync(result,user,ct);
+        return Resp<UserMediaState>.Ok(result);
     }
 
     /// <inheritdoc />
@@ -56,7 +69,12 @@ public sealed class UserMediaStateService : IUserMediaStateService
         var items = await _db.MediaItems.AsNoTracking()
             .Where(i => ids.Contains(i.Id))
             .ToListAsync(ct);
-        var visible = items.Where(i => _libraries.CanSeeItem(user, i)).Select(i => i.Id).ToHashSet();
+        var visible=new HashSet<long>();
+        foreach(var item in items)
+        {
+            var graphManaged=_libraries is MediaLibraryService graph&&await graph.GraphManagedAsync(item.Id,ct);
+            if(graphManaged?await _libraries.CanSeeItemAsync(user,item,ct):_libraries.CanSeeItem(user,item)) visible.Add(item.Id);
+        }
         if (visible.Count == 0) return Resp<List<UserMediaState>>.Ok([]);
 
         var states = await _db.UserMediaStates.AsNoTracking()
@@ -69,9 +87,9 @@ public sealed class UserMediaStateService : IUserMediaStateService
         foreach (var id in ids)
         {
             if (!visible.Contains(id)) continue;
-            result.Add(states.TryGetValue(id, out var state)
-                ? state
-                : new UserMediaState { UserId = user.Id, ItemId = id });
+            var state=states.GetValueOrDefault(id)??new UserMediaState{UserId=user.Id,ItemId=id};
+            if(_libraries is MediaLibraryService graph && await graph.GraphManagedAsync(id,ct))await ProjectGraphProgressAsync(state,user,ct);
+            result.Add(state);
         }
         return Resp<List<UserMediaState>>.Ok(result);
     }
@@ -83,7 +101,11 @@ public sealed class UserMediaStateService : IUserMediaStateService
         if (item is null) return Resp<UserMediaState>.Fail("item not found", RespCodes.NotFound);
         if (item.AdditionalReadOnly && !await _libraries.CanSeeItemAsync(user, item, ct))
             return Resp<UserMediaState>.Fail("item not found", RespCodes.NotFound);
-        if (!_libraries.CanSeeItem(user, item)) return Resp<UserMediaState>.Fail("permission denied", 403);
+        var graphManaged=_libraries is MediaLibraryService graph&&await graph.GraphManagedAsync(item.Id,ct);
+        if(graphManaged ? !await _libraries.CanSeeItemAsync(user,item,ct) : !_libraries.CanSeeItem(user,item))
+            return Resp<UserMediaState>.Fail("permission denied",403);
+        if(graphManaged&&(req.Watched.HasValue||req.ProgressSeconds.HasValue))
+            return Resp<UserMediaState>.Fail("unit progress requires exact file and revision",409);
 
         if (req.UserRating is not null && (req.UserRating < 1 || req.UserRating > 10))
             return Resp<UserMediaState>.Fail("user_rating must be between 1 and 10", RespCodes.BadRequest);
@@ -143,6 +165,7 @@ public sealed class UserMediaStateService : IUserMediaStateService
             return Resp<UserMediaState>.Fail("item not found", RespCodes.NotFound);
         }
         await _db.SaveChangesAsync(ct);
+        if(graphManaged){_db.Entry(state).State=EntityState.Detached;await ProjectGraphProgressAsync(state,user,ct);}
         return Resp<UserMediaState>.Ok(state);
     }
 
@@ -154,7 +177,7 @@ public sealed class UserMediaStateService : IUserMediaStateService
     public async Task<Resp<PageResp<MediaItem>>> ListInProgressAsync(int page, int perPage, User user, CancellationToken ct = default)
         => await ListByStateAsync(user, s => s.ProgressSeconds > 0 && !s.Watched &&
             (!_db.MediaFiles.Any(f => f.ItemId == s.ItemId) ||
-                _db.MediaFiles.Any(f => f.ItemId == s.ItemId && f.Availability != MediaAvailability.Missing)), page, perPage, ct);
+                _db.MediaFiles.Any(f => f.ItemId == s.ItemId && f.Availability != MediaAvailability.Missing)), page, perPage, ct,graphProgress:true);
 
     /// <inheritdoc />
     public async Task<Resp<PageResp<MediaItem>>> ListWatchLaterAsync(int page, int perPage, User user, CancellationToken ct = default)
@@ -169,7 +192,9 @@ public sealed class UserMediaStateService : IUserMediaStateService
         int page, int perPage, long? libraryId, User user, CancellationToken ct = default)
     {
         var q = _db.MediaItems.AsNoTracking();
-        if (libraryId is not null) q = q.Where(i => i.LibraryId == libraryId.Value);
+        var graphService=_libraries as MediaLibraryService;
+        var graphVisible=graphService?.GraphConsumerEnabled==true?await graphService.GraphVisibleIdsAsync(user,libraryId,ct):[];
+        if (libraryId is not null) q = q.Where(i => i.LibraryId == libraryId.Value||graphVisible.Contains(i.Id));
         var candidates = await q.ToListAsync(ct);
 
         // "未看"没有状态行可 join，只能先取出"看过"的 id 集合再排除。
@@ -180,16 +205,28 @@ public sealed class UserMediaStateService : IUserMediaStateService
         var watched = watchedIds.ToHashSet();
 
         // 新入库的排在前面——"未看"列表的阅读顺序是"最近加的还没看"。
-        var unseen = candidates
-            .Where(i => !watched.Contains(i.Id) && _libraries.CanSeeItem(user, i))
-            .OrderByDescending(i => i.CreatedAt)
-            .ThenBy(i => i.Title)
-            .ToList();
+        var eligible=new List<MediaItem>();
+        foreach(var item in candidates)
+        {
+            if(graphService?.GraphConsumerEnabled==true&&await graphService.GraphManagedAsync(item.Id,ct))
+            {
+                if(!graphVisible.Contains(item.Id))continue;
+                var state=new UserMediaState{ItemId=item.Id,UserId=user.Id};
+                await ProjectGraphProgressAsync(state,user,ct);
+                if(!state.Watched)eligible.Add(item);
+            }
+            else if(!watched.Contains(item.Id)&&_libraries.CanSeeItem(user,item))eligible.Add(item);
+        }
+        var unseen=eligible.OrderByDescending(i=>i.CreatedAt).ThenBy(i=>i.Title).ToList();
 
         var p = Math.Max(1, page);
         var size = Math.Clamp(perPage, 1, 200);
         var pageItems=unseen.Skip((p - 1) * size).Take(size).ToList();
-        foreach(var item in pageItems)MediaLibraryService.MaskUnauditedArt(_db,item);
+        foreach(var item in pageItems)
+        {
+            MediaLibraryService.MaskUnauditedArt(_db,item);
+            if(_libraries is MediaLibraryService graph)await graph.MaskGraphMetadataAsync(item,user,ct);
+        }
         return Resp<PageResp<MediaItem>>.Ok(new PageResp<MediaItem>
         {
             Content = pageItems,
@@ -296,7 +333,7 @@ public sealed class UserMediaStateService : IUserMediaStateService
     /// <summary>按状态条件查询条目（分页 + 可见性过滤）。</summary>
     private async Task<Resp<PageResp<MediaItem>>> ListByStateAsync(
         User user, System.Linq.Expressions.Expression<Func<UserMediaState, bool>> predicate,
-        int page, int perPage, CancellationToken ct)
+        int page, int perPage, CancellationToken ct,bool graphProgress=false)
     {
         // SQLite 不支持在 ORDER BY 中对 DateTimeOffset 生成表达式（EF 会抛
         // NotSupportedException），所以先把 (状态, 条目) 取回内存再按更新时间排序。
@@ -306,13 +343,37 @@ public sealed class UserMediaStateService : IUserMediaStateService
                           where s.UserId == user.Id
                           select new { State = s, Item = i }).ToListAsync(ct);
 
-        var items = rows.OrderByDescending(r => r.State.UpdatedAt).Select(r => r.Item).ToList();
-
-        var visible = items.Where(i => _libraries.CanSeeItem(user, i)).ToList();
+        var visibleRows=new List<(MediaItem Item,DateTimeOffset Time)>();
+        foreach(var row in rows)
+        {
+            if(_libraries is MediaLibraryService graph&&await graph.GraphManagedAsync(row.Item.Id,ct))
+            {
+                if(graphProgress||!await _libraries.CanSeeItemAsync(user,row.Item,ct))continue;
+                visibleRows.Add((row.Item,row.State.UpdatedAt));
+            }
+            else if(_libraries.CanSeeItem(user,row.Item))visibleRows.Add((row.Item,row.State.UpdatedAt));
+        }
+        if(graphProgress&&_libraries is MediaLibraryService graphService&&graphService.GraphConsumerEnabled)
+        {
+            var ids=await graphService.GraphVisibleIdsAsync(user,graphService.GraphLibraryId,ct);
+            var graphItems=await _db.MediaItems.AsNoTracking().Where(i=>ids.Contains(i.Id)).ToListAsync(ct);
+            foreach(var item in graphItems)
+            {
+                var state=new UserMediaState{ItemId=item.Id,UserId=user.Id};
+                await ProjectGraphProgressAsync(state,user,ct);
+                if(state.ProgressSeconds>0&&!state.Watched&&state.LastPlayedAt is DateTimeOffset last)
+                    visibleRows.Add((item,last));
+            }
+        }
+        var visible=visibleRows.OrderByDescending(x=>x.Time).Select(x=>x.Item).ToList();
         var p = Math.Max(1, page);
         var size = Math.Clamp(perPage, 1, 200);
         var pageItems=visible.Skip((p - 1) * size).Take(size).ToList();
-        foreach(var item in pageItems)MediaLibraryService.MaskUnauditedArt(_db,item);
+        foreach(var item in pageItems)
+        {
+            MediaLibraryService.MaskUnauditedArt(_db,item);
+            if(_libraries is MediaLibraryService graph)await graph.MaskGraphMetadataAsync(item,user,ct);
+        }
         return Resp<PageResp<MediaItem>>.Ok(new PageResp<MediaItem>
         {
             Content = pageItems,

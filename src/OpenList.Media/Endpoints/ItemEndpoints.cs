@@ -41,6 +41,7 @@ internal static class ItemEndpoints
         {
             var user = principal.ToUser();
             if (user.Id <= 0 || !Local(ctx)) return Results.StatusCode(403);
+            if(request.LibraryId is long libraryId)ctx.Items["media_graph_library_scope"]=libraryId;
             var files = await libraries.ListItemFilesAsync(request.ItemId, user, ct);
             if (files.Data?.Any(f => f.Id == request.FileId && f.Availability != MediaAvailability.Missing) != true)
                 return Results.NotFound();
@@ -62,18 +63,22 @@ internal static class ItemEndpoints
                 target = ticket.Target;
             }
             // A handoff code is one-time, not cached file authorization.
+            if(target.LibraryId is long libraryId)ctx.Items["media_graph_library_scope"]=libraryId;
             var files = await libraries.ListItemFilesAsync(target.ItemId, user, ct);
             if (files.Data?.Any(f => f.Id == target.FileId && f.Availability != MediaAvailability.Missing) != true)
                 return Results.NotFound();
             return Results.Ok(Resp<long[]>.Ok([target.ItemId, target.FileId]));
         });
 
-        g.MapPost("/playback/resolve", async (PlaybackSelection request, ClaimsPrincipal principal, IMediaLibraryService libraries,
+        g.MapPost("/playback/resolve", async (PlaybackSelection request, HttpContext ctx, ClaimsPrincipal principal, IMediaLibraryService libraries,
             VideoTranscodeService video, CancellationToken ct) =>
         {
+            if(request.LibraryId is long libraryId)ctx.Items["media_graph_library_scope"]=libraryId;
             var files = await libraries.ListItemFilesAsync(request.ItemId, principal.ToUser(), ct);
             var file = files.Data?.FirstOrDefault(f => f.Id == request.FileId);
             if (file is null) return Results.NotFound();
+            if(libraries is MediaLibraryService graph&&await graph.GraphManagedAsync(request.ItemId,ct))
+                return Results.Ok(Resp<VideoTranscodeStatus>.Ok(new VideoTranscodeStatus(false,"graph_source_direct_only",[])));
             return Results.Ok(Resp<VideoTranscodeStatus>.Ok(await video.GetStatusAsync(file.Path, ct)));
         });
 
@@ -87,6 +92,7 @@ internal static class ItemEndpoints
             IUserMediaFileStateService fileStates, CancellationToken ct) =>
         {
             static PlaybackLocation Empty() => new() { FileStates = [] };
+            if(request.LibraryId is long libraryId)ctx.Items["media_graph_library_scope"]=libraryId;
             if (string.IsNullOrWhiteSpace(request.Path)) return Results.Ok(Resp<PlaybackLocation>.Ok(Empty()));
             var path = MediaLibraryService.NormalizePath(request.Path);
             var file = await db.MediaFiles.AsNoTracking().Where(f => f.Availability != MediaAvailability.Missing).FirstOrDefaultAsync(f => f.Path == path, ct);
@@ -112,11 +118,14 @@ internal static class ItemEndpoints
             {
                 ItemId = item.Id,
                 FileId = file.Id,
+                UnitId=available.Single(f=>f.Id==file.Id).UnitId,
+                GraphLibraries=libraries is MediaLibraryService graph&&await graph.GraphManagedAsync(item.Id,ct)?await graph.GraphSourceLibrariesAsync(user,item.Id,file.Id,ct):null,
+                UnitRevision=rows.FirstOrDefault(f=>f.FileId==file.Id)?.UnitRevision,
                 Title = item.Title,
                 FilePath = file.Path,
                 DurationSeconds = file.DurationSeconds ?? 0,
                 FirstFile = file.Id == firstFileId,
-                ProgressSeconds = progress,
+                ProgressSeconds = available.Single(f=>f.Id==file.Id).UnitId!=null?rows.FirstOrDefault(f=>f.FileId==file.Id)?.PositionSeconds??0:progress,
                 FileStates = rows,
             }));
         }).AllowAnonymous();
@@ -172,6 +181,8 @@ internal static class ItemEndpoints
             var user = principal.ToUser();
             var item = await libraries.GetItemAsync(id, user, ct);
             if (item.Code != 200 || item.Data is null) return Results.Ok(Resp.Fail("item not found", 404));
+            if (libraries is MediaLibraryService graph && await graph.GraphManagedAsync(id,ct))
+                return Results.Ok(Resp<object>.Ok(Array.Empty<object>()));
             var files = await db.MediaFiles.AsNoTracking()
                 .Where(f => f.ItemId == id && f.Availability == MediaAvailability.Missing)
                 .OrderBy(f => f.Path).ToListAsync(ct);
@@ -213,7 +224,8 @@ internal static class ItemEndpoints
             if (selected == null) return Results.NotFound();
             if (!await MediaEndpoints.VerifyContentReadBeforeBytesAsync(ctx)) return Results.NotFound();
             // A protected response must never be reused across visibility changes.
-            if (db.FilterContentDisplay && db.ContentReadableItems.Contains(id))
+            var graphManaged=libraries is MediaLibraryService graph && await graph.GraphManagedAsync(id,ctx.RequestAborted);
+            if (graphManaged || (db.FilterContentDisplay && db.ContentReadableItems.Contains(id)))
                 ctx.Response.Headers.CacheControl = "no-store";
             if (selected.SourceRootDraftId != null)
                 return await LibraryRootDraftEndpoints.StreamCanonicalFileAsync(selected, id, ctx, principal,
@@ -221,8 +233,20 @@ internal static class ItemEndpoints
 
             var upath = new UPath(filePath);
             if (!mount.Root.FileExists(upath)) return Results.NotFound();
+            using var graphPermit=graphManaged?maintenance.TryEnterBackgroundOperation():null;
+            using var graphLease=graphManaged&&graphPermit!=null?MediaRootOwnershipLease.TryRead(db):null;
+            if(graphManaged&&graphLease==null)return Results.NotFound();
+            await using var graphStream=graphManaged?mount.Root.OpenFile(upath,FileMode.Open,FileAccess.Read,FileShare.Read):null;
+            if(graphManaged)
+            {
+                // Hold the exact NTFS object open without write/delete sharing while re-proving
+                // the source/grant and while sending the original range bytes.
+                if(graphStream==null||graphStream.Length!=selected.Size)return Results.NotFound();
+                var fresh=await libraries.ListItemFilesAsync(id,principal.ToUser(),ctx.RequestAborted);
+                if(fresh.Code!=200||fresh.Data?.Any(f=>f.Id==selected.Id&&f.Path==selected.Path)!=true)return Results.NotFound();
+            }
             var repairs = ctx.RequestServices.GetRequiredService<Mp4RepairService>();
-            if (await repairs.OpenAsync(mount, filePath, ctx.RequestAborted) is { } repaired)
+            if (!graphManaged&&await repairs.OpenAsync(mount, filePath, ctx.RequestAborted) is { } repaired)
                 return Results.Stream(repaired, "video/mp4", enableRangeProcessing: true);
             var entry = mount.Root.GetFileEntry(upath);
 
@@ -271,9 +295,9 @@ internal static class ItemEndpoints
             // delete; leave other storage drivers and ordinary paths unchanged.
             bool shareProtectedLocal = db.FilterContentDisplay && db.ContentReadableItems.Contains(id) &&
                 mount.FindDriverForPath(filePath)?.GetType().FullName=="OpenList.Drivers.Local.LocalDriver";
-            await using var stream = shareProtectedLocal
+            await using var stream = graphStream??(shareProtectedLocal
                 ? mount.Root.OpenFile(upath, FileMode.Open, FileAccess.Read, FileShare.Read)
-                : mount.Root.OpenFile(upath, FileMode.Open, FileAccess.Read);
+                : mount.Root.OpenFile(upath, FileMode.Open, FileAccess.Read));
             if (start > 0) stream.Seek(start, SeekOrigin.Begin);
             var buffer = new byte[81920];
             long remaining = end - start + 1;
@@ -307,6 +331,13 @@ internal static class ItemEndpoints
 
             var kind = MediaQuery.Text(ctx.Request.Query, "kind") ?? "poster";
             var db=ctx.RequestServices.GetRequiredService<OpenListDbContext>();
+            if(libraries is MediaLibraryService graph&&await graph.GraphManagedAsync(id,ctx.RequestAborted))
+            {
+                var approved=await graph.GraphArtworkBytesAsync(user,id,kind,ctx.RequestAborted);
+                if(approved==null)return Results.NotFound();
+                ctx.Response.Headers.CacheControl="no-store";
+                return Results.File(approved.Value.Bytes,MediaImages.ContentTypeOf(approved.Value.Path));
+            }
             if(db.FilterContentDisplay)
                 return await LibraryRootDraftEndpoints.ServePublishedArtworkAsync(id,kind,user,db,
                     ctx.RequestServices.GetRequiredService<MountService>(),ctx);
@@ -344,6 +375,7 @@ internal static class ItemEndpoints
                 long.TryParse(requested, out var fileId) ? files.Data.FirstOrDefault(f => f.Id == fileId) : null;
             if (file is null) return Results.NotFound();
             var db=ctx.RequestServices.GetRequiredService<OpenListDbContext>();
+            if(libraries is MediaLibraryService graph&&await graph.GraphManagedAsync(id,ctx.RequestAborted))return Results.NotFound();
             if(db.FilterContentDisplay)
             {
                 // An isolated mixed legacy catalog must not enable a legacy
@@ -391,10 +423,10 @@ internal static class ItemEndpoints
     }
 }
 
-internal sealed record PlaybackSelection(long ItemId, long FileId);
+internal sealed record PlaybackSelection(long ItemId, long FileId, long? LibraryId=null);
 
 /// <summary>按 VFS 路径定位媒体文件（资源库视频预览接入续播/进度/元数据用）。</summary>
-internal sealed record PlaybackLocateReq(string Path);
+internal sealed record PlaybackLocateReq(string Path,long? LibraryId=null);
 
 /// <summary>
 /// 资源库预览定位结果。
@@ -408,6 +440,9 @@ internal sealed class PlaybackLocation
 {
     [JsonPropertyName("item_id")] public long ItemId { get; set; }
     [JsonPropertyName("file_id")] public long FileId { get; set; }
+    [JsonPropertyName("unit_id"),JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public Guid? UnitId { get; set; }
+    [JsonPropertyName("unit_revision"),JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public long? UnitRevision { get; set; }
+    [JsonPropertyName("graph_libraries"),JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public IReadOnlyList<MediaGraphLibraryView>? GraphLibraries { get; set; }
     public string Title { get; set; } = string.Empty;
     [JsonPropertyName("file_path")] public string FilePath { get; set; } = string.Empty;
     [JsonPropertyName("duration_seconds")] public int DurationSeconds { get; set; }

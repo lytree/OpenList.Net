@@ -75,7 +75,10 @@ export interface MediaLibrary {
   updatedAt: string
 }
 
+export interface MediaGraphLibrary { id: number; name: string }
 export interface MediaItem {
+  graph_managed?: boolean
+  graph_libraries?: MediaGraphLibrary[]
   additional_read_only?: boolean
   content_protected?: boolean
   published_subtitles_available?: boolean
@@ -115,6 +118,9 @@ export interface MediaItem {
 }
 
 export interface MediaFile {
+  unit_id?: string
+  version_label?: string
+  segment?: number
   published_sprite_available?: boolean
   published_transport_available?: boolean
   published_transcode_available?: boolean
@@ -167,6 +173,8 @@ export interface MediaStatePatch {
  * 多集条目、分段影片、同片多版本都靠它区分。只包含播过的文件。
  */
 export interface UserMediaFileState {
+  unit_id?: string
+  unit_revision?: number
   id: number
   user_id: number
   item_id: number
@@ -184,6 +192,7 @@ export interface UserMediaFileState {
 }
 
 export interface UserMediaFileStatePatch {
+  expected_unit_revision?: number
   position_seconds?: number
   duration_seconds?: number
   watched?: boolean

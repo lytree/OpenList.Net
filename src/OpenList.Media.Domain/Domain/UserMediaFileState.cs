@@ -21,6 +21,13 @@ namespace OpenList.Media.Domain;
 /// </summary>
 public sealed class UserMediaFileState
 {
+    [System.ComponentModel.DataAnnotations.Schema.NotMapped]
+    [JsonPropertyName("unit_id"),JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? UnitId { get; set; }
+    [System.ComponentModel.DataAnnotations.Schema.NotMapped]
+    [JsonPropertyName("unit_revision"),JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public long? UnitRevision { get; set; }
+
     /// <summary>主键。</summary>
     public long Id { get; set; }
 

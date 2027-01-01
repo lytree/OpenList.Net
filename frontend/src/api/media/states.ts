@@ -11,19 +11,19 @@ import type {
 
 // ---- 个人状态 ------------------------------------------------------------
 
-export const mediaGetState = (id: number): Promise<Resp<UserMediaState | null>> =>
-  http.get<UserMediaState | null>(`/media/items/${id}/state`) as Promise<Resp<UserMediaState | null>>
+export const mediaGetState = (id: number, libraryId?: number): Promise<Resp<UserMediaState | null>> =>
+  http.get<UserMediaState | null>(`/media/items/${id}/state`, {params:{library_id:libraryId}}) as Promise<Resp<UserMediaState | null>>
 
-export const mediaUpdateState = (id: number, patch: MediaStatePatch): Promise<Resp<UserMediaState>> =>
-  http.post<UserMediaState>(`/media/items/${id}/state`, patch) as Promise<Resp<UserMediaState>>
+export const mediaUpdateState = (id: number, patch: MediaStatePatch, libraryId?: number): Promise<Resp<UserMediaState>> =>
+  http.post<UserMediaState>(`/media/items/${id}/state`, patch,{params:{library_id:libraryId}}) as Promise<Resp<UserMediaState>>
 
 /** 清除观看进度：条目进度归零、已看复位，同时清空各文件的续播点（收藏/稍后/标记保留）。 */
 export const mediaClearProgress = (id: number): Promise<Resp<UserMediaState>> =>
   http.post<UserMediaState>(`/media/items/${id}/progress/clear`, {}) as Promise<Resp<UserMediaState>>
 
 /** 取某个条目下「播过」的全部文件状态（没播过的文件不会出现）。 */
-export const mediaListItemFileStates = (id: number): Promise<Resp<UserMediaFileState[]>> =>
-  http.get<UserMediaFileState[]>(`/media/items/${id}/file-states`) as Promise<Resp<UserMediaFileState[]>>
+export const mediaListItemFileStates = (id: number, libraryId?: number): Promise<Resp<UserMediaFileState[]>> =>
+  http.get<UserMediaFileState[]>(`/media/items/${id}/file-states`,{params:{library_id:libraryId}}) as Promise<Resp<UserMediaFileState[]>>
 
 /**
  * 显式写回某个文件的观看状态。
@@ -34,8 +34,9 @@ export const mediaListItemFileStates = (id: number): Promise<Resp<UserMediaFileS
 export const mediaUpdateFileState = (
   fileId: number,
   patch: UserMediaFileStatePatch,
+  libraryId?: number,
 ): Promise<Resp<UserMediaFileState>> =>
-  http.post<UserMediaFileState>(`/media/files/${fileId}/state`, patch) as Promise<Resp<UserMediaFileState>>
+  http.post<UserMediaFileState>(`/media/files/${fileId}/state`, patch,{params:{library_id:libraryId}}) as Promise<Resp<UserMediaFileState>>
 
 /**
  * 批量取个人状态（列表页/播放队列打「已看」角标用）。

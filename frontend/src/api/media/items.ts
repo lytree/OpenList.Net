@@ -13,8 +13,8 @@ export const mediaListItems = (query: MediaItemQuery): Promise<Resp<Page<MediaIt
   }) :
   http.get<Page<MediaItem>>("/media/items", { params: query }) as Promise<Resp<Page<MediaItem>>>
 
-export const mediaGetItem = (id: number): Promise<Resp<MediaItem>> =>
-  http.get<MediaItem>(`/media/items/${id}`) as Promise<Resp<MediaItem>>
+export const mediaGetItem = (id: number, libraryId?: number): Promise<Resp<MediaItem>> =>
+  http.get<MediaItem>(`/media/items/${id}`, {params:{library_id:libraryId}}) as Promise<Resp<MediaItem>>
 
 export interface MissingMediaFile {
   fileId?: number
@@ -26,8 +26,8 @@ export interface MissingMediaFile {
 export const mediaMissingFiles = (id: number): Promise<Resp<MissingMediaFile[]>> =>
   http.get<MissingMediaFile[]>(`/media/items/${id}/missing`) as Promise<Resp<MissingMediaFile[]>>
 
-export const mediaListItemFiles = (id: number): Promise<Resp<MediaFile[]>> =>
-  http.get<MediaFile[]>(`/media/items/${id}/files`) as Promise<Resp<MediaFile[]>>
+export const mediaListItemFiles = (id: number, libraryId?: number): Promise<Resp<MediaFile[]>> =>
+  http.get<MediaFile[]>(`/media/items/${id}/files`, {params:{library_id:libraryId}}) as Promise<Resp<MediaFile[]>>
 
 export * from "./review"
 
@@ -65,6 +65,9 @@ export const mediaSaveFileBookmarks = (
 export interface MediaPlaybackLocation {
   item_id: number
   file_id: number
+  unit_id?: string
+  unit_revision?: number
+  graph_libraries?: import("./types").MediaGraphLibrary[]
   title: string
   file_path: string
   duration_seconds: number

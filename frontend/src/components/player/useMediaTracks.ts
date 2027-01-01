@@ -10,9 +10,9 @@ export interface MediaTrackPolicy {
   subtitles: boolean
   danmaku: boolean
 }
-export function mediaTrackPolicy(item: {content_protected?: boolean; additional_read_only?: boolean; published_subtitles_available?: boolean; published_danmaku_available?: boolean} | null | undefined): MediaTrackPolicy {
+export function mediaTrackPolicy(item: {graph_managed?: boolean; content_protected?: boolean; additional_read_only?: boolean; published_subtitles_available?: boolean; published_danmaku_available?: boolean} | null | undefined): MediaTrackPolicy {
   const protectedItem = item?.content_protected === true
-  const restricted = protectedItem || item?.additional_read_only === true
+  const restricted = protectedItem || item?.additional_read_only === true || item?.graph_managed === true
   return { restricted, subtitles: !restricted || protectedItem && item?.published_subtitles_available === true,
     danmaku: !restricted || protectedItem && item?.published_danmaku_available === true }
 }

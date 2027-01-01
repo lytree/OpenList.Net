@@ -125,7 +125,9 @@ public sealed class SubtitleService : ISubtitleService
             .OrderBy(f => f.Path)
             .ToListAsync(ct);
         var readable = await MediaRootReadScope.CaptureAsync(_db, _mounts, ct);
-        files = files.Where(f => readable.AllowsOwnedFile(item.LibraryId, f.Path)).ToList();
+        var bindings=_libraries is MediaLibraryService graph?await graph.GraphBindingsAsync(user,itemId,ct):null;
+        var registered=files.ToList();
+        files = files.Where(f => readable.AllowsOwnedFile(item.LibraryId, f.Path) && (bindings==null || bindings.ContainsKey(f.Id))).ToList();
         if (files.Count == 0) return Resp<List<ItemSubtitleFile>>.Ok([]);
 
         var result = new List<ItemSubtitleFile>();
@@ -147,6 +149,16 @@ public sealed class SubtitleService : ISubtitleService
                         subtitleBase.StartsWith(Path.GetFileNameWithoutExtension(v.Path), StringComparison.OrdinalIgnoreCase))
                     ?? videos.FirstOrDefault();
 
+                if(bindings!=null)
+                {
+                    var path=JoinPath(dir,entry.Name);
+                    if(_mounts==null||!MediaScanRootPlan.IsCanonicalPath(path)||!MediaCleanupService.NoLocalLink(_mounts,path,false))continue;
+                    var owners=registered.Where(v=>DirectoryOf(v.Path)==dir &&
+                        (string.Equals(Path.GetFileNameWithoutExtension(v.Path),subtitleBase,StringComparison.OrdinalIgnoreCase) ||
+                        subtitleBase.StartsWith(Path.GetFileNameWithoutExtension(v.Path)+".",StringComparison.OrdinalIgnoreCase))).ToList();
+                    if(owners.Count!=1||!bindings.ContainsKey(owners[0].Id))continue;
+                    video=owners[0];
+                }
                 result.Add(new ItemSubtitleFile
                 {
                     Path = JoinPath(dir, entry.Name),
@@ -174,6 +186,27 @@ public sealed class SubtitleService : ISubtitleService
             return Resp<byte[]>.Fail("item not found", RespCodes.NotFound);
 
         var normalized = path.Trim();
+        if(_libraries is MediaLibraryService graph&&await graph.GraphManagedAsync(itemId,ct))
+        {
+            if(_mounts==null||!MediaScanRootPlan.IsCanonicalPath(normalized)||!MediaCleanupService.NoLocalLink(_mounts,normalized,false))
+                return Resp<byte[]>.Fail("subtitle not found",RespCodes.NotFound);
+            using var lease=MediaRootOwnershipLease.TryRead(_db);
+            if(lease==null)return Resp<byte[]>.Fail("subtitle not found",RespCodes.NotFound);
+            var approved=(await ListFilesAsync(itemId,user,ct)).Data;
+            if(approved?.Any(s=>s.Path==normalized)!=true)return Resp<byte[]>.Fail("subtitle not found",RespCodes.NotFound);
+            try
+            {
+                await using var opened=_mounts.Root.OpenFile(new OpenList.Vfs.UPath(normalized),FileMode.Open,FileAccess.Read,FileShare.Read);
+                if(opened.Length>MaxSubtitleBytes||opened.Length<0)return Resp<byte[]>.Fail("subtitle not found",RespCodes.NotFound);
+                var fresh=(await ListFilesAsync(itemId,user,ct)).Data;
+                if(fresh?.Any(s=>s.Path==normalized)!=true)return Resp<byte[]>.Fail("subtitle not found",RespCodes.NotFound);
+                using var bytes=new MemoryStream();
+                await opened.CopyToAsync(bytes,ct);
+                return Resp<byte[]>.Ok(bytes.ToArray());
+            }
+            catch(Exception ex)when(ex is IOException or UnauthorizedAccessException or ArgumentException)
+            {return Resp<byte[]>.Fail("subtitle not found",RespCodes.NotFound);}
+        }
         var files = await _db.MediaFiles.AsNoTracking()
             .Where(f => f.ItemId == itemId)
             .Select(f => f.Path)

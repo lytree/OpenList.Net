@@ -1,4 +1,7 @@
 {
+  "graph_progress_conflict": "Playback progress changed. Refresh to continue.",
+  "graph_library_scope": "Library scope",
+  "graph_all_permitted_libraries": "All permitted libraries",
   "resource_intake": {
       "decision_acknowledge": "Acknowledge existing verified association",
       "decision_action": "Choose explicit action",

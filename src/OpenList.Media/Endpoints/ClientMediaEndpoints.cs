@@ -428,7 +428,7 @@ internal static partial class ClientMediaEndpoints
     {
         var files=(await libs.ListItemFilesAsync(item.Id,user,ct)).Data??[];
         var scope=LegacyScope(ctx);
-        if(scope?.Mixed!=true)return files;
+        if(scope?.Mixed!=true||item.GraphManaged==true)return files;
         if(files.Count>1024)return [];
         return files.Where(f=>scope.CanRead(item.LibraryId,f.Path,user)).ToList();
     }
@@ -438,7 +438,8 @@ internal static partial class ClientMediaEndpoints
     {
         var scope=LegacyScope(ctx);
         var candidates=all.Where(s=>s.VideoPath==null||string.Equals(s.VideoPath,file.Path,StringComparison.Ordinal));
-        if(scope?.Mixed==true)
+        if(ctx.RequestServices.GetService<MediaGraphConsumerRuntime>()?.IsolatedEnabled==true) candidates=candidates.Where(s=>string.Equals(s.VideoPath,file.Path,StringComparison.Ordinal));
+        if(scope?.Mixed==true&&item.GraphManaged!=true)
         {
             static string Dir(string p)=>p[..Math.Max(0,p.LastIndexOf('/'))];
             candidates=candidates.Take(1024).Where(s=>Dir(s.Path)==Dir(file.Path)&&scope.CanRead(item.LibraryId,s.Path,user));
@@ -556,13 +557,13 @@ internal static partial class ClientMediaEndpoints
     // ------------------------------------------------------------------ 通用 DTO
 
     private static Dictionary<string, string> ImageTags(MediaItem item)
-        => item.PosterPath is null ? new() : new() { ["Primary"] = item.Id.ToString() };
+        => item.PosterPath is null && item.PosterAvailable!=true ? new() : new() { ["Primary"] = item.Id.ToString() };
 
     private static string[] BackdropTags(MediaItem item)
-        => item.BackdropPath is null ? [] : [item.Id.ToString()];
+        => item.BackdropPath is null && item.BackdropAvailable!=true ? [] : [item.Id.ToString()];
 
     private static double? PrimaryAspect(MediaItem item)
-        => item.PosterPath is null ? null : 0.6666666666666666;
+        => item.PosterPath is null && item.PosterAvailable!=true ? null : 0.6666666666666666;
 
     private static object UserData(UserMediaState? state, int? unplayed = null) => new
     {
@@ -721,7 +722,7 @@ internal static partial class ClientMediaEndpoints
         SeasonId = SeasonId(series.Id, season),
         ParentIndexNumber = season,
         IndexNumber = episode,
-        ParentBackdropItemId = series.BackdropPath is null ? null : Id('c', series.Id),
+        ParentBackdropItemId = series.BackdropPath is null && series.BackdropAvailable!=true ? null : Id('c', series.Id),
         ParentBackdropImageTags = BackdropTags(series),
         RunTimeTicks = file.DurationSeconds is { } seconds && seconds > 0 ? seconds * TimeSpan.TicksPerSecond : (long?)null,
         ImageTags = ImageTags(series),
@@ -834,6 +835,7 @@ internal static partial class ClientMediaEndpoints
             return Json(new { Items = Array.Empty<object>(), TotalRecordCount = 0, StartIndex = offset });
 
         var libraryId = Parse(parent, 'b');
+        if(libraryId>0)ctx.Items["media_graph_library_scope"]=libraryId;
         if (parent.Length > 0 && (libraryId == 0 || LegacyScope(ctx)?.Excluded(libraryId)==true)) return Results.NotFound();
 
         var keyword = q["SearchTerm"].ToString();
@@ -1020,6 +1022,14 @@ internal static partial class ClientMediaEndpoints
         var (item, _) = await ResolveAsync(ctx,id, null, user, libs, db, ct);
         if (item is null) return Results.NotFound();
         var backdrop = kind.Equals("Backdrop", StringComparison.OrdinalIgnoreCase);
+        if (item.GraphManaged==true && libs is MediaLibraryService graph)
+        {
+            var approved = await graph.GraphArtworkBytesAsync(user,item.Id,backdrop?"backdrop":"poster",ct);
+            if (approved==null&&backdrop) approved=await graph.GraphArtworkBytesAsync(user,item.Id,"poster",ct);
+            if (approved==null) return Results.NotFound();
+            ctx.Response.Headers.CacheControl="no-store";
+            return Results.File(approved.Value.Bytes,MediaImages.ContentTypeOf(approved.Value.Path));
+        }
         var path = backdrop ? item.BackdropPath ?? item.PosterPath : item.PosterPath;
         if (string.IsNullOrEmpty(path)) return Results.NotFound();
         if(LegacyScope(ctx) is {Mixed:true} scope)
@@ -1039,18 +1049,18 @@ internal static partial class ClientMediaEndpoints
         var requestedItem=Parse(id,'c');
         var requestedFile=Parse(id,'d');
         var fileId = Parse(mediaSourceId, 'd');
-        if(scope?.Mixed==true&&(requestedItem==0&&requestedFile==0||
+        if((scope?.Mixed==true||libs is MediaLibraryService {GraphConsumerEnabled:true})&&(requestedItem==0&&requestedFile==0||
             !string.IsNullOrEmpty(mediaSourceId)&&fileId==0||
             requestedFile>0&&fileId>0&&requestedFile!=fileId))return (null,null);
         if (fileId == 0) fileId = Parse(id, 'd');
         if (fileId > 0)
         {
             var file = await db.MediaFiles.AsNoTracking().Where(f => f.Availability != MediaAvailability.Missing).FirstOrDefaultAsync(f => f.Id == fileId, ct);
-            if (file is null||scope?.Mixed==true&&requestedItem>0&&requestedItem!=file.ItemId) return (null, null);
+            if (file is null||(scope?.Mixed==true||libs is MediaLibraryService {GraphConsumerEnabled:true})&&requestedItem>0&&requestedItem!=file.ItemId) return (null, null);
             var owner = (await libs.GetItemAsync(file.ItemId, user, ct)).Data;
             if (owner is null) return (null, null);
             var visible = await LegacyFilesAsync(ctx,owner,libs,user,ct);
-            return visible?.Any(f => f.Id == file.Id) == true ? (owner, file) : (null, null);
+            var approved = visible?.SingleOrDefault(f => f.Id == file.Id); return approved is not null ? (owner, approved) : (null, null);
         }
         var itemId = Parse(id, 'c');
         if (itemId <= 0) return (null, null);
@@ -1067,7 +1077,7 @@ internal static partial class ClientMediaEndpoints
         var input = HttpMethods.IsPost(ctx.Request.Method) ? await ReadJsonAsync<PlaybackInfoInput>(ctx.Request, ct) : null;
         var q = ctx.Request.Query;
         var sourceParam = q["MediaSourceId"].ToString();
-        if(LegacyScope(ctx)?.Mixed==true&&sourceParam.Length>0&&!string.IsNullOrEmpty(input?.MediaSourceId)&&
+        if((LegacyScope(ctx)?.Mixed==true||libs is MediaLibraryService {GraphConsumerEnabled:true})&&sourceParam.Length>0&&!string.IsNullOrEmpty(input?.MediaSourceId)&&
             (Parse(sourceParam,'d')==0||Parse(sourceParam,'d')!=Parse(input.MediaSourceId,'d')))return Results.NotFound();
         if (sourceParam.Length == 0 && !string.IsNullOrEmpty(input?.MediaSourceId)) sourceParam = input!.MediaSourceId!;
         var (item, file) = await ResolveAsync(ctx,id, sourceParam, user, libs, db, ct);
@@ -1093,7 +1103,7 @@ internal static partial class ClientMediaEndpoints
             MaxBitrate = input?.MaxStreamingBitrate is > 0 ? input.MaxStreamingBitrate.Value : 0,
         };
 
-        var mixed=LegacyScope(ctx)?.Mixed==true;
+        var mixed=LegacyScope(ctx)?.Mixed==true||item.GraphManaged==true;
         PlaybackPlanResult? plan = null;
         try { if(!mixed)plan = await playback.PlanAsync(file.Path, capabilities, ct); }
         catch (Exception) { plan = null; }
@@ -1113,6 +1123,15 @@ internal static partial class ClientMediaEndpoints
         var sourceId = Id('d', file.Id);
         var videoId = Uri.EscapeDataString(id);
         var playSessionId = Guid.NewGuid().ToString("N");
+        if(item.GraphManaged==true)
+        {
+            var stateService=ctx.RequestServices.GetRequiredService<IUserMediaFileStateService>();
+            var binding=(await stateService.ListAsync(item.Id,user,ct)).Data?.SingleOrDefault(s=>s.FileId==file.Id);
+            if(binding?.UnitId is not Guid unit || binding.UnitRevision is not long revision)return Results.NotFound();
+            var scope=(libs as MediaLibraryService)?.GraphLibraryId;
+            GraphReports.Set(playSessionId,new GraphReportSession(user.Id,item.Id,file.Id,unit,scope,ReportToken(ctx),revision),
+                new MemoryCacheEntryOptions{Size=1,AbsoluteExpirationRelativeToNow=TimeSpan.FromHours(6)});
+        }
         string? transcodingUrl = null;
         if (needsTranscode && qualityId is not null)
         {
@@ -1145,7 +1164,7 @@ internal static partial class ClientMediaEndpoints
             SupportsDirectPlay = directPlay,
             SupportsDirectStream = directPlay && input?.EnableDirectStream != false,
             SupportsTranscoding = canTranscode && input?.EnableTranscoding != false,
-            DirectStreamUrl = $"/Videos/{videoId}/stream?Static=true&MediaSourceId={sourceId}",
+            DirectStreamUrl = $"/Videos/{videoId}/stream?Static=true&MediaSourceId={sourceId}"+(item.GraphManaged==true && (libs as MediaLibraryService)?.GraphLibraryId is long scopeId ? $"&library_id={scopeId}" : ""),
             TranscodingUrl = needsTranscode ? transcodingUrl : null,
             TranscodingSubProtocol = needsTranscode ? "hls" : null,
             TranscodingContainer = needsTranscode ? "ts" : null,
@@ -1287,6 +1306,26 @@ internal static partial class ClientMediaEndpoints
         var user = Viewer(ctx);
         var (item, file) = await ResolveAsync(ctx,id, ctx.Request.Query["MediaSourceId"].ToString(), user, libs, db, ct);
         if (item==null||file is null) return Results.NotFound();
+        if(item.GraphManaged==true)
+        {
+            var permit=ctx.RequestServices.GetRequiredService<IOperationMaintenanceGate>().TryEnterBackgroundOperation();
+            if(permit==null)return Results.NotFound();
+            ctx.Response.RegisterForDispose(permit);
+            var lease=MediaRootOwnershipLease.TryRead(db);
+            if(lease==null)return Results.NotFound();
+            ctx.Response.RegisterForDispose(lease);
+            try
+            {
+                var opened=mount.Root.OpenFile(new UPath(file.Path),FileMode.Open,FileAccess.Read,FileShare.Read);
+                ctx.Response.RegisterForDispose(opened);
+                var fresh=(await libs.ListItemFilesAsync(item.Id,user,ct)).Data;
+                if(opened.Length!=file.Size||fresh?.Any(f=>f.Id==file.Id&&f.Path==file.Path)!=true)return Results.NotFound();
+                ctx.Response.Headers.CacheControl="no-store";
+                var graphMime=Mime.TryGetContentType(file.Path,out var foundGraph)?foundGraph:"application/octet-stream";
+                return Results.Stream(opened,graphMime,enableRangeProcessing:true);
+            }
+            catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or ArgumentException){return Results.NotFound();}
+        }
         if(LegacyScope(ctx) is {Mixed:true} scope)
         {
             var opened=scope.Open(item.LibraryId,file.Path,user);
@@ -1311,7 +1350,7 @@ internal static partial class ClientMediaEndpoints
         if (item is null || file is null) return (Results.NotFound(), null);
         // Mixed-mode legacy direct playback is supported; old path-based
         // probes/transcode caches cannot be promoted to publication authority.
-        if(LegacyScope(ctx)?.Mixed==true)return (Results.StatusCode(415),null);
+        if(LegacyScope(ctx)?.Mixed==true||item.GraphManaged==true)return (Results.StatusCode(415),null);
         var status = await transcodes.GetStatusAsync(file.Path, ct);
         if (!status.Enabled || status.Qualities.Count == 0)
         {
@@ -1403,7 +1442,7 @@ internal static partial class ClientMediaEndpoints
         if (position < 0 || position >= candidates.Count) return Results.NotFound();
         var subtitle = candidates[position];
         byte[]? bytes;
-        if(LegacyScope(ctx) is {Mixed:true} scope)
+        if(item.GraphManaged!=true&&LegacyScope(ctx) is {Mixed:true} scope)
             bytes=await scope.ReadSmallAsync(item.LibraryId,subtitle.Path,user,10L*1024*1024,ct);
         else
         {
@@ -1422,6 +1461,9 @@ internal static partial class ClientMediaEndpoints
 
     // ------------------------------------------------------------------ 进度 / 收藏 / 已看
 
+    private sealed record GraphReportSession(long UserId,long ItemId,long FileId,Guid UnitId,long? LibraryId,string TokenDigest,long Revision,bool Closed=false);
+    private static readonly MemoryCache GraphReports=new(new MemoryCacheOptions{SizeLimit=4096});
+    private static string ReportToken(HttpContext ctx)=>Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Token(ctx.Request))));
     private static readonly MemoryCache ClosedReports = new(new MemoryCacheOptions { SizeLimit = 4096 });
     private static readonly SemaphoreSlim[] ReportLocks = Enumerable.Range(0, 64).Select(_ => new SemaphoreSlim(1,1)).ToArray();
 
@@ -1431,10 +1473,45 @@ internal static partial class ClientMediaEndpoints
         var user = Viewer(ctx);
         var report = await ReadJsonAsync<PlaybackReport>(ctx.Request, ct);
         if (report is null) return Results.BadRequest();
+        var id = report.PlaySessionId;
+        var session=string.IsNullOrWhiteSpace(id)||id.Length>128?null:GraphReports.Get<GraphReportSession>(id);
+        if(session!=null)
+        {
+            if(session.UserId!=user.Id||session.TokenDigest!=ReportToken(ctx))return Results.NotFound();
+            var explicitScope=(libs as MediaLibraryService)?.GraphLibraryId;
+            if(explicitScope!=null&&explicitScope!=session.LibraryId)return Results.NotFound();
+            if(session.LibraryId is long scopeId)ctx.Items["media_graph_library_scope"]=scopeId;
+        }
         var (item, file) = await ResolveAsync(ctx,report.ItemId, report.MediaSourceId, user, libs, db, ct);
         if (item is null || file is null) return Results.NotFound();
-
-        var id = report.PlaySessionId;
+        if(item.GraphManaged==true)
+        {
+            if(session==null||id==null||session.ItemId!=item.Id||session.FileId!=file.Id||session.UnitId!=file.UnitId)
+                return Results.StatusCode(409);
+            var graphGate=ReportLocks[(uint)StringComparer.Ordinal.GetHashCode(id)%ReportLocks.Length];
+            await graphGate.WaitAsync(ct);
+            try
+            {
+                var current=GraphReports.Get<GraphReportSession>(id);
+                if(current==null)return Results.StatusCode(409);
+                if(current.Closed)return Results.NoContent();
+                var position=Math.Max(0,(report.PositionTicks??0)/TimeSpan.TicksPerSecond);
+                var duration=file.DurationSeconds is { } known && known>0?known:(long?)null;
+                var finished=stopped&&duration is long total&&position>=total*0.9;
+                if(report.PositionTicks!=null)
+                {
+                    var saved=await fileStates.UpdateAsync(file.Id,new UpdateFileWatchStateReq{
+                        ExpectedUnitRevision=current.Revision,PositionSeconds=finished?0:position,
+                        DurationSeconds=duration,Watched=finished?true:null},user,ct);
+                    if(saved.Code!=200||saved.Data?.UnitRevision is not long next)return Results.StatusCode(saved.Code is 403 or 404 or 409?saved.Code:409);
+                    current=current with{Revision=next};
+                }
+                GraphReports.Set(id,current with{Closed=stopped},new MemoryCacheEntryOptions{Size=1,AbsoluteExpirationRelativeToNow=TimeSpan.FromHours(6)});
+                return Results.NoContent();
+            }
+            finally{graphGate.Release();}
+        }
+        if(session!=null)return Results.NotFound();
         if (string.IsNullOrWhiteSpace(id) || id.Length > 128) return await SaveAsync();
         var key = (user.Id, file.Id, id);
         var gate = ReportLocks[(uint)key.GetHashCode() % ReportLocks.Length];
@@ -1515,11 +1592,20 @@ internal static partial class ClientMediaEndpoints
         {
             var (item, file) = await ResolveAsync(ctx,id, null, user, libs, db, ct);
             if (item is null || file is null) return Results.NotFound();
-            var updated = (await files.UpdateAsync(file.Id, new UpdateFileWatchStateReq
+            long? expected=null;
+            if(item.GraphManaged==true)
+            {
+                expected=(await files.ListAsync(item.Id,user,ct)).Data?.SingleOrDefault(s=>s.FileId==file.Id)?.UnitRevision;
+                if(expected==null)return Results.NotFound();
+            }
+            var saved=await files.UpdateAsync(file.Id, new UpdateFileWatchStateReq
             {
                 Watched = set,
                 PositionSeconds = set ? 0 : null,
-            }, user, ct)).Data;
+                ExpectedUnitRevision=expected,
+            }, user, ct);
+            var updated=saved.Data;
+            if(item.GraphManaged==true&&(saved.Code!=200||updated==null))return Results.StatusCode(saved.Code is 403 or 404 or 409?saved.Code:409);
             var itemState = (await states.GetAsync(item.Id, user, ct)).Data;
             return Json(new
             {

@@ -77,6 +77,167 @@ public sealed class ResourceGraphManagementApiTests
     }
 
     [Test]
+    public async Task Explicit_Consumer_Grants_Scope_Real_Readers_And_Share_Only_Confirmed_Unit_Progress()
+    {
+        if(!OperatingSystem.IsWindows())return;
+        await using var factory=new TestWebAppFactory(false,s=>
+        {
+            s.Replace(ServiceDescriptor.Singleton(new ResourceGraphRuntime(true)));
+            s.Replace(ServiceDescriptor.Singleton(new MediaGraphConsumerRuntime(true,1)));
+            s.AddSingleton(new GlobalTokenEpoch(null));
+        });
+        factory.UseKestrel(k=>k.Listen(IPAddress.Loopback,0));
+        using var admin=factory.CreateClient();using var reader=factory.CreateClient();using var guest=factory.CreateClient();
+        var ids=await SeedAsync(factory);
+        long readerId;
+        using(var scope=factory.Services.CreateScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            var u=new OpenList.Core.Models.User{Username="reader-qa",PasswordHash=UserService.HashPassword("reader-qa"),CreatedAt=DateTimeOffset.UtcNow,UpdatedAt=DateTimeOffset.UtcNow};
+            db.Users.Add(u);await db.SaveChangesAsync();readerId=u.Id;
+        }
+        await factory.WriteFileAsync("qa/one.en.srt","1\n00:00:00,000 --> 00:00:01,000\nsynthetic"u8.ToArray());
+        await factory.WriteFileAsync("qa/hidden.en.srt","hidden"u8.ToArray());
+        await factory.WriteFileAsync("qa/unrelated.srt","unrelated"u8.ToArray());
+        await factory.WriteFileAsync("qa/cover.png",Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aV1sAAAAASUVORK5CYII="));
+        using(var scope=factory.Services.CreateScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            var item=await db.MediaItems.SingleAsync(x=>x.Id==ids.ItemId);item.PosterPath="/test/qa/cover.png";await db.SaveChangesAsync();
+        }
+        await Login(admin);
+        var login=await Api(reader,"auth/login",new{username="reader-qa",password="reader-qa"});
+        await Assert.That(login.GetProperty("code").GetInt32()).IsEqualTo(200);
+        reader.DefaultRequestHeaders.TryAddWithoutValidation("Authorization",login.GetProperty("data").GetProperty("token").GetString());
+        var path=$"media/manage/works/{ids.ItemId}/resource-graph";
+        async Task<Guid> Associate(long fileId,Guid? existingUnitId)
+        {
+            var preview=await Api(admin,path+"/association/preview",new{fileId,existingUnitId});
+            await Assert.That(preview.GetProperty("code").GetInt32()).IsEqualTo(200);
+            var confirm=await Api(admin,path+"/association/confirm",new{previewId=preview.GetProperty("data").GetProperty("previewId").GetGuid(),requestId=Guid.NewGuid()});
+            await Assert.That(confirm.GetProperty("code").GetInt32()).IsEqualTo(200);
+            return confirm.GetProperty("data").GetProperty("unitId").GetGuid();
+        }
+        var unit=await Associate(ids.One,null);
+        await Assert.That(await Associate(ids.Two,unit)).IsEqualTo(unit);
+        var target=await Api(admin,path+"/memberships/preview",new{libraryId=ids.TargetA,fileIds=new[]{ids.One,ids.Two}});
+        await Assert.That(target.GetProperty("code").GetInt32()).IsEqualTo(200);
+        await Assert.That((await Api(admin,path+"/memberships/confirm",new{previewId=target.GetProperty("data").GetProperty("previewId").GetGuid(),requestId=Guid.NewGuid()})).GetProperty("code").GetInt32()).IsEqualTo(200);
+        var direct=$"media/items/{ids.ItemId}";
+        var targetScope=$"?library_id={ids.TargetA}";
+        await Assert.That((await Api(reader,direct+targetScope)).GetProperty("code").GetInt32()).IsEqualTo(404);
+        await Assert.That((await Api(guest,direct)).GetProperty("code").GetInt32()).IsEqualTo(404);
+        var grantPath="media/manage/resource-graph/reader-grants";
+        using(var forbidden=await reader.PostAsJsonAsync("/api/"+grantPath,new{requestId=Guid.NewGuid(),userId=readerId,libraryId=ids.TargetA,itemId=0,unitId=Guid.Empty,fileId=0,allowed=true}))
+            await Assert.That((int)forbidden.StatusCode).IsEqualTo(403);
+        async Task Grant(long uid,long library,long item,Guid unitId,long file,bool allowed=true,long? revision=null)
+        {
+            var result=await Api(admin,grantPath,new{requestId=Guid.NewGuid(),userId=uid,libraryId=library,itemId=item,unitId,fileId=file,allowed,expectedRevision=revision});
+            await Assert.That(result.GetProperty("code").GetInt32()).IsEqualTo(200);
+        }
+        await Grant(readerId,ids.TargetA,0,Guid.Empty,0);
+        await Grant(readerId,ids.TargetA,ids.ItemId,Guid.Empty,0);
+        await Grant(readerId,ids.TargetA,ids.ItemId,unit,0);
+        await Grant(readerId,ids.TargetA,ids.ItemId,unit,ids.One);
+        var metadata=await Api(reader,direct+targetScope);
+        await Assert.That(metadata.GetProperty("code").GetInt32()).IsEqualTo(200);
+        await Assert.That(metadata.ToString().Contains("/test/qa")).IsFalse();
+        await Assert.That(metadata.GetProperty("data").GetProperty("library_id").GetInt64()).IsEqualTo(ids.TargetA);
+        var subs=await Api(reader,direct+"/subtitles"+targetScope);
+        await Assert.That(subs.GetProperty("data").GetArrayLength()).IsEqualTo(1);
+        await Assert.That(subs.ToString().Contains("one.en.srt")).IsTrue();
+        using(var hiddenSub=await reader.GetAsync("/api/"+direct+"/subtitles/raw"+targetScope+"&file=%2Ftest%2Fqa%2Fhidden.en.srt"))
+            await Assert.That(hiddenSub.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+        using(var shownSub=await reader.GetAsync("/api/"+direct+"/subtitles/raw"+targetScope+"&file=%2Ftest%2Fqa%2Fone.en.srt"))
+            await Assert.That(shownSub.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        using(var image=await reader.GetAsync("/api/"+direct+"/image"+targetScope))
+            await Assert.That(image.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        await Assert.That((await Api(reader,direct+$"?library_id={ids.LibraryId}")).GetProperty("code").GetInt32()).IsEqualTo(404);
+        var listing=await Api(reader,"media/items"+targetScope);
+        await Assert.That(listing.GetProperty("data").GetProperty("total").GetInt32()).IsEqualTo(1);
+        var files=await Api(reader,direct+"/files"+targetScope);
+        await Assert.That(files.GetProperty("data").GetArrayLength()).IsEqualTo(1);
+        await Assert.That(files.ToString().Contains("two.mp4")).IsFalse();
+        using(var stream=await reader.GetAsync("/api/"+direct+"/stream"+targetScope+"&file=%2Ftest%2Fqa%2Fone.mp4"))
+            await Assert.That((int)stream.StatusCode).IsEqualTo(200);
+        using(var stream=await reader.GetAsync("/api/"+direct+"/stream"+targetScope+"&file=%2Ftest%2Fqa%2Ftwo.mp4"))
+            await Assert.That((int)stream.StatusCode).IsEqualTo(404);
+        var state=await Api(reader,$"media/files/{ids.One}/state"+targetScope,new{position_seconds=20,expected_unit_revision=0,audio_track="original"});
+        await Assert.That(state.GetProperty("code").GetInt32()).IsEqualTo(200);
+        await Assert.That((await Api(reader,"media/in-progress"+targetScope)).GetProperty("data").GetProperty("total").GetInt32()).IsEqualTo(1);
+        if(Environment.GetEnvironmentVariable("OPENLIST_JELLYFIN")=="1")
+        {
+            using var jelly=factory.CreateClient();
+            using var authReq=new HttpRequestMessage(HttpMethod.Post,"/jellyfin/Users/AuthenticateByName"){Content=JsonContent.Create(new{Username="reader-qa",Pw="reader-qa"})};
+            authReq.Headers.TryAddWithoutValidation("Authorization","MediaBrowser Client=\"QA\", Device=\"Synthetic\", DeviceId=\"graph-test\", Version=\"1\"");
+            using var auth=await jelly.SendAsync(authReq);
+            await Assert.That(auth.StatusCode).IsEqualTo(HttpStatusCode.OK);
+            var authJson=JsonDocument.Parse(await auth.Content.ReadAsStringAsync()).RootElement;
+            jelly.DefaultRequestHeaders.TryAddWithoutValidation("X-Emby-Token",authJson.GetProperty("AccessToken").GetString());
+            var itemCode="c"+ids.ItemId.ToString("x31");var fileCode="d"+ids.One.ToString("x31");var hiddenCode="d"+ids.Hidden.ToString("x31");
+            var playback=$"/jellyfin/Items/{itemCode}/PlaybackInfo{targetScope}&MediaSourceId={fileCode}";
+            using var first=await jelly.GetAsync(playback);
+            await Assert.That(first.StatusCode).IsEqualTo(HttpStatusCode.OK);
+            var firstInfo=JsonDocument.Parse(await first.Content.ReadAsStringAsync()).RootElement;
+            var session=firstInfo.GetProperty("PlaySessionId").GetString();
+            using var second=await jelly.GetAsync(playback);
+            var oldSession=JsonDocument.Parse(await second.Content.ReadAsStringAsync()).RootElement.GetProperty("PlaySessionId").GetString();
+            var source=firstInfo.GetProperty("MediaSources")[0];
+            var stream=source.GetProperty("DirectStreamUrl").GetString();
+            using(var bytes=await jelly.GetAsync("/jellyfin"+stream))
+            {
+                await Assert.That(bytes.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                await Assert.That((await bytes.Content.ReadAsByteArrayAsync()).SequenceEqual(new byte[]{1,2,3,4})).IsTrue();
+            }
+            using(var denied=await jelly.GetAsync($"/jellyfin/Videos/{itemCode}/stream{targetScope}&MediaSourceId={hiddenCode}"))
+                await Assert.That(denied.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+            using(var image=await jelly.GetAsync($"/jellyfin/Items/{itemCode}/Images/Primary{targetScope}"))
+                await Assert.That(image.StatusCode).IsEqualTo(HttpStatusCode.OK);
+            using var progress=await jelly.PostAsJsonAsync("/jellyfin/Sessions/Playing/Progress",new{ItemId=itemCode,MediaSourceId=fileCode,PlaySessionId=session,PositionTicks=20L*TimeSpan.TicksPerSecond});
+            await Assert.That(progress.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+            using var late=await jelly.PostAsJsonAsync("/jellyfin/Sessions/Playing/Progress",new{ItemId=itemCode,MediaSourceId=fileCode,PlaySessionId=oldSession,PositionTicks=3L*TimeSpan.TicksPerSecond});
+            await Assert.That(late.StatusCode).IsEqualTo(HttpStatusCode.Conflict);
+        }
+        await Grant(readerId,ids.TargetA,ids.ItemId,unit,ids.Two);
+        var targetB=await Api(admin,path+"/memberships/preview",new{libraryId=ids.TargetB,fileIds=new[]{ids.One}});
+        await Assert.That(targetB.GetProperty("code").GetInt32()).IsEqualTo(200);
+        await Assert.That((await Api(admin,path+"/memberships/confirm",new{previewId=targetB.GetProperty("data").GetProperty("previewId").GetGuid(),requestId=Guid.NewGuid()})).GetProperty("code").GetInt32()).IsEqualTo(200);
+        await Grant(readerId,ids.TargetB,0,Guid.Empty,0);
+        await Grant(readerId,ids.TargetB,ids.ItemId,Guid.Empty,0);
+        await Grant(readerId,ids.TargetB,ids.ItemId,unit,0);
+        await Grant(readerId,ids.TargetB,ids.ItemId,unit,ids.One);
+        var script=Environment.GetEnvironmentVariable("OPENLIST_GRAPH_READER_EDGE_SCRIPT");
+        if(!string.IsNullOrWhiteSpace(script))
+        {
+            var psi=new System.Diagnostics.ProcessStartInfo("node"){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true,WorkingDirectory=Path.GetDirectoryName(script)!};
+            psi.ArgumentList.Add(script);psi.ArgumentList.Add(reader.BaseAddress!.GetLeftPart(UriPartial.Authority));
+            psi.ArgumentList.Add(ids.ItemId.ToString());psi.ArgumentList.Add(ids.TargetA.ToString());psi.ArgumentList.Add(ids.TargetB.ToString());
+            var token=reader.DefaultRequestHeaders.GetValues("Authorization").Single();psi.Environment["OPENLIST_GRAPH_READER_EDGE_TOKEN"]=token;
+            using var process=System.Diagnostics.Process.Start(psi)??throw new InvalidOperationException("Edge runner unavailable");
+            var stdout=process.StandardOutput.ReadToEndAsync();var stderr=process.StandardError.ReadToEndAsync();using var timeout=new CancellationTokenSource(TimeSpan.FromMinutes(3));
+            try{await process.WaitForExitAsync(timeout.Token);}catch(OperationCanceledException){process.Kill(entireProcessTree:true);throw;}
+            var output=(await stdout).Replace(token,"[synthetic token redacted]");Console.WriteLine(output);
+            if(process.ExitCode!=0)throw new InvalidOperationException((await stderr).Replace(token,"[synthetic token redacted]"));
+            await Assert.That(output.Contains("PASS no runtime error 390 dark")).IsTrue();
+        }
+        var states=(await Api(reader,direct+"/file-states"+targetScope)).GetProperty("data").EnumerateArray().ToArray();
+        await Assert.That(states.Length).IsEqualTo(2);
+        await Assert.That(states.All(x=>x.GetProperty("position_seconds").GetInt32()==20)).IsTrue();
+        await Assert.That(states.Single(x=>x.GetProperty("file_id").GetInt64()==ids.Two).GetProperty("audio_track").ValueKind).IsEqualTo(JsonValueKind.Null);
+        await Assert.That((await Api(reader,$"media/files/{ids.Two}/state"+targetScope,new{position_seconds=3,expected_unit_revision=0})).GetProperty("code").GetInt32()).IsEqualTo(409);
+        await Grant(readerId,ids.TargetA,ids.ItemId,unit,ids.One,false,1);
+        await Assert.That((await Api(reader,direct+"/files"+targetScope)).GetProperty("data").GetArrayLength()).IsEqualTo(1);
+        await Assert.That((await Api(reader,$"media/files/{ids.One}/state"+targetScope,new{position_seconds=12,expected_unit_revision=1})).GetProperty("code").GetInt32()).IsEqualTo(404);
+        using(var scope=factory.Services.CreateScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            await Assert.That(await db.MediaFiles.CountAsync()).IsEqualTo(3);
+            await Assert.That(await db.UserMediaFileStates.AsNoTracking().SingleAsync(x=>x.UserId==33&&x.FileId==ids.One)).IsNotNull();
+            await Assert.That((await db.UserMediaFileStates.AsNoTracking().SingleAsync(x=>x.UserId==33&&x.FileId==ids.One)).PositionSeconds).IsEqualTo(8);
+            await Assert.That((await db.Set<MediaUnitProgress>().SingleAsync(x=>x.UserId==readerId&&x.UnitId==unit)).PositionSeconds).IsEqualTo(20);
+        }
+    }
+    [Test]
     public async Task Default_Runtime_Closed_And_Anonymous_Management_Is_Denied()
     {
         await using var factory = new TestWebAppFactory(false);

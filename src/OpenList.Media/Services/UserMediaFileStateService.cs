@@ -43,6 +43,13 @@ public sealed class UserMediaFileStateService : IUserMediaFileStateService
     {
         var item = await _db.MediaItems.AsNoTracking().FirstOrDefaultAsync(i => i.Id == itemId, ct);
         if (item is null) return Resp<List<UserMediaFileState>>.Fail("item not found", RespCodes.NotFound);
+        var graph = _libraries is MediaLibraryService real ? await real.GraphBindingsAsync(user,item.Id,ct) : null;
+        if(graph!=null)
+        {
+            if(user.Id<=0||!await _libraries.CanSeeItemAsync(user,item,ct))
+                return Resp<List<UserMediaFileState>>.Fail("item not found",404);
+            return Resp<List<UserMediaFileState>>.Ok(await GraphStatesAsync(item.Id,user.Id,graph,ct));
+        }
         if (!_libraries.CanSeeItem(user, item))
             return Resp<List<UserMediaFileState>>.Fail("permission denied", 403);
 
@@ -75,6 +82,13 @@ public sealed class UserMediaFileStateService : IUserMediaFileStateService
 
         var item = await _db.MediaItems.AsNoTracking().FirstOrDefaultAsync(i => i.Id == file.ItemId, ct);
         if (item is null) return Resp<UserMediaFileState>.Fail("item not found", RespCodes.NotFound);
+        var graph = _libraries is MediaLibraryService real ? await real.GraphBindingsAsync(user,item.Id,ct) : null;
+        if(graph!=null)
+        {
+            if(user.Id<=0||!graph.TryGetValue(fileId,out var unitId))
+                return Resp<UserMediaFileState>.Fail("file not found",404);
+            return await UpdateGraphAsync(item.Id,fileId,unitId,req,user,ct);
+        }
         if (item.AdditionalReadOnly || ContentPersonalScope.Protected(_db,item))
         {
             var current = await _libraries.ListItemFilesAsync(item.Id, user, ct);
@@ -158,6 +172,64 @@ public sealed class UserMediaFileStateService : IUserMediaFileStateService
         return state;
     }
 
+    private async Task<List<UserMediaFileState>> GraphStatesAsync(long itemId,long uid,IReadOnlyDictionary<long,Guid> bindings,CancellationToken ct)
+    {
+        var files=bindings.Keys.ToArray();
+        var units=bindings.Values.Distinct().ToArray();
+        var old=await _db.UserMediaFileStates.AsNoTracking().Where(s=>s.UserId==uid&&s.ItemId==itemId&&files.Contains(s.FileId)).ToDictionaryAsync(s=>s.FileId,ct);
+        var progress=await _db.Set<MediaUnitProgress>().AsNoTracking().Where(s=>s.UserId==uid&&units.Contains(s.UnitId)).ToDictionaryAsync(s=>s.UnitId,ct);
+        return bindings.Select(binding=>
+        {
+            var state=old.GetValueOrDefault(binding.Key)??new UserMediaFileState{UserId=uid,ItemId=itemId,FileId=binding.Key};
+            state.UnitId=binding.Value;state.UnitRevision=0;
+            if(progress.TryGetValue(binding.Value,out var current))
+            {
+                state.PositionSeconds=current.PositionSeconds;state.DurationSeconds=current.DurationSeconds;
+                state.Watched=current.Watched;state.LastPlayedAt=current.LastPlayedAt;state.UpdatedAt=current.UpdatedAt;
+                state.UnitRevision=current.Revision;
+            }
+            return state;
+        }).OrderByDescending(s=>s.LastPlayedAt).ToList();
+    }
+
+    private async Task<Resp<UserMediaFileState>> UpdateGraphAsync(long itemId,long fileId,Guid unitId,UpdateFileWatchStateReq req,User user,CancellationToken ct)
+    {
+        if(req.PositionSeconds is <0||req.DurationSeconds is <0||req.ExpectedUnitRevision is <0)
+            return Resp<UserMediaFileState>.Fail("invalid progress",400);
+        var changes=req.PositionSeconds.HasValue||req.DurationSeconds.HasValue||req.Watched.HasValue;
+        try
+        {
+            await using var tx=await _db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
+            var current=await _db.Set<MediaUnitProgress>().SingleOrDefaultAsync(s=>s.UserId==user.Id&&s.UnitId==unitId,ct);
+            if(changes&&req.ExpectedUnitRevision!=(current?.Revision??0))return Resp<UserMediaFileState>.Fail("unit progress changed; refresh",409);
+            if(changes)
+            {
+                if(current==null){current=new(){UserId=user.Id,UnitId=unitId};_db.Add(current);}
+                else current.Revision++;
+                if(req.PositionSeconds.HasValue)current.PositionSeconds=req.PositionSeconds.Value;
+                if(req.DurationSeconds.HasValue)current.DurationSeconds=req.DurationSeconds.Value;
+                if(req.Watched.HasValue)current.Watched=req.Watched.Value;
+                current.LastPlayedAt=current.UpdatedAt=_time.GetUtcNow();
+            }
+            if(req.AudioTrack!=null||req.SubtitleTrack!=null)
+            {
+                // Only source preference changes touch the legacy row; never rewrite historical progress.
+                var state=await _db.UserMediaFileStates.SingleOrDefaultAsync(s=>s.UserId==user.Id&&s.ItemId==itemId&&s.FileId==fileId,ct);
+                if(state==null)state=AddNew(_db,user.Id,itemId,fileId);
+                if(req.AudioTrack!=null)state.AudioTrack=Trim(req.AudioTrack);
+                if(req.SubtitleTrack!=null)state.SubtitleTrack=Trim(req.SubtitleTrack);
+            }
+            var fresh=await ((MediaLibraryService)_libraries).GraphBindingsAsync(user,itemId,ct);
+            if(fresh==null||!fresh.TryGetValue(fileId,out var freshUnit)||freshUnit!=unitId)
+            {_db.ChangeTracker.Clear();return Resp<UserMediaFileState>.Fail("source changed",409);}
+            await _db.SaveChangesAsync(ct);
+            var projected=await GraphStatesAsync(itemId,user.Id,fresh,ct);
+            await tx.CommitAsync(ct);
+            return Resp<UserMediaFileState>.Ok(projected.Single(x=>x.FileId==fileId));
+        }
+        catch(Exception e) when(e is DbUpdateException or System.Data.Common.DbException or InvalidOperationException)
+        {_db.ChangeTracker.Clear();return Resp<UserMediaFileState>.Fail("unit progress conflict",409);}
+    }
     private static UserMediaFileState AddNew(long userId, long itemId, long fileId)
         => new()
         {

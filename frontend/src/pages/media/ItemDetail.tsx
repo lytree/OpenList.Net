@@ -177,6 +177,8 @@ export default defineComponent({
     )
 
     const itemId = computed(() => Number(route.params.id))
+    const libraryScope = computed(() => Number(route.query.library_id) > 0 ? Number(route.query.library_id) : undefined)
+    function selectLibrary(value: string) { closePlayer(true); void router.replace({query:{...route.query,library_id:value || undefined,focus:undefined}}) }
     const { loadTracks, loadDanmaku, subtitleTracks, danmakuItems, clearTracks } = useMediaTracks(itemId)
     let generation = 0
     const completed = new Set<number>()
@@ -187,6 +189,14 @@ export default defineComponent({
      */
     const playback = usePlaybackController({
       loggedIn: () => user.isLogin,
+      onUnitState: next=>{
+        if(next.item_id!==itemId.value)return
+        for(const file of files.value.filter(f=>f.unit_id===next.unit_id)){
+          const prior=fileStates.value[file.id]
+          fileStates.value[file.id]={...next,file_id:file.id,audio_track:file.id===next.file_id?next.audio_track:prior?.audio_track,subtitle_track:file.id===next.file_id?next.subtitle_track:prior?.subtitle_track}
+        }
+      },
+      onUnitConflict: ()=>toast.error(t("media.graph_progress_conflict")),
       onState: (id, next) => {
         if (id === itemId.value && next) state.value = next
       },
@@ -328,15 +338,15 @@ export default defineComponent({
       try {
         // 游客没有个人状态：`/media/items/{id}/state` 需要登录，跟着发只会拿到 401、
         // 被全局 401 处理踢回登录页 —— 所以游客只取公开的两份数据。
-        const [itemResp, filesResp] = await Promise.all([mediaGetItem(itemId.value), mediaListItemFiles(itemId.value)])
+        const [itemResp, filesResp] = await Promise.all([mediaGetItem(itemId.value, libraryScope.value), mediaListItemFiles(itemId.value, libraryScope.value)])
         if (ticket !== generation) return
         item.value = itemResp.code === 200 ? itemResp.data : null
         files.value = filesResp.code === 200 ? (filesResp.data ?? []) : []
         const restricted = mediaTrackPolicy(item.value).restricted
         const [stateResp, tagsResp, fileStatesResp, missingResp] = await Promise.all([
-          user.isLogin ? mediaGetState(itemId.value) : Promise.resolve(null),
+          user.isLogin ? mediaGetState(itemId.value, libraryScope.value) : Promise.resolve(null),
           restricted ? Promise.resolve(null) : mediaGetItemTags(itemId.value),
-          user.isLogin ? mediaListItemFileStates(itemId.value) : Promise.resolve(null),
+          user.isLogin ? mediaListItemFileStates(itemId.value, libraryScope.value) : Promise.resolve(null),
           restricted ? Promise.resolve(null) : mediaMissingFiles(itemId.value),
         ])
         if (ticket !== generation) return
@@ -376,7 +386,7 @@ export default defineComponent({
 
     onMounted(load)
     watch(() => user.token, () => { if (mediaTrackPolicy(item.value).restricted) closePlayer(true) })
-    watch(itemId, () => {
+    watch([itemId, libraryScope], () => {
       overviewExpanded.value = false
       versions.value = {}
       season.value = ""
@@ -399,7 +409,7 @@ export default defineComponent({
     const playerPoster = computed(() => {
       const current = item.value
       if (!current || current.additional_read_only && current.poster_available !== true) return ""
-      if (showArtwork(current)) return mediaImageLink(current.id)
+      if (showArtwork(current)) return mediaImageLink(current.id, "poster", libraryScope.value)
       // A protected availability flag is authoritative; do not fall back to a raw file thumbnail.
       if (mediaTrackPolicy(current).restricted || current.poster_available !== undefined) return ""
       if (!playing.value || !settings.getBool("thumb_enable")) return ""
@@ -438,7 +448,7 @@ export default defineComponent({
     async function freshPlayable(file: MediaFile, ticket: number): Promise<MediaItem | null> {
       const previous = item.value
       const id = itemId.value
-      const [meta, current] = await Promise.all([mediaGetItem(id), mediaListItemFiles(id)]).catch(() => [null, null] as const)
+      const [meta, current] = await Promise.all([mediaGetItem(id, libraryScope.value), mediaListItemFiles(id, libraryScope.value)]).catch(() => [null, null] as const)
       if (ticket !== generation || id !== itemId.value) return null
       const latest = meta?.code === 200 ? meta.data : null
       if (!latest || latest.id !== id || current?.code !== 200 ||
@@ -463,18 +473,18 @@ export default defineComponent({
       const policy = mediaTrackPolicy(latest)
       if (policy.restricted) {
         playing.value = file
-        playerSrc.value = mediaItemStreamLink(itemId.value, file.path, user.isLogin)
+        playerSrc.value = mediaItemStreamLink(itemId.value, file.path, user.isLogin, libraryScope.value)
         playingSign.value = ""
         startAt.value = resumeAt ?? resumeAtFor(file)
         playback.start({ itemId: itemId.value, fileId: file.id, startAt: startAt.value,
-          title: latest.title, path: file.path })
+          title: latest.title, path: file.path, libraryId: libraryScope.value, unitId: file.unit_id, unitRevision: fileStates.value[file.id]?.unit_revision ?? 0 })
         loadTracks(file, policy)
         return
       }
       // 游客没有登录态，`fs/get` 会 401；改走媒体域自己的代理端点（公开库才可见）。
       if (!user.isLogin) {
         playing.value = file
-        playerSrc.value = mediaItemStreamLink(itemId.value, file.path)
+        playerSrc.value = mediaItemStreamLink(itemId.value, file.path, false, libraryScope.value)
         playingSign.value = ""
         startAt.value = resumeAt ?? 0
         playback.start({
@@ -542,7 +552,7 @@ export default defineComponent({
 
     function onCompleted() {
       playback.complete()
-      if (user.isLogin && files.value.every(file => completed.has(file.id))) {
+      if (user.isLogin && !item.value?.graph_managed && files.value.every(file => completed.has(file.id))) {
         const id = itemId.value
         void mediaUpdateState(id, { watched: true, progress_seconds: 0 }).then(resp => {
           if (id === itemId.value && resp.code === 200 && resp.data) state.value = resp.data
@@ -588,7 +598,7 @@ export default defineComponent({
       const policy = mediaTrackPolicy(latest)
       if (policy.restricted) {
         startAt.value = Math.max(0, Math.floor(seconds))
-        playerSrc.value = mediaItemStreamLink(itemId.value, file.path, user.isLogin)
+        playerSrc.value = mediaItemStreamLink(itemId.value, file.path, user.isLogin, libraryScope.value)
         playingSign.value = ""
         loadTracks(file, policy)
         return true
@@ -701,11 +711,11 @@ export default defineComponent({
     // ---- 状态开关 ----------------------------------------------------------
 
     async function patchState(patch: Parameters<typeof mediaUpdateState>[1]) {
-      const resp = await mediaUpdateState(itemId.value, patch)
+      const resp = await mediaUpdateState(itemId.value, patch, libraryScope.value)
       if (resp.code === 200 && patch.watched !== undefined) {
         completed.clear()
         if (patch.watched) for (const f of files.value) completed.add(f.id)
-        const result = await mediaListItemFileStates(itemId.value)
+        const result = await mediaListItemFileStates(itemId.value, libraryScope.value)
         if (result.code === 200) fileStates.value = Object.fromEntries(result.data.map(f => [f.file_id, f]))
       }
       if (resp.code === 200 && resp.data) state.value = resp.data
@@ -997,7 +1007,7 @@ export default defineComponent({
             {showArtwork(current, "backdrop") || showArtwork(current) ? (
               <img
                 class="ol-media-backdrop"
-                src={mediaImageLink(current.id, showArtwork(current, "backdrop") ? "backdrop" : "poster")}
+                src={mediaImageLink(current.id, showArtwork(current, "backdrop") ? "backdrop" : "poster", libraryScope.value)}
                 onError={e => {
                   const failedKind = new URL((e.currentTarget as HTMLImageElement).src, location.origin).searchParams.get("kind")
                   artworkFailed(current, failedKind === "backdrop" ? "backdrop" : "poster")
@@ -1007,7 +1017,7 @@ export default defineComponent({
             ) : null}
             <div class="ol-media-detail-info">
               {showArtwork(current) ? (
-                <img class="ol-media-detail-poster" src={mediaImageLink(current.id)} alt={current.title}
+                <img class="ol-media-detail-poster" src={mediaImageLink(current.id, "poster", libraryScope.value)} alt={current.title}
                   onError={() => artworkFailed(current, "poster")} />
               ) : <div class="ol-media-detail-poster ol-mist-poster-fallback"><UiIcon><VideoCamera /></UiIcon></div>}
               <div class="ol-media-detail-meta">
@@ -1199,6 +1209,10 @@ export default defineComponent({
           <div class="ol-media-detail-files" ref={detailFiles} tabindex={-1}>
             <div class="ol-media-section-title">
               {t("media.files")} <span class="ol-media-section-count">{groups.value.length}</span>
+              {current.graph_managed && <select class="ol-version-select" aria-label={t("media.graph_library_scope")} data-graph-library-scope value={libraryScope.value ?? ""} onChange={e=>selectLibrary((e.target as HTMLSelectElement).value)}>
+                <option value="">{t("media.graph_all_permitted_libraries")}</option>
+                {(current.graph_libraries??[]).map(lib=><option value={lib.id} key={lib.id}>{lib.name}</option>)}
+              </select>}
             </div>
             {seasons.value.length > 1 && (
               <div class="ol-media-facet-row">
@@ -1287,14 +1301,14 @@ export default defineComponent({
                       onChange={event => { versions.value[key] = Number((event.target as HTMLSelectElement).value) }}>
                       {options.map(option => (
                         <option key={option.id} value={option.id}>
-                          {episodeLabel(option)} · {option.resolution || humanSize(option.size)}
+                          {option.version_label ? option.version_label + " · " : ""}{episodeLabel(option)} · {option.resolution || humanSize(option.size)}
                         </option>
                       ))}
                     </select>
                   ) : <span class="ol-media-file-name" title={file.path}>
-                    {episodeLabel(file)}
+                    {file.version_label ? file.version_label + " · " : ""}{episodeLabel(file)}
                   </span>}
-                  {user.isLogin && <UiButton size="small" {...{ title: t("media.flow.locate") }} aria-label={t("media.flow.locate")} onClick={() => void router.push({
+                  {user.isLogin && !current.graph_managed && <UiButton size="small" {...{ title: t("media.flow.locate") }} aria-label={t("media.flow.locate")} onClick={() => void router.push({
                     name: "files", query: { path: pathDir(file.path), focus: file.path },
                   })}><UiIcon><FolderOpened /></UiIcon></UiButton>}
                   <span class="ol-media-file-meta">
