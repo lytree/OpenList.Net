@@ -417,3 +417,7 @@ S1 前置补验：真实独立 PG3/3，RC23514/RR40001双向竞争终态通过�
 ### S1 手工元数据编辑与历史、S1/S2 offline 作用域（2027-01-01）
 
 初始人工字段归属、隔离手工 preview/confirm/history、版本与不变收据、真实初始作品历史；S1/S2 非 offline 与 profile revision 检查。Windows Release 0 错误、实际合成 S1 两项/S2 两项共4/4；代码 386fd82。管理界面接入待后续，独立 provider/图片和 S3 正式源未开放，最终综合回归另行。[实施记录](standalone-work-manual-edit-s1.md)。
+
+### S1 独立作品人工编辑及历史管理界面（2027-01-01）
+
+在已有无文件作品面板补人工编辑及历史，独立 capability 默认关闭/旧服务器不显示、未知确认只按原请求重放、隔离四字段与来源权限。精确代码 1ae6541，Vue 定向7/7、TS 通过，真实合成 S1 API 2/2，Release 0错误。未真实 Edge/全量或正式开启。独立 provider/图像及 S2 普通用户新前端仍未开发，S3 不在本期。[实施记录](standalone-work-manual-ui-s1.md)。
