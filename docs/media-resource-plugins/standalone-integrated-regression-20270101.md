@@ -1,0 +1,48 @@
+# OpenList.Net 已实现能力统一验收（2027-01-01，进行中）
+
+范围：用户已选择先验收现有已实现功能，另开专项。A1/A2/B 的真实独立 provider、持久 ledger、独立 BLOB（以及普通用户对象 ACL）与 S3 真片源不纳入本轮，不作测试通过声明。禁止正式5244、真实用户/媒体、外部 provider、正式权限、旧问题涉及的播放/HLS路径。所有数据必须是本轮独立合成夹具，无发布或合并主分支。
+
+## 冻结与综合候选
+
+- 冻结独立实现 68420d14fdd370a0594b6d4d674dd4e19c04a784 / tree fc6064b02deb064293159d62e9ad456f11540490；已推主分支 f2b14dfc9676029120a84f2693f51c04f9e2a6f3 并非其祖先；共同祖先 a6b72ac6cde5f9f634212004118312a9cbf771d6。
+- 经批准在原独立工作树正常合并，两父不变的综合候选 78e9c02ee9294f02667382448de20047b1b59c50 / tree 96607090506956aea13de16a7a5a438577b3b278。唯一05文档追加冲突保全两段；18主独有文件、102独立独有文件逐项 index vs 对应父提交 blob 对比，120/120完全一致；PrimaryMetadataService 两侧 SourceCatalog 与普通 DirectoryWork authority 均保留，PrimaryMetadataApiTests 两侧 source catalogue 与独立worker保护均保留。独立普通列表、文件/播放、真实权限与默认 gate 不变；main 仍为 f2b14df，未推送。
+- 原 Windows 默认 autocrlf=true 的 archive 1769/1774 个 blob 改为 CRLF；云重建 tree 不等于候选，因此没有用于任何验收。重新明确 git -c core.autocrlf=false archive；大小6202520B、SHA256 9575F62AD03E6852E70EBB213136850A5C6E24B8FFDBDC1C7E89AF0E8BBABBFA，Library libfile_fde3_f-95915cdaca908191962407a260bbd32a_3ff19058bffc8191853cb2dd5fdfac3b。Windows git ls-tree blob/mode manifest 191053B SHA256 161460B42CF6B0F56EFDE323956A6B69EAC2715C15945FA6329B4632727E0B15，Library libfile_fde3_f-1d1d67660bdc8191b6e615006e9ab9dd_3ff19058bffc8191853cb2dd5fdfac3b。云逐个 1774/1774 blob+mode一致，CRC/commit注释一致，重建 Git tree 精确96607090506956aea13de16a7a5a438577b3b278。
+- QA-only 增补 a7f9349a4f3e59648bb8a90d5cab3536b234c9c5 / tree af26f5fb70e0941934a7646bcbc28bb16014a7e6，只有新 tests/OpenList.Tests/StandaloneFullEdgeRegressionTests.cs 和 frontend/scripts/verify-standalone-full-edge.mjs。验证传输SHA；MJS node --check 成功，尚未编译或真实运行。产品冻结源仍 exact 78e9c02。
+
+## 实际完成：云真实 PostgreSQL
+
+云独立 Debian13 x64 scratch，官方 SDK10.0.405 metadata SHA512 校验及 Debian trixie InRelease 三有效签名、SHA256 Packages.xz、PG17.12三个deb SHA256/size核对；仅 scratch提取，未系统安装。官方 NuGet 单源 restore，首次无详细异常退出，明确 scratch TMPDIR/cache 后成功0错/0警告（3:05.92）。Release 单 worker 无restore编译0错/77既有警告（68.22s），精确业务树。首次 PG 实例 initdb成功且高位loopback绑定，但 Unix domain socket 操作不允许，退出且 port connect111；未开始验收。经批准使用仅 loopback TCP、禁用 Unix socket 的新实例，SCRAM、新高位50878、7个专用空QA库，schema fixture 另独立临时 schema。真实 server version、listen_addresses=127.0.0.1、unix_socket_directories为空均确认。
+
+| 真实 PG 定向 | 通过 | 覆盖 |
+| --- | ---: | --- |
+| StandaloneWorkOriginFoundationTests | 8/8 | 真实双 provider schema 的 PG 迁移、旧库adoption和失败关闭、Up/Down/Up |
+| StandaloneWorkNoFileSchemaTests | 3/3 | 真迁移、目录历史/孤儿、无文件触发器RC/RR、同版备份/拒绝坏结构 |
+| StandaloneWorkSchemaRehearsalTests/Postgres_provider... | 1/1 | 真实 PG 原历史3行/11依赖的 nullable shape 验证，不只是 generated SQL |
+| PrimaryMetadataApiTests/Real_relational_provider... | 1/1 | 普通 work metadata revision / synthetic provider / 真实 PG |
+| ResourceWorkGraphTests 三个 backup 指定项 | 3/3 | graph 备份键/证据、普通 primary metadata bytes 与 pending、reader grant不得借旧备份复活 |
+| 合计 | **16/16** | 0失败、0跳过，合成数据，无真实网络provider |
+
+成功完成后 pg_ctl stop，postmaster.pid不存在，重新验证127.0.0.1:50878 connect=111。原始DB、口令未上传。证据 ZIP43733B SHA256 97E689D2814B774CCD46214EBA31BEB5130DB43DA2CA2D147F244189DE221317 / Library libfile_fde3_f-4c0a92bf204c8191bd93c2887f79ef89_3ff19058bffc8191853cb2dd5fdfac3b。含首轮 socket 起服失败/关停、官方版本及包完整性、恢复/编译、7组真实测试日志与 DDL/恢复结果、后续关服；不含密码或数据库。当前只是实际 PG schema/guard/普通<->独立边界及备份项目完成，S1/S2 Kestrel 真实 PG业务API仍未验证。
+
+## Windows 待执行：一次独立构建、选择性普通及已实现全范围回归
+
+需根协调独占重型窗口，避免与其他项目同时运行造成OOM。预计完整前端2–4分钟加一次Vite构建；后端Release约1.5分钟、多个真实SQLite类按单worker约10–20分钟（取决fixture），Edge三个脚本约3–8分钟，如资源异常立即中止，不缓存旧成功当本轮结果。Vite实际输出隔离 frontend/ 目录（不是dist/），测试必须显式 OpenList__DistDir 指向本工作树的 frontend 绝对路径，绝不使用Vite dev默认5244代理。
+
+| 验收 | 实际命令/范围 | 当前状态 |
+| --- | --- | --- |
+| 前端全部已实现业务回归 | 在独立frontend内 pnpm exec vitest run --maxWorkers 1；再 pnpm typecheck；pnpm build；记录实际文件/测试/跳过数 | 未运行 |
+| 后端窄范围一次编译 | dotnet build tests/OpenList.Tests/OpenList.Tests.csproj -c Release --no-restore -m:1 -p:UseSharedCompilation=false -p:BuildInParallel=false -p:RunAnalyzers=false | 云exact产品已成功；Windows+QA-only未运行 |
+| SQLite真实Schema和S0/S1/S2 | 单worker TUnit依次过滤 StandaloneWorkOriginFoundationTests、StandaloneWorkSchemaRehearsalTests、StandaloneWorkNoFileSchemaTests、StandaloneWorkManagementApiTests（真实Edge另计）、StandaloneManualMetadataApiTests、StandaloneMetadataApiTests、StandaloneProviderCandidateFieldsTests | 未运行 |
+| 普通消费者保护 | DirectoryWorkProcessingTests、DirectoryReadCompatibilityTests、DirectoryManagementCompatibilityTests、DirectoryBackupDeleteCompatibilityTests、MediaRootCanonicalTests、MediaManagementMigrationApiTests、MediaScanProtectionTests、MediaLibraryPrivacyTests、SeriesFolderTests、MediaCleanupTests；先核查各类只用synthetic，排除先前拒绝的source/HLS | 未运行 |
+| 旧普通metadata、worker、Graph及backup | PrimaryMetadataApiTests（Edge另计）、OfficialPrimaryMetadataResolverTests（官方synthetic transport）、ResourceWorkGraphTests、FullBackupTests、SchemaAdoptionTests、MediaRootDraftTests；拒绝任何真实provider/正式库。确认实际旧file association/source catalog UI已在综合树 | 未运行 |
+| 真实Edge旧普通primary及S1创建 | 设置各opt-in script env为本树 frontend/scripts/verify-primary-metadata.mjs、verify-standalone-work-management.mjs；实际启动合成Kestrel并通过同源实际API/截图，测试方法必须有真实 PASS marker；不传正式token或端口 | 未运行 |
+| 真实Edge S1手工历史/S2面板 | 新测试 env OPENLIST_STANDALONE_FULL_EDGE_SCRIPT 指向 verify-standalone-full-edge.mjs；临时SQLite、指定合成admin/两合成普通账号、真实本地现有创建/人工preview-confirm/history及exact ACL API；只做一次人工修改、老grant失效、明确synthetic revoke/regrant、4组深浅及桌面窄屏、另一同库无work授权账号无面板、再撤销立即清空；阻断所有页面外源、无图片/source路径、无实际账号；最终DB确认无source和未增加资源。截图/summary，不保留 token | MJS语法通过，未编译/真实Edge |
+| 完整回归判定 | 明确剔除 opt-in env未配置而提前return的测试，不能计入真实Edge；WindowsPG design-only不重复计算实际PG测试 | 待验收 |
+
+TUnit执行格式 dotnet tests/OpenList.Tests/bin/Release/net10.0/OpenList.Tests.dll --treenode-filter '/*/*/<Class>/<Test或*>' --maximum-parallel-tests 1，实际已启用的浏览器脚本与无浏览器回归分开计数。此前各阶段窄验证不是当前综合候选Windows全套。产品缺陷才修复、单独证据，由最终用户另行决定合并/发布。
+
+## 尚缺：S1/S2 实际业务API的 PostgreSQL fixture 最小方案（未实现）
+
+现有 TestWebAppFactory 在 ConfigureWebHost 设置随机临时 SQLite DBFile 和FTP/SFTP关闭，Program 先读取环境 appConfig，再选 database Type/Host/Port/User/Password/Name，因此 generic OPENLIST_TEST_EMPTY_POSTGRES 或 foundation专用连接变量无法将真实 Kestrel 业务 API 切换到PG；仅当前 schema/guard/ordinary/backup通过不代表S1/S2 API PG。
+建议下一轮新增仅测试项目的 opt-in 独立 PostgreSQL fixture，不改变正式 Program/服务/权限/默认gate：专用 OPENLIST_STANDALONE_API_QA_POSTGRES 只接受 exact localhost127.0.0.1、49152–65535、唯一新DB/role前缀standalone_qa_、无 arbitrary SearchPath、数据库创建者明确、先验空public/schema和 pg server_addr/port/database；每个真实Kestrel测试实例由外置launcher单独新空DB，不共用正式配置。单worker独立运行进程、snapshot环境变量并 finally 恢复，测试host的 DBFile仍是随机临时文件以隔离日志/存储，PG Type/Host/Port/Name/User/Password 仅设置在这一测试进程并从不记录密码、初始化后由 DI provider name/数据库实况再次断言真正PG。整个 host 退出后 launcher关服、角色/库仅在该临时cluster内部，无真实媒体、网络、用户、授权。
+最小合成业务链沿用现有 S1/S2真实API：新建两个同名独立NULL作品与旧普通目录隔离，明确manual preview/confirm/history及版本/重复请求，当前合成reader无库grant/仅库grant/明确work grant、错账号/跨库和旧item/root/profile grant失效，无file/unit/source；加PG现有backup guard对当前回执/历史与旧grant恢复不复活的确证。另行批准fixture设计与实际运行后才可标记真实 S1/S2业务API PG完成，目前不注册或改变任何产品业务权限。

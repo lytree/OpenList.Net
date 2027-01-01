@@ -460,3 +460,7 @@ S1 前置补验：真实独立 PG3/3，RC23514/RR40001双向竞争终态通过�
 ### S1 普通 metadata worker 候选轮转防护补批（2027-01-01）
 
 原候选10刷新位可被后续才拒绝的 standalone 占满；本次在200轮转候选前按明确 DirectoryWork origin 排除，不扩大旧 provider/authority/同步/源权限。源码5afc830；隔离 SQLite/Kestrel 新旧2项 worker 2/2：12个先到 standalone 不占位，普通零文件目录首轮正常 fake provider 刷新、第二轮冷却，standalone 无 operation/revision/asset/file 变化。初轮夹具编译错误修正后 test project Release 0错误；未跑全量回归。SW-05真实 provider/BLOB仍需独立决策 A1/A2/B、S3另行设计。[实施记录](standalone-worker-origin-protection.md)
+
+### 2027-01-01 已实现功能统一回归（进行中）
+
+冻结独立68420d与已推main f2b14df共同祖先a6b72ac，独立综合候选78e9c02/tree96607090，两侧120/120独有文件保持、唯一05追加冲突保全；未改主分支。官方云SDK/PG17.12校验、精确1774blob+mode、Release0错、实际PG16/16并确认关服务。QA-only新增独立Edge真实历史/用户面板夹具a7f9349，仅MJS语法检查，Windows统一回归、真实Edge及S1/S2实际PG业务API仍待验。A1/A2/B与S3另行专项，不计入验收。[完整验收范围、实际证据、待测矩阵、PG fixture最小方案](standalone-integrated-regression-20270101.md)
