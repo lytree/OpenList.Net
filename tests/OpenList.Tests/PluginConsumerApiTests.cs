@@ -107,6 +107,11 @@ public class PluginConsumerApiTests
                 await Assert.That(option.GetProperty("episode").GetInt32()).IsEqualTo(3);
                 return option.GetProperty("ticket").GetString()!;
             }
+            // Library query scope is part of the selected file grant even in the compatibility path.
+            var scopedResponse=await Read(await client.GetAsync(search+"&library_id=1"));
+            await Assert.That(scopedResponse.GetProperty("code").GetInt32()).IsEqualTo(200);
+            var scopedTicket=scopedResponse.GetProperty("data")[0].GetProperty("ticket").GetString()!;
+            await Assert.That((await Read(await client.PostAsJsonAsync(verify+"?library_id=2",new{fileId,ticket=scopedTicket}))).GetProperty("code").GetInt32()).IsEqualTo(409);
             var ticket=await Ticket();
             var foreign=await Read(await other.PostAsJsonAsync(verify,new{fileId,ticket}));
             await Assert.That(foreign.GetProperty("code").GetInt32()).IsEqualTo(404);

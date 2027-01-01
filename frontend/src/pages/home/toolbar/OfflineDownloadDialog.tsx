@@ -1,4 +1,4 @@
-import { computed, defineComponent, ref, watch } from "vue"
+import { computed, defineComponent, onUnmounted, ref, watch } from "vue"
 import {
   UiAlert,
   UiButton,
@@ -20,6 +20,7 @@ import { localThunderLink } from "~/utils/link"
 import { DeletePolicy, fetchOfflineDownloadTools, fsAddOfflineDownload, checkOfflineDownload, type OfflineCheck } from "~/api/fs"
 
 import { pluginDownloadAvailable, pluginDownloadSubmit } from "~/api/tasks"
+import { getToken } from "~/api/client"
 const PLUGIN = "plugin-download"
 const LOCAL = "local-thunder"
 const POLICIES: { value: DeletePolicy; label: string }[] = [
@@ -81,6 +82,7 @@ export default defineComponent({
     )
 
     let available: string[] = []
+    let toolsGeneration = 0
     function chooseTool() {
       if (selected) return
       const qbit = available.find(name => /^(qbit|qbittorrent)$/i.test(name))
@@ -93,24 +95,37 @@ export default defineComponent({
     watch(urls, chooseTool)
 
     async function loadTools() {
+      const generation = ++toolsGeneration
+      const token = getToken()
+      const current = () => props.visible && generation === toolsGeneration && token === getToken()
       loading.value = true
+      // The existing downloader choice and readiness never wait on the optional plugin probe.
+      const pluginReady = token ? pluginDownloadAvailable().catch(() => null) : null
       try {
         const resp = await fetchOfflineDownloadTools().catch(() => null)
+        if (!current()) return
         available = resp?.code === 200 ? (resp.data ?? []) : []
-        const pluginReady = await pluginDownloadAvailable().catch(() => null)
         tools.value = [...new Set(["qBittorrent", LOCAL, ...available, "aria2", "Transmission", "Thunder"])]
-        if (pluginReady?.code === 200 && pluginReady.data) tools.value.push(PLUGIN)
         chooseTool()
-
       } finally {
-        loading.value = false
+        if (current()) loading.value = false
       }
+      if (pluginReady) void pluginReady.then(result => {
+        if (current() && result?.code === 200 && result.data && !tools.value.includes(PLUGIN)) tools.value.push(PLUGIN)
+      })
     }
+
+    watch(getToken, () => {
+      toolsGeneration++
+      tools.value = tools.value.filter(name => name !== PLUGIN)
+      if (plugin.value) { selected = false; chooseTool() }
+      if (props.visible) void loadTools()
+    })
 
     watch(
       () => props.visible,
       (open) => {
-        if (!open) return
+        if (!open) { toolsGeneration++; loading.value = false; return }
         selected = false
         available = []
         tool.value = ""
@@ -121,6 +136,7 @@ export default defineComponent({
       { immediate: true },
     )
 
+    onUnmounted(() => { toolsGeneration++ })
     function close() {
       emit("update:visible", false)
     }
@@ -150,7 +166,9 @@ export default defineComponent({
         if (urls.value.length !== 1) { toast.warning("插件下载一次仅接受一条链接"); return }
         busy.value = true
         try {
+          const token = getToken()
           const resp = await pluginDownloadSubmit(urls.value[0])
+          if (token !== getToken()) return
           if (resp.code !== 200) { toast.error(resp.message || "提交失败"); return }
           toast.success("已提交插件下载候选；不会写入当前目录")
           emit("done"); close()

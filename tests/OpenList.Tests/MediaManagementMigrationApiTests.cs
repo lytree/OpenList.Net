@@ -353,7 +353,7 @@ public class MediaManagementMigrationApiTests
             ("/api/media/manage/works/{id:long}/sync/target", "POST"),
             ("/api/media/manage/sync/{id:guid}/resolve", "POST"),
         };
-        var readerGrantRoutes = new (string Path, string Method)[] { ("/api/media/manage/resource-graph/reader-grants", "GET"), ("/api/media/manage/resource-graph/reader-grants", "POST") };
+        var readerGrantRoutes = new (string Path, string Method)[] { ("/api/media/manage/resource-graph/reader-grants/", "GET"), ("/api/media/manage/resource-graph/reader-grants/", "POST") };
         foreach (var expected in primaryRoutes.Concat(readerGrantRoutes))
             await Assert.That(canonical.Count(e => e.Path == expected.Path && e.Method == expected.Method)).IsEqualTo(1);
         if (jellyfinRegistered)

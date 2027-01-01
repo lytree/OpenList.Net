@@ -1454,7 +1454,7 @@ export default defineComponent({
                         {t("media.search")}
                       </UiButton>
                     </div>
-                    <PluginSubtitlePanel itemId={itemId.value} files={files.value} language={subtitleLang.value} active={subtitleDialog.value} selectedFileId={playing.value?.id ?? 0} />
+                    <PluginSubtitlePanel itemId={itemId.value} libraryId={libraryScope.value ?? 0} files={files.value} language={subtitleLang.value} active={subtitleDialog.value} selectedFileId={playing.value?.id ?? 0} />
                     {subtitleCandidates.value.length === 0 ? (
                       subtitleSearched.value && !subtitleLoading.value ? (
                         <UiEmpty description={t("media.subtitle_empty")} />

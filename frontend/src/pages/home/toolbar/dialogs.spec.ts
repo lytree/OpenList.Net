@@ -2,6 +2,9 @@ import { describe, expect, it, vi } from "vitest"
 import { flushPromises, mount } from "@vue/test-utils"
 import { nextTick } from "vue"
 import type { Component } from "vue"
+import { setToken } from "~/api/client"
+const plugin = vi.hoisted(() => ({ available: vi.fn() }))
+vi.mock("~/api/tasks", () => ({ pluginDownloadAvailable: plugin.available, pluginDownloadSubmit: vi.fn() }))
 
 /**
  * 工具栏弹窗的迁移基线（ElDialog → UiDialog 组合）。
@@ -81,6 +84,28 @@ describe("工具栏弹窗", () => {
     }
   })
 
+  it("keeps existing qBittorrent selection responsive while a plugin availability request is pending", async () => {
+    let resolve!: (value: unknown) => void
+    plugin.available.mockReset().mockReturnValueOnce(new Promise(ok => { resolve = ok }))
+    setToken("synthetic-session")
+    vi.mocked(fetchOfflineDownloadTools).mockResolvedValueOnce({ code: 200, message: "", data: ["SimpleHttp", "qBittorrent"] })
+    const wrapper = mount(OfflineDownloadDialog, {
+      props: { visible: true, dir: "/target", initialUrls: ["magnet:?xt=urn:btih:abc"] },
+      attachTo: document.body,
+    })
+    try {
+      await flushPromises()
+      expect(plugin.available).toHaveBeenCalledTimes(1)
+      expect(checkOfflineDownload).toHaveBeenLastCalledWith("qBittorrent", "/target")
+      await wrapper.setProps({ visible: false })
+      resolve({ code: 200, data: true })
+      await flushPromises()
+      expect(checkOfflineDownload).toHaveBeenLastCalledWith("qBittorrent", "/target")
+    } finally {
+      wrapper.unmount()
+      setToken(null)
+    }
+  })
   for (const item of CASES) {
     it(`${item.name} 用 UiDialog 零件拼出卡片`, async () => {
       const wrapper = mount(item.C, { props: item.props, attachTo: document.body })

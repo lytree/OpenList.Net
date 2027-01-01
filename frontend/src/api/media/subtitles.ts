@@ -38,14 +38,14 @@ export interface PluginSubtitleVerification {
 }
 export const mediaPluginSubtitleEnabled = (signal?: AbortSignal) =>
   http.get<boolean>("/media/subtitles/plugin-enabled", { signal }) as Promise<Resp<boolean>>
-export const mediaPluginSubtitleSearch = (itemId: number, fileId: number, language: string, signal?: AbortSignal) =>
+export const mediaPluginSubtitleSearch = (itemId: number, fileId: number, language: string, signal?: AbortSignal, libraryId?: number) =>
   http.get<PluginSubtitleOffer[]>(`/media/items/${itemId}/subtitles/plugin-candidates`, {
-    params: { file_id: fileId, language }, signal,
+    params: { file_id: fileId, language, library_id: libraryId || undefined }, signal,
   }) as Promise<Resp<PluginSubtitleOffer[]>>
-export const mediaPluginSubtitleVerify = (itemId: number, fileId: number, ticket: string, signal?: AbortSignal) =>
+export const mediaPluginSubtitleVerify = (itemId: number, fileId: number, ticket: string, signal?: AbortSignal, libraryId?: number) =>
   http.post<PluginSubtitleVerification>(`/media/items/${itemId}/subtitles/plugin-candidate/verify`, {
     fileId, ticket,
-  }, { signal }) as Promise<Resp<PluginSubtitleVerification>>
+  }, { signal, params: { library_id: libraryId || undefined } }) as Promise<Resp<PluginSubtitleVerification>>
 export interface ItemSubtitleFile {
   path: string
   name: string

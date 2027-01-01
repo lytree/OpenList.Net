@@ -23,7 +23,7 @@ public sealed record PluginSubtitleVerification(string Format,string Language,st
 public sealed class PluginSubtitleWorkflow(OpenListDbContext db,IMediaLibraryService libraries,MountService? mounts,PluginHost host,
     string providerId,string instanceId,string sessionId)
 {
-    private sealed record Selection(long ItemId,long FileId,long ItemRevision,long FileRevision,Guid? UnitId,long UnitRevision,
+    private sealed record Selection(long ItemId,long FileId,long? LibraryScope,long ItemRevision,long FileRevision,Guid? UnitId,long UnitRevision,
         long LinkRevision,string PathDigest,SubtitleSearchRequest Request);
     private sealed record Lease(long Actor,string Session,Selection Selection,string PluginId,string Version,long SettingsRevision,
         string ProviderId,string InstanceId,SdkCandidate Candidate,DateTimeOffset Expires);
@@ -39,6 +39,10 @@ public sealed class PluginSubtitleWorkflow(OpenListDbContext db,IMediaLibrarySer
     {
         if(user.Id<=0 || user.Disabled || !Guid.TryParseExact(sessionId,"N",out _) || itemId<=0 || fileId<=0 ||
            !await db.Users.AsNoTracking().AnyAsync(x=>x.Id==user.Id&&!x.Disabled,ct))return null;
+        // Bind the exact library view as well as the file. A different library scope must not
+        // redeem this ticket even if the same account separately has access in that library.
+        var libraryScope=(libraries as MediaLibraryService)?.GraphLibraryId;
+        if(libraryScope is <=0)return null;
         var item=await db.MediaItems.AsNoTracking().SingleOrDefaultAsync(x=>x.Id==itemId,ct);
         if(item is null || await db.Set<MediaWorkOwnership>().AsNoTracking().AnyAsync(x=>x.ItemId==itemId&&x.Archived,ct) || item.AdditionalReadOnly || db.FilterContentDisplay && db.ContentProtectedLibraries.Contains(item.LibraryId))return null;
         // Existing authorization is authoritative, including graph scope filtering when enabled.
@@ -65,7 +69,7 @@ public sealed class PluginSubtitleWorkflow(OpenListDbContext db,IMediaLibrarySer
         var search=new SubtitleSearchRequest("work:"+itemId,(unit is null?"legacy-file:"+fileId:"unit:"+unit.Id.ToString("N")),
             item.Title,language,season,episode,file.DurationSeconds is >0?TimeSpan.FromSeconds(file.DurationSeconds.Value):null);
         var pathDigest=Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(file.Path)));
-        return new(itemId,fileId,item.Revision,file.Revision,unit?.Id,unit?.Revision??0,link?.Revision??0,pathDigest,search);
+        return new(itemId,fileId,libraryScope,item.Revision,file.Revision,unit?.Id,unit?.Revision??0,link?.Revision??0,pathDigest,search);
     }
 
     private (PluginSubtitleProvider Provider,long Revision)? CurrentProvider()

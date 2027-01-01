@@ -2,6 +2,7 @@ import { computed, defineComponent, onUnmounted, ref, watch, type PropType } fro
 import { UiButton, UiSelect, UiSelectOption, UiTag, toast } from "~/ui"
 import { mediaPluginSubtitleEnabled, mediaPluginSubtitleSearch, mediaPluginSubtitleVerify, type MediaFile, type PluginSubtitleOffer } from "~/api/media"
 import { t } from "~/i18n"
+import { getToken } from "~/api/client"
 
 export default defineComponent({
   name: "PluginSubtitlePanel",
@@ -11,6 +12,7 @@ export default defineComponent({
     language: { type: String, required: true },
     active: { type: Boolean, required: true },
     selectedFileId: { type: Number, default: 0 },
+    libraryId: { type: Number, default: 0 },
   },
   setup(props) {
     const enabled = ref(false), loading = ref(false), searched = ref(false)
@@ -23,29 +25,30 @@ export default defineComponent({
       generation++; activeRequest?.abort(); loading.value = false; applying.value = ""
       candidates.value = []; searched.value = false
     }
-    watch([() => props.active, () => props.itemId], async ([active]) => {
+    watch([() => props.active, () => props.itemId, () => props.libraryId], async ([active]) => {
       reset(); enabled.value = false
       if (!active) return
       selected.value = fileOptions.value.some(f => f.id === props.selectedFileId) ? props.selectedFileId
         : fileOptions.value.length === 1 ? fileOptions.value[0]!.id : 0
-      const seen = generation
+      const seen = generation, token = getToken()
       const request = new AbortController(); activeRequest = request
       try {
         const resp = await mediaPluginSubtitleEnabled(request.signal)
-        if (generation === seen) enabled.value = resp.code === 200 && resp.data === true
+        if (generation === seen && token === getToken()) enabled.value = resp.code === 200 && resp.data === true
       } catch { /* legacy subtitle dialog remains available */ }
     }, { immediate: true })
     watch([() => props.language, selected], () => { if (enabled.value) reset() })
+    watch(getToken, () => { reset(); enabled.value = false; selected.value = 0 }, { flush: "sync" })
     onUnmounted(reset)
 
     async function search() {
       if (!enabled.value || !selected.value || loading.value) return
-      reset(); const seen = generation
+      reset(); const seen = generation, token = getToken()
       const request = new AbortController(); activeRequest = request
       loading.value = true
       try {
-        const resp = await mediaPluginSubtitleSearch(props.itemId, selected.value, props.language, request.signal)
-        if (seen !== generation) return
+        const resp = await mediaPluginSubtitleSearch(props.itemId, selected.value, props.language, request.signal, props.libraryId)
+        if (seen !== generation || token !== getToken()) return
         searched.value = true
         if (resp.code === 200) candidates.value = resp.data ?? []
         else toast.error(resp.message || t("media.subtitle_plugin_unavailable"))
@@ -54,12 +57,12 @@ export default defineComponent({
     }
     async function verify(candidate: PluginSubtitleOffer) {
       if (!selected.value || applying.value) return
-      const seen = generation, fileId = selected.value
+      const seen = generation, token = getToken(), fileId = selected.value
       const request = new AbortController(); activeRequest?.abort(); activeRequest = request
       applying.value = candidate.ticket
       try {
-        const resp = await mediaPluginSubtitleVerify(props.itemId, fileId, candidate.ticket, request.signal)
-        if (seen !== generation) return
+        const resp = await mediaPluginSubtitleVerify(props.itemId, fileId, candidate.ticket, request.signal, props.libraryId)
+        if (seen !== generation || token !== getToken()) return
         candidates.value = candidates.value.filter(c => c.ticket !== candidate.ticket)
         const value = resp.data
         if (resp.code !== 200 || !value?.contentBase64 || value.contentBase64.length > 3 * 1024 * 1024) {

@@ -177,3 +177,10 @@ Windows Release 0 错误；真实管理员随机 Kestrel / Edge 组3/3、资源�
 
 - 完整备份发现并导出授权实体；恢复事务内对每个现有授权/撤销键、允许状态、修订号、操作者和UTC时间核对。遗漏/改写/回退拒绝并回滚。恢复中所有允许项强制禁用并递增修订号，连空目标导入也不授予权限，只保留证据；重新授权须重新使用明确管理员流程。默认实验门依旧关闭。
 - Windows SQLite 实际迁移与备份全组 18/18（含旧归档二次恢复拒绝、空目标导入不复活授权）；跨数据库复用用例 ResourceWorkGraphTests.Reader_Grant_Migration_And_Backup_Rejects_Revision_Rollback_And_Disables_Imported_Allow 支持真实 PostgreSQL 隔离 schema，实际 PG 结果由综合验收另记。
+
+### 4A-3 双库独立证据与综合接收
+
+- 独立 ACL 精确代码 446e2bb（归档 SHA256 5f119be06cc2ad9afee6004b59747a067e6fa6b3d97fe028f99210e70e613833）：Linux SDK10.0.405，真实 PostgreSQL17.12 的 ResourceWorkGraphTests 5/5 + 指定同 ACL 合同重复1/1，SQLite graph 5/5 及 FullBackup2/2，共13次/12独立合同，0失败/跳过；Release 0错误27警告，临时PG随机40857已停止并确认拒绝连接。此项不含真实 Windows NTFS/Edge，仅证明两个数据库和恢复语义。
+- 综合 f569870/64aea49 合入后，保存两库合并模型、主管/ACL两套迁移和备份守卫；管理员授权入口增加显式站点 admin policy，仍需配置指定管理员及 loopback。Windows Release 0错误29警告，综合 ResourceGraphManagementApiTests18/18（不含浏览器 opt-in）、ResourceWorkGraphTests6/6、SchemaAdoptionTests8/8、FullBackupTests18/18。已通过主管源路径/大小/可用性与固定收录相符的新拒绝用例（ae0d799，PrimaryMetadataApiTests9/9）；确认 stale FileId 路径不再构成主管目录写权限。综合实际浏览器及全量补测继续。
+- 综合第一次12组 Windows 回归中 110执行、109通过，唯一失败为新增 reader-grants 组根的路由库存尾斜杠未按真实 EndpointDataSource 记录。修正后精确200条管理路由（含可选配对时202）4/4通过；其余11组共106/106（资源/迁移/备份、SDK、原宿主、实际插件消费者、可信桥、官方驱动、主管API）。
+- 前端首次106文件709/710，仅旧磁力链接自动选择回归失败：可选插件可用性查询阻塞 qBittorrent。改为旧工具先选择、插件可用性只在当前账户和同打开状态异步回填，默认不选插件。字幕插件额外绑定当次库范围，换库兑换409；前端换账号/库即清除，迟到响应不下载原账户候选。对应 TypeScript、下载/字幕组件12/12，实际 PluginConsumerApiTests3/3（含跨库兑换）和读者管理合同4/4通过，最终全量Web重跑及合成实际Edge继续。
