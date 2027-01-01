@@ -7,6 +7,8 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using OpenList.Core.Interfaces;
+using OpenList.Core.Configuration;
+using OpenList.Infrastructure.Backup;
 using OpenList.Core.Models;
 using OpenList.Infrastructure.Data;
 using OpenList.Media.Domain;
@@ -49,24 +51,38 @@ public sealed class PluginDownloadLandingApiTests
         var reviews=await admin.GetFromJsonAsync<JsonElement>(reviewStatusPath);await Assert.That(reviews.GetProperty("data").GetProperty("enabled").GetBoolean()).IsFalse();
         await Assert.That(reviews.GetProperty("data").GetProperty("rows").GetArrayLength()).IsEqualTo(0);
         await Assert.That((await anonymous.GetAsync(reviewStatusPath)).StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
+        const string admission="media/manage/resource-intake/libraries/1/plugin-download/admission";
+        var pending=new{requestId=Guid.NewGuid(),attemptId=Guid.NewGuid()};
+        await Assert.That((await anonymous.PostAsJsonAsync("/api/"+admission+"/preview",pending)).StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
+        await Assert.That(Code(await Api(admin,admission+"/preview",pending))).IsEqualTo(403);
+        await Assert.That(Code(await Api(admin,admission+"/confirm",new{requestId=Guid.NewGuid(),previewId=Guid.NewGuid()}))).IsEqualTo(403);
     }
 
     [Test]
-    [Arguments(false,false,false)]
-    [Arguments(true,false,false)]
-    [Arguments(true,false,true)]
-    [Arguments(true,true,false)]
-    public async Task Exact_Owner_Verified_Stage_Durable_Authorization_No_Transfer_And_Changed_Evidence_Refused(bool executeFixture,bool compete,bool reviewTamper)
+    [Arguments(false,false,false,"none")]
+    [Arguments(true,false,false,"none")]
+    [Arguments(true,false,true,"none")]
+    [Arguments(true,true,false,"none")]
+    [Arguments(true,false,false,"success")]
+    [Arguments(true,false,false,"tamper")]
+    [Arguments(true,false,false,"revoke")]
+    [Arguments(true,false,false,"source_tamper")]
+    [Arguments(false,false,false,"unknown")]
+    [Arguments(true,true,false,"unknown")]
+    public async Task Exact_Owner_Verified_Stage_Durable_Authorization_No_Transfer_And_Changed_Evidence_Refused(bool executeFixture,bool compete,bool reviewTamper,string admissionMode)
     {
         if(!OperatingSystem.IsWindows())return;
         var root=Path.Combine(Path.GetTempPath(),"ol-landing-qa-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);
-        var browserScript=executeFixture?null:Environment.GetEnvironmentVariable("OPENLIST_PLUGIN_LANDING_EDGE_SCRIPT");
-        var reviewScript=executeFixture&&!compete&&!reviewTamper?Environment.GetEnvironmentVariable("OPENLIST_PLUGIN_LANDING_REVIEW_EDGE_SCRIPT"):null;
+        var browserScript=executeFixture||admissionMode!="none"?null:Environment.GetEnvironmentVariable("OPENLIST_PLUGIN_LANDING_EDGE_SCRIPT");
+        var reviewScript=executeFixture&&!compete&&!reviewTamper&&admissionMode=="none"?Environment.GetEnvironmentVariable("OPENLIST_PLUGIN_LANDING_REVIEW_EDGE_SCRIPT"):null;
+        var admissionScript=admissionMode=="success"?Environment.GetEnvironmentVariable("OPENLIST_PLUGIN_LANDING_ADMISSION_EDGE_SCRIPT"):null;
         var oldDist=Environment.GetEnvironmentVariable("OpenList__DistDir");
-        var chosenScript=browserScript??reviewScript;
+        var chosenScript=browserScript??reviewScript??admissionScript;
         if(!string.IsNullOrWhiteSpace(chosenScript)){var dist=Path.GetFullPath(Path.Combine(Path.GetDirectoryName(chosenScript)!,".."));if(!File.Exists(Path.Combine(dist,"index.html")))throw new InvalidOperationException("Build isolated frontend first");Environment.SetEnvironmentVariable("OpenList__DistDir",dist);}
         var oldData=Environment.GetEnvironmentVariable("OpenList__Plugins__DataDirectory");
         var oldPackages=Environment.GetEnvironmentVariable("OpenList__Plugins__PreinstalledDirectory");
+        var oldJellyfin=Environment.GetEnvironmentVariable("OPENLIST_JELLYFIN");
+        if(admissionMode=="success")Environment.SetEnvironmentVariable("OPENLIST_JELLYFIN","1");
         Environment.SetEnvironmentVariable("OpenList__Plugins__DataDirectory",Path.Combine(root,"data"));
         Environment.SetEnvironmentVariable("OpenList__Plugins__PreinstalledDirectory",Path.Combine(root,"packages"));
         try
@@ -74,7 +90,7 @@ public sealed class PluginDownloadLandingApiTests
             await using var seedFactory=new TestWebAppFactory(false,s=>
             {
                 s.Replace(ServiceDescriptor.Singleton(new ResourceGraphRuntime(true)));
-                s.Replace(ServiceDescriptor.Singleton(new PluginLandingRuntime(true)));
+                s.Replace(ServiceDescriptor.Singleton(new PluginLandingRuntime(true,admissionMode!="none")));
             });
             seedFactory.UseKestrel(k=>k.Listen(IPAddress.Loopback,0));
             using var seedAdmin=seedFactory.CreateClient();await Login(seedAdmin);
@@ -217,10 +233,121 @@ public sealed class PluginDownloadLandingApiTests
                 db.Add(new MediaGraphConsumerGrant{UserId=viewerId,LibraryId=library,Allowed=true,Revision=1,ChangedBy=owner,ChangedAt=DateTimeOffset.UtcNow});await db.SaveChangesAsync();
             }
             var viewerDenied=await viewer.GetFromJsonAsync<JsonElement>(reviewStatusPath);await Assert.That(Code(viewerDenied)).IsEqualTo(404);
+            int admissionReceipts=0;Guid recordedResource=Guid.Empty;Guid finalPreview=Guid.Empty,finalRequest=Guid.Empty;
+            if(admissionMode!="none")
+            {
+                var admission=prefix+"/admission";var input=new{requestId=Guid.NewGuid(),attemptId=physicalAttempt};
+                await Assert.That(statusData.GetProperty("candidateAdmissionEnabled").GetBoolean()).IsTrue();
+                await Assert.That(Code(await Api(second,admission+"/preview",input))).IsEqualTo(404);
+                await Assert.That(Code(await Api(viewer,admission+"/preview",input))).IsEqualTo(404);
+                var approved=await Api(admin,admission+"/preview",input);
+                if(expectedQueue==0)await Assert.That(Code(approved)).IsEqualTo(409);
+                else
+                {
+                    await Assert.That(Code(approved)).IsEqualTo(200);finalPreview=approved.GetProperty("data").GetProperty("previewId").GetGuid();
+                    await Assert.That(approved.GetRawText().Contains("fixture.mp4")||approved.GetRawText().Contains(artifact.Sha256!)||approved.GetRawText().Contains(staging)).IsFalse();
+                    await Assert.That(Code(await Api(admin,admission+"/preview",input))).IsEqualTo(200);admissionReceipts=1;
+                    finalRequest=Guid.NewGuid();var confirmInput=new{requestId=finalRequest,previewId=finalPreview};
+                    await Assert.That(Code(await Api(second,admission+"/confirm",confirmInput))).IsEqualTo(404);
+                    await Assert.That(Code(await Api(viewer,admission+"/confirm",confirmInput))).IsEqualTo(404);
+                    byte[] archive=[];
+                    using(var scope=factory.Services.CreateScope())
+                    {
+                        var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+                        await Assert.That(await db.Set<ResourceCatalogEntry>().CountAsync()).IsEqualTo(0);
+                        await Assert.That(await db.Set<ResourceDiscoveryCandidate>().CountAsync()).IsEqualTo(0);
+                        if(admissionMode=="success")
+                        {
+                            using var before=new MemoryStream();await new FullBackupService(db,new DatabaseConfig{Type="sqlite"},new BackupMaintenanceGate()).ExportAsync(before,null);archive=before.ToArray();
+                        }
+                    }
+                    if(admissionMode=="tamper")await factory.WriteFileAsync("landing/fixture.mp4",rival);
+                    if(admissionMode=="revoke")await Grant(false);
+                    if(admissionMode=="source_tamper")await File.WriteAllBytesAsync(staging,rival);
+                    if(admissionMode=="review_receipt_changed")
+                    {
+                        using var scope=factory.Services.CreateScope();var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+                        var pending=await db.Set<ResourceIntakeQueueEntry>().AsNoTracking().SingleAsync();
+                        var ledger=await db.Set<ResourceGraphReceipt>().SingleAsync(x=>x.RequestId==pending.LastRequestId);ledger.Fingerprint=new string('F',64);
+                        bool appendOnly=false;try{await db.SaveChangesAsync();}catch(InvalidOperationException ex)when(ex.Message.Contains("resource graph audit history is append-only",StringComparison.Ordinal)){appendOnly=true;}
+                        await Assert.That(appendOnly).IsTrue();db.ChangeTracker.Clear();
+                        // Simulate out-of-band database corruption only in this isolated temporary SQLite fixture;
+                        // ordinary EF mutation was proved rejected above. No production path or guard is changed.
+                        await Assert.That(db.Database.IsSqlite()).IsTrue();
+                        await Assert.That(await db.Set<ResourceGraphReceipt>().Where(x=>x.RequestId==pending.LastRequestId).ExecuteUpdateAsync(u=>u.SetProperty(x=>x.Fingerprint,new string('F',64)))).IsEqualTo(1);
+                    }
+                    if(!string.IsNullOrWhiteSpace(admissionScript))
+                    {
+                        var ids=await BrowserAsync(admissionScript,admin,taskId);finalPreview=ids.Preview;finalRequest=ids.Request;
+                        confirmInput=new{requestId=finalRequest,previewId=finalPreview};
+                    }
+                    var result=await Api(admin,admission+"/confirm",confirmInput);
+                    if(admissionMode!="success")await Assert.That(Code(result)).IsEqualTo(409);
+                    else
+                    {
+                        await Assert.That(Code(result)).IsEqualTo(200);var r=result.GetProperty("data");recordedResource=r.GetProperty("resourceId").GetGuid();
+                        await Assert.That(r.GetProperty("state").GetString()).IsEqualTo("isolated_resource_candidate");
+                        await Assert.That(r.GetProperty("createdNow").GetBoolean()&&r.GetProperty("currentVerified").GetBoolean()).IsEqualTo(string.IsNullOrWhiteSpace(admissionScript));
+                        await Assert.That(r.GetProperty("replay").GetBoolean()).IsEqualTo(!string.IsNullOrWhiteSpace(admissionScript));
+                        await Assert.That(r.GetProperty("playbackGrant").GetBoolean()||r.GetProperty("workAssociated").GetBoolean()||r.GetProperty("transfer").GetBoolean()).IsFalse();
+                        var replay=await Api(admin,admission+"/confirm",confirmInput);await Assert.That(Code(replay)).IsEqualTo(200);
+                        await Assert.That(replay.GetProperty("data").GetProperty("resourceId").GetGuid()).IsEqualTo(recordedResource);
+                        await Assert.That(replay.GetProperty("data").GetProperty("replay").GetBoolean()).IsTrue();
+                        await Assert.That(replay.GetProperty("data").GetProperty("currentVerified").GetBoolean()).IsFalse();
+                        await Assert.That(Code(await Api(admin,admission+"/confirm",new{previewId=finalPreview,requestId=Guid.NewGuid()}))).IsEqualTo(409);
+                        await Assert.That(Code(await Api(admin,admission+"/preview",new{requestId=Guid.NewGuid(),attemptId=physicalAttempt}))).IsEqualTo(409);
+                        admissionReceipts=string.IsNullOrWhiteSpace(admissionScript)?3:7;
+                        var historical=await admin.GetFromJsonAsync<JsonElement>(reviewStatusPath);var h=historical.GetProperty("data").GetProperty("rows")[0];
+                        await Assert.That(h.GetProperty("state").GetString()).IsEqualTo("isolated_resource_candidate");
+                        await Assert.That(h.GetProperty("isolatedPending").GetBoolean()||h.GetProperty("currentVerified").GetBoolean()).IsFalse();
+                        await Assert.That(h.GetRawText().Contains(recordedResource.ToString())).IsFalse();
+                        using(var scope=factory.Services.CreateScope())
+                        {
+                            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+                            var resource=await db.Set<ResourceCatalogEntry>().SingleAsync();var candidate=await db.Set<ResourceDiscoveryCandidate>().SingleAsync();
+                            await Assert.That(resource.Id).IsEqualTo(recordedResource);await Assert.That(resource.Availability).IsEqualTo("isolated_candidate");
+                            await Assert.That(resource.CurrentPath).IsEqualTo("/test/landing/fixture.mp4");await Assert.That(resource.Size).IsEqualTo((long)bytes.Length);
+                            await Assert.That(candidate.Status).IsEqualTo("isolated_pending");await Assert.That(candidate.ResourceId).IsEqualTo(recordedResource);
+                            await Assert.That(await db.Set<ResourceNativeIdentity>().CountAsync()).IsEqualTo(1);await Assert.That(await db.Set<ResourceLocationHistory>().CountAsync()).IsEqualTo(1);
+                            var row=await db.Set<ResourceIntakeQueueEntry>().AsNoTracking().SingleAsync();await Assert.That(row.Status).IsEqualTo("admitted");
+                            await Assert.That(row.Origin).IsEqualTo("plugin_landing_review");await Assert.That(row.Revision).IsEqualTo(2L);await Assert.That(row.LastRequestId).IsEqualTo(finalRequest);
+                            await Assert.That(await db.MediaItems.CountAsync()).IsEqualTo(0);await Assert.That(await db.MediaFiles.CountAsync()).IsEqualTo(0);
+                            await Assert.That(await db.Set<MediaPlaybackUnit>().CountAsync()).IsEqualTo(0);await Assert.That(await db.Set<MediaFileResourceLink>().CountAsync()).IsEqualTo(0);
+                            await Assert.That(await db.Set<MediaGraphConsumerGrant>().CountAsync()).IsEqualTo(2);
+                            var stored=scope.ServiceProvider.GetRequiredService<OpenList.Infrastructure.Services.MountService>();
+                            await Assert.That(await PluginLandingQuarantine.BlocksPathAsync(db,stored,resource.CurrentPath,default)).IsTrue();
+                            bool refused=false;using var oldArchive=new MemoryStream(archive,false);
+                            try{await new FullBackupService(db,new DatabaseConfig{Type="sqlite"},new BackupMaintenanceGate()).RestoreAsync(oldArchive,null,Path.Combine(root,"synthetic-safety"));}
+                            catch(BackupException ex){refused=ex.Message.Contains("Resource graph restore refused",StringComparison.Ordinal);}
+                            await Assert.That(refused).IsTrue();
+                            await Assert.That(await db.Set<ResourceCatalogEntry>().AsNoTracking().CountAsync()).IsEqualTo(1);
+                        }
+                        var oldItems=await admin.GetFromJsonAsync<JsonElement>($"/api/media/items?library_id={library}&keyword=fixture");
+                        await Assert.That(Code(oldItems)).IsEqualTo(200);await Assert.That(oldItems.GetProperty("data").GetProperty("total").GetInt32()).IsEqualTo(0);
+                        var oldSelection=await Api(admin,$"media/manage/association/libraries/{library}/selection/preview",new{paths=new[]{"/test/landing/fixture.mp4"},filesOnly=true});
+                        await Assert.That(oldSelection.GetProperty("data").GetProperty("rows")[0].GetProperty("reason").GetString()).IsEqualTo("plugin_landing_path_review_required");
+                        var denied=await Api(admin,$"media/manage/association/libraries/{library}/selection/confirm",new{previewId=oldSelection.GetProperty("data").GetProperty("previewId").GetString(),requestId=Guid.NewGuid().ToString("N"),paths=new[]{"/test/landing/fixture.mp4"}});
+                        await Assert.That(Code(denied)).IsEqualTo(409);
+                        var oldLinks=await Api(admin,"media/manage/association/files/links",new{paths=new[]{"/test/landing/fixture.mp4"}});await Assert.That(oldLinks.GetProperty("data").GetArrayLength()).IsEqualTo(0);
+                        using var jelly=factory.CreateClient();using var authReq=new HttpRequestMessage(HttpMethod.Post,"/jellyfin/Users/AuthenticateByName"){Content=JsonContent.Create(new{Username="admin",Pw="admin"})};
+                        authReq.Headers.TryAddWithoutValidation("Authorization","MediaBrowser Client=\"QA\", Device=\"Synthetic\", DeviceId=\"landing-isolation\", Version=\"1\"");
+                        using var jauth=await jelly.SendAsync(authReq);await Assert.That(jauth.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                        var jtoken=(await jauth.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("AccessToken").GetString();jelly.DefaultRequestHeaders.TryAddWithoutValidation("X-Emby-Token",jtoken);
+                        using var jlist=await jelly.GetAsync("/jellyfin/Items?Recursive=true&SearchTerm=fixture");await Assert.That(jlist.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                        await Assert.That((await jlist.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("TotalRecordCount").GetInt32()).IsEqualTo(0);
+                    }
+                    if(admissionMode=="revoke")await Grant(true);
+                    if(admissionMode=="source_tamper")await File.WriteAllBytesAsync(staging,bytes);
+                }
+            }
             await Grant(false);var revoked=await admin.GetFromJsonAsync<JsonElement>(reviewStatusPath);await Assert.That(Code(revoked)).IsEqualTo(200);await Assert.That(revoked.GetProperty("data").GetProperty("rows").GetArrayLength()).IsEqualTo(0);await Grant(true);
             var logout=await admin.GetFromJsonAsync<JsonElement>("/api/auth/logout");await Assert.That(Code(logout)).IsEqualTo(200);
             await Assert.That((await admin.GetAsync(reviewStatusPath)).StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
             await using var restarted=await factory.RestartFixtureAsync();restarted.UseKestrel(k=>k.Listen(IPAddress.Loopback,0));using var againClient=restarted.CreateClient();await Login(againClient);
+            if(recordedResource!=Guid.Empty)
+            {
+                await Assert.That(Code(await Api(againClient,prefix+"/admission/confirm",new{requestId=finalRequest,previewId=finalPreview}))).IsEqualTo(404);
+            }
             using(var scope=restarted.Services.CreateScope())
             {
                 var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();var mounted=scope.ServiceProvider.GetRequiredService<OpenList.Infrastructure.Services.MountService>();
@@ -228,11 +355,11 @@ public sealed class PluginDownloadLandingApiTests
                 var retry=await ResourceGraphManagementEndpoints.BeginLandingTransferIntentAsync(library,request,executeRequest,owner,authorizationSession,db,mounted,maintenance,plugins,TimeProvider.System,default);
                 await Assert.That(retry).IsNotNull();await Assert.That(retry!.Fresh).IsFalse();await Assert.That(retry.State).IsEqualTo(executeFixture?(compete?"transfer_review_required":"landed_verified_review_required"):"attempt_recorded_review_required");
                 await Assert.That(await ResourceGraphManagementEndpoints.BeginLandingTransferIntentAsync(library,request,Guid.NewGuid(),owner,authorizationSession,db,mounted,maintenance,plugins,TimeProvider.System,default)).IsNull();
-                await Assert.That(await db.Set<ResourceGraphReceipt>().CountAsync()).IsEqualTo(receiptCount+(executeFixture?4:3)+reviewReceipts);
-                await Assert.That(await db.Set<ResourceIntakeQueueEntry>().CountAsync()).IsEqualTo(expectedQueue);await Assert.That(await db.MediaItems.CountAsync()).IsEqualTo(0);
+                await Assert.That(await db.Set<ResourceGraphReceipt>().CountAsync()).IsEqualTo(receiptCount+(executeFixture?4:3)+reviewReceipts+admissionReceipts);
+                await Assert.That(await db.Set<ResourceIntakeQueueEntry>().CountAsync()).IsEqualTo(expectedQueue);await Assert.That(await db.Set<ResourceCatalogEntry>().CountAsync()).IsEqualTo(recordedResource==Guid.Empty?0:1);await Assert.That(await db.MediaItems.CountAsync()).IsEqualTo(0);
             }
             await Assert.That(File.Exists(restarted.ResolvePath("landing/fixture.mp4"))).IsEqualTo(executeFixture);
-            if(executeFixture){await Assert.That((await File.ReadAllBytesAsync(restarted.ResolvePath("landing/fixture.mp4"))).SequenceEqual(compete||reviewTamper?rival:bytes)).IsTrue();await Assert.That(File.Exists(restarted.ResolvePath("landing/ol-landing-"+physicalAttempt.ToString("N")+".olpart"))).IsEqualTo(compete);await Assert.That(Code(await Api(againClient,$"media/manage/library/libraries/{library}/scan",new{}))).IsEqualTo(409);}
+            if(executeFixture){await Assert.That((await File.ReadAllBytesAsync(restarted.ResolvePath("landing/fixture.mp4"))).SequenceEqual(compete||reviewTamper||admissionMode=="tamper"?rival:bytes)).IsTrue();await Assert.That(File.Exists(restarted.ResolvePath("landing/ol-landing-"+physicalAttempt.ToString("N")+".olpart"))).IsEqualTo(compete);await Assert.That(Code(await Api(againClient,$"media/manage/library/libraries/{library}/scan",new{}))).IsEqualTo(409);}
             await Assert.That((await File.ReadAllBytesAsync(staging)).SequenceEqual(bytes)).IsTrue();
             if(expectedQueue==1)
             {
@@ -245,11 +372,16 @@ public sealed class PluginDownloadLandingApiTests
         finally
         {
             Environment.SetEnvironmentVariable("OpenList__DistDir",oldDist);
+            Environment.SetEnvironmentVariable("OPENLIST_JELLYFIN",oldJellyfin);
             Environment.SetEnvironmentVariable("OpenList__Plugins__DataDirectory",oldData);
             Environment.SetEnvironmentVariable("OpenList__Plugins__PreinstalledDirectory",oldPackages);
             Directory.Delete(root,true);
         }
     }
+    [Test]
+    public Task Immutable_Review_Ledger_Guard_And_Corrupt_Receipt_Refuse_Admission()=>
+        Exact_Owner_Verified_Stage_Durable_Authorization_No_Transfer_And_Changed_Evidence_Refused(true,false,false,"review_receipt_changed");
+
     private static async Task<(Guid Preview,Guid Request)> BrowserAsync(string script,HttpClient admin,string taskId)
     {
         var address=admin.BaseAddress!;if(!address.IsLoopback||address.Port is 5244 or 8787)throw new InvalidOperationException("isolated loopback required");

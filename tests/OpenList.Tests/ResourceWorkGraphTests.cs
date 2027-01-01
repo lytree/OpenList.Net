@@ -420,6 +420,54 @@ public sealed class ResourceWorkGraphTests
     }
 
     [Test]
+    public async Task Admitted_Isolated_Resource_Candidate_And_Path_Claim_Cannot_Be_Rolled_Back()
+    {
+        // Provider-level backup contract; native/HTTP admission is independently exercised in the Windows fixture.
+        await using var fixture=await Fixture.CreateAsync();byte[] before,after;var request=Guid.NewGuid();var resourceId=Guid.NewGuid();var reviewId=Guid.NewGuid();
+        var claim=new PluginLandingQuarantine.Claim(1,8,Guid.NewGuid(),Guid.NewGuid(),"/qa/landed.mp4",new string('A',64));
+        using(var db=fixture.Open())
+        {
+            await db.Database.MigrateAsync();await DbInitializer.MigrateSchemaAsync(db,db.Database.IsNpgsql(),default);
+            db.Add(new User{Id=1,Username="admin",PasswordHash="synthetic",CreatedAt=Now,UpdatedAt=Now});
+            db.Add(PluginLandingQuarantine.Seal(claim,Now));
+            db.Add(new ResourceGraphReceipt{RequestId=reviewId,ActorId=1,Fingerprint=new string('B',64),ResultJson="""{"Kind":"plugin-landing-review-queued-v1","State":"isolated_pending_review"}""",RecordedAt=Now});
+            var q=new ResourceIntakeQueueEntry{LibraryId=8,StorageId=4,StorageIdentity="fixture",PathDigest="synthetic-path",VirtualPath=claim.TargetPath,ObservationDigest="synthetic-observation",ContextDigest="synthetic-context",Origin="plugin_landing_review",Size=4,ObservationState="unindexed_review",ObservedAt=Now,LastRequestId=reviewId};db.Add(q);await db.SaveChangesAsync();
+            using(var old=new MemoryStream()){await new FullBackupService(db,fixture.Config,new BackupMaintenanceGate()).ExportAsync(old,null);before=old.ToArray();}
+            await using(var tx=await db.Database.BeginTransactionAsync())
+            {
+                db.AddRange(new ResourceCatalogEntry{Id=resourceId,StorageId=4,StorageIdentity="fixture",CurrentPath=claim.TargetPath,ActivePathDigest="synthetic-path",Size=4,Availability="isolated_candidate"},
+                    new ResourceNativeIdentity{ResourceId=resourceId,Driver="Local:NTFS",ScopeDigest=new string('C',64),NativeObjectDigest=new string('D',64)},
+                    new ResourceLocationHistory{ResourceId=resourceId,OperationId=request,CurrentPath=claim.TargetPath,Result="plugin-candidate-admitted",RecordedAt=Now},
+                    new ResourceDiscoveryCandidate{LibraryId=8,ResourceId=resourceId,ScopeDigest="synthetic-context",ObservedRevision=1,Status="isolated_pending"},
+                    new ResourceGraphReceipt{RequestId=request,ActorId=1,Fingerprint=new string('E',64),ResultJson="""{"Kind":"plugin-landing-candidate-admitted-v1","State":"isolated_resource_candidate"}""",RecordedAt=Now});
+                q.Status="admitted";q.Revision++;q.LastRequestId=request;await db.SaveChangesAsync();await tx.CommitAsync();
+            }
+            using(var saved=new MemoryStream()){await new FullBackupService(db,fixture.Config,new BackupMaintenanceGate()).ExportAsync(saved,null);after=saved.ToArray();}
+        }
+        async Task Verify(OpenListDbContext db)
+        {
+            var resource=await db.Set<ResourceCatalogEntry>().AsNoTracking().SingleAsync();await Assert.That(resource.Id).IsEqualTo(resourceId);
+            await Assert.That(resource.Availability).IsEqualTo("isolated_candidate");await Assert.That((await db.Set<ResourceDiscoveryCandidate>().AsNoTracking().SingleAsync()).Status).IsEqualTo("isolated_pending");
+            await Assert.That(await db.Set<ResourceNativeIdentity>().CountAsync()).IsEqualTo(1);await Assert.That(await db.Set<ResourceLocationHistory>().CountAsync()).IsEqualTo(1);
+            var queued=await db.Set<ResourceIntakeQueueEntry>().AsNoTracking().SingleAsync();await Assert.That(queued.Status).IsEqualTo("admitted");await Assert.That(queued.Revision).IsEqualTo(2L);await Assert.That(queued.LastRequestId).IsEqualTo(request);
+            await Assert.That(await db.Set<ResourceGraphReceipt>().CountAsync()).IsEqualTo(3);await Assert.That(await PluginLandingQuarantine.MatchesAsync(db,claim,default)).IsTrue();
+            await Assert.That(await db.MediaFiles.CountAsync()).IsEqualTo(0);await Assert.That(await db.Set<MediaFileResourceLink>().CountAsync()).IsEqualTo(0);
+        }
+        using(var db=fixture.Open())
+        {
+            using var old=new MemoryStream(before,false);bool refused=false;
+            try{await new FullBackupService(db,fixture.Config,new BackupMaintenanceGate()).RestoreAsync(old,null,null);}
+            catch(BackupException ex){refused=ex.Message.Contains("Resource graph restore refused",StringComparison.Ordinal);}
+            await Assert.That(refused).IsTrue();await Verify(db);
+        }
+        await using var imported=await Fixture.CreateAsync();using(var db=imported.Open())
+        {
+            await db.Database.MigrateAsync();await DbInitializer.MigrateSchemaAsync(db,db.Database.IsNpgsql(),default);using var saved=new MemoryStream(after,false);
+            await new FullBackupService(db,imported.Config,new BackupMaintenanceGate()).RestoreAsync(saved,null,null);await Verify(db);
+        }
+    }
+
+    [Test]
     public async Task Reader_Grant_Migration_And_Backup_Rejects_Revision_Rollback_And_Disables_Imported_Allow()
     {
         await using var source=await Fixture.CreateAsync();

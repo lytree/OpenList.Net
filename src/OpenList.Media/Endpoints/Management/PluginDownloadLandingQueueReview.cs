@@ -46,6 +46,10 @@ internal static partial class ResourceGraphManagementEndpoints
         if(authorization==null||authorizationRow!.ActorId!=actor||authorization.Kind!="plugin-landing-authorized-v1"||authorization.State!="authorized_not_transferred"||
             authorization.ActorId!=actor||authorization.RequestId!=a.AuthorizationId||authorization.SessionDigest!=session||authorization.Evidence!=a.Evidence||
             authorizationRow.Fingerprint!=LandingFingerprint(new{kind="plugin-landing-confirm-v1",Id=actor,session,input=new PluginLandingConfirmInput(a.AuthorizationId,authorization.PreviewId),authorization.Evidence}))return null;
+        var planRow=await db.Set<ResourceGraphReceipt>().AsNoTracking().SingleOrDefaultAsync(r=>r.RequestId==authorization.PreviewId,ct);
+        var plan=planRow==null?null:JsonSerializer.Deserialize<LandingPlan>(planRow.ResultJson);
+        if(plan==null||planRow!.ActorId!=actor||plan.Kind!="plugin-landing-preview-v1"||plan.PreviewId!=authorization.PreviewId||plan.ActorId!=actor||
+            plan.SessionDigest!=session||plan.Evidence!=a.Evidence||planRow.Fingerprint!=LandingFingerprint(new{kind="plugin-landing-preview-v1",Id=actor,session,RequestId=plan.PreviewId,plan.Evidence}))return null;
         var grant=await db.Set<ResourceGraphReceipt>().AsNoTracking().SingleOrDefaultAsync(r=>r.RequestId==ArtifactClaim(a.Evidence,actor),ct);
         if(grant==null||grant.ActorId!=actor||grant.ResultJson!=authorizationRow.ResultJson||grant.Fingerprint!=LandingFingerprint(new{kind="plugin-landing-unique-claim",result=authorization}))return null;
         return a;

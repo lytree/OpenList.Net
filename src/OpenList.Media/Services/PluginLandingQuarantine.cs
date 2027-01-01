@@ -61,6 +61,14 @@ internal static class PluginLandingQuarantine
         var row=await db.Set<ResourceGraphReceipt>().AsNoTracking().SingleOrDefaultAsync(r=>r.RequestId==seal.RequestId,ct);
         return row!=null&&row.ActorId==seal.ActorId&&row.Fingerprint==seal.Fingerprint&&row.ResultJson==seal.ResultJson;
     }
+    // An isolated admission may prove its own exact claim, never an overlapping alias or corrupt ledger.
+    internal static async Task<bool> MatchesExclusiveAsync(OpenListDbContext db,MountService mount,Claim expected,CancellationToken ct)
+    {
+        if(!await MatchesAsync(db,expected,ct))return false;
+        var paths=await ClaimsAsync(db,ct);
+        return paths!=null&&paths.Count(p=>p==expected.TargetPath)==1&&
+            !MediaRootReservations.LocalOverlap(mount,expected.TargetPath,paths.Where(p=>p!=expected.TargetPath));
+    }
     internal static async Task<bool> BlocksExactPathAsync(OpenListDbContext db,string path,CancellationToken ct)=>
         string.IsNullOrWhiteSpace(path)||!MediaScanRootPlan.IsCanonicalPath(path)||
         await db.Set<ResourceGraphReceipt>().AsNoTracking().AnyAsync(r=>r.RequestId==Key(path),ct)||await ClaimsAsync(db,ct)==null;

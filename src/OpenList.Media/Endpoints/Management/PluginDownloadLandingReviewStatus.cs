@@ -38,7 +38,7 @@ internal static partial class ResourceGraphManagementEndpoints
         MountService mount,IOperationMaintenanceGate maintenance,PluginHost host)
     {
         NoCache(http);
-        if(!LandingEnabled(http))return Success(new{enabled=false,readOnly=true,transferEnabled=false,reviewEnabled=false,rows=Array.Empty<object>()});
+        if(!LandingEnabled(http))return Success(new{enabled=false,readOnly=true,transferEnabled=false,reviewEnabled=false,candidateAdmissionEnabled=false,rows=Array.Empty<object>()});
         if(string.IsNullOrWhiteSpace(taskId)||taskId.Length>64||taskId.Any(char.IsControl))return Fail("resource_graph_invalid",400);
         if(await ContentPlaybackGrantEndpoints.AuthenticatedAsync(http,db) is not {} auth||auth.Actor.Id<=0)return Fail("resource_graph_unauthorized",403);
         var actor=auth.Actor.Id;var session=SessionDigest(auth.Proof);
@@ -69,7 +69,14 @@ internal static partial class ResourceGraphManagementEndpoints
                 if(await ReadReviewAttemptAsync(db,id,actor,a.AttemptId,session,ct)!=a)continue;
                 var outcome=await ReadLandingOutcomeAsync(db,a,ct);var pending=await HistoricalPendingAsync(db,a,ct);
                 var state=outcome?.State??"attempt_recorded_review_required";bool verified=false;
-                if(outcome is {State:"landed_verified_review_required"})
+                var admitted=await HistoricalFinalAdmissionAsync(db,a,ct);
+                if(admitted!=null)
+                {
+                    // Historical result only; no current byte/access assertion is made here.
+                    state=await CaptureLandingTargetAsync(id,actor,a.Evidence.TargetDirectory,a.Evidence.TargetPath,db,mount,ct,false,admitted.ResourceId)==a.Evidence.TargetFingerprint?
+                        CandidateAdmissionState:"evidence_changed_review_required";pending=false;
+                }
+                else if(outcome is {State:"landed_verified_review_required"})
                 {
                     await using var current=await ReadVerifiedReviewAsync(id,actor,a.AttemptId,session,db,mount,host,ct);
                     verified=current!=null&&await VerifyReviewCurrentAsync(current,db,mount,host,ct);
@@ -84,7 +91,7 @@ internal static partial class ResourceGraphManagementEndpoints
             if(!LandingEnabled(http)||(await ContentPlaybackGrantEndpoints.AuthenticatedAsync(http,db))?.Proof!=auth.Proof||
                 !await db.BackgroundTasks.AsNoTracking().AnyAsync(t=>t.Id==taskId&&t.OwnerId==actor&&t.Type==OpenList.Core.Interfaces.TaskType.PluginDownload,ct))return Fail("resource_graph_unauthorized",403);
             foreach(var status in statuses)if(!await ReviewStatusScopeAsync(db,actor,status.LibraryId,ct)||(await CaptureIntakeContextAsync(status.LibraryId,null,db,mount,ct))?.Target.Private!=true)return Fail("plugin_landing_status_unavailable",409);
-            return Success(new{enabled=true,readOnly=true,transferEnabled=false,reviewEnabled=false,rows=statuses});
+            return Success(new{enabled=true,readOnly=true,transferEnabled=false,reviewEnabled=false,candidateAdmissionEnabled=CandidateAdmissionEnabled(http),rows=statuses});
         }
         catch(OperationCanceledException)when(!http.RequestAborted.IsCancellationRequested){return Fail("resource_intake_limit",409);}
         catch(Exception ex)when(ex is PluginException or IOException or UnauthorizedAccessException or InvalidOperationException or JsonException or System.Data.Common.DbException){return Fail("plugin_landing_status_unavailable",409);}

@@ -54,8 +54,14 @@ export const pluginLandingPreview=(libraryId:number,input:{requestId:string;task
 export const pluginLandingConfirm=(libraryId:number,previewId:string,requestId:string)=>
   http.post<PluginLandingAuthorization>(library(libraryId)+"/plugin-download/confirm",{previewId,requestId})
 
-export type PluginLandingReviewState = "attempt_recorded_review_required"|"transfer_review_required"|"landed_verified_review_required"|"isolated_pending_review"|"evidence_changed_review_required"
+export type PluginLandingReviewState = "attempt_recorded_review_required"|"transfer_review_required"|"landed_verified_review_required"|"isolated_pending_review"|"isolated_resource_candidate"|"evidence_changed_review_required"
 export interface PluginLandingReviewRow {attemptId:string;libraryId:number;libraryName:string;state:PluginLandingReviewState;currentVerified:boolean;isolatedPending:boolean;recordedAt:string}
-export interface PluginLandingReviewStatus {enabled:boolean;readOnly:true;transferEnabled:false;reviewEnabled:false;rows:PluginLandingReviewRow[]}
+export interface PluginLandingReviewStatus {enabled:boolean;readOnly:true;transferEnabled:false;reviewEnabled:false;candidateAdmissionEnabled?:boolean;rows:PluginLandingReviewRow[]}
 export const pluginLandingReviewStatus=(taskId:string)=>
   http.get<PluginLandingReviewStatus>(root+"/plugin-download/review-status",{params:{taskId}})
+export interface PluginLandingAdmissionPreview {previewId:string;expiresAt:string;libraryId:number;attemptId:string;size:number;state:"isolated_candidate_admission_review";workAssociated:false;playbackGrant:false;transfer:false}
+export interface PluginLandingAdmissionResult {requestId:string;previewId:string;attemptId:string;libraryId:number;resourceId:string;state:"isolated_resource_candidate";replay:boolean;createdNow:boolean;currentVerified:boolean;workAssociated:false;playbackGrant:false;transfer:false}
+export const pluginLandingAdmissionPreview=(libraryId:number,attemptId:string,requestId:string)=>
+  http.post<PluginLandingAdmissionPreview>(library(libraryId)+"/plugin-download/admission/preview",{attemptId,requestId})
+export const pluginLandingAdmissionConfirm=(libraryId:number,previewId:string,requestId:string)=>
+  http.post<PluginLandingAdmissionResult>(library(libraryId)+"/plugin-download/admission/confirm",{previewId,requestId})

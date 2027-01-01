@@ -17,7 +17,7 @@ using OpenList.Vfs;
 
 namespace OpenList.Media.Endpoints;
 
-internal sealed record PluginLandingRuntime(bool IsolatedEnabled = false);
+internal sealed record PluginLandingRuntime(bool IsolatedEnabled = false, bool CandidateAdmissionEnabled = false);
 internal sealed record PluginLandingPreviewInput(Guid RequestId,string TaskId,string Artifact,string TargetDirectory);
 internal sealed record PluginLandingConfirmInput(Guid RequestId,Guid PreviewId);
 
@@ -43,6 +43,8 @@ internal static partial class ResourceGraphManagementEndpoints
         group.MapGet("/plugin-download/review-status",PluginLandingReviewStatusAsync);
         group.MapPost("/libraries/{id:long}/plugin-download/preview",PluginLandingPreviewAsync);
         group.MapPost("/libraries/{id:long}/plugin-download/confirm",PluginLandingConfirmAsync);
+        group.MapPost("/libraries/{id:long}/plugin-download/admission/preview",PluginLandingAdmissionPreviewAsync);
+        group.MapPost("/libraries/{id:long}/plugin-download/admission/confirm",PluginLandingAdmissionConfirmAsync);
     }
 
     private static async Task<Resp<object>> PluginLandingStatusAsync(HttpContext http,OpenListDbContext db,MountService mount)
@@ -80,7 +82,7 @@ internal static partial class ResourceGraphManagementEndpoints
     }
 
     private static async Task<string?> CaptureLandingTargetAsync(long id,long actor,string directory,string target,
-        OpenListDbContext db,MountService mount,CancellationToken ct,bool expectAbsent=true)
+        OpenListDbContext db,MountService mount,CancellationToken ct,bool expectAbsent=true,Guid? admittedResourceId=null)
     {
         // First tranche is private, active, expressly granted local storage only.
         // The ordinary resource candidate pipeline still owns all canonical association.
@@ -108,8 +110,9 @@ internal static partial class ResourceGraphManagementEndpoints
             !MediaRootCoverageProof.ValidDigest(pathScope.ConfigurationDigest)||!MediaRootCoverageProof.ValidDigest(pathScope.RuntimeDigest))return null;
         // Never authorise a path that is already claimed in either the legacy or graph index.
         var upper=target.ToUpperInvariant();var digest=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(upper)));
-        if(await db.MediaFiles.IgnoreQueryFilters().AnyAsync(f=>f.Path.ToUpper()==upper,ct)||
-           await db.Set<ResourceCatalogEntry>().AnyAsync(r=>r.ActivePathDigest==digest,ct))return null;
+        if(await db.MediaFiles.IgnoreQueryFilters().AnyAsync(f=>f.Path.ToUpper()==upper,ct))return null;
+        var indexed=await db.Set<ResourceCatalogEntry>().AsNoTracking().Where(r=>r.ActivePathDigest==digest).Take(2).ToArrayAsync(ct);
+        if(admittedResourceId==null?indexed.Length!=0:expectAbsent||indexed.Length!=1||indexed[0].Id!=admittedResourceId||indexed[0].CurrentPath!=target||indexed[0].Availability!="isolated_candidate"||indexed[0].Revision!=1)return null;
         return LandingFingerprint(new{context,grant.Revision,grant.ChangedBy,grant.ChangedAt,
             directory,target,configuration=scope.ConfigurationDigest,runtime=scope.RuntimeDigest,
             targetConfiguration=pathScope.ConfigurationDigest,targetRuntime=pathScope.RuntimeDigest});
