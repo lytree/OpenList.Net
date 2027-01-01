@@ -23,6 +23,11 @@ export const fsGet = (
 ): Promise<FsGetResp> => http.post<FsGetResp["data"]>("/fs/get", { path, password }, { signal }) as Promise<FsGetResp>
 
 /** 一档可选的转码清晰度（`/fs/video_qualities`）。 */
+export interface PluginFilePreviewData { available: boolean; kind?: "text" | "png" | "jpeg"; contentBase64?: string }
+export const fsPluginPreviewAvailability = (path: string, password: string, signal?: AbortSignal) =>
+  http.post<PluginFilePreviewData>("/fs/plugin-preview/availability", { path, password }, { signal })
+export const fsPluginPreview = (path: string, password: string, signal?: AbortSignal) =>
+  http.post<PluginFilePreviewData>("/fs/plugin-preview", { path, password }, { signal })
 export interface VideoQualityOption {
   /** 稳定标识，作为 `/p?...&q=` 的值。 */
   id: string

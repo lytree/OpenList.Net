@@ -973,6 +973,12 @@
 
   "subtitles": "字幕",
   "subtitle_search": "搜索字幕",
+  "subtitle_plugin_hint": "插件字幕候选仅针对选定片源，不会写入或覆盖媒体库。",
+  "subtitle_plugin_select_file": "选择片源",
+  "subtitle_plugin_search": "搜索插件候选",
+  "subtitle_plugin_download_candidate": "校验并下载候选",
+  "subtitle_plugin_verified": "已下载校验后的候选，媒体库未修改。",
+  "subtitle_plugin_unavailable": "插件候选不可用，请重新选择片源并搜索。",
   "subtitle_search_hint": "按条目标题与年份搜索，结果来自已配置的字幕提供方。",
   "subtitle_language": "语言",
   "subtitle_downloads": "{{count}} 次下载",

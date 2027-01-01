@@ -973,6 +973,12 @@
 
   "subtitles": "Subtitles",
   "subtitle_search": "Search subtitles",
+  "subtitle_plugin_hint": "Plugin subtitle search (exact selected file; never writes to this library).",
+  "subtitle_plugin_select_file": "Select a media file",
+  "subtitle_plugin_search": "Search plugin candidates",
+  "subtitle_plugin_download_candidate": "Verify and download candidate",
+  "subtitle_plugin_verified": "Verified candidate downloaded; library unchanged.",
+  "subtitle_plugin_unavailable": "Plugin candidate unavailable; reselect and search.",
   "subtitle_search_hint": "Searches by the item title and year; results come from the configured subtitle provider.",
   "subtitle_language": "Language",
   "subtitle_downloads": "{{count}} downloads",

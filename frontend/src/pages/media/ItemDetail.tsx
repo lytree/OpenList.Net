@@ -1,6 +1,7 @@
 import { hasMediaArtwork } from "~/utils/mediaArtwork"
 import { queue, queueCurrent } from "~/components/PlaybackQueue"
 import ItemFields from "./ItemFields"
+import PluginSubtitlePanel from "./PluginSubtitlePanel"
 import { computed, defineComponent, onMounted, onUnmounted, ref, watch } from "vue"
 import { useRoute, useRouter } from "vue-router"
 import { UiButton, UiDialog, UiDialogBackdrop, UiDialogBody, UiDialogClose, UiDialogFooter, UiDialogHeader, UiDialogPopup, UiDialogPortal, UiDialogTitle, UiEmpty, UiIcon, UiInput, UiSelect, UiSelectOption, UiTag, toast } from "~/ui"
@@ -1439,6 +1440,7 @@ export default defineComponent({
                         {t("media.search")}
                       </UiButton>
                     </div>
+                    <PluginSubtitlePanel itemId={itemId.value} files={files.value} language={subtitleLang.value} active={subtitleDialog.value} selectedFileId={playing.value?.id ?? 0} />
                     {subtitleCandidates.value.length === 0 ? (
                       subtitleSearched.value && !subtitleLoading.value ? (
                         <UiEmpty description={t("media.subtitle_empty")} />

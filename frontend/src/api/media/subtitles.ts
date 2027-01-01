@@ -30,6 +30,22 @@ export const mediaApplySubtitle = (
   http.post<string>(`/media/items/${itemId}/subtitles`, candidate) as Promise<Resp<string>>
 
 /** 条目目录里已有的字幕文件（播放器字幕轨道的数据源）。 */
+export interface PluginSubtitleOffer {
+  ticket: string; language: string; format: string; version: string; season?: number; episode?: number; size?: number
+}
+export interface PluginSubtitleVerification {
+  format: string; language: string; sha256: string; contentBase64: string; fileName: string
+}
+export const mediaPluginSubtitleEnabled = (signal?: AbortSignal) =>
+  http.get<boolean>("/media/subtitles/plugin-enabled", { signal }) as Promise<Resp<boolean>>
+export const mediaPluginSubtitleSearch = (itemId: number, fileId: number, language: string, signal?: AbortSignal) =>
+  http.get<PluginSubtitleOffer[]>(`/media/items/${itemId}/subtitles/plugin-candidates`, {
+    params: { file_id: fileId, language }, signal,
+  }) as Promise<Resp<PluginSubtitleOffer[]>>
+export const mediaPluginSubtitleVerify = (itemId: number, fileId: number, ticket: string, signal?: AbortSignal) =>
+  http.post<PluginSubtitleVerification>(`/media/items/${itemId}/subtitles/plugin-candidate/verify`, {
+    fileId, ticket,
+  }, { signal }) as Promise<Resp<PluginSubtitleVerification>>
 export interface ItemSubtitleFile {
   path: string
   name: string
