@@ -18,6 +18,13 @@ describe("business dispatch review",()=>{
   expect(w.find("[data-testid=plugin-business-dispatch]").exists()).toBe(false)
   expect(api.preview).not.toHaveBeenCalled();expect(api.confirm).not.toHaveBeenCalled()
  })
+ it("shows a captured review event without any dispatch actions when channels remain closed",async()=>{
+  api.availability.mockResolvedValueOnce({code:200,data:{notification:false,event:false,reviewEventRecorded:true}})
+  w=mount(PluginBusinessDispatchPanel,{props:{taskId:exact.taskId}});await flushPromises()
+  expect(w.text()).toContain("Completion event recorded once")
+  expect(w.findAll("button")).toHaveLength(0)
+  expect(api.preview).not.toHaveBeenCalled();expect(api.confirm).not.toHaveBeenCalled()
+ })
  it("never sends on initial mount or preview; confirms exactly the reviewed evidence",async()=>{
   w=mount(PluginBusinessDispatchPanel,{props:{taskId:exact.taskId}});await flushPromises()
   expect(api.preview).not.toHaveBeenCalled();expect(api.confirm).not.toHaveBeenCalled()

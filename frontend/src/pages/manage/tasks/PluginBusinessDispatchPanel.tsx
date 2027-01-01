@@ -10,9 +10,9 @@ export default defineComponent({
   setup(props){
     const tr=(key:string)=>t("tasks.plugin_dispatch_"+key)
     const review=ref<PluginBusinessDispatchReview>(),outcome=ref<PluginBusinessDispatchResult>()
-    const busy=ref(false),error=ref(""),attempted=ref(false),available=ref({notification:false,event:false})
+    const busy=ref(false),error=ref(""),attempted=ref(false),available=ref({notification:false,event:false,recorded:false})
     let sequence=0
-    const invalidate=()=>{sequence++;review.value=undefined;outcome.value=undefined;busy.value=false;error.value="";attempted.value=false;available.value={notification:false,event:false}}
+    const invalidate=()=>{sequence++;review.value=undefined;outcome.value=undefined;busy.value=false;error.value="";attempted.value=false;available.value={notification:false,event:false,recorded:false}}
     async function load(){
       invalidate()
       const request=sequence,task=props.taskId,token=getToken()
@@ -20,7 +20,7 @@ export default defineComponent({
       try{
         const res=await pluginBusinessDispatchAvailability(task)
         if(request!==sequence||task!==props.taskId||token!==getToken())return
-        if(res.code===200)available.value={notification:res.data?.notification===true,event:res.data?.event===true}
+        if(res.code===200)available.value={notification:res.data?.notification===true,event:res.data?.event===true,recorded:res.data?.reviewEventRecorded===true}
       }catch{/* not available, leave actions hidden */}
     }
     watch(()=>props.taskId,()=>void load(),{immediate:true})
@@ -60,9 +60,10 @@ export default defineComponent({
       }catch{if(active())error.value=tr("uncertain")}
       finally{if(active())busy.value=false}
     }
-    return()=> (available.value.notification||available.value.event)&&<section data-testid="plugin-business-dispatch" class="ol-dialog-stack">
+    return()=> (available.value.notification||available.value.event||available.value.recorded)&&<section data-testid="plugin-business-dispatch" class="ol-dialog-stack">
       <strong>{tr("title")}</strong>
       <p class="ol-field-help">{tr("hint")}</p>
+      {available.value.recorded&&<UiAlert type="info">{tr("recorded")}</UiAlert>}
       <div class="ol-manage-toolbar">
         {available.value.notification&&<UiButton size="small" disabled={busy.value||unresolved()} onClick={()=>void preview("notification")}>{tr("notification")}</UiButton>}
         {available.value.event&&<UiButton size="small" disabled={busy.value||unresolved()} onClick={()=>void preview("event")}>{tr("event")}</UiButton>}

@@ -129,5 +129,6 @@
   "plugin_dispatch_submit": "确认提交事件（仅提议）",
   "plugin_dispatch_title": "业务事件与通知",
   "plugin_dispatch_unavailable": "该业务派发未启用、当前任务未完成或原授权已变化。",
-  "plugin_dispatch_uncertain": "派发结果未确认，仅核对原审核请求，不新建派发。"
+  "plugin_dispatch_uncertain": "派发结果未确认，仅核对原审核请求，不新建派发。",
+  "plugin_dispatch_recorded": "已记录一次完成事件。仅供人工审核，未自动发送或执行提议。"
 }

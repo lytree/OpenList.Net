@@ -9,6 +9,7 @@ public static class PluginBusinessConsumers
     {
         services.TryAddSingleton<PluginDownloadTaskService>();
         services.TryAddSingleton<PluginBusinessDispatchService>();
+        services.AddHostedService<PluginBusinessCaptureWorker>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<ITaskRecoveryHandler,PluginDownloadRecoveryHandler>());
         return services;
     }

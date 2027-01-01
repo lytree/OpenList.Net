@@ -297,4 +297,56 @@ public class PluginConsumerApiTests
             try{Directory.Delete(root,true);}catch(IOException){}catch(UnauthorizedAccessException){}
         }
     }
+
+    [Test]
+    public async Task Actual_Opt_In_Business_Observer_Records_Verified_Completion_Once_Without_Automatic_Dispatch()
+    {
+        var root=Path.Combine(Path.GetTempPath(),"OpenListBusinessObserver-"+Guid.NewGuid().ToString("N"));PreparePlugin(root);
+        var variables=new Dictionary<string,string?>
+        {
+            ["OpenList__Plugins__PreinstalledDirectory"]=Path.Combine(root,"preinstalled"),
+            ["OpenList__Plugins__DataDirectory"]=Path.Combine(root,"data"),
+            ["OpenList__Plugins__Consumers__Download__Enabled"]="true",
+            ["OpenList__Plugins__Consumers__Download__ProviderId"]="offline",
+            ["OpenList__Plugins__Consumers__EventCapture__Enabled"]="true",
+            ["OpenList__Plugins__Consumers__EventCapture__PollSeconds"]="5",
+            ["OpenList__Plugins__Consumers__Notification__Enabled"]="false",
+            ["OpenList__Plugins__Consumers__Event__Enabled"]="false"
+        };
+        var prior=variables.ToDictionary(x=>x.Key,x=>Environment.GetEnvironmentVariable(x.Key));
+        try
+        {
+            foreach(var v in variables)Environment.SetEnvironmentVariable(v.Key,v.Value);
+            await using var factory=new TestWebAppFactory();factory.UseKestrel(k=>k.Listen(IPAddress.Loopback,0));
+            using var client=factory.CreateClient();await Login(client);
+            await Assert.That(client.BaseAddress!.IsLoopback&&client.BaseAddress.Port!=5244).IsTrue();
+            var runtime=new PluginWorkflowRuntime(factory.Services.GetRequiredService<PluginHost>());
+            await Assert.That(runtime.ListEvents().Count).IsEqualTo(0);
+            var submitted=await Read(await client.PostAsJsonAsync("/api/task/plugin_download/submit",new{source="synthetic:observer"}));
+            await Assert.That(submitted.GetProperty("code").GetInt32()).IsEqualTo(200);
+            var id=submitted.GetProperty("data").GetProperty("taskId").GetString()!;
+            // Observe the actual hosted timer; no direct capture call before the event appears.
+            for(var i=0;i<200&&runtime.ListEvents().Count==0;i++)await Task.Delay(100);
+            var record=runtime.ListEvents().Single();
+            await Assert.That(record.Type.ToString()).IsEqualTo("DownloadCompleted");
+            await Assert.That(record.ResourceId is null&&record.WorkId is null&&record.CausationId is null).IsTrue();
+            var svc=factory.Services.GetRequiredService<OpenList.Server.Services.PluginBusinessDispatchService>();
+            await svc.CapturePageAsync(0,CancellationToken.None);await svc.CapturePageAsync(0,CancellationToken.None);
+            await Assert.That(runtime.ListEvents().Count).IsEqualTo(1);
+            await Assert.That(runtime.ListEvents()[0]).IsEqualTo(record);
+            var availability=await Read(await client.GetAsync("/api/task/plugin_download/dispatch-availability?tid="+id));
+            await Assert.That(availability.GetProperty("data").GetProperty("reviewEventRecorded").GetBoolean()).IsTrue();
+            await Assert.That(availability.GetProperty("data").GetProperty("notification").GetBoolean()).IsFalse();
+            await Assert.That(availability.GetProperty("data").GetProperty("event").GetBoolean()).IsFalse();
+            await Assert.That(Directory.GetFiles(Path.Combine(root,"data","download-candidates"),"*.review-*.json").Length).IsEqualTo(0);
+            using var scope=factory.Services.CreateScope();var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            await Assert.That(await db.MediaItems.CountAsync()).IsEqualTo(0);
+            await Assert.That(await db.MediaFiles.CountAsync()).IsEqualTo(0);
+        }
+        finally
+        {
+            foreach(var v in prior)Environment.SetEnvironmentVariable(v.Key,v.Value);
+            try{Directory.Delete(root,true);}catch(IOException){}catch(UnauthorizedAccessException){}
+        }
+    }
 }

@@ -129,5 +129,6 @@
   "plugin_dispatch_submit": "Confirm event (proposals only)",
   "plugin_dispatch_title": "Business events and notifications",
   "plugin_dispatch_unavailable": "Business delivery is disabled, the task is incomplete or its original authorization changed.",
-  "plugin_dispatch_uncertain": "Delivery is unconfirmed. Check the original reviewed request only, never create a new delivery."
+  "plugin_dispatch_uncertain": "Delivery is unconfirmed. Check the original reviewed request only, never create a new delivery.",
+  "plugin_dispatch_recorded": "Completion event recorded once, for review only. Nothing is sent or executed automatically."
 }

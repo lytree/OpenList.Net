@@ -155,7 +155,7 @@ export interface PluginBusinessDispatchResult {
   nextAttemptAt?: string | null
   proposalCount: number
 }
-export const pluginBusinessDispatchAvailability = (tid: string): PResp<{notification:boolean;event:boolean}> =>
+export const pluginBusinessDispatchAvailability = (tid: string): PResp<{notification:boolean;event:boolean;reviewEventRecorded?:boolean}> =>
   http.get("/task/plugin_download/dispatch-availability",{params:{tid}})
 export const pluginBusinessDispatchPreview = (tid: string,kind: PluginDispatchKind): PResp<PluginBusinessDispatchReview> =>
   http.get("/task/plugin_download/dispatch-preview",{params:{tid,kind}})
