@@ -136,6 +136,7 @@ public class PluginApiTests
 
             var previousPre = Environment.GetEnvironmentVariable("OpenList__Plugins__PreinstalledDirectory");
             var previousData = Environment.GetEnvironmentVariable("OpenList__Plugins__DataDirectory");
+            var previousDist = Environment.GetEnvironmentVariable("OpenList__DistDir");
             Environment.SetEnvironmentVariable("OpenList__Plugins__PreinstalledDirectory", preinstalled);
             Environment.SetEnvironmentVariable("OpenList__Plugins__DataDirectory", dataDir);
             try
@@ -145,6 +146,10 @@ public class PluginApiTests
                 if (!string.IsNullOrWhiteSpace(browserScript))
                 {
                     if (!OperatingSystem.IsWindows() || !File.Exists(browserScript)) throw new InvalidOperationException("invalid Edge script");
+                    // Test host working directory can vary by runner; use the exact build adjacent to the script.
+                    var dist = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(browserScript)!, ".."));
+                    if (!File.Exists(Path.Combine(dist, "index.html"))) throw new InvalidOperationException("Build the isolated frontend before running Edge acceptance.");
+                    Environment.SetEnvironmentVariable("OpenList__DistDir", dist);
                     factory.UseKestrel(k => k.Listen(IPAddress.Loopback, 0));
                 }
                 using var client = factory.CreateClient();
@@ -383,6 +388,7 @@ public class PluginApiTests
             {
                 Environment.SetEnvironmentVariable("OpenList__Plugins__PreinstalledDirectory", previousPre);
                 Environment.SetEnvironmentVariable("OpenList__Plugins__DataDirectory", previousData);
+                Environment.SetEnvironmentVariable("OpenList__DistDir", previousDist);
             }
         }
         finally
