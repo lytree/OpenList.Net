@@ -45,6 +45,10 @@ public sealed class PluginDownloadLandingApiTests
         await Assert.That(Code(await Api(admin,path,input))).IsEqualTo(403);
         var status=await admin.GetFromJsonAsync<JsonElement>("/api/media/manage/resource-intake/plugin-download/status");
         await Assert.That(status.GetProperty("data").GetProperty("enabled").GetBoolean()).IsFalse();
+        const string reviewStatusPath="/api/media/manage/resource-intake/plugin-download/review-status?taskId=synthetic-task";
+        var reviews=await admin.GetFromJsonAsync<JsonElement>(reviewStatusPath);await Assert.That(reviews.GetProperty("data").GetProperty("enabled").GetBoolean()).IsFalse();
+        await Assert.That(reviews.GetProperty("data").GetProperty("rows").GetArrayLength()).IsEqualTo(0);
+        await Assert.That((await anonymous.GetAsync(reviewStatusPath)).StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
     }
 
     [Test]
@@ -57,8 +61,10 @@ public sealed class PluginDownloadLandingApiTests
         if(!OperatingSystem.IsWindows())return;
         var root=Path.Combine(Path.GetTempPath(),"ol-landing-qa-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);
         var browserScript=executeFixture?null:Environment.GetEnvironmentVariable("OPENLIST_PLUGIN_LANDING_EDGE_SCRIPT");
+        var reviewScript=executeFixture&&!compete&&!reviewTamper?Environment.GetEnvironmentVariable("OPENLIST_PLUGIN_LANDING_REVIEW_EDGE_SCRIPT"):null;
         var oldDist=Environment.GetEnvironmentVariable("OpenList__DistDir");
-        if(!string.IsNullOrWhiteSpace(browserScript)){var dist=Path.GetFullPath(Path.Combine(Path.GetDirectoryName(browserScript)!,".."));if(!File.Exists(Path.Combine(dist,"index.html")))throw new InvalidOperationException("Build isolated frontend first");Environment.SetEnvironmentVariable("OpenList__DistDir",dist);}
+        var chosenScript=browserScript??reviewScript;
+        if(!string.IsNullOrWhiteSpace(chosenScript)){var dist=Path.GetFullPath(Path.Combine(Path.GetDirectoryName(chosenScript)!,".."));if(!File.Exists(Path.Combine(dist,"index.html")))throw new InvalidOperationException("Build isolated frontend first");Environment.SetEnvironmentVariable("OpenList__DistDir",dist);}
         var oldData=Environment.GetEnvironmentVariable("OpenList__Plugins__DataDirectory");
         var oldPackages=Environment.GetEnvironmentVariable("OpenList__Plugins__PreinstalledDirectory");
         Environment.SetEnvironmentVariable("OpenList__Plugins__DataDirectory",Path.Combine(root,"data"));
@@ -118,7 +124,7 @@ public sealed class PluginDownloadLandingApiTests
             async Task Grant(bool value)
             {
                 using var scope=factory.Services.CreateScope();var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
-                var grant=await db.Set<MediaGraphConsumerGrant>().SingleAsync();grant.Allowed=value;grant.Revision++;await db.SaveChangesAsync();
+                var grant=await db.Set<MediaGraphConsumerGrant>().SingleAsync(g=>g.UserId==owner&&g.LibraryId==library);grant.Allowed=value;grant.Revision++;await db.SaveChangesAsync();
             }
             var status=await admin.GetFromJsonAsync<JsonElement>("/api/media/manage/resource-intake/plugin-download/status");
             await Assert.That(status.GetProperty("data").GetProperty("targets").GetArrayLength()).IsEqualTo(1);
@@ -192,6 +198,28 @@ public sealed class PluginDownloadLandingApiTests
                 await Assert.That(await db.Set<ResourceIntakeQueueEntry>().CountAsync()).IsEqualTo(expectedQueue);
                 await Assert.That(await db.Set<ResourceCatalogEntry>().CountAsync()).IsEqualTo(0);await Assert.That(await db.MediaFiles.CountAsync()).IsEqualTo(0);
             }
+                        var reviewStatusPath="/api/media/manage/resource-intake/plugin-download/review-status?taskId="+taskId;
+            var publicStatus=await admin.GetFromJsonAsync<JsonElement>(reviewStatusPath);await Assert.That(Code(publicStatus)).IsEqualTo(200);
+            var statusData=publicStatus.GetProperty("data");await Assert.That(statusData.GetProperty("readOnly").GetBoolean()).IsTrue();await Assert.That(statusData.GetProperty("transferEnabled").GetBoolean()).IsFalse();await Assert.That(statusData.GetProperty("reviewEnabled").GetBoolean()).IsFalse();
+            var publicRow=statusData.GetProperty("rows").EnumerateArray().Single();await Assert.That(publicRow.GetProperty("attemptId").GetGuid()).IsEqualTo(physicalAttempt);
+            await Assert.That(publicRow.GetProperty("state").GetString()).IsEqualTo(!executeFixture?"attempt_recorded_review_required":compete?"transfer_review_required":reviewTamper?"evidence_changed_review_required":"isolated_pending_review");
+            await Assert.That(publicRow.GetProperty("currentVerified").GetBoolean()).IsEqualTo(executeFixture&&!compete&&!reviewTamper);
+            await Assert.That(publicRow.GetProperty("isolatedPending").GetBoolean()).IsEqualTo(expectedQueue==1);
+            await Assert.That(publicStatus.GetRawText().Contains("fixture.mp4")||publicStatus.GetRawText().Contains(staging)||publicStatus.GetRawText().Contains(artifact.Sha256!)).IsFalse();
+            if(!string.IsNullOrWhiteSpace(reviewScript))await BrowserReviewAsync(reviewScript,admin,taskId);
+            var wrongSession=await second.GetFromJsonAsync<JsonElement>(reviewStatusPath);await Assert.That(Code(wrongSession)).IsEqualTo(200);await Assert.That(wrongSession.GetProperty("data").GetProperty("rows").GetArrayLength()).IsEqualTo(0);
+            await factory.SeedUserAsync("viewer","viewer");using var viewer=factory.CreateClient();var vl=await Api(viewer,"auth/login",new{username="viewer",password="viewer"});viewer.DefaultRequestHeaders.TryAddWithoutValidation("Authorization",vl.GetProperty("data").GetProperty("token").GetString());
+                        // This product treats every signed-in account as a manager (admin policy is authenticated user).
+            // Even a different manager with its own explicit allow cannot inspect the original owner's task.
+            using(var scope=factory.Services.CreateScope())
+            {
+                var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();var viewerId=await db.Users.Where(x=>x.Username=="viewer").Select(x=>x.Id).SingleAsync();
+                db.Add(new MediaGraphConsumerGrant{UserId=viewerId,LibraryId=library,Allowed=true,Revision=1,ChangedBy=owner,ChangedAt=DateTimeOffset.UtcNow});await db.SaveChangesAsync();
+            }
+            var viewerDenied=await viewer.GetFromJsonAsync<JsonElement>(reviewStatusPath);await Assert.That(Code(viewerDenied)).IsEqualTo(404);
+            await Grant(false);var revoked=await admin.GetFromJsonAsync<JsonElement>(reviewStatusPath);await Assert.That(Code(revoked)).IsEqualTo(200);await Assert.That(revoked.GetProperty("data").GetProperty("rows").GetArrayLength()).IsEqualTo(0);await Grant(true);
+            var logout=await admin.GetFromJsonAsync<JsonElement>("/api/auth/logout");await Assert.That(Code(logout)).IsEqualTo(200);
+            await Assert.That((await admin.GetAsync(reviewStatusPath)).StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
             await using var restarted=await factory.RestartFixtureAsync();restarted.UseKestrel(k=>k.Listen(IPAddress.Loopback,0));using var againClient=restarted.CreateClient();await Login(againClient);
             using(var scope=restarted.Services.CreateScope())
             {
@@ -274,5 +302,17 @@ public sealed class PluginDownloadLandingApiTests
             await Assert.That(await db.Set<ResourceIntakeQueueEntry>().CountAsync()).IsEqualTo(0);
         }
         await Assert.That((await File.ReadAllBytesAsync(factory.ResolvePath("quarantine/held.mp4"))).SequenceEqual(new byte[]{1,2,3})).IsTrue();
+    }
+    private static async Task BrowserReviewAsync(string script,HttpClient admin,string taskId)
+    {
+        var address=admin.BaseAddress!;if(!address.IsLoopback||address.Port is 5244 or 8787)throw new InvalidOperationException("isolated loopback required");
+        var psi=new System.Diagnostics.ProcessStartInfo("node"){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true,WorkingDirectory=Path.GetDirectoryName(script)!};
+        psi.ArgumentList.Add(script);psi.ArgumentList.Add(address.GetLeftPart(UriPartial.Authority));psi.ArgumentList.Add(taskId);
+        var token=admin.DefaultRequestHeaders.GetValues("Authorization").Single();psi.Environment["OPENLIST_PLUGIN_LANDING_REVIEW_EDGE_TOKEN"]=token;
+        using var process=System.Diagnostics.Process.Start(psi)??throw new InvalidOperationException("Edge unavailable");
+        var stdout=process.StandardOutput.ReadToEndAsync();var stderr=process.StandardError.ReadToEndAsync();using var timeout=new CancellationTokenSource(TimeSpan.FromMinutes(2));
+        try{await process.WaitForExitAsync(timeout.Token);}catch(OperationCanceledException){process.Kill(entireProcessTree:true);throw;}
+        Console.WriteLine((await stdout).Replace(token,"[synthetic token redacted]"));
+        if(process.ExitCode!=0)throw new InvalidOperationException("isolated review status Edge failed: "+(await stderr).Replace(token,"[synthetic token redacted]"));
     }
 }

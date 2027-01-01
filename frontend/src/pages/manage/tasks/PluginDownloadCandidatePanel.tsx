@@ -6,6 +6,7 @@ import { UiAlert, UiButton, UiCard, UiTag } from "~/ui"
 import { humanSize } from "~/utils/format"
 import PluginBusinessDispatchPanel from "./PluginBusinessDispatchPanel"
 import PluginLandingAuthorizationPanel from "./PluginLandingAuthorizationPanel"
+import PluginLandingReviewStatusPanel from "./PluginLandingReviewStatusPanel"
 
 export default defineComponent({
   name: "PluginDownloadCandidatePanel",
@@ -75,6 +76,7 @@ export default defineComponent({
         </div>}
         {receipt.value&&<PluginBusinessDispatchPanel taskId={props.taskId}/> }
         {receipt.value && <PluginLandingAuthorizationPanel receipt={receipt.value} />}
+        {receipt.value && <PluginLandingReviewStatusPanel taskId={receipt.value.taskId} />}
       </UiCard>
     )
   },

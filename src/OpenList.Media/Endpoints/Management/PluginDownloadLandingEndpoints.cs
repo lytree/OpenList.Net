@@ -40,6 +40,7 @@ internal static partial class ResourceGraphManagementEndpoints
     private static void MapPluginLanding(RouteGroupBuilder group)
     {
         group.MapGet("/plugin-download/status",PluginLandingStatusAsync);
+        group.MapGet("/plugin-download/review-status",PluginLandingReviewStatusAsync);
         group.MapPost("/libraries/{id:long}/plugin-download/preview",PluginLandingPreviewAsync);
         group.MapPost("/libraries/{id:long}/plugin-download/confirm",PluginLandingConfirmAsync);
     }

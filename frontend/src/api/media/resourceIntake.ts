@@ -53,3 +53,9 @@ export const pluginLandingPreview=(libraryId:number,input:{requestId:string;task
   http.post<PluginLandingPreview>(library(libraryId)+"/plugin-download/preview",input)
 export const pluginLandingConfirm=(libraryId:number,previewId:string,requestId:string)=>
   http.post<PluginLandingAuthorization>(library(libraryId)+"/plugin-download/confirm",{previewId,requestId})
+
+export type PluginLandingReviewState = "attempt_recorded_review_required"|"transfer_review_required"|"landed_verified_review_required"|"isolated_pending_review"|"evidence_changed_review_required"
+export interface PluginLandingReviewRow {attemptId:string;libraryId:number;libraryName:string;state:PluginLandingReviewState;currentVerified:boolean;isolatedPending:boolean;recordedAt:string}
+export interface PluginLandingReviewStatus {enabled:boolean;readOnly:true;transferEnabled:false;reviewEnabled:false;rows:PluginLandingReviewRow[]}
+export const pluginLandingReviewStatus=(taskId:string)=>
+  http.get<PluginLandingReviewStatus>(root+"/plugin-download/review-status",{params:{taskId}})
