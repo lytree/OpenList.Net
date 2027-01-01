@@ -26,7 +26,7 @@ internal static partial class MediaBridgeEndpoints
     internal record DisplayChange(long LibraryId, long ItemId, string Path, long Revision, bool Hidden, string RequestId);
 
     private static async Task<Resp<object>> SetDisplayAsync(long fileId, DisplayChange input,
-        ClaimsPrincipal principal, OpenListDbContext db, IOperationMaintenanceGate gate, CancellationToken ct)
+        ClaimsPrincipal principal, OpenListDbContext db, MountService mount, IOperationMaintenanceGate gate, CancellationToken ct)
     {
         if (!principal.IsAdmin()) return Resp<object>.Fail("permission denied", 403);
         if (input.RequestId is not { Length: > 0 and <= 100 } || string.IsNullOrEmpty(input.Path))
@@ -38,6 +38,8 @@ internal static partial class MediaBridgeEndpoints
         using var lease = MediaLibraryLease.TryAcquire(db, input.LibraryId);
         if (lease == null) return Resp<object>.Fail("library busy", 409);
 
+        await using var displayTransaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
+        if(await PluginLandingQuarantine.BlocksPathAsync(db,mount,input.Path,ct))return Resp<object>.Fail("plugin_landing_path_review_required",409);
         var owner = principal.ToUser().Id;
         var encoded = JsonSerializer.Serialize(new { fileId, input });
         var saved = await db.Set<MediaDecision>().AsNoTracking()
@@ -62,7 +64,12 @@ internal static partial class MediaBridgeEndpoints
         var result = new { fileId, input.Hidden };
         db.Add(new MediaDecision { UserId = owner, RequestId = input.RequestId, Input = encoded,
             Result = JsonSerializer.Serialize(result) });
-        try { await db.SaveChangesAsync(ct); }
+        try
+        {
+            if(await PluginLandingQuarantine.BlocksPathAsync(db,mount,input.Path,ct))return Resp<object>.Fail("plugin_landing_path_review_required",409);
+            await db.SaveChangesAsync(ct);
+            await displayTransaction.CommitAsync(ct);
+        }
         catch (DbUpdateConcurrencyException) { return Resp<object>.Fail("selection changed", 409); }
         return Resp<object>.Ok(result);
     }
@@ -72,12 +79,15 @@ internal static partial class MediaBridgeEndpoints
     internal static void MapAssociationRoutes(RouteGroupBuilder g)
     {
         g.MapPost("/files/{fileId:long}/display", SetDisplayAsync);
-        g.MapPost("/files/links", async (Selection input, OpenListDbContext db, CancellationToken ct) =>
+        g.MapPost("/files/links", async (Selection input, OpenListDbContext db, MountService mount, CancellationToken ct) =>
         {
             if (input.Paths is not { Length: > 0 and <= 500 }) return Resp<object>.Fail("invalid selection", 400);
+            var allowed=await PluginLandingQuarantine.AllowedPathsAsync(db,mount,input.Paths,ct);
+            if(allowed==null)return Resp<object>.Fail("plugin_landing_path_review_required",409);
+            var acceptedPaths=allowed.ToArray();
             var links = await (from f in db.MediaFiles.AsNoTracking()
                 join i in db.MediaItems on f.ItemId equals i.Id
-                where input.Paths.Contains(f.Path)
+                where acceptedPaths.Contains(f.Path)
                 select new { f.Path, f.ItemId, fileId = f.Id, i.Title, i.LibraryId, f.Revision,
                     hidden = db.MediaSuppressions.Any(s => s.FileId == f.Id && s.ItemId == i.Id && s.LibraryId == i.LibraryId),
                     missing = f.Availability == MediaAvailability.Missing })
@@ -156,7 +166,7 @@ internal static partial class MediaBridgeEndpoints
     // The old identity is just as important as the new destination. A historic row
     // in a newly independent child library must not be repurposed by its former parent.
     private static async Task<bool> OwnsRelinkSourceAsync(MediaActiveRootResolver roots,
-        OpenListDbContext db, long libraryId, long itemId, string sourcePath, CancellationToken ct)
+        OpenListDbContext db, MountService mount,long libraryId, long itemId, string sourcePath, CancellationToken ct)
     {
         if (!roots.OwnsForMutation(libraryId, sourcePath)) return false;
         var directory = await db.MediaItems.IgnoreQueryFilters().AsNoTracking()
@@ -164,7 +174,8 @@ internal static partial class MediaBridgeEndpoints
         if (directory == null || !roots.OwnsForMutation(libraryId, directory)) return false;
         var paths = await db.MediaFiles.IgnoreQueryFilters().AsNoTracking()
             .Where(f => f.ItemId == itemId).Select(f => f.Path).ToListAsync(ct);
-        return paths.All(p => roots.OwnsForMutation(libraryId, p));
+        var allowed=await PluginLandingQuarantine.AllowedPathsAsync(db,mount,paths.Append(sourcePath),ct);
+        return allowed!=null&&allowed.Count==paths.Append(sourcePath).Distinct(StringComparer.Ordinal).Count()&&paths.All(p => roots.OwnsForMutation(libraryId, p));
     }
 
     private static async Task<Resp<object>> RelinkCandidatesAsync(long fileId, OpenListDbContext db, MountService mount, CancellationToken ct)
@@ -176,7 +187,7 @@ internal static partial class MediaBridgeEndpoints
                             select new { f.Path, f.Size, f.ItemId, library }).SingleOrDefaultAsync(ct);
         if (source == null) return Resp<object>.Fail("missing record changed", 409);
         var roots = await MediaActiveRootResolver.CaptureAsync(db, ct);
-        if (!await OwnsRelinkSourceAsync(roots, db, source.library.Id, source.ItemId, source.Path, ct))
+        if (!await OwnsRelinkSourceAsync(roots, db, mount, source.library.Id, source.ItemId, source.Path, ct))
             return Resp<object>.Fail("root_conflict", 409);
         var scope = await CaptureAssociationScopeAsync(source.library.Path, db, mount, ct);
         if (scope is null) return Resp<object>.Fail("source unavailable", 409);
@@ -197,8 +208,9 @@ internal static partial class MediaBridgeEndpoints
     }
 
     private static async Task<Candidate[]> InspectAsync(MediaLibrary lib, string[] paths, MediaFile? old,
-        OpenListDbContext db, MountService mount, CancellationToken ct)
+        OpenListDbContext db, MountService mount, CancellationToken ct,string[]? explicitlySelected=null)
     {
+        var permitted=await PluginLandingQuarantine.AllowedPathsAsync(db,mount,paths,ct);
         var ownership = await MediaActiveRootResolver.CaptureAsync(db, ct);
         var filter = MediaLibraryFilter.Create(lib.IncludeRegexes, lib.ExcludeRegexes, lib.Path);
         var occupied = new HashSet<string>(StringComparer.Ordinal);
@@ -208,6 +220,7 @@ internal static partial class MediaBridgeEndpoints
         foreach (var path in paths.Distinct(StringComparer.Ordinal))
         {
             ct.ThrowIfCancellationRequested();
+            if(permitted==null||!permitted.Contains(path)){if(explicitlySelected?.Contains(path,StringComparer.OrdinalIgnoreCase)==true)rows.Add(new(path,0,0,"plugin_landing_path_review_required"));continue;}
             if (!ownership.Owns(lib.Id, $"primary:{lib.Id}", path) || path == lib.Path ||
                 !MediaNaming.IsVideoFile(path) || !filter.IsIncluded(path))
             { rows.Add(new(path, 0, 0, "outside_or_filtered")); continue; }
@@ -241,7 +254,7 @@ internal static partial class MediaBridgeEndpoints
                 f.Availability == MediaAvailability.Missing && db.MediaItems.Any(i => i.Id == f.ItemId && i.LibraryId == id), ct);
             if (old == null) return Resp<object>.Fail("missing record changed", 409);
             var roots = await MediaActiveRootResolver.CaptureAsync(db, ct);
-            if (!await OwnsRelinkSourceAsync(roots, db, id, old.ItemId, old.Path, ct))
+            if (!await OwnsRelinkSourceAsync(roots, db, mount, id, old.ItemId, old.Path, ct))
                 return Resp<object>.Fail("root_conflict", 409);
         }
         var scope = await CaptureAssociationScopeAsync(lib.Path, db, mount, ct);
@@ -252,12 +265,13 @@ internal static partial class MediaBridgeEndpoints
             try
             {
                 var expansion = await ExpandAsync(lib, input.Paths, db, mount, ct);
-                var inspected = await InspectAsync(lib, expansion.Paths, null, db, mount, ct);
-                rows = [.. inspected, .. expansion.Skipped];
+                var inspected = await InspectAsync(lib, expansion.Paths, null, db, mount, ct,input.Paths);
+                var permittedSkipped = await PluginLandingQuarantine.AllowedPathsAsync(db, mount, expansion.Skipped.Select(x => x.Path), ct);
+                rows = [.. inspected, .. expansion.Skipped.Where(x => permittedSkipped?.Contains(x.Path) == true || input.Paths.Contains(x.Path, StringComparer.OrdinalIgnoreCase))];
             }
             catch (InvalidDataException) { return Resp<object>.Fail("selection_too_large", 400); }
         }
-        else rows = await InspectAsync(lib, input.Paths, old, db, mount, ct);
+        else rows = await InspectAsync(lib, input.Paths, old, db, mount, ct,input.Paths);
         if (!await AssociationScopeMatchesAsync(scope, db, mount, ct))
             return Resp<object>.Fail("mount changed", 409);
         var previewId = Guid.NewGuid().ToString("N");
@@ -279,6 +293,8 @@ internal static partial class MediaBridgeEndpoints
         if (lease == null) return Resp<object>.Fail("library busy", 409);
         if (input.Paths is not { Length: > 0 and <= 2000 } || input.RequestId is not { Length: > 0 and <= 100 } ||
             string.IsNullOrEmpty(input.PreviewId)) return Resp<object>.Fail("invalid request", 400);
+        var permitted=await PluginLandingQuarantine.AllowedPathsAsync(db,mount,input.Paths,ct);
+        if(permitted==null||permitted.Count!=input.Paths.Distinct(StringComparer.Ordinal).Count())return Resp<object>.Fail("plugin_landing_path_review_required",409);
         var encoded = JsonSerializer.Serialize(new { id, input });
         var saved = await db.Set<MediaDecision>().AsNoTracking().SingleOrDefaultAsync(d => d.UserId == owner && d.RequestId == input.RequestId, ct);
         if (saved != null) return saved.Input == encoded ? Resp<object>.Ok(JsonSerializer.Deserialize<JsonElement>(saved.Result)) :
@@ -293,15 +309,18 @@ internal static partial class MediaBridgeEndpoints
             old.Availability != MediaAvailability.Missing || old.Revision != plan.Revision))
             return Resp<object>.Fail("source changed", 409);
         var roots = await MediaActiveRootResolver.CaptureAsync(db, ct);
-        if (old != null && !await OwnsRelinkSourceAsync(roots, db, id, old.ItemId, old.Path, ct))
+        if (old != null && !await OwnsRelinkSourceAsync(roots, db, mount, id, old.ItemId, old.Path, ct))
             return Resp<object>.Fail("root_conflict", 409);
         if (!await AssociationScopeMatchesAsync(plan.Scope, db, mount, ct))
             return Resp<object>.Fail("mount changed", 409);
-        var current = await InspectAsync(lib, input.Paths, old, db, mount, ct);
+        var current = await InspectAsync(lib, input.Paths, old, db, mount, ct,input.Paths);
         var accepted = current.Where(r => r.Reason == null && plan.Rows.Contains(r)).ToArray();
         if (!await AssociationScopeMatchesAsync(plan.Scope, db, mount, ct))
             return Resp<object>.Fail("mount changed", 409);
         await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
+        var transactionPaths=await PluginLandingQuarantine.AllowedPathsAsync(db,mount,input.Paths,ct);
+        if(transactionPaths==null||transactionPaths.Count!=input.Paths.Distinct(StringComparer.Ordinal).Count()||old!=null&&await PluginLandingQuarantine.BlocksPathAsync(db,mount,old.Path,ct))
+            return Resp<object>.Fail("plugin_landing_path_review_required",409);
         if (old != null && accepted.Length == 1)
         {
             var item = await db.MediaItems.SingleAsync(i => i.Id == old.ItemId && i.LibraryId == id, ct);
@@ -339,6 +358,8 @@ internal static partial class MediaBridgeEndpoints
                 return Resp<object>.Fail("root_conflict", 409);
             }
         }
+        var finalPaths=await PluginLandingQuarantine.AllowedPathsAsync(db,mount,input.Paths,ct);
+        if(finalPaths==null||finalPaths.Count!=input.Paths.Distinct(StringComparer.Ordinal).Count())return Resp<object>.Fail("plugin_landing_path_review_required",409);
         var result = new { applied = accepted.Select(r => r.Path).ToArray(), skipped = current.Except(accepted).Select(r => r.Path).ToArray() };
         db.Add(new MediaDecision { UserId = owner, RequestId = input.RequestId, Input = encoded, Result = JsonSerializer.Serialize(result) });
         if (!await AssociationScopeMatchesAsync(plan.Scope, db, mount, ct))

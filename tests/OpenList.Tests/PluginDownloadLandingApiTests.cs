@@ -281,6 +281,13 @@ public sealed class PluginDownloadLandingApiTests
         var initial=await Api(admin,prefix+"/preview",new{origin="scan_preview"});await Assert.That(Code(initial)).IsEqualTo(200);
         var old=initial.GetProperty("data");var held=old.GetProperty("candidates").EnumerateArray().Single(x=>x.GetProperty("path").GetString()=="/test/quarantine/held.mp4");
         await Assert.That(old.GetProperty("candidates").GetArrayLength()).IsEqualTo(2);
+        const string heldPath="/test/quarantine/held.mp4", normalPath="/test/quarantine/normal.mp4";
+        var association=$"media/manage/association/libraries/{id}/selection";
+        var oldDirect=await Api(admin,association+"/preview",new{paths=new[]{heldPath},filesOnly=true});
+        await Assert.That(Code(oldDirect)).IsEqualTo(200);
+        var oldDirectData=oldDirect.GetProperty("data");
+        await Assert.That(oldDirectData.GetProperty("rows").GetArrayLength()).IsEqualTo(1);
+        await Assert.That(oldDirectData.GetProperty("rows")[0].GetProperty("size").GetInt64()).IsEqualTo(3);
         using(var scope=factory.Services.CreateScope())
         {
             var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();var mount=scope.ServiceProvider.GetRequiredService<OpenList.Infrastructure.Services.MountService>();
@@ -295,14 +302,126 @@ public sealed class PluginDownloadLandingApiTests
         var remaining=fresh.GetProperty("data").GetProperty("candidates").EnumerateArray().ToArray();await Assert.That(remaining.Length).IsEqualTo(1);
         await Assert.That(remaining[0].GetProperty("path").GetString()).IsEqualTo("/test/quarantine/normal.mp4");
         var legacy=await Api(admin,$"media/manage/library/libraries/{id}/scan",new{});await Assert.That(Code(legacy)).IsEqualTo(409);
+        async Task<int> ConfirmDirect(JsonElement data,string path)=>Code(await Api(admin,association+"/confirm",new{previewId=data.GetProperty("previewId").GetString(),requestId=Guid.NewGuid().ToString("N"),paths=new[]{path}}));
+        await Assert.That(await ConfirmDirect(oldDirectData,heldPath)).IsEqualTo(409);
+        var explicitPreview=await Api(admin,association+"/preview",new{paths=new[]{heldPath},filesOnly=true});
+        await Assert.That(Code(explicitPreview)).IsEqualTo(200);
+        var explicitData=explicitPreview.GetProperty("data");var blocked=explicitData.GetProperty("rows")[0];
+        await Assert.That(blocked.GetProperty("reason").GetString()).IsEqualTo("plugin_landing_path_review_required");
+        await Assert.That(blocked.GetProperty("size").GetInt64()).IsEqualTo(0);
+        await Assert.That(blocked.GetProperty("stamp").GetInt64()).IsEqualTo(0);
+        await Assert.That(await ConfirmDirect(explicitData,heldPath)).IsEqualTo(409);
+        var directory=await Api(admin,association+"/preview",new{paths=new[]{"/test/quarantine"}});
+        await Assert.That(Code(directory)).IsEqualTo(200);
+        var visible=directory.GetProperty("data").GetProperty("rows").EnumerateArray().ToArray();
+        await Assert.That(visible.Length).IsEqualTo(1);
+        await Assert.That(visible[0].GetProperty("path").GetString()).IsEqualTo(normalPath);
         using(var scope=factory.Services.CreateScope())
         {
             var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();await Assert.That(await db.MediaItems.CountAsync()).IsEqualTo(0);
             await Assert.That(await db.MediaFiles.CountAsync()).IsEqualTo(0);await Assert.That(await db.Set<ResourceCatalogEntry>().CountAsync()).IsEqualTo(0);
             await Assert.That(await db.Set<ResourceIntakeQueueEntry>().CountAsync()).IsEqualTo(0);
         }
+        await Assert.That(await ConfirmDirect(directory.GetProperty("data"),normalPath)).IsEqualTo(200);
+        long fileId,itemId;
+        using(var scope=factory.Services.CreateScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            var normal=await db.MediaFiles.SingleAsync();await Assert.That(normal.Path).IsEqualTo(normalPath);
+            fileId=normal.Id;itemId=normal.ItemId;normal.Availability=MediaAvailability.Missing;await db.SaveChangesAsync();
+        }
+        var choices=await admin.GetFromJsonAsync<JsonElement>($"/api/media/manage/association/files/{fileId}/relink/candidates");
+        await Assert.That(Code(choices)).IsEqualTo(200);
+        await Assert.That(choices.GetProperty("data").GetProperty("choices").EnumerateArray().Any(x=>x.GetProperty("path").GetString()==heldPath)).IsFalse();
+        var relink=await Api(admin,association+"/preview",new{paths=new[]{heldPath},fileId});
+        await Assert.That(Code(relink)).IsEqualTo(200);
+        await Assert.That(relink.GetProperty("data").GetProperty("rows")[0].GetProperty("reason").GetString()).IsEqualTo("plugin_landing_path_review_required");
+        await Assert.That(await ConfirmDirect(relink.GetProperty("data"),heldPath)).IsEqualTo(409);
+        long heldId,heldRevision;
+        using(var scope=factory.Services.CreateScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            // Simulate a historical record discovered after quarantine. This is not an admission.
+            var prior=new MediaFile{ItemId=itemId,Path=heldPath,Size=3,Availability=MediaAvailability.Available};
+            db.MediaFiles.Add(prior);await db.SaveChangesAsync();heldId=prior.Id;heldRevision=prior.Revision;
+        }
+        var graph=await Api(admin,$"media/manage/works/{itemId}/resource-graph/association/preview",new{fileId=heldId});
+        await Assert.That(Code(graph)).IsEqualTo(409);
+        var graphStatus=await admin.GetFromJsonAsync<JsonElement>($"/api/media/manage/works/{itemId}/resource-graph");
+        await Assert.That(Code(graphStatus)).IsEqualTo(200);
+        await Assert.That(graphStatus.GetProperty("data").GetProperty("files").EnumerateArray().Any(x=>x.GetProperty("path").GetString()==heldPath)).IsFalse();
+        var links=await Api(admin,"media/manage/association/files/links",new{paths=new[]{heldPath,normalPath}});
+        await Assert.That(Code(links)).IsEqualTo(200);
+        await Assert.That(links.GetProperty("data").GetArrayLength()).IsEqualTo(1);
+        await Assert.That(links.GetProperty("data")[0].GetProperty("path").GetString()).IsEqualTo(normalPath);
+        var display=await Api(admin,$"media/manage/association/files/{heldId}/display",new{libraryId=id,itemId,path=heldPath,revision=heldRevision,hidden=true,requestId=Guid.NewGuid().ToString("N")});
+        await Assert.That(Code(display)).IsEqualTo(409);
+        // Same physical target under a genuinely mounted alternative VFS path is also held.
+        const string aliasPath="/quarantine-alias/held.mp4";
+        await Assert.That(Code(await Api(admin,"admin/storage/create",new{mount_path="/quarantine-alias",driver="Local",addition=JsonSerializer.Serialize(new{root_folder_path=factory.ResolvePath("quarantine")})}))).IsEqualTo(200);
+        long aliasId,aliasRevision;
+        using(var scope=factory.Services.CreateScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();var mount=scope.ServiceProvider.GetRequiredService<OpenList.Infrastructure.Services.MountService>();
+            await Assert.That(await PluginLandingQuarantine.BlocksPathAsync(db,mount,aliasPath,default)).IsTrue();
+            var permitted=await PluginLandingQuarantine.AllowedPathsAsync(db,mount,new[]{aliasPath,normalPath},default);
+            await Assert.That(permitted!.SetEquals(new[]{normalPath})).IsTrue();
+            var alias=new MediaFile{ItemId=itemId,Path=aliasPath,Size=3,Availability=MediaAvailability.Available};
+            db.MediaFiles.Add(alias);await db.SaveChangesAsync();aliasId=alias.Id;aliasRevision=alias.Revision;
+        }
+        var aliasLinks=await Api(admin,"media/manage/association/files/links",new{paths=new[]{aliasPath,normalPath}});
+        await Assert.That(Code(aliasLinks)).IsEqualTo(200);await Assert.That(aliasLinks.GetProperty("data").GetArrayLength()).IsEqualTo(1);
+        await Assert.That(Code(await Api(admin,$"media/manage/association/files/{aliasId}/display",new{libraryId=id,itemId,path=aliasPath,revision=aliasRevision,hidden=true,requestId=Guid.NewGuid().ToString("N")}))).IsEqualTo(409);
+        using(var scope=factory.Services.CreateScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            await Assert.That(await db.Set<ResourceCatalogEntry>().CountAsync()).IsEqualTo(0);
+            await Assert.That(await db.Set<ResourceIntakeQueueEntry>().CountAsync()).IsEqualTo(0);
+            await Assert.That(await db.MediaSuppressions.CountAsync()).IsEqualTo(0);
+        }
         await Assert.That((await File.ReadAllBytesAsync(factory.ResolvePath("quarantine/held.mp4"))).SequenceEqual(new byte[]{1,2,3})).IsTrue();
     }
+    [Test]
+    public async Task Durable_Path_Claim_Quarantines_Reserved_Root_Pilot_And_Canonical_Projection()
+    {
+        if(!OperatingSystem.IsWindows())return;
+        await using var factory=new TestWebAppFactory(false,s=>s.Replace(ServiceDescriptor.Singleton(new ResourceGraphRuntime(true))));
+        factory.UseKestrel(k=>k.Listen(IPAddress.Loopback,0));using var admin=factory.CreateClient();await Login(admin);
+        await factory.SeedStorageAsync();await factory.WriteFileAsync("primary/normal.mp4",[4,5,6]);await factory.WriteFileAsync("extra/held.mp4",[1,2,3]);
+        async Task<JsonElement> Ok(string path,object body){var response=await Api(admin,path,body);await Assert.That(Code(response)).IsEqualTo(200);return response.GetProperty("data");}
+        const string libs="media/manage/library/libraries";
+        var lib=await Ok(libs,new{name="Synthetic reserved quarantine",path="/test/primary",type=2,auto_scan=false,@private=true});
+        var id=lib.GetProperty("id").GetInt64();var roots=$"{libs}/{id}/roots";
+        var draft=await Ok(roots+"/preview",new{paths=new[]{"/test/extra"}});
+        var draftId=(await Ok(roots+"/confirm",new{previewId=draft.GetProperty("previewId").GetString(),requestId=Guid.NewGuid().ToString("N")})).GetProperty("drafts")[0].GetProperty("id").GetInt64();
+        var reserve=$"{roots}/{draftId}/reservation";var rp=await Ok(reserve+"/preview",new{action="reserve"});
+        await Ok(reserve+"/confirm",new{previewId=rp.GetProperty("previewId").GetString(),requestId=Guid.NewGuid().ToString("N")});
+        var pilot=$"{roots}/{draftId}/pilot";var pp=await Ok(pilot+"/preview",new{});
+        var indexed=await Ok(pilot+"/confirm",new{previewId=pp.GetProperty("previewId").GetString(),requestId=Guid.NewGuid().ToString("N")});
+        var replay=await Ok(pilot+"/preview",new{});
+        using(var scope=factory.Services.CreateScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            var owner=await db.Users.Where(u=>u.Username=="admin").Select(u=>u.Id).SingleAsync();
+            var held=new PluginLandingQuarantine.Claim(owner,id,Guid.NewGuid(),Guid.NewGuid(),"/test/extra/held.mp4",Convert.ToHexString(SHA256.HashData(new byte[]{1,2,3})));
+            db.Add(PluginLandingQuarantine.Seal(held,DateTimeOffset.UtcNow));await db.SaveChangesAsync();
+            await Assert.That(await db.MediaRootPilotFiles.CountAsync()).IsEqualTo(1);
+            await Assert.That(await db.MediaFiles.CountAsync()).IsEqualTo(0);
+        }
+        await Assert.That(Code(await Api(admin,pilot+"/canonical",new{generation=indexed.GetProperty("generation").GetString()}))).IsEqualTo(409);
+        await Assert.That(Code(await Api(admin,pilot+"/confirm",new{previewId=replay.GetProperty("previewId").GetString(),requestId=Guid.NewGuid().ToString("N")}))).IsEqualTo(409);
+        await Assert.That(Code(await Api(admin,pilot+"/preview",new{}))).IsEqualTo(409);
+        using(var scope=factory.Services.CreateScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            await Assert.That(await db.MediaRootPilotFiles.CountAsync()).IsEqualTo(1);
+            await Assert.That(await db.MediaItems.CountAsync()).IsEqualTo(0);
+            await Assert.That(await db.MediaFiles.CountAsync()).IsEqualTo(0);
+            await Assert.That(await db.Set<ResourceCatalogEntry>().CountAsync()).IsEqualTo(0);
+        }
+        await Assert.That((await File.ReadAllBytesAsync(factory.ResolvePath("extra/held.mp4"))).SequenceEqual(new byte[]{1,2,3})).IsTrue();
+    }
+
     private static async Task BrowserReviewAsync(string script,HttpClient admin,string taskId)
     {
         var address=admin.BaseAddress!;if(!address.IsLoopback||address.Port is 5244 or 8787)throw new InvalidOperationException("isolated loopback required");

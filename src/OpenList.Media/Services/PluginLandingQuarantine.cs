@@ -61,4 +61,21 @@ internal static class PluginLandingQuarantine
         var row=await db.Set<ResourceGraphReceipt>().AsNoTracking().SingleOrDefaultAsync(r=>r.RequestId==seal.RequestId,ct);
         return row!=null&&row.ActorId==seal.ActorId&&row.Fingerprint==seal.Fingerprint&&row.ResultJson==seal.ResultJson;
     }
+    internal static async Task<bool> BlocksExactPathAsync(OpenListDbContext db,string path,CancellationToken ct)=>
+        string.IsNullOrWhiteSpace(path)||!MediaScanRootPlan.IsCanonicalPath(path)||
+        await db.Set<ResourceGraphReceipt>().AsNoTracking().AnyAsync(r=>r.RequestId==Key(path),ct)||await ClaimsAsync(db,ct)==null;
+
+    // For direct selection/links, take one bounded current claim snapshot and batched exact-key
+    // lookup rather than querying once per discovered file. Mutations repeat under their leases
+    // and serializable transaction; a preview's snapshot never authorizes a later write.
+    internal static async Task<HashSet<string>?> AllowedPathsAsync(OpenListDbContext db,MountService mount,IEnumerable<string> input,CancellationToken ct)
+    {
+        var paths=input.Distinct(StringComparer.Ordinal).Take(20001).ToArray();if(paths.Length>20000)return null;
+        var canonical=paths.Where(p=>!string.IsNullOrWhiteSpace(p)&&MediaScanRootPlan.IsCanonicalPath(p)).ToArray();
+        var claims=await ClaimsAsync(db,ct);if(claims==null)return null;
+        var sealedKeys=new HashSet<Guid>();
+        foreach(var batch in canonical.Select(Key).Distinct().Chunk(256))
+            sealedKeys.UnionWith(await db.Set<ResourceGraphReceipt>().AsNoTracking().Where(r=>batch.Contains(r.RequestId)).Select(r=>r.RequestId).ToArrayAsync(ct));
+        return canonical.Where(p=>!sealedKeys.Contains(Key(p))&&!MediaRootReservations.LocalOverlap(mount,p,claims)).ToHashSet(StringComparer.Ordinal);
+    }
 }

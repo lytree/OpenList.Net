@@ -65,7 +65,7 @@ internal static partial class ResourceGraphManagementEndpoints
         await db.MediaContentPublicationHistories.AsNoTracking().AnyAsync(x => x.LibraryId == libraryId, ct) ||
         await db.MediaContentDrafts.AsNoTracking().AnyAsync(x => x.LibraryId == libraryId, ct);
 
-    private static async Task<Resp<object>> StatusAsync(long id, HttpContext http, OpenListDbContext db)
+    private static async Task<Resp<object>> StatusAsync(long id, HttpContext http, OpenListDbContext db, MountService mount)
     {
         NoCache(http);
         var ct = http.RequestAborted;
@@ -93,7 +93,9 @@ internal static partial class ResourceGraphManagementEndpoints
         var primary = primaryId == item.LibraryId ? library : primaryId.HasValue
             ? await db.MediaLibraries.AsNoTracking().SingleOrDefaultAsync(x => x.Id == primaryId, ct) : null;
         var ownerChanged = ownership != null && (ownership.Archived || primaryId != item.LibraryId || primary == null);
-        var currentFileIds = files.Where(x => !hidden.Contains(x.Id) && x.SourceRootDraftId == null).Select(x => x.Id).ToHashSet();
+        var permittedPaths = await PluginLandingQuarantine.AllowedPathsAsync(db, mount, files.Select(x => x.Path), ct);
+        if (permittedPaths == null) return Fail("plugin_landing_path_review_required");
+        var currentFileIds = files.Where(x => !hidden.Contains(x.Id) && x.SourceRootDraftId == null && permittedPaths.Contains(x.Path)).Select(x => x.Id).ToHashSet();
         var currentUnitIds = links.Where(x => currentFileIds.Contains(x.FileId)).Select(x => x.UnitId).ToHashSet();
         // Planned links are not current ACL grants. If target visibility/protection
         // changes, suppress the previously planned per-file matrix from status.
@@ -122,7 +124,7 @@ internal static partial class ResourceGraphManagementEndpoints
             memberships = membershipRows,
 
             units = units.Where(x => currentUnitIds.Contains(x.Id)).Select(x => new { unitId = x.Id, x.VersionLabel, x.Season, x.Episode, x.Segment }),
-            files = files.Where(x => !hidden.Contains(x.Id) && x.SourceRootDraftId == null).Select(f => new
+            files = files.Where(x => currentFileIds.Contains(x.Id)).Select(f => new
             {
                 fileId = f.Id, path = f.Path, size = f.Size, availability = f.Availability.ToString(),
                 resourceId = links.SingleOrDefault(x => x.FileId == f.Id)?.ResourceId,
@@ -141,7 +143,7 @@ internal static partial class ResourceGraphManagementEndpoints
         var file = await db.MediaFiles.IgnoreQueryFilters().AsNoTracking().SingleOrDefaultAsync(x => x.Id == fileId && x.ItemId == itemId, ct);
         if (item == null || file == null || item.AdditionalReadOnly || file.SourceRootDraftId != null ||
             file.Availability != MediaAvailability.Available || file.Size <= 0 ||
-            !MediaScanRootPlan.IsCanonicalPath(file.Path) || await ProtectedAsync(db, item.LibraryId, ct) ||
+            !MediaScanRootPlan.IsCanonicalPath(file.Path) || await PluginLandingQuarantine.BlocksPathAsync(db,mount,file.Path,ct) || await ProtectedAsync(db, item.LibraryId, ct) ||
             await db.MediaSuppressions.AsNoTracking().AnyAsync(x => x.FileId == file.Id, ct))
             return null;
         var library = await db.MediaLibraries.AsNoTracking().SingleOrDefaultAsync(x => x.Id == item.LibraryId, ct);

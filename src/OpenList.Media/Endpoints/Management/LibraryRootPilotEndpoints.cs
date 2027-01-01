@@ -43,7 +43,7 @@ internal static partial class LibraryRootDraftEndpoints
         var draft = state.Drafts.SingleOrDefault(r => r.Id == draftId && r.LibraryId == id);
         var lib = await db.MediaLibraries.AsNoTracking().SingleOrDefaultAsync(l => l.Id == id, ct);
         if (primary == null || draft == null || lib is not { Private: true } ||
-            !ValidReservedSource(draft, primary) || !PilotLocal(mount, draft.Path) ||
+            !ValidReservedSource(draft, primary) || !PilotLocal(mount, draft.Path) || await PluginLandingQuarantine.BlocksRootAsync(db,mount,draft.Path,ct) ||
             !MediaRootPath.HasValidIdentity(primary.Identity, primary.Version) ||
             lib.RootIdentity != primary.Identity || lib.RootVersion != primary.Version || lib.Path != primary.Path)
             return null;
@@ -241,7 +241,7 @@ internal static partial class LibraryRootDraftEndpoints
             await db.SaveChangesAsync(ct);
             if (plan.SyncCanonical)
             {
-                var error = await ProjectCanonicalAsync(id, draftId, row, fresh, db, ct);
+                var error = await ProjectCanonicalAsync(id, draftId, row, fresh, db, mount, ct);
                 if (error != null) return Resp<object>.Fail(error, 409);
             }
             await Validate(ct);

@@ -40,7 +40,7 @@ internal static partial class LibraryRootDraftEndpoints
             var (evidence, context) = valid.Value;
             var grant = await db.MediaRootPilots.SingleAsync(p => p.DraftId == draftId, ct);
             if (grant.Generation != evidence.Generation) return Resp<object>.Fail("pilot changed", 409);
-            var error = await ProjectCanonicalAsync(id, draftId, grant, context, db, ct);
+            var error = await ProjectCanonicalAsync(id, draftId, grant, context, db, mount, ct);
             if (error != null) return Resp<object>.Fail(error, 409);
             if (await ResolvePilot(id, draftId, input.Generation, owner, db, mount, ct) == null)
                 return Resp<object>.Fail("pilot changed; retry", 409);
@@ -54,9 +54,10 @@ internal static partial class LibraryRootDraftEndpoints
 
     // Caller holds the root/library write leases and a serializable transaction.
     private static async Task<string?> ProjectCanonicalAsync(long id, long draftId, MediaRootPilot grant,
-        PilotContext context, OpenListDbContext db, CancellationToken ct)
+        PilotContext context, OpenListDbContext db, MountService mount,CancellationToken ct)
     {
         var root = context.Draft.Path;
+        if(await PluginLandingQuarantine.BlocksRootAsync(db,mount,root,ct))return "plugin_landing_path_review_required";
         var candidates = await db.MediaRootPilotFiles.AsNoTracking().Where(f => f.DraftId == draftId)
             .OrderBy(f => f.Ordinal).Take(PilotMaxFiles + 1).ToArrayAsync(ct);
         if (candidates.Length != grant.FileCount || candidates.Length > PilotMaxFiles ||

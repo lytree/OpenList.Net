@@ -147,6 +147,7 @@ internal sealed class ResourceGraphFoundation(OpenListDbContext db)
         Require(nativeIdentity==null||confirmation.Binding!=null&&nativeIdentity.Driver=="Local:NTFS"&&nativeIdentity.ScopeDigest.Length==64&&nativeIdentity.ScopeDigest.All(Uri.IsHexDigit)&&nativeIdentity.ObjectDigest.Length==64&&nativeIdentity.ObjectDigest.All(Uri.IsHexDigit)&&(nativeIdentity.ContentDigest==null||nativeIdentity.ContentDigest.Length==64&&nativeIdentity.ContentDigest.All(Uri.IsHexDigit)),"invalid verified native identity");
         var fingerprint = nativeIdentity!=null ? Hash(new { Action="legacy-association",Command=confirmation,Unit=newUnit,Native=nativeIdentity }) : newUnit == null ? Hash(new { Action = "legacy-association", Command = confirmation }) : Hash(new { Action = "legacy-association", Command = confirmation, Unit = newUnit });
         await using var tx = joinTransaction ? null : await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+        Require(!await PluginLandingQuarantine.BlocksExactPathAsync(db,confirmation.Observation.Path,ct),"plugin_landing_path_review_required");
         if (await ReplayAsync<AssociationResult>(confirmation.RequestId, confirmation.ActorId, fingerprint, ct) is { } replay)
         {
             if (tx != null) await tx.CommitAsync(ct);
