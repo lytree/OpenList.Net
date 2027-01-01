@@ -481,3 +481,7 @@ A2.0 源码候选：独立 append-only text intent/terminal事件、双库additi
 A2.0 Windows定向实测：Release 0错77既有警告，新3/3；实际SQLite双向迁移、唯一/形状/不可变/备份缺失拒绝、原no-file保护和记录保持；SQLite与PG两个EF model snapshot均无pending且全程连接Closed（不等于实际PG）。实际PG和A2.1写账/A2.2 mixed+restore verifier仍待实施/验收。未注册生产writer或route。
 
 A2.0真实双库定向补验：同一Release/15源码及6程序集SHA，SQLite3/3证明（非重复累加）+真实PG17.12 2/2（每方法独立空DB/有限owner、真实additive/非空降级/旧证据restore拒绝）。PID28852/62605已关服三证，24脱敏日志ZIP SHA5E52D0A4F553734DAC80E8C08354CA0B8C3CB651EFA9826E0721DE3CBFA68EB3。仍无实际业务writer/真实provider/route或完整mixed/current item restore；A2.1/A2.2/B/S3未完成。
+
+A2.1a源码候选：独立default-off真实journal在明确同pipeline/一次preview/有序字段/当前A1.1私有core及短事务fence下先提交pending intent，确认fake fresh detail仅成功后可调用，重复/已有receipt/unresolved/失权拒绝；两真实隔离SQLite fixture测试源，尚未编译/实测。无字段应用、terminal、receipt/history/权限写入，A2.1b/A2.2未完成，正式route/SDK仍未注册。详见 standalone-provider-authority-a2-1a.md。
+
+A2.1a Windows实测Release 0错77既有警告，新2+原2真实临时SQLite/Kestrel合成4/4及既有8/8，均通过。pending先提交/无事务才fake fresh detail，重复/失权/已有receipt/unknown拒绝重发且字段/历史/grant不变；所有临时host退出、真实PG与A2.1b/A2.2尚未完成。

@@ -119,6 +119,18 @@ internal static partial class StandaloneWorkEndpoints
         using var rootLease = permit == null ? null : MediaRootOwnershipLease.TryRead(db);
         using var libraryLease = rootLease == null ? null : MediaLibraryLease.TryAcquire(db, request.LibraryId);
         if (libraryLease == null) return null;
+        var captured = await CaptureStandaloneProviderAuthorityHeldAsync(runtime, http, db, mount, isolatedHost, request, ct);
+        return captured?.Auth == auth.Value.Proof ? captured : null;
+    }
+
+    // Only the outer capture and separate intent transaction in this partial
+    // can call the core. The non-reentrant library lease must already be held.
+    private static async Task<StandaloneProviderAuthorityStamp?> CaptureStandaloneProviderAuthorityHeldAsync(
+        StandaloneProviderTextRuntime runtime, HttpContext http, OpenListDbContext db, MountService mount,
+        Func<StandaloneProviderHostStamp?> isolatedHost, StandaloneProviderTextRequest request, CancellationToken ct)
+    {
+        var auth = await ManualAdminAsync(http, db);
+        if (!runtime.IsolatedEnabled || auth == null || auth.Value.Actor.Id != runtime.AdminUserId) return null;
         var current = await CaptureManualAsync(db, mount, auth.Value.Actor.Id, request.LibraryId, request.ItemId, ct);
         if (current == null || current.Work.Revision != request.ItemRevision || current.PolicyRevision != request.PolicyRevision) return null;
         if (await db.Set<WorkMetadataSyncReceipt>().AnyAsync(r => r.ItemId == request.ItemId, ct)) return null;

@@ -69,6 +69,7 @@ internal sealed class StandaloneProviderTextPreviewPlan(object owner, Standalone
 {
     private int consumed;
     internal StandaloneProviderTextSearchPlan Search { get; } = search;
+    internal Guid OperationId { get; } = Guid.NewGuid();
     internal StandaloneProviderFieldPreview Fields { get; } = fields;
     internal bool BelongsTo(object marker) => ReferenceEquals(owner, marker);
     internal bool TryConsume() => Interlocked.Exchange(ref consumed, 1) == 0;
@@ -229,6 +230,56 @@ internal sealed class StandaloneProviderTextPipeline(StandaloneProviderTextRunti
                 scope.Policy.ToPolicy(), DetailRow(row), selectedFields);
             if (proposal == null) search.Invalidate();
             return proposal;
+        }
+        catch (Exception e) when (e is not OperationCanceledException and not OutOfMemoryException)
+        {
+            if (preview.BelongsTo(planOwner)) preview.Search.Invalidate();
+            return null;
+        }
+    }
+
+    // A2.1a is separately invoked only in an isolated fixture; existing A1.0
+    // pure comparison continues unchanged. Intent is durable before the
+    // fresh confirm detail, but neither the intent nor proposal applies fields.
+    internal async Task<StandaloneProviderDurableProposal?> ConfirmWithDurableIntentAsync(
+        StandaloneProviderTextPreviewPlan preview, Guid requestId, IReadOnlyList<string> selectedFields,
+        StandaloneProviderIntentJournal journal, CancellationToken ct = default)
+    {
+        try
+        {
+            var search = preview.Search;
+            var selected = selectedFields.ToArray();
+            if (requestId == Guid.Empty || !preview.BelongsTo(planOwner) || selected.Length is < 1 or > 3 ||
+                selected.Distinct(StringComparer.Ordinal).Count() != selected.Length ||
+                !selected.All(f => preview.Fields.AvailableFields.Contains(f, StringComparer.Ordinal)) ||
+                !await ValidPlanAsync(search, ct) || !preview.TryConsume()) return null;
+            var scope = search.Authority;
+            var candidate = preview.Fields.Candidate;
+            // Derive the exact expected candidate/selection digest from the
+            // server's explicitly selected preview before any fresh transport.
+            var expected = StandaloneWorkEndpoints.ConfirmStandaloneProviderFields(preview.Fields, scope.Current,
+                scope.Policy.ToPolicy(), new MediaMetadata { Id = candidate.Id, Title = candidate.Fields.Title!,
+                    OriginalTitle = candidate.Fields.OriginalTitle, Year = candidate.Fields.Year, Overview = candidate.Fields.Overview },
+                selected);
+            if (expected == null) { search.Invalidate(); return null; }
+            var binding = new StandaloneProviderIntentBinding(preview.OperationId, requestId, search.Request, scope,
+                expected.CandidateDigest, expected.ChangedFields);
+            if (!await journal.BeginAsync(binding, ct) || !await ValidPlanAsync(search, ct))
+            {
+                search.Invalidate();
+                return null;
+            }
+            var row = await transport.DetailAsync(scope.Host, candidate.Id, scope.Current.Work.Type, scope.Policy.Language, ct);
+            if (!await ValidPlanAsync(search, ct) || row == null) { search.Invalidate(); return null; }
+            var proposal = StandaloneWorkEndpoints.ConfirmStandaloneProviderFields(preview.Fields, scope.Current,
+                scope.Policy.ToPolicy(), DetailRow(row), selected);
+            if (proposal == null || proposal.CandidateDigest != expected.CandidateDigest ||
+                !proposal.ChangedFields.SequenceEqual(expected.ChangedFields, StringComparer.Ordinal))
+            {
+                search.Invalidate();
+                return null;
+            }
+            return new(preview.OperationId, requestId, proposal);
         }
         catch (Exception e) when (e is not OperationCanceledException and not OutOfMemoryException)
         {

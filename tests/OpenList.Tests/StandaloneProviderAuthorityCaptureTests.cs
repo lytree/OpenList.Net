@@ -23,6 +23,7 @@ public sealed class StandaloneProviderAuthorityCaptureTests
     {
         internal int Searches, Details;
         internal Action? AfterSearch;
+        internal Action? AfterDetail;
         public Task<IReadOnlyList<StandaloneProviderTextRow>?> SearchAsync(StandaloneProviderHostStamp host,
             StandaloneProviderTextQuery query, CancellationToken ct)
         {
@@ -34,6 +35,7 @@ public sealed class StandaloneProviderAuthorityCaptureTests
             MediaLibraryType type, string language, CancellationToken ct)
         {
             Details++;
+            AfterDetail?.Invoke();
             return Task.FromResult<StandaloneProviderTextRow?>(new("42", "Fake candidate", "Other original", 2026, "Synthetic overview"));
         }
     }
@@ -224,5 +226,158 @@ public sealed class StandaloneProviderAuthorityCaptureTests
         await Assert.That(await pipeline.PreviewAsync(beforeTamper!, "42")).IsNull();
         await Assert.That(fake.Searches).IsEqualTo(4);
         await Assert.That(fake.Details).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task Durable_intent_is_committed_before_fresh_fake_detail_and_replay_never_dispatches()
+    {
+        using var database = await StandaloneApiTestDatabase.BeforeHostAsync();
+        if (database.IsPostgres) throw new InvalidOperationException("A2.1a isolated SQLite fixture only");
+        await using var factory = Factory();
+        factory.UseKestrel(k => k.Listen(IPAddress.Loopback, 0));
+        using var admin = factory.CreateClient();
+        await database.VerifyHostAsync(factory, admin);
+        var ids = await Seed(factory, admin);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var db = services.GetRequiredService<OpenListDbContext>();
+        var http = Context(services, admin, ids.Token);
+        var host = Host();
+        var runtime = new StandaloneProviderTextRuntime(true, 1);
+        var mount = services.GetRequiredService<MountService>();
+        var gate = services.GetRequiredService<IOperationMaintenanceGate>();
+        var clock = services.GetRequiredService<TimeProvider>();
+        var capture = new StandaloneProviderAuthorityCapture(runtime, http, db, mount, gate, () => host);
+        var journal = new StandaloneProviderIntentJournal(new(true, 1), runtime, http, db, mount, gate, () => host, clock);
+        var fake = new TextFake();
+        var pipeline = new StandaloneProviderTextPipeline(runtime, capture, fake, clock);
+        var request = new StandaloneProviderTextRequest(ids.Library, ids.Item, 2, 1, "tmdb");
+        async Task<StandaloneProviderTextPreviewPlan> Preview()
+        {
+            var search = await pipeline.SearchAsync(request);
+            await Assert.That(search).IsNotNull();
+            var preview = await pipeline.PreviewAsync(search!, "42");
+            await Assert.That(preview).IsNotNull();
+            return preview!;
+        }
+        var plan = await Preview();
+        var requestId = Guid.NewGuid();
+        bool pendingBeforeDispatch = false;
+        fake.AfterDetail = () =>
+        {
+            var pending = db.Set<StandaloneProviderTextEvent>().AsNoTracking().SingleOrDefault(e => e.OperationId == plan.OperationId &&
+                e.RequestId == requestId && e.Phase == 1);
+            pendingBeforeDispatch = pending is { Status: "pending", ResultItemRevision: null, ResultHistoryRevision: null, SnapshotDigest: null } &&
+                db.Database.CurrentTransaction == null;
+        };
+        var result = await pipeline.ConfirmWithDurableIntentAsync(plan, requestId, ["overview"], journal);
+        fake.AfterDetail = null;
+        await Assert.That(result).IsNotNull();
+        await Assert.That(pendingBeforeDispatch).IsTrue();
+        await Assert.That(result!.OperationId).IsEqualTo(plan.OperationId);
+        await Assert.That(result.RequestId).IsEqualTo(requestId);
+        await Assert.That(result.Proposal.Fields.Overview).IsEqualTo("Synthetic overview");
+        await Assert.That(result.Proposal.Fields.OriginalTitle).IsNull();
+        await Assert.That(fake.Searches).IsEqualTo(1);
+        await Assert.That(fake.Details).IsEqualTo(2);
+        var persisted = await db.Set<StandaloneProviderTextEvent>().AsNoTracking().SingleAsync(e => e.ItemId == ids.Item);
+        await Assert.That(persisted.CandidateDigest).IsEqualTo(result.Proposal.CandidateDigest);
+        await Assert.That(persisted.ExpectedItemRevision).IsEqualTo(2L);
+        await Assert.That(persisted.ExpectedHistoryRevision).IsEqualTo(1L);
+        await Assert.That(StandaloneProviderTextEventRules.Valid(persisted)).IsTrue();
+        await Assert.That(await pipeline.ConfirmWithDurableIntentAsync(plan, requestId, ["overview"], journal)).IsNull();
+        await Assert.That(fake.Details).IsEqualTo(2);
+        var duplicate = await Preview();
+        await Assert.That(fake.Details).IsEqualTo(3);
+        await Assert.That(await pipeline.ConfirmWithDurableIntentAsync(duplicate, requestId, ["overview"], journal)).IsNull();
+        await Assert.That(fake.Details).IsEqualTo(3);
+        var next = await Preview();
+        await Assert.That(await pipeline.ConfirmWithDurableIntentAsync(next, Guid.NewGuid(), ["overview"], journal)).IsNull();
+        // A new explicit preview may read candidate text, but unresolved prior
+        // intent prevents any additional fresh confirmation dispatch.
+        await Assert.That(fake.Details).IsEqualTo(4);
+        await Assert.That(await db.Set<StandaloneProviderTextEvent>().CountAsync(e => e.ItemId == ids.Item)).IsEqualTo(1);
+        var item = await db.MediaItems.IgnoreQueryFilters().AsNoTracking().SingleAsync(i => i.Id == ids.Item);
+        await Assert.That(item.Revision).IsEqualTo(2L);
+        await Assert.That(item.Overview).IsNull();
+        await Assert.That(item.DirectoryPath).IsNull();
+        await Assert.That(await db.Set<WorkMetadataRevision>().CountAsync(r => r.ItemId == ids.Item)).IsEqualTo(1);
+        await Assert.That(await db.Set<ResourceGraphReceipt>().AnyAsync(r => r.RequestId == requestId)).IsFalse();
+        await Assert.That(await db.Set<WorkMetadataAsset>().AnyAsync(a => a.ItemId == ids.Item)).IsFalse();
+        await Assert.That(await db.Set<MediaGraphConsumerGrant>().AnyAsync(g => g.ItemId == ids.Item)).IsFalse();
+    }
+
+    [Test]
+    public async Task Closed_or_prior_receipt_or_stale_authority_never_dispatch_and_unknown_intent_stays_quarantined()
+    {
+        using var database = await StandaloneApiTestDatabase.BeforeHostAsync();
+        if (database.IsPostgres) throw new InvalidOperationException("A2.1a isolated SQLite fixture only");
+        await using var factory = Factory();
+        factory.UseKestrel(k => k.Listen(IPAddress.Loopback, 0));
+        using var admin = factory.CreateClient();
+        await database.VerifyHostAsync(factory, admin);
+        var ids = await Seed(factory, admin);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var db = services.GetRequiredService<OpenListDbContext>();
+        var http = Context(services, admin, ids.Token);
+        var host = Host();
+        var originalHost = host;
+        var runtime = new StandaloneProviderTextRuntime(true, 1);
+        var mount = services.GetRequiredService<MountService>();
+        var gate = services.GetRequiredService<IOperationMaintenanceGate>();
+        var clock = services.GetRequiredService<TimeProvider>();
+        var capture = new StandaloneProviderAuthorityCapture(runtime, http, db, mount, gate, () => host);
+        var journal = new StandaloneProviderIntentJournal(new(true, 1), runtime, http, db, mount, gate, () => host, clock);
+        var closed = new StandaloneProviderIntentJournal(new(), runtime, http, db, mount, gate, () => host, clock);
+        var fake = new TextFake();
+        var pipeline = new StandaloneProviderTextPipeline(runtime, capture, fake, clock);
+        var request = new StandaloneProviderTextRequest(ids.Library, ids.Item, 2, 1, "tmdb");
+        async Task<StandaloneProviderTextPreviewPlan> Preview()
+        {
+            var search = await pipeline.SearchAsync(request);
+            await Assert.That(search).IsNotNull();
+            var preview = await pipeline.PreviewAsync(search!, "42");
+            await Assert.That(preview).IsNotNull();
+            return preview!;
+        }
+        var plan = await Preview();
+        var before = fake.Details;
+        await Assert.That(await pipeline.ConfirmWithDurableIntentAsync(plan, Guid.NewGuid(), ["original_title"], journal)).IsNull();
+        await Assert.That(fake.Details).IsEqualTo(before);
+        await Assert.That(await pipeline.ConfirmWithDurableIntentAsync(plan, Guid.NewGuid(), ["overview"], closed)).IsNull();
+        await Assert.That(fake.Details).IsEqualTo(before);
+        var existingReceipt = await db.Set<ResourceGraphReceipt>().AsNoTracking().FirstAsync(r => r.ActorId == 1);
+        plan = await Preview(); before = fake.Details;
+        await Assert.That(await pipeline.ConfirmWithDurableIntentAsync(plan, existingReceipt.RequestId, ["overview"], journal)).IsNull();
+        await Assert.That(fake.Details).IsEqualTo(before);
+        plan = await Preview(); before = fake.Details;
+        host = host with { ConfigurationRevision = 2 };
+        await Assert.That(await pipeline.ConfirmWithDurableIntentAsync(plan, Guid.NewGuid(), ["overview"], journal)).IsNull();
+        await Assert.That(fake.Details).IsEqualTo(before);
+        host = originalHost;
+        await Assert.That(await db.Set<StandaloneProviderTextEvent>().AnyAsync()).IsFalse();
+        plan = await Preview(); before = fake.Details;
+        var requestId = Guid.NewGuid();
+        fake.AfterDetail = () => host = host with { ConfigurationRevision = 2 };
+        await Assert.That(await pipeline.ConfirmWithDurableIntentAsync(plan, requestId, ["overview"], journal)).IsNull();
+        fake.AfterDetail = null;
+        await Assert.That(fake.Details).IsEqualTo(before + 1);
+        var pending = await db.Set<StandaloneProviderTextEvent>().AsNoTracking().SingleAsync(e => e.RequestId == requestId);
+        await Assert.That(pending.Status).IsEqualTo("pending");
+        await Assert.That(pending.Phase).IsEqualTo(1);
+        host = originalHost;
+        await Assert.That(await pipeline.ConfirmWithDurableIntentAsync(plan, requestId, ["overview"], journal)).IsNull();
+        await Assert.That(fake.Details).IsEqualTo(before + 1);
+        // Instantiate a fresh pipeline instance (lost in-memory state) and a new
+        // preview, but the preserved pending event still blocks fresh dispatch.
+        pipeline = new StandaloneProviderTextPipeline(runtime, capture, fake, clock);
+        var newPlan = await Preview(); before = fake.Details;
+        await Assert.That(await pipeline.ConfirmWithDurableIntentAsync(newPlan, requestId, ["overview"], journal)).IsNull();
+        await Assert.That(fake.Details).IsEqualTo(before);
+        await Assert.That(await db.Set<StandaloneProviderTextEvent>().CountAsync()).IsEqualTo(1);
+        await Assert.That(await db.Set<WorkMetadataRevision>().CountAsync(r => r.ItemId == ids.Item)).IsEqualTo(1);
+        await Assert.That(await db.Set<ResourceGraphReceipt>().AnyAsync(r => r.RequestId == requestId)).IsFalse();
+        await Assert.That(await db.Set<MediaGraphConsumerGrant>().AnyAsync(g => g.ItemId == ids.Item)).IsFalse();
     }
 }
