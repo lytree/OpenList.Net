@@ -332,6 +332,15 @@ public class MediaManagementMigrationApiTests
         var metadataReads=endpoints.Where(e=>e.Path.StartsWith(standaloneRead+"/",StringComparison.Ordinal)).ToArray();
         await Assert.That(metadataReads.Length).IsEqualTo(2);
         await Assert.That(metadataReads.All(e=>e.Method=="GET")).IsTrue();
+        foreach (var path in new[] { "/libraries/{libraryId:long}/works", "/libraries/{libraryId:long}/works/{itemId:long}" })
+            await Assert.That(metadataReads.Count(e => e.Path == standaloneRead + path && e.Method == "GET")).IsEqualTo(1);
+        foreach (var entry in metadataReads)
+        {
+            await Assert.That(entry.Route.Metadata.GetMetadata<IAllowAnonymous>() is null).IsTrue();
+            var authorization = entry.Route.Metadata.GetOrderedMetadata<IAuthorizeData>();
+            await Assert.That(authorization.Any()).IsTrue();
+            await Assert.That(authorization.Any(a => a.Policy == "admin")).IsFalse();
+        }
         const string graph = "/api/media/manage/works/{id:long}/resource-graph";
         const string intake = "/api/media/manage/resource-intake";
         var expectedGraphRoutes = new (string Path, string Method)[]
@@ -389,6 +398,12 @@ public class MediaManagementMigrationApiTests
             var alias = entry.Path;
             var isConsumerPairing = entry.Path.StartsWith(pairing, StringComparison.Ordinal);
             if (isConsumerPairing) alias = entry.Path.Replace("/api/media/manage/client/", "/api/media/client/", StringComparison.Ordinal);
+            // Standalone management actions have no non-admin counterpart.
+            // The separately enumerated two S2 reader routes are different
+            // concrete paths; stripping /manage/ must not expose these actions.
+            if (entry.Path.StartsWith(standalone + "/", StringComparison.Ordinal) ||
+                entry.Path.StartsWith(standaloneMetadata + "/", StringComparison.Ordinal))
+                alias = entry.Path.Replace("/api/media/manage/", "/api/media/", StringComparison.Ordinal);
             if (primaryRoutes.Concat(readerGrantRoutes).Any(e => e.Path == entry.Path && e.Method == entry.Method) || entry.Path.StartsWith(graph, StringComparison.Ordinal) || entry.Path.StartsWith(intake + "/", StringComparison.Ordinal))
                 alias = entry.Path.Replace("/api/media/manage/", "/api/media/", StringComparison.Ordinal);
             foreach (var group in new[] { "association", "profile", "tagging", "library", "episode", "governance", "catalog" })
