@@ -429,3 +429,7 @@ S1 前置补验：真实独立 PG3/3，RC23514/RR40001双向竞争终态通过�
 ### S1 / SW-05 独立 provider 字段候选离线比较基础（2027-01-01）
 
 仅纯离线字段投影、显式候选及字段选择、人工字段保护、当前版本/重新获取比较，未连接外部或生产服务，未新增管理 API/UI/数据库应用与历史，未开放图片/源。精确源码 14fa560；Release 0错误、离线合成3/3。原普通 authority/EligibleItems、旧手工 ledger 及所有真实授权均不变。真实 provider/SDK transport、独立 receipt/history 和独立 BLOB 均待明确设计，不能标记 SW-05 完成。[实施记录及后续设计](standalone-work-provider-field-planner-s1.md)
+
+### SW-05 真实 provider/独立 BLOB 后续方案设计（2027-01-01）
+
+已只读核对现有 trusted resolver、ordinary DirectoryWork、worker、S1 manual ledger、S2 exact grant、metadata/graph backup guard 与 SDK artwork binding，提交独立后续方案（不是实现）：文本 authority/operation/receipt/history、独立图片对象审批/ACL、恢复/版本/DTO/API/异常/合成验收矩阵，以及当前可继续的安全契约和待评审决策 A1/A2/B。真实 provider、BLOB、真实网络/资产、权限、正式及 S3 仍关闭，未运行新编译/测试。[最小后续设计](standalone-work-provider-asset-next-design.md)
