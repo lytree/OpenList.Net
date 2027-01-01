@@ -110,10 +110,13 @@ internal sealed class ResourceGraphFoundation(OpenListDbContext db)
             if(rr==null)return null;
             try
             {
+                using var document=JsonDocument.Parse(rr.ResultJson);
+                if(document.RootElement.TryGetProperty("Binding",out var b)&&b.TryGetProperty("Action",out var a)&&a.GetString()=="identity_directory_rebind")
+                {var dir=JsonSerializer.Deserialize<GraphReceiptEnvelope<OpenList.Media.Endpoints.GraphDirectoryIdentityResult>>(rr.ResultJson);if(dir?.Binding?.ItemId!=itemId||dir.Result?.ItemId!=itemId||dir.Result.Status!="directory_rebound")return null;var matches=dir.Result.Rows.Where(x=>x.FileId==fileId&&x.ResourceId==resourceId&&x.ResourceRevision==resource.Revision).Take(2).ToArray();return matches.Length==1&&matches[0].EvidenceDigest is {Length:64} proof&&proof.All(Uri.IsHexDigit)?proof:null;}
                 var e=JsonSerializer.Deserialize<GraphReceiptEnvelope<OpenList.Media.Endpoints.GraphIdentityResult>>(rr.ResultJson);
                 return e?.Binding?.Action=="identity_rebind"&&e.Binding.ItemId==itemId&&e.Result?.ItemId==itemId&&e.Result.FileId==fileId&&e.Result.ResourceId==resourceId&&e.Result.ResourceRevision==resource.Revision&&e.Result.Status=="rebound"&&e.EvidenceDigest is {Length:64} d&&d.All(Uri.IsHexDigit)?d:null;
             }
-            catch(JsonException){return null;}
+            catch(Exception ex)when(ex is JsonException or InvalidOperationException){return null;}
         }
         if(resource.Revision!=1)return null;
         var history = await db.Set<ResourceLocationHistory>().AsNoTracking().Where(x => x.ResourceId == resourceId &&

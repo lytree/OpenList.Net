@@ -74,6 +74,9 @@
     "native_alias_review": "Physical alias; manual investigation required"
   },
   "resource_graph": {
+      "identity_directory_rebind": "Rebind an already moved directory",
+      "identity_directory_rebound": "Complete directory rebound preserving every source identity",
+      "identity_new_directory": "New observed directory",
       "resource_identity_review_required": "Verified native identity already has a resource or requires review; use the identity action.",
       "identity_action": "Action",
       "identity_confirm": "Confirm identity action",

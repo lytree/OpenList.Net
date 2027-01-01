@@ -46,6 +46,7 @@ internal static partial class ResourceGraphManagementEndpoints
         group.MapPost("/identity/seal/confirm",(long id,GraphIdentityConfirm x,HttpContext http,OpenListDbContext db,MountService mount,IOperationMaintenanceGate gate,TimeProvider clock)=>IdentityConfirmAsync(id,x,"seal",http,db,mount,gate,clock));
         group.MapPost("/identity/rebind/preview",(long id,GraphIdentityInput x,HttpContext http,OpenListDbContext db,MountService mount,IOperationMaintenanceGate gate,TimeProvider clock)=>IdentityPreviewAsync(id,x,"rebind",http,db,mount,gate,clock));
         group.MapPost("/identity/rebind/confirm",(long id,GraphIdentityConfirm x,HttpContext http,OpenListDbContext db,MountService mount,IOperationMaintenanceGate gate,TimeProvider clock)=>IdentityConfirmAsync(id,x,"rebind",http,db,mount,gate,clock));
+        MapDirectoryIdentity(group);
     }
 
     private static bool OldPathDefinitelyAbsent(MountService mount,string oldPath)
@@ -55,7 +56,7 @@ internal static partial class ResourceGraphManagementEndpoints
             if(mount.FindDriverForPath(oldPath)?.GetType().FullName!="OpenList.Drivers.Local.LocalDriver"||!MediaCleanupService.NoLocalLink(mount,oldPath,false)||mount.Root.FileExists(new UPath(oldPath))||mount.Root.DirectoryExists(new UPath(oldPath))||
                 mount.FindDriverForPath(oldPath) is not IFileSystemLocalPath local||!local.TryMapLocalPath(mount.ToDriverRelativePath(oldPath),out var physical)||
                 !Directory.Exists(Path.GetDirectoryName(physical)))return false;
-            try{File.GetAttributes(physical);return false;}catch(FileNotFoundException){return true;}
+            try{File.GetAttributes(physical);return false;}catch(FileNotFoundException){return true;}catch(DirectoryNotFoundException){return true;}
         }
         catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or ArgumentException){return false;}
     }
@@ -91,7 +92,7 @@ internal static partial class ResourceGraphManagementEndpoints
         return null;
     }
 
-    private static async Task<IdentitySnapshot?> CaptureIdentityAsync(long id,GraphIdentityInput input,string action,OpenListDbContext db,MountService mount,CancellationToken ct)
+    private static async Task<IdentitySnapshot?> CaptureIdentityAsync(long id,GraphIdentityInput input,string action,OpenListDbContext db,MountService mount,CancellationToken ct,string? movedDirectory=null)
     {
         var item=await db.MediaItems.IgnoreQueryFilters().AsNoTracking().SingleOrDefaultAsync(x=>x.Id==id,ct);
         var file=await db.MediaFiles.IgnoreQueryFilters().AsNoTracking().SingleOrDefaultAsync(x=>x.Id==input.FileId&&x.ItemId==id,ct);
@@ -103,9 +104,10 @@ internal static partial class ResourceGraphManagementEndpoints
         if(owner==null||owner.Archived||owner.PrimaryLibraryId!=item.LibraryId||resource==null||resource.CurrentPath!=file.Path||resource.Size!=file.Size||resource.ActivePathDigest!=IntakePathDigest(file.Path)||
             !await db.Set<MediaLibrarySourceLink>().AnyAsync(x=>x.ItemId==id&&x.LibraryId==item.LibraryId&&x.FileId==file.Id&&x.Status=="included",ct))return null;
         var context=await CaptureIntakeContextAsync(item.LibraryId,null,db,mount,ct);
-        if(context==null||!IntakePathValid(item.DirectoryPath)||!IntakeLocal(mount,item.DirectoryPath)||!mount.Root.DirectoryExists(new UPath(item.DirectoryPath)))return null;
+        if(context==null||!IntakePathValid(item.DirectoryPath))return null;
+        if(movedDirectory==null&&(!IntakeLocal(mount,item.DirectoryPath)||!mount.Root.DirectoryExists(new UPath(item.DirectoryPath)))||movedDirectory!=null&&(!IntakePathValid(movedDirectory)||!IntakeLocal(mount,movedDirectory)||!mount.Root.DirectoryExists(new UPath(movedDirectory))||!OldPathDefinitelyAbsent(mount,item.DirectoryPath)))return null;
         var paths=await MediaActiveRootResolver.CaptureAsync(db,ct);
-        if(!paths.OwnsForMutation(item.LibraryId,item.DirectoryPath)||!paths.OwnsForMutation(item.LibraryId,file.Path))return null;
+        if(!paths.OwnsForMutation(item.LibraryId,item.DirectoryPath)||!paths.OwnsForMutation(item.LibraryId,file.Path)||movedDirectory!=null&&!paths.OwnsForMutation(item.LibraryId,movedDirectory))return null;
         var nativeRow=await db.Set<ResourceNativeIdentity>().AsNoTracking().SingleOrDefaultAsync(x=>x.ResourceId==resource.Id,ct);
         var previousSeal=await ReadNativeContentSealAsync(db,id,file.Id,resource.Id,ct);
         var newPath=input.NewPath??file.Path;
@@ -116,7 +118,8 @@ internal static partial class ResourceGraphManagementEndpoints
         else
         {
             if(!IntakePathValid(newPath)||!MediaNaming.IsVideoFile(newPath)||newPath.Equals(file.Path,StringComparison.OrdinalIgnoreCase)||
-                newPath[..newPath.LastIndexOf('/')]!=file.Path[..file.Path.LastIndexOf('/')]||nativeRow==null||previousSeal==null||!OldPathDefinitelyAbsent(mount,file.Path)||
+                nativeRow==null||previousSeal==null||
+                (movedDirectory==null?(!MediaActiveRootResolver.ContainsIgnoringCase(item.DirectoryPath,newPath)||!OldPathDefinitelyAbsent(mount,file.Path)):(!file.Path.StartsWith(item.DirectoryPath+"/",StringComparison.OrdinalIgnoreCase)||newPath!=movedDirectory+file.Path[item.DirectoryPath.Length..]||!OldPathDefinitelyAbsent(mount,item.DirectoryPath)))||
                 await db.MediaFiles.IgnoreQueryFilters().AnyAsync(x=>x.Path.ToUpper()==newPath.ToUpperInvariant(),ct))return null;
         }
         var observed=await ObserveIntakeAsync(item.LibraryId,newPath,db,mount,context,ct);

@@ -796,4 +796,55 @@ public sealed class ResourceGraphManagementApiTests
         foreach(var kv in expected){await Assert.That((await final.Set<MediaFileResourceLink>().SingleAsync(x=>x.FileId==kv.Key)).ResourceId).IsEqualTo(kv.Value);await Assert.That((await final.Set<ResourceCatalogEntry>().SingleAsync(x=>x.Id==kv.Value)).Revision).IsEqualTo(2L);}
         await Assert.That(await final.Set<ResourceGraphReceipt>().CountAsync()).IsEqualTo(8);await Assert.That(await final.Set<ResourceNativeIdentity>().CountAsync()).IsEqualTo(4);await Assert.That(await final.Set<UserMediaFileState>().CountAsync()).IsEqualTo(2);
     }
+    [Test]
+    public async Task Complete_Directory_Rebind_Is_Atomic_And_Preserves_All_Stable_Ids()
+    {
+        await using var factory=new TestWebAppFactory(false,s=>{s.Replace(ServiceDescriptor.Singleton(new ResourceGraphRuntime(true)));s.AddSingleton(new GlobalTokenEpoch(null));});factory.UseKestrel(k=>k.Listen(IPAddress.Loopback,0));using var admin=factory.CreateClient();var ids=await SeedAsync(factory);await Login(admin);if(!OperatingSystem.IsWindows())return;
+        await factory.WriteFileAsync("qa/dir-old/a.mp4",[1,2,3]);await factory.WriteFileAsync("qa/dir-old/sub/b.mp4",[4,5,6]);long itemId;long[] fileIds;
+        using(var scope=factory.Services.CreateScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();var now=DateTimeOffset.UtcNow;var item=new MediaItem{LibraryId=ids.LibraryId,DirectoryPath="/test/qa/dir-old",Type=MediaLibraryType.Movie,Title="Directory QA",Revision=1,CreatedAt=now,UpdatedAt=now};db.Add(item);await db.SaveChangesAsync();itemId=item.Id;
+            var a=new MediaFile{ItemId=itemId,Path="/test/qa/dir-old/a.mp4",Size=3,Availability=MediaAvailability.Available,Revision=1,CreatedAt=now};var b=new MediaFile{ItemId=itemId,Path="/test/qa/dir-old/sub/b.mp4",Size=3,Availability=MediaAvailability.Available,Revision=1,CreatedAt=now};db.AddRange(a,b);await db.SaveChangesAsync();fileIds=[a.Id,b.Id];db.Add(new UserMediaFileState{UserId=33,ItemId=itemId,FileId=a.Id,PositionSeconds=19,AudioTrack="qa",UpdatedAt=now});await db.SaveChangesAsync();
+        }
+        var root=$"media/manage/works/{itemId}/resource-graph";var resourceIds=new Dictionary<long,Guid>();var units=new Dictionary<long,Guid>();
+        foreach(var file in fileIds){var p=(await Api(admin,root+"/association/preview",new {fileId=file})).GetProperty("data");var c=await Api(admin,root+"/association/confirm",new{previewId=p.GetProperty("previewId").GetGuid(),requestId=Guid.NewGuid()});await Assert.That(c.GetProperty("code").GetInt32()).IsEqualTo(200);resourceIds[file]=c.GetProperty("data").GetProperty("resourceId").GetGuid();units[file]=c.GetProperty("data").GetProperty("unitId").GetGuid();}
+        var old=factory.ResolvePath("qa/dir-old");var next=factory.ResolvePath("qa/dir-new");Directory.CreateDirectory(next);File.Move(Path.Combine(old,"a.mp4"),Path.Combine(next,"a.mp4"));
+        await Assert.That((await Api(admin,root+"/identity/directory-rebind/preview",new {newDirectory="/test/qa/dir-new"})).GetProperty("code").GetInt32()).IsNotEqualTo(200);
+        File.Move(Path.Combine(next,"a.mp4"),Path.Combine(old,"a.mp4"));Directory.Delete(next,false);Directory.Move(old,next);
+        var preview=await Api(admin,root+"/identity/directory-rebind/preview",new {newDirectory="/test/qa/dir-new"});await Assert.That(preview.GetProperty("code").GetInt32()).IsEqualTo(200);await Assert.That(preview.GetProperty("data").GetProperty("rows").GetArrayLength()).IsEqualTo(2);
+        var target=Path.Combine(next,"sub","b.mp4");await File.WriteAllBytesAsync(target,[6,5,4]);
+        var stale=await Api(admin,root+"/identity/directory-rebind/confirm",new{previewId=preview.GetProperty("data").GetProperty("previewId").GetGuid(),requestId=Guid.NewGuid()});await Assert.That(stale.GetProperty("code").GetInt32()).IsNotEqualTo(200);
+        using(var scope=factory.Services.CreateScope()){var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();await Assert.That((await db.MediaItems.IgnoreQueryFilters().SingleAsync(x=>x.Id==itemId)).DirectoryPath).IsEqualTo("/test/qa/dir-old");await Assert.That(await db.Set<ResourceCatalogEntry>().CountAsync(x=>x.Revision==2)).IsEqualTo(0);}
+        await File.WriteAllBytesAsync(target,[4,5,6]);var fresh=await Api(admin,root+"/identity/directory-rebind/preview",new{newDirectory="/test/qa/dir-new"});await Assert.That(fresh.GetProperty("code").GetInt32()).IsEqualTo(200);
+        var command=new{previewId=fresh.GetProperty("data").GetProperty("previewId").GetGuid(),requestId=Guid.NewGuid()};var final=await Api(admin,root+"/identity/directory-rebind/confirm",command);await Assert.That(final.GetProperty("code").GetInt32()).IsEqualTo(200);await Assert.That(final.GetProperty("data").GetProperty("result").GetProperty("rows").GetArrayLength()).IsEqualTo(2);
+        await Assert.That((await Api(admin,root+"/identity/directory-rebind/confirm",command)).GetProperty("code").GetInt32()).IsEqualTo(200);
+        await Assert.That((await Api(admin,root+"/memberships/preview",new{libraryId=ids.TargetA,fileIds})).GetProperty("code").GetInt32()).IsEqualTo(200);
+        using(var scope=factory.Services.CreateScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();await Assert.That((await db.MediaItems.IgnoreQueryFilters().SingleAsync(x=>x.Id==itemId)).DirectoryPath).IsEqualTo("/test/qa/dir-new");
+            foreach(var id in fileIds){var link=await db.Set<MediaFileResourceLink>().SingleAsync(x=>x.FileId==id);await Assert.That(link.ResourceId).IsEqualTo(resourceIds[id]);await Assert.That(link.UnitId).IsEqualTo(units[id]);await Assert.That((await db.Set<ResourceCatalogEntry>().SingleAsync(x=>x.Id==link.ResourceId)).Revision).IsEqualTo(2L);}
+            await Assert.That((await db.UserMediaFileStates.SingleAsync(x=>x.FileId==fileIds[0])).PositionSeconds).IsEqualTo(19L);await Assert.That((await db.Set<MediaUnitProgress>().SingleAsync(x=>x.UnitId==units[fileIds[0]])).PositionSeconds).IsEqualTo(19L);
+            await Assert.That(await db.Set<ResourceLocationHistory>().CountAsync()).IsEqualTo(4);await Assert.That(await db.Set<ResourceGraphReceipt>().CountAsync()).IsEqualTo(3);
+        }
+        await Assert.That(Directory.Exists(next)&&!Directory.Exists(old)&&File.Exists(target)).IsTrue();
+    }
+    [Test]
+    public async Task Isolated_Real_Edge_Whole_Directory_Rebind_When_Explicitly_Requested()
+    {
+        var script=Environment.GetEnvironmentVariable("OPENLIST_RESOURCE_DIRECTORY_IDENTITY_EDGE_SCRIPT");if(string.IsNullOrWhiteSpace(script))return;if(!OperatingSystem.IsWindows()||!File.Exists(script))throw new InvalidOperationException("invalid directory Edge script");
+        await using var factory=new TestWebAppFactory(false,s=>s.Replace(ServiceDescriptor.Singleton(new ResourceGraphRuntime(true))));factory.UseKestrel(k=>k.Listen(IPAddress.Loopback,0));using var admin=factory.CreateClient();var ids=await SeedAsync(factory);await Login(admin);var expected=new Dictionary<long,Guid>();
+        foreach(var width in new[]{1440,390})foreach(var theme in new[]{"light","dark"})
+        {
+            var old=$"qa/dir-{width}-{theme}-old";var next=$"qa/dir-{width}-{theme}-new";long itemId;long[] fileIds;
+            await factory.WriteFileAsync(old+"/a.mp4",[1,2,3]);await factory.WriteFileAsync(old+"/sub/b.mp4",[4,5,6]);
+            using(var scope=factory.Services.CreateScope()){var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();var now=DateTimeOffset.UtcNow;var item=new MediaItem{LibraryId=ids.LibraryId,DirectoryPath="/test/"+old,Title=$"Directory QA {width} {theme}",Type=MediaLibraryType.Movie,Revision=1,CreatedAt=now,UpdatedAt=now};db.Add(item);await db.SaveChangesAsync();itemId=item.Id;var a=new MediaFile{ItemId=itemId,Path="/test/"+old+"/a.mp4",Size=3,Availability=MediaAvailability.Available,Revision=1,CreatedAt=now};var b=new MediaFile{ItemId=itemId,Path="/test/"+old+"/sub/b.mp4",Size=3,Availability=MediaAvailability.Available,Revision=1,CreatedAt=now};db.AddRange(a,b);await db.SaveChangesAsync();fileIds=[a.Id,b.Id];}
+            var root=$"media/manage/works/{itemId}/resource-graph";foreach(var fid in fileIds){var p=(await Api(admin,root+"/association/preview",new{fileId=fid})).GetProperty("data");var r=await Api(admin,root+"/association/confirm",new{previewId=p.GetProperty("previewId").GetGuid(),requestId=Guid.NewGuid()});await Assert.That(r.GetProperty("code").GetInt32()).IsEqualTo(200);expected[fid]=r.GetProperty("data").GetProperty("resourceId").GetGuid();}Directory.Move(factory.ResolvePath(old),factory.ResolvePath(next));
+        }
+        var address=admin.BaseAddress!;await Assert.That(address.IsLoopback&&address.Port!=5244&&address.Port!=8787).IsTrue();var psi=new System.Diagnostics.ProcessStartInfo("node"){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true,WorkingDirectory=Path.GetDirectoryName(script)!};psi.ArgumentList.Add(script);psi.ArgumentList.Add(address.GetLeftPart(UriPartial.Authority));var token=admin.DefaultRequestHeaders.GetValues("Authorization").Single();psi.Environment["OPENLIST_RESOURCE_GRAPH_EDGE_TOKEN"]=token;
+        using var process=System.Diagnostics.Process.Start(psi)??throw new InvalidOperationException("Edge runner unavailable");var stdout=process.StandardOutput.ReadToEndAsync();var stderr=process.StandardError.ReadToEndAsync();using var timeout=new CancellationTokenSource(TimeSpan.FromMinutes(3));try{await process.WaitForExitAsync(timeout.Token);}catch(OperationCanceledException){process.Kill(entireProcessTree:true);throw;}
+        var output=(await stdout).Replace(token,"[synthetic token redacted]");Console.WriteLine(output);var error=(await stderr).Replace(token,"[synthetic token redacted]");if(process.ExitCode!=0)throw new InvalidOperationException("directory Edge failed: "+error);
+        await Assert.That(output.Contains("PASS actual both sources rebound 390 dark")).IsTrue();using var finalScope=factory.Services.CreateScope();var final=finalScope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+        foreach(var kv in expected){await Assert.That((await final.Set<MediaFileResourceLink>().SingleAsync(x=>x.FileId==kv.Key)).ResourceId).IsEqualTo(kv.Value);await Assert.That((await final.Set<ResourceCatalogEntry>().SingleAsync(x=>x.Id==kv.Value)).Revision).IsEqualTo(2L);}
+        await Assert.That(await final.Set<ResourceGraphReceipt>().CountAsync()).IsEqualTo(12);await Assert.That(await final.Set<ResourceLocationHistory>().CountAsync()).IsEqualTo(16);await Assert.That(await final.Set<UserMediaFileState>().CountAsync()).IsEqualTo(2);
+    }
 }
