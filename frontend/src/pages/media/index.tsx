@@ -1,4 +1,4 @@
-import { http } from "~/api/client"
+import { getToken, http } from "~/api/client"
 import { computed, defineComponent, onBeforeUnmount, onMounted, ref, watch } from "vue"
 import { useRoute, useRouter } from "vue-router"
 import { UiButton, UiEmpty, UiIcon, UiInput, UiSelect, UiSelectOption } from "~/ui"
@@ -17,6 +17,7 @@ import {
 } from "~/api/media"
 import MediaGrid from "~/components/MediaGrid"
 import LibraryReadOnlySources from "~/pages/media/LibraryReadOnlySources"
+import LibraryStandaloneMetadata from "~/pages/media/LibraryStandaloneMetadata"
 import { useScrollMemory } from "~/composables/useScrollMemory"
 import { useUserStore } from "~/stores/user"
 import { t } from "~/i18n"
@@ -112,6 +113,11 @@ export default defineComponent({
     const canPersonalize = computed(() => user.isLogin)
 
     const libraries = ref<MediaLibrary[]>([])
+    // Only authorize the new independent panel from a library list loaded
+    // in this exact account epoch; do not change the legacy list lifecycle.
+    const standaloneAccountEpoch = ref(0)
+    const standaloneLibraryEpoch = ref<number|null>(null)
+    watch(getToken,()=>{standaloneAccountEpoch.value++;standaloneLibraryEpoch.value=null},{flush:"sync"})
     const libraryId = ref(0) // 0 = 全部库
     /** 关键词可来自 URL（全局搜索页的「查看全部」带着 `?keyword=` 跳进来）。 */
     const field = ref("")
@@ -268,7 +274,9 @@ export default defineComponent({
     }
 
     async function loadLibraries() {
+      const scope = standaloneAccountEpoch.value
       const resp = await mediaListLibraries()
+      standaloneLibraryEpoch.value = resp.code===200&&getToken()&&scope===standaloneAccountEpoch.value?scope:null
       if (resp.code === 200) libraries.value = resp.data ?? []
       const fromUrl = Number(queryText(route.query.library) || 0)
       const nextLibrary = libraries.value.some((lib) => lib.id === fromUrl) ? fromUrl : 0
@@ -588,6 +596,7 @@ export default defineComponent({
         </div>
 
         {user.isLogin && libraries.value.some(lib=>lib.id===libraryId.value&&lib.private) && <LibraryReadOnlySources key={libraryId.value} libraryId={libraryId.value} />}
+        {user.isLogin && standaloneLibraryEpoch.value===standaloneAccountEpoch.value && libraries.value.some(lib=>lib.id===libraryId.value&&lib.private===true) && <LibraryStandaloneMetadata key={libraryId.value} libraryId={libraryId.value} />}
         <div class="ol-media-toolbar ol-media-library-toolbar">
           <div class="ol-media-libs">
             <UiButton

@@ -1918,5 +1918,16 @@
   "changed":"审核不可用或证据已变更，请重新读取当前列表。",
   "uncertain":"审核结果未知，只能读取原回执，不要重复提交审核。",
   "no_history":"无法核实原审核回执，本次核对没有创建记录。"
-}
+},
+  "standalone_metadata_title": "仅元数据作品",
+  "standalone_metadata_no_source": "未添加片源",
+  "standalone_metadata_hint": "只读作品元数据。不提供文件、播放或片源链接。",
+  "standalone_metadata_original": "原始标题",
+  "standalone_metadata_year": "年份",
+  "standalone_metadata_overview": "简介",
+  "standalone_metadata_empty": "未填写",
+  "standalone_metadata_back": "返回元数据列表",
+  "standalone_metadata_refresh": "刷新",
+  "standalone_metadata_previous": "上一页",
+  "standalone_metadata_next": "下一页"
 }

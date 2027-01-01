@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { enableAutoUnmount, mount } from "@vue/test-utils"
 import { createPinia, setActivePinia } from "pinia"
 import type { MediaItemQuery } from "~/api/media"
-import { setToken } from "~/api/client"
+import { http, setToken } from "~/api/client"
 import { setLocale } from "~/i18n"
 import MediaLibraryPage from "~/pages/media/index"
 
@@ -22,6 +22,7 @@ const routeState = vi.hoisted(() => ({
   query: {} as Record<string, unknown>,
   replace: vi.fn(),
   paged: false,
+  privateLibrary: false,
 }))
 
 /** `/media/items` 收到的查询参数（逐次记录）。 */
@@ -46,7 +47,7 @@ vi.mock("~/api/media", async (importOriginal) => {
   return {
     ...actual,
     mediaListLibraries: async () => ({ code: 200, message: "success",
-      data: routeState.paged ? [{ id: 1, name: "Movies" }] : [] }),
+      data: routeState.privateLibrary ? [{ id: 1, name: "Synthetic private", private:true }] : routeState.paged ? [{ id: 1, name: "Movies" }] : [] }),
     mediaFacets: async () => ({
       code: 200,
       message: "success",
@@ -66,6 +67,8 @@ vi.mock("~/api/media", async (importOriginal) => {
   }
 })
 
+const standaloneApi=vi.hoisted(()=>({list:vi.fn(),detail:vi.fn()}))
+vi.mock("~/api/media/standaloneMetadata",()=>({standaloneMetadataList:(...a:unknown[])=>standaloneApi.list(...a),standaloneMetadataDetail:(...a:unknown[])=>standaloneApi.detail(...a)}))
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
 const firstQuery = () => listCalls.value[0] as MediaItemQuery
 const lastQuery = () => listCalls.value[listCalls.value.length - 1] as MediaItemQuery
@@ -85,9 +88,39 @@ describe("媒体库页 接收首页预置筛选", () => {
     listCalls.value = []
     routeState.replace.mockClear()
     routeState.paged = false
+    routeState.privateLibrary = false
     facetsState.value = { total: 0, genres: [], years: [] }
   })
 
+  it("standalone metadata panel is separately gated by the current private library list and does not alter the ordinary results", async () => {
+    setToken("synthetic-reader")
+    routeState.privateLibrary=true
+    const work={itemId:42,libraryId:1,revision:1,title:"Synthetic standalone",type:0,originalTitle:null,year:null,overview:"Metadata only",fileCount:0,hasSource:false}
+    standaloneApi.list.mockReset()
+    standaloneApi.detail.mockReset()
+    standaloneApi.list.mockResolvedValue({code:200,data:{works:[work],nextAfterId:null}})
+    const get=vi.spyOn(http,"get").mockResolvedValue({code:403,message:"synthetic",data:undefined})
+    try {
+      const wrapper=await mountLibrary({library:"1"})
+      const count=wrapper.find(".ol-media-result-count").text()
+      const ordinaryRequests=listCalls.value.length
+      expect(count).toContain("0 results")
+      expect(standaloneApi.list).toHaveBeenCalledTimes(1)
+      expect(wrapper.find("[data-standalone-metadata-panel]").exists()).toBe(true)
+      expect(wrapper.text()).not.toContain(work.title)
+      await wrapper.find("[data-standalone-metadata-panel] button").trigger("click")
+      await flush();await flush()
+      expect(wrapper.find("[data-standalone-metadata-row]").text()).toContain(work.title)
+      expect(listCalls.value).toHaveLength(ordinaryRequests)
+      expect(wrapper.find(".ol-media-result-count").text()).toBe(count)
+      expect(standaloneApi.detail).not.toHaveBeenCalled()
+      setToken("synthetic-next-reader")
+      await flush()
+      expect(wrapper.find("[data-standalone-metadata-panel]").exists()).toBe(false)
+      expect(standaloneApi.list).toHaveBeenCalledTimes(2)
+      wrapper.unmount()
+    } finally {get.mockRestore();setToken(null)}
+  })
   it("?state=favorite 透传给 /media/items", async () => {
     await mountLibrary({ state: "favorite" })
     expect(firstQuery()).toMatchObject({ state: "favorite", page: 1 })

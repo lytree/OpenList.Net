@@ -1918,5 +1918,16 @@
   "changed":"The review is unavailable or its evidence changed. Read the current list again.",
   "uncertain":"The review result is unknown. Only read the original receipt; do not submit the review again.",
   "no_history":"The original receipt could not be verified. This check created nothing."
-}
+},
+  "standalone_metadata_title": "Metadata-only works",
+  "standalone_metadata_no_source": "No source added",
+  "standalone_metadata_hint": "Read-only work metadata. No files, playback or source links.",
+  "standalone_metadata_original": "Original title",
+  "standalone_metadata_year": "Year",
+  "standalone_metadata_overview": "Overview",
+  "standalone_metadata_empty": "Not set",
+  "standalone_metadata_back": "Back to metadata list",
+  "standalone_metadata_refresh": "Refresh",
+  "standalone_metadata_previous": "Previous",
+  "standalone_metadata_next": "Next"
 }
