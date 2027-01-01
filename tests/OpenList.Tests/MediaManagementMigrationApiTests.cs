@@ -313,11 +313,16 @@ public class MediaManagementMigrationApiTests
                 .Select(method => (Path: "/" + (route.RoutePattern.RawText ?? "").TrimStart('/'), Method: method, Route: route)))
             .ToArray();
         var canonical = endpoints.Where(e => e.Path.StartsWith("/api/media/manage/", StringComparison.Ordinal)).ToArray();
-        // 215 administrator routes (including 36 gated resource graph/intake, 11 primary metadata endpoints and 3 reader grant actions); optional protocol registration adds two deliberately account-scoped pairing actions. Runtime protected playback gates stay disabled.
+        // 220 administrator routes (including five isolated standalone metadata actions); other route groups retained. Previously 215 administrator routes (including 36 gated resource graph/intake, 11 primary metadata endpoints and 3 reader grant actions); optional protocol registration adds two deliberately account-scoped pairing actions. Runtime protected playback gates stay disabled.
         const string pairing = "/api/media/manage/client/jellyfin/protected/pair/";
         var consumerPairing = canonical.Where(e => e.Path.StartsWith(pairing, StringComparison.Ordinal)).ToArray();
-        await Assert.That(canonical.Length).IsEqualTo(jellyfinRegistered ? 217 : 215);
+        await Assert.That(canonical.Length).IsEqualTo(jellyfinRegistered ? 222 : 220);
         await Assert.That(consumerPairing.Length).IsEqualTo(jellyfinRegistered ? 2 : 0);
+        const string standalone="/api/media/manage/standalone-works";
+        var standaloneRoutes=canonical.Where(e=>e.Path.StartsWith(standalone+"/",StringComparison.Ordinal)).ToArray();
+        await Assert.That(standaloneRoutes.Length).IsEqualTo(5);
+        foreach(var (path,method) in new[]{("/capability","GET"),("/libraries","GET"),("/libraries/{libraryId:long}","GET"),("/libraries/{libraryId:long}/preview","POST"),("/libraries/{libraryId:long}/confirm","POST")})
+            await Assert.That(standaloneRoutes.Count(e=>e.Path==standalone+path&&e.Method==method)).IsEqualTo(1);
         const string graph = "/api/media/manage/works/{id:long}/resource-graph";
         const string intake = "/api/media/manage/resource-intake";
         var expectedGraphRoutes = new (string Path, string Method)[]

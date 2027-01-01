@@ -78,6 +78,8 @@ public static class MediaModule
 
         services.AddSingleton(new OpenList.Media.Endpoints.ContentPublicationRuntime(false));
         services.AddSingleton(new OpenList.Media.Endpoints.ResourceGraphRuntime(false));
+        services.AddSingleton(new OpenList.Media.Endpoints.StandaloneWorkRuntime(false));
+        services.AddSingleton<OpenList.Media.Endpoints.StandaloneWorkPlanStore>();
         services.AddSingleton(new OpenList.Media.Endpoints.PluginLandingRuntime(false));
         services.AddScoped<OpenList.Media.Services.ResourceIntakeBackgroundDiscovery>();
         services.AddSingleton(new MediaGraphConsumerRuntime(false));

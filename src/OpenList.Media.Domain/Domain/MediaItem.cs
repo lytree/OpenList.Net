@@ -173,6 +173,12 @@ public sealed class MediaItem
     // Schema-only marker: existing DTO and directory behavior stay unchanged.
     // No public creation API or setter exposes standalone work at this stage.
     [JsonIgnore] public MediaWorkOrigin WorkOrigin { get; private set; } = MediaWorkOrigin.Directory;
+    // Domain factory only: no public setter and no VFS path inference. The
+    // isolated management command owns authorization and history-ID checks.
+    public static MediaItem NewStandaloneMetadata(long libraryId,MediaLibraryType type,string title,string? originalTitle,int? year,string? overview,DateTimeOffset now)
+        => new(){LibraryId=libraryId,Type=type,Title=title,OriginalTitle=originalTitle,Year=year,Overview=overview,
+            WorkOrigin=MediaWorkOrigin.Standalone,DirectoryPath=null,Status=MediaItemStatus.Ignored,
+            Revision=1,CreatedAt=now,UpdatedAt=now};
     /// <summary>创建时间。</summary>
     public DateTimeOffset CreatedAt { get; set; }
     /// <summary>更新时间。</summary>

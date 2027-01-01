@@ -25,6 +25,8 @@ public sealed class MediaTextIndex
 
     internal static HashSet<string> Terms(MediaItem item)
     {
+        // This index serves ordinary public directory candidate queries only.
+        if(item.WorkOrigin!=MediaWorkOrigin.Directory)return new(StringComparer.Ordinal);
         string?[] fields = [item.Title,item.OriginalTitle,item.Code,item.Overview,item.DirectoryPath,item.GenresJson];
         return fields.Where(x => x != null).SelectMany(x => SearchTerms.Index(x!)).ToHashSet(StringComparer.Ordinal);
     }
@@ -34,7 +36,7 @@ public sealed class MediaTextIndex
     {
         var items = db.ChangeTracker.Entries<MediaItem>().Where(e => e.State == EntityState.Added ||
             e.State == EntityState.Modified && e.Properties.Any(p => p.IsModified &&
-                p.Metadata.Name is "Title" or "OriginalTitle" or "Code" or "Overview" or "DirectoryPath" or "GenresJson"))
+                p.Metadata.Name is "Title" or "OriginalTitle" or "Code" or "Overview" or "DirectoryPath" or "GenresJson" or "WorkOrigin"))
             .Select(e => e.Entity).ToList();
         if (items.Count == 0) return;
         var ids = items.Where(x => x.Id > 0).Select(x => x.Id).ToArray();

@@ -30,5 +30,6 @@ internal static class MediaManagementEndpoints
         manage.MapResourceGraphManagement();
         manage.MapResourceIntakeCandidates();
         manage.MapPrimaryMetadata();
+        manage.MapStandaloneWorks();
     }
 }

@@ -61,6 +61,7 @@ import { formatDuration, humanSize } from "~/utils/format"
 import OrganizePreviewDialog from "./OrganizePreviewDialog"
 import ResourceGraphDialog from "./ResourceGraphDialog"
 import ReaderGrantWorkPicker from "./ReaderGrantWorkPicker"
+import StandaloneWorkPanel from "./StandaloneWorkPanel"
 import { useIsPhone } from "~/composables/useIsPhone"
 import { stageMediaManagement, clearMediaManagement } from "~/composables/mediaManagementIntent"
 import "./mediaManagement.scss"
@@ -649,6 +650,7 @@ export default defineComponent({
         <div class="ol-manage-toolbar">
           <div><h2 class="ol-manage-h2">{t("media.items.title")}</h2><p class="ol-field-help">{tr("description")}</p></div>
           <div class="ol-manage-actions">
+            <StandaloneWorkPanel disabled={pageLocked.value||loading.value}/>
             <ReaderGrantWorkPicker disabled={pageLocked.value||loading.value} onOpenWork={(id:number)=>{if(!pageLocked.value&&!loading.value)graphItem.value={id}}}/>
             <UiButton size="small" onClick={() => router.push("/@manage/media")}>
               <UiIcon style={{ marginRight: "4px" }}>
