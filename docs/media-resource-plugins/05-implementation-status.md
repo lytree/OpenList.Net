@@ -379,3 +379,8 @@ Windows Release 0 错误；真实管理员随机 Kestrel / Edge 组3/3、资源�
 - 仍未覆盖：更细的各 provider 凭证及子来源配置界面、实际联网可用性验证、跨作品同步任务收件箱、无文件作品创建和资源库多关联入口。此批不是自动刮削开放或任何正式环境启用。
 
 - 最终前端完整回归 固定4 workers：113/113文件、750/750测试、0失败，135.80秒；元数据面板定向9/9，最终全量覆盖旧API语言及策略只读和人工顺序编辑；TypeScript及生产构建均通过（已有第三方包警告），未重复累计。
+### 资源列表中现有多条媒体关联的明确选择（2027-01-01）
+
+- 基于已验收 `63d64c6` 独立修复资源列表：现有管理员 `POST /api/media/manage/association/files/links` 已按允许路径返回普通 MediaFile↔MediaItem.LibraryId 多行；客户端旧 `Map.set(path,link)` 丢掉同路径前一行。现在仅按本次确切请求路径分组并保留不同LibraryId/ItemId/FileId，重复一致行去重，冲突修订重复不猜测目标；不添加、推导或扩大任何关联。单条保持旧显示、缺失、隐藏及导航/管理hand-off；多条显示数目，打开作品/展示管理前显式选择显示的库ID、作品ID、标题和状态，选择时再核对当前原路径与完整回执身份/版本，沿现有路由/原显示hand-off、原用户写权限；不直接调用展示写API。目录、账号/令牌、刷新改变时清除旧选择。无后端变动、Graph source-link 不被当作新路径授权，无实际播放权限变化、未经现有消费授权的新Graph多库展示仍另行核验。
+- 独立Web新增纯分组/精确选择3与实际选择对话框3；定向5文件21/21（含既有association API2、行操作5、ListRows8），0失败，TypeScript、生产build exit0（既有chunk/dashjs提示）。完整Web实际116/116文件755/755，0失败，105.94秒、4workers。独立真实Edge运行实际HomePage和FileAssociationPicker，合成既有API只读响应及目的地stub捕获实际导航/管理hand-off：7/7、15次读取、0业务mutation、0 JS错误。三条同路径同时可见，单条可见直接正确item/file，单条隐藏旧hand-off，多条明确选择第二库准确导航、选择第三库准确原hand-off、深色取消无操作。1440×900资源浅色、选择器浅/深三张真实截图。证据ZIP 151973 bytes、SHA256 `a1e756b79cc4f550de028e3aaf39cf20a517df6805a0267091c98ad996d3ace8`，Library `libfile_fde3_f-32bd2f6109988191b2c1e82bfc33f0c2_3ff19058bffc8191853cb2dd5fdfac3b`；不宣称实际新增Graph关联、真实数据或目的地页面全面验收。临时fixture已移除，无正式服务或远程写入。
+- 另按03审查无文件作品创建，当前 `MediaItem.DirectoryPath` 为VFS标准绝对路径的非空string，同库 `(LibraryId,DirectoryPath)` 唯一；既有正常新建通过真实路径选择与文件关联事务。需求明确无路径、无文件，因此不得用空值（同库第二项冲突）、虚拟/伪造路径或绕过关联/主管约束制造作品。后续需独立设计无文件模型及双库迁移，审查扫描/转存/删除/目录唯一和历史消费者，再实现合法手工创建与主管归属；此批不改模型、不创建任何无文件假数据，也不纳入未完成工作。

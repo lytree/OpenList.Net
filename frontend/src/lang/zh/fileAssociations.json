@@ -1,0 +1,10 @@
+{
+  "count": "{count} 项媒体关联",
+  "choose_work": "选择关联作品",
+  "choose_display": "选择库及展示操作",
+  "hint": "仅显示当前资源接口返回的关联。请选择一项，不会改变其他关联。",
+  "library": "媒体库 #{id}",
+  "work": "作品 #{id}",
+  "hidden": "已隐藏",
+  "open_work": "打开作品"
+}

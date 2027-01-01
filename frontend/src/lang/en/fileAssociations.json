@@ -1,0 +1,10 @@
+{
+  "count": "{count} media links",
+  "choose_work": "Choose associated work",
+  "choose_display": "Choose library display action",
+  "hint": "Only associations returned for this resource are shown. Choose one; other associations will not change.",
+  "library": "Library #{id}",
+  "work": "Work #{id}",
+  "hidden": "Hidden",
+  "open_work": "Open work"
+}
