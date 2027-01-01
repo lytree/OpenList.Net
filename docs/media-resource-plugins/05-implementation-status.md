@@ -413,3 +413,7 @@ S1 前置补验：真实独立 PG3/3，RC23514/RR40001双向竞争终态通过�
 ### S2 独立元数据可见性与确切权限配置（2027-01-01）
 
 独立默认关闭的 metadata-only API（5c2301c），当前 S1/Graph 指定管理员、本地会话、明确库和作品双层 ACL、真实 S1 身份和当前版本，精确回执避免旧授权复活；无路径/文件/源或播放授权、不改变普通用户入口。Windows Release 0 错误、定向真实 Kestrel/SQLite 2/2；完整回归、S2 PG、路由库存和 UI/Edge 未执行。S1 人工独立元数据与 offline 专项、S2 独立 UI/图片尚未完成；S3 原文另行设计，本期仍不实现。[实施记录](standalone-work-metadata-read-s2.md)。
+
+### S1 手工元数据编辑与历史、S1/S2 offline 作用域（2027-01-01）
+
+初始人工字段归属、隔离手工 preview/confirm/history、版本与不变收据、真实初始作品历史；S1/S2 非 offline 与 profile revision 检查。Windows Release 0 错误、实际合成 S1 两项/S2 两项共4/4；代码 386fd82。管理界面接入待后续，独立 provider/图片和 S3 正式源未开放，最终综合回归另行。[实施记录](standalone-work-manual-edit-s1.md)。
