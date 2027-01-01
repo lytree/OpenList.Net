@@ -73,3 +73,21 @@ TUnit执行格式 dotnet tests/OpenList.Tests/bin/Release/net10.0/OpenList.Tests
 - 最新完整Release产品及测试程序集实际0错/77既有警告84.71s，日志SHA256 ACCAEEDA0B20AACA10056C957C647CBA10A3FB3B48E2BB4E56A86E1CC62B3663；产品文件SHA256 B313E2B8C09BA7C74FBBA218E4DB52B7D76DACA4E98D11CA8FE154A5C139E5E6，强化test SHA256 2135341CC8C71245A8A9DA207D67AE8DE6CA63BB8ACBCA78F24C183BE80412E6，实际runner SHA256 71F36469568575C9291B57EBA81AC9F57D3082AABA012A8C8F3842A4B76315C5，实际OpenList.Media.dll SHA256 040D8DD7844A8D65CDFC8962F9499D3B839DE7D14AC5ADD4C82348947C22B525。独立源码先构建实测，随后按同字节提交。
 - 最新业务最终真实SQLite六项均通过（含固定7 tick及精确首响应/持久化/receipt回放与后续不复活）。随后使用完全新实例（own PID30664、127.0.0.1:53311、SCRAM、仅一个IPv4 listener）逐方法18个独占role/库证明全通过；实际 PostgreSQL 24/24、0失败0跳过：S1两项、人工两项、S2两项（6）/旧SchemaAdoption真实False/True（2）/Origin8/NoFile图与文件guard3/实际PG形状rehearsal1/普通primary真实PG1/Graph、primary、reader备份各1（原16）。创建真实PG确定性7 tick输入、存储0 tick、首响应/DB/JSON一致、相同request成功及之后修改title拒绝原receipt等确证；两次原失败不是跳过或放宽测试。最新业务Provider无静默SQLite堆叠、无扩权。PG真实两旧历史迁移分支也已复验前项CandidateJson修复。自己的PID30664已退出、pidfile不存在、精确listener0、own端口ConnectionRefused；日志显示正常停服。无正式服务变更。
 - 最新真实PG24 + SQLite6 + 完整产品Release证据ZIP46767B SHA256 4FB14C3718E212B656D78F6858BBE3DED8E422FE79D8F55E64176E87ABAA9D69 / Library libfile_fde3_f-019c473b36c081918bcf088367eeedd3_3ff19058bffc8191853cb2dd5fdfac3b。123项，包括24个实际测试计数（18方法）、18个独立数据库证明、schema实际DDL/digest、关停、精确源/程序集哈希、0 DB文件；不含密码或真实数据。当前既有Windows187唯一后端、776前端及145真实Edge检查是先前候选证据；最新两处最小产品修复受影响的SQLite/schema/backup和三真实Edge将做最后窄复验，不冒称全部旧候选结果已对应最新源码。A1/A2/B/S3仍另专项，未经指示未合并/推送/发布/正式替换。
+
+
+## 本轮已实现功能统一验收结论（已完成、独立候选封存）
+
+最终实际二进制与最新产品源核对：测试时 HEAD 646e59aca033f437593089a9e318d0009581a394 / tree 6dd5e7e11d8137a7df9d5a41aa6365f353bf2cd0，工作树 clean。相较冻结综合业务78e9c02，产品源码仅两处：LegacySchemaAdopter（历史CandidateJson前置补列，2873810）及StandaloneWorkEndpoints（精确持久回执，96fd956）；其余为QA/实施记录。实际 runner、Media/Infrastructure/Server DLL SHA 完全等同最新PG24/S1六SQLite一轮的已重编Release产品，未无意义重复编译。前端 src/package/lock 对冻结业务 tree 无变更，实际静态 index.html SHA256 ABD82790D6464F089C015DE004A2A5205D647CEE17FC83F583C3519D206511FE，与既有真实构建同目录。
+
+| 验收层 | 最终结果 | 准确范围与计数边界 |
+| --- | ---: | --- |
+| Windows冻结综合候选完整Web | 776/776；119/119文件 | 原实际全量Vitest、TS及生产Vite build通过；两处后端兼容调整未修改产品前端，无额外前端改动；当前真实Edge仍用该静态构建 |
+| Windows冻结综合后端选定全范围 | 187/187唯一 | 186项真实合成/SQLite合同、1项PG设计检查；修正后的路由库存初败及旧库初败均保留，已成功复跑；不是全仓所有测试；当前最终受影响子集见下 |
+| 最新准确产品受影响SQLite | **49/49**，0失败0跳过 | 新真实43项（SchemaAdoption8、Origin8、NoFile3、SQLite真实rehearsal2、普通目录备份1、FullBackup18、Graph/primary/reader三备份3）及最新真实六API6，覆盖两处最小后端修复；重跑与187基准重合，不能相加成236 |
+| 最新准确产品真实PostgreSQL17.12 | **24/24**，0失败0跳过 | 当前六真实HTTP/Kestrel API6、两真实历史迁移、原16实际PG（含RC/RR无文件约束/实际schema/ordinary primary/graph及reader备份）；18专用新DB/非CREATEDB非超管有限role证明；真实24，不含先前设计检查，亦不重复相加原PG16 |
+| 最终准确产品真实Edge | **3/3，145/145检查** | 原 ordinary primary策略/优先级/合成元数据历史67、S1创建37、人工历史+S2独立纯元数据面板41，28张新真实截图；各1440×900和390×844浅/深场景，primary与creation无off-origin判据通过、full excludedOffOriginRequests=0。只使用隔离真实SQLite Kestrel、实际已有静态build和明确生成的合成数据 |
+| 已批准但本轮不做 | A1/A2/B/S3 | 独立真实provider authority/候选来源链，持久provider receipt/ledger，中立独立BLOB资产及S3真实源关系为另行专项设计，不作为本轮已实现或验收；既有离线字段候选基础不等于这些生产能力 |
+
+最后43项SQLite与3真实Edge原始日志及新截图ZIP1847582B SHA256 1C30264CD65FD57D417A09EF979862C2A64E23A4A0A806D5777D3C44C01DE01F / Library libfile_fde3_f-583ed17d81708191bb11632c8fa5d8cf_3ff19058bffc8191853cb2dd5fdfac3b；50项、28PNG、0数据库。最新PG24+SQLite6+完整Release证据另档，之前管理路由库存、历史CandidateJson及PG回执失败均另留原始证据与修复复验。全部真实测试进程已退出；最新实际PG own PID/端口/实例关停三证齐全，浏览器finally关闭及fixture释放正常，独立浏览器监听端口数字未额外从系统取得。
+
+**已批准的既有优先功能合成验收通过**；正式管理/用户gate、实际真实provider/真实源/资产/用户与媒体数据、正式数据库/部署、此前排除播放/HLS路径均未实际启用或接触。不声称全仓完整回归或生产环境验收、安装包/发布/Docker已验证。当前验证分支固定，保留构建/证据及全部范围，不合并main、推送、发布或替换现有服务。后续新专项仅在另候选、单独设计与授权范围内实施，不能复用验证结果冒称新增功能已验收。
