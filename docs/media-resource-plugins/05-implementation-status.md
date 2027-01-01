@@ -479,3 +479,5 @@ A1.1 定向实测：Release 0错/77既有警告、真实隔离 SQLite/Kestrel �
 A2.0 源码候选：独立 append-only text intent/terminal事件、双库additive迁移/模型与基本backup映射守卫、严格pair/shape/唯一性与非空降级拒绝合成测试。尚未编译或实际SQLite/PG验证；无业务writer/真实host，A2.1/A2.2完整mixed和restore verifier仍待批准及实施，禁止开启。详见 standalone-provider-authority-a2-0.md。
 
 A2.0 Windows定向实测：Release 0错77既有警告，新3/3；实际SQLite双向迁移、唯一/形状/不可变/备份缺失拒绝、原no-file保护和记录保持；SQLite与PG两个EF model snapshot均无pending且全程连接Closed（不等于实际PG）。实际PG和A2.1写账/A2.2 mixed+restore verifier仍待实施/验收。未注册生产writer或route。
+
+A2.0真实双库定向补验：同一Release/15源码及6程序集SHA，SQLite3/3证明（非重复累加）+真实PG17.12 2/2（每方法独立空DB/有限owner、真实additive/非空降级/旧证据restore拒绝）。PID28852/62605已关服三证，24脱敏日志ZIP SHA5E52D0A4F553734DAC80E8C08354CA0B8C3CB651EFA9826E0721DE3CBFA68EB3。仍无实际业务writer/真实provider/route或完整mixed/current item restore；A2.1/A2.2/B/S3未完成。

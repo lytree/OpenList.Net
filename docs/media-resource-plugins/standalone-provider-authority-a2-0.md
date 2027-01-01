@@ -23,3 +23,9 @@
 ## A2.0 Windows SQLite与双EF模型定向实测
 
 Release增量84.38秒，0错误77条既有警告。真实执行3/3，0失败、0跳过，9.441秒：实际SQLite迁移前后、空Down/Up、原普通记录与no-file guard不变；事件唯一、SQL形状、tracked append-only、非空降级拒绝、已知terminal缺失 restore guard拒绝；真实SQLite和Postgres EF relational model均 HasPendingModelChanges=false，连接在检查前后均为Closed。未实际连接或启动PG；后续需独立合成实例真实PG迁移和保护。该模型实测不是数据库双库实测。当前没有业务writer、真实provider/route或新权限，完整mixed/current item restore仍未验，保持默认关闭。前述未执行描述为源码候选阶段，本节为实际阶段结果。
+
+## A2.0 真实双库最终定向验收
+
+实际验收候选 3e5b3d1c0be1aa89e26ce030346f3baff073611d / tree a336783af98bdada12509d305307b51e602a2c87（产品f295263，QA-only launcher），同一Release runner SHA256 47025D8D4EB17C05A548DE1549017DE00FF1DA3561F9A9596E15C96D3701109F，15源SHA及6程序集SHA逐项一致。SQLite证明3/3（含离线双EF模型，非重复累加）；实际独占 PostgreSQL17.12 2/2，每方法独占新空DB和非superuser/非createdb/非createrole/无membership有限同名owner角色证明PASS。真实执行A2 additive空Down/Up、原普通记录及no-file guard仍在；event唯一性、SQL形状、tracked append-only、非空降级拒绝，一项旧terminal缺失的restore guard拒绝，未写任何真实业务字段、grant或asset。新的PGDATA，127.0.0.1:62605，唯一启动日志IPv4 loopback无socket，自己PID28852；结束确认PID和pidfile不存在、listener0、TCP ConnectionRefused、脚本exit0。
+
+已脱敏证据ZIP：24日志/文本、10315字节、SHA256 5E52D0A4F553734DAC80E8C08354CA0B8C3CB651EFA9826E0721DE3CBFA68EB3，不含DB或private凭据。库文件 openlist-a2-0-dual-7d5765bca38f49239a04f48cb435b74c.zip。此结果不是完整应用回归，也未验证整套mixed/current-item restore、真实provider/生产route、A2.1写账或A2.2/B/S3，默认关闭。
