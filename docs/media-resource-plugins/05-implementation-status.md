@@ -466,3 +466,8 @@ S1 前置补验：真实独立 PG3/3，RC23514/RR40001双向竞争终态通过�
 冻结独立68420d与已推main f2b14df共同祖先a6b72ac，独立综合候选78e9c02/tree96607090，两侧120/120独有文件保持、唯一05追加冲突保全；未改主分支。官方云SDK/PG17.12校验、精确1774blob+mode、Release0错、实际PG16/16并确认关服务。QA-only新增独立Edge真实历史/用户面板夹具a7f9349，仅MJS语法检查，Windows统一回归、真实Edge及S1/S2实际PG业务API仍待验。A1/A2/B与S3另行专项，不计入验收。[完整验收范围、实际证据、待测矩阵、PG fixture最小方案](standalone-integrated-regression-20270101.md)
 
 综合候选 Windows 完整前端验收补记：119/119文件、776/776测试、TS及隔离Vite生产构建全部通过；原始证据见上述统一回归记录，Windows 后端/真实Edge仍待验。
+
+### 独立刮削与图片对象权限专项 · A1.0（候选）
+
+从已验收 aee7f45 单独创建 work/standalone-provider-assets-20270101，原验证分支和 main 保留。A1.0仅未注册的合成文本 authority stamp、read-only fake transport contract 与明确候选/字段/当前scope前后重捕获计划，不写业务、不联系外部、不开放正式权限/图片/源。当前五组新合成fixture源码待定向编译/测试，实际server capture、真实SDK、A2 ledger、B对象权限未实施，详见 standalone-provider-authority-a1-0.md。
+A1.0 定向实测：Windows Release 0 错误（77 条既有警告），新增纯合成 pipeline 5/5 + 离线字段 planner 回归 3/3，0 失败/跳过；原验收分支和 main 冻结对象保持。未注册真实 host/route，A1.1/A2/B/S3 未实施。
