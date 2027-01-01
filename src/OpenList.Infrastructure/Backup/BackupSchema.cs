@@ -162,6 +162,12 @@ public static class BackupSchema
             ["media_unit_progress"] = 45,
             ["resource_intake_queue"] = 46,
             ["resource_graph_receipts"] = 46,
+            ["primary_metadata_policies"] = 47,
+            ["work_metadata_revisions"] = 47,
+            ["work_metadata_sync_targets"] = 47,
+            ["work_metadata_operations"] = 48,
+            ["work_metadata_assets"] = 48,
+            ["work_metadata_sync_receipts"] = 48,
         };
         return tables
             .OrderBy(t => priority.GetValueOrDefault(ShortName(t.Name), 50))

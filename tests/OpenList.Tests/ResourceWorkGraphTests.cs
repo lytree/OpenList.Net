@@ -273,6 +273,60 @@ public sealed class ResourceWorkGraphTests
     }
 
     [Test]
+    public async Task Primary_Metadata_Backup_Preserves_Bytes_And_Unknown_Intent_And_Disables_Pending_Writes()
+    {
+        await using var source = await Fixture.CreateAsync();
+        await using var target = await Fixture.CreateAsync();
+        var resource = Guid.NewGuid(); var sidecar = Guid.NewGuid();
+        var pending = Guid.NewGuid(); var unknown = Guid.NewGuid(); var confirmation = Guid.NewGuid();
+        var bytes = new byte[] { 19, 27, 31, 41 };
+        var digest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes));
+        await using (var db = source.Open())
+        {
+            await db.Database.MigrateAsync(); await DbInitializer.MigrateSchemaAsync(db, db.Database.IsNpgsql(), default);
+            db.Add(new User { Id=7, Username="admin", PasswordHash="synthetic-hash", CreatedAt=Now, UpdatedAt=Now });
+            db.AddRange(new MediaWorkOwnership { ItemId=123, PrimaryLibraryId=8, Revision=5 },
+                new ResourceCatalogEntry { Id=resource, StorageId=4, StorageIdentity="fixture", CurrentPath="/qa/paper.mp4", ActivePathDigest="fixture" },
+                new PrimaryMetadataPolicy { LibraryId=8, Mode="manual", Revision=3 },
+                new WorkMetadataRevision { ItemId=123, Revision=1, LibraryId=8, AuthorityRevision=5, PolicyRevision=3, Provider="fixture", ExternalId="a", MetadataJson="{}", CreatedAt=Now },
+                new WorkMetadataRevision { ItemId=123, Revision=2, LibraryId=8, AuthorityRevision=5, PolicyRevision=3, Provider="fixture", ExternalId="a", MetadataJson="{}", CreatedAt=Now },
+                new WorkMetadataAsset { ItemId=123, Revision=1, Kind="poster", Digest=digest, Bytes=bytes, Source="fixture", ContentType="image/png" },
+                new WorkMetadataOperation { Id=confirmation, ItemId=123, LibraryId=8, OwnershipRevision=5, PolicyRevision=3, Source="fixture", State="awaiting_confirmation", CreatedAt=Now },
+                new WorkMetadataSyncTarget { Id=sidecar, ItemId=123, ResourceId=resource, ResourceRevision=1, StorageId=4, StorageIdentity="fixture", Path="/qa/paper.nfo", PathDigest="path", Kind="nfo" },
+                new WorkMetadataSyncReceipt { Id=pending, TargetId=sidecar, ItemId=123, MetadataRevision=1, AuthorityRevision=5, PolicyRevision=3, TargetRevision=1, State="pending", UpdatedAt=Now },
+                new WorkMetadataSyncReceipt { Id=unknown, TargetId=sidecar, ItemId=123, MetadataRevision=2, AuthorityRevision=5, PolicyRevision=3, TargetRevision=1, State="unknown", DesiredDigest=digest, Attempts=1, UpdatedAt=Now });
+            await db.SaveChangesAsync();
+        }
+        byte[] archive;
+        await using (var db=source.Open())
+        {
+            using var data = new MemoryStream();
+            await new FullBackupService(db,source.Config,new BackupMaintenanceGate(),TimeProvider.System).ExportAsync(data,null);
+            archive=data.ToArray();
+        }
+        await using (var db=target.Open())
+        {
+            await db.Database.MigrateAsync(); await DbInitializer.MigrateSchemaAsync(db,db.Database.IsNpgsql(),default);
+            db.Add(new User { Id=7, Username="admin", PasswordHash="synthetic-hash", CreatedAt=Now, UpdatedAt=Now });
+            await db.SaveChangesAsync();
+            var service=new FullBackupService(db,target.Config,new BackupMaintenanceGate(),TimeProvider.System);
+            using var data=new MemoryStream(archive,writable:false);
+            await service.RestoreAsync(data,null,Path.Combine(Path.GetTempPath(),"primary-metadata-restore-"+Guid.NewGuid().ToString("N")));
+            var restoredTarget=await db.Set<WorkMetadataSyncTarget>().AsNoTracking().SingleAsync();
+            await Assert.That(restoredTarget.Enabled).IsFalse(); await Assert.That(restoredTarget.Revision).IsEqualTo(2L);
+            await Assert.That((await db.Set<WorkMetadataOperation>().SingleAsync()).State).IsEqualTo("superseded");
+            await Assert.That((await db.Set<WorkMetadataSyncReceipt>().SingleAsync(x=>x.Id==pending)).State).IsEqualTo("superseded");
+            var originalUnknown=await db.Set<WorkMetadataSyncReceipt>().AsNoTracking().SingleAsync(x=>x.Id==unknown);
+            await Assert.That(originalUnknown.State).IsEqualTo("unknown"); await Assert.That(originalUnknown.Attempts).IsEqualTo(1);
+            await Assert.That((await db.Set<WorkMetadataAsset>().SingleAsync()).Bytes.SequenceEqual(bytes)).IsTrue();
+            await Assert.That(await db.Set<WorkMetadataRevision>().CountAsync()).IsEqualTo(2);
+            using var older=new MemoryStream(archive,writable:false);
+            await RejectAsync<BackupException>(()=>service.RestoreAsync(older,null,Path.Combine(Path.GetTempPath(),"primary-metadata-old-"+Guid.NewGuid().ToString("N"))));
+            await Assert.That((await db.Set<WorkMetadataSyncTarget>().AsNoTracking().SingleAsync()).Enabled).IsFalse();
+            await Assert.That((await db.Set<WorkMetadataSyncReceipt>().AsNoTracking().SingleAsync(x=>x.Id==unknown)).State).IsEqualTo("unknown");
+        }
+    }
+    [Test]
     public async Task Joined_Intake_Association_Rolls_Back_And_Commits_Queue_And_Explicit_Unit_Together()
     {
         await using var fixture=await Fixture.CreateAsync();long itemId,fileId,libId,storageId,queueId;string identity;

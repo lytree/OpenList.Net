@@ -362,6 +362,7 @@ try
     builder.Services.AddSingleton<PluginHost>();
     builder.Services.AddSingleton<PluginInstaller>();
     builder.Services.AddScoped<OfficialSdkBridgeBindings>();
+    builder.Services.AddScoped<OpenList.Media.Services.IPrimaryMetadataConditionalWriter, OfficialPrimaryMetadataWriter>();
     // FileSystemService is a singleton; the 4-arg constructor wires in ISignService,
     // IOfflineDownloadService (both singletons) and the IObjsUpdateHooks registry so
     // AddOfflineDownloadAsync and incremental index publishing can delegate.

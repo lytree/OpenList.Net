@@ -10,12 +10,12 @@ namespace OpenList.Media.Services;
 
 /// <summary>Only adapters proving identity and atomic destination preconditions may implement this boundary.
 /// A missing adapter never falls back to unconditional VFS upload.</summary>
-internal interface IPrimaryMetadataConditionalWriter
+public interface IPrimaryMetadataConditionalWriter
 {
     Task<PrimaryTargetObservation> ObserveAsync(WorkMetadataSyncTarget target, CancellationToken ct);
     Task<PrimaryTargetObservation> WriteAsync(WorkMetadataSyncTarget target, byte[] bytes, string? expectedVersion, CancellationToken ct);
 }
-internal sealed record PrimaryTargetObservation(string State, string? Version = null, string? Digest = null);
+public sealed record PrimaryTargetObservation(string State, string? Version = null, string? Digest = null);
 internal sealed record PrimaryTargetInput(Guid ResourceId, string Kind);
 internal sealed record PrimarySyncResolveInput(string Action, string? ObservedVersion = null, string? ObservedDigest = null);
 internal sealed class ClosedPrimaryMetadataWriter : IPrimaryMetadataConditionalWriter
