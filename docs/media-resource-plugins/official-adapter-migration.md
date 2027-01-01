@@ -52,3 +52,9 @@ S3 SDK 自身默认不暴露写 session。宿主必须显式提供单次授权�
 验收包含真实 SDK/S3Driver 生成已签名请求传入合成原子供应商（原子临界区检查强条件、验证实际签名头域与内容校验和），两次并发条件创建/更新各只成功一次，另一请求 conflict；错误写后收据仅尝试一次且不自动重试；无宿主写授权不暴露写接口，未单独启用 MatchVersion 拒绝更新。此测试证实客户端的条件协议与失败契约，**不证明实际外部供应商的真实原子性**；真正桶须先单独验收才能启用。无真实媒体、真实账户、外部网络或正式数据库操作。Windows 环境无 WSL 分发版，Linux 实机验收由独立综合环境补充。
 
 第三批最终 Windows Release 16 warnings / 0 errors；OfficialLegacyAdapterTests 15/15、AliyundriveOpenApiTests 21/21、S3DirectUploadTests 3/3、DriverTests 20/20（59/59，无失败跳过）。中英驱动 JSON 均合法。
+
+## 第四批：SDK S3 精确对象缺失语义
+
+SDK `StatAsync` 的 S3 非目录对象使用专用 SigV4 HEAD，签名同一挂载配置的 endpoint、bucket、root prefix、精确 object key，兼容 session token；不返回内部签名地址、不跳转、不输出凭据。通过当前授权和父目录读取后，已明确观察到的虚拟目录仍按目录处理；没有目录命中的精确对象只以 HEAD 状态判定：200 且显式长度为存在，返回原生 ETag/修改时间；明确 HTTP 404（无额外错误码或 NoSuchKey/NotFound）为 NotFound。NoSuchBucket、其他错误码、403、超时、网络异常、重定向、响应对象不一致、缺失内容长度，以及失败列表/未知状态保持 unavailable。空列表或 Complete=false 本身不能证明不存在。此语义供经额外授权的条件 CreateOnly 使用，仍不代替真实供应商条件写原子验证、目标目录租约或业务授权；不会改变旧消费者行为。
+
+第四批 Windows Release 编译0错误；OfficialLegacyAdapterTests 16/16、S3DirectUploadTests 3/3、DriverTests 20/20（39/39）。独立合成签名HEAD精确键与session token、404/403/timeout、错误桶、未知状态、重定向、缺失长度、空/失败列表、ACL拒绝均验证。

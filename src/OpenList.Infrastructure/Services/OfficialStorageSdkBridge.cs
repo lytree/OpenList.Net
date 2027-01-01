@@ -239,6 +239,18 @@ public sealed class OfficialStorageSdkBridge : IStoragePlugin
             }
             var result = await ReadDirectory(Parent(path), ct);
             var row = result.Rows.FirstOrDefault(x => x.Path == path);
+            if (bridge._driver is IStorageNativeExactStatReader exact && row?.IsDirectory != true)
+            {
+                // A positive directory listing keeps its ordinary virtual-folder semantics. For
+                // exact objects, only the provider's authoritative HEAD may assert NotFound.
+                var stat = await exact.ReadNativeExactStatAsync(Join(root, path), ct);
+                await Check(path, ct);
+                if (!stat.Exists) throw PluginErrors.NotFound("Exact storage object was not found.");
+                return new StorageObjectInfo
+                {
+                    Path = path, Name = Name(path), Size = stat.Size, Version = stat.Version, ModifiedAt = stat.ModifiedAt,
+                };
+            }
             if (row is null) throw PluginErrors.Unavailable("Storage object absence is not authoritative.");
             if (bridge._driver is IStorageNativeIdentityReader native)
             {

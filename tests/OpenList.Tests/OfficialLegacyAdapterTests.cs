@@ -800,6 +800,118 @@ public class OfficialLegacyAdapterTests
         await Assert.That(physicalWrites).IsEqualTo(3);
     }
 
+    [Test]
+    public async Task S3ExactObjectStat_OnlyAuthorizedSignedHead404IsNotFound()
+    {
+        const string filename = "no +#.nfo";
+        const string expectedPath = "/fixture-bucket/folder/no%20%2B%23.nfo";
+        var mode = "missing";
+        bool listFails = false, allowed = true;
+        int exactHeads = 0, listCalls = 0;
+        var http = new StubHttp(req =>
+        {
+            var uri = req.RequestUri!;
+            if (req.Method == HttpMethod.Head && uri.AbsolutePath.TrimEnd('/') == "/fixture-bucket")
+            {
+                var bucket = new HttpResponseMessage(HttpStatusCode.OK) { RequestMessage = req };
+                bucket.Headers.TryAddWithoutValidation("x-amz-bucket-region", "us-east-1");
+                return bucket;
+            }
+            if (req.Method == HttpMethod.Get && uri.Query.Contains("list-type=2"))
+            {
+                listCalls++;
+                if (listFails) return new(HttpStatusCode.ServiceUnavailable) { RequestMessage = req };
+                return new(HttpStatusCode.OK) { RequestMessage = req, Content = new StringContent(
+                    "<ListBucketResult xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Name>fixture-bucket</Name><Prefix>folder/</Prefix><KeyCount>0</KeyCount><MaxKeys>1000</MaxKeys><IsTruncated>false</IsTruncated></ListBucketResult>",
+                    Encoding.UTF8, "application/xml") };
+            }
+            if (req.Method != HttpMethod.Head || uri.AbsolutePath != expectedPath)
+                return new(HttpStatusCode.BadRequest) { RequestMessage = req };
+            exactHeads++;
+            if (!VerifyExactHeadSignature(uri, "fixture-token", "fixture-secret"))
+                return new(HttpStatusCode.Forbidden) { RequestMessage = req };
+            if (mode == "timeout") throw new TaskCanceledException("synthetic HEAD timeout");
+            if (mode == "network") throw new HttpRequestException("synthetic HEAD socket failure");
+            if (mode == "forbidden") return new(HttpStatusCode.Forbidden) { RequestMessage = req };
+            if (mode == "redirect") return new(HttpStatusCode.TemporaryRedirect)
+            {
+                RequestMessage = req, Headers = { Location = new Uri("https://different.invalid/file") }
+            };
+            if (mode == "server") return new(HttpStatusCode.ServiceUnavailable) { RequestMessage = req };
+            if (mode == "missingLength") return new(HttpStatusCode.OK) { RequestMessage = req };
+            if (mode == "present")
+            {
+                var present = new HttpResponseMessage(HttpStatusCode.OK) { RequestMessage = req, Content = new ByteArrayContent([]) };
+                present.Content.Headers.ContentLength = 7;
+                present.Content.Headers.LastModified = DateTimeOffset.Parse("2026-12-30T00:00:00Z");
+                present.Headers.ETag = new System.Net.Http.Headers.EntityTagHeaderValue("\"ABC123\"");
+                return present;
+            }
+            var missing = new HttpResponseMessage(HttpStatusCode.NotFound) { RequestMessage = req };
+            if (mode == "missing") missing.Headers.TryAddWithoutValidation("x-amz-error-code", "NoSuchKey");
+            if (mode == "bucket") missing.Headers.TryAddWithoutValidation("x-amz-error-code", "NoSuchBucket");
+            if (mode == "unknown404") missing.Headers.TryAddWithoutValidation("x-amz-error-code", "UnrelatedProviderError");
+            if (mode == "wrongObject") missing.RequestMessage = new(HttpMethod.Head, "https://fixture.invalid/other/key");
+            return missing;
+        });
+        using var transport = http.CreateClient("s3-exact-head");
+        var actual = new OpenList.Drivers.S3.S3Driver { Transport = transport };
+        using var mount = new MountService(driverFactory: _ => actual);
+        var storage = new Storage { Id = 50, Driver = "S3", MountPath = "/s3", Addition =
+            "{\"endpoint\":\"https://fixture.invalid\",\"access_key_id\":\"fixture-key\",\"secret_access_key\":\"fixture-secret\",\"session_token\":\"fixture-token\",\"bucket\":\"fixture-bucket\",\"root_folder_path\":\"/folder\"}" };
+        await mount.LoadAsync(storage);
+        var bridge = OfficialStorageSdkCatalog.Bind("legacy-storage-s3", mount, storage, 1,
+            _ => Task.FromResult<Storage?>(storage), (path, _) => Task.FromResult(path == "/s3" || allowed));
+        await using var session = await bridge.OpenMountAsync(new() { Context = Context("storage:50") }, default);
+        var list = await session.ListAsync(new() { ParentPath = "/" }, default);
+        await Assert.That(list.Entries.Count).IsEqualTo(0);
+        await Assert.That(list.Complete).IsFalse();
+        await Assert.That(exactHeads).IsEqualTo(0);
+        await Assert.That(await Error(() => session.StatAsync("/" + filename, default))).IsEqualTo(PluginErrorKind.NotFound);
+        mode = "bare404";
+        await Assert.That(await Error(() => session.StatAsync("/" + filename, default))).IsEqualTo(PluginErrorKind.NotFound);
+        foreach (var bad in new[] { "forbidden", "timeout", "network", "bucket", "unknown404", "wrongObject", "redirect", "server", "missingLength" })
+        {
+            mode = bad;
+            await Assert.That(await Error(() => session.StatAsync("/" + filename, default))).IsEqualTo(PluginErrorKind.TemporarilyUnavailable);
+        }
+        mode = "present";
+        var stat = await session.StatAsync("/" + filename, default);
+        await Assert.That(stat.Size).IsEqualTo(7L);
+        await Assert.That(stat.Version).IsEqualTo("\"ABC123\"");
+        await Assert.That(stat.StableId).IsNull();
+        await Assert.That(stat.ModifiedAt).IsEqualTo(DateTimeOffset.Parse("2026-12-30T00:00:00Z"));
+        var before = exactHeads;
+        allowed = false;
+        await Assert.That(await Error(() => session.StatAsync("/" + filename, default))).IsEqualTo(PluginErrorKind.InvalidRequest);
+        await Assert.That(exactHeads).IsEqualTo(before);
+        allowed = true;
+        listFails = true;
+        mode = "missing";
+        await Assert.That(await Error(() => session.StatAsync("/" + filename, default))).IsEqualTo(PluginErrorKind.TemporarilyUnavailable);
+        await Assert.That(exactHeads).IsEqualTo(before);
+        await Assert.That(listCalls > 0).IsTrue();
+    }
+
+    private static bool VerifyExactHeadSignature(Uri uri, string token, string secret)
+    {
+        var q = System.Web.HttpUtility.ParseQueryString(uri.Query);
+        if (q["X-Amz-Algorithm"] != "AWS4-HMAC-SHA256" || q["X-Amz-Security-Token"] != token ||
+            q["X-Amz-SignedHeaders"] != "host" || q["X-Amz-Expires"] != "60" ||
+            q["X-Amz-Credential"] is not string credential || !credential.StartsWith("fixture-key/", StringComparison.Ordinal) ||
+            q["X-Amz-Date"] is not string date || date.Length < 8) return false;
+        string scope = credential["fixture-key/".Length..];
+        string[] parts = scope.Split('/');
+        if (parts.Length != 4 || parts[0] != date[..8] || parts[1] != "us-east-1" || parts[2] != "s3" || parts[3] != "aws4_request") return false;
+        string canonicalQuery = string.Join("&", q.AllKeys.Where(k => k != "X-Amz-Signature").OrderBy(k => k, StringComparer.Ordinal)
+            .Select(k => Uri.EscapeDataString(k!) + "=" + Uri.EscapeDataString(q[k!]!)));
+        string canonical = "HEAD\n" + uri.AbsolutePath + "\n" + canonicalQuery + "\nhost:" + uri.Authority + "\n\nhost\nUNSIGNED-PAYLOAD";
+        static byte[] Mac(byte[] key, string value) => System.Security.Cryptography.HMACSHA256.HashData(key, Encoding.UTF8.GetBytes(value));
+        byte[] signingKey = Mac(Mac(Mac(Mac(Encoding.UTF8.GetBytes("AWS4" + secret), parts[0]), parts[1]), "s3"), "aws4_request");
+        string hashed = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(canonical)));
+        return q["X-Amz-Signature"] == Convert.ToHexStringLower(Mac(signingKey, "AWS4-HMAC-SHA256\n" + date + "\n" + scope + "\n" + hashed));
+    }
+
     private static HttpResponseMessage Json(string text) => new(HttpStatusCode.OK) { Content = new StringContent(text, Encoding.UTF8, "application/json") };
     private sealed class StubHttp(Func<HttpRequestMessage, HttpResponseMessage> responder) : IHttpClientFactory
     {
