@@ -252,7 +252,7 @@ public sealed class StandaloneWorkOriginFoundationTests
     // Only use the normal synthetic SQLite file or a fresh schema in an explicitly
     // isolated high-port QA PostgreSQL database. Never read general test variables,
     // production connection strings, or an existing application schema.
-    private static async Task WithFixture(Func<Func<string,OpenListDbContext>,bool,Task> action)
+    internal static async Task WithFixture(Func<Func<string,OpenListDbContext>,bool,Task> action)
     {
         var raw=Environment.GetEnvironmentVariable("OPENLIST_STANDALONE_FOUNDATION_POSTGRES");
         if(string.IsNullOrWhiteSpace(raw))

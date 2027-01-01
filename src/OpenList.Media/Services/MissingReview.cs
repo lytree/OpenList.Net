@@ -29,7 +29,7 @@ public sealed partial class MediaCleanupService
 
     private async Task<List<Row>> RowsAsync(long library, long[]? selected, CancellationToken ct)
     {
-        var q = _db.MediaItems.AsNoTracking().Where(i => i.LibraryId == library &&
+        var q = DirectoryWork.Query(_db.MediaItems.AsNoTracking()).Where(i => i.LibraryId == library &&
             _db.MediaFiles.Any(f => f.ItemId == i.Id && f.Availability == MediaAvailability.Missing));
         if (selected != null) q = q.Where(i => selected.Contains(i.Id));
         var items = await q.OrderBy(i => i.Id).ToListAsync(ct);
@@ -49,18 +49,19 @@ public sealed partial class MediaCleanupService
             var verdicts = await MediaRetentionPolicy.EvaluateAsync(_db, batch, _ => false, ct: ct, fileVerdicts: perFile);
             foreach (var item in batch)
             {
+                var work = DirectoryWork.Require(item);
                 var all = files[item.Id].ToArray();
                 var whole = all.All(f => f.Availability == MediaAvailability.Missing);
                 foreach (var f in all.Where(f => f.Availability == MediaAvailability.Missing))
                 {
                     var verdict = whole ? verdicts[item.Id] : perFile[f.Id];
                     var affected = whole ? all : [f];
-                    var owned = (!whole || roots.OwnsForMutation(library, item.DirectoryPath)) &&
+                    var owned = (!whole || roots.OwnsForMutation(library, work.Path)) &&
                         affected.All(x => roots.OwnsForMutation(library, x.Path));
                     var verified = rootVerified && latest != null &&
                         affected.All(x => x.LastVerifiedRunId == latest.RunId);
                     result.Add(new Row(whole ? "item" : "file", whole ? item.Id : f.Id,
-                        whole ? all.Sum(x => x.Revision) : f.Revision, item.Id, whole ? item.DirectoryPath : f.Path,
+                        whole ? all.Sum(x => x.Revision) : f.Revision, item.Id, whole ? work.Path : f.Path,
                         f.LastVerifiedRunId, !owned ? "review" : verdict.Disposition.ToString().ToLowerInvariant(),
                         !owned ? [.. verdict.Reasons, "root_conflict"]
                             : !rootVerified ? [.. verdict.Reasons, "root_proof_missing"] : verdict.Reasons,
@@ -136,7 +137,10 @@ public sealed partial class MediaCleanupService
             await using var tx = await _db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
             var lib = await _db.MediaLibraries.AsNoTracking().SingleOrDefaultAsync(l => l.Id == req.LibraryId, ct);
             if (lib == null) return Resp<object>.Fail("library changed", 409);
-            var files = await _db.MediaFiles.AsNoTracking().Where(f => ids.Contains(f.ItemId)).ToListAsync(ct);
+            // Materialize the raw origin check separately; do not propagate IgnoreQueryFilters to MediaFiles.
+            var directoryIds = await DirectoryWork.Query(_db.MediaItems.IgnoreQueryFilters())
+                .Where(i => ids.Contains(i.Id)).Select(i => i.Id).ToArrayAsync(ct);
+            var files = await _db.MediaFiles.AsNoTracking().Where(f => directoryIds.Contains(f.ItemId)).ToListAsync(ct);
             var roots = await MediaActiveRootResolver.CaptureAsync(_db, ct);
             var restored = new HashSet<long>();
             foreach (var f in files.Where(f => f.Availability == MediaAvailability.Missing &&
@@ -169,7 +173,7 @@ public sealed partial class MediaCleanupService
                         _db.Add(new MediaMaintenanceEvidence { ItemId = row.ItemId, Kind = row.TargetType == "item" ? "keep" : "keep_file",
                             FieldKey = row.TargetType == "file" ? row.TargetId.ToString() : null });
                     else if (row.TargetType == "item")
-                        await DeleteItemRowsAsync([await _db.MediaItems.SingleAsync(i => i.Id == row.ItemId, ct)], ct);
+                        await DeleteItemRowsAsync([await DirectoryWork.Query(_db.MediaItems).SingleAsync(i => i.Id == row.ItemId, ct)], ct);
                     else
                     {
                         _db.UserMediaFileStates.RemoveRange(await _db.UserMediaFileStates.Where(s => s.FileId == row.TargetId).ToListAsync(ct));

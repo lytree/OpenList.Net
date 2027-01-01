@@ -277,8 +277,9 @@ public sealed class MediaLibraryScanner
         List<string> nfoPaths, List<string> imagePaths, DateTimeOffset now, CancellationToken ct,
         Func<CancellationToken, Task>? validateRead = null)
     {
+        var directory = DirectoryWork.Require(item);
         if (item.Id > 0 && await PrimaryMetadataService.OwnedByPrimaryPipelineAsync(db, item.Id, ct)) return;
-        var nfoPath = nfoPaths.Count > 0 ? MediaNaming.SelectNfoPath(item.DirectoryPath, rootPath, nfoPaths) : null;
+        var nfoPath = nfoPaths.Count > 0 ? MediaNaming.SelectNfoPath(directory.Path, rootPath, nfoPaths) : null;
         MediaNfo? nfo = null;
         if (nfoPath is not null)
         {
@@ -292,7 +293,7 @@ public sealed class MediaLibraryScanner
 
         // 图片不下载不复制：直接引用存储里的原路径，保持 sidecar 为唯一事实来源。
         var (poster, backdrop) = imagePaths.Count > 0
-            ? MediaNaming.SelectImagePaths(item.DirectoryPath, rootPath, imagePaths)
+            ? MediaNaming.SelectImagePaths(directory.Path, rootPath, imagePaths)
             : (null, null);
 
         if (nfo is null && poster is null && backdrop is null) return;
@@ -375,7 +376,7 @@ public sealed class MediaLibraryScanner
                         p.Name, null, p.Role, p.Character,
                         // NFO 里的 thumb 是相对条目目录的文件名（或 TMDB 的绝对 URL），
                         // 落库前统一换成可直接读取的路径
-                        MediaPersonImage.ToVfsPath(p.ProfilePath, item.DirectoryPath),
+                        MediaPersonImage.ToVfsPath(p.ProfilePath, directory.Path),
                         p.Order)), ct);
             }
         }
@@ -418,7 +419,7 @@ public sealed class MediaScanSession
     private readonly SeriesFolders _series;
 
     /// <summary>库内条目索引（目录路径 → 条目），本轮新增的也实时并入。</summary>
-    private readonly Dictionary<string, MediaItem> _itemsByDir;
+    private readonly Dictionary<string, DirectoryWork> _itemsByDir;
     /// <summary>库内文件索引（VFS 路径 → 文件记录），本轮新增的也实时并入。</summary>
     private readonly Dictionary<string, MediaFile> _filesByPath;
     /// <summary>扫描开始时就存在的条目 id —— 收尾清理只针对这些，避免把本轮新增的当孤儿删掉。</summary>
@@ -448,7 +449,7 @@ public sealed class MediaScanSession
     private MediaScanSession(
         OpenListDbContext db, IFileSystemService fs, long libraryId, string rootPath,
         MediaLibraryType libraryType,
-        List<MediaItem> existingItems, List<MediaFile> existingFiles, SeriesFolders series, bool rootScoped = false,
+        List<DirectoryWork> existingItems, List<MediaFile> existingFiles, SeriesFolders series, bool rootScoped = false,
         HashSet<string>? foreignFilePaths = null, HashSet<string>? blockedItemDirs = null, Func<string, bool>? ownsPath = null)
     {
         _db = db;
@@ -461,12 +462,12 @@ public sealed class MediaScanSession
         _ownsPath = ownsPath;
         _foreignFilePaths = foreignFilePaths ?? new(StringComparer.Ordinal);
         _blockedItemDirs = blockedItemDirs ?? new(StringComparer.Ordinal);
-        _itemsByDir = existingItems.ToDictionary(i => i.DirectoryPath, StringComparer.Ordinal);
+        _itemsByDir = existingItems.ToDictionary(i => i.Path, StringComparer.Ordinal);
         _filesByPath = existingFiles.ToDictionary(f => f.Path, StringComparer.Ordinal);
-        _existingItemIds = existingItems.Select(i => i.Id).ToList();
+        _existingItemIds = existingItems.Select(i => i.Item.Id).ToList();
         _pendingAtStart = existingItems
-            .Where(i => !i.Folded && i.Status == MediaItemStatus.Pending && i.MetadataProvider is null)
-            .Select(i => i.DirectoryPath)
+            .Where(i => !i.Item.Folded && i.Item.Status == MediaItemStatus.Pending && i.Item.MetadataProvider is null)
+            .Select(i => i.Path)
             .ToHashSet(StringComparer.Ordinal);
     }
 
@@ -482,8 +483,9 @@ public sealed class MediaScanSession
         MediaLibraryType libraryType, CancellationToken ct = default)
     {
         var rules = await db.MediaLibraries.Where(l => l.Id == libraryId).Select(l => l.SeriesFoldersJson).SingleOrDefaultAsync(ct);
-        var existingItems = await db.MediaItems.IgnoreQueryFilters().Where(i => i.LibraryId == libraryId && i.SourceRootDraftId == null).ToListAsync(ct);
-        var existingItemIds = existingItems.Select(i => i.Id).ToList();
+        var existingItems = (await DirectoryWork.Query(db.MediaItems.IgnoreQueryFilters())
+            .Where(i => i.LibraryId == libraryId && i.SourceRootDraftId == null).ToListAsync(ct)).Select(DirectoryWork.Require).ToList();
+        var existingItemIds = existingItems.Select(i => i.Item.Id).ToList();
         var existingFiles = existingItemIds.Count == 0
             ? new List<MediaFile>()
             : await db.MediaFiles.Where(f => existingItemIds.Contains(f.ItemId)).ToListAsync(ct);
@@ -502,23 +504,25 @@ public sealed class MediaScanSession
         var prefix = rootPath == "/" ? "/" : rootPath + "/";
         // SQL narrows the candidates; the ordinal, segment-bounded check is authoritative
         // even on providers/collations where StartsWith is case-insensitive.
-        var candidates = await db.MediaItems.IgnoreQueryFilters().Where(i => i.LibraryId == libraryId &&
+        var candidates = await DirectoryWork.Query(db.MediaItems.IgnoreQueryFilters()).Where(i => i.LibraryId == libraryId &&
             (i.DirectoryPath == rootPath || i.DirectoryPath.StartsWith(prefix))).ToListAsync(ct);
-        var rootsItems = candidates.Where(i => InScope(i.DirectoryPath)).ToList();
-        var ownedIds = rootsItems.Select(i => i.Id).ToHashSet();
+        var rootsItems = candidates.Select(DirectoryWork.Require).Where(i => InScope(i.Path)).ToList();
+        var ownedIds = rootsItems.Select(i => i.Item.Id).ToHashSet();
         var allFiles = ownedIds.Count == 0 ? new List<MediaFile>() : await db.MediaFiles.IgnoreQueryFilters()
             .Where(f => ownedIds.Contains(f.ItemId)).ToListAsync(ct);
         var mixedIds = allFiles.Where(f => !InScope(f.Path))
             .Select(f => f.ItemId).ToHashSet();
-        var blockedDirs = rootsItems.Where(i => mixedIds.Contains(i.Id)).Select(i => i.DirectoryPath).ToHashSet(StringComparer.Ordinal);
+        var blockedDirs = rootsItems.Where(i => mixedIds.Contains(i.Item.Id)).Select(i => i.Path).ToHashSet(StringComparer.Ordinal);
+        // Keep the physical conflict search across all origins; a directory-only
+        // index is not evidence that another owner's file does not exist.
         var filesInScope = await (from f in db.MediaFiles.IgnoreQueryFilters().AsNoTracking()
             join i in db.MediaItems.IgnoreQueryFilters().AsNoTracking() on f.ItemId equals i.Id
             where i.LibraryId == libraryId && (f.Path == rootPath || f.Path.StartsWith(prefix))
             select new { f.Path, f.ItemId }).ToListAsync(ct);
         var foreign = filesInScope.Where(f => InScope(f.Path) &&
             (!ownedIds.Contains(f.ItemId) || mixedIds.Contains(f.ItemId))).Select(f => f.Path).ToHashSet(StringComparer.Ordinal);
-        var items = rootsItems.Where(i => !mixedIds.Contains(i.Id)).ToList();
-        var safeIds = items.Select(i => i.Id).ToHashSet();
+        var items = rootsItems.Where(i => !mixedIds.Contains(i.Item.Id)).ToList();
+        var safeIds = items.Select(i => i.Item.Id).ToHashSet();
         var files = allFiles.Where(f => safeIds.Contains(f.ItemId) && InScope(f.Path)).ToList();
         return new MediaScanSession(db, fs, libraryId, rootPath, libraryType, items, files,
             new SeriesFolders(rootPath, rules), true, foreign, blockedDirs, ownsPath);
@@ -560,14 +564,14 @@ public sealed class MediaScanSession
             ct.ThrowIfCancellationRequested();
             if (_itemsByDir.TryGetValue(group.Key, out var prior))
             {
-                prior.Folded = false;
-                _series.ApplyType(prior);
+                prior.Item.Folded = false;
+                _series.ApplyType(prior.Item);
                 continue;
             }
 
             var item = _series.NewItem(_libraryId, _libraryType, group.Key, now);
             _db.MediaItems.Add(item);
-            _itemsByDir[group.Key] = item;
+            _itemsByDir[group.Key] = DirectoryWork.Require(item);
             _addedDirs.Add(group.Key);
             _added++;
         }
@@ -577,7 +581,8 @@ public sealed class MediaScanSession
         foreach (var group in groups)
         {
             ct.ThrowIfCancellationRequested();
-            if (!_itemsByDir.TryGetValue(group.Key, out var item)) continue;
+            if (!_itemsByDir.TryGetValue(group.Key, out var work)) continue;
+            var item = work.Item;
             if (item.Code is null) item.Code = MediaNaming.ExtractCode(group.Key);
 
             foreach (var file in group)
@@ -652,7 +657,8 @@ public sealed class MediaScanSession
             foreach (var dir in _addedDirs.Concat(_pendingAtStart))
             {
                 ct.ThrowIfCancellationRequested();
-                if (!_itemsByDir.TryGetValue(dir, out var item)) continue;
+                if (!_itemsByDir.TryGetValue(dir, out var work)) continue;
+                var item = work.Item;
                 if (validateRead is not null) await validateRead(ct);
                 await MediaLibraryScanner.ApplySidecarsAsync(_fs, _db, item, _rootPath, nfoPaths, imagePaths, now, ct, validateRead);
             }
@@ -666,8 +672,9 @@ public sealed class MediaScanSession
         {
             var firstFiles = _filesByPath.Values.OrderBy(f => f.Path, StringComparer.Ordinal).GroupBy(f => f.ItemId)
                 .ToDictionary(group => group.Key, group => group.First());
-            foreach (var item in _itemsByDir.Values)
+            foreach (var work in _itemsByDir.Values)
             {
+                var item = work.Item;
                 if (!firstFiles.TryGetValue(item.Id, out var file)) continue;
                 if (validateRead is not null) await validateRead(ct);
                 await LibraryExtraction.ExtractAsync(_db, _fs, item, file, fields, profile.Revision, true, profile.Offline, ct, video);
@@ -685,7 +692,7 @@ public sealed class MediaScanSession
         if (_rootScoped && !_completeCoverage)
             throw new MediaScanIncompleteException(MediaScanFailureCodes.RootConflict, _rootPath);
         var verdicts = new Dictionary<long, MediaRetentionVerdict>();
-        await MediaRetentionPolicy.EvaluateAsync(_db, _itemsByDir.Values.ToList(), _seenPaths.Contains,
+        await MediaRetentionPolicy.EvaluateAsync(_db, _itemsByDir.Values.Select(work => work.Item).ToList(), _seenPaths.Contains,
             ct: ct, fileVerdicts: verdicts);
         foreach (var file in _filesByPath.Values)
         {

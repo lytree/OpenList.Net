@@ -45,7 +45,8 @@ internal sealed partial class SeriesFolders(string root, string? json)
 
     public void ApplyType(MediaItem item)
     {
-        if (Paths.Contains(item.DirectoryPath))
+        var work = DirectoryWork.Require(item);
+        if (Paths.Contains(work.Path))
         {
             item.TypeBeforeGrouping ??= item.Type;
             item.Type = MediaLibraryType.TvShow;

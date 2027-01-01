@@ -113,3 +113,6 @@ S0 及 S1 任一必需项未证实，不可宣称完成无文件创建，更不�
 
 
 > S0-b 已实现严格目录型来源字段及双提供方加法迁移/接管；实际 Windows 93/93 + 独立 PostgreSQL 8/8。`DirectoryPath` 仍非空、无独立作品业务入口：[S0-b 实施与验收](standalone-work-origin-foundation.md)。
+
+
+> S0-c 精确消费者盘点和四分片：[目录型消费者清单](standalone-directory-consumer-inventory.md)。

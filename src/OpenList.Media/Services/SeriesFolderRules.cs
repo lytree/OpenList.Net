@@ -50,9 +50,9 @@ internal static class SeriesFolderRules
         if (directories.Any(dir => !ownership.OwnsForMutation(id, dir)) ||
             files.Any(f => !ownership.OwnsForMutation(id, f.Path)))
             return Resp<Preview>.Fail("root_conflict", 409);
-        var items = await db.MediaItems.IgnoreQueryFilters()
-            .Where(i => i.LibraryId == id && directories.Contains(i.DirectoryPath))
-            .ToDictionaryAsync(i => i.DirectoryPath, ct);
+        var items = (await DirectoryWork.Query(db.MediaItems.IgnoreQueryFilters())
+            .Where(i => i.LibraryId == id && directories.Contains(i.DirectoryPath)).ToListAsync(ct))
+            .Select(DirectoryWork.Require).ToDictionary(work => work.Path, work => work.Item);
         if (files.Any(f => !items.TryGetValue(before.Resolve(f.Path), out var current) || current.Id != f.ItemId))
             return Resp<Preview>.Fail("file association conflict", 409);
 
