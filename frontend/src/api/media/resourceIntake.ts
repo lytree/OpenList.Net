@@ -65,3 +65,12 @@ export const pluginLandingAdmissionPreview=(libraryId:number,attemptId:string,re
   http.post<PluginLandingAdmissionPreview>(library(libraryId)+"/plugin-download/admission/preview",{attemptId,requestId})
 export const pluginLandingAdmissionConfirm=(libraryId:number,previewId:string,requestId:string)=>
   http.post<PluginLandingAdmissionResult>(library(libraryId)+"/plugin-download/admission/confirm",{previewId,requestId})
+export interface AdmissionEventRow {queueId:number;eventId:string;occurredAt:string;reviewable:boolean}
+export interface AdmissionEventPage {enabled:boolean;rows:AdmissionEventRow[];next:string|null;dispatchAllowed:false}
+export interface AdmissionEventReview {previewId:string;eventId:string;resourceId:string;workId:string;library:number;work:number;unit:number;file:number;target:{kind:string;pluginId:string;providerId:string;version:string;instanceId:string;configurationRevision:number};state:"preview-only"|"recorded-review-only"|"historical-review-only";expiresAt:string;correlationId:string;proposalCount:0;executionAllowed:false;dispatchAllowed:false}
+export interface AdmissionEventRequest {previewId:string;requestId:string;eventId:string}
+const admissionEvent=(id:number,queueId:number)=>library(id)+"/queue/"+queueId+"/event-review"
+export const admissionEventList=(id:number,cursor?:string)=>http.get<AdmissionEventPage>(library(id)+"/event-reviews",{params:{cursor}})
+export const admissionEventPreview=(id:number,queueId:number)=>http.post<AdmissionEventReview>(admissionEvent(id,queueId)+"/preview",{})
+export const admissionEventConfirm=(id:number,queueId:number,request:AdmissionEventRequest)=>http.post<AdmissionEventReview>(admissionEvent(id,queueId)+"/confirm",request)
+export const admissionEventHistory=(id:number,queueId:number,request:AdmissionEventRequest)=>http.post<AdmissionEventReview>(admissionEvent(id,queueId)+"/history",request)

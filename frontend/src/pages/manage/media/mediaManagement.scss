@@ -380,3 +380,12 @@
   .ol-resource-graph-dialog [data-reader-grants] .ol-graph-path { flex-basis: 100%; }
   .ol-resource-graph-dialog [data-reader-grants] .ol-graph-membership-actions { margin-inline-start: auto; }
 }
+
+.ol-admission-event-review {margin-top:12px;min-width:0;overflow-wrap:anywhere;}
+.ol-admission-event-row {display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:8px;align-items:center;padding:8px 0;border-bottom:1px solid var(--ui-border);}
+.ol-admission-event-detail {min-width:0;overflow-wrap:anywhere;}
+@media(max-width:600px){
+ .ol-admission-event-row {grid-template-columns:minmax(0,1fr) auto;}
+ .ol-admission-event-row .ui-button {grid-column:1/-1;justify-self:stretch;}
+ .ol-admission-event-detail .ol-manage-toolbar {flex-wrap:wrap;}
+}

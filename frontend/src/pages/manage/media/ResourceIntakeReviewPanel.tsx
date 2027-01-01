@@ -4,6 +4,7 @@ import type { MediaLibrary } from "~/api/media"
 import { resourceIntakeDownloads, resourceIntakePreview, resourceIntakeReview, resourceIntakeQueue, resourceIntakeEnqueue, type IntakeQueueCandidate, type IntakeCandidate, type IntakeDownload, type IntakeOrigin, type IntakePreview, type IntakeReview } from "~/api/media/resourceIntake"
 import { UiAlert, UiButton, UiCard, UiCheckbox, UiInput, UiSelect, UiSelectOption, UiTag } from "~/ui"
 import ResourceIntakeDecisionPanel from "./ResourceIntakeDecisionPanel"
+import ResourceAdmissionEventReviewPanel from "./ResourceAdmissionEventReviewPanel"
 import { humanSize } from "~/utils/format"
 import { t } from "~/i18n"
 
@@ -159,6 +160,7 @@ export default defineComponent({
 
       </section>}
       </div>{reviewed.value&&<UiAlert type="success" title={tr("reviewed") + " · " + reviewed.value.reviewed.length} closable={false}/>}
+      {props.queueAllowed&&target.value>0&&!closed.value&&<ResourceAdmissionEventReviewPanel key={target.value+":"+decisionDone.value} libraryId={target.value} locked={busy.value||queueBusy.value||uncertain.value}/>}
       {props.queueAllowed&&target.value>0&&<section class="ol-graph-facts ol-intake-queue" data-intake-queue>
         <div class="ol-graph-membership-row"><strong>{tr("queue_title")}</strong><UiButton size="small"
           disabled={queueBusy.value||busy.value||uncertain.value} onClick={()=>void loadQueue()}>{tr("queue_refresh")}</UiButton></div>

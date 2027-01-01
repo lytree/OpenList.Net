@@ -18,6 +18,8 @@ internal static partial class ResourceGraphManagementEndpoints
     private const string AdmissionReviewPrefix="OpenList:Plugins:Consumers:ResourceAdmissionReview:";
     private static readonly MemoryCache AdmissionReviews=new(new MemoryCacheOptions{SizeLimit=32});
     private static readonly object AdmissionReviewConsume=new();
+    private static readonly MemoryCache AdmissionReviewCursors=new(new MemoryCacheOptions{SizeLimit=64});
+    private sealed record AdmissionReviewCursor(long Library,long Owner,ContentPlaybackAuthProof Auth,long After);
     internal sealed record AdmissionReviewConfirm(Guid PreviewId,Guid RequestId,string EventId);
     private sealed record AdmissionReviewTarget(Guid Epoch,PluginDispatchBinding Binding,string LifecycleDigest);
     private sealed record AdmissionReviewPlan(long Library,long Queue,long Owner,ContentPlaybackAuthProof Auth,
@@ -26,8 +28,87 @@ internal static partial class ResourceGraphManagementEndpoints
 
     private static void MapResourceAdmissionReview(RouteGroupBuilder group)
     {
+        group.MapGet("/libraries/{id:long}/event-reviews",AdmissionReviewListAsync);
+        group.MapPost("/libraries/{id:long}/queue/{queueId:long}/event-review/history",AdmissionReviewHistoryAsync);
         group.MapPost("/libraries/{id:long}/queue/{queueId:long}/event-review/preview",AdmissionReviewPreview);
         group.MapPost("/libraries/{id:long}/queue/{queueId:long}/event-review/confirm",AdmissionReviewConfirmAsync);
+    }
+    private static async Task<Resp<object>> AdmissionReviewListAsync(long id,string? cursor,HttpContext http,OpenListDbContext db,MountService mounts)
+    {
+        NoCache(http);var ct=http.RequestAborted;
+        try
+        {
+            var auth=await ContentPlaybackGrantEndpoints.AuthenticatedAsync(http,db);
+            if(auth is null)return Fail("review unavailable",403);
+            object Closed()=>new{enabled=false,rows=Array.Empty<object>(),next=(string?)null,dispatchAllowed=false};
+            if(!AdmissionReviewEnabled(http,auth.Value.Actor.Id)||http.RequestServices.GetService<PluginHost>() is not {} host)return Success(Closed());
+            if(id<=0)return Fail("invalid cursor",400);
+            long after=0;
+            if(cursor is not null)
+            {
+                if(!Guid.TryParseExact(cursor,"N",out var token)||!AdmissionReviewCursors.TryGetValue<AdmissionReviewCursor>(token,out var page)||page is null||
+                    page.Library!=id||page.Owner!=auth.Value.Actor.Id||page.Auth!=auth.Value.Proof)return Fail("invalid cursor",400);
+                after=page.After;
+            }
+            using var deadline=CancellationTokenSource.CreateLinkedTokenSource(ct);deadline.CancelAfter(TimeSpan.FromSeconds(20));ct=deadline.Token;
+            var owner=auth.Value.Actor.Id;var runtime=new PluginWorkflowRuntime(host,http.RequestServices.GetRequiredService<TimeProvider>());
+            var target=AdmissionTarget(http,owner,host,runtime);if(target is null)return Success(Closed());
+            const int size=5;
+            var rows=await (from q in db.Set<ResourceIntakeQueueEntry>().AsNoTracking()
+                join r in db.Set<ResourceGraphReceipt>().AsNoTracking() on q.LastRequestId equals r.RequestId
+                where q.LibraryId==id&&q.Id>after&&q.Status=="admitted"&&r.ActorId==owner&&
+                    (q.Origin=="manual_selection"||q.Origin=="scan_preview")
+                orderby q.Id select q.Id).Take(size+1).ToListAsync(ct);
+            var result=new List<object>();
+            foreach(var row in rows.Take(size))
+            {
+                ct.ThrowIfCancellationRequested();
+                await VerifyAdmittedResourceEventAsync(row,id,owner,db,mounts,http.RequestServices.GetRequiredService<IOperationMaintenanceGate>(),
+                    http.RequestServices.GetRequiredService<RevokedTokenRegistry>(),runtime,()=>AdmissionTarget(http,owner,host,runtime)==target,ct,
+                    async(evidence,token)=>
+                    {
+                        var recorded=await db.Set<ResourceGraphReceipt>().AsNoTracking().AnyAsync(x=>x.RequestId==AdmissionReviewKey(evidence.Event.EventId,owner),token);
+                        var fresh=await ContentPlaybackGrantEndpoints.AuthenticatedAsync(http,db);
+                        if(fresh?.Proof!=auth.Value.Proof||fresh?.Actor.Id!=owner||AdmissionTarget(http,owner,host,runtime)!=target)return false;
+                        result.Add(new{queueId=row,eventId=evidence.Event.EventId,occurredAt=evidence.Event.OccurredAt,reviewable=!recorded});
+                        return true;
+                    });
+            }
+            if((await ContentPlaybackGrantEndpoints.AuthenticatedAsync(http,db))?.Proof!=auth.Value.Proof||AdmissionTarget(http,owner,host,runtime)!=target)return Success(Closed());
+            string? next=null;
+            if(rows.Count>size)
+            {
+                var key=Guid.NewGuid();AdmissionReviewCursors.Set(key,new AdmissionReviewCursor(id,owner,auth.Value.Proof,rows[size-1]),
+                    new MemoryCacheEntryOptions{Size=1,AbsoluteExpirationRelativeToNow=TimeSpan.FromMinutes(5)});next=key.ToString("N");
+            }
+            return Success(new{enabled=true,rows=result,next,dispatchAllowed=false});
+        }
+        catch(OperationCanceledException)when(http.RequestAborted.IsCancellationRequested){throw;}
+        catch{return Fail("review unavailable",409);}
+    }
+
+    private static async Task<Resp<object>> AdmissionReviewHistoryAsync(long id,long queueId,AdmissionReviewConfirm request,HttpContext http,OpenListDbContext db)
+    {
+        NoCache(http);var ct=http.RequestAborted;
+        try
+        {
+            var auth=await ContentPlaybackGrantEndpoints.AuthenticatedAsync(http,db);
+            if(auth is null||!AdmissionReviewEnabled(http,auth.Value.Actor.Id))return Fail("review unavailable",403);
+            if(request.PreviewId==Guid.Empty||request.RequestId==Guid.Empty||!AdmissionDigest(request.EventId))return Fail("invalid review",400);
+            var owner=auth.Value.Actor.Id;var key=AdmissionReviewKey(request.EventId,owner);
+            var prior=await db.Set<ResourceGraphReceipt>().AsNoTracking().SingleOrDefaultAsync(x=>x.RequestId==key,ct);
+            // Read-only: an absent receipt must not consume a preview or execute a first confirmation.
+            if(prior is null)return Fail("historical review not recorded",404);
+            if(prior.ActorId!=owner||prior.ResultJson.Length>64*1024)return Fail("review conflict");
+            var historic=JsonSerializer.Deserialize<AdmissionReviewReceipt>(prior.ResultJson);
+            if(historic is null||historic.Kind!="resource-event-manual-review-v1"||historic.PreviewId!=request.PreviewId||
+                historic.RequestId!=request.RequestId||historic.Plan.Library!=id||historic.Plan.Queue!=queueId||historic.Plan.Owner!=owner||
+                historic.Plan.Auth!=auth.Value.Proof||historic.Plan.Evidence.Event.EventId!=request.EventId||prior.Fingerprint!=IntakeDigest(historic))
+                return Fail("review conflict");
+            return Success(AdmissionReviewView(historic.PreviewId,historic.Plan,"historical-review-only"));
+        }
+        catch(OperationCanceledException)when(http.RequestAborted.IsCancellationRequested){throw;}
+        catch{return Fail("review unavailable",409);}
     }
     private static bool AdmissionReviewEnabled(HttpContext http,long owner)
     {
@@ -82,7 +163,7 @@ internal static partial class ResourceGraphManagementEndpoints
                 });
             return response;
         }
-        catch(OperationCanceledException)when(ct.IsCancellationRequested){throw;}
+        catch(OperationCanceledException)when(http.RequestAborted.IsCancellationRequested){throw;}
         catch{return Fail("review unavailable",409);}
     }
 
@@ -138,7 +219,7 @@ internal static partial class ResourceGraphManagementEndpoints
                 });
             return response;
         }
-        catch(OperationCanceledException)when(ct.IsCancellationRequested){throw;}
+        catch(OperationCanceledException)when(http.RequestAborted.IsCancellationRequested){throw;}
         catch{return Fail("review unavailable or changed",409);}
     }
 }

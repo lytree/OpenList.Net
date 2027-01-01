@@ -247,3 +247,11 @@ Windows Release 0 错误；真实管理员随机 Kestrel / Edge 组3/3、资源�
 - 未完成：从独立审核到真实 subject-bound 插件回执仍需要额外原子权限/lifecycle交接、显式单次派发确认、持久 review 与 subscriber delivery 的严格绑定，以及可证明的当前主体授权；当前唯一 DownloadCompleted 的业务调用没有资源/作品主体，因此合法 proposal 数量为零。不能使用 SDK 合成 ScanCompleted/resource-1 冒充业务提案，不可由本审核回执自动派发，管理 UI 暂未接入。本批不声称提案审批或动作执行已完成，不启用正式开关、不上传或部署。
 
 - 验收：Windows Release 0错误、17既有警告；实际隔离Kestrel ResourceGraphManagementApiTests 两项（实际已入库事件审核含四级 grant 的撤销恢复、当前 rev3/5 与旧票据拒绝、epoch变更、错误 provider/owner、不同有效 JWT、拒绝被替换同大小同mtime内容、原请求历史且禁止重新审核；真实ACL写端与捕获共用租约的并发回归）及 ExtraPluginWorkflowTests 合计21/21通过，0失败0跳过（2027-01-01 11:57 CST）。实际 event journal 中只出现经真实 admission 验证的合成事件，插件 operations=0，无真实渠道、实际文件或业务数据传输。日志在本机独立测试路径 OpenList-AdmissionReview-ConfirmedTests-20270101.log。
+
+### 2027-01-01 · ResourceDiscovered 所属账号管理审核入口（仍非执行性）
+
+- 资源导入工作台使用独立「我的已核验资源事件」面板；只接受当前开启门禁、配置 owner、有效 JWT、原 admission receipt 同 actor、选定且已重新验证 library 的真实资源事件。列表每次最多检查5个候选（另取一项判断下一页），全请求20秒、短时不透明游标绑定同 JWT/owner/library。无有效授权、已替换资源、缺事件、门禁或插件绑定失效时不展示该记录；无其他账号路径、题名、账户、JWT、内容、文件名。现有 pending 队列不扩大为已入库数据。
+- 面板仅按服务端确证的 opaque eventId、日期和审核状态展示，选择事件后独立预览与确认；显示版本/实例及四级 ACL 当前修订，明确「仅记录审核，不派发插件、不发送通知、不执行动作」。默认关闭时隐藏操作，JWT/工作库变化清空 UI。确定拒绝后不复用预览；未知确认结果仅允许 POST /event-review/history 只读核对同一历史原请求，若不存在则404、无副作用，绝不能走 confirm 发起首次写入。审查记录仍保持 dispatchAllowed=false、executionAllowed=false、proposalCount=0。
+- 验收：已完成 Windows Release 编译、前端 TypeScript/production build、两个定向 Vitest 文件 11/11（含5项新组件测试）；实际Kestrel+Edge采用随机回环、独立临时 profile，首轮在静态站点未注入 DistDir 时导航失败（0浏览器断言）；已修复隔离 fixture，最终验收结果另记。无正式服务、实际外部渠道、自动派发或真实媒体数据变化。
+
+- 最终验收（2027-01-01 12:21 CST）：Windows Release 0错误、12既有警告；实际隔离 Kestrel 事件联合与 ACL 租约并发回归 2/2、0失败0跳过；真实 Edge 1440×900、390×844 × 深浅色 32/32、8张预览/历史图（脚本 frontend/scripts/verify-admission-event-review.mjs，独立临时证据 openlist-admission-event-review-edge-PC4P64/result.json）。四个真实已入库合成事件分别由页面预览、明确确认、只读历史核对，响应及界面无执行权、无来源路径、无横向溢出或 JS 错误。测试数据库恰记录5个审核（1 API、4浏览器），插件 operations=0。观察worker租约冲突时仅允许重新发起只读预览（不重试确认）；最终四组均通过。全前端 Vitest 112文件735/735、TypeScript 与 production build 通过。没有启用正式门禁、调用外部渠道或执行任何自动化提议。

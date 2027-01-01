@@ -1189,6 +1189,14 @@ public sealed class ResourceGraphManagementApiTests
             runtimeIds=new[]{"any"},entryAssembly=Path.GetFileName(assembly),entryType=typeof(OpenList.Plugin.Sample.OfflineCapabilities.OfflineCapabilitiesPlugin).FullName,
             capabilities=new[]{"subtitle","download","preview","notification","event"}.Select(type=>new{type,providerId="offline",contractVersion="1.0",configSchemaVersion=1}),settings=Array.Empty<object>()}));
         var variables=new Dictionary<string,string?>{{poll,"5"},{"OpenList__Plugins__DataDirectory",Path.Combine(eventRoot,"data")},{"OpenList__Plugins__PreinstalledDirectory",Path.Combine(eventRoot,"preinstalled")}};
+        var browserScript=Environment.GetEnvironmentVariable("OPENLIST_ADMISSION_EVENT_REVIEW_EDGE_SCRIPT");
+        if(!string.IsNullOrWhiteSpace(browserScript))
+        {
+            if(!File.Exists(browserScript))throw new InvalidOperationException("invalid isolated Edge script");
+            var dist=Path.GetFullPath(Path.Combine(Path.GetDirectoryName(browserScript)!,".."));
+            if(!File.Exists(Path.Combine(dist,"index.html")))throw new InvalidOperationException("Build the isolated frontend first.");
+            variables["OpenList__DistDir"]=dist;
+        }
         var prior=variables.ToDictionary(x=>x.Key,x=>Environment.GetEnvironmentVariable(x.Key));foreach(var v in variables)Environment.SetEnvironmentVariable(v.Key,v.Value);
         try
         {
@@ -1255,15 +1263,18 @@ public sealed class ResourceGraphManagementApiTests
             await worker.CapturePageAsync(0,CancellationToken.None);await worker.CapturePageAsync(0,CancellationToken.None);
             const string reviewPrefix="OpenList:Plugins:Consumers:ResourceAdmissionReview:";
             var reviewRoot=root+"/queue/"+valid+"/event-review";
+            async Task<JsonElement> List()=> (await Api(admin,root+"/event-reviews")).GetProperty("data");
             async Task<JsonElement> Preview(bool allowed)
             {
                 var result=await Api(admin,reviewRoot+"/preview",new{});
                 await Assert.That(result.GetProperty("code").GetInt32()==200).IsEqualTo(allowed);
                 return result;
             }
-            await Preview(false);
+            await Preview(false);await Assert.That((await List()).GetProperty("enabled").GetBoolean()).IsFalse();
             config[reviewPrefix+"Enabled"]="true";config[reviewPrefix+"OwnerId"]=owner.ToString();
             config[reviewPrefix+"ProviderId"]="offline";config[reviewPrefix+"PolicyEpoch"]=Guid.NewGuid().ToString();
+            var listed=await List();await Assert.That(listed.GetProperty("rows").GetArrayLength()).IsEqualTo(1);await Assert.That(listed.GetProperty("rows")[0].GetProperty("eventId").GetString()).IsEqualTo(evt.EventId);
+            await Assert.That(listed.GetRawText().Contains("a.mp4")||listed.GetRawText().Contains("Synthetic title")||listed.GetRawText().Contains("ownerId")).IsFalse();
             var item=admitted.GetProperty("itemId").GetInt64();var unit=admitted.GetProperty("unitId").GetGuid();var file=admitted.GetProperty("fileId").GetInt64();
             // Admission preceded these grants. A new explicit review binds the current ordinal, not a fabricated historical revision.
             await Grant(item,unit,file,false,1);await Preview(false);await Grant(item,unit,file,true,2);
@@ -1283,13 +1294,14 @@ public sealed class ResourceGraphManagementApiTests
             await Task.Delay(1100);using var another=factory.CreateClient();await Login(another);
             await Assert.That((await Api(another,reviewRoot+"/confirm",ConfirmRequest(current))).GetProperty("code").GetInt32()).IsEqualTo(409);
             var request=ConfirmRequest(current);
+            await Assert.That((await Api(admin,reviewRoot+"/history",request)).GetProperty("code").GetInt32()).IsEqualTo(404);
             var confirmedReview=await Api(admin,reviewRoot+"/confirm",request);await Assert.That(confirmedReview.GetProperty("code").GetInt32()).IsEqualTo(200);
             var reviewData=confirmedReview.GetProperty("data");await Assert.That(reviewData.GetProperty("state").GetString()).IsEqualTo("recorded-review-only");
             await Assert.That(reviewData.GetProperty("dispatchAllowed").GetBoolean()).IsFalse();await Assert.That(reviewData.GetProperty("executionAllowed").GetBoolean()).IsFalse();
             await Assert.That(reviewData.GetRawText().Contains("a.mp4")||reviewData.GetRawText().Contains("Synthetic title")||reviewData.GetRawText().Contains("TokenDigest")).IsFalse();
             // No new review may replace the original, even after regrant. Exact request only reads history.
             await Grant(item,unit,file,false,5);await Grant(item,unit,file,true,6);await Preview(false);
-            var replay=await Api(admin,reviewRoot+"/confirm",request);await Assert.That(replay.GetProperty("data").GetProperty("state").GetString()).IsEqualTo("historical-review-only");
+            var replay=await Api(admin,reviewRoot+"/history",request);await Assert.That(replay.GetProperty("data").GetProperty("state").GetString()).IsEqualTo("historical-review-only");
             await Assert.That((await Api(admin,reviewRoot+"/confirm",ConfirmRequest(current))).GetProperty("code").GetInt32()).IsEqualTo(409);
             var reloaded=new OpenList.Plugin.Hosting.PluginWorkflowRuntime(host);await Assert.That(reloaded.ListEvents().Count).IsEqualTo(1);await Assert.That(reloaded.ListEvents()[0]).IsEqualTo(evt);
             var ops=Path.Combine(host.Options.DataDirectory,"workflow-journal","operations");await Assert.That(Directory.GetFiles(ops,"*.json").Length).IsEqualTo(0);
@@ -1310,6 +1322,32 @@ public sealed class ResourceGraphManagementApiTests
                 requestId=Guid.NewGuid(),eventId=replacedEvent.EventId});
             await Assert.That(replacedConfirm.GetProperty("code").GetInt32()).IsEqualTo(409);
             await Assert.That(Directory.GetFiles(ops,"*.json").Length).IsEqualTo(0);
+            var finalList=await List();await Assert.That(finalList.GetProperty("rows").GetArrayLength()).IsEqualTo(1);
+            await Assert.That(finalList.GetProperty("rows")[0].GetProperty("reviewable").GetBoolean()).IsFalse();
+            var script=Environment.GetEnvironmentVariable("OPENLIST_ADMISSION_EVENT_REVIEW_EDGE_SCRIPT");
+            if(!string.IsNullOrWhiteSpace(script))
+            {
+                var eventIds=new List<string>();
+                foreach(var layout in new[]{"1440-light","1440-dark","390-light","390-dark"})
+                {
+                    var q=await Enqueue("ui-review-"+layout);var admission=await Decide(q);await GrantWork(admission);
+                    await worker.CapturePageAsync(0,CancellationToken.None);
+                    var rid=admission.GetProperty("resourceId").GetGuid().ToString("N");
+                    for(var i=0;i<100&&!runtime.ListEvents().Any(x=>x.ResourceId==rid);i++){await Task.Delay(100);await worker.CapturePageAsync(0,CancellationToken.None);}
+                    eventIds.Add(runtime.ListEvents().Single(x=>x.ResourceId==rid).EventId);
+                }
+                var psi=new System.Diagnostics.ProcessStartInfo("node"){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true,WorkingDirectory=Path.GetDirectoryName(script)!};
+                psi.ArgumentList.Add(script);psi.ArgumentList.Add(admin.BaseAddress!.GetLeftPart(UriPartial.Authority));psi.ArgumentList.Add(ids.LibraryId.ToString());psi.ArgumentList.Add(string.Join(",",eventIds));
+                var token=admin.DefaultRequestHeaders.GetValues("Authorization").Single();psi.Environment["OPENLIST_EVENT_REVIEW_EDGE_TOKEN"]=token;
+                using var process=System.Diagnostics.Process.Start(psi)??throw new InvalidOperationException("Edge runner unavailable");var stdout=process.StandardOutput.ReadToEndAsync();var stderr=process.StandardError.ReadToEndAsync();using var timeout=new CancellationTokenSource(TimeSpan.FromMinutes(5));
+                try{await process.WaitForExitAsync(timeout.Token);}catch(OperationCanceledException){process.Kill(entireProcessTree:true);throw;}
+                var output=(await stdout).Replace(token,"[synthetic token redacted]");Console.WriteLine(output);var errors=(await stderr).Replace(token,"[synthetic token redacted]");
+                if(process.ExitCode!=0)throw new InvalidOperationException("isolated Edge event review failed: "+errors);
+                await Assert.That(output.Contains("PASS 390-dark")).IsTrue();
+                await Assert.That(Directory.GetFiles(ops,"*.json").Length).IsEqualTo(0);
+                var observed=await db.Set<ResourceGraphReceipt>().AsNoTracking().CountAsync(r=>r.ResultJson.Contains("resource-event-manual-review-v1"));
+                await Assert.That(observed).IsEqualTo(5);
+            }
         }
         finally{foreach(var v in prior)Environment.SetEnvironmentVariable(v.Key,v.Value);try{Directory.Delete(eventRoot,true);}catch(IOException){}catch(UnauthorizedAccessException){}}
     }

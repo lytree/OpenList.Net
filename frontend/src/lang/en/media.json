@@ -1897,5 +1897,26 @@
   "unknown": "The write result could not be verified. Refresh the current tags before attempting another change.",
   "current_only": "Current tags re-read. The previous write itself is not certified by this read.",
   "changed": "The selected tags changed or could not be verified. Read the current list and choose again."
+},
+"admission_event_review": {
+  "title":"My verified resource events",
+  "notice":"Review records only. This does not dispatch a plugin, send notifications or execute actions.",
+  "refresh":"Refresh events",
+  "empty":"No currently verified events on this page.",
+  "pending":"Awaiting review",
+  "recorded":"Review recorded",
+  "historical":"Historical review only",
+  "preview":"Review event",
+  "preview_title":"Verify current review scope",
+  "receipt":"Non-executable review receipt",
+  "acl_revision":"Current ACL revisions (library / work / unit / source)",
+  "config_revision":"Configuration revision",
+  "confirm":"Record review only",
+  "history":"Read original review receipt",
+  "close":"Close review",
+  "more":"More verified events",
+  "changed":"The review is unavailable or its evidence changed. Read the current list again.",
+  "uncertain":"The review result is unknown. Only read the original receipt; do not submit the review again.",
+  "no_history":"The original receipt could not be verified. This check created nothing."
 }
 }
