@@ -75,3 +75,5 @@
 - 依赖新决策 A1/A2：真实 provider 专属 trusted authority/host binding；独立 operation/receipt 及混合历史/当前 item revision/恢复语义；对应管理 API/UI 真实接入及 P2–P4。未评审就保持原接口关闭，不以 offline fixture 声称已连 provider。
 - 依赖新决策 B（资产对象格式、明确选择/当前授权、独立管理读取）；普通用户另需独立对象 ACL 方案和恢复/撤销设计。没有真实凭证/资产授权或获批准的隔离 provider 验收，不执行实际外部网络或真实资产操作；现有 S2 纯文本权不扩大。
 - SW-06–09 最终综合验收另列原实施记录，当前 Edge真实交互、S1/S2真实 PG API、跨 provider restore 以及普通全部消费者仍未完成。S3 第一个真实片源/ResourceId/claim/storage/native identity 必须另行设计，不在当前实现范围。
+
+补记：P1 的 worker 轮转候选显式排除部分已独立实现并验收2/2，见 standalone-worker-origin-protection.md（源码5afc830）；其余 P1、A1/A2/B 和全部后续验收仍未完成。

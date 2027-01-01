@@ -433,3 +433,7 @@ S1 前置补验：真实独立 PG3/3，RC23514/RR40001双向竞争终态通过�
 ### SW-05 真实 provider/独立 BLOB 后续方案设计（2027-01-01）
 
 已只读核对现有 trusted resolver、ordinary DirectoryWork、worker、S1 manual ledger、S2 exact grant、metadata/graph backup guard 与 SDK artwork binding，提交独立后续方案（不是实现）：文本 authority/operation/receipt/history、独立图片对象审批/ACL、恢复/版本/DTO/API/异常/合成验收矩阵，以及当前可继续的安全契约和待评审决策 A1/A2/B。真实 provider、BLOB、真实网络/资产、权限、正式及 S3 仍关闭，未运行新编译/测试。[最小后续设计](standalone-work-provider-asset-next-design.md)
+
+### S1 普通 metadata worker 候选轮转防护补批（2027-01-01）
+
+原候选10刷新位可被后续才拒绝的 standalone 占满；本次在200轮转候选前按明确 DirectoryWork origin 排除，不扩大旧 provider/authority/同步/源权限。源码5afc830；隔离 SQLite/Kestrel 新旧2项 worker 2/2：12个先到 standalone 不占位，普通零文件目录首轮正常 fake provider 刷新、第二轮冷却，standalone 无 operation/revision/asset/file 变化。初轮夹具编译错误修正后 test project Release 0错误；未跑全量回归。SW-05真实 provider/BLOB仍需独立决策 A1/A2/B、S3另行设计。[实施记录](standalone-worker-origin-protection.md)
