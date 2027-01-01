@@ -425,3 +425,7 @@ S1 前置补验：真实独立 PG3/3，RC23514/RR40001双向竞争终态通过�
 ### S2 普通用户独立纯元数据候选面板（2027-01-01）
 
 按本轮确认在已选普通私有库增加单独折叠面板，原文未指定具体入口；只消费已核验 S2 metadata-only 列表/精确详情，同账号列表 epoch 和状态撤销，不改变普通列表/汇总/播放/图片/真实权限。精确193187b，前端两文件26/26、TS通过；最终真实 Edge/PG/全量待验。S1 独立provider及图片、S2独立BLOB仍未开放；S3原文明示本期不实现。[实施记录与剩余盘点](standalone-work-metadata-user-ui-s2.md)。
+
+### S1 / SW-05 独立 provider 字段候选离线比较基础（2027-01-01）
+
+仅纯离线字段投影、显式候选及字段选择、人工字段保护、当前版本/重新获取比较，未连接外部或生产服务，未新增管理 API/UI/数据库应用与历史，未开放图片/源。精确源码 14fa560；Release 0错误、离线合成3/3。原普通 authority/EligibleItems、旧手工 ledger 及所有真实授权均不变。真实 provider/SDK transport、独立 receipt/history 和独立 BLOB 均待明确设计，不能标记 SW-05 完成。[实施记录及后续设计](standalone-work-provider-field-planner-s1.md)
