@@ -24,6 +24,7 @@ internal static class WatchEndpoints
         // GET /api/media/watch/history?days=30&limit=12 — 最近看过（按条目聚合）
         g.MapGet("/watch/history", async (HttpContext ctx, ClaimsPrincipal principal, IWatchSessionService sessions) =>
         {
+            ctx.Response.Headers.CacheControl="no-store";
             var days = MediaQuery.Int(ctx.Request.Query, "days", 30);
             var limit = MediaQuery.Int(ctx.Request.Query, "limit", 12);
             return Results.Ok(await sessions.ListHistoryAsync(days, limit, principal.ToUser()));
@@ -32,6 +33,7 @@ internal static class WatchEndpoints
         // GET /api/media/watch/stats?days=30 — 逐日观看时长（缺的日子补 0）
         g.MapGet("/watch/stats", async (HttpContext ctx, ClaimsPrincipal principal, IWatchSessionService sessions) =>
         {
+            ctx.Response.Headers.CacheControl="no-store";
             var days = MediaQuery.Int(ctx.Request.Query, "days", 30);
             return Results.Ok(await sessions.GetStatsAsync(days, principal.ToUser()));
         });

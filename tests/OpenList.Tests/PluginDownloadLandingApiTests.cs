@@ -406,6 +406,186 @@ public sealed class PluginDownloadLandingApiTests
         return (Guid.Parse(result[1]),Guid.Parse(result[2]));
     }
     [Test]
+    public async Task Personal_State_And_Marks_Deny_Permanent_Claim_Without_Losing_Adjacent_Old_History()
+    {
+        // The regular association endpoint creates the initial MediaFile IDs.
+        // No test-created fake consumer association is used.
+        await using var factory=new TestWebAppFactory(false);
+        factory.UseKestrel(k=>k.Listen(IPAddress.Loopback,0));
+        using var client=factory.CreateClient();await Login(client);
+        await factory.SeedStorageAsync();
+        const string heldPath="/test/personal-history/held.mp4",normalPath="/test/personal-history/normal.mp4";
+        await factory.WriteFileAsync("personal-history/held.mp4",[1,2,3]);
+        await factory.WriteFileAsync("personal-history/normal.mp4",[4,5,6]);
+        long library,owner;
+        using(var scope=factory.Services.CreateScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            owner=await db.Users.Where(u=>u.Username=="admin").Select(u=>u.Id).SingleAsync();
+            var lib=new MediaLibrary{Name="Personal history fixture",Path="/test/personal-history",Private=true,AutoScan=false};
+            db.Add(lib);await db.SaveChangesAsync();library=lib.Id;
+        }
+        var association=$"media/manage/association/libraries/{library}/selection";
+        var preview=await Api(client,association+"/preview",new{paths=new[]{heldPath,normalPath},filesOnly=true});
+        await Assert.That(Code(preview)).IsEqualTo(200);
+        await Assert.That(Code(await Api(client,association+"/confirm",new{previewId=preview.GetProperty("data").GetProperty("previewId").GetString(),requestId=Guid.NewGuid().ToString("N"),paths=new[]{heldPath,normalPath}}))).IsEqualTo(200);
+        long held,normal,heldItem,normalItem;
+        using(var scope=factory.Services.CreateScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            var files=await db.MediaFiles.AsNoTracking().ToListAsync();
+            await Assert.That(files.Count).IsEqualTo(2);
+            var h=files.Single(f=>f.Path==heldPath);var n=files.Single(f=>f.Path==normalPath);
+            held=h.Id;heldItem=h.ItemId;normal=n.Id;normalItem=n.ItemId;
+        }
+        async Task<JsonElement> Get(string path)
+        {
+            using var response=await client.GetAsync("/api/"+path);
+            await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK);
+            await Assert.That(response.Headers.CacheControl?.NoStore==true).IsTrue();
+            return (await response.Content.ReadFromJsonAsync<JsonElement>()).Clone();
+        }
+        async Task<int> Report(long item,long? file,string token,long position)=>
+            Code(await Api(client,"media/watch/report",new{item_id=item,file_id=file,token,position_seconds=position,duration_seconds=100}));
+        async Task<int> Marks(long file,int revision,int time)=>
+            Code(await Api(client,$"media/files/{file}/bookmarks",new{marks=new[]{time},intro=0,outro=0,version=revision}));
+        await Assert.That(await Marks(held,0,12)).IsEqualTo(200);
+        await Assert.That(await Marks(normal,0,15)).IsEqualTo(200);
+        await Assert.That(await Report(heldItem,held,"fixture-held",10)).IsEqualTo(200);
+        await Assert.That(await Report(heldItem,held,"fixture-held",20)).IsEqualTo(200);
+        await Assert.That(await Report(normalItem,normal,"fixture-normal",5)).IsEqualTo(200);
+        await Assert.That(await Report(normalItem,normal,"fixture-normal",10)).IsEqualTo(200);
+        await Assert.That(Code(await Api(client,$"media/files/{held}/state",new{position_seconds=22}))).IsEqualTo(200);
+        await Assert.That(Code(await Api(client,$"media/files/{normal}/state",new{position_seconds=16}))).IsEqualTo(200);
+        // Remove only the created synthetic normal file to prove that the old Missing record does not require bytes.
+        var missingPhysical=factory.ResolvePath("personal-history/normal.mp4");
+        File.Delete(missingPhysical);await Assert.That(File.Exists(missingPhysical)).IsFalse();
+        // Historical status change on actual API-created rows; never add another source.
+        using(var scope=factory.Services.CreateScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            var files=await db.MediaFiles.Where(f=>f.Id==held||f.Id==normal).ToListAsync();
+            foreach(var file in files)file.Availability=MediaAvailability.Missing;
+            await db.SaveChangesAsync();
+            var claim=new PluginLandingQuarantine.Claim(owner,library,Guid.NewGuid(),Guid.NewGuid(),heldPath,
+                Convert.ToHexString(SHA256.HashData(new byte[]{1,2,3})));
+            db.Add(PluginLandingQuarantine.Seal(claim,DateTimeOffset.UtcNow));await db.SaveChangesAsync();
+        }
+        var heldStates=await Get($"media/items/{heldItem}/file-states");
+        await Assert.That(Code(heldStates)).IsEqualTo(200);
+        await Assert.That(heldStates.GetProperty("data").EnumerateArray().Any(x=>x.GetProperty("file_id").GetInt64()==held)).IsFalse();
+        var normalStates=await Get($"media/items/{normalItem}/file-states");
+        await Assert.That(normalStates.GetProperty("data").EnumerateArray().Single(x=>x.GetProperty("file_id").GetInt64()==normal).GetProperty("position_seconds").GetInt64()).IsEqualTo(16L);
+        await Assert.That(Code(await Get($"media/files/{held}/bookmarks"))).IsEqualTo(404);
+        await Assert.That(Code(await Get($"media/files/{normal}/bookmarks"))).IsEqualTo(200);
+        await Assert.That(await Marks(held,1,44)).IsEqualTo(404);
+        await Assert.That(await Marks(normal,1,17)).IsEqualTo(200);
+        await Assert.That(Code(await Api(client,$"media/files/{held}/state",new{position_seconds=55}))).IsEqualTo(404);
+        await Assert.That(Code(await Api(client,$"media/files/{normal}/state",new{position_seconds=18}))).IsEqualTo(200);
+        var missing=await Get($"media/items/{heldItem}/missing");
+        await Assert.That(Code(missing)).IsEqualTo(200);
+        await Assert.That(missing.GetProperty("data").EnumerateArray().Any(x=>x.GetProperty("name").GetString()=="held.mp4")).IsFalse();
+        var adjacent=await Get($"media/items/{normalItem}/missing");
+        await Assert.That(adjacent.GetProperty("data").EnumerateArray().Any(x=>x.GetProperty("name").GetString()=="normal.mp4")).IsTrue();
+        await Assert.That(await Report(heldItem,held,"fixture-held",30)).IsEqualTo(404);
+        await Assert.That(await Report(heldItem,null,"fixture-held",30)).IsEqualTo(404);
+        await Assert.That(await Report(heldItem,held,"fixture-new-held",40)).IsEqualTo(404);
+        await Assert.That(await Report(normalItem,normal,"fixture-normal",15)).IsEqualTo(200);
+        var history=await Get("media/watch/history?days=0");
+        await Assert.That(history.GetProperty("data").EnumerateArray().Sum(x=>x.GetProperty("watched_seconds").GetInt64())).IsEqualTo(10L);
+        var clear=await Api(client,$"media/items/{heldItem}/progress/clear",new{});
+        await Assert.That(Code(clear)).IsEqualTo(heldItem==normalItem?200:404);
+        if(heldItem!=normalItem)await Assert.That(Code(await Api(client,$"media/items/{normalItem}/progress/clear",new{}))).IsEqualTo(200);
+        var stats=await Get("media/watch/stats?days=0");
+        await Assert.That(stats.GetProperty("data").GetProperty("total_seconds").GetInt64()).IsEqualTo(10L);
+        using(var scope=factory.Services.CreateScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            await Assert.That((await db.Set<PlaybackMarks>().AsNoTracking().SingleAsync(x=>x.FileId==held)).Version).IsEqualTo(1);
+            await Assert.That((await db.UserMediaFileStates.AsNoTracking().SingleAsync(x=>x.FileId==held)).PositionSeconds).IsEqualTo(22L);
+            await Assert.That((await db.MediaWatchSessions.AsNoTracking().SingleAsync(x=>x.Token=="fixture-held")).LastPositionSeconds).IsEqualTo(20L);
+            await Assert.That(await db.MediaWatchSessions.CountAsync()).IsEqualTo(2);
+            // Deliberately damage only this synthetic ledger marker. The exact
+            // deterministic request key remains and must still deny the old source.
+            var ledger=await db.Set<ResourceGraphReceipt>().SingleAsync(x=>x.RequestId==PluginLandingQuarantine.Key(heldPath));
+            ledger.Fingerprint="synthetic-corrupt-marker";bool blocked=false;
+            try{await db.SaveChangesAsync();}catch(InvalidOperationException ex)when(ex.Message.Contains("resource graph audit history is append-only",StringComparison.Ordinal)){blocked=true;}
+            await Assert.That(blocked).IsTrue();db.ChangeTracker.Clear();
+            await Assert.That(db.Database.IsSqlite()).IsTrue();
+            await Assert.That(await db.Set<ResourceGraphReceipt>().Where(x=>x.RequestId==PluginLandingQuarantine.Key(heldPath)).ExecuteUpdateAsync(u=>u.SetProperty(x=>x.Fingerprint,"synthetic-corrupt-marker"))).IsEqualTo(1);
+        }
+        await Assert.That(Code(await Get($"media/files/{held}/bookmarks"))).IsEqualTo(404);
+        await Assert.That(Code(await Api(client,$"media/files/{held}/state",new{position_seconds=99}))).IsEqualTo(404);
+        await Assert.That(Code(await Get($"media/files/{normal}/bookmarks"))).IsEqualTo(200);
+    }
+
+    [Test]
+    public async Task Personal_Resources_Reject_Stale_File_Link_To_Isolated_ResourceId()
+    {
+        if(!OperatingSystem.IsWindows())return;
+        await using var factory=new TestWebAppFactory(false,s=>s.Replace(ServiceDescriptor.Singleton(new ResourceGraphRuntime(true))));
+        factory.UseKestrel(k=>k.Listen(IPAddress.Loopback,0));
+        using var client=factory.CreateClient();await Login(client);
+        await factory.SeedStorageAsync();
+        const string filePath="/test/resource-history/one.mp4";
+        await factory.WriteFileAsync("resource-history/one.mp4",[1,2,3]);
+        long library;
+        using(var scope=factory.Services.CreateScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            var lib=new MediaLibrary{Name="Resource history fixture",Path="/test/resource-history",Private=true,AutoScan=false};
+            db.Add(lib);await db.SaveChangesAsync();library=lib.Id;
+        }
+        var association=$"media/manage/association/libraries/{library}/selection";
+        var preview=await Api(client,association+"/preview",new{paths=new[]{filePath},filesOnly=true});
+        await Assert.That(Code(preview)).IsEqualTo(200);
+        await Assert.That(Code(await Api(client,association+"/confirm",new{previewId=preview.GetProperty("data").GetProperty("previewId").GetString(),requestId=Guid.NewGuid().ToString("N"),paths=new[]{filePath}}))).IsEqualTo(200);
+        long file,item;
+        using(var scope=factory.Services.CreateScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            var record=await db.MediaFiles.AsNoTracking().SingleAsync();file=record.Id;item=record.ItemId;
+        }
+        // A full real scan establishes the Available source coverage required by graph admission.
+        await Assert.That(Code(await Api(client,$"media/manage/library/libraries/{library}/scan",new{}))).IsEqualTo(200);
+        MediaScanLog? scan=null;
+        for(var i=0;i<200;i++){using var verify=factory.Services.CreateScope();scan=await verify.ServiceProvider.GetRequiredService<OpenListDbContext>().MediaScanLogs.AsNoTracking().Where(x=>x.LibraryId==library&&x.FinishedAt!=null).OrderByDescending(x=>x.Id).FirstOrDefaultAsync();if(scan!=null)break;await Task.Delay(100);}
+        await Assert.That(scan?.Coverage).IsEqualTo("complete");
+        var graph=$"media/manage/works/{item}/resource-graph";
+        var plan=await Api(client,graph+"/association/preview",new{fileId=file});
+        await Assert.That(Code(plan)).IsEqualTo(200);
+        var confirmed=await Api(client,graph+"/association/confirm",new{previewId=plan.GetProperty("data").GetProperty("previewId").GetGuid(),requestId=Guid.NewGuid()});
+        await Assert.That(Code(confirmed)).IsEqualTo(200);
+        var status=await client.GetFromJsonAsync<JsonElement>("/api/"+graph);
+        await Assert.That(status.GetProperty("data").GetProperty("readerGrantsEnabled").GetBoolean()).IsFalse();
+        await Assert.That(Code(await Api(client,$"media/files/{file}/bookmarks",new{marks=new[]{1},intro=0,outro=0,version=0}))).IsEqualTo(200);
+        await Assert.That(Code(await Api(client,$"media/files/{file}/state",new{position_seconds=8}))).IsEqualTo(200);
+        using(var scope=factory.Services.CreateScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            var mount=scope.ServiceProvider.GetRequiredService<OpenList.Infrastructure.Services.MountService>();
+            var link=await db.Set<MediaFileResourceLink>().SingleAsync();
+            var resource=await db.Set<ResourceCatalogEntry>().SingleAsync(x=>x.Id==link.ResourceId);
+            // Simulate inconsistent historical projection of a previously real linked
+            // resource. No fake MediaFile/ownership/association is created.
+            resource.CurrentPath="/test/resource-history/isolated-other.mp4";resource.Availability="isolated_candidate";
+            await db.SaveChangesAsync();
+            await Assert.That(await PluginLandingQuarantine.AllowsReadPathAsync(db,mount,filePath,default)).IsTrue();
+            await Assert.That((await PluginLandingQuarantine.FilterMediaFileIdsAsync(db,[file],default)).Contains(file)).IsFalse();
+        }
+        var marks=await client.GetFromJsonAsync<JsonElement>($"/api/media/files/{file}/bookmarks");
+        await Assert.That(Code(marks)).IsEqualTo(404);
+        await Assert.That(Code(await Api(client,$"media/files/{file}/state",new{position_seconds=99}))).IsEqualTo(404);
+        await Assert.That(Code(await Api(client,"media/watch/report",new{item_id=item,token="isolated-item-only",position_seconds=1}))).IsEqualTo(404);
+        using(var scope=factory.Services.CreateScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            await Assert.That((await db.UserMediaFileStates.AsNoTracking().SingleAsync(x=>x.FileId==file)).PositionSeconds).IsEqualTo(8L);
+            await Assert.That((await db.Set<PlaybackMarks>().AsNoTracking().SingleAsync(x=>x.FileId==file)).Version).IsEqualTo(1);
+        }
+    }
+
+    [Test]
     public async Task Durable_Path_Claim_Quarantines_Ordinary_Preview_And_Legacy_Scan()
     {
         if(!OperatingSystem.IsWindows())return;

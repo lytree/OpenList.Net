@@ -176,9 +176,12 @@ internal static class ItemEndpoints
             Results.Ok(await libraries.GetItemAsync(id, principal.ToUser()))).AllowAnonymous();
 
         g.MapGet("/items/{id:long}/missing", async (long id, ClaimsPrincipal principal,
-            IMediaLibraryService libraries, OpenListDbContext db, CancellationToken ct) =>
+            IMediaLibraryService libraries, OpenListDbContext db,HttpContext http, CancellationToken ct) =>
         {
+            http.Response.Headers.CacheControl="no-store";
             var user = principal.ToUser();
+            using var lease=MediaRootOwnershipLease.TryRead(db);
+            if(lease==null)return Results.Ok(Resp.Fail("item not found",404));
             var item = await libraries.GetItemAsync(id, user, ct);
             if (item.Code != 200 || item.Data is null) return Results.Ok(Resp.Fail("item not found", 404));
             if (libraries is MediaLibraryService graph && await graph.GraphManagedAsync(id,ct))
@@ -186,10 +189,14 @@ internal static class ItemEndpoints
             var files = await db.MediaFiles.AsNoTracking()
                 .Where(f => f.ItemId == id && f.Availability == MediaAvailability.Missing)
                 .OrderBy(f => f.Path).ToListAsync(ct);
+            if(libraries is not MediaLibraryService real)return Results.Ok(Resp.Fail("item not found",404));
+            var approved=await real.PersonalFileIdsAsync(user,id,files.Select(f=>f.Id),ct);
+            files=files.Where(f=>approved.Contains(f.Id)).ToList();
             var verdicts = new Dictionary<long, MediaRetentionVerdict>();
             if (files.Count > 0 && user.IsAdmin())
                 await MediaRetentionPolicy.EvaluateAsync(db, [item.Data], _ => false, ct: ct, fileVerdicts: verdicts);
-            return Results.Ok(Resp<object>.Ok(files.Select(file => new
+            var fresh=await real.PersonalFileIdsAsync(user,id,files.Select(f=>f.Id),ct);
+            return Results.Ok(Resp<object>.Ok(files.Where(f=>fresh.Contains(f.Id)).Select(file => new
             {
                 fileId = user.IsAdmin() ? (long?)file.Id : null,
                 name = System.IO.Path.GetFileName(file.Path),

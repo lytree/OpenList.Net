@@ -58,6 +58,37 @@ public sealed class MediaLibraryService : IMediaLibraryService
             .Select(l=>new MediaGraphLibraryView(l.Id,l.Name)).ToListAsync(ct);
     }    internal async Task<bool> GraphManagedAsync(long itemId,CancellationToken ct)
         => GraphConsumerEnabled&&await GraphAccess.IsManagedAsync(itemId,ct);
+    // Personal rows may outlive missing media; only present their historical ID
+    // when its current file/link and exact owner/fence remain provable. This is
+    // not a playback grant and deliberately does not require physical bytes for
+    // ordinary Missing rows.
+    internal async Task<HashSet<long>> PersonalFileIdsAsync(User user,long itemId,IEnumerable<long> input,CancellationToken ct)
+    {
+        var ids=input.Where(x=>x>0).Distinct().Take(20001).ToArray();
+        if(ids.Length==0||ids.Length>20000)return [];
+        var item=await _db.MediaItems.AsNoTracking().SingleOrDefaultAsync(x=>x.Id==itemId,ct);
+        if(item==null||!await CanSeeItemAsync(user,item,ct))return [];
+        var files=await _db.MediaFiles.AsNoTracking().Where(f=>f.ItemId==itemId&&ids.Contains(f.Id)).ToListAsync(ct);
+        if(item.AdditionalReadOnly||ContentPersonalScope.Protected(_db,item)||await GraphManagedAsync(itemId,ct))
+        {
+            var current=await ListItemFilesAsync(itemId,user,ct);
+            if(current.Code!=200||current.Data==null)return [];
+            var approved=current.Data.Select(f=>f.Id).ToHashSet();
+            files=files.Where(f=>approved.Contains(f.Id)).ToList();
+        }
+        else
+        {
+            var scope=await MediaRootReadScope.CaptureAsync(_db,_mounts,ct);
+            if(!scope.AllowsOwnedMetadata(item.LibraryId,item.DirectoryPath))return [];
+            files=files.Where(f=>f.SourceRootDraftId==null&&f.SourceRootIdentity==null&&f.SourceRootVersion==null&&
+                f.SourceRootGeneration==null&&scope.AllowsOwnedFile(item.LibraryId,f.Path)).ToList();
+        }
+        var paths=await PluginLandingQuarantine.AllowedReadPathsAsync(_db,_mounts,files.Select(f=>f.Path),ct);
+        if(paths==null)return [];
+        var candidateIds=files.Where(f=>paths.Contains(f.Path)).Select(f=>f.Id).ToArray();
+        return await PluginLandingQuarantine.FilterMediaFileIdsAsync(_db,candidateIds,ct);
+    }
+
     internal Task<string?> GraphArtworkAsync(User user,long itemId,string kind,CancellationToken ct)
         => GraphAccess.ArtworkAsync(user,itemId,GraphLibraryId,kind,ct);
     internal async Task<(string Path,byte[] Bytes)?> GraphArtworkBytesAsync(User user,long itemId,string kind,CancellationToken ct)
