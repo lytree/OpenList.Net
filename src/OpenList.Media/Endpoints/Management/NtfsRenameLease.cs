@@ -15,7 +15,7 @@ internal sealed record NtfsRenameResult(NtfsRenameOutcome Outcome,bool NativeAtt
 // condition of FileRenameInformation. A hard link or attribute write can
 // occur despite share restrictions; never turn ambiguous postconditions
 // into an automatic retry or a grant to activate this primitive.
-internal sealed class NtfsRenameLease : IDisposable
+internal sealed partial class NtfsRenameLease : IDisposable
 {
     private const uint ReadAttributes=0x80, ListDirectory=1, Traverse=0x20, DeleteAccess=0x10000;
     private const uint ShareRead=1, ShareWrite=2, ShareDelete=4, Existing=3;
