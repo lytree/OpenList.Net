@@ -178,6 +178,7 @@ public static class MediaModule
         services.AddHostedService<MediaOrganizeRecovery>();
         services.AddHostedService<LibraryExtractionWorker>();
         services.AddHostedService<MediaAutoScanHostedService>();
+        services.AddHostedService<ResourceAdmissionEventCaptureWorker>();
         services.AddHostedService<PrimaryMetadataWorker>();
         // 关注更新检查：间隔取自 media_follow_check_interval_hours，0 表示关闭（默认）。
         services.AddHostedService<MediaFollowCheckHostedService>();

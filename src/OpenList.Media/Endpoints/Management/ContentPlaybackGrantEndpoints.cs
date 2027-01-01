@@ -73,7 +73,7 @@ internal static class ContentPlaybackGrantEndpoints
         http.Response.Headers["Cross-Origin-Resource-Policy"]="same-origin";
     }
 
-    private static string ActorDigest(User actor)=>
+    internal static string ActorDigest(User actor)=>
         Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
         {
             actor.Id,actor.Username,actor.PasswordHash,actor.Disabled,actor.UpdatedAt,

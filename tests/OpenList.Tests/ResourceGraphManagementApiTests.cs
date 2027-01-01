@@ -1174,4 +1174,141 @@ public sealed class ResourceGraphManagementApiTests
         foreach(var kv in expected){await Assert.That((await final.Set<MediaFileResourceLink>().SingleAsync(x=>x.FileId==kv.Key)).ResourceId).IsEqualTo(kv.Value);await Assert.That((await final.Set<ResourceCatalogEntry>().SingleAsync(x=>x.Id==kv.Value)).Revision).IsEqualTo(2L);}
         await Assert.That(await final.Set<ResourceGraphReceipt>().CountAsync()).IsEqualTo(12);await Assert.That(await final.Set<ResourceLocationHistory>().CountAsync()).IsEqualTo(16);await Assert.That(await final.Set<UserMediaFileState>().CountAsync()).IsEqualTo(2);
     }
+    [Test]
+    public async Task Actual_Manual_Admission_Captures_Only_A_Still_Verified_Durable_Resource_Event()
+    {
+        if(!OperatingSystem.IsWindows())return;
+        const string prefix="OpenList:Plugins:Consumers:ResourceAdmissionCapture:";
+        const string poll="OpenList__Plugins__Consumers__ResourceAdmissionCapture__PollSeconds";
+        var eventRoot=Path.Combine(Path.GetTempPath(),"OpenListAdmissionEvent-"+Guid.NewGuid().ToString("N"));
+        var variables=new Dictionary<string,string?>{{poll,"5"},{"OpenList__Plugins__DataDirectory",Path.Combine(eventRoot,"data")},{"OpenList__Plugins__PreinstalledDirectory",Path.Combine(eventRoot,"empty")}};
+        var prior=variables.ToDictionary(x=>x.Key,x=>Environment.GetEnvironmentVariable(x.Key));foreach(var v in variables)Environment.SetEnvironmentVariable(v.Key,v.Value);
+        try
+        {
+            await using var factory=new TestWebAppFactory(false,s=>{s.Replace(ServiceDescriptor.Singleton(new ResourceGraphRuntime(true)));s.Replace(ServiceDescriptor.Singleton(new MediaGraphConsumerRuntime(true,1)));s.AddSingleton(new GlobalTokenEpoch(null));});
+            factory.UseKestrel(k=>k.Listen(IPAddress.Loopback,0));using var admin=factory.CreateClient();var ids=await SeedAsync(factory);await Login(admin);
+            await Assert.That(admin.BaseAddress!.IsLoopback&&admin.BaseAddress.Port!=5244).IsTrue();
+            var host=factory.Services.GetRequiredService<OpenList.Plugin.Hosting.PluginHost>();
+            var runtime=new OpenList.Plugin.Hosting.PluginWorkflowRuntime(host);
+            var worker=factory.Services.GetServices<Microsoft.Extensions.Hosting.IHostedService>().OfType<OpenList.Media.Hosting.ResourceAdmissionEventCaptureWorker>().Single();
+            var config=factory.Services.GetRequiredService<Microsoft.Extensions.Configuration.IConfiguration>();
+            long owner;using(var scope=factory.Services.CreateScope()){owner=await scope.ServiceProvider.GetRequiredService<OpenListDbContext>().Users.Where(x=>x.Username=="admin").Select(x=>x.Id).SingleAsync();}
+            config[prefix+"Enabled"]="false";config[prefix+"OwnerId"]=owner.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            var root=$"media/manage/resource-intake/libraries/{ids.LibraryId}";
+            async Task<long> Enqueue(string name)
+            {
+                await factory.WriteFileAsync("qa/"+name+"/a.mp4",[1,3,5,7]);
+                var p=await Api(admin,root+"/preview",new{origin="manual_selection",paths=new[]{"/test/qa/"+name+"/a.mp4"}});
+                await Assert.That(p.GetProperty("code").GetInt32()).IsEqualTo(200);var d=p.GetProperty("data");
+                var r=await Api(admin,root+"/queue/enqueue",new{previewId=d.GetProperty("previewId").GetGuid(),requestId=Guid.NewGuid(),candidateIds=new[]{d.GetProperty("candidates")[0].GetProperty("candidateId").GetGuid()}});
+                await Assert.That(r.GetProperty("code").GetInt32()).IsEqualTo(200);return r.GetProperty("data").GetProperty("result").GetProperty("rows")[0].GetProperty("id").GetInt64();
+            }
+            async Task<JsonElement> Decide(long id,bool reject=false)
+            {
+                object input=reject?new{queueId=id,expectedRevision=1,action="reject",reason="manual"}:new{queueId=id,expectedRevision=1,action="create",title="Synthetic title must stay private",type=0,versionLabel="QA seal"};
+                var p=await Api(admin,root+"/queue/decision/preview",input);await Assert.That(p.GetProperty("code").GetInt32()).IsEqualTo(200);
+                var r=await Api(admin,root+"/queue/decision/confirm",new{previewId=p.GetProperty("data").GetProperty("previewId").GetGuid(),requestId=Guid.NewGuid()});
+                await Assert.That(r.GetProperty("code").GetInt32()).IsEqualTo(200);return r.GetProperty("data").GetProperty("result");
+            }
+            var valid=await Enqueue("event-valid");var pending=await Enqueue("event-pending");
+            config[prefix+"Enabled"]="true";await worker.CapturePageAsync(0,CancellationToken.None);
+            await Assert.That(runtime.ListEvents().Count).IsEqualTo(0); // Enqueue alone is not admission.
+            config[prefix+"Enabled"]="false";
+            var admitted=await Decide(valid);var resource=admitted.GetProperty("resourceId").GetGuid();
+            async Task Grant(long item,Guid unit,long file,bool allowed=true,long? revision=null)
+            {
+                var answer=await Api(admin,"media/manage/resource-graph/reader-grants",new{requestId=Guid.NewGuid(),userId=owner,libraryId=ids.LibraryId,itemId=item,unitId=unit,fileId=file,allowed,expectedRevision=revision});
+                await Assert.That(answer.GetProperty("code").GetInt32()).IsEqualTo(200);
+            }
+            async Task GrantWork(JsonElement result)
+            {
+                var work=result.GetProperty("itemId").GetInt64();var unit=result.GetProperty("unitId").GetGuid();var file=result.GetProperty("fileId").GetInt64();
+                await Grant(work,Guid.Empty,0);await Grant(work,unit,0);await Grant(work,unit,file);
+            }
+            await Grant(0,Guid.Empty,0);await GrantWork(admitted);
+            var stale=await Enqueue("event-replaced");var staleAdmitted=await Decide(stale);await GrantWork(staleAdmitted);
+            var physical=factory.ResolvePath("qa/event-replaced/a.mp4");var mtime=File.GetLastWriteTimeUtc(physical);
+            await File.WriteAllBytesAsync(physical,[7,5,3,1]);File.SetLastWriteTimeUtc(physical,mtime);
+            var denied=await Enqueue("event-rejected");await Decide(denied,true);
+            var aclDenied=await Enqueue("event-acl-revoked");var aclAdmission=await Decide(aclDenied);await GrantWork(aclAdmission);
+            await Grant(aclAdmission.GetProperty("itemId").GetInt64(),aclAdmission.GetProperty("unitId").GetGuid(),aclAdmission.GetProperty("fileId").GetInt64(),false,1);
+            await worker.CapturePageAsync(0,CancellationToken.None);await Assert.That(runtime.ListEvents().Count).IsEqualTo(0);
+            config[prefix+"OwnerId"]=(owner+100).ToString(System.Globalization.CultureInfo.InvariantCulture);config[prefix+"Enabled"]="true";
+            await worker.CapturePageAsync(0,CancellationToken.None);await Assert.That(runtime.ListEvents().Count).IsEqualTo(0);
+            config[prefix+"OwnerId"]=owner.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            // Actual hosted loop, not a fake event or direct SDK write.
+            for(var i=0;i<200&&runtime.ListEvents().Count==0;i++)await Task.Delay(100);
+            var evt=runtime.ListEvents().Single();await Assert.That(evt.Type).IsEqualTo(OpenList.Plugin.Event.PluginEventType.ResourceDiscovered);
+            await Assert.That(evt.ResourceId).IsEqualTo(resource.ToString("N"));await Assert.That(evt.WorkId?.Length).IsEqualTo(64);
+            await Assert.That(evt.CorrelationId).IsEqualTo(evt.EventId);await Assert.That(evt.CausationId).IsNull();await Assert.That(evt.Revision).IsEqualTo(1L);
+            var serialized=JsonSerializer.Serialize(evt);
+            await Assert.That(serialized.Contains("/test/")||serialized.Contains("Synthetic title")||serialized.Contains("a.mp4")).IsFalse();
+            // A revoked scope re-enabled at revision 3 must not revive the old invitation to an event.
+            await Grant(aclAdmission.GetProperty("itemId").GetInt64(),aclAdmission.GetProperty("unitId").GetGuid(),aclAdmission.GetProperty("fileId").GetInt64(),true,2);
+            await worker.CapturePageAsync(0,CancellationToken.None);await worker.CapturePageAsync(0,CancellationToken.None);
+            var reloaded=new OpenList.Plugin.Hosting.PluginWorkflowRuntime(host);await Assert.That(reloaded.ListEvents().Count).IsEqualTo(1);await Assert.That(reloaded.ListEvents()[0]).IsEqualTo(evt);
+            var ops=Path.Combine(host.Options.DataDirectory,"workflow-journal","operations");await Assert.That(Directory.GetFiles(ops,"*.json").Length).IsEqualTo(0);
+            using var finalScope=factory.Services.CreateScope();var db=finalScope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            await Assert.That(await db.Set<ResourceCatalogEntry>().CountAsync()).IsEqualTo(3);
+            await Assert.That(await db.Set<ResourceIntakeQueueEntry>().CountAsync(x=>x.Status=="admitted")).IsEqualTo(3);
+            await Assert.That(await db.Set<ResourceIntakeQueueEntry>().CountAsync(x=>x.Id==pending&&x.Status=="pending")).IsEqualTo(1);
+            await Assert.That(await db.Set<ResourceIntakeQueueEntry>().CountAsync(x=>x.Status=="rejected")).IsEqualTo(1);
+        }
+        finally{foreach(var v in prior)Environment.SetEnvironmentVariable(v.Key,v.Value);try{Directory.Delete(eventRoot,true);}catch(IOException){}catch(UnauthorizedAccessException){}}
+    }
+    [Test]
+    public async Task Resource_Event_And_Real_Acl_Revocation_Use_The_Same_Library_Lease()
+    {
+        if(!OperatingSystem.IsWindows())return;
+        const string prefix="OpenList:Plugins:Consumers:ResourceAdmissionCapture:";
+        const string poll="OpenList__Plugins__Consumers__ResourceAdmissionCapture__PollSeconds";
+        var eventRoot=Path.Combine(Path.GetTempPath(),"OpenListAdmissionRace-"+Guid.NewGuid().ToString("N"));
+        var variables=new Dictionary<string,string?>{{poll,"300"},{"OpenList__Plugins__DataDirectory",Path.Combine(eventRoot,"data")},{"OpenList__Plugins__PreinstalledDirectory",Path.Combine(eventRoot,"empty")}};
+        var prior=variables.ToDictionary(x=>x.Key,x=>Environment.GetEnvironmentVariable(x.Key));foreach(var v in variables)Environment.SetEnvironmentVariable(v.Key,v.Value);
+        try
+        {
+            await using var factory=new TestWebAppFactory(false,s=>{s.Replace(ServiceDescriptor.Singleton(new ResourceGraphRuntime(true)));s.Replace(ServiceDescriptor.Singleton(new MediaGraphConsumerRuntime(true,1)));s.AddSingleton(new GlobalTokenEpoch(null));});
+            factory.UseKestrel(k=>k.Listen(IPAddress.Loopback,0));using var admin=factory.CreateClient();var ids=await SeedAsync(factory);await Login(admin);
+            var host=factory.Services.GetRequiredService<OpenList.Plugin.Hosting.PluginHost>();var runtime=new OpenList.Plugin.Hosting.PluginWorkflowRuntime(host);
+            var worker=factory.Services.GetServices<Microsoft.Extensions.Hosting.IHostedService>().OfType<OpenList.Media.Hosting.ResourceAdmissionEventCaptureWorker>().Single();
+            var config=factory.Services.GetRequiredService<Microsoft.Extensions.Configuration.IConfiguration>();config[prefix+"Enabled"]="false";
+            long owner;using(var scope=factory.Services.CreateScope()){owner=await scope.ServiceProvider.GetRequiredService<OpenListDbContext>().Users.Where(x=>x.Username=="admin").Select(x=>x.Id).SingleAsync();}
+            config[prefix+"OwnerId"]=owner.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            await factory.WriteFileAsync("qa/event-race/a.mp4",[1,3,5,7]);var root=$"media/manage/resource-intake/libraries/{ids.LibraryId}";
+            var pp=await Api(admin,root+"/preview",new{origin="manual_selection",paths=new[]{"/test/qa/event-race/a.mp4"}});await Assert.That(pp.GetProperty("code").GetInt32()).IsEqualTo(200);var p=pp.GetProperty("data");
+            var queued=await Api(admin,root+"/queue/enqueue",new{previewId=p.GetProperty("previewId").GetGuid(),requestId=Guid.NewGuid(),candidateIds=new[]{p.GetProperty("candidates")[0].GetProperty("candidateId").GetGuid()}});
+            await Assert.That(queued.GetProperty("code").GetInt32()).IsEqualTo(200);var q=queued.GetProperty("data").GetProperty("result").GetProperty("rows")[0].GetProperty("id").GetInt64();
+            var preview=await Api(admin,root+"/queue/decision/preview",new{queueId=q,expectedRevision=1,action="create",title="QA race",type=0,versionLabel="QA"});await Assert.That(preview.GetProperty("code").GetInt32()).IsEqualTo(200);
+            var confirmed=await Api(admin,root+"/queue/decision/confirm",new{previewId=preview.GetProperty("data").GetProperty("previewId").GetGuid(),requestId=Guid.NewGuid()});await Assert.That(confirmed.GetProperty("code").GetInt32()).IsEqualTo(200);
+            var item=confirmed.GetProperty("data").GetProperty("result").GetProperty("itemId").GetInt64();var unit=confirmed.GetProperty("data").GetProperty("result").GetProperty("unitId").GetGuid();var file=confirmed.GetProperty("data").GetProperty("result").GetProperty("fileId").GetInt64();
+            const string path="media/manage/resource-graph/reader-grants";
+            async Task Grant(long work,Guid u,long f)
+            {var x=await Api(admin,path,new{requestId=Guid.NewGuid(),userId=owner,libraryId=ids.LibraryId,itemId=work,unitId=u,fileId=f,allowed=true,expectedRevision=(long?)null});await Assert.That(x.GetProperty("code").GetInt32()).IsEqualTo(200);}
+            await Grant(0,Guid.Empty,0);await Grant(item,Guid.Empty,0);await Grant(item,unit,0);await Grant(item,unit,file);
+            // Hold the actual journal file lock so the real observer retains the library
+            // lease while a real authenticated ACL revoke request runs concurrently.
+            var journalRoot=Path.Combine(host.Options.DataDirectory,"workflow-journal");Directory.CreateDirectory(journalRoot);
+            var journalLock=Path.Combine(journalRoot,"journal.lock");
+            Task<long> capture;
+            var revoke=new{requestId=Guid.NewGuid(),userId=owner,libraryId=ids.LibraryId,itemId=item,unitId=unit,fileId=file,allowed=false,expectedRevision=1L};
+            using(var journal=new FileStream(journalLock,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None))
+            {
+                config[prefix+"Enabled"]="true";capture=Task.Run(()=>worker.CapturePageAsync(0,CancellationToken.None));
+                using var scope=factory.Services.CreateScope();var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();var held=false;
+                for(var i=0;i<100;i++)
+                {
+                    var tryLease=MediaLibraryLease.TryAcquire(db,ids.LibraryId);
+                    if(tryLease is null){held=true;break;}
+                    tryLease.Dispose();await Task.Delay(10);
+                }
+                await Assert.That(held).IsTrue();
+                await Assert.That((await Api(admin,path,revoke)).GetProperty("code").GetInt32()).IsEqualTo(409);
+            }
+            await capture;await Assert.That(runtime.ListEvents().Count).IsEqualTo(1);
+            await Assert.That((await Api(admin,path,revoke)).GetProperty("code").GetInt32()).IsEqualTo(200);
+            await worker.CapturePageAsync(0,CancellationToken.None);await Assert.That(runtime.ListEvents().Count).IsEqualTo(1);
+            await Assert.That(Directory.GetFiles(Path.Combine(journalRoot,"operations"),"*.json").Length).IsEqualTo(0);
+        }
+        finally{foreach(var v in prior)Environment.SetEnvironmentVariable(v.Key,v.Value);try{Directory.Delete(eventRoot,true);}catch(IOException){}catch(UnauthorizedAccessException){}}
+    }
 }

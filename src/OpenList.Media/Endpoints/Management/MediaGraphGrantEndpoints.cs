@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Cors;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using OpenList.Core.Models;
+using OpenList.Core.Interfaces;
 using OpenList.Infrastructure.Data;
 using OpenList.Media.Domain;
 using OpenList.Media.Services;
@@ -77,6 +78,12 @@ internal static class MediaGraphGrantEndpoints
             (request.FileId>0&&request.UnitId==Guid.Empty))
             return Resp<object>.Fail("invalid scope",400);
         var fingerprint=Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new{kind="reader_grant_v1",request})));
+        // Match the observation/confirmation lease order before opening the SQL transaction.
+        // An ACL writer cannot revoke a scope between a same-process resource event final check and its durable journal commit.
+        using var permit=http.RequestServices.GetRequiredService<IOperationMaintenanceGate>().TryEnterBackgroundOperation();
+        using var roots=permit==null?null:MediaRootOwnershipLease.TryRead(db);
+        using var libraryLease=roots==null?null:MediaLibraryLease.TryAcquire(db,request.LibraryId);
+        if(libraryLease==null)return Resp<object>.Fail("grant conflict",409);
         try
         {
             await using var tx=await db.Database.BeginTransactionAsync(IsolationLevel.Serializable,ct);
