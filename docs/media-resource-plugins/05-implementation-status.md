@@ -409,3 +409,7 @@ S1 前置补验：真实独立 PG3/3，RC23514/RR40001双向竞争终态通过�
 ### S1 后台独立无文件作品新建（2027-01-01）
 
 默认关闭的指定管理员、普通私有库显式预览/确认、真实 ItemId+NULL、新建收据及普通索引隔离。Windows合成真实API2项通过，Vue3/3+typecheck/build通过；Edge未启动（OOM），最终综合验收。无File/Unit/Resource/源授权，无正式迁移。[实施记录](standalone-work-metadata-create-s1.md)。
+
+### S2 独立元数据可见性与确切权限配置（2027-01-01）
+
+独立默认关闭的 metadata-only API（5c2301c），当前 S1/Graph 指定管理员、本地会话、明确库和作品双层 ACL、真实 S1 身份和当前版本，精确回执避免旧授权复活；无路径/文件/源或播放授权、不改变普通用户入口。Windows Release 0 错误、定向真实 Kestrel/SQLite 2/2；完整回归、S2 PG、路由库存和 UI/Edge 未执行。S1 人工独立元数据与 offline 专项、S2 独立 UI/图片尚未完成；S3 原文另行设计，本期仍不实现。[实施记录](standalone-work-metadata-read-s2.md)。
