@@ -38,7 +38,12 @@ internal sealed class PrimaryMetadataWorker(IServiceScopeFactory scopes, Primary
             var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
             var now=clock.GetUtcNow();
             // Cap and rotate by persistent operation history; SQLite DateTimeOffset sorting is avoided.
+            // Exclude standalone identities before consuming the rotating page or
+            // its ten refresh slots. Preserve the previous directory-origin
+            // candidate population, including hidden/history-only directory rows;
+            // RefreshOneAsync must still enforce the existing ordinary authority.
             var candidates=await (from owner in db.Set<MediaWorkOwnership>().AsNoTracking()
+                join item in DirectoryWork.Query(db.MediaItems.IgnoreQueryFilters().AsNoTracking()) on owner.ItemId equals item.Id
                 join policy in db.Set<PrimaryMetadataPolicy>().AsNoTracking() on owner.PrimaryLibraryId equals (long?)policy.LibraryId
                 where !owner.Archived && policy.Mode!="manual" && owner.ItemId>candidateCursor
                 select new {owner.ItemId,policy.Mode}).OrderBy(x=>x.ItemId).Take(200).ToArrayAsync(ct);

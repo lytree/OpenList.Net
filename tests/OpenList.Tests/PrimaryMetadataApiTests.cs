@@ -383,6 +383,78 @@ public sealed class PrimaryMetadataApiTests
         await Assert.That(await verify.Set<WorkMetadataOperation>().CountAsync(x=>x.State=="applied")).IsEqualTo(1);
     }
 
+    [Test]
+    public async Task Worker_excludes_standalone_before_refresh_slot_limit()
+    {
+        var provider = new FixtureProvider { MatchTitle = true };
+        await using var factory = new TestWebAppFactory(false, services =>
+        {
+            services.Replace(ServiceDescriptor.Singleton(new PrimaryMetadataRuntime(true)));
+            services.RemoveAll<IPrimaryMetadataProviderResolver>();
+            services.RemoveAll<IMetadataProvider>();
+            services.AddSingleton<IMetadataProvider>(provider);
+            services.AddSingleton<IPrimaryMetadataProviderResolver>(new FixtureResolver(provider));
+        });
+        factory.UseKestrel(k => k.Listen(IPAddress.Loopback, 0));
+        using var admin = factory.CreateClient();
+        await Login(admin);
+        long libraryId, ordinaryId;
+        long[] standaloneIds;
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            var library = new MediaLibrary { Name = "Synthetic worker ordering", Path = "/worker-fixture", AutoScan = false, Private = true };
+            db.Add(library);
+            await db.SaveChangesAsync();
+            libraryId = library.Id;
+            // Older standalone rows outnumber the entire ten-slot refresh
+            // budget. Their no-file shape is real in the isolated SQLite DB.
+            var standalone = Enumerable.Range(1, 12).Select(n => MediaItem.NewStandaloneMetadata(
+                libraryId, MediaLibraryType.Movie, "Synthetic standalone " + n, null, 2024, null, DateTimeOffset.UtcNow)).ToArray();
+            db.AddRange(standalone);
+            await db.SaveChangesAsync();
+            standaloneIds = standalone.Select(x => x.Id).ToArray();
+            var ordinary = new MediaItem { LibraryId = libraryId, DirectoryPath = "/worker-fixture/ordinary", Title = "Manual title",
+                Type = MediaLibraryType.Movie, Revision = 2, Year = 2024,
+                FieldOwnersJson = MediaFieldOwners.Serialize(new Dictionary<string, string> { ["title"] = "manual" }) };
+            db.Add(ordinary);
+            await db.SaveChangesAsync();
+            ordinaryId = ordinary.Id;
+            await Assert.That(standaloneIds.Max() < ordinaryId).IsTrue();
+            foreach (var item in standalone.Append(ordinary))
+            {
+                db.Add(new MediaWorkOwnership { ItemId = item.Id, PrimaryLibraryId = libraryId, Revision = 1 });
+                db.Add(new MediaLibraryItemLink { ItemId = item.Id, LibraryId = libraryId });
+            }
+            await db.SaveChangesAsync();
+        }
+        var policy = await Api(admin, $"media/manage/library/{libraryId}/primary-metadata-policy",
+            new { expectedRevision = 0, mode = "automatic", sources = new[] { "fixture" }, language = "zh-CN" }, true);
+        await Assert.That(policy.GetProperty("code").GetInt32()).IsEqualTo(200);
+        var scopes = factory.Services.GetRequiredService<IServiceScopeFactory>();
+        var logger = Microsoft.Extensions.Logging.Abstractions.NullLogger<OpenList.Media.Hosting.PrimaryMetadataWorker>.Instance;
+        using var worker = new OpenList.Media.Hosting.PrimaryMetadataWorker(scopes, new(true, true), TimeProvider.System, logger);
+        await worker.TickAsync(default);
+        // Before the change, all slots were consumed by standalone identities,
+        // which were only refused after selection, delaying this ordinary work.
+        await Assert.That(provider.SearchCalls).IsEqualTo(1);
+        await Assert.That(provider.DetailCalls).IsEqualTo(2);
+        await worker.TickAsync(default); // no duplicate ordinary refresh in cooldown
+        await Assert.That(provider.SearchCalls).IsEqualTo(1);
+        await Assert.That(provider.DetailCalls).IsEqualTo(2);
+        using var final = factory.Services.CreateScope();
+        var verify = final.ServiceProvider.GetRequiredService<OpenListDbContext>();
+        await Assert.That(await verify.Set<WorkMetadataOperation>().CountAsync(x => x.ItemId == ordinaryId && x.State == "refresh_completed")).IsEqualTo(1);
+        await Assert.That(await verify.Set<WorkMetadataRevision>().CountAsync(x => x.ItemId == ordinaryId)).IsEqualTo(1);
+        await Assert.That(await verify.Set<WorkMetadataOperation>().CountAsync(x => standaloneIds.Contains(x.ItemId))).IsEqualTo(0);
+        await Assert.That(await verify.Set<WorkMetadataRevision>().CountAsync(x => standaloneIds.Contains(x.ItemId))).IsEqualTo(0);
+        await Assert.That(await verify.Set<WorkMetadataAsset>().CountAsync(x => standaloneIds.Contains(x.ItemId))).IsEqualTo(0);
+        await Assert.That(await verify.MediaFiles.IgnoreQueryFilters().CountAsync(x => standaloneIds.Contains(x.ItemId) || x.ItemId == ordinaryId)).IsEqualTo(0);
+        await Assert.That(await verify.MediaItems.IgnoreQueryFilters().CountAsync(x => standaloneIds.Contains(x.Id) &&
+            x.WorkOrigin == MediaWorkOrigin.Standalone && x.DirectoryPath == null && x.Revision == 1 &&
+            x.MetadataProvider == null && x.PosterPath == null && x.BackdropPath == null)).IsEqualTo(12);
+    }
+
     private sealed class FixtureResolver(params FixtureProvider[] providers) : IPrimaryMetadataProviderResolver
     {
         public bool Enabled {get;set;}=true;
