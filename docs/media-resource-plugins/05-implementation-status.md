@@ -368,3 +368,14 @@ Windows Release 0 错误；真实管理员随机 Kestrel / Edge 组3/3、资源�
 
 - 用户授权一次性本地合并当前已完成批次，待根核实执行。以独立候选方式合并先前验收 `e180e09` 及共同基线的 `3f38e9e5d90af406ba5cb9a562170cba0547552f`（主管历史UI）和 `328b5e0c56c9c540708a3e6f370bdcaaa649a279`（只读同步回执工作台），两个精确父的合并代码 `d9ef394664f76b4695bf66a254b0551980976119`、tree `186a332c91d5322d0aa2bcd2da89a44fc1c22791`。仅05文档追加冲突保留双方完整记录，其余19项目文件blob逐一与原候选一致，不含未完成工作。
 - 该精确综合 Windows SDK10.0.405 Release build 0错误、29既有警告；实际SQLite/回环和任务回归27/27（PrimarySyncTasksApi2、PrimaryMetadataApi9、MediaManagementMigrationApi4、TaskService12），0失败0跳过。随后顺序运行完整Frontend Vitest（4 workers，无并行后端）114/114文件、749/749测试，0失败，114.08s；TypeScript/生产build exit0，既有chunk和dashjs CommonJS提示。原双方已验真实Edge与先前跨平台证据保留，不假称本次再次运行或简单加总。新增同步回执查询尚无真实PG专项验证。Windows脱敏证据ZIP 2219 bytes，SHA256 `262c4b9ef1a0b02dcbe4106ce57bbbac0424fb1ebca57d720612f700a83f0482`，Library `libfile_fde3_f-625249f0adbc8191b8a75e21d1a6baf2_3ff19058bffc8191853cb2dd5fdfac3b`。本记录仅文档，无生产门或正式数据动作，未修改main、未推送、未部署。
+
+
+### 主控元数据来源优先级可视化（2027-01-01）
+
+- 基线 `3f38e9e5d90af406ba5cb9a562170cba0547552f`，代码提交 `3b8cc9641219643985c01697c19ce124889586c3`。复用管理后台 `/@manage/media` 所选媒体库及 `/@manage/media-items` 资源与作品关联中的同一个主控元数据面板。取消逗号分隔 provider ID 自由输入，改成有序列表、显式添加/移除/上移/下移，使用现有 policy revision 的 PUT 作为唯一保存动作，不自动添加、排序或删除，也不把草稿顺序作为已生效配置。旧版响应没有目录则只读显示已保存顺序；目录中缺失的历史已选别名仍明确显示为未知，禁止隐式保存，只有人工移除并选定已知来源后才允许保存。无来源、重复来源及超过既有16项约束不得保存。
+- 现有 GET `/api/media/manage/library/{library}/primary-metadata-policy` 添加可空 `sourceCatalog`（source/status），无新路由、数据表、授权或写权限，也不改变原政策 revision/门禁。来源由真实 `OfficialPrimaryMetadataProviderResolver` 和 `OfficialScraperSdkAdapter.SupportedSources`（tmdb/code）提供，使用当前 host DispatchAvailable、精确唯一注册和本地 IsConfiguredAsync 区分已配置、未配置、不可调度、不可用。CodeSourceChain 的内置来源可用判断和自定义模板、TMDB key 均仅本地配置读取；目录读取不调用 Search/Get/真实网络、不绑定SDK实例或读取图像。已配置不等于可联网或适用当前作品，预览仍执行既有实时权限、政策及 provider 验证，所选首个不可用来源仍停止请求，不静默跳过。不显示凭证、配置详细值或内部状态异常文本。
+- Windows 隔离实际 SQLite/Kestrel 主控元数据 API 9/9（含实际浏览器，1m23.630s），官方 resolver 最终1/1（20.719s，使用已注册合成 HTTP handler，查询目录和禁用后再次读取时请求计数不增加）；默认关闭真实服务不返回目录。无真实 PG 测试，不接触正式数据库、5244、真实资源或外部刮削服务。现有自动运行门禁和实际预览/应用、缺失字段补齐、原图、历史/目录同步、人工字段所有权保护合同不变。
+- 最终生产 frontend 实际 Windows Edge 单独1/1（39.558s，作为同一9项中的重复检查不累加），66/66浏览断言、14张截图（`openlist-primary-metadata-edge-ZqjPrs`）。1440/390双主题作品入口及1440浅色/390深色真实媒体库管理入口；显式添加两个真实合成目录来源、草稿变更不写服务器、实际PUT/读回两个相反顺序及人工移除；兼容情况从实际已保存的 GET 投影去除目录或移除该历史别名，验证原顺序保留、不可保存且无额外PUT。四种 work 布局及两种库配置布局无横溢出，最终两张库配置截图人工核对。首次 Edge 历史取消测试因上次保存的自动刷新尚未结束而拦截错请求，已改为等待实际保存 readback 和历史加载终结，未降低断言。真实 checked-in 浏览器脚本同时覆盖原历史/独立图片、手工标题保护和错误回退。
+- 仍未覆盖：更细的各 provider 凭证及子来源配置界面、实际联网可用性验证、跨作品同步任务收件箱、无文件作品创建和资源库多关联入口。此批不是自动刮削开放或任何正式环境启用。
+
+- 最终前端完整回归 固定4 workers：113/113文件、750/750测试、0失败，135.80秒；元数据面板定向9/9，最终全量覆盖旧API语言及策略只读和人工顺序编辑；TypeScript及生产构建均通过（已有第三方包警告），未重复累计。

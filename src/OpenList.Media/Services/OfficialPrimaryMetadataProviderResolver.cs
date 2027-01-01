@@ -20,6 +20,22 @@ internal sealed class OfficialPrimaryMetadataProviderResolver(
         return await db.MediaLibraries.AsNoTracking().AnyAsync(x => x.Id == libraryId, ct);
     }
 
+    public async Task<IReadOnlyList<PrimaryMetadataSourceStatus>?> ListSourcesAsync(long libraryId, CancellationToken ct)
+    {
+        if (!await db.MediaLibraries.AsNoTracking().AnyAsync(x => x.Id == libraryId, ct)) return null;
+        var result = new List<PrimaryMetadataSourceStatus>();
+        foreach (var source in OfficialScraperSdkAdapter.SupportedSources)
+        {
+            ct.ThrowIfCancellationRequested();
+            var matches = legacyProviders.Where(p => p.Name == source).Take(2).ToArray();
+            var status = matches.Length != 1 ? "unavailable" :
+                host.Find("official." + OfficialScraperSdkCatalog.ProviderIdFor(source))?.DispatchAvailable != true ? "disabled" :
+                await matches[0].IsConfiguredAsync(ct) ? "configured" : "unconfigured";
+            result.Add(new(source, status));
+        }
+        return result;
+    }
+
     public async Task<IMetadataProvider?> ResolveAsync(PrimaryMetadataProviderContext expected, string source,
         CancellationToken ct)
     {

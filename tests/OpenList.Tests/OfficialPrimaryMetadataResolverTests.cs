@@ -89,6 +89,10 @@ public sealed class OfficialPrimaryMetadataResolverTests
             }
             string policy = $"media/manage/library/{libId}/primary-metadata-policy";
             string work = $"media/manage/works/{workId}";
+            var catalog=(await Api(client,policy)).GetProperty("data").GetProperty("sourceCatalog");
+            await Assert.That(catalog.EnumerateArray().Select(x=>x.GetProperty("source").GetString()!).ToArray()).IsEquivalentTo(new[]{"tmdb","code"});
+            await Assert.That(catalog.EnumerateArray().Single(x=>x.GetProperty("source").GetString()=="tmdb").GetProperty("status").GetString()).IsEqualTo("configured");
+            await Assert.That(http.Requests).IsEqualTo(0);
             var unknown = await Api(client, policy, new { expectedRevision = 0, mode = "manual", sources = new[] { "manual" }, language = "zh-CN" }, true);
             await Assert.That(unknown.GetProperty("code").GetInt32()).IsEqualTo(409);
             var saved = await Api(client, policy, new { expectedRevision = 0, mode = "manual", sources = new[] { "tmdb" }, language = "zh-CN" }, true);
@@ -129,6 +133,9 @@ public sealed class OfficialPrimaryMetadataResolverTests
             var disable = installer.PreviewAction("official.legacy-scraper-tmdb", "disable");
             installer.ConfirmAction(disable.PreviewId, "primary-sdk-disable");
             await Assert.That(host.Find("official.legacy-scraper-tmdb")!.DispatchAvailable).IsFalse();
+            var disabledCatalog=(await Api(client,policy)).GetProperty("data").GetProperty("sourceCatalog");
+            await Assert.That(disabledCatalog.EnumerateArray().Single(x=>x.GetProperty("source").GetString()=="tmdb").GetProperty("status").GetString()).IsEqualTo("disabled");
+            await Assert.That(http.Requests).IsEqualTo(requests);
             var unavailable = await Api(client, work + "/scrape/preview", new { source = "tmdb", externalId = "42" });
             await Assert.That(unavailable.GetProperty("code").GetInt32()).IsEqualTo(409);
             await Assert.That(http.Requests).IsEqualTo(requests);
