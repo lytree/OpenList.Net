@@ -29,6 +29,28 @@ public sealed class UserMediaStateService : IUserMediaStateService
         _maintenance=maintenance;
     }
 
+    private async Task<Dictionary<long,MediaLibraryService.PersonalClaimScope>> ClaimScopesAsync(User user,IEnumerable<long> ids,CancellationToken ct)
+        =>_libraries is MediaLibraryService real?await real.PersonalClaimScopesAsync(user,ids,ct):new();
+
+    // Mixed historical work: item-level choices survive; playback values without an exact
+    // currently readable FileId cannot be reused. Never persist this projection.
+    private async Task ProjectClaimProgressAsync(UserMediaState state,MediaLibraryService.PersonalClaimScope scope,CancellationToken ct)
+    {
+        var files=await _db.UserMediaFileStates.AsNoTracking().Where(f=>f.UserId==state.UserId&&f.ItemId==state.ItemId&&scope.Allowed.Contains(f.FileId)).ToListAsync(ct);
+        var last=files.Where(f=>f.LastPlayedAt.HasValue).OrderByDescending(f=>f.LastPlayedAt).ThenBy(f=>f.FileId).FirstOrDefault();
+        var sessions=await _db.MediaWatchSessions.AsNoTracking().Where(s=>s.UserId==state.UserId&&s.ItemId==state.ItemId&&s.FileId.HasValue&&scope.Allowed.Contains(s.FileId.Value)).ToListAsync(ct);
+        state.ProgressSeconds=last?.PositionSeconds??0;
+        state.LastPlayedAt=last?.LastPlayedAt;
+        state.Watched=scope.Allowed.Count>0&&files.Count==scope.Allowed.Count&&files.All(f=>f.Watched);
+        state.DurationSeconds=last?.DurationSeconds;
+        state.PlayCount=sessions.Count;
+        state.PlaySeconds=sessions.Sum(s=>s.WatchedSeconds);
+        state.MaxReached=sessions.Count==0?0:sessions.Max(s=>s.MaxReached);
+        state.LeaveRatio=sessions.Where(s=>s.LeaveRatio.HasValue).OrderByDescending(s=>s.LastAt).FirstOrDefault()?.LeaveRatio;
+        state.SeekCount=sessions.Sum(s=>s.SeekCount);
+        // The original item update timestamp can have originated from an isolated playback.
+        state.UpdatedAt=files.Count==0?DateTimeOffset.UnixEpoch:files.Max(f=>f.UpdatedAt);
+    }
     private async Task ProjectGraphProgressAsync(UserMediaState state,User user,CancellationToken ct)
     {
         var bindings=await ((MediaLibraryService)_libraries).GraphBindingsAsync(user,state.ItemId,ct);
@@ -49,9 +71,14 @@ public sealed class UserMediaStateService : IUserMediaStateService
         if(graphManaged ? !await _libraries.CanSeeItemAsync(user,item,ct) : !_libraries.CanSeeItem(user,item))
             return Resp<UserMediaState>.Fail("permission denied",403);
 
+        using var lease=MediaRootOwnershipLease.TryRead(_db);
+        if(lease==null)return Resp<UserMediaState>.Fail("state unavailable",404);
+        var scope=(await ClaimScopesAsync(user,[itemId],ct)).GetValueOrDefault(itemId);
+        if(scope?.Allowed.Count==0)return Resp<UserMediaState>.Fail("item not found",404);
         var state = await _db.UserMediaStates.AsNoTracking()
             .FirstOrDefaultAsync(s => s.UserId == user.Id && s.ItemId == itemId, ct);
         var result=state??new UserMediaState{UserId=user.Id,ItemId=itemId};
+        if(scope!=null)await ProjectClaimProgressAsync(result,scope,ct);
         if(graphManaged) await ProjectGraphProgressAsync(result,user,ct);
         return Resp<UserMediaState>.Ok(result);
     }
@@ -71,10 +98,14 @@ public sealed class UserMediaStateService : IUserMediaStateService
         var items = await _db.MediaItems.AsNoTracking()
             .Where(i => ids.Contains(i.Id))
             .ToListAsync(ct);
+        using var lease=MediaRootOwnershipLease.TryRead(_db);
+        if(lease==null)return Resp<List<UserMediaState>>.Ok([]);
+        var scopes=await ClaimScopesAsync(user,items.Select(i=>i.Id),ct);
         var visible=new HashSet<long>();
         foreach(var item in items)
         {
             var graphManaged=_libraries is MediaLibraryService graph&&await graph.GraphManagedAsync(item.Id,ct);
+            if(scopes.GetValueOrDefault(item.Id)?.Allowed.Count==0)continue;
             if(graphManaged?await _libraries.CanSeeItemAsync(user,item,ct):_libraries.CanSeeItem(user,item)) visible.Add(item.Id);
         }
         if (visible.Count == 0) return Resp<List<UserMediaState>>.Ok([]);
@@ -90,7 +121,9 @@ public sealed class UserMediaStateService : IUserMediaStateService
         {
             if (!visible.Contains(id)) continue;
             var state=states.GetValueOrDefault(id)??new UserMediaState{UserId=user.Id,ItemId=id};
+            if(scopes.TryGetValue(id,out var scope))await ProjectClaimProgressAsync(state,scope,ct);
             if(_libraries is MediaLibraryService graph && await graph.GraphManagedAsync(id,ct))await ProjectGraphProgressAsync(state,user,ct);
+
             result.Add(state);
         }
         return Resp<List<UserMediaState>>.Ok(result);
@@ -114,13 +147,17 @@ public sealed class UserMediaStateService : IUserMediaStateService
         if (req.ProgressSeconds is < 0)
             return Resp<UserMediaState>.Fail("progress_seconds must be non-negative", RespCodes.BadRequest);
 
-        using var permit=req.Watched.HasValue?_maintenance?.TryEnterBackgroundOperation():null;
-        using var lease=req.Watched.HasValue&&(_maintenance==null||permit!=null)?MediaRootOwnershipLease.TryRead(_db):null;
-        if(req.Watched.HasValue&&lease==null)return Resp<UserMediaState>.Fail("source unavailable",404);
+        using var permit=_maintenance?.TryEnterBackgroundOperation();
+        using var lease=(_maintenance==null||permit!=null)?MediaRootOwnershipLease.TryRead(_db):null;
+        if(lease==null)return Resp<UserMediaState>.Fail("source unavailable",404);
         try
         {
-        await using var tx=req.Watched.HasValue&&_libraries is MediaLibraryService&&_db.Database.CurrentTransaction==null?
+        await using var tx=_libraries is MediaLibraryService&&_db.Database.CurrentTransaction==null?
             await _db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct):null;
+        var scope=(await ClaimScopesAsync(user,[itemId],ct)).GetValueOrDefault(itemId);
+        if(scope?.Allowed.Count==0)return Resp<UserMediaState>.Fail("item not found",404);
+        if(scope!=null&&req.ProgressSeconds.HasValue&&!(req.ProgressSeconds==0&&req.Watched==false))
+            return Resp<UserMediaState>.Fail("progress requires an exact file",409);
         HashSet<long>? touched=null;
         var state = await _db.UserMediaStates.FirstOrDefaultAsync(s => s.UserId == user.Id && s.ItemId == itemId, ct);
         if (state is null)
@@ -186,8 +223,12 @@ public sealed class UserMediaStateService : IUserMediaStateService
         if(touched!=null&&_libraries is MediaLibraryService fresh&&
             !(await fresh.PersonalFileIdsAsync(user,itemId,touched,ct)).SetEquals(touched))
         {_db.ChangeTracker.Clear();return Resp<UserMediaState>.Fail("file not found",404);}
+        var freshScope=(await ClaimScopesAsync(user,[itemId],ct)).GetValueOrDefault(itemId);
+        if((scope==null)!=(freshScope==null)||scope!=null&&freshScope!=null&&!scope.Allowed.SetEquals(freshScope.Allowed))
+        {_db.ChangeTracker.Clear();return Resp<UserMediaState>.Fail("item scope changed",409);}
         await _db.SaveChangesAsync(ct);
         if(tx!=null)await tx.CommitAsync(ct);
+        if(scope!=null){_db.Entry(state).State=EntityState.Detached;await ProjectClaimProgressAsync(state,scope,ct);}
         if(graphManaged){_db.Entry(state).State=EntityState.Detached;await ProjectGraphProgressAsync(state,user,ct);}
         return Resp<UserMediaState>.Ok(state);
         }
@@ -222,6 +263,9 @@ public sealed class UserMediaStateService : IUserMediaStateService
         var graphVisible=graphService?.GraphConsumerEnabled==true?await graphService.GraphVisibleIdsAsync(user,libraryId,ct):[];
         if (libraryId is not null) q = q.Where(i => i.LibraryId == libraryId.Value||graphVisible.Contains(i.Id));
         var candidates = await q.ToListAsync(ct);
+        using var lease=MediaRootOwnershipLease.TryRead(_db);
+        if(lease==null)return Resp<PageResp<MediaItem>>.Ok(new(){Content=[],Total=0});
+        var scopes=await ClaimScopesAsync(user,candidates.Select(i=>i.Id),ct);
 
         // "未看"没有状态行可 join，只能先取出"看过"的 id 集合再排除。
         var watchedIds = await _db.UserMediaStates.AsNoTracking()
@@ -234,6 +278,7 @@ public sealed class UserMediaStateService : IUserMediaStateService
         var eligible=new List<MediaItem>();
         foreach(var item in candidates)
         {
+            if(scopes.GetValueOrDefault(item.Id)?.Allowed.Count==0)continue;
             if(graphService?.GraphConsumerEnabled==true&&await graphService.GraphManagedAsync(item.Id,ct))
             {
                 if(!graphVisible.Contains(item.Id))continue;
@@ -241,7 +286,16 @@ public sealed class UserMediaStateService : IUserMediaStateService
                 await ProjectGraphProgressAsync(state,user,ct);
                 if(!state.Watched)eligible.Add(item);
             }
-            else if(!watched.Contains(item.Id)&&_libraries.CanSeeItem(user,item))eligible.Add(item);
+            else if(_libraries.CanSeeItem(user,item))
+            {
+                if(scopes.TryGetValue(item.Id,out var scope))
+                {
+                    var state=new UserMediaState{UserId=user.Id,ItemId=item.Id};
+                    await ProjectClaimProgressAsync(state,scope,ct);
+                    if(!state.Watched)eligible.Add(item);
+                }
+                else if(!watched.Contains(item.Id))eligible.Add(item);
+            }
         }
         var unseen=eligible.OrderByDescending(i=>i.CreatedAt).ThenBy(i=>i.Title).ToList();
 
@@ -274,6 +328,15 @@ public sealed class UserMediaStateService : IUserMediaStateService
             .Where(s => s.UserId == user.Id)
             .ToListAsync(ct);
 
+        using var lease=MediaRootOwnershipLease.TryRead(_db);
+        if(lease==null)return Resp<TasteProfile>.Fail("state unavailable",404);
+        var scopes=await ClaimScopesAsync(user,rows.Select(r=>r.Item.Id),ct);
+        rows=rows.Where(r=>scopes.GetValueOrDefault(r.Item.Id)?.Allowed.Count!=0).ToList();
+        foreach(var r in rows)
+        {
+            if(_libraries is MediaLibraryService graph&&await graph.GraphManagedAsync(r.Item.Id,ct))await ProjectGraphProgressAsync(r.State,user,ct);
+            else if(scopes.TryGetValue(r.Item.Id,out var scope))await ProjectClaimProgressAsync(r.State,scope,ct);
+        }
         var before=sessions.ToList();
         sessions=await ContentPersonalScope.FilterSessionsAsync(_db,sessions,rows.Select(r=>r.Item),ct,_libraries,user);
         var retained=sessions.Select(x=>x.Id).ToHashSet();
@@ -305,7 +368,7 @@ public sealed class UserMediaStateService : IUserMediaStateService
             TotalWatchSeconds = visible.Sum(r =>
                 sessionWindows.TryGetValue(r.Item.Id, out var w) && w.HasAny
                     ? w.WatchedSeconds
-                    : ContentPersonalScope.Protected(_db,r.Item)||reduced.Contains(r.Item.Id)?0:r.State.ProgressSeconds),
+                    : ContentPersonalScope.Protected(_db,r.Item)||reduced.Contains(r.Item.Id)||scopes.ContainsKey(r.Item.Id)?0:r.State.ProgressSeconds),
         };
 
         // 类型权重：收藏 +2、看过 +1、高分（≥8）+2。
@@ -367,27 +430,49 @@ public sealed class UserMediaStateService : IUserMediaStateService
         // SQLite 不支持在 ORDER BY 中对 DateTimeOffset 生成表达式（EF 会抛
         // NotSupportedException），所以先把 (状态, 条目) 取回内存再按更新时间排序。
         // 单个用户的收藏/在看记录量级很小，客户端排序无性能顾虑。
-        var rows = await (from s in _db.UserMediaStates.AsNoTracking().Where(predicate)
+        var matching=_db.UserMediaStates.AsNoTracking().Where(predicate);
+        var legacyMatches=graphProgress?(await matching.Where(s=>s.UserId==user.Id).Select(s=>s.ItemId).ToListAsync(ct)).ToHashSet():null;
+        var candidates=graphProgress?_db.UserMediaStates.AsNoTracking():matching;
+        var rows = await (from s in candidates
                           join i in _db.MediaItems.AsNoTracking() on s.ItemId equals i.Id
                           where s.UserId == user.Id
                           select new { State = s, Item = i }).ToListAsync(ct);
 
+        using var lease=MediaRootOwnershipLease.TryRead(_db);
+        if(lease==null)return Resp<PageResp<MediaItem>>.Ok(new(){Content=[],Total=0});
+        var scopes=await ClaimScopesAsync(user,rows.Select(r=>r.Item.Id),ct);
         var visibleRows=new List<(MediaItem Item,DateTimeOffset Time)>();
         foreach(var row in rows)
         {
+            if(scopes.GetValueOrDefault(row.Item.Id)?.Allowed.Count==0)continue;
             if(_libraries is MediaLibraryService graph&&await graph.GraphManagedAsync(row.Item.Id,ct))
             {
                 if(graphProgress||!await _libraries.CanSeeItemAsync(user,row.Item,ct))continue;
                 visibleRows.Add((row.Item,row.State.UpdatedAt));
             }
-            else if(_libraries.CanSeeItem(user,row.Item))visibleRows.Add((row.Item,row.State.UpdatedAt));
+            else if(_libraries.CanSeeItem(user,row.Item))
+            {
+                if(graphProgress&&scopes.TryGetValue(row.Item.Id,out var scope))
+                {
+                    await ProjectClaimProgressAsync(row.State,new(scope.Available,scope.Available),ct);
+                    if(scope.Available.Count>0&&row.State.ProgressSeconds>0&&!row.State.Watched&&row.State.LastPlayedAt.HasValue)
+                        visibleRows.Add((row.Item,row.State.LastPlayedAt.Value));
+                }
+                else if(!graphProgress||legacyMatches!.Contains(row.Item.Id))
+                {
+                    if(scopes.TryGetValue(row.Item.Id,out var claim))await ProjectClaimProgressAsync(row.State,claim,ct);
+                    visibleRows.Add((row.Item,row.State.UpdatedAt));
+                }
+            }
         }
         if(graphProgress&&_libraries is MediaLibraryService graphService&&graphService.GraphConsumerEnabled)
         {
             var ids=await graphService.GraphVisibleIdsAsync(user,graphService.GraphLibraryId,ct);
             var graphItems=await _db.MediaItems.AsNoTracking().Where(i=>ids.Contains(i.Id)).ToListAsync(ct);
+            var graphScopes=await ClaimScopesAsync(user,graphItems.Select(i=>i.Id),ct);
             foreach(var item in graphItems)
             {
+                if(graphScopes.GetValueOrDefault(item.Id)?.Allowed.Count==0)continue;
                 var state=new UserMediaState{ItemId=item.Id,UserId=user.Id};
                 await ProjectGraphProgressAsync(state,user,ct);
                 if(state.ProgressSeconds>0&&!state.Watched&&state.LastPlayedAt is DateTimeOffset last)

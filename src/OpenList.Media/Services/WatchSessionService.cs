@@ -107,6 +107,8 @@ public sealed class WatchSessionService : IWatchSessionService
             var approved=await currentLibrary.PersonalFileIdsAsync(user,item.Id,selected,ct);
             if(selected.Any(x=>!approved.Contains(x)))
                 return Resp<MediaWatchSession>.Fail("file not found",404);
+            if(selected.Length==0&&(await currentLibrary.PersonalClaimScopesAsync(user,[item.Id],ct)).ContainsKey(item.Id))
+                return Resp<MediaWatchSession>.Fail("file not found",404);
             if(session==null&&selected.Length==0)
             {
                 var known=await _db.MediaFiles.AsNoTracking().Where(f=>f.ItemId==item.Id).Select(f=>f.Id).Take(20001).ToListAsync(ct);
@@ -295,6 +297,9 @@ public sealed class WatchSessionService : IWatchSessionService
             .Where(i => itemIds.Contains(i.Id))
             .ToListAsync(ct);
         var visible = items.Where(i => _libraries.CanSeeItem(user, i)).ToDictionary(i => i.Id);
+        using var lease=MediaRootOwnershipLease.TryRead(_db);
+        if(lease==null)return Resp<List<WatchHistoryEntry>>.Ok([]);
+        var itemScopes=_libraries is MediaLibraryService real?await real.PersonalClaimScopesAsync(user,visible.Keys,ct):new();
         var before=sessions.ToList();
         sessions=await ContentPersonalScope.FilterSessionsAsync(_db,sessions,visible.Values,ct,_libraries,user);
         var retained=sessions.Select(x=>x.Id).ToHashSet();
@@ -313,7 +318,7 @@ public sealed class WatchSessionService : IWatchSessionService
             .GroupBy(s => s.ItemId)
             .Select(g =>
             {
-                var state = ContentPersonalScope.Protected(_db,visible[g.Key])||reduced.Contains(g.Key)?null:states.GetValueOrDefault(g.Key);
+                var state = ContentPersonalScope.Protected(_db,visible[g.Key])||reduced.Contains(g.Key)||itemScopes.ContainsKey(g.Key)?null:states.GetValueOrDefault(g.Key);
                 return new WatchHistoryEntry
                 {
                     ItemId = g.Key,

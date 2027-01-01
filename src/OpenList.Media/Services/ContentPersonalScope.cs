@@ -37,7 +37,11 @@ internal static class ContentPersonalScope
         // A file-bearing session must still resolve to the same currently allowed
         // file; do not erase any row or substitute a nearby source.
         using var lease=MediaRootOwnershipLease.TryRead(db);
-        if(lease==null)return sessions.Where(s=>s.FileId==null).ToList();
+        if(lease==null)return [];
+        var itemScopes=await real.PersonalClaimScopesAsync(user,materialized.Select(i=>i.Id),ct);
+        // Item-only old history has no exact FileId; on a mixed or entirely denied
+        // claim item it cannot establish safe viewing activity or aggregate totals.
+        sessions=sessions.Where(s=>!itemScopes.TryGetValue(s.ItemId,out var scope)||scope.Allowed.Count>0&&s.FileId.HasValue&&scope.Allowed.Contains(s.FileId.Value)).ToList();
         var scopes=new Dictionary<long,HashSet<long>>();
         foreach(var group in sessions.Where(x=>x.FileId.HasValue).GroupBy(x=>x.ItemId))
             scopes[group.Key]=await real.PersonalFileIdsAsync(user,group.Key,group.Select(x=>x.FileId!.Value),ct);
