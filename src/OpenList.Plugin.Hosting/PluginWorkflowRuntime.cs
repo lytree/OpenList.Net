@@ -29,12 +29,20 @@ public sealed class PluginWorkflowRuntime
     private readonly PluginHost _host;
     private readonly PluginWorkflowJournal _journal;
     private readonly TimeProvider _time;
+    private readonly PluginWorkflowMaintenanceGate? _maintenance;
     public PluginWorkflowRuntime(PluginHost host, TimeProvider? time = null)
     {
         _host = host;
         _time = time ?? TimeProvider.System;
-        _journal = new PluginWorkflowJournal(host.Options.DataDirectory, _time);
+        // Native root-fence prototype cannot authorize provider or journal use.
+        if (host.Options.RequirePrototypeRootFence || host.Options.PrototypeRootFence is not null)
+            throw PluginErrors.Unavailable("Prototype root lease does not authorize workflow operations.");
+        _maintenance = host.Options.PrototypeWorkflowMaintenance;
+        _maintenance?.BindRoot(host.Options.DataDirectory);
+        _journal = new PluginWorkflowJournal(host.Options.DataDirectory, _time, _maintenance);
     }
+
+    private PluginWorkflowMaintenanceGate.Permit? EnterWorkflow() => _maintenance?.Enter();
 
     private PluginDownloadProvider Downloader(string providerId) =>
         _host.TryGetDownloadProvider(providerId, out var p) ? p : throw PluginErrors.Unavailable("Download provider is disabled or unavailable.");
@@ -55,17 +63,18 @@ public sealed class PluginWorkflowRuntime
     public async Task<PluginOperationOutcome<DownloadSubmission>> SubmitDownloadAsync(string providerId, string instanceId,
         DownloadSubmitRequest request, CancellationToken ct = default, PluginDownloadBinding? expected=null)
     {
+        using var admitted = EnterWorkflow();
         ValidateDownload(request);
         ct.ThrowIfCancellationRequested();
         var provider = Downloader(providerId);
         var binding = provider.Binding(instanceId);
         CheckExpected(binding,request,expected);
-        var claim = _journal.Claim("download-submit", binding, request.OperationId, PluginWorkflowJournal.Digest(request), 1);
+        var claim = _journal.Claim("download-submit", binding, request.OperationId, PluginWorkflowJournal.Digest(request), 1, permit:admitted);
         if (!claim.Acquired) return claim.Row.ToOutcome<DownloadSubmission>();
         try
         {
             var result = await provider.SubmitAsync(instanceId, request, ct, binding.Revision);
-            return _journal.Complete(claim.Row, result).ToOutcome<DownloadSubmission>();
+            return _journal.Complete(claim.Row, result, admitted).ToOutcome<DownloadSubmission>();
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -79,42 +88,44 @@ public sealed class PluginWorkflowRuntime
     public async Task<DownloadStatus> RecoverDownloadAsync(string providerId, string instanceId,
         DownloadSubmitRequest request, CancellationToken ct = default, PluginDownloadBinding? expected=null)
     {
+        using var admitted = EnterWorkflow();
         ValidateDownload(request);
         var provider = Downloader(providerId);
         var binding = provider.Binding(instanceId);
         CheckExpected(binding,request,expected);
-        var row = _journal.RequireRecord("download-submit", binding, request.OperationId, PluginWorkflowJournal.Digest(request));
+        var row = _journal.RequireRecord("download-submit", binding, request.OperationId, PluginWorkflowJournal.Digest(request), admitted);
         var receipt = row.ToOutcome<DownloadSubmission>().Receipt;
         var current = await provider.GetStatusAsync(instanceId, new(request.OperationId, receipt?.ExternalTaskId), ct, binding.Revision);
         // Unknown/NotFound alone is not proof that a submission never happened.
         if (receipt is null && current.ExternalTaskId is not null &&
             current.State is not (DownloadState.Unknown or DownloadState.NotFound))
-            _journal.Complete(row, new DownloadSubmission(request.OperationId, current.ExternalTaskId));
+            _journal.Complete(row, new DownloadSubmission(request.OperationId, current.ExternalTaskId), admitted);
         return current;
     }
 
     public async Task<PluginOperationOutcome<DownloadStatus>> CancelDownloadAsync(string providerId, string instanceId,
         DownloadSubmitRequest request, string cancellationId, CancellationToken ct = default, PluginDownloadBinding? expected=null)
     {
+        using var admitted = EnterWorkflow();
         ValidateDownload(request);
         ExtraPluginProvider.Require(ExtraPluginProvider.Token(cancellationId), "Invalid cancellation identifier.");
         ct.ThrowIfCancellationRequested();
         var provider = Downloader(providerId);
         var binding = provider.Binding(instanceId);
         CheckExpected(binding,request,expected);
-        var original = _journal.RequireRecord("download-submit", binding, request.OperationId, PluginWorkflowJournal.Digest(request));
+        var original = _journal.RequireRecord("download-submit", binding, request.OperationId, PluginWorkflowJournal.Digest(request), admitted);
         var submission = original.ToOutcome<DownloadSubmission>().Receipt ??
             throw PluginErrors.Conflict("Reconcile the submitted download before cancellation.");
         // Exactly one cancellation operation per download. A new request ID may not
         // bypass an unknown prior attempt; query again before manual reconciliation.
         var digest = PluginWorkflowJournal.Digest(new { cancellationId, Submission = submission });
-        var claim = _journal.Claim("download-cancel", binding, request.OperationId, digest, 1);
+        var claim = _journal.Claim("download-cancel", binding, request.OperationId, digest, 1, permit:admitted);
         if (!claim.Acquired) return claim.Row.ToOutcome<DownloadStatus>();
         try
         {
             var result = await provider.CancelAsync(instanceId, new(submission.OperationId, submission.ExternalTaskId), ct, binding.Revision);
             if (result.State == DownloadState.Unknown) return claim.Row.ToOutcome<DownloadStatus>();
-            return _journal.Complete(claim.Row, result).ToOutcome<DownloadStatus>();
+            return _journal.Complete(claim.Row, result, admitted).ToOutcome<DownloadStatus>();
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (PluginException) { return claim.Row.ToOutcome<DownloadStatus>(); }
@@ -123,11 +134,12 @@ public sealed class PluginWorkflowRuntime
     public async Task<Stream> OpenDownloadArtifactAsync(string providerId, string instanceId, DownloadSubmitRequest request,
         DownloadArtifact artifact, long offset = 0, long? length = null, CancellationToken ct = default, PluginDownloadBinding? expected=null)
     {
+        using var admitted = EnterWorkflow();
         ValidateDownload(request);
         var provider = Downloader(providerId);
         var binding = provider.Binding(instanceId);
         CheckExpected(binding,request,expected);
-        var original = _journal.RequireRecord("download-submit", binding, request.OperationId, PluginWorkflowJournal.Digest(request));
+        var original = _journal.RequireRecord("download-submit", binding, request.OperationId, PluginWorkflowJournal.Digest(request), admitted);
         var receipt = original.ToOutcome<DownloadSubmission>().Receipt ??
             throw PluginErrors.Conflict("Reconcile the submitted download before fetching artifacts.");
         return await provider.OpenFetchAsync(instanceId, new(new(receipt.OperationId, receipt.ExternalTaskId), artifact, offset, length), ct, binding.Revision);
@@ -144,8 +156,16 @@ public sealed class PluginWorkflowRuntime
             throw PluginErrors.Conflict("Staged download digest does not match the reviewed artifact.");
     }
     private static PluginDispatchBinding Reviewed(string kind,PluginOperationBinding b)=>new(kind,b.PluginId,b.ProviderId,b.Version,b.InstanceId,b.Revision);
-    public PluginDispatchBinding CaptureNotificationBinding(string providerId,string instanceId)=>Reviewed("notification",Notifier(providerId).Binding(instanceId));
-    public PluginDispatchBinding CaptureEventBinding(string providerId,string instanceId)=>Reviewed("event",Handler(providerId).Binding(instanceId));
+    public PluginDispatchBinding CaptureNotificationBinding(string providerId,string instanceId)
+    {
+        using var admitted = EnterWorkflow();
+        return Reviewed("notification",Notifier(providerId).Binding(instanceId));
+    }
+    public PluginDispatchBinding CaptureEventBinding(string providerId,string instanceId)
+    {
+        using var admitted = EnterWorkflow();
+        return Reviewed("event",Handler(providerId).Binding(instanceId));
+    }
     private static void CheckReviewed(string kind,PluginOperationBinding current,PluginDispatchBinding? expected)
     {
         if(expected is not null&&Reviewed(kind,current)!=expected)
@@ -154,26 +174,29 @@ public sealed class PluginWorkflowRuntime
 
     public PluginOperationOutcome<NotificationReceipt> ReadReviewedNotification(NotificationRequest request,PluginDispatchBinding expected)
     {
+        using var admitted = EnterWorkflow();
         ExtraPluginProvider.Require(PluginNotificationProvider.ValidMessage(request),"Invalid notification request.");
         var binding=Notifier(expected.ProviderId).Binding(expected.InstanceId);CheckReviewed("notification",binding,expected);
-        return _journal.RequireRecord("notification",binding,request.MessageId,PluginWorkflowJournal.Digest(request)).ToOutcome<NotificationReceipt>();
+        return _journal.RequireRecord("notification",binding,request.MessageId,PluginWorkflowJournal.Digest(request),admitted).ToOutcome<NotificationReceipt>();
     }
     public PluginOperationOutcome<EventHandlerResult> ReadReviewedEvent(string eventId,PluginDispatchBinding expected)
     {
-        var evt=_journal.FindEvent(eventId)??throw PluginErrors.NotFound("Event does not exist.");
+        using var admitted = EnterWorkflow();
+        var evt=_journal.FindEvent(eventId, admitted)??throw PluginErrors.NotFound("Event does not exist.");
         var binding=Handler(expected.ProviderId).Binding(expected.InstanceId);CheckReviewed("event",binding,expected);
-        return _journal.RequireRecord("event-delivery",binding,eventId,PluginWorkflowJournal.Digest(evt)).ToOutcome<EventHandlerResult>();
+        return _journal.RequireRecord("event-delivery",binding,eventId,PluginWorkflowJournal.Digest(evt),admitted).ToOutcome<EventHandlerResult>();
     }
     public async Task<PluginOperationOutcome<NotificationReceipt>> DeliverNotificationAsync(string providerId, string instanceId,
         NotificationRequest request, CancellationToken ct = default, PluginDispatchBinding? expected = null, bool retryOnly=false,Func<CancellationToken,Task<bool>>? retryAuthorization=null)
     {
+        using var admitted = EnterWorkflow();
         ExtraPluginProvider.Require(PluginNotificationProvider.ValidMessage(request), "Invalid notification request.");
         ct.ThrowIfCancellationRequested();
         var provider = Notifier(providerId);
         var binding = provider.Binding(instanceId);
         CheckReviewed("notification",binding,expected);
         if(retryOnly&&(expected is null||retryAuthorization is null))throw PluginErrors.InvalidRequest("Retry requires original reviewed binding.");
-        var claim = _journal.Claim("notification", binding, request.MessageId, PluginWorkflowJournal.Digest(request), 3,retryOnly);
+        var claim = _journal.Claim("notification", binding, request.MessageId, PluginWorkflowJournal.Digest(request), 3,retryOnly,admitted);
         if (!claim.Acquired) return claim.Row.ToOutcome<NotificationReceipt>();
         try
         {
@@ -181,8 +204,8 @@ public sealed class PluginWorkflowRuntime
             var receipt = await provider.SendAsync(instanceId, request, ct, binding.Revision);
             return receipt.Delivery switch
             {
-                NotificationDelivery.Delivered => _journal.Complete(claim.Row, receipt).ToOutcome<NotificationReceipt>(),
-                NotificationDelivery.DefinitelyNotDelivered => _journal.PlanRetry(claim.Row, receipt, Delay(claim.Row.Attempts, receipt.RetryAfter)).ToOutcome<NotificationReceipt>(),
+                NotificationDelivery.Delivered => _journal.Complete(claim.Row, receipt, admitted).ToOutcome<NotificationReceipt>(),
+                NotificationDelivery.DefinitelyNotDelivered => _journal.PlanRetry(claim.Row, receipt, Delay(claim.Row.Attempts, receipt.RetryAfter), admitted).ToOutcome<NotificationReceipt>(),
                 _ => claim.Row.ToOutcome<NotificationReceipt>()
             };
         }
@@ -197,9 +220,21 @@ public sealed class PluginWorkflowRuntime
     }
 
     /// <summary>Persist a business event after its owning transaction has committed.</summary>
-    public PluginEvent RecordEvent(PluginEvent @event) => _journal.RecordEvent(@event);
-    public PluginEvent? FindEvent(string eventId) => _journal.FindEvent(eventId);
-    public IReadOnlyList<PluginEvent> ListEvents(int limit = 100) => _journal.ListEvents(limit);
+    public PluginEvent RecordEvent(PluginEvent @event)
+    {
+        using var admitted = EnterWorkflow();
+        return _journal.RecordEvent(@event, admitted);
+    }
+    public PluginEvent? FindEvent(string eventId)
+    {
+        using var admitted = EnterWorkflow();
+        return _journal.FindEvent(eventId, admitted);
+    }
+    public IReadOnlyList<PluginEvent> ListEvents(int limit = 100)
+    {
+        using var admitted = EnterWorkflow();
+        return _journal.ListEvents(limit, admitted);
+    }
 
     private static bool Sha256Text(string? value)=>value is {Length:64}&&value.All(char.IsAsciiHexDigit);
     private static string? ResourceEventLifecycleDigest(PluginStateDocument state,PluginDispatchBinding target)
@@ -216,7 +251,8 @@ public sealed class PluginWorkflowRuntime
     }
     public ResourceEventProposalBinding CaptureResourceEventProposalBinding(string providerId,string instanceId)
     {
-        var target=CaptureEventBinding(providerId,instanceId);
+        using var admitted = EnterWorkflow();
+        var target=Reviewed("event",Handler(providerId).Binding(instanceId));
         var digest=ResourceEventLifecycleDigest(_host.StateStore.Load(),target)??throw PluginErrors.Conflict("Subscriber lifecycle is unavailable.");
         return new(target,digest);
     }
@@ -242,11 +278,12 @@ public sealed class PluginWorkflowRuntime
     /// claim or rebind a journal entry and does not require the provider to be live.</summary>
     public PluginOperationOutcome<EventHandlerResult> ReadResourceEventProposalOnce(string eventId,ResourceEventProposalBinding expected,string approvalDigest)
     {
-        var evt=_journal.FindEvent(eventId)??throw PluginErrors.NotFound("Resource event does not exist.");
+        using var admitted = EnterWorkflow();
+        var evt=_journal.FindEvent(eventId, admitted)??throw PluginErrors.NotFound("Resource event does not exist.");
         ValidateResourceProposal(evt,expected,approvalDigest);
         var target=expected.Target;
         var binding=new PluginOperationBinding(target.PluginId,target.ProviderId,target.Version,target.InstanceId,target.ConfigurationRevision);
-        return CheckedOnceOutcome(_journal.RequireRecord("event-delivery",binding,eventId,ResourceProposalDigest(evt,expected,approvalDigest)),evt);
+        return CheckedOnceOutcome(_journal.RequireRecord("event-delivery",binding,eventId,ResourceProposalDigest(evt,expected,approvalDigest),admitted),evt);
     }
     /// <summary>One-shot proposal computation. The caller must supply a distinct
     /// durable human intent digest and current authority callback; neither SDK nor
@@ -254,13 +291,14 @@ public sealed class PluginWorkflowRuntime
     public async Task<PluginOperationOutcome<EventHandlerResult>> DeliverResourceEventProposalOnceAsync(string eventId,
         ResourceEventProposalBinding expected,string approvalDigest,Func<CancellationToken,Task<bool>> authorize,CancellationToken ct=default)
     {
+        using var admitted = EnterWorkflow();
         ArgumentNullException.ThrowIfNull(authorize);ct.ThrowIfCancellationRequested();
-        var evt=_journal.FindEvent(eventId)??throw PluginErrors.NotFound("Resource event does not exist.");
+        var evt=_journal.FindEvent(eventId, admitted)??throw PluginErrors.NotFound("Resource event does not exist.");
         ValidateResourceProposal(evt,expected,approvalDigest);
         var provider=Handler(expected.Target.ProviderId);
         var binding=provider.Binding(expected.Target.InstanceId);
         CheckReviewed("event",binding,expected.Target);
-        var claim=_journal.Claim("event-delivery",binding,eventId,ResourceProposalDigest(evt,expected,approvalDigest),1);
+        var claim=_journal.Claim("event-delivery",binding,eventId,ResourceProposalDigest(evt,expected,approvalDigest),1,permit:admitted);
         // Same operation key as legacy event delivery, but a distinct digest and one
         // attempt policy; old SDK calls cannot replay/retry a reviewed operation.
         if(!claim.Acquired)return CheckedOnceOutcome(claim.Row,evt);
@@ -269,7 +307,7 @@ public sealed class PluginWorkflowRuntime
             if(!await authorize(ct))return CheckedOnceOutcome(claim.Row,evt);
             var result=await provider.HandleReviewedOnceAsync(binding.InstanceId,evt,binding.Revision,
                 state=>ResourceEventLifecycleDigest(state,expected.Target)==expected.LifecycleDigest,authorize,ct);
-            return CheckedOnceOutcome(_journal.Complete(claim.Row,result),evt);
+            return CheckedOnceOutcome(_journal.Complete(claim.Row,result,admitted),evt);
         }
         catch(OperationCanceledException)when(ct.IsCancellationRequested){throw;}
         catch(PluginException){return CheckedOnceOutcome(claim.Row,evt);}
@@ -279,26 +317,27 @@ public sealed class PluginWorkflowRuntime
     public async Task<PluginOperationOutcome<EventHandlerResult>> DeliverEventAsync(string providerId, string instanceId,
         string eventId, CancellationToken ct = default, PluginDispatchBinding? expected = null, bool retryOnly=false,Func<CancellationToken,Task<bool>>? retryAuthorization=null)
     {
+        using var admitted = EnterWorkflow();
         ct.ThrowIfCancellationRequested();
-        var @event = _journal.FindEvent(eventId) ?? throw PluginErrors.NotFound("Event does not exist.");
+        var @event = _journal.FindEvent(eventId, admitted) ?? throw PluginErrors.NotFound("Event does not exist.");
         var provider = Handler(providerId);
         var binding = provider.Binding(instanceId);
         CheckReviewed("event",binding,expected);
         if(retryOnly&&(expected is null||retryAuthorization is null))throw PluginErrors.InvalidRequest("Retry requires original reviewed binding.");
-        var claim = _journal.Claim("event-delivery", binding, @event.EventId, PluginWorkflowJournal.Digest(@event), 3,retryOnly);
+        var claim = _journal.Claim("event-delivery", binding, @event.EventId, PluginWorkflowJournal.Digest(@event), 3,retryOnly,admitted);
         if (!claim.Acquired) return claim.Row.ToOutcome<EventHandlerResult>();
         try
         {
             if(retryOnly&&!await retryAuthorization!(ct))return claim.Row.ToOutcome<EventHandlerResult>();
             var result = await provider.HandleAsync(instanceId, @event, ct, binding.Revision);
-            return _journal.Complete(claim.Row, result).ToOutcome<EventHandlerResult>();
+            return _journal.Complete(claim.Row, result, admitted).ToOutcome<EventHandlerResult>();
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-        catch (PluginException ex) when (ex.Retryable)
+        catch (PluginException ex) when (ex.Retryable && admitted?.JournalIsUncertain != true)
         {
             // Handler contract is pure action proposals. Only declared retryable
             // failures are scheduled; unknown/cancelled attempts stay unresolved.
-            return _journal.PlanRetry<EventHandlerResult>(claim.Row, null, Delay(claim.Row.Attempts, ex.RetryAfter)).ToOutcome<EventHandlerResult>();
+            return _journal.PlanRetry<EventHandlerResult>(claim.Row, null, Delay(claim.Row.Attempts, ex.RetryAfter), admitted).ToOutcome<EventHandlerResult>();
         }
         catch (PluginException) { return claim.Row.ToOutcome<EventHandlerResult>(); }
     }
@@ -330,10 +369,16 @@ internal sealed record StoredPluginEvent(PluginEvent Event, string Digest, int D
 /// Unknown claims are never silently evicted or re-issued. Records contain digests and
 /// typed receipts only (not download URLs, plugin exceptions, free text or credentials).
 /// </summary>
-internal sealed class PluginWorkflowJournal(string dataDirectory, TimeProvider time)
+internal sealed class PluginWorkflowJournal(string dataDirectory, TimeProvider time,
+    PluginWorkflowMaintenanceGate? maintenance = null)
 {
     private const int MaxRecords = 50000, MaxRecordBytes = 1024 * 1024;
-    private readonly string _root = Path.GetFullPath(Path.Combine(dataDirectory, "workflow-journal"));
+    private readonly string _root = JournalRoot(dataDirectory, maintenance);
+    private static string JournalRoot(string dataDirectory,PluginWorkflowMaintenanceGate? maintenance)
+    {
+        maintenance?.BindRoot(dataDirectory);
+        return Path.GetFullPath(Path.Combine(dataDirectory, "workflow-journal"));
+    }
     internal static string Digest<T>(T value) =>
         Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(value)));
     private static string HashKey(string key) => Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(key)));
@@ -347,7 +392,38 @@ internal sealed class PluginWorkflowJournal(string dataDirectory, TimeProvider t
         if ((File.GetAttributes(dir) & FileAttributes.ReparsePoint) != 0)
             throw PluginErrors.Unavailable("Plugin journal path is not trusted.");
     }
-    private FileStream Gate()
+    private void RequirePermit(PluginWorkflowMaintenanceGate.Permit? permit)
+    {
+        if (maintenance is null && permit is not null)
+            throw new PluginException(PluginErrorKind.TemporarilyUnavailable, "Workflow journal is not enrolled in this gate.", retryable: false);
+        maintenance?.Require(permit);
+    }
+    private IDisposable Gate(PluginWorkflowMaintenanceGate.Permit? permit)
+    {
+        RequirePermit(permit);
+        try
+        {
+            var gate = GateCore();
+            return permit is null ? gate : new JournalDiskLease(gate, permit);
+        }
+        catch
+        {
+            // Even a nominal read can create directories or the lock file;
+            // failure after this boundary cannot be declared settled.
+            permit?.JournalUncertain();
+            throw;
+        }
+    }
+
+    private sealed class JournalDiskLease(FileStream gate, PluginWorkflowMaintenanceGate.Permit permit) : IDisposable
+    {
+        public void Dispose()
+        {
+            try { gate.Dispose(); }
+            catch { permit.JournalUncertain(); throw; }
+        }
+    }
+    private FileStream GateCore()
     {
         RequireDirectory(_root);
         RequireDirectory(Path.Combine(_root, "operations"));
@@ -379,7 +455,7 @@ internal sealed class PluginWorkflowJournal(string dataDirectory, TimeProvider t
         { throw PluginErrors.Unavailable("Plugin journal record is unreadable; original record retained."); }
     }
 
-    private static void Write<T>(string path, T doc)
+    private static void Write<T>(string path, T doc, PluginWorkflowMaintenanceGate.Permit? permit)
     {
         var bytes = JsonSerializer.SerializeToUtf8Bytes(doc);
         if (bytes.Length > MaxRecordBytes) throw PluginErrors.InvalidRequest("Plugin journal record exceeds limit.");
@@ -396,8 +472,21 @@ internal sealed class PluginWorkflowJournal(string dataDirectory, TimeProvider t
             File.Move(temp, path, overwrite: true);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        { throw PluginErrors.Unavailable("Plugin journal record could not be committed."); }
-        finally { if (File.Exists(temp)) { try { File.Delete(temp); } catch (IOException) { } catch (UnauthorizedAccessException) { } } }
+        {
+            permit?.JournalUncertain();
+            if (permit is not null) throw new PluginException(PluginErrorKind.TemporarilyUnavailable,
+                "Prototype journal commit is uncertain.", retryable: false);
+            throw PluginErrors.Unavailable("Plugin journal record could not be committed.");
+        }
+        finally
+        {
+            if (File.Exists(temp))
+            {
+                try { File.Delete(temp); }
+                catch (IOException) { permit?.JournalUncertain(); }
+                catch (UnauthorizedAccessException) { permit?.JournalUncertain(); }
+            }
+        }
     }
 
     private static WorkflowRow? ReadRow(string path, string kind, PluginOperationBinding binding, string id, string digest)
@@ -415,9 +504,9 @@ internal sealed class PluginWorkflowJournal(string dataDirectory, TimeProvider t
         return row;
     }
 
-    internal WorkflowClaim Claim(string kind, PluginOperationBinding binding, string id, string digest, int attempts,bool retryOnly=false)
+    internal WorkflowClaim Claim(string kind, PluginOperationBinding binding, string id, string digest, int attempts,bool retryOnly=false, PluginWorkflowMaintenanceGate.Permit? permit=null)
     {
-        using var gate = Gate();
+        using var gate = Gate(permit);
         var path = OperationPath(kind, binding, id);
         var previous = ReadRow(path, kind, binding, id, digest);
         if(retryOnly&&previous is null)throw PluginErrors.NotFound("No durably attempted delivery; automatic first attempt prohibited.");
@@ -433,7 +522,7 @@ internal sealed class PluginWorkflowJournal(string dataDirectory, TimeProvider t
         var row = new WorkflowRow(kind, binding, id, digest, attempts, previous is null ? 1 : previous.Attempts + 1,
             Guid.NewGuid().ToString("N"), JournalStatus.Unknown, now);
         if (row.Attempts > attempts) throw PluginErrors.Unavailable("Plugin attempts exhausted.");
-        Write(path, row);
+        Write(path, row, permit);
         return new(row, true);
     }
 
@@ -452,42 +541,52 @@ internal sealed class PluginWorkflowJournal(string dataDirectory, TimeProvider t
         }
     }
 
-    internal WorkflowRow RequireRecord(string kind, PluginOperationBinding binding, string id, string digest)
+    internal WorkflowRow RequireRecord(string kind, PluginOperationBinding binding, string id, string digest, PluginWorkflowMaintenanceGate.Permit? permit=null)
     {
-        using var gate = Gate();
+        using var gate = Gate(permit);
         return ReadRow(OperationPath(kind, binding, id), kind, binding, id, digest) ??
             throw PluginErrors.NotFound("Plugin operation was not recorded.");
     }
-    internal WorkflowRow Complete<T>(WorkflowRow attempt, T result)
+    internal WorkflowRow Complete<T>(WorkflowRow attempt, T result, PluginWorkflowMaintenanceGate.Permit? permit=null)
     {
-        using var gate = Gate();
-        var path = OperationPath(attempt.Kind, attempt.Binding, attempt.Id);
-        var current = ReadRow(path, attempt.Kind, attempt.Binding, attempt.Id, attempt.Digest)
-            ?? throw PluginErrors.Unavailable("Plugin operation record disappeared.");
-        var receipt = JsonSerializer.Serialize(result);
-        if (current.Status == JournalStatus.Completed && current.ReceiptJson == receipt) return current;
-        if (current.Status != JournalStatus.Unknown || current.AttemptId != attempt.AttemptId)
-            throw PluginErrors.Conflict("Plugin operation receipt conflicts with a recorded attempt.");
-        var finished = current with { Status = JournalStatus.Completed, UpdatedAt = time.GetUtcNow(), ReceiptJson = receipt };
-        Write(path, finished);
-        return finished;
+        RequirePermit(permit);
+        try
+        {
+            using var gate = Gate(permit);
+            var path = OperationPath(attempt.Kind, attempt.Binding, attempt.Id);
+            var current = ReadRow(path, attempt.Kind, attempt.Binding, attempt.Id, attempt.Digest)
+                ?? throw PluginErrors.Unavailable("Plugin operation record disappeared.");
+            var receipt = JsonSerializer.Serialize(result);
+            if (current.Status == JournalStatus.Completed && current.ReceiptJson == receipt) return current;
+            if (current.Status != JournalStatus.Unknown || current.AttemptId != attempt.AttemptId)
+                throw PluginErrors.Conflict("Plugin operation receipt conflicts with a recorded attempt.");
+            var finished = current with { Status = JournalStatus.Completed, UpdatedAt = time.GetUtcNow(), ReceiptJson = receipt };
+            Write(path, finished, permit);
+            return finished;
+        }
+        catch { permit?.JournalUncertain(); throw; }
     }
 
-    internal WorkflowRow PlanRetry<T>(WorkflowRow attempt, T? receipt, TimeSpan delay)
+    internal WorkflowRow PlanRetry<T>(WorkflowRow attempt, T? receipt, TimeSpan delay, PluginWorkflowMaintenanceGate.Permit? permit=null)
     {
-        using var gate = Gate();
-        var path = OperationPath(attempt.Kind, attempt.Binding, attempt.Id);
-        var current = ReadRow(path, attempt.Kind, attempt.Binding, attempt.Id, attempt.Digest)
-            ?? throw PluginErrors.Unavailable("Plugin operation record disappeared.");
-        if (current.Status != JournalStatus.Unknown || current.AttemptId != attempt.AttemptId)
-            throw PluginErrors.Conflict("Plugin retry conflicted with a recorded attempt.");
-        var now = time.GetUtcNow();
-        var exhausted = current.Attempts >= current.MaxAttempts;
-        var next = current with { Status = exhausted ? JournalStatus.AttemptsExhausted : JournalStatus.RetryLater,
-            UpdatedAt = now, NextAttemptAt = exhausted ? null : now + delay,
-            ReceiptJson = receipt is null ? null : JsonSerializer.Serialize(receipt) };
-        Write(path, next);
-        return next;
+        RequirePermit(permit);
+        try
+        {
+            using var gate = Gate(permit);
+            var path = OperationPath(attempt.Kind, attempt.Binding, attempt.Id);
+            var current = ReadRow(path, attempt.Kind, attempt.Binding, attempt.Id, attempt.Digest)
+                ?? throw PluginErrors.Unavailable("Plugin operation record disappeared.");
+            if (current.Status != JournalStatus.Unknown || current.AttemptId != attempt.AttemptId)
+                throw PluginErrors.Conflict("Plugin retry conflicted with a recorded attempt.");
+            var now = time.GetUtcNow();
+            var exhausted = current.Attempts >= current.MaxAttempts;
+            var next = current with { Status = exhausted ? JournalStatus.AttemptsExhausted : JournalStatus.RetryLater,
+                UpdatedAt = now, NextAttemptAt = exhausted ? null : now + delay,
+                ReceiptJson = receipt is null ? null : JsonSerializer.Serialize(receipt) };
+            Write(path, next, permit);
+            return next;
+        }
+        catch { permit?.JournalUncertain(); throw; }
     }
 
     private StoredPluginEvent? ReadEvent(string id)
@@ -499,10 +598,10 @@ internal sealed class PluginWorkflowJournal(string dataDirectory, TimeProvider t
         return row;
     }
 
-    internal PluginEvent RecordEvent(PluginEvent @event)
+    internal PluginEvent RecordEvent(PluginEvent @event, PluginWorkflowMaintenanceGate.Permit? permit=null)
     {
         ExtraPluginProvider.Require(PluginEventProvider.ValidEvent(@event), "Invalid event envelope.");
-        using var gate = Gate();
+        using var gate = Gate(permit);
         var digest = Digest(@event);
         var previous = ReadEvent(@event.EventId);
         if (previous is not null)
@@ -523,21 +622,21 @@ internal sealed class PluginWorkflowJournal(string dataDirectory, TimeProvider t
                 throw PluginErrors.Conflict("Automation causation does not match, or repeats the same action subject.");
             cursor = parent.Event.CausationId;
         }
-        Write(EventPath(@event.EventId), new StoredPluginEvent(@event, digest, depth));
+        Write(EventPath(@event.EventId), new StoredPluginEvent(@event, digest, depth), permit);
         return @event;
     }
 
-    internal PluginEvent? FindEvent(string id)
+    internal PluginEvent? FindEvent(string id, PluginWorkflowMaintenanceGate.Permit? permit=null)
     {
         ExtraPluginProvider.Require(ExtraPluginProvider.Token(id), "Invalid event identity.");
-        using var gate = Gate();
+        using var gate = Gate(permit);
         return ReadEvent(id)?.Event;
     }
 
-    internal IReadOnlyList<PluginEvent> ListEvents(int limit)
+    internal IReadOnlyList<PluginEvent> ListEvents(int limit, PluginWorkflowMaintenanceGate.Permit? permit=null)
     {
         ExtraPluginProvider.Require(limit is > 0 and <= 500, "Invalid event page limit.");
-        using var gate = Gate();
+        using var gate = Gate(permit);
         var rows = Directory.EnumerateFiles(Path.Combine(_root, "events"), "*.json")
             .Select(p => Read<StoredPluginEvent>(p) ?? throw PluginErrors.Unavailable("Plugin event record disappeared."))
             .Select(x => x.Event is null ? throw PluginErrors.Unavailable("Plugin event record invalid.") : ReadEvent(x.Event.EventId)?.Event ?? throw PluginErrors.Unavailable("Plugin event record disappeared."));

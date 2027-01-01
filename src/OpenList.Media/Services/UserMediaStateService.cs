@@ -18,13 +18,15 @@ public sealed class UserMediaStateService : IUserMediaStateService
     private readonly OpenListDbContext _db;
     private readonly IMediaLibraryService _libraries;
     private readonly TimeProvider _time;
+    private readonly IOperationMaintenanceGate? _maintenance;
 
     /// <summary>创建用户媒体状态服务实例。</summary>
-    public UserMediaStateService(OpenListDbContext db, IMediaLibraryService libraries, TimeProvider? time = null)
+    public UserMediaStateService(OpenListDbContext db, IMediaLibraryService libraries, TimeProvider? time = null,IOperationMaintenanceGate? maintenance=null)
     {
         _db = db;
         _libraries = libraries;
         _time = time ?? TimeProvider.System;
+        _maintenance=maintenance;
     }
 
     private async Task ProjectGraphProgressAsync(UserMediaState state,User user,CancellationToken ct)
@@ -112,6 +114,14 @@ public sealed class UserMediaStateService : IUserMediaStateService
         if (req.ProgressSeconds is < 0)
             return Resp<UserMediaState>.Fail("progress_seconds must be non-negative", RespCodes.BadRequest);
 
+        using var permit=req.Watched.HasValue?_maintenance?.TryEnterBackgroundOperation():null;
+        using var lease=req.Watched.HasValue&&(_maintenance==null||permit!=null)?MediaRootOwnershipLease.TryRead(_db):null;
+        if(req.Watched.HasValue&&lease==null)return Resp<UserMediaState>.Fail("source unavailable",404);
+        try
+        {
+        await using var tx=req.Watched.HasValue&&_libraries is MediaLibraryService&&_db.Database.CurrentTransaction==null?
+            await _db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct):null;
+        HashSet<long>? touched=null;
         var state = await _db.UserMediaStates.FirstOrDefaultAsync(s => s.UserId == user.Id && s.ItemId == itemId, ct);
         if (state is null)
         {
@@ -135,6 +145,15 @@ public sealed class UserMediaStateService : IUserMediaStateService
                 fileIds = current.Data.Select(f => f.Id).ToList();
             }
             else fileIds = await _db.MediaFiles.Where(f => f.ItemId == itemId).Select(f => f.Id).ToListAsync(ct);
+            if(_libraries is MediaLibraryService real)
+            {
+                touched=await real.PersonalFileIdsAsync(user,itemId,fileIds,ct);
+                if(fileIds.Count>0&&touched.Count==0)
+                {_db.ChangeTracker.Clear();return Resp<UserMediaState>.Fail("file not found",404);}
+                fileIds=fileIds.Where(touched.Contains).ToList();
+                if(await _db.UserMediaFileStates.AnyAsync(s=>s.UserId==user.Id&&fileIds.Contains(s.FileId)&&s.ItemId!=itemId,ct))
+                {_db.ChangeTracker.Clear();return Resp<UserMediaState>.Fail("file state source changed",409);}
+            }
             var existing = await _db.UserMediaFileStates.Where(f => f.UserId == user.Id && f.ItemId == itemId)
                 .ToDictionaryAsync(f => f.FileId, ct);
             foreach (var id in fileIds)
@@ -164,9 +183,16 @@ public sealed class UserMediaStateService : IUserMediaStateService
             _db.ChangeTracker.Clear();
             return Resp<UserMediaState>.Fail("item not found", RespCodes.NotFound);
         }
+        if(touched!=null&&_libraries is MediaLibraryService fresh&&
+            !(await fresh.PersonalFileIdsAsync(user,itemId,touched,ct)).SetEquals(touched))
+        {_db.ChangeTracker.Clear();return Resp<UserMediaState>.Fail("file not found",404);}
         await _db.SaveChangesAsync(ct);
+        if(tx!=null)await tx.CommitAsync(ct);
         if(graphManaged){_db.Entry(state).State=EntityState.Detached;await ProjectGraphProgressAsync(state,user,ct);}
         return Resp<UserMediaState>.Ok(state);
+        }
+        catch(Exception e)when(e is DbUpdateException or System.Data.Common.DbException or InvalidOperationException)
+        {_db.ChangeTracker.Clear();return Resp<UserMediaState>.Fail("state conflict",409);}
     }
 
     /// <inheritdoc />
@@ -248,7 +274,10 @@ public sealed class UserMediaStateService : IUserMediaStateService
             .Where(s => s.UserId == user.Id)
             .ToListAsync(ct);
 
-        sessions=await ContentPersonalScope.FilterSessionsAsync(_db,sessions,rows.Select(r=>r.Item),ct);
+        var before=sessions.ToList();
+        sessions=await ContentPersonalScope.FilterSessionsAsync(_db,sessions,rows.Select(r=>r.Item),ct,_libraries,user);
+        var retained=sessions.Select(x=>x.Id).ToHashSet();
+        var reduced=before.Where(x=>!retained.Contains(x.Id)).Select(x=>x.ItemId).ToHashSet();
         var cutoff = TasteWindow.Cutoff(days, _time.GetUtcNow());
         var sessionWindows = sessions
             .GroupBy(s => s.ItemId)
@@ -276,7 +305,7 @@ public sealed class UserMediaStateService : IUserMediaStateService
             TotalWatchSeconds = visible.Sum(r =>
                 sessionWindows.TryGetValue(r.Item.Id, out var w) && w.HasAny
                     ? w.WatchedSeconds
-                    : ContentPersonalScope.Protected(_db,r.Item)?0:r.State.ProgressSeconds),
+                    : ContentPersonalScope.Protected(_db,r.Item)||reduced.Contains(r.Item.Id)?0:r.State.ProgressSeconds),
         };
 
         // 类型权重：收藏 +2、看过 +1、高分（≥8）+2。

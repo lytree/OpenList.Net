@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using OpenList.Core.Interfaces;
 using OpenList.Core.Models;
 using OpenList.Infrastructure.Data;
 
@@ -28,19 +29,23 @@ public sealed class UserMediaFileStateService : IUserMediaFileStateService
     private readonly OpenListDbContext _db;
     private readonly IMediaLibraryService _libraries;
     private readonly TimeProvider _time;
+    private readonly IOperationMaintenanceGate? _maintenance;
 
     /// <summary>创建服务。</summary>
-    public UserMediaFileStateService(OpenListDbContext db, IMediaLibraryService libraries, TimeProvider? time = null)
+    public UserMediaFileStateService(OpenListDbContext db, IMediaLibraryService libraries, TimeProvider? time = null,IOperationMaintenanceGate? maintenance=null)
     {
         _db = db;
         _libraries = libraries;
         _time = time ?? TimeProvider.System;
+        _maintenance=maintenance;
     }
 
     /// <inheritdoc />
     public async Task<Resp<List<UserMediaFileState>>> ListAsync(
         long itemId, User user, CancellationToken ct = default)
     {
+        using var lease=MediaRootOwnershipLease.TryRead(_db);
+        if(lease==null)return Resp<List<UserMediaFileState>>.Fail("item not found",404);
         var item = await _db.MediaItems.AsNoTracking().FirstOrDefaultAsync(i => i.Id == itemId, ct);
         if (item is null) return Resp<List<UserMediaFileState>>.Fail("item not found", RespCodes.NotFound);
         var graph = _libraries is MediaLibraryService real ? await real.GraphBindingsAsync(user,item.Id,ct) : null;
@@ -48,6 +53,8 @@ public sealed class UserMediaFileStateService : IUserMediaFileStateService
         {
             if(user.Id<=0||!await _libraries.CanSeeItemAsync(user,item,ct))
                 return Resp<List<UserMediaFileState>>.Fail("item not found",404);
+            var approved=await ((MediaLibraryService)_libraries).PersonalFileIdsAsync(user,item.Id,graph.Keys,ct);
+            graph=graph.Where(x=>approved.Contains(x.Key)).ToDictionary(x=>x.Key,x=>x.Value);
             return Resp<List<UserMediaFileState>>.Ok(await GraphStatesAsync(item.Id,user.Id,graph,ct));
         }
         if (!_libraries.CanSeeItem(user, item))
@@ -66,6 +73,11 @@ public sealed class UserMediaFileStateService : IUserMediaFileStateService
             var ids = current.Data.Select(f => f.Id).ToHashSet();
             states = states.Where(s => ids.Contains(s.FileId)).ToList();
         }
+        if(_libraries is MediaLibraryService currentLibrary)
+        {
+            var ids=await currentLibrary.PersonalFileIdsAsync(user,itemId,states.Select(s=>s.FileId),ct);
+            states=states.Where(s=>ids.Contains(s.FileId)).ToList();
+        }
         // SQLite 不支持 DateTimeOffset 的 ORDER BY（EF Core 明确列出的限制），排序放到内存里。
         // 行数上限是「这个条目下的文件数」，与库大小无关。
         states.Sort((a, b) => (b.LastPlayedAt ?? DateTimeOffset.MinValue)
@@ -77,6 +89,9 @@ public sealed class UserMediaFileStateService : IUserMediaFileStateService
     public async Task<Resp<UserMediaFileState>> UpdateAsync(
         long fileId, UpdateFileWatchStateReq req, User user, CancellationToken ct = default)
     {
+        using var permit=_maintenance?.TryEnterBackgroundOperation();
+        using var lease=_maintenance!=null&&permit==null?null:MediaRootOwnershipLease.TryRead(_db);
+        if(lease==null)return Resp<UserMediaFileState>.Fail("file not found",404);
         var file = await _db.MediaFiles.AsNoTracking().FirstOrDefaultAsync(f => f.Id == fileId, ct);
         if (file is null) return Resp<UserMediaFileState>.Fail("file not found", RespCodes.NotFound);
 
@@ -85,7 +100,8 @@ public sealed class UserMediaFileStateService : IUserMediaFileStateService
         var graph = _libraries is MediaLibraryService real ? await real.GraphBindingsAsync(user,item.Id,ct) : null;
         if(graph!=null)
         {
-            if(user.Id<=0||!graph.TryGetValue(fileId,out var unitId))
+            if(user.Id<=0||!graph.TryGetValue(fileId,out var unitId)||
+                !(await ((MediaLibraryService)_libraries).PersonalFileIdsAsync(user,item.Id,[fileId],ct)).Contains(fileId))
                 return Resp<UserMediaFileState>.Fail("file not found",404);
             return await UpdateGraphAsync(item.Id,fileId,unitId,req,user,ct);
         }
@@ -105,9 +121,15 @@ public sealed class UserMediaFileStateService : IUserMediaFileStateService
         if (req.DurationSeconds is < 0)
             return Resp<UserMediaFileState>.Fail("duration_seconds must be non-negative", RespCodes.BadRequest);
 
+        try
+        {
+        await using var tx=_libraries is MediaLibraryService&&_db.Database.CurrentTransaction==null?await _db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct):null;
+        if(_libraries is MediaLibraryService currentLibrary&&
+            !(await currentLibrary.PersonalFileIdsAsync(user,item.Id,[fileId],ct)).Contains(fileId))
+            return Resp<UserMediaFileState>.Fail("file not found",404);
         var state = await _db.UserMediaFileStates
             .FirstOrDefaultAsync(s => s.UserId == user.Id && s.FileId == fileId, ct);
-        if(ContentPersonalScope.Protected(_db,item)&&state!=null&&state.ItemId!=file.ItemId)
+        if(state!=null&&state.ItemId!=file.ItemId)
             return Resp<UserMediaFileState>.Fail("file state source changed",409);
         state ??= AddNew(_db, user.Id, file.ItemId, fileId);
 
@@ -127,8 +149,15 @@ public sealed class UserMediaFileStateService : IUserMediaFileStateService
             _db.ChangeTracker.Clear();
             return Resp<UserMediaFileState>.Fail("file not found", RespCodes.NotFound);
         }
+        if(_libraries is MediaLibraryService freshLibrary&&
+            !(await freshLibrary.PersonalFileIdsAsync(user,item.Id,[fileId],ct)).Contains(fileId))
+        {_db.ChangeTracker.Clear();return Resp<UserMediaFileState>.Fail("file not found",404);}
         await _db.SaveChangesAsync(ct);
+        if(tx!=null)await tx.CommitAsync(ct);
         return Resp<UserMediaFileState>.Ok(state);
+        }
+        catch(Exception e)when(e is DbUpdateException or System.Data.Common.DbException or InvalidOperationException)
+        {_db.ChangeTracker.Clear();return Resp<UserMediaFileState>.Fail("file state conflict",409);}
     }
 
     /// <summary>
@@ -220,7 +249,8 @@ public sealed class UserMediaFileStateService : IUserMediaFileStateService
                 if(req.SubtitleTrack!=null)state.SubtitleTrack=Trim(req.SubtitleTrack);
             }
             var fresh=await ((MediaLibraryService)_libraries).GraphBindingsAsync(user,itemId,ct);
-            if(fresh==null||!fresh.TryGetValue(fileId,out var freshUnit)||freshUnit!=unitId)
+            if(fresh==null||!fresh.TryGetValue(fileId,out var freshUnit)||freshUnit!=unitId||
+                !(await ((MediaLibraryService)_libraries).PersonalFileIdsAsync(user,itemId,[fileId],ct)).Contains(fileId))
             {_db.ChangeTracker.Clear();return Resp<UserMediaFileState>.Fail("source changed",409);}
             await _db.SaveChangesAsync(ct);
             var projected=await GraphStatesAsync(itemId,user.Id,fresh,ct);

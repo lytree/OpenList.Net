@@ -84,6 +84,25 @@ internal static class PluginLandingQuarantine
         return candidates.Where(p=>!sealedKeys.Contains(Key(p))).ToHashSet(StringComparer.Ordinal);
     }
 
+    // A stale path cannot disconnect a linked MediaFile from its permanent
+    // isolated ResourceID. Missing linked resource evidence also fails closed.
+    internal static async Task<HashSet<long>> FilterMediaFileIdsAsync(OpenListDbContext db,IEnumerable<long> fileIds,CancellationToken ct)
+    {
+        var ids=fileIds.Distinct().Take(20001).ToArray();if(ids.Length>20000)return [];
+        var blocked=new HashSet<long>();
+        foreach(var batch in ids.Chunk(256))
+        {
+            var denied=await db.Set<MediaFileResourceLink>().AsNoTracking().Where(l=>batch.Contains(l.FileId)&&(
+                !db.Set<ResourceCatalogEntry>().Any(r=>r.Id==l.ResourceId && db.MediaFiles.Any(f=>f.Id==l.FileId&&f.ItemId==l.ItemId&&f.Path==r.CurrentPath&&f.Size==r.Size)) ||
+                db.Set<ResourceCatalogEntry>().Any(r=>r.Id==l.ResourceId&&r.Availability=="isolated_candidate") ||
+                db.Set<ResourceDiscoveryCandidate>().Any(c=>c.ResourceId==l.ResourceId&&c.Status=="isolated_pending") ||
+                db.Set<ResourceLocationHistory>().Any(h=>h.ResourceId==l.ResourceId&&h.Result=="plugin-candidate-admitted")))
+                .Select(l=>l.FileId).ToArrayAsync(ct);
+            blocked.UnionWith(denied);
+        }
+        return ids.Where(x=>!blocked.Contains(x)).ToHashSet();
+    }
+
     internal static async Task<bool> AllowsReadPathAsync(OpenListDbContext db,MountService? mount,string path,CancellationToken ct)
         => (await AllowedReadPathsAsync(db,mount,[path],ct))?.Contains(path)==true;
     internal static async Task<bool> BlocksPathAsync(OpenListDbContext db,MountService mount,string path,CancellationToken ct)

@@ -51,6 +51,9 @@ public sealed class WatchSessionService : IWatchSessionService
     /// <inheritdoc />
     public async Task<Resp<MediaWatchSession>> ReportAsync(ReportWatchReq req, User user, CancellationToken ct = default)
     {
+        using var permit=_maintenance?.TryEnterBackgroundOperation();
+        using var rootLease=_maintenance!=null&&permit==null?null:MediaRootOwnershipLease.TryRead(_db);
+        if(rootLease==null)return Resp<MediaWatchSession>.Fail("source unavailable",404);
         var token = (req.Token ?? string.Empty).Trim();
         if (token.Length == 0 || token.Length > 64)
             return Resp<MediaWatchSession>.Fail("token must contain 1 to 64 characters", RespCodes.BadRequest);
@@ -85,6 +88,9 @@ public sealed class WatchSessionService : IWatchSessionService
             return Resp<MediaWatchSession>.Fail("file not found", RespCodes.NotFound);
         if (!_libraries.CanSeeItem(user, item)) return Resp<MediaWatchSession>.Fail("permission denied", 403);
 
+        try
+        {
+        await using var tx=_libraries is MediaLibraryService&&_db.Database.CurrentTransaction==null?await _db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct):null;
         var now = _time.GetUtcNow();
         var session = await _db.MediaWatchSessions
             .FirstOrDefaultAsync(s => s.UserId == user.Id && s.Token == token, ct);
@@ -95,6 +101,19 @@ public sealed class WatchSessionService : IWatchSessionService
             (item.AdditionalReadOnly||protectedItem) && session.FileId != req.FileId))
             return Resp<MediaWatchSession>.Fail("token already used for another item or file", RespCodes.BadRequest);
 
+        if(_libraries is MediaLibraryService currentLibrary)
+        {
+            var selected=new[]{req.FileId,session?.FileId}.Where(x=>x.HasValue).Select(x=>x!.Value).Distinct().ToArray();
+            var approved=await currentLibrary.PersonalFileIdsAsync(user,item.Id,selected,ct);
+            if(selected.Any(x=>!approved.Contains(x)))
+                return Resp<MediaWatchSession>.Fail("file not found",404);
+            if(session==null&&selected.Length==0)
+            {
+                var known=await _db.MediaFiles.AsNoTracking().Where(f=>f.ItemId==item.Id).Select(f=>f.Id).Take(20001).ToListAsync(ct);
+                if(known.Count>0&&(await currentLibrary.PersonalFileIdsAsync(user,item.Id,known,ct)).Count==0)
+                    return Resp<MediaWatchSession>.Fail("file not found",404);
+            }
+        }
         if (session != null && session.SourceRootGeneration != item.SourceRootGeneration)
             return Resp<MediaWatchSession>.Fail("source generation changed; start a new session", 409);
 
@@ -177,7 +196,7 @@ public sealed class WatchSessionService : IWatchSessionService
                 .FirstOrDefaultAsync(s => s.UserId == user.Id && s.FileId == fileId, ct);
             // 起播那一发上报的位置是「这一集从哪开始」，不是「看到了哪」：对着一个已有进度的
             // 文件点开播放器、几秒后关掉，不该把续播点抹成 0。收尾信号（closing）才无条件采纳。
-            if(protectedItem&&fileState!=null&&fileState.ItemId!=req.ItemId)
+            if(fileState!=null&&fileState.ItemId!=req.ItemId)
             {
                 _db.ChangeTracker.Clear();
                 return Resp<MediaWatchSession>.Fail("file state source changed",409);
@@ -200,8 +219,19 @@ public sealed class WatchSessionService : IWatchSessionService
             _db.ChangeTracker.Clear();
             return Resp<MediaWatchSession>.Fail("item not found", RespCodes.NotFound);
         }
+        if(_libraries is MediaLibraryService freshLibrary)
+        {
+            var selected=new[]{req.FileId,session.FileId}.Where(x=>x.HasValue).Select(x=>x!.Value).Distinct().ToArray();
+            var approved=await freshLibrary.PersonalFileIdsAsync(user,item.Id,selected,ct);
+            if(selected.Any(x=>!approved.Contains(x)))
+            {_db.ChangeTracker.Clear();return Resp<MediaWatchSession>.Fail("file not found",404);}
+        }
         await _db.SaveChangesAsync(ct);
+        if(tx!=null)await tx.CommitAsync(ct);
         return Resp<MediaWatchSession>.Ok(session);
+        }
+        catch(Exception e)when(e is DbUpdateException or System.Data.Common.DbException or InvalidOperationException)
+        {_db.ChangeTracker.Clear();return Resp<MediaWatchSession>.Fail("watch session conflict",409);}
     }
 
     /// <summary>
@@ -265,7 +295,10 @@ public sealed class WatchSessionService : IWatchSessionService
             .Where(i => itemIds.Contains(i.Id))
             .ToListAsync(ct);
         var visible = items.Where(i => _libraries.CanSeeItem(user, i)).ToDictionary(i => i.Id);
-        sessions=await ContentPersonalScope.FilterSessionsAsync(_db,sessions,visible.Values,ct);
+        var before=sessions.ToList();
+        sessions=await ContentPersonalScope.FilterSessionsAsync(_db,sessions,visible.Values,ct,_libraries,user);
+        var retained=sessions.Select(x=>x.Id).ToHashSet();
+        var reduced=before.Where(x=>!retained.Contains(x.Id)).Select(x=>x.ItemId).ToHashSet();
         foreach(var item in visible.Values)MediaLibraryService.MaskUnauditedArt(_db,item);
 
         // 条目级度量（播放次数、最远/离开比例、拖动、划水）取状态表而不是窗口内的会话：
@@ -280,7 +313,7 @@ public sealed class WatchSessionService : IWatchSessionService
             .GroupBy(s => s.ItemId)
             .Select(g =>
             {
-                var state = ContentPersonalScope.Protected(_db,visible[g.Key])?null:states.GetValueOrDefault(g.Key);
+                var state = ContentPersonalScope.Protected(_db,visible[g.Key])||reduced.Contains(g.Key)?null:states.GetValueOrDefault(g.Key);
                 return new WatchHistoryEntry
                 {
                     ItemId = g.Key,
@@ -328,7 +361,7 @@ public sealed class WatchSessionService : IWatchSessionService
             ? []
             : (await _db.MediaItems.AsNoTracking().Where(i => itemIds.Contains(i.Id)).ToListAsync(ct))
                 .Where(i => _libraries.CanSeeItem(user, i)).ToList();
-        sessions=await ContentPersonalScope.FilterSessionsAsync(_db,sessions,visibleItems,ct);
+        sessions=await ContentPersonalScope.FilterSessionsAsync(_db,sessions,visibleItems,ct,_libraries,user);
         var visible=visibleItems.Select(i=>i.Id).ToHashSet();
 
         var perDay = sessions
