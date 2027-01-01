@@ -393,3 +393,8 @@ Windows Release 0 错误；真实管理员随机 Kestrel / Edge 组3/3、资源�
 ### S0-c4 普通目录备份与删除（2027-01-01）
 
 备份预检/恢复、普通库删除及清理明确目录类型，保留旧历史和邻接库。Windows 合成5/5，真实 PG 待综合回归，独立作品仍关闭。[实施记录](standalone-directory-backup-delete-c4.md)。
+
+
+### S0-c5 额外根普通目录生产者（2027-01-01）
+
+既有 canonical 索引及清理保留 raw 历史和目录类型；Windows 合成真实API 1/1。独立作品尚未开放。[实施记录](standalone-directory-canonical-c5.md)。
