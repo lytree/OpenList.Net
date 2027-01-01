@@ -151,6 +151,12 @@ public sealed class StandaloneWorkNoFileSchemaTests
                         return ex is Microsoft.Data.Sqlite.SqliteException sqlite&&sqlite.SqliteErrorCode is 19 or 5 ||
                             ex is Npgsql.PostgresException postgres&&postgres.SqlState is "23514" or "40001";
                     }
+                    // Npgsql EF wraps the RR serialization rejection from SaveChangesAsync.
+                    catch(InvalidOperationException failure) when(pg&&level==IsolationLevel.RepeatableRead&&
+                        failure.InnerException is DbUpdateException{InnerException:Npgsql.PostgresException{SqlState:"40001"}})
+                    {
+                        attempting.TrySetResult();return true;
+                    }
                 });
                 await attempting.Task.WaitAsync(TimeSpan.FromSeconds(30));
                 await Task.Delay(100);
