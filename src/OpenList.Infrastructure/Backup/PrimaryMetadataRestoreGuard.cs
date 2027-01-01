@@ -51,6 +51,29 @@ internal sealed class PrimaryMetadataRestoreGuard(Dictionary<string, string> evi
         await Read(db.Set<WorkMetadataOperation>(), x => Add($"operation:{x.Id:N}", new
         { x.Id, x.ActorId, x.ItemId, x.LibraryId, x.OwnershipRevision, x.PolicyRevision, x.ItemRevision,
             x.Source, x.ExternalId, x.CandidateJson, x.State, x.SessionDigest, x.Error, CreatedAt = x.CreatedAt.UtcDateTime, x.AppliedRevision, x.Revision }));
+        // A2.0: new ledger has no writer or dispatcher. Preserve exact event
+        // evidence before restore, including pending intent. Full mixed-chain,
+        // current item and supersede validation remain an A2.2 prerequisite.
+        var independentEvents = new List<StandaloneProviderTextEvent>();
+        await Read(db.Set<StandaloneProviderTextEvent>(), x =>
+        {
+            if (!StandaloneProviderTextEventRules.Valid(x)) throw Refused("standalone text event shape is invalid");
+            independentEvents.Add(x);
+            Add($"standalone-text:{x.OperationId:N}:{x.Phase}", new
+            {
+                x.OperationId, x.Phase, x.RequestId, x.Version, x.ActorId, x.LibraryId, x.ItemId,
+                x.ExpectedItemRevision, x.ExpectedHistoryRevision, x.SourceAlias, x.ScopeDigest,
+                x.CandidateDigest, x.SelectionDigest, x.Status, x.ResultItemRevision, x.ResultHistoryRevision,
+                x.SnapshotDigest, RecordedAt = x.RecordedAt.UtcDateTime
+            });
+        });
+        foreach (var group in independentEvents.GroupBy(e => e.OperationId))
+        {
+            var intent = group.SingleOrDefault(e => e.Phase == 1);
+            var terminal = group.SingleOrDefault(e => e.Phase == 2);
+            if (intent == null || terminal != null && !StandaloneProviderTextEventRules.MatchingTerminal(intent, terminal))
+                throw Refused("standalone text terminal does not match its intent");
+        }
         await Read(db.Set<WorkMetadataSyncTarget>(), x => Add($"target:{x.Id:N}", x));
         await Read(db.Set<WorkMetadataSyncReceipt>(), x => Add($"receipt:{x.Id:N}", new
         { x.Id, x.TargetId, x.ItemId, x.MetadataRevision, x.AuthorityRevision, x.PolicyRevision, x.TargetRevision,

@@ -44,6 +44,16 @@ internal static class PrimaryMetadataConfiguration
             e.HasOne<WorkMetadataSyncTarget>().WithMany().HasForeignKey(x => x.TargetId).OnDelete(DeleteBehavior.Restrict);
             e.HasOne<WorkMetadataRevision>().WithMany().HasForeignKey(x => new { x.ItemId, Revision = x.MetadataRevision }).OnDelete(DeleteBehavior.Restrict);
         });
+        b.Entity<StandaloneProviderTextEvent>(e =>
+        {
+            e.ToTable(prefix + "standalone_provider_text_events", t =>
+                t.HasCheckConstraint(StandaloneProviderTextEventRules.ShapeConstraint, StandaloneProviderTextEventRules.ShapeRule));
+            e.HasKey(x => new { x.OperationId, x.Phase });
+            e.HasIndex(x => new { x.RequestId, x.Phase }).IsUnique();
+            e.HasIndex(x => new { x.ItemId, x.Phase });
+            e.HasOne<MediaWorkOwnership>().WithMany().HasForeignKey(x => x.ItemId).OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName("FK_standalone_provider_text_events_ownership");
+        });
         b.Entity<WorkMetadataOperation>(e =>
         {
             e.ToTable(prefix + "work_metadata_operations");

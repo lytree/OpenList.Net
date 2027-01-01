@@ -475,3 +475,7 @@ A1.0 定向实测：Windows Release 0 错误（77 条既有警告），新增纯
 A1.1 源码候选：未注册服务端只读捕获复用实际现有授权、根与人工历史，严格当前 policy/profile/root / full manual chain，同源 fake host 前后重捕；两项实际隔离 SQLite/Kestrel 合成 fixture 源码准备完成，尚未编译执行。真实 SDK/route、A2 持久化及 B 对象权限继续保持关闭。详见 standalone-provider-authority-a1-1.md。
 
 A1.1 定向实测：Release 0错/77既有警告、真实隔离 SQLite/Kestrel 合成 authority 2/2、新前端无变动、A1.0 原 8/8，0失败/跳过。实际仅只读独立候选与 fake，所有测试进程退出。真实 provider/route/PG A1.1、A2/B/S3 未实现或未验。
+
+A2.0 源码候选：独立 append-only text intent/terminal事件、双库additive迁移/模型与基本backup映射守卫、严格pair/shape/唯一性与非空降级拒绝合成测试。尚未编译或实际SQLite/PG验证；无业务writer/真实host，A2.1/A2.2完整mixed和restore verifier仍待批准及实施，禁止开启。详见 standalone-provider-authority-a2-0.md。
+
+A2.0 Windows定向实测：Release 0错77既有警告，新3/3；实际SQLite双向迁移、唯一/形状/不可变/备份缺失拒绝、原no-file保护和记录保持；SQLite与PG两个EF model snapshot均无pending且全程连接Closed（不等于实际PG）。实际PG和A2.1写账/A2.2 mixed+restore verifier仍待实施/验收。未注册生产writer或route。

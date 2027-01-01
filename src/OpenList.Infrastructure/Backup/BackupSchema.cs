@@ -166,6 +166,7 @@ public static class BackupSchema
             ["work_metadata_revisions"] = 47,
             ["work_metadata_sync_targets"] = 47,
             ["work_metadata_operations"] = 48,
+            ["standalone_provider_text_events"] = 48,
             ["work_metadata_assets"] = 48,
             ["work_metadata_sync_receipts"] = 48,
         };

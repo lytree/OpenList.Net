@@ -49,6 +49,9 @@ public sealed class OpenListDbContext : DbContext
         if(ChangeTracker.Entries<ResourceLocationHistory>().Any(e=>e.State is EntityState.Modified or EntityState.Deleted)
             || ChangeTracker.Entries<ResourceGraphReceipt>().Any(e=>e.State is EntityState.Modified or EntityState.Deleted))
             throw new InvalidOperationException("resource graph audit history is append-only");
+        if (ChangeTracker.Entries<StandaloneProviderTextEvent>().Any(e => e.State is EntityState.Modified or EntityState.Deleted ||
+                e.State == EntityState.Added && !StandaloneProviderTextEventRules.Valid(e.Entity)))
+            throw new InvalidOperationException("standalone provider text evidence must be valid and append-only");
     }
 
     public override async Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
