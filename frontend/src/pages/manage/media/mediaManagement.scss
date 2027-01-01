@@ -389,3 +389,25 @@
  .ol-admission-event-row .ui-button {grid-column:1/-1;justify-self:stretch;}
  .ol-admission-event-detail .ol-manage-toolbar {flex-wrap:wrap;}
 }
+
+/* Read-only primary metadata, compact cards/three-column comparison, existing theme tokens. */
+.ol-primary-history, .ol-primary-compare { min-width: 0; overflow-wrap: anywhere; }
+.ol-primary-history-heading, .ol-primary-history-line { display:flex; align-items:center; gap:6px; min-width:0; flex-wrap:wrap; }
+.ol-primary-history-heading { justify-content:space-between; }
+.ol-primary-history-list { display:grid; gap:4px; min-width:0; max-height:300px; overflow:auto; }
+.ol-primary-history-row { min-width:0; padding:6px 8px; border:1px solid var(--ol-border,rgba(128,128,128,.25)); border-radius:8px; }
+.ol-primary-history-row summary { cursor:pointer; overflow-wrap:anywhere; }
+.ol-primary-history-row dl { margin:6px 0 0; display:grid; gap:4px; }
+.ol-primary-history-row dl > div { display:grid; grid-template-columns:minmax(70px,1fr) minmax(0,2fr); gap:6px; }
+.ol-primary-history-row dt { opacity:.8; } .ol-primary-history-row dd { margin:0; white-space:pre-wrap; overflow-wrap:anywhere; }
+.ol-primary-history-line { padding:4px 0; border-bottom:1px solid var(--ol-border,rgba(128,128,128,.25)); }
+.ol-primary-assets { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; min-width:0; }
+.ol-primary-asset { margin:0; min-width:0; display:grid; align-content:start; gap:4px; }
+.ol-primary-asset figcaption { display:flex; align-items:center; flex-wrap:wrap; gap:4px; min-width:0; }
+.ol-primary-asset img, .ol-primary-asset-placeholder { width:100%; height:110px; box-sizing:border-box; object-fit:contain; border:1px solid var(--ol-border,rgba(128,128,128,.25)); border-radius:8px; }
+.ol-primary-asset-placeholder { display:grid; place-items:center; padding:6px; text-align:center; }
+.ol-primary-compare { display:grid; gap:4px; }
+.ol-primary-compare-row, .ol-primary-compare-head { display:grid; grid-template-columns:minmax(64px, .8fr) repeat(2,minmax(0,1fr)); gap:6px; align-items:start; padding:6px 0; border-bottom:1px solid var(--ol-border,rgba(128,128,128,.25)); }
+.ol-primary-compare-row > span, .ol-primary-compare-head > span { min-width:0; white-space:pre-wrap; overflow-wrap:anywhere; }
+.ol-primary-compare-row > span:first-child { display:flex; flex-wrap:wrap; gap:3px; align-items:center; }
+.ol-primary-compare-head { font-weight:600; }

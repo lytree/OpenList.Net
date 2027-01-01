@@ -5,6 +5,7 @@ import { UiAlert, UiButton, UiInput, UiSelect, UiSelectOption, UiTag, confirm } 
 import { readPrimaryPolicy, savePrimaryPolicy, previewPrimary, applyPrimary, refreshPrimary, readPrimarySync, addPrimaryTarget, resolvePrimary,
   type PrimaryPolicy, type PrimaryPreview, type PrimarySync, type PrimaryReceipt } from "~/api/media/primaryMetadata"
 import type { GraphFile } from "~/api/media/resourceGraph"
+import PrimaryMetadataHistoryPanel from "./PrimaryMetadataHistoryPanel"
 
 export default defineComponent({
   name:"PrimaryMetadataPanel",
@@ -12,7 +13,7 @@ export default defineComponent({
   setup(props){
     const tr=(key:string)=>t("primaryMetadata."+key)
     const policy=ref<PrimaryPolicy>(); const sources=ref(""); const sync=ref<PrimarySync>();const preview=ref<PrimaryPreview>()
-    const error=ref("");const busy=ref(false);const resource=ref("");const kind=ref("nfo");const selectedSource=ref("")
+    const historyRefresh=ref(0);const error=ref("");const busy=ref(false);const resource=ref("");const kind=ref("nfo");const selectedSource=ref("")
     let sequence=0
     async function load(){
       const seq=++sequence;const token=getToken();busy.value=true
@@ -35,7 +36,7 @@ export default defineComponent({
         const r=await action()
         if(seq!==sequence||token!==getToken())return
         if(r.code!==200){error.value=r.message;return}
-        if(reload||(r.data as {state?:string}|undefined)?.state==="applied"){preview.value=undefined;await load()}else preview.value=r.data as PrimaryPreview
+        if(reload||(r.data as {state?:string}|undefined)?.state==="applied"){preview.value=undefined;await load();historyRefresh.value++}else{preview.value=r.data as PrimaryPreview;historyRefresh.value++}
       }finally{if(seq===sequence)busy.value=false}
     }
     async function save(){
@@ -71,11 +72,21 @@ export default defineComponent({
         {preview.value?.candidates?.map(c=><div key={c.id} class="ol-graph-membership-row"><span>{c.title} · {c.year??"—"}</span>
           <UiButton size="small" disabled={busy.value} onClick={()=>void run(()=>previewPrimary(props.itemId,preview.value?.source,c.id),false)}>{tr("select")}</UiButton></div>)}
         {preview.value?.candidate&&<div>
-          <div>{preview.value.candidate.title} · {preview.value.candidate.year}</div>
-          <div class="ol-field-help">{preview.value.candidate.overview}</div>
+          <div class="ol-primary-compare" data-primary-comparison>
+            <div class="ol-primary-compare-head"><span>{tr("compare_field")}</span><span>{tr("compare_current")}</span><span>{tr("compare_candidate")}</span></div>
+            {([ ["title","field_title","title"], ["originalTitle","field_original_title","original_title"], ["year","field_year","year"], ["overview","field_overview","overview"], ["rating","field_rating","rating"] ] as const).map(([key,label,protectedKey])=>{
+              const current=preview.value?.current?.[key], candidate=preview.value?.candidate?.[key]
+              return <div class="ol-primary-compare-row" key={key} data-primary-field={key}>
+                <span>{tr(label)}{preview.value?.protectedFields?.includes(protectedKey)&&<UiTag size="small">{tr("compare_protected")}</UiTag>}</span>
+                <span>{current==null||current===""?"—":String(current)}</span>
+                <span>{candidate==null||candidate===""?tr("compare_not_provided"):String(candidate)}</span>
+              </div>
+            })}
+          </div>
           <div>{tr("protected")} {preview.value.protectedFields?.join(", ")||"—"}</div>
           <UiButton type="primary" disabled={busy.value||!preview.value.operationId} onClick={()=>void run(()=>applyPrimary(props.itemId,preview.value!.operationId!))}>{tr("apply")}</UiButton>
         </div>}
+        <PrimaryMetadataHistoryPanel itemId={props.itemId} refreshKey={historyRefresh.value}/>
         <strong>{tr("sync")}</strong>
         {props.files.some(f=>f.resourceId)&&<>
           <UiSelect modelValue={resource.value||undefined} placeholder={tr("resource")} disabled={busy.value} onUpdate:modelValue={(v)=>resource.value=String(v??"")}>
