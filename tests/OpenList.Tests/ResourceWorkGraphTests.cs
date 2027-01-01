@@ -366,7 +366,7 @@ public sealed class ResourceWorkGraphTests
     {
         await using var fixture=await Fixture.CreateAsync();
         Guid authorization=Guid.NewGuid(),claim=Guid.NewGuid();var pathClaim=new PluginLandingQuarantine.Claim(1,8,authorization,Guid.NewGuid(),"/qa/held.mp4",new string('A',64));
-        byte[] before,after;
+        byte[] before,after;Guid review=Guid.NewGuid();
         using(var db=fixture.Open())
         {
             await db.Database.MigrateAsync(); await DbInitializer.MigrateSchemaAsync(db,db.Database.IsNpgsql(),default);
@@ -383,6 +383,8 @@ public sealed class ResourceWorkGraphTests
                     new ResourceGraphReceipt{RequestId=claim,ActorId=1,Fingerprint=new string('B',64),RecordedAt=Now,
                         ResultJson="""{"Kind":"plugin-landing-authorized-v1","State":"authorized_not_transferred"}"""});
                 db.Add(PluginLandingQuarantine.Seal(pathClaim,Now));
+                db.Add(new ResourceGraphReceipt{RequestId=review,ActorId=1,Fingerprint=new string('D',64),RecordedAt=Now,ResultJson="""{"Kind":"plugin-landing-review-queued-v1","State":"isolated_pending_review"}"""});
+                db.Add(new ResourceIntakeQueueEntry{LibraryId=8,StorageId=4,StorageIdentity="fixture",PathDigest="synthetic-path",VirtualPath=pathClaim.TargetPath,ObservationDigest="synthetic-observation",ContextDigest="synthetic-context",Origin="plugin_landing_review",Size=4,ObservationState="unindexed_review",ObservedAt=Now,LastRequestId=review});
                 await db.SaveChangesAsync();await tx.CommitAsync();
             }
             using var saved=new MemoryStream();
@@ -398,8 +400,9 @@ public sealed class ResourceWorkGraphTests
         {
             using var prior=new MemoryStream(before,false);
             await RejectAsync<BackupException>(()=>new FullBackupService(db,fixture.Config,new BackupMaintenanceGate()).RestoreAsync(prior,null,null));
-            await Assert.That(await db.Set<ResourceGraphReceipt>().CountAsync()).IsEqualTo(3);
-            await Assert.That(await db.Set<ResourceIntakeQueueEntry>().CountAsync()).IsEqualTo(0);
+            await Assert.That(await db.Set<ResourceGraphReceipt>().CountAsync()).IsEqualTo(4);
+            var queued=await db.Set<ResourceIntakeQueueEntry>().AsNoTracking().SingleAsync();
+            await Assert.That(queued.Origin).IsEqualTo("plugin_landing_review");await Assert.That(queued.Status).IsEqualTo("pending");await Assert.That(queued.LastRequestId).IsEqualTo(review);
             await Assert.That(await PluginLandingQuarantine.BlocksRootAsync(db,null,"/qa",default)).IsTrue();
             await Assert.That(await PluginLandingQuarantine.BlocksRootAsync(db,null,"/other",default)).IsFalse();
         }
@@ -408,8 +411,9 @@ public sealed class ResourceWorkGraphTests
         {
             await db.Database.MigrateAsync(); await DbInitializer.MigrateSchemaAsync(db,db.Database.IsNpgsql(),default);using var saved=new MemoryStream(after,false);
             await new FullBackupService(db,imported.Config,new BackupMaintenanceGate()).RestoreAsync(saved,null,null);
-            await Assert.That(await db.Set<ResourceGraphReceipt>().CountAsync()).IsEqualTo(3);
-            await Assert.That(await db.Set<ResourceIntakeQueueEntry>().CountAsync()).IsEqualTo(0);
+            await Assert.That(await db.Set<ResourceGraphReceipt>().CountAsync()).IsEqualTo(4);
+            var queued=await db.Set<ResourceIntakeQueueEntry>().AsNoTracking().SingleAsync();
+            await Assert.That(queued.Origin).IsEqualTo("plugin_landing_review");await Assert.That(queued.Status).IsEqualTo("pending");await Assert.That(queued.LastRequestId).IsEqualTo(review);
             await Assert.That(await PluginLandingQuarantine.BlocksRootAsync(db,null,"/qa",default)).IsTrue();
             await Assert.That(await PluginLandingQuarantine.BlocksRootAsync(db,null,"/other",default)).IsFalse();
         }

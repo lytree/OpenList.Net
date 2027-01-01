@@ -38,7 +38,7 @@ internal static partial class ResourceGraphManagementEndpoints
     private static async Task<DecisionSource?> DecisionSourceAsync(long id, long queueId, OpenListDbContext db, MountService mount, CancellationToken ct)
     {
         var row=await db.Set<ResourceIntakeQueueEntry>().AsNoTracking().SingleOrDefaultAsync(x=>x.Id==queueId&&x.LibraryId==id,ct);
-        if(row==null||row.Status!="pending")return null;
+        if(row==null||row.Status!="pending"||row.Origin==LandingReviewOrigin)return null;
         var context=await CaptureIntakeContextAsync(id,row.DownloadId,db,mount,ct);
         var observed=context==null?null:await ObserveIntakeAsync(id,row.VirtualPath,db,mount,context,ct);
         return context!=null&&observed!=null&&row.ContextDigest==IntakePersistentContext(context)&&row.ObservationDigest==IntakePersistentObservation(observed)

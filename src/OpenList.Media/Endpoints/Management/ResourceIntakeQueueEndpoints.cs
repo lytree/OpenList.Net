@@ -66,7 +66,7 @@ internal static partial class ResourceGraphManagementEndpoints
             if (context == null) return Fail("resource_intake_scope_unverified");
             var take = limit ?? 20;
             var rows = await db.Set<ResourceIntakeQueueEntry>().AsNoTracking()
-                .Where(x => x.LibraryId == id && x.Status == "pending" && x.Id > (after ?? 0))
+                .Where(x => x.LibraryId == id && x.Status == "pending" && x.Origin != LandingReviewOrigin && x.Id > (after ?? 0))
                 .OrderBy(x => x.Id).Take(take + 1).ToArrayAsync(ct);
             var output = new List<object>();
             foreach (var row in rows.Take(take))
@@ -227,7 +227,7 @@ internal static partial class ResourceGraphManagementEndpoints
                     PathDigest = pathDigest, Revision = 1 };
                 db.Add(row); disposition = "added";
             }
-            else if (row.Status != "pending")
+            else if (row.Status != "pending" || row.Origin == LandingReviewOrigin)
             {
                 // Processed rows are not reopened by a scan or by another discovery origin.
                 changed.Add((row, "processed")); continue;

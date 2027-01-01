@@ -48,10 +48,11 @@ public sealed class PluginDownloadLandingApiTests
     }
 
     [Test]
-    [Arguments(false,false)]
-    [Arguments(true,false)]
-    [Arguments(true,true)]
-    public async Task Exact_Owner_Verified_Stage_Durable_Authorization_No_Transfer_And_Changed_Evidence_Refused(bool executeFixture,bool compete)
+    [Arguments(false,false,false)]
+    [Arguments(true,false,false)]
+    [Arguments(true,false,true)]
+    [Arguments(true,true,false)]
+    public async Task Exact_Owner_Verified_Stage_Durable_Authorization_No_Transfer_And_Changed_Evidence_Refused(bool executeFixture,bool compete,bool reviewTamper)
     {
         if(!OperatingSystem.IsWindows())return;
         var root=Path.Combine(Path.GetTempPath(),"ol-landing-qa-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);
@@ -152,7 +153,7 @@ public sealed class PluginDownloadLandingApiTests
             await Assert.That((await File.ReadAllBytesAsync(staging)).SequenceEqual(bytes)).IsTrue();
             // Test the unbound orchestration using the genuine prior authorization receipt.
             // No route or worker exposes this internal intent method; no native execution is called.
-            Guid executeRequest=Guid.NewGuid(),physicalAttempt=Guid.Empty;string authorizationSession;byte[] rival=[7,8,9,10];
+            Guid executeRequest=Guid.NewGuid(),physicalAttempt=Guid.Empty;string authorizationSession;byte[] rival=[7,8,9,10];int reviewReceipts=0,expectedQueue=0;long isolatedQueueId=0;
             using(var scope=factory.Services.CreateScope())
             {
                 var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();var mounted=scope.ServiceProvider.GetRequiredService<OpenList.Infrastructure.Services.MountService>();
@@ -167,6 +168,29 @@ public sealed class PluginDownloadLandingApiTests
                 if(executeFixture){var outcomeRow=await db.Set<ResourceGraphReceipt>().AsNoTracking().SingleAsync(r=>r.ResultJson.Contains("plugin-landing-transfer-outcome-v1"));var outcome=JsonSerializer.Deserialize<ResourceGraphManagementEndpoints.LandingTransferOutcome>(outcomeRow.ResultJson)!;await Assert.That(outcome.CreateAttempted&&outcome.RenameAttempted).IsTrue();await Assert.That(outcome.NativeAttemptResult).IsEqualTo(compete?"ReviewRequired":"LandedAndVerified");await Assert.That(outcome.Native!=null&&outcome.ObservationDigest!=null).IsEqualTo(!compete);}
                 await Assert.That(await db.Set<ResourceGraphReceipt>().CountAsync()).IsEqualTo(receiptCount+(executeFixture?4:3));
                 await Assert.That(await PluginLandingQuarantine.BlocksPathAsync(db,mounted,"/test/landing/fixture.mp4",default)).IsTrue();
+                var runtime=factory.Services.GetRequiredService<PluginLandingRuntime>();var reviewId=Guid.NewGuid();var reviewRequest=Guid.NewGuid();
+                await Assert.That(await ResourceGraphManagementEndpoints.PreviewLandingQueueReviewAsync(library,physicalAttempt,reviewId,owner,authorizationSession,db,mounted,maintenance,plugins,new PluginLandingRuntime(false),TimeProvider.System,default)).IsNull();
+                var reviewPreview=await ResourceGraphManagementEndpoints.PreviewLandingQueueReviewAsync(library,physicalAttempt,reviewId,owner,authorizationSession,db,mounted,maintenance,plugins,runtime,TimeProvider.System,default);
+                if(!executeFixture||compete){await Assert.That(reviewPreview).IsNull();}
+                else
+                {
+                    await Assert.That(reviewPreview).IsNotNull();await Assert.That(reviewPreview!.Proof.Size).IsEqualTo(bytes.Length);
+                    reviewReceipts=1;
+                    await Assert.That(await ResourceGraphManagementEndpoints.PreviewLandingQueueReviewAsync(library,physicalAttempt,reviewId,owner,authorizationSession,db,mounted,maintenance,plugins,runtime,TimeProvider.System,default)).IsEqualTo(reviewPreview);
+                    await Assert.That(await ResourceGraphManagementEndpoints.ConfirmLandingQueueReviewAsync(library,reviewId,reviewRequest,owner,new string('0',64),db,mounted,maintenance,plugins,runtime,TimeProvider.System,default)).IsNull();
+                    if(reviewTamper)await factory.WriteFileAsync("landing/fixture.mp4",rival);
+                    var queued=await ResourceGraphManagementEndpoints.ConfirmLandingQueueReviewAsync(library,reviewId,reviewRequest,owner,authorizationSession,db,mounted,maintenance,plugins,runtime,TimeProvider.System,default);
+                    if(reviewTamper)await Assert.That(queued).IsNull();
+                    else
+                    {
+                        await Assert.That(queued).IsNotNull();await Assert.That(queued!.State).IsEqualTo("isolated_pending_review");isolatedQueueId=queued.QueueId;reviewReceipts=3;expectedQueue=1;
+                        await Assert.That(await ResourceGraphManagementEndpoints.ConfirmLandingQueueReviewAsync(library,reviewId,reviewRequest,owner,authorizationSession,db,mounted,maintenance,plugins,runtime,TimeProvider.System,default)).IsEqualTo(queued);
+                        await Assert.That(await ResourceGraphManagementEndpoints.ConfirmLandingQueueReviewAsync(library,reviewId,Guid.NewGuid(),owner,authorizationSession,db,mounted,maintenance,plugins,runtime,TimeProvider.System,default)).IsNull();
+                        var qr=await db.Set<ResourceIntakeQueueEntry>().AsNoTracking().SingleAsync();await Assert.That(qr.Origin).IsEqualTo("plugin_landing_review");await Assert.That(qr.Status).IsEqualTo("pending");
+                    }
+                }
+                await Assert.That(await db.Set<ResourceIntakeQueueEntry>().CountAsync()).IsEqualTo(expectedQueue);
+                await Assert.That(await db.Set<ResourceCatalogEntry>().CountAsync()).IsEqualTo(0);await Assert.That(await db.MediaFiles.CountAsync()).IsEqualTo(0);
             }
             await using var restarted=await factory.RestartFixtureAsync();restarted.UseKestrel(k=>k.Listen(IPAddress.Loopback,0));using var againClient=restarted.CreateClient();await Login(againClient);
             using(var scope=restarted.Services.CreateScope())
@@ -176,12 +200,19 @@ public sealed class PluginDownloadLandingApiTests
                 var retry=await ResourceGraphManagementEndpoints.BeginLandingTransferIntentAsync(library,request,executeRequest,owner,authorizationSession,db,mounted,maintenance,plugins,TimeProvider.System,default);
                 await Assert.That(retry).IsNotNull();await Assert.That(retry!.Fresh).IsFalse();await Assert.That(retry.State).IsEqualTo(executeFixture?(compete?"transfer_review_required":"landed_verified_review_required"):"attempt_recorded_review_required");
                 await Assert.That(await ResourceGraphManagementEndpoints.BeginLandingTransferIntentAsync(library,request,Guid.NewGuid(),owner,authorizationSession,db,mounted,maintenance,plugins,TimeProvider.System,default)).IsNull();
-                await Assert.That(await db.Set<ResourceGraphReceipt>().CountAsync()).IsEqualTo(receiptCount+(executeFixture?4:3));
-                await Assert.That(await db.Set<ResourceIntakeQueueEntry>().CountAsync()).IsEqualTo(0);await Assert.That(await db.MediaItems.CountAsync()).IsEqualTo(0);
+                await Assert.That(await db.Set<ResourceGraphReceipt>().CountAsync()).IsEqualTo(receiptCount+(executeFixture?4:3)+reviewReceipts);
+                await Assert.That(await db.Set<ResourceIntakeQueueEntry>().CountAsync()).IsEqualTo(expectedQueue);await Assert.That(await db.MediaItems.CountAsync()).IsEqualTo(0);
             }
             await Assert.That(File.Exists(restarted.ResolvePath("landing/fixture.mp4"))).IsEqualTo(executeFixture);
-            if(executeFixture){await Assert.That((await File.ReadAllBytesAsync(restarted.ResolvePath("landing/fixture.mp4"))).SequenceEqual(compete?rival:bytes)).IsTrue();await Assert.That(File.Exists(restarted.ResolvePath("landing/ol-landing-"+physicalAttempt.ToString("N")+".olpart"))).IsEqualTo(compete);await Assert.That(Code(await Api(againClient,$"media/manage/library/libraries/{library}/scan",new{}))).IsEqualTo(409);}
+            if(executeFixture){await Assert.That((await File.ReadAllBytesAsync(restarted.ResolvePath("landing/fixture.mp4"))).SequenceEqual(compete||reviewTamper?rival:bytes)).IsTrue();await Assert.That(File.Exists(restarted.ResolvePath("landing/ol-landing-"+physicalAttempt.ToString("N")+".olpart"))).IsEqualTo(compete);await Assert.That(Code(await Api(againClient,$"media/manage/library/libraries/{library}/scan",new{}))).IsEqualTo(409);}
             await Assert.That((await File.ReadAllBytesAsync(staging)).SequenceEqual(bytes)).IsTrue();
+            if(expectedQueue==1)
+            {
+                var list=await againClient.GetFromJsonAsync<JsonElement>("/api/"+prefix.Replace("/plugin-download","")+"/queue");
+                await Assert.That(Code(list)).IsEqualTo(200);await Assert.That(list.GetProperty("data").GetProperty("candidates").GetArrayLength()).IsEqualTo(0);
+                var decide=await Api(againClient,prefix.Replace("/plugin-download","")+"/queue/decision/preview",new{queueId=isolatedQueueId,expectedRevision=1,action="reject",reason="manual"});
+                await Assert.That(Code(decide)).IsEqualTo(409);
+            }
         }
         finally
         {
