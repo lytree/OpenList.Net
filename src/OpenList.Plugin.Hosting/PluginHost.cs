@@ -218,7 +218,13 @@ public sealed partial class PluginHost : IAsyncDisposable
             // Never process pending deletions or revive previously disabled
             // packages when the state ledger cannot be read.
             PluginStateDocument state;
-            try { state = _stateStore.RecoverPendingLifecycle(); }
+            try
+            {
+                if (_options.RequirePrototypeRootFence || _options.PrototypeRootFence is not null)
+                    throw new PluginHostException(PluginHostErrorCode.Unavailable,
+                        "Prototype root lease does not authorize plugin activation.");
+                state = _stateStore.RecoverPendingLifecycle();
+            }
             catch (PluginHostException)
             {
                 _diagnostics.Add(new PluginDiagnostic("state.unavailable", "插件状态记录不可读取，插件保持停用；修复记录后重启。"));

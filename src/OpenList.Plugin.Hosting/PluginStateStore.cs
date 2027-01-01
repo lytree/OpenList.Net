@@ -54,6 +54,7 @@ public sealed partial class PluginStateStore
     public PluginStateStore(PluginHostOptions options)
     {
         _options=options;
+        options.RequirePrototypeStateAccess();
         Directory.CreateDirectory(options.DataDirectory);
         _path = Path.GetFullPath(Path.Combine(options.DataDirectory, "plugins-state.json"));
         _sync = Locks.GetOrAdd(_path,_ => new object());
@@ -120,6 +121,7 @@ public sealed partial class PluginStateStore
     }
     private FileStream EnterDiskGate()
     {
+        _options.RequirePrototypeStateAccess();
         var path=_path+".lock";
         for(var i=0;i<100;i++)
         {
@@ -199,6 +201,9 @@ public sealed class PluginReceiptStore
 
     public PluginReceiptStore(PluginHostOptions options)
     {
+        if (options.RequirePrototypeRootFence || options.PrototypeRootFence is not null)
+            throw new PluginHostException(PluginHostErrorCode.Unavailable,
+                "Prototype root lease does not authorize receipt replay.");
         Directory.CreateDirectory(options.DataDirectory);
         _path = Path.GetFullPath(Path.Combine(options.DataDirectory, "receipts.json"));
         _sync = Locks.GetOrAdd(_path,_ => new object());

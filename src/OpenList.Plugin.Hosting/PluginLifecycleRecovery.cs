@@ -31,6 +31,12 @@ public sealed partial class PluginStateStore
     /// <summary>Resume only the exact reviewed package. Invalid/missing evidence leaves the intent untouched and host unavailable.</summary>
     internal PluginStateDocument RecoverPendingLifecycle()
     {
+        // The prototype deliberately cannot authorize lifecycle recovery,
+        // even while its cooperative handle is held. Installer entry points
+        // also use this method; do not inspect or replay old receipts here.
+        if (_options.RequirePrototypeRootFence || _options.PrototypeRootFence is not null)
+            throw new PluginHostException(PluginHostErrorCode.Unavailable,
+                "Prototype root lease does not authorize plugin lifecycle recovery or activation.");
         lock(_sync)
         {
             using var diskGate=EnterDiskGate();

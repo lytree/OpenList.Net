@@ -9,6 +9,19 @@ public sealed class PluginHostOptions
     /// <summary>独立安装包、预检暂存、启停记录与配置的持久数据目录。</summary>
     public string DataDirectory { get; set; } = Path.Combine(AppContext.BaseDirectory, "plugins-data");
 
+    // Programmatic synthetic-protocol opt-in only; not bound from server
+    // configuration. Existing production startup remains unchanged.
+    internal bool RequirePrototypeRootFence { get; init; }
+    internal PluginRootFence? PrototypeRootFence { get; init; }
+
+    internal void RequirePrototypeStateAccess()
+    {
+        if (!RequirePrototypeRootFence && PrototypeRootFence is null) return;
+        if (!RequirePrototypeRootFence || PrototypeRootFence is null)
+            throw new PluginHostException(PluginHostErrorCode.Unavailable, "Pinned prototype root lease required.");
+        PrototypeRootFence.RequireRunning(DataDirectory);
+    }
+
     /// <summary>随程序发布的预装插件目录（每个子目录一个包，含 plugin.json）。</summary>
     /// <summary>Optional separately backed up owner-only Unix key directory; Windows uses current-user DPAPI.</summary>
     public string? SecretKeyDirectory { get; set; }

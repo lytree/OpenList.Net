@@ -74,9 +74,11 @@ public sealed class PluginSettingsStore
     private readonly SemaphoreSlim _gate;
     private readonly PluginSettingsProtection _protection;
     private readonly string _root;
+    private readonly bool _prototypeDenied;
 
     public PluginSettingsStore(PluginHostOptions options)
     {
+        _prototypeDenied = options.RequirePrototypeRootFence || options.PrototypeRootFence is not null;
         _root = Path.GetFullPath(Path.Combine(options.DataDirectory, "settings"));
         _gate = Gates.GetOrAdd(_root, _ => new SemaphoreSlim(1,1));
         _protection = new PluginSettingsProtection(options);
@@ -374,6 +376,9 @@ public sealed class PluginSettingsStore
     }
     private FileStream EnterDiskGate()
     {
+        if (_prototypeDenied)
+            throw new PluginHostException(PluginHostErrorCode.Unavailable,
+                "Prototype root lease does not authorize settings or credential access.");
         if(IsLink(_root)) throw new PluginHostException(PluginHostErrorCode.Unavailable,"Plugin settings path is not trusted.");
         Directory.CreateDirectory(_root);
         var path=Path.Combine(_root,"settings.lock");

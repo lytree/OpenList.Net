@@ -104,6 +104,9 @@ public sealed class PluginInstaller
     {
         _host = host;
         _options = host.Options;
+        if (_options.RequirePrototypeRootFence || _options.PrototypeRootFence is not null)
+            throw new PluginHostException(PluginHostErrorCode.Unavailable,
+                "Prototype root lease does not authorize package installation or lifecycle changes.");
         _stateStore = stateStore;
         _receipts = receipts;
     }
