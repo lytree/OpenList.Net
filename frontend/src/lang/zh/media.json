@@ -74,6 +74,9 @@
     "native_alias_review": "物理别名，须人工核对"
   },
   "resource_graph": {
+      "identity_directory_rebind": "重绑已外部移动的整个目录",
+      "identity_directory_rebound": "整目录已重绑，全部资源身份保持不变",
+      "identity_new_directory": "已观察的新目录",
       "resource_identity_review_required": "该原生对象已有关联或需要核验，请使用资源身份操作。",
       "identity_action": "处理操作",
       "identity_confirm": "确认身份处理",

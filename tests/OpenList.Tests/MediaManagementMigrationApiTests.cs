@@ -313,10 +313,10 @@ public class MediaManagementMigrationApiTests
                 .Select(method => (Path: "/" + (route.RoutePattern.RawText ?? "").TrimStart('/'), Method: method, Route: route)))
             .ToArray();
         var canonical = endpoints.Where(e => e.Path.StartsWith("/api/media/manage/", StringComparison.Ordinal)).ToArray();
-        // 196 administrator routes (including 21 gated resource graph/intake and 10 primary metadata endpoints); optional protocol registration adds two deliberately account-scoped pairing actions. Runtime protected playback gates stay disabled.
+        // 198 administrator routes (including 23 gated resource graph/intake and 10 primary metadata endpoints); optional protocol registration adds two deliberately account-scoped pairing actions. Runtime protected playback gates stay disabled.
         const string pairing = "/api/media/manage/client/jellyfin/protected/pair/";
         var consumerPairing = canonical.Where(e => e.Path.StartsWith(pairing, StringComparison.Ordinal)).ToArray();
-        await Assert.That(canonical.Length).IsEqualTo(jellyfinRegistered ? 198 : 196);
+        await Assert.That(canonical.Length).IsEqualTo(jellyfinRegistered ? 200 : 198);
         await Assert.That(consumerPairing.Length).IsEqualTo(jellyfinRegistered ? 2 : 0);
         const string graph = "/api/media/manage/works/{id:long}/resource-graph";
         const string intake = "/api/media/manage/resource-intake";
@@ -328,6 +328,7 @@ public class MediaManagementMigrationApiTests
             (graph + "/ownership/transfer/preview", "POST"), (graph + "/ownership/transfer/confirm", "POST"),
             (graph + "/identity/seal/preview", "POST"), (graph + "/identity/seal/confirm", "POST"),
             (graph + "/identity/rebind/preview", "POST"), (graph + "/identity/rebind/confirm", "POST"),
+            (graph + "/identity/directory-rebind/preview", "POST"), (graph + "/identity/directory-rebind/confirm", "POST"),
             (intake + "/status", "GET"), (intake + "/libraries/{id:long}/completed-downloads", "GET"),
             (intake + "/libraries/{id:long}/preview", "POST"), (intake + "/libraries/{id:long}/review", "POST"),
             (intake + "/libraries/{id:long}/queue", "GET"), (intake + "/libraries/{id:long}/queue/enqueue", "POST"),
@@ -364,7 +365,7 @@ public class MediaManagementMigrationApiTests
             var alias = entry.Path;
             var isConsumerPairing = entry.Path.StartsWith(pairing, StringComparison.Ordinal);
             if (isConsumerPairing) alias = entry.Path.Replace("/api/media/manage/client/", "/api/media/client/", StringComparison.Ordinal);
-            if (entry.Path.StartsWith(graph, StringComparison.Ordinal) || entry.Path.StartsWith(intake + "/", StringComparison.Ordinal))
+            if (primaryRoutes.Any(e => e.Path == entry.Path && e.Method == entry.Method) || entry.Path.StartsWith(graph, StringComparison.Ordinal) || entry.Path.StartsWith(intake + "/", StringComparison.Ordinal))
                 alias = entry.Path.Replace("/api/media/manage/", "/api/media/", StringComparison.Ordinal);
             foreach (var group in new[] { "association", "profile", "tagging", "library", "episode", "governance", "catalog" })
                 alias = alias.Replace("/api/media/manage/" + group, "/api/media", StringComparison.Ordinal);

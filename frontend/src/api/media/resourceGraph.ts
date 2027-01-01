@@ -95,8 +95,8 @@ export const previewGraphOwnership = (itemId: number, targetLibraryId: number, e
 export const confirmGraphOwnership = (itemId: number, previewId: string, requestId: string) =>
   http.post<GraphOwnershipReceipt>(root(itemId) + "/ownership/transfer/confirm", { previewId, requestId }) as Promise<Resp<GraphOwnershipReceipt>>
 
-export type GraphIdentityAction="seal"|"rebind"
-export interface GraphIdentityPreview {previewId:string;expiresAt:string;action:GraphIdentityAction;itemId:number;fileId:number;resourceId:string;oldPath:string;newPath:string;isolatedOnly:true;physicalWrite:false;playbackGrant:false}
-export interface GraphIdentityReceipt {result:{itemId:number;fileId:number;resourceId:string;resourceRevision:number;status:"sealed"|"rebound"};isolatedOnly:true;physicalWrite:false;playbackGrant:false}
-export const previewGraphIdentity=(itemId:number,fileId:number,action:GraphIdentityAction,newPath?:string)=>http.post<GraphIdentityPreview>(root(itemId)+"/identity/"+action+"/preview",{fileId,newPath:action==="rebind"?newPath:null})
+export type GraphIdentityAction="seal"|"rebind"|"directory-rebind"
+export interface GraphIdentityPreview {previewId:string;expiresAt:string;action:GraphIdentityAction;itemId:number;fileId?:number;resourceId?:string;oldPath:string;newPath:string;rows?:Array<{fileId:number;resourceId:string;oldPath:string;newPath:string}>;isolatedOnly:true;physicalWrite:false;playbackGrant:false}
+export interface GraphIdentityReceipt {result:{itemId:number;fileId?:number;resourceId?:string;resourceRevision?:number;status:"sealed"|"rebound"|"directory_rebound";rows?:Array<{fileId:number;resourceId:string;resourceRevision:number}>};isolatedOnly:true;physicalWrite:false;playbackGrant:false}
+export const previewGraphIdentity=(itemId:number,fileId:number,action:GraphIdentityAction,newPath?:string)=>http.post<GraphIdentityPreview>(root(itemId)+"/identity/"+action+"/preview",action==="directory-rebind"?{newDirectory:newPath}:{fileId,newPath:action==="rebind"?newPath:null})
 export const confirmGraphIdentity=(itemId:number,action:GraphIdentityAction,previewId:string,requestId:string)=>http.post<GraphIdentityReceipt>(root(itemId)+"/identity/"+action+"/confirm",{previewId,requestId})

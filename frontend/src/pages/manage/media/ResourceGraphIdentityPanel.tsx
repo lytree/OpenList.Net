@@ -11,11 +11,11 @@ export default defineComponent({name:"ResourceGraphIdentityPanel",props:{itemId:
   const locked=computed(()=>busy.value||pending.value!==null||changed.value)
   function reset(){preview.value=null;error.value=""}
   async function prepare(){
-   if(locked.value||!action.value||action.value==="rebind"&&!path.value.trim())return
+   if(locked.value||!action.value||action.value!=="seal"&&!path.value.trim())return
    const g=++sequence,token=getToken(),chosen=action.value;busy.value=true;reset()
    try{const r=await previewGraphIdentity(props.itemId,props.file.fileId,chosen,path.value.trim())
     if(g!==sequence||token!==getToken())return
-    if(r.code===200&&r.data?.itemId===props.itemId&&r.data.fileId===props.file.fileId&&r.data.resourceId===props.file.resourceId&&r.data.action===chosen&&r.data.isolatedOnly===true&&r.data.physicalWrite===false&&r.data.playbackGrant===false)preview.value=r.data
+    if(r.code===200&&r.data?.itemId===props.itemId&&(chosen==="directory-rebind"?r.data.rows?.some(x=>x.fileId===props.file.fileId&&x.resourceId===props.file.resourceId):r.data.fileId===props.file.fileId&&r.data.resourceId===props.file.resourceId)&&r.data.action===chosen&&r.data.isolatedOnly===true&&r.data.physicalWrite===false&&r.data.playbackGrant===false)preview.value=r.data
     else error.value=tr("identity_unverified")
    }catch{if(g===sequence)error.value=tr("identity_unverified")}
    finally{if(g===sequence)busy.value=false}
@@ -26,7 +26,7 @@ export default defineComponent({name:"ResourceGraphIdentityPanel",props:{itemId:
    const g=++sequence,token=getToken();busy.value=true;error.value=""
    try{const r=await confirmGraphIdentity(props.itemId,request.action,request.previewId,request.requestId)
     if(g!==sequence||token!==getToken())return
-    if(r.code===200&&r.data?.result.itemId===props.itemId&&r.data.result.fileId===props.file.fileId&&r.data.result.resourceId===props.file.resourceId&&r.data.isolatedOnly===true&&r.data.physicalWrite===false&&r.data.playbackGrant===false){pending.value=null;emit("completed",r.data.result.status)}
+    if(r.code===200&&r.data?.result.itemId===props.itemId&&(request.action==="directory-rebind"?r.data.result.rows?.some(x=>x.fileId===props.file.fileId&&x.resourceId===props.file.resourceId):r.data.result.fileId===props.file.fileId&&r.data.result.resourceId===props.file.resourceId)&&r.data.isolatedOnly===true&&r.data.physicalWrite===false&&r.data.playbackGrant===false){pending.value=null;emit("completed",r.data.result.status)}
     else if(r.code!==undefined&&r.code<500){pending.value=null;preview.value=null;error.value=tr("identity_unverified")}
     else error.value=tr("unknown_receipt")
    }catch{if(g===sequence)error.value=tr("unknown_receipt")}
@@ -39,11 +39,11 @@ export default defineComponent({name:"ResourceGraphIdentityPanel",props:{itemId:
    <div class="ol-graph-path">{props.file.path}</div><UiAlert type="warning" title={tr("identity_notice")} closable={false}/>
    {error.value&&<UiAlert type="error" title={error.value} closable={false}/>}
    <label>{tr("identity_action")}</label><UiSelect modelValue={action.value} disabled={locked.value} onUpdate:modelValue={(v:string|number|undefined)=>{action.value=v as GraphIdentityAction;reset()}}>
-    <UiSelectOption value="seal" label={tr("identity_seal")}/><UiSelectOption value="rebind" label={tr("identity_rebind")}/>
+    <UiSelectOption value="seal" label={tr("identity_seal")}/><UiSelectOption value="rebind" label={tr("identity_rebind")}/><UiSelectOption value="directory-rebind" label={tr("identity_directory_rebind")}/>
    </UiSelect>
-   {action.value==="rebind"&&<><label>{tr("identity_new_path")}</label><UiInput modelValue={path.value} maxlength={4096} disabled={locked.value} onUpdate:modelValue={(v:string)=>{path.value=v;reset()}}/></>}
-   <UiButton disabled={locked.value||!action.value||action.value==="rebind"&&!path.value.trim()||!!preview.value} onClick={()=>void prepare()}>{tr("identity_preview")}</UiButton>
-   {preview.value&&<section class="ol-graph-facts" data-graph-identity-preview><strong>{tr("review")}</strong><div class="ol-graph-path">{preview.value.oldPath}</div><div class="ol-graph-path">{preview.value.newPath}</div><div class="ol-field-help">{tr("identity_no_move")}</div>
+   {action.value&&action.value!=="seal"&&<><label>{tr(action.value==="directory-rebind"?"identity_new_directory":"identity_new_path")}</label><UiInput modelValue={path.value} maxlength={4096} disabled={locked.value} onUpdate:modelValue={(v:string)=>{path.value=v;reset()}}/></>}
+   <UiButton disabled={locked.value||!action.value||action.value!=="seal"&&!path.value.trim()||!!preview.value} onClick={()=>void prepare()}>{tr("identity_preview")}</UiButton>
+   {preview.value&&<section class="ol-graph-facts" data-graph-identity-preview><strong>{tr("review")}</strong><div class="ol-graph-path">{preview.value.oldPath}</div><div class="ol-graph-path">{preview.value.newPath}</div>{preview.value.rows?.map(row=><div class="ol-graph-facts" key={row.fileId}><span class="ol-graph-path">{row.oldPath}</span><span class="ol-graph-path">{row.newPath}</span></div>)}<div class="ol-field-help">{tr("identity_no_move")}</div>
     <UiButton type="primary" disabled={busy.value||changed.value} loading={busy.value} onClick={()=>void confirm()}>{pending.value?tr("retry_exact"):tr("identity_confirm")}</UiButton></section>}
   </section>
  }
