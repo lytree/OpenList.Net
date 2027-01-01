@@ -7,6 +7,7 @@ import { humanSize } from "~/utils/format"
 import ResourceGraphMembershipDialog from "./ResourceGraphMembershipDialog"
 import ResourceGraphIdentityPanel from "./ResourceGraphIdentityPanel"
 import ResourceGraphOwnershipDialog from "./ResourceGraphOwnershipDialog"
+import ReaderGrantPanel from "./ReaderGrantPanel"
 import PrimaryMetadataPanel from "./PrimaryMetadataPanel"
 import { Delete, Edit } from "~/ui/icons"
 
@@ -32,6 +33,7 @@ export default defineComponent({
     const noticeType = ref<"success" | "warning">("success")
     const busy = ref(false)
     const membershipOpen = ref(false)
+    const readerLocked = ref(false)
     const ownershipDialog = ref<GraphStatus | null>(null)
     const identityFile=ref<GraphFile|null>(null)
     const membershipOperation = ref<GraphMembershipAction>("include")
@@ -39,7 +41,7 @@ export default defineComponent({
     const pending = ref<{ item: number; previewId: string; requestId: string; token: string } | null>(null)
     let sequence = 0
     const available = computed(() => (status.value?.files ?? []).filter(file => !file.resourceId && file.availability === "Available"))
-    const selectionLocked = computed(() => busy.value || membershipOpen.value || ownershipDialog.value !== null || identityFile.value!==null || pending.value !== null || status.value?.enabled !== true)
+    const selectionLocked = computed(() => busy.value || readerLocked.value || membershipOpen.value || ownershipDialog.value !== null || identityFile.value!==null || pending.value !== null || status.value?.enabled !== true)
 
     function openMembership(operation: GraphMembershipAction, link: GraphMembership | null = null) {
       if (selectionLocked.value) return
@@ -47,7 +49,7 @@ export default defineComponent({
     }
     function resetSelection() { fileId.value = 0; selectedUnit.value = ""; preview.value = null }
     async function load() {
-      if (!props.open || pending.value || identityFile.value) return
+      if (!props.open || pending.value || identityFile.value || readerLocked.value) return
       const seq = ++sequence
       const item = props.itemId
       const token = getToken()
@@ -72,6 +74,7 @@ export default defineComponent({
       sequence++
       pending.value = null
       identityFile.value=null
+      readerLocked.value=false
       resetSelection()
       status.value = null
       busy.value = false
@@ -80,7 +83,7 @@ export default defineComponent({
       if (props.open) void load()
     })
     onBeforeUnmount(() => { sequence++ })
-    function close() { if (!busy.value && !pending.value && !membershipOpen.value && !ownershipDialog.value && !identityFile.value) props.onClose() }
+    function close() { if (!busy.value && !pending.value && !membershipOpen.value && !ownershipDialog.value && !identityFile.value && !readerLocked.value) props.onClose() }
     function changeFile(value: string | number | undefined) {
       if (selectionLocked.value) return
       fileId.value = Number(value) || 0
@@ -135,10 +138,10 @@ export default defineComponent({
       finally { if (seq === sequence) busy.value = false }
     }
 
-    return () => <><UiDialog open={props.open} dismissible={!busy.value && !pending.value && !identityFile.value} closeOnEscape={!busy.value && !pending.value && !identityFile.value} onOpenChange={(open: boolean) => { if (!open) close() }}>
+    return () => <><UiDialog open={props.open} dismissible={!busy.value && !pending.value && !identityFile.value && !readerLocked.value} closeOnEscape={!busy.value && !pending.value && !identityFile.value && !readerLocked.value} onOpenChange={(open: boolean) => { if (!open) close() }}>
       <UiDialogPortal>
         <UiDialogBackdrop />
-        <UiDialogPopup class="ol-resource-graph-dialog" closable={!busy.value && !pending.value && !identityFile.value}>
+        <UiDialogPopup class="ol-resource-graph-dialog" closable={!busy.value && !pending.value && !identityFile.value && !readerLocked.value}>
           <UiDialogHeader><UiDialogTitle>{tr("title")}</UiDialogTitle></UiDialogHeader>
           <UiDialogBody>
             <div class="ol-dialog-stack">
@@ -168,6 +171,7 @@ export default defineComponent({
                     </div>}
                 </div>)}
               </section>}
+              {status.value?.readerGrantsEnabled===true && <ReaderGrantPanel status={status.value} onLockChanged={(v:boolean)=>{readerLocked.value=v}}/>}
               {status.value?.primaryLibraryId && <PrimaryMetadataPanel libraryId={status.value.primaryLibraryId} itemId={props.itemId} files={status.value.files??[]}/>}
               {(status.value?.files ?? []).map(file => <div key={file.fileId} class="ol-graph-source">
                 <div class="ol-graph-path"><strong>{file.path}</strong><div class="ol-field-help">{humanSize(file.size)} · #{file.fileId} · {tr("availability_" + file.availability.toLowerCase())}</div></div>
@@ -197,11 +201,11 @@ export default defineComponent({
             </div>
           </UiDialogBody>
           <UiDialogFooter>
-            <UiButton disabled={busy.value || pending.value !== null||!!identityFile.value} onClick={close}>{t("global.close")}</UiButton>
-            {!pending.value && <UiButton disabled={busy.value||!!identityFile.value} onClick={() => void load()}>{tr("refresh")}</UiButton>}
-            {status.value?.enabled && status.value.ownershipRevision != null && !pending.value && <UiButton disabled={busy.value||!!identityFile.value} onClick={()=>openMembership("include")}>{tr("include_library")}</UiButton>}
-            {status.value?.transferEnabled && !pending.value && (status.value.memberships ?? []).some(x => x.status === "included" && !x.reason && x.libraryId !== status.value?.primaryLibraryId && (status.value?.legacyLibraryId === status.value?.primaryLibraryId || x.libraryId === status.value?.legacyLibraryId)) && <UiButton disabled={busy.value || membershipOpen.value || !!ownershipDialog.value||!!identityFile.value} onClick={()=>{notice.value="";error.value="";ownershipDialog.value=status.value}}>{tr("transfer_shadow_owner")}</UiButton>}
-            {preview.value && <UiButton type="primary" loading={busy.value} disabled={busy.value}
+            <UiButton disabled={busy.value || pending.value !== null||!!identityFile.value||readerLocked.value} onClick={close}>{t("global.close")}</UiButton>
+            {!pending.value && <UiButton disabled={busy.value||!!identityFile.value||readerLocked.value} onClick={() => void load()}>{tr("refresh")}</UiButton>}
+            {status.value?.enabled && status.value.ownershipRevision != null && !pending.value && <UiButton disabled={busy.value||!!identityFile.value||readerLocked.value} onClick={()=>openMembership("include")}>{tr("include_library")}</UiButton>}
+            {status.value?.transferEnabled && !pending.value && (status.value.memberships ?? []).some(x => x.status === "included" && !x.reason && x.libraryId !== status.value?.primaryLibraryId && (status.value?.legacyLibraryId === status.value?.primaryLibraryId || x.libraryId === status.value?.legacyLibraryId)) && <UiButton disabled={busy.value || membershipOpen.value || !!ownershipDialog.value||!!identityFile.value||readerLocked.value} onClick={()=>{notice.value="";error.value="";ownershipDialog.value=status.value}}>{tr("transfer_shadow_owner")}</UiButton>}
+            {preview.value && <UiButton type="primary" loading={busy.value} disabled={busy.value||readerLocked.value}
               onClick={() => void confirm()}>{pending.value && !busy.value ? tr("retry_exact") : tr("confirm")}</UiButton>}
           </UiDialogFooter>
         </UiDialogPopup>

@@ -20,12 +20,40 @@ internal static class MediaGraphGrantEndpoints
         var grants=group.MapGroup("/manage/resource-graph/reader-grants").WithMetadata(new DisableCorsAttribute()).RequireAuthorization("admin");
         grants.MapPost("",WriteAsync);
         grants.MapGet("",ReadAsync);
+        grants.MapGet("/works",ReadWorksAsync);
     }
 
     private static bool Enabled(HttpContext http)=>http.RequestServices.GetRequiredService<MediaGraphConsumerRuntime>().IsolatedEnabled &&
         ContentPlaybackGrantEndpoints.Local(http);
     private static async Task<bool> IsGrantAdminAsync(HttpContext http,OpenListDbContext db)
         => (await ContentPlaybackGrantEndpoints.AuthenticatedAsync(http,db))?.Actor.Id==http.RequestServices.GetRequiredService<MediaGraphConsumerRuntime>().GrantAdminUserId;
+    internal static async Task<bool> CanManageAsync(HttpContext http,OpenListDbContext db)
+        => Enabled(http) && await IsGrantAdminAsync(http,db);
+
+    private static async Task<Resp<object>> ReadWorksAsync(HttpContext http,OpenListDbContext db,long? afterId=null)
+    {
+        http.Response.Headers.CacheControl="no-store";
+        if(!await CanManageAsync(http,db)||!OperatingSystem.IsWindows()||
+            !http.RequestServices.GetRequiredService<ResourceGraphRuntime>().IsolatedEnabled)
+            return Resp<object>.Fail("not available",403);
+        if(afterId is <0)return Resp<object>.Fail("invalid cursor",400);
+        var ct=http.RequestAborted;
+        // This is a management-only locator, never a consumer grant. No paths,
+        // sources, accounts, protected works or unconfirmed items leave it.
+        var rows=await (from work in db.Set<MediaWorkOwnership>().AsNoTracking()
+            join item in db.MediaItems.AsNoTracking() on work.ItemId equals item.Id
+            where !work.Archived && work.PrimaryLibraryId==item.LibraryId && item.Id>(afterId??0) &&
+              item.SourceRootDraftId==null &&
+              db.MediaLibraries.Any(l=>l.Id==item.LibraryId) &&
+              !db.MediaContentPublications.Any(x=>x.LibraryId==item.LibraryId) &&
+              !db.MediaContentPublicationStates.Any(x=>x.LibraryId==item.LibraryId) &&
+              !db.MediaContentPublicationHistories.Any(x=>x.LibraryId==item.LibraryId) &&
+              !db.MediaContentDrafts.Any(x=>x.LibraryId==item.LibraryId)
+            orderby item.Id
+            select new {itemId=item.Id,title=item.Title}).Take(101).ToListAsync(ct);
+        return Resp<object>.Ok(new {works=rows.Take(100),nextAfterId=rows.Count>100?(long?)rows[99].itemId:null});
+    }
+
     private static async Task<Resp<object>> ReadAsync(HttpContext http,OpenListDbContext db,long libraryId)
     {
         http.Response.Headers.CacheControl="no-store";

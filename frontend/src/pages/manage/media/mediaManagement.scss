@@ -289,6 +289,7 @@
    outside the scrolling body so applying a visible candidate is never covered. */
 .ol-resource-graph-dialog {
   --ui-dialog-width: min(680px, calc(100vw - 24px));
+  max-width: min(680px, calc(100vw - 24px));
   width: 100%;
   overflow: hidden;
   > .ui-dialog__header, > .ui-dialog__footer {
@@ -367,4 +368,15 @@
   .ol-resource-intake .ol-graph-membership-row { display:grid;grid-template-columns:minmax(0,1fr);gap:4px; }
   .ol-resource-intake .ol-graph-membership-row > .ol-field-help { padding-left:24px; }
   .ol-resource-intake .ol-intake-grid > section > .ui-button { justify-self:stretch; }
+}
+/* Keep every existing and grant-management action reachable in the compact dialog. */
+.ol-resource-graph-dialog { overflow: hidden; }
+.ol-resource-graph-dialog > .ui-dialog__header, .ol-resource-graph-dialog > .ui-dialog__footer { flex-shrink: 0; }
+.ol-resource-graph-dialog > .ui-dialog__body { min-height: 0; flex: 1 1 auto; overflow-y: auto; overflow-x: hidden; }
+.ol-resource-graph-dialog .ui-dialog__footer { flex-wrap: wrap; gap: 6px; }
+.ol-resource-graph-dialog [data-reader-grants] .ol-graph-path { min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 600px) {
+  .ol-resource-graph-dialog [data-reader-grants] .ol-graph-membership-row { flex-wrap: wrap; }
+  .ol-resource-graph-dialog [data-reader-grants] .ol-graph-path { flex-basis: 100%; }
+  .ol-resource-graph-dialog [data-reader-grants] .ol-graph-membership-actions { margin-inline-start: auto; }
 }

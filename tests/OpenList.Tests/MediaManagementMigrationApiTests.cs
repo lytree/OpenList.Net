@@ -313,10 +313,10 @@ public class MediaManagementMigrationApiTests
                 .Select(method => (Path: "/" + (route.RoutePattern.RawText ?? "").TrimStart('/'), Method: method, Route: route)))
             .ToArray();
         var canonical = endpoints.Where(e => e.Path.StartsWith("/api/media/manage/", StringComparison.Ordinal)).ToArray();
-        // 200 administrator routes (including 23 gated resource graph/intake, 10 primary metadata endpoints and 2 reader grant actions); optional protocol registration adds two deliberately account-scoped pairing actions. Runtime protected playback gates stay disabled.
+        // 201 administrator routes (including 23 gated resource graph/intake, 10 primary metadata endpoints and 3 reader grant actions); optional protocol registration adds two deliberately account-scoped pairing actions. Runtime protected playback gates stay disabled.
         const string pairing = "/api/media/manage/client/jellyfin/protected/pair/";
         var consumerPairing = canonical.Where(e => e.Path.StartsWith(pairing, StringComparison.Ordinal)).ToArray();
-        await Assert.That(canonical.Length).IsEqualTo(jellyfinRegistered ? 202 : 200);
+        await Assert.That(canonical.Length).IsEqualTo(jellyfinRegistered ? 203 : 201);
         await Assert.That(consumerPairing.Length).IsEqualTo(jellyfinRegistered ? 2 : 0);
         const string graph = "/api/media/manage/works/{id:long}/resource-graph";
         const string intake = "/api/media/manage/resource-intake";
@@ -353,7 +353,7 @@ public class MediaManagementMigrationApiTests
             ("/api/media/manage/works/{id:long}/sync/target", "POST"),
             ("/api/media/manage/sync/{id:guid}/resolve", "POST"),
         };
-        var readerGrantRoutes = new (string Path, string Method)[] { ("/api/media/manage/resource-graph/reader-grants/", "GET"), ("/api/media/manage/resource-graph/reader-grants/", "POST") };
+        var readerGrantRoutes = new (string Path, string Method)[] { ("/api/media/manage/resource-graph/reader-grants/", "GET"), ("/api/media/manage/resource-graph/reader-grants/", "POST"), ("/api/media/manage/resource-graph/reader-grants/works", "GET") };
         foreach (var expected in primaryRoutes.Concat(readerGrantRoutes))
             await Assert.That(canonical.Count(e => e.Path == expected.Path && e.Method == expected.Method)).IsEqualTo(1);
         if (jellyfinRegistered)

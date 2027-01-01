@@ -77,6 +77,72 @@ public sealed class ResourceGraphManagementApiTests
     }
 
     [Test]
+    public async Task Reader_Grant_Admin_UI_Configures_All_Four_Explicit_Scopes_And_Revokes_Source()
+    {
+        if(!OperatingSystem.IsWindows())return;
+        await using var factory=new TestWebAppFactory(false,s=>
+        {
+            s.Replace(ServiceDescriptor.Singleton(new ResourceGraphRuntime(true)));
+            s.Replace(ServiceDescriptor.Singleton(new MediaGraphConsumerRuntime(true,1)));
+            s.AddSingleton(new GlobalTokenEpoch(null));
+        });
+        factory.UseKestrel(k=>k.Listen(IPAddress.Loopback,0));
+        using var admin=factory.CreateClient();using var reader=factory.CreateClient();
+        var ids=await SeedAsync(factory);
+        long readerId;
+        using(var scope=factory.Services.CreateScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            var person=new User{Username="grant-reader-qa",PasswordHash=UserService.HashPassword("grant-reader-qa"),CreatedAt=DateTimeOffset.UtcNow,UpdatedAt=DateTimeOffset.UtcNow};
+            db.Users.Add(person);await db.SaveChangesAsync();readerId=person.Id;
+        }
+        await Login(admin);
+        var login=await Api(reader,"auth/login",new{username="grant-reader-qa",password="grant-reader-qa"});
+        reader.DefaultRequestHeaders.TryAddWithoutValidation("Authorization",login.GetProperty("data").GetProperty("token").GetString());
+        var path=$"media/manage/works/{ids.ItemId}/resource-graph";
+        var preview=await Api(admin,path+"/association/preview",new{fileId=ids.One});
+        var association=await Api(admin,path+"/association/confirm",new{previewId=preview.GetProperty("data").GetProperty("previewId").GetGuid(),requestId=Guid.NewGuid()});
+        await Assert.That(association.GetProperty("code").GetInt32()).IsEqualTo(200);
+        var unit=association.GetProperty("data").GetProperty("unitId").GetGuid();
+        var inclusion=await Api(admin,path+"/memberships/preview",new{libraryId=ids.TargetA,fileIds=new[]{ids.One}});
+        await Assert.That((await Api(admin,path+"/memberships/confirm",new{previewId=inclusion.GetProperty("data").GetProperty("previewId").GetGuid(),requestId=Guid.NewGuid()})).GetProperty("code").GetInt32()).IsEqualTo(200);
+        var graph=await Api(admin,path);
+        await Assert.That(graph.GetProperty("data").GetProperty("readerGrantsEnabled").GetBoolean()).IsTrue();
+        var works=await Api(admin,"media/manage/resource-graph/reader-grants/works");
+        await Assert.That(works.GetProperty("data").GetProperty("works").EnumerateArray().Single().GetProperty("itemId").GetInt64()).IsEqualTo(ids.ItemId);
+        await Assert.That((await Api(admin,$"media/items/{ids.ItemId}?library_id={ids.TargetA}")).GetProperty("code").GetInt32()).IsEqualTo(404);
+        using(var forbidden=await reader.GetAsync("/api/media/manage/resource-graph/reader-grants?libraryId="+ids.TargetA))
+            await Assert.That(forbidden.StatusCode).IsEqualTo(HttpStatusCode.Forbidden);
+        await Assert.That((await Api(reader,$"media/items/{ids.ItemId}?library_id={ids.TargetA}")).GetProperty("code").GetInt32()).IsEqualTo(404);
+        var script=Environment.GetEnvironmentVariable("OPENLIST_GRAPH_GRANT_UI_EDGE_SCRIPT");
+        if(string.IsNullOrWhiteSpace(script))return;
+        var unitRow=graph.GetProperty("data").GetProperty("units").EnumerateArray().Single(x=>x.GetProperty("unitId").GetGuid()==unit);
+        var label=unitRow.TryGetProperty("versionLabel",out var val)&&!string.IsNullOrWhiteSpace(val.GetString())?val.GetString()!:unit.ToString();
+        var psi=new System.Diagnostics.ProcessStartInfo("node"){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true,WorkingDirectory=Path.GetDirectoryName(script)!};
+        foreach(var arg in new[]{script,admin.BaseAddress!.GetLeftPart(UriPartial.Authority),ids.ItemId.ToString(),ids.TargetA.ToString(),readerId.ToString(),label,ids.One.ToString()})psi.ArgumentList.Add(arg);
+        var token=admin.DefaultRequestHeaders.GetValues("Authorization").Single();psi.Environment["OPENLIST_GRAPH_GRANT_UI_TOKEN"]=token;
+        using var process=System.Diagnostics.Process.Start(psi)??throw new InvalidOperationException("Edge runner unavailable");
+        var stdout=process.StandardOutput.ReadToEndAsync();var stderr=process.StandardError.ReadToEndAsync();
+        using var timeout=new CancellationTokenSource(TimeSpan.FromMinutes(3));
+        try{await process.WaitForExitAsync(timeout.Token);}catch(OperationCanceledException){process.Kill(entireProcessTree:true);throw;}
+        var output=(await stdout).Replace(token,"[synthetic token redacted]");Console.WriteLine(output);
+        if(process.ExitCode!=0)throw new InvalidOperationException((await stderr).Replace(token,"[synthetic token redacted]"));
+        await Assert.That(output.Contains("PASS no runtime errors 390 dark")).IsTrue();
+        using(var scope=factory.Services.CreateScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            var grants=await db.Set<MediaGraphConsumerGrant>().AsNoTracking().ToListAsync();
+            await Assert.That(grants.Count).IsEqualTo(4);
+            await Assert.That(grants.All(x=>x.UserId==readerId&&x.LibraryId==ids.TargetA)).IsTrue();
+            var source=grants.Single(x=>x.FileId==ids.One);
+            await Assert.That(source.Allowed).IsFalse();
+            await Assert.That(source.Revision).IsEqualTo(2L);
+        }
+        var visible=await Api(reader,$"media/items/{ids.ItemId}/files?library_id={ids.TargetA}");
+        await Assert.That(visible.GetProperty("data").GetArrayLength()).IsEqualTo(0);
+    }
+
+    [Test]
     public async Task Explicit_Consumer_Grants_Scope_Real_Readers_And_Share_Only_Confirmed_Unit_Progress()
     {
         if(!OperatingSystem.IsWindows())return;
@@ -252,6 +318,8 @@ public sealed class ResourceGraphManagementApiTests
         await Login(admin);
         var status = (await Api(admin, path)).GetProperty("data");
         await Assert.That(status.GetProperty("enabled").GetBoolean()).IsFalse();
+        await Assert.That(status.GetProperty("readerGrantsEnabled").GetBoolean()).IsFalse();
+        await Assert.That((await Api(admin,"media/manage/resource-graph/reader-grants/works")).GetProperty("code").GetInt32()).IsEqualTo(403);
         await Assert.That((await Api(admin, "media/manage/resource-intake/status")).GetProperty("data").GetProperty("enabled").GetBoolean()).IsFalse();
         await Assert.That((await Api(admin, $"media/manage/resource-intake/libraries/{ids.LibraryId}/preview", new { origin="scan_preview" })).GetProperty("code").GetInt32()).IsEqualTo(403);
         await Assert.That(status.GetProperty("transferEnabled").GetBoolean()).IsFalse();

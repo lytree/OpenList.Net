@@ -117,6 +117,7 @@ internal static partial class ResourceGraphManagementEndpoints
         return Success(new { itemId = id, title = item.Title, enabled = ready,
             reason = divergence ? "resource_graph_consumer_migration_pending" : ownerChanged ? "resource_graph_owner_changed" : ready ? null : "resource_graph_writes_closed", visibility = "shadow_only",
             legacyLibraryId = item.LibraryId, legacyLibraryName = library.Name, primaryLibraryId = primaryId, transferEnabled = transferReady, consumerStatus = primaryId == item.LibraryId ? "legacy_authority" : "shadow_only_not_migrated",
+            readerGrantsEnabled=ready && await MediaGraphGrantEndpoints.CanManageAsync(http,db),
             identityEnabled=ready, primaryLibraryName = primary?.Name, ownershipRevision = ownership?.Revision, ownershipArchived = ownership?.Archived ?? false,
             memberships = membershipRows,
 

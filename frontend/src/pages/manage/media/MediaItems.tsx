@@ -60,6 +60,7 @@ import { t } from "~/i18n"
 import { formatDuration, humanSize } from "~/utils/format"
 import OrganizePreviewDialog from "./OrganizePreviewDialog"
 import ResourceGraphDialog from "./ResourceGraphDialog"
+import ReaderGrantWorkPicker from "./ReaderGrantWorkPicker"
 import { useIsPhone } from "~/composables/useIsPhone"
 import { stageMediaManagement, clearMediaManagement } from "~/composables/mediaManagementIntent"
 import "./mediaManagement.scss"
@@ -380,7 +381,7 @@ export default defineComponent({
       finally{if(!disposed&&ticket===fileSeq)filesLoading.value=false}
     }
 
-    const graphItem = ref<MediaItem | null>(null)
+    const graphItem = ref<{id:number} | null>(null)
     function openGraph(item: MediaItem) {
       if (!loading.value && !pageLocked.value) graphItem.value = item
     }
@@ -648,6 +649,7 @@ export default defineComponent({
         <div class="ol-manage-toolbar">
           <div><h2 class="ol-manage-h2">{t("media.items.title")}</h2><p class="ol-field-help">{tr("description")}</p></div>
           <div class="ol-manage-actions">
+            <ReaderGrantWorkPicker disabled={pageLocked.value||loading.value} onOpenWork={(id:number)=>{if(!pageLocked.value&&!loading.value)graphItem.value={id}}}/>
             <UiButton size="small" onClick={() => router.push("/@manage/media")}>
               <UiIcon style={{ marginRight: "4px" }}>
                 <ArrowLeft />

@@ -22,6 +22,7 @@ export interface GraphStatus {
   legacyLibraryName?: string
   transferEnabled?: boolean
   identityEnabled?: boolean
+  readerGrantsEnabled?: boolean
   consumerStatus?: "legacy_authority" | "shadow_only_not_migrated"
   primaryLibraryId?: number | null
   primaryLibraryName?: string
