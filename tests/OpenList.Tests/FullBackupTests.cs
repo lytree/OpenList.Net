@@ -734,7 +734,7 @@ public sealed class FullBackupTests
         });
     }
 
-    private static byte[] RewriteTableRows(byte[] archive, string table, byte[] rows, long rowCount)
+    internal static byte[] RewriteTableRows(byte[] archive, string table, byte[] rows, long rowCount)
     {
         using var zip = new ZipArchive(new MemoryStream(archive), ZipArchiveMode.Read);
         var manifest = JsonSerializer.Deserialize<BackupManifest>(
@@ -751,7 +751,7 @@ public sealed class FullBackupTests
         });
     }
 
-    private static string FindManifestEntry(byte[] archive, string table)
+    internal static string FindManifestEntry(byte[] archive, string table)
     {
         using var zip = new ZipArchive(new MemoryStream(archive), ZipArchiveMode.Read);
         var manifest = JsonSerializer.Deserialize<BackupManifest>(
@@ -759,7 +759,7 @@ public sealed class FullBackupTests
         return manifest.Tables.Single(t => t.Name == table).Entry;
     }
 
-    private static byte[] ReadZipEntry(byte[] archive, string name)
+    internal static byte[] ReadZipEntry(byte[] archive, string name)
     {
         using var zip = new ZipArchive(new MemoryStream(archive), ZipArchiveMode.Read);
         using var ms = new MemoryStream();

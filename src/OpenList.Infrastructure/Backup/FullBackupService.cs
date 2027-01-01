@@ -309,7 +309,10 @@ public sealed class FullBackupService
         if (usernameColumn is null) AddBlocker("username_missing", "The users table has no Username column.");
         if (usersSchema.PrimaryKey.Count != 1) AddBlocker("users_primary_key", "The users table must have exactly one primary key.");
         var budget = new DecompressedBudget();
-        foreach (var table in manifest.Tables)
+        // Decode works first; retain only standalone IDs, not every historical
+        // file or ordinary work. An orphan ordinary ItemId remains legal.
+        var standaloneItems = new HashSet<long>();
+        foreach (var table in manifest.Tables.OrderBy(t => BackupSchema.ShortName(t.Name).Equals("media_items", StringComparison.OrdinalIgnoreCase) ? 0 : 1))
         {
             try
             {
@@ -318,6 +321,11 @@ public sealed class FullBackupService
                 await foreach (var row in ReadRowsAsync(archive, descriptor, table, schema, key, budget, ct))
                 {
                     count++;
+                    var shortName=BackupSchema.ShortName(table.Name);
+                    if(shortName.Equals("media_items",StringComparison.OrdinalIgnoreCase)&&row.GetValueOrDefault("WorkOrigin") is (int)MediaWorkOrigin.Standalone)
+                        standaloneItems.Add(Convert.ToInt64(GetRowValue(row,"Id"),System.Globalization.CultureInfo.InvariantCulture));
+                    if(shortName.Equals("media_files",StringComparison.OrdinalIgnoreCase)&&standaloneItems.Contains(Convert.ToInt64(GetRowValue(row,"ItemId"),System.Globalization.CultureInfo.InvariantCulture)))
+                        throw new BackupException("Standalone work cannot have associated files.");
                     if (BackupSchema.ShortName(table.Name).Equals("users", StringComparison.OrdinalIgnoreCase))
                     {
                         var id = Convert.ToInt64(GetRowValue(row, table.PrimaryKey[0]), System.Globalization.CultureInfo.InvariantCulture);
@@ -583,13 +591,14 @@ public sealed class FullBackupService
                 var column = schema.Columns.Single(c => c.Name == columnName);
                 row[columnName] = BackupSchema.DecodeValue(column, value);
             }
-            // The current migration permits only directory-origin media works.
+            // Exact path shape applies to both origin kinds.
             // Check the decoded row both in preview and actual restore; never infer
             // a missing origin/path or defer an invalid archive to destructive DML.
             if (BackupSchema.ShortName(manifest.Name).Equals("media_items", StringComparison.OrdinalIgnoreCase) &&
-                (row.GetValueOrDefault("WorkOrigin") is not int origin || origin != (int)MediaWorkOrigin.Directory ||
-                 row.GetValueOrDefault("DirectoryPath") is not string))
-                throw new BackupException("Directory-only media work origin is not supported by this backup.");
+                (row.GetValueOrDefault("WorkOrigin") is not int origin ||
+                  !((origin==(int)MediaWorkOrigin.Directory && row.GetValueOrDefault("DirectoryPath") is string) ||
+                    (origin==(int)MediaWorkOrigin.Standalone && row.GetValueOrDefault("DirectoryPath") is null or DBNull))))
+                throw new BackupException("Media work origin/path shape is invalid.");
             var identity = EncodeKey(manifest.PrimaryKey.Select(k => row.GetValueOrDefault(k)));
             if (!seen.Add(identity)) throw new BackupException($"Duplicate primary key in {manifest.Name}: {identity}");
             for (var i = 0; i < schema.UniqueIndexes.Count; i++)

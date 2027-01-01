@@ -83,7 +83,7 @@ public sealed class StandaloneWorkOriginFoundationTests
             await Assert.That(later.Id>items.Max(i=>i.Id)&&later.WorkOrigin==MediaWorkOrigin.Directory).IsTrue();
             await Reject(db,$"""UPDATE "x_media_items" SET "WorkOrigin"=1 WHERE "Id"={later.Id};""",pg,"23514");
             await Reject(db,$"""UPDATE "x_media_items" SET "WorkOrigin"=99 WHERE "Id"={later.Id};""",pg,"23514");
-            await Reject(db,$"""UPDATE "x_media_items" SET "DirectoryPath"=NULL WHERE "Id"={later.Id};""",pg,"23502");
+            await Reject(db,$"""UPDATE "x_media_items" SET "DirectoryPath"=NULL WHERE "Id"={later.Id};""",pg,"23514");
             await Reject(db,$"""UPDATE "x_media_items" SET "DirectoryPath"={"/synthetic/rehearsal/regular"} WHERE "Id"={later.Id};""",pg,"23505");
             await Assert.That(await db.MediaItems.IgnoreQueryFilters().CountAsync(i=>i.WorkOrigin!=MediaWorkOrigin.Directory)).IsEqualTo(0);
             await Assert.That(await db.MediaItems.CountAsync(i=>i.DirectoryPath=="/synthetic/rehearsal/later")).IsEqualTo(1);
@@ -168,7 +168,7 @@ public sealed class StandaloneWorkOriginFoundationTests
             var conn=db.Database.GetDbConnection();await conn.OpenAsync();
             await Assert.That((await Columns(conn,pg)).Count(c=>c=="WorkOrigin")).IsEqualTo(1);
             await AssertIntegrity(conn,pg);
-            Evidence(pg,"ensurecreated","PASS current model EnsureCreated and actual adoption of complete directory-only shape; no duplicate column.\n");
+            Evidence(pg,"ensurecreated","PASS current model EnsureCreated and actual adoption of nullable shape/guards; all existing rows remain directory-origin; no duplicate column.\n");
         });
     }
 
@@ -204,14 +204,14 @@ public sealed class StandaloneWorkOriginFoundationTests
             foreach(var row in original)await Assert.That(await Digest(conn,"SELECT * FROM "+Quote(row.Key)+";",true)).IsEqualTo(row.Value);
             await Assert.That(await db.MediaItems.IgnoreQueryFilters().CountAsync(i=>i.WorkOrigin==MediaWorkOrigin.Directory)).IsEqualTo(3);
             await AssertIntegrity(conn,pg);
-            Evidence(pg,"up-down-up","PASS real additive versioned up/down/up, full original 3 rows, 11 dependencies, existing indexes and FKs retained; no table rebuild.\n");
+            Evidence(pg,"up-down-up","PASS real additive versioned up/down/up, full original 3 rows, 11 dependencies, existing indexes and FKs retained through registered shape rebuild.\n");
         });
     }
 
     private static async Task ExpectGuardReject(Func<Task> action)
     {
         try {await action();}
-        catch(InvalidOperationException ex) when(ex.Message.Contains("Directory-only media work origin schema is not proven",StringComparison.Ordinal)){return;}
+        catch(InvalidOperationException ex) when((ex.Message.Contains("Directory-only media work origin schema is not proven",StringComparison.Ordinal)||ex.Message.Contains("Standalone work schema or no-file integrity guards are not proven",StringComparison.Ordinal))){return;}
         throw new InvalidOperationException("invalid origin/schema guard unexpectedly accepted");
     }
     private static async Task MigrateBeforeOrigin(OpenListDbContext db)

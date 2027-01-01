@@ -1940,7 +1940,6 @@ namespace OpenList.Migrations.Postgres.Migrations
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<string>("DirectoryPath")
-                        .IsRequired()
                         .HasColumnType("text")
                         .HasJsonPropertyName("directory_path");
 
@@ -2060,7 +2059,7 @@ namespace OpenList.Migrations.Postgres.Migrations
 
                     b.ToTable("x_media_items", null, t =>
                         {
-                            t.HasCheckConstraint("CK_media_items_work_origin_directory_only", "\"WorkOrigin\" = 0");
+                            t.HasCheckConstraint("CK_x_media_items_work_origin_path", "(\"WorkOrigin\" = 0 AND \"DirectoryPath\" IS NOT NULL) OR (\"WorkOrigin\" = 1 AND \"DirectoryPath\" IS NULL)");
                         });
                 });
 

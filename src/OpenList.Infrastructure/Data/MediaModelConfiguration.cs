@@ -327,7 +327,7 @@ internal static class MediaModelConfiguration
         });
         b.Entity<MediaItem>(e =>
         {
-            e.ToTable(prefix + "media_items", t => t.HasCheckConstraint("CK_media_items_work_origin_directory_only", "\"WorkOrigin\" = 0"));
+            e.ToTable(prefix + "media_items", t => t.HasCheckConstraint("CK_x_media_items_work_origin_path", """("WorkOrigin" = 0 AND "DirectoryPath" IS NOT NULL) OR ("WorkOrigin" = 1 AND "DirectoryPath" IS NULL)"""));
             e.HasKey(i => i.Id);
             e.Property(i => i.WorkOrigin).HasDefaultValue(MediaWorkOrigin.Directory);
             e.HasIndex(i => i.SourceRootDraftId);

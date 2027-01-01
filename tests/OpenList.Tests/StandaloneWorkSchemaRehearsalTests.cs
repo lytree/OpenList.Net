@@ -19,8 +19,8 @@ using OpenList.Media.Domain;
 namespace OpenList.Tests;
 
 /// <summary>
-/// TEST ONLY: builds an isolated hypothetical target snapshot from the exact provider
-/// snapshot. It does not register an EF migration, alter production models, or open a
+/// TEST ONLY: replays the isolated shape-only provider DDL from the historic DIRECTORY snapshot to the now registered nullable provider
+/// snapshot. It does not open a production database or a
 /// server. The SQLite DB is a newly created synthetic temporary local file.
 /// </summary>
 [NotInParallel("WebIntegration")]
@@ -38,27 +38,6 @@ public sealed class StandaloneWorkSchemaRehearsalTests
         "x_resource_graph_receipts"
     ];
 
-    private sealed class ProposedSnapshot(ModelSnapshot original) : ModelSnapshot
-    {
-        protected override void BuildModel(ModelBuilder builder)
-        {
-            var build = original.GetType().GetMethod("BuildModel", BindingFlags.NonPublic | BindingFlags.Instance)
-                ?? throw new InvalidOperationException("provider snapshot BuildModel missing");
-            build.Invoke(original, [builder]);
-            builder.Entity(Item, e =>
-            {
-                e.Property<string>("DirectoryPath").IsRequired(false);
-                // S0-b already reserves WorkOrigin=0. This remains a TEST-ONLY
-                // hypothetical next-stage relaxation, never a registered migration.
-                e.Metadata.RemoveCheckConstraint("CK_media_items_work_origin_directory_only");
-                e.ToTable(Table, t =>
-                {
-                    t.HasCheckConstraint(Constraint,Rule);
-                });
-            });
-        }
-    }
-
     private static OpenListDbContext Sqlite(string file, string history = "__EFMigrationsHistory")
         => new(new DbContextOptionsBuilder<OpenListDbContext>().UseSqlite(
             new SqliteConnectionStringBuilder { DataSource = file, ForeignKeys = true }.ConnectionString,
@@ -75,16 +54,17 @@ public sealed class StandaloneWorkSchemaRehearsalTests
     private static (IReadOnlyList<MigrationOperation> Operations, IReadOnlyList<MigrationCommand> Commands)
         Generate(OpenListDbContext db)
     {
-        var original=db.GetService<IMigrationsAssembly>().ModelSnapshot
-            ?? throw new InvalidOperationException("exact provider snapshot missing");
+        var assembly=db.GetService<IMigrationsAssembly>();
+        var prior=assembly.Migrations.Single(m=>m.Key.EndsWith("_DirectoryOnlyWorkOrigin",StringComparison.Ordinal));
+        var oldSnapshot=assembly.CreateMigration(prior.Value,db.Database.ProviderName!).TargetModel;
+        var latestSnapshot=assembly.ModelSnapshot??throw new InvalidOperationException("provider snapshot missing");
         var initialize=db.GetService<IModelRuntimeInitializer>();
-        var oldModel=initialize.Initialize(original.Model,designTime:true);
-        var target=initialize.Initialize(new ProposedSnapshot(original).Model,designTime:true);
+        var oldModel=initialize.Initialize(oldSnapshot,designTime:true);
+        var target=initialize.Initialize(latestSnapshot.Model,designTime:true);
         var modelDiffer=db.GetService<IMigrationsModelDiffer>();
         var actual=db.GetService<IDesignTimeModel>().Model;
-        var baseline=modelDiffer.GetDifferences(oldModel.GetRelationalModel(),actual.GetRelationalModel());
-        if(baseline.Count!=0)throw new InvalidOperationException("exact old snapshot differs from current runtime design: "+
-            string.Join(",",baseline.Select(o=>o.GetType().Name)));
+        var baseline=modelDiffer.GetDifferences(target.GetRelationalModel(),actual.GetRelationalModel());
+        if(baseline.Count!=0)throw new InvalidOperationException("exact current snapshot differs from runtime: "+string.Join(",",baseline.Select(o=>o.GetType().Name)));
         var ops=modelDiffer.GetDifferences(oldModel.GetRelationalModel(),target.GetRelationalModel());
         if(ops.Count!=3 || ops.OfType<DropCheckConstraintOperation>().SingleOrDefault() is not
             { Table:Table,Name:"CK_media_items_work_origin_directory_only" } ||
@@ -127,7 +107,7 @@ public sealed class StandaloneWorkSchemaRehearsalTests
         try
         {
             await using var db=Sqlite(path);
-            await db.Database.MigrateAsync();
+            await db.GetService<IMigrator>().MigrateAsync(db.Database.GetMigrations().Single(m=>m.EndsWith("_DirectoryOnlyWorkOrigin",StringComparison.Ordinal)));
             var ids=await Seed(db);
             var connection=db.Database.GetDbConnection();
             await connection.OpenAsync();
@@ -192,7 +172,7 @@ public sealed class StandaloneWorkSchemaRehearsalTests
     }
 
     [Test]
-    public async Task Legacy_adopter_stamps_historical_migrations_without_changing_existing_path_column_shape()
+    public async Task Legacy_adopter_applies_registered_nullable_and_guards_after_stamping_historical_migrations()
     {
         var path=Path.Combine(Path.GetTempPath(),"openlist-standalone-adoption-"+Guid.NewGuid().ToString("N")+".db");
         if(File.Exists(path))throw new InvalidOperationException("unexpected existing fixture");
@@ -201,7 +181,7 @@ public sealed class StandaloneWorkSchemaRehearsalTests
             // Exact existing runtime model and alternate historical migration history.
             await using(var legacy=Sqlite(path,"historical_migrations"))
             {
-                await legacy.Database.MigrateAsync();
+                await legacy.GetService<IMigrator>().MigrateAsync(legacy.Database.GetMigrations().Single(m=>m.EndsWith("_DirectoryOnlyWorkOrigin",StringComparison.Ordinal)));
                 await Seed(legacy);
             }
             await using var db=Sqlite(path);
@@ -210,11 +190,12 @@ public sealed class StandaloneWorkSchemaRehearsalTests
             var connection=db.Database.GetDbConnection();
             if(connection.State!=System.Data.ConnectionState.Open)await connection.OpenAsync();
             var cols=await Rows(connection,"PRAGMA table_info('x_media_items');");
-            await Assert.That(cols.Single(r=>r[1]=="DirectoryPath")[3]).IsEqualTo("1");
+            await Assert.That(cols.Single(r=>r[1]=="DirectoryPath")[3]).IsEqualTo("0");
+            await MediaWorkOriginSchema.EnsureStandaloneShapeAsync(db,false,adoptingLegacy:false,default);
             await Assert.That(cols.Single(r=>r[1]=="WorkOrigin")[3]).IsEqualTo("1");
             await Assert.That(await Scalar(connection,"SELECT COUNT(*) FROM x_media_items;")).IsEqualTo(3L);
             await Assert.That((await Rows(connection,"PRAGMA integrity_check;")).Single().Single()).IsEqualTo("ok");
-            var report="LEGACY actual adoption stamps exact existing migrations and preserves the directory-only WorkOrigin schema, including NOT NULL DirectoryPath. Hypothetical nullable/standalone migration is deliberately not registered.\n";
+            var report="LEGACY actual adoption stamps directory-only historical migrations, applies registered nullable/standalone integrity migrations; 3 directory records preserved.\n";
             Evidence("legacy-adoption-result.txt",report);Console.WriteLine(report);
         }
         finally
@@ -304,7 +285,7 @@ public sealed class StandaloneWorkSchemaRehearsalTests
         if(await Scalar(connection,"SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='public';")!=0)
             throw new InvalidOperationException("PostgreSQL rehearsal must start with empty dedicated DB");
         var version=(await Rows(connection,"SHOW server_version;")).Single().Single();
-        await db.Database.MigrateAsync();
+        await db.GetService<IMigrator>().MigrateAsync(db.Database.GetMigrations().Single(m=>m.EndsWith("_DirectoryOnlyWorkOrigin",StringComparison.Ordinal)));
         var ids=await Seed(db,false);
         var oldColumns=(await Rows(connection,"SELECT column_name,is_nullable FROM information_schema.columns WHERE table_schema='public' AND table_name='x_media_items' ORDER BY ordinal_position;"));
         await Assert.That(oldColumns.Single(r=>r[0]=="DirectoryPath")[1]).IsEqualTo("NO");

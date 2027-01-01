@@ -13,8 +13,13 @@ namespace OpenList.Migrations.Sqlite.Migrations
         }
 
         protected override void Down(MigrationBuilder migrationBuilder)
-            // Only the new, always-zero marker is removed. No table rebuild.
-            // A legacy table-level constraint may reject SQLite DROP safely.
-            => migrationBuilder.Sql("""ALTER TABLE "x_media_items" DROP COLUMN "WorkOrigin";""");
+        {
+            // A later nullable shape downgrade can reconstruct the original
+            // strict check as a table constraint, not the original inline form.
+            // Remove both through the provider rebuild; raw DROP COLUMN would
+            // leave the table-level CHECK referencing a removed column.
+            migrationBuilder.DropCheckConstraint("CK_media_items_work_origin_directory_only","x_media_items");
+            migrationBuilder.DropColumn("WorkOrigin","x_media_items");
+        }
     }
 }

@@ -145,7 +145,9 @@ internal static class LegacySchemaAdopter
         // The new additive work-origin column is physical evidence, not merely a
         // migration history entry. Verify it (or add it to a proven legacy table)
         // before recording the provider migrations as applied.
-        await MediaWorkOriginSchema.EnsureDirectoryOnlyAsync(db,isPostgres,adoptingLegacy:true,ct);
+        var nullableWorkShape=await MediaWorkOriginSchema.PathAllowsNullAsync(db,isPostgres,ct);
+        if(nullableWorkShape) await MediaWorkOriginSchema.EnsureStandaloneShapeAsync(db,isPostgres,adoptingLegacy:true,ct);
+        else await MediaWorkOriginSchema.EnsureDirectoryOnlyAsync(db,isPostgres,adoptingLegacy:true,ct);
 
         // 盖章：先确保历史表存在，再逐个写入。
         var history = db.GetService<IHistoryRepository>();
@@ -155,9 +157,17 @@ internal static class LegacySchemaAdopter
         var stamped = 0;
         foreach (var migrationId in db.Database.GetMigrations())
         {
+            if(!nullableWorkShape && MediaWorkOriginSchema.IsStandaloneMigration(migrationId)) continue;
+
             await db.Database.ExecuteSqlRawAsync(
                 history.GetInsertScript(new HistoryRow(migrationId, version)), ct);
             stamped++;
+        }
+
+        if(!nullableWorkShape)
+        {
+            await db.Database.MigrateAsync(ct);
+            await MediaWorkOriginSchema.EnsureStandaloneShapeAsync(db,isPostgres,adoptingLegacy:false,ct);
         }
 
         logger?.LogInformation(

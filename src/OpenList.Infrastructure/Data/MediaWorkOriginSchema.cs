@@ -10,7 +10,7 @@ namespace OpenList.Infrastructure.Data;
 /// missing column to a proven old table; an already recorded/partial schema
 /// must not be repaired silently. No path, identity, membership or ACL changes.
 /// </summary>
-internal static class MediaWorkOriginSchema
+internal static partial class MediaWorkOriginSchema
 {
     internal const string Constraint = "CK_media_items_work_origin_directory_only";
     // The inline CHECK permits SQLite to add the column without rebuilding the
