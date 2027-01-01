@@ -45,3 +45,11 @@ export const resourceIntakeDecisionTargets=(id:number,rowId:number,title="",afte
   http.get<IntakeDecisionTargets>(library(id)+"/queue/"+rowId+"/targets",{params:{title,after}})
 export const resourceIntakeDecisionPreview=(id:number,input:IntakeDecisionInput)=>http.post<IntakeDecisionPreview>(library(id)+"/queue/decision/preview",input)
 export const resourceIntakeDecisionConfirm=(id:number,previewId:string,requestId:string)=>http.post<IntakeDecisionResult>(library(id)+"/queue/decision/confirm",{previewId,requestId})
+export interface PluginLandingStatus { enabled:boolean; targets:{libraryId:number;name:string;root:string}[]; transferEnabled:boolean }
+export interface PluginLandingPreview {previewId:string;expiresAt:string;libraryId:number;taskId:string;artifact:string;size:number;sha256:string;targetPath:string;state:"awaiting_authorization";transfer:false}
+export interface PluginLandingAuthorization {requestId:string;previewId:string;libraryId:number;taskId:string;artifact:string;targetPath:string;state:"authorized_not_transferred";replay:boolean;transfer:false;candidateCreated:false}
+export const pluginLandingStatus=()=>http.get<PluginLandingStatus>("/media/manage/resource-intake/plugin-download/status")
+export const pluginLandingPreview=(libraryId:number,input:{requestId:string;taskId:string;artifact:string;targetDirectory:string})=>
+  http.post<PluginLandingPreview>(library(libraryId)+"/plugin-download/preview",input)
+export const pluginLandingConfirm=(libraryId:number,previewId:string,requestId:string)=>
+  http.post<PluginLandingAuthorization>(library(libraryId)+"/plugin-download/confirm",{previewId,requestId})

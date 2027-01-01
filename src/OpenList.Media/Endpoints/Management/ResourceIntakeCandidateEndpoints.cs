@@ -56,6 +56,7 @@ internal static partial class ResourceGraphManagementEndpoints
         group.MapGet("/libraries/{id:long}/completed-downloads", IntakeCompletedDownloadsAsync);
         group.MapPost("/libraries/{id:long}/preview", IntakeCandidatePreviewAsync);
         group.MapPost("/libraries/{id:long}/review", IntakeCandidateReviewAsync);
+        MapPluginLanding(group);
         MapIntakeQueue(group);
         MapIntakeDecisions(group);
     }

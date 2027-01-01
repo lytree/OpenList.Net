@@ -362,6 +362,55 @@ public sealed class ResourceWorkGraphTests
         }
     }
     [Test]
+    public async Task Plugin_Landing_Authorization_Claims_Are_Atomic_And_Backup_Rollback_Is_Refused()
+    {
+        await using var fixture=await Fixture.CreateAsync();
+        Guid authorization=Guid.NewGuid(),claim=Guid.NewGuid();
+        byte[] before,after;
+        using(var db=fixture.Open())
+        {
+            await db.Database.MigrateAsync(); await DbInitializer.MigrateSchemaAsync(db,db.Database.IsNpgsql(),default);
+            db.Add(new User{Id=1,Username="admin",PasswordHash="synthetic",CreatedAt=Now,UpdatedAt=Now});
+            await db.SaveChangesAsync();
+            using var old=new MemoryStream();
+            await new FullBackupService(db,fixture.Config,new BackupMaintenanceGate()).ExportAsync(old,null);
+            before=old.ToArray();
+            await using(var tx=await db.Database.BeginTransactionAsync())
+            {
+                db.AddRange(
+                    new ResourceGraphReceipt{RequestId=authorization,ActorId=1,Fingerprint=new string('A',64),RecordedAt=Now,
+                        ResultJson="""{"Kind":"plugin-landing-authorized-v1","State":"authorized_not_transferred"}"""},
+                    new ResourceGraphReceipt{RequestId=claim,ActorId=1,Fingerprint=new string('B',64),RecordedAt=Now,
+                        ResultJson="""{"Kind":"plugin-landing-authorized-v1","State":"authorized_not_transferred"}"""});
+                await db.SaveChangesAsync();await tx.CommitAsync();
+            }
+            using var saved=new MemoryStream();
+            await new FullBackupService(db,fixture.Config,new BackupMaintenanceGate()).ExportAsync(saved,null);
+            after=saved.ToArray();
+        }
+        using(var db=fixture.Open())
+        {
+            db.Add(new ResourceGraphReceipt{RequestId=claim,ActorId=1,Fingerprint=new string('C',64),RecordedAt=Now,ResultJson="{}"});
+            await RejectAsync<DbUpdateException>(()=>db.SaveChangesAsync());
+        }
+        using(var db=fixture.Open())
+        {
+            using var prior=new MemoryStream(before,false);
+            await RejectAsync<BackupException>(()=>new FullBackupService(db,fixture.Config,new BackupMaintenanceGate()).RestoreAsync(prior,null,null));
+            await Assert.That(await db.Set<ResourceGraphReceipt>().CountAsync()).IsEqualTo(2);
+            await Assert.That(await db.Set<ResourceIntakeQueueEntry>().CountAsync()).IsEqualTo(0);
+        }
+        await using var imported=await Fixture.CreateAsync();
+        using(var db=imported.Open())
+        {
+            await db.Database.MigrateAsync(); await DbInitializer.MigrateSchemaAsync(db,db.Database.IsNpgsql(),default);using var saved=new MemoryStream(after,false);
+            await new FullBackupService(db,imported.Config,new BackupMaintenanceGate()).RestoreAsync(saved,null,null);
+            await Assert.That(await db.Set<ResourceGraphReceipt>().CountAsync()).IsEqualTo(2);
+            await Assert.That(await db.Set<ResourceIntakeQueueEntry>().CountAsync()).IsEqualTo(0);
+        }
+    }
+
+    [Test]
     public async Task Reader_Grant_Migration_And_Backup_Rejects_Revision_Rollback_And_Disables_Imported_Allow()
     {
         await using var source=await Fixture.CreateAsync();

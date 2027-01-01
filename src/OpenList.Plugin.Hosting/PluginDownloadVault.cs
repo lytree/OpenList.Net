@@ -199,6 +199,65 @@ public sealed class PluginDownloadVault(PluginHostOptions options)
         }
         finally {if(File.Exists(temp))File.Delete(temp);}
     }
+    /// <summary>Returns only a currently verified read handle to the exact retained artifact.
+    /// Never exposes a staging filesystem path to a consumer, nor grants permission to transfer it.</summary>
+    public async Task<FileStream> OpenVerifiedArtifactAsync(PluginDownloadBinding binding,string taskId,
+        DownloadArtifact artifact,CancellationToken ct=default)
+    {
+        Validate(binding);
+        if(!SafeDigest(artifact.Sha256)||artifact.Size is <=0 or >2L*1024*1024*1024||
+            !PluginPackageInspector.TryNormalizeEntryName(artifact.RelativePath,false,out var normalized)||normalized!=artifact.RelativePath)
+            throw PluginErrors.InvalidRequest("Invalid retained artifact.");
+        FileStream? input=null;
+        try
+        {
+            string path;
+            using(Lock())
+            {
+                var receipt=ReadCandidateUnlocked(binding);
+                if(receipt is null||receipt.TaskId!=taskId||receipt.Candidates.Any(c=>!c.Verified||
+                    !SafeDigest(c.Artifact.Sha256)||c.Artifact.Size<0||
+                    !PluginPackageInspector.TryNormalizeEntryName(c.Artifact.RelativePath,false,out var n)||n!=c.Artifact.RelativePath)||
+                    receipt.Candidates.Select(c=>c.Artifact.RelativePath).Distinct(StringComparer.OrdinalIgnoreCase).Count()!=receipt.Candidates.Count||
+                    receipt.Candidates.Count(c=>c.Artifact==artifact)!=1)
+                    throw PluginErrors.Conflict("Retained candidate receipt is not verified.");
+                // The encrypted original request must still exist and match the immutable binding.
+                ReadSourceUnlocked(binding);
+                path=Path.Combine(_root,"staging",binding.OperationId,Sha(artifact.RelativePath)+".bin");
+                if(!SafeStagingPath(path))throw PluginErrors.Unavailable("Retained artifact path is unavailable.");
+                input=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read,64*1024,FileOptions.Asynchronous|FileOptions.SequentialScan);
+            }
+            if(input.Length!=artifact.Size||
+                !string.Equals(Convert.ToHexString(await SHA256.HashDataAsync(input,ct)),artifact.Sha256,StringComparison.OrdinalIgnoreCase)||
+                input.Length!=artifact.Size||!SafeStagingPath(path))
+                throw PluginErrors.Conflict("Retained artifact changed.");
+            input.Position=0;
+            var result=input;input=null;return result;
+        }
+        catch(Exception e) when(e is IOException or UnauthorizedAccessException)
+        {throw PluginErrors.Unavailable("Retained artifact is unavailable.");}
+        finally{if(input is not null)await input.DisposeAsync();}
+    }
+
+    private static bool SafeStagingPath(string path)
+    {
+        // A staging path is built solely from the host-owned vault, operation digest and
+        // artifact-name digest. Reject reparse points on the file and every parent.
+        try
+        {
+            var file=File.GetAttributes(path);
+            if((file&(FileAttributes.Directory|FileAttributes.ReparsePoint))!=0)return false;
+            for(var parent=Directory.GetParent(path);parent is not null;parent=parent.Parent)
+            {
+                var flags=File.GetAttributes(parent.FullName);
+                if((flags&FileAttributes.Directory)==0||(flags&FileAttributes.ReparsePoint)!=0)return false;
+            }
+            return true;
+        }
+        catch(Exception e) when(e is IOException or UnauthorizedAccessException or ArgumentException)
+        {return false;}
+    }
+
     public void RecordCandidate(PluginDownloadCandidateReceipt receipt)
     {
         Validate(receipt.Binding);

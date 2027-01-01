@@ -6,6 +6,7 @@ import PluginDownloadCandidatePanel from "./PluginDownloadCandidatePanel"
 
 const api = vi.hoisted(() => ({ detail: vi.fn() }))
 vi.mock("~/api/tasks", () => ({ pluginDownloadCandidate: (...args: unknown[]) => api.detail(...args), pluginBusinessDispatchAvailability:()=>Promise.resolve({code:200,data:{notification:false,event:false}}) }))
+vi.mock("~/api/media/resourceIntake", () => ({ pluginLandingStatus: vi.fn(async()=>({code:200,data:{enabled:false,targets:[],transferEnabled:false}})), pluginLandingPreview:vi.fn(),pluginLandingConfirm:vi.fn() }))
 const data = {
   taskId: "task-1",
   candidates: [{ artifact: { relativePath: "synthetic.mp4", size: 42, sha256: "A".repeat(64) }, verified: true }],

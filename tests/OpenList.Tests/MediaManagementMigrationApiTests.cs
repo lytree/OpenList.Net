@@ -313,10 +313,10 @@ public class MediaManagementMigrationApiTests
                 .Select(method => (Path: "/" + (route.RoutePattern.RawText ?? "").TrimStart('/'), Method: method, Route: route)))
             .ToArray();
         var canonical = endpoints.Where(e => e.Path.StartsWith("/api/media/manage/", StringComparison.Ordinal)).ToArray();
-        // 201 administrator routes (including 23 gated resource graph/intake, 10 primary metadata endpoints and 3 reader grant actions); optional protocol registration adds two deliberately account-scoped pairing actions. Runtime protected playback gates stay disabled.
+        // 204 administrator routes (including 26 gated resource graph/intake, 10 primary metadata endpoints and 3 reader grant actions); optional protocol registration adds two deliberately account-scoped pairing actions. Runtime protected playback gates stay disabled.
         const string pairing = "/api/media/manage/client/jellyfin/protected/pair/";
         var consumerPairing = canonical.Where(e => e.Path.StartsWith(pairing, StringComparison.Ordinal)).ToArray();
-        await Assert.That(canonical.Length).IsEqualTo(jellyfinRegistered ? 203 : 201);
+        await Assert.That(canonical.Length).IsEqualTo(jellyfinRegistered ? 206 : 204);
         await Assert.That(consumerPairing.Length).IsEqualTo(jellyfinRegistered ? 2 : 0);
         const string graph = "/api/media/manage/works/{id:long}/resource-graph";
         const string intake = "/api/media/manage/resource-intake";
@@ -331,6 +331,7 @@ public class MediaManagementMigrationApiTests
             (graph + "/identity/directory-rebind/preview", "POST"), (graph + "/identity/directory-rebind/confirm", "POST"),
             (intake + "/status", "GET"), (intake + "/libraries/{id:long}/completed-downloads", "GET"),
             (intake + "/libraries/{id:long}/preview", "POST"), (intake + "/libraries/{id:long}/review", "POST"),
+            (intake + "/plugin-download/status", "GET"), (intake + "/libraries/{id:long}/plugin-download/preview", "POST"), (intake + "/libraries/{id:long}/plugin-download/confirm", "POST"),
             (intake + "/libraries/{id:long}/queue", "GET"), (intake + "/libraries/{id:long}/queue/enqueue", "POST"),
             (intake + "/libraries/{id:long}/queue/{queueId:long}/targets", "GET"),
             (intake + "/libraries/{id:long}/queue/decision/preview", "POST"), (intake + "/libraries/{id:long}/queue/decision/confirm", "POST")
