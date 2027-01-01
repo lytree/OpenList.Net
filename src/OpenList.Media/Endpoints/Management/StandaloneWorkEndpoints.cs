@@ -82,7 +82,7 @@ internal static class StandaloneWorkEndpoints
         return JsonSerializer.Serialize(normalized).Length<=6500?normalized:null;
     }
     private static StandaloneWorkResult Result(MediaItem i)=>new(i.Id,i.LibraryId,i.Revision,i.Title,i.Type,i.OriginalTitle,i.Year,i.Overview,i.CreatedAt);
-    private static IQueryable<MediaItem> VisibleAdminWorks(OpenListDbContext db,long library)=>db.MediaItems.IgnoreQueryFilters().AsNoTracking()
+    internal static IQueryable<MediaItem> VisibleAdminWorks(OpenListDbContext db,long library)=>db.MediaItems.IgnoreQueryFilters().AsNoTracking()
         .Where(i=>i.LibraryId==library&&i.WorkOrigin==MediaWorkOrigin.Standalone&&i.DirectoryPath==null&&i.SourceRootDraftId==null&&i.SourceRootIdentity==null&&i.SourceRootVersion==null&&i.SourceRootGeneration==null&&
             db.Set<MediaWorkOwnership>().Any(o=>o.ItemId==i.Id&&o.PrimaryLibraryId==library&&!o.Archived)&&
             db.Set<MediaLibraryItemLink>().Any(m=>m.ItemId==i.Id&&m.LibraryId==library&&m.Status=="included")&&
