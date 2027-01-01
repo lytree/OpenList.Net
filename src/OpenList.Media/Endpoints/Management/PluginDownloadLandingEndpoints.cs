@@ -25,11 +25,11 @@ internal static partial class ResourceGraphManagementEndpoints
 {
     private static readonly Guid PluginLandingEpoch=Guid.NewGuid();
     private static readonly JsonSerializerOptions LandingJson=new(JsonSerializerDefaults.Web);
-    private sealed record LandingEvidence(long LibraryId,string TaskId,string OperationId,string Artifact,long Size,string Sha256,
+    internal sealed record LandingEvidence(long LibraryId,string TaskId,string OperationId,string Artifact,long Size,string Sha256,
         string TargetDirectory,string TargetPath,string SourceFingerprint,string TargetFingerprint);
-    private sealed record LandingPlan(string Kind,Guid PreviewId,Guid Epoch,long ActorId,string SessionDigest,
+    internal sealed record LandingPlan(string Kind,Guid PreviewId,Guid Epoch,long ActorId,string SessionDigest,
         DateTimeOffset ExpiresAt,LandingEvidence Evidence);
-    private sealed record LandingAuthorization(string Kind,Guid RequestId,Guid PreviewId,long ActorId,string SessionDigest,
+    internal sealed record LandingAuthorization(string Kind,Guid RequestId,Guid PreviewId,long ActorId,string SessionDigest,
         LandingEvidence Evidence,string State);
     private sealed record LandingRead(LandingEvidence Evidence,FileStream Source) : IAsyncDisposable
     {public ValueTask DisposeAsync()=>Source.DisposeAsync();}
@@ -79,7 +79,7 @@ internal static partial class ResourceGraphManagementEndpoints
     }
 
     private static async Task<string?> CaptureLandingTargetAsync(long id,long actor,string directory,string target,
-        OpenListDbContext db,MountService mount,CancellationToken ct)
+        OpenListDbContext db,MountService mount,CancellationToken ct,bool expectAbsent=true)
     {
         // First tranche is private, active, expressly granted local storage only.
         // The ordinary resource candidate pipeline still owns all canonical association.
@@ -95,7 +95,8 @@ internal static partial class ResourceGraphManagementEndpoints
         if(!ownership.OwnsForMutation(id,directory)||!ownership.OwnsForMutation(id,target)||
             !MediaLibraryFilter.Create(library.IncludeRegexes,library.ExcludeRegexes,library.Path).IsIncluded(target)||
             !IntakeLocal(mount,directory)||!mount.Root.DirectoryExists(new UPath(directory))||
-            mount.Root.FileExists(new UPath(target))||mount.Root.DirectoryExists(new UPath(target))||
+            (expectAbsent?mount.Root.FileExists(new UPath(target))||mount.Root.DirectoryExists(new UPath(target)):
+            !mount.Root.FileExists(new UPath(target))||mount.Root.DirectoryExists(new UPath(target))||!IntakeLocal(mount,target))||
             await MediaRootReservations.OverlapsAsync(db,directory,ct,mount)||await MediaRootReservations.OverlapsAsync(db,target,ct,mount))return null;
         var catalog=await MediaRootMountCatalog.LoadAsync(db,ct);
         if(catalog.DisabledBoundary(directory)!=null||catalog.DisabledBoundary(target)!=null)return null;
@@ -141,6 +142,7 @@ internal static partial class ResourceGraphManagementEndpoints
     {
         if(!SafeLandingName(artifactName)||!IntakePathValid(directory))return null;
         var target=directory.TrimEnd('/')+"/"+artifactName;
+        if(await PluginLandingQuarantine.BlocksPathAsync(db,mount,target,ct))return null;
         var targetFingerprint=await CaptureLandingTargetAsync(lib,actor,directory,target,db,mount,ct);
         if(targetFingerprint==null)return null;
         var vault=new PluginDownloadVault(host.Options);
@@ -180,7 +182,7 @@ internal static partial class ResourceGraphManagementEndpoints
             var fingerprint=LandingFingerprint(new{kind="plugin-landing-preview-v1",auth.Actor.Id,session,input.RequestId,read.Evidence});
             await using var tx=await db.Database.BeginTransactionAsync(IsolationLevel.Serializable,token);
             var freshSource=await ReadLandingSourceAsync(auth.Actor.Id,read.Evidence.TaskId,read.Evidence.Artifact,new PluginDownloadVault(host.Options),db,token);
-            if(freshSource?.Fingerprint!=read.Evidence.SourceFingerprint||
+            if(await PluginLandingQuarantine.BlocksPathAsync(db,mount,read.Evidence.TargetPath,token)||freshSource?.Fingerprint!=read.Evidence.SourceFingerprint||
                 await CaptureLandingTargetAsync(id,auth.Actor.Id,read.Evidence.TargetDirectory,read.Evidence.TargetPath,db,mount,token)!=read.Evidence.TargetFingerprint||
                 (await ContentPlaybackGrantEndpoints.AuthenticatedAsync(http,db))?.Proof!=auth.Proof)return Fail("plugin_landing_evidence_changed",409);
             var existing=await db.Set<ResourceGraphReceipt>().AsNoTracking().SingleOrDefaultAsync(r=>r.RequestId==input.RequestId,token);
@@ -247,7 +249,7 @@ internal static partial class ResourceGraphManagementEndpoints
             var claim=ArtifactClaim(read.Evidence,auth.Actor.Id);
             await using var tx=await db.Database.BeginTransactionAsync(IsolationLevel.Serializable,token);
             var freshSource=await ReadLandingSourceAsync(auth.Actor.Id,read.Evidence.TaskId,read.Evidence.Artifact,new PluginDownloadVault(host.Options),db,token);
-            if(freshSource?.Fingerprint!=read.Evidence.SourceFingerprint||
+            if(await PluginLandingQuarantine.BlocksPathAsync(db,mount,read.Evidence.TargetPath,token)||freshSource?.Fingerprint!=read.Evidence.SourceFingerprint||
                 await CaptureLandingTargetAsync(id,auth.Actor.Id,read.Evidence.TargetDirectory,read.Evidence.TargetPath,db,mount,token)!=read.Evidence.TargetFingerprint||
                 (await ContentPlaybackGrantEndpoints.AuthenticatedAsync(http,db))?.Proof!=auth.Proof)return Fail("plugin_landing_evidence_changed",409);
             if(await db.Set<ResourceGraphReceipt>().AnyAsync(r=>r.RequestId==claim||r.RequestId==input.RequestId,token))

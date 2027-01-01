@@ -365,7 +365,7 @@ public sealed class ResourceWorkGraphTests
     public async Task Plugin_Landing_Authorization_Claims_Are_Atomic_And_Backup_Rollback_Is_Refused()
     {
         await using var fixture=await Fixture.CreateAsync();
-        Guid authorization=Guid.NewGuid(),claim=Guid.NewGuid();
+        Guid authorization=Guid.NewGuid(),claim=Guid.NewGuid();var pathClaim=new PluginLandingQuarantine.Claim(1,8,authorization,Guid.NewGuid(),"/qa/held.mp4",new string('A',64));
         byte[] before,after;
         using(var db=fixture.Open())
         {
@@ -382,6 +382,7 @@ public sealed class ResourceWorkGraphTests
                         ResultJson="""{"Kind":"plugin-landing-authorized-v1","State":"authorized_not_transferred"}"""},
                     new ResourceGraphReceipt{RequestId=claim,ActorId=1,Fingerprint=new string('B',64),RecordedAt=Now,
                         ResultJson="""{"Kind":"plugin-landing-authorized-v1","State":"authorized_not_transferred"}"""});
+                db.Add(PluginLandingQuarantine.Seal(pathClaim,Now));
                 await db.SaveChangesAsync();await tx.CommitAsync();
             }
             using var saved=new MemoryStream();
@@ -397,16 +398,20 @@ public sealed class ResourceWorkGraphTests
         {
             using var prior=new MemoryStream(before,false);
             await RejectAsync<BackupException>(()=>new FullBackupService(db,fixture.Config,new BackupMaintenanceGate()).RestoreAsync(prior,null,null));
-            await Assert.That(await db.Set<ResourceGraphReceipt>().CountAsync()).IsEqualTo(2);
+            await Assert.That(await db.Set<ResourceGraphReceipt>().CountAsync()).IsEqualTo(3);
             await Assert.That(await db.Set<ResourceIntakeQueueEntry>().CountAsync()).IsEqualTo(0);
+            await Assert.That(await PluginLandingQuarantine.BlocksRootAsync(db,null,"/qa",default)).IsTrue();
+            await Assert.That(await PluginLandingQuarantine.BlocksRootAsync(db,null,"/other",default)).IsFalse();
         }
         await using var imported=await Fixture.CreateAsync();
         using(var db=imported.Open())
         {
             await db.Database.MigrateAsync(); await DbInitializer.MigrateSchemaAsync(db,db.Database.IsNpgsql(),default);using var saved=new MemoryStream(after,false);
             await new FullBackupService(db,imported.Config,new BackupMaintenanceGate()).RestoreAsync(saved,null,null);
-            await Assert.That(await db.Set<ResourceGraphReceipt>().CountAsync()).IsEqualTo(2);
+            await Assert.That(await db.Set<ResourceGraphReceipt>().CountAsync()).IsEqualTo(3);
             await Assert.That(await db.Set<ResourceIntakeQueueEntry>().CountAsync()).IsEqualTo(0);
+            await Assert.That(await PluginLandingQuarantine.BlocksRootAsync(db,null,"/qa",default)).IsTrue();
+            await Assert.That(await PluginLandingQuarantine.BlocksRootAsync(db,null,"/other",default)).IsFalse();
         }
     }
 

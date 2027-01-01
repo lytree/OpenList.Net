@@ -123,9 +123,11 @@ internal static partial class ResourceGraphManagementEndpoints
     }
 
     private static async Task<IntakeObservation?> ObserveIntakeAsync(long id, string path,
-        OpenListDbContext db, MountService mount, IntakeContext context, CancellationToken ct)
+        OpenListDbContext db, MountService mount, IntakeContext context, CancellationToken ct, PluginLandingQuarantine.Claim? landingClaim=null)
     {
         var lib = await db.MediaLibraries.AsNoTracking().SingleAsync(x => x.Id == id, ct);
+        if(landingClaim==null?await PluginLandingQuarantine.BlocksPathAsync(db,mount,path,ct):
+            landingClaim.TargetPath!=path||!await PluginLandingQuarantine.MatchesAsync(db,landingClaim,ct))return null;
         var owner = await MediaActiveRootResolver.CaptureAsync(db, ct);
         if (!IntakePathValid(path) || !MediaNaming.IsVideoFile(path) || !owner.OwnsForMutation(id, path) ||
             !MediaLibraryFilter.Create(lib.IncludeRegexes, lib.ExcludeRegexes, lib.Path).IsIncluded(path) ||

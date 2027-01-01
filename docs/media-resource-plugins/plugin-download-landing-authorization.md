@@ -13,3 +13,10 @@
 仅固定本地 NTFS、Windows x64、目录逐层精确句柄/同卷/正常大小写、不允许 reparse/目录别名；独占隐藏的 `ol-landing-<attempt>.olpart` 是非视频名。原生 `NtCreateFile` 相对最后目录句柄、`FILE_CREATE`、`OBJ_DONT_REPARSE`、Share=0，确认实际 FILE_CREATED；持同一句柄完成容量、完整 SHA-256、Flush(true) 后再执行 `NtSetInformationFile(FileRenameInformation)` 同文件父目录 basename、ReplaceIfExists=false。最终重新验证完整 SHA、同文件身份/版本、精确目标与旧暂存名消失；任何不确定只返回 ReviewRequired，原语单次消耗，不清理、不重复、不回退到普通路径复制。此原语尚 **无业务 route/worker/queue 调用**，不得作为正式授权。创建/重命名后的崩溃审计、真实 VFS 观察及资源候选事务还须单独完成。
 
 Windows 原生隔离合成 `PluginNtfsLandingLeaseTests` 4/4：实际 no-replace+同身份/fullSHA、最终检查后真正 native 竞态竞争者保留、错误SHA保留非视频暂存且同attempt拒绝重入、真实重解析/别名拒绝+锁住父目录及中途独占禁止读取；旧 `MediaNtfsRenameLeaseTests` 9/9，0失败。无生产文件操作、无正式开启。
+## 第三批：耐久意图、全局路径隔离与实际转存后置观察（内部 fixture 专用）
+
+实际授权回执、唯一 artifact claim、原 preview 与 confirm 指纹、JWT 会话摘要、进程 epoch/到期、当前完整 source SHA/目标根/挂载/ACL/Meta 证据重新验证。串行事务一次写入 request、authorization 派生 attempt、全局目标路径 quarantine 三个键，预留 outcome 容量；同键重启返回历史 review，不再执行，异键拒绝。旧备份不可回滚这些事实。路径 claim 全局大小写统一，不因任务删除/目标消失而放行；普通候选观察、旧 preview/review、扫描进入及持租约复查、Local 物理重叠均拒绝；有隔离目标的库旧扫描整库保守停止，其他正常项仍可人工预览。尚不提供解除隔离，明确不自动消费原生成功。
+
+仅 `PluginLandingRuntime.IsolatedEnabled` 的 internal fixture 可在 fresh intent 同一次调用内持源句柄和维护/root/library lease 执行第二批原生 primitive；无外部 HTTP/worker/config 入口。原生完成后实际 VFS `ObserveIntake` 仅允许完全匹配本次持久 path claim 的专用观察，检查 unindexed、同 Native FileId/version/大小及完整 SHA、挂载与ACL/Meta、源任务，持目标句柄直到追加 outcome。成功仅 `landed_verified_review_required`；原生错误、目标竞争、当前证据失效均 `transfer_review_required`，分别保存原生尝试结果与通过后置核验的证据；缺 outcome（中断/崩溃）始终 `attempt_recorded_review_required`。绝不向普通 Queue/Media/ResourceCatalog 写入、不删除、不覆盖、不自动重试、不授予访问/播放、不开放正式 transferEnabled。后续候选专用人工审核必须重新验证持久结果和目标原生对象、全SHA与权限。
+
+精确独立 Windows 实际 Kestrel `PluginDownloadLandingApiTests` 5/5：默认关闭；普通路径隔离前后无弱证据入库；真实授权三种内部 fixture（耐久意图已落账但未执行/实际 NTFS 完成后真实 VFS 复验/最终检查后真实竞争文件使原生无替换失败）。实测竞争保留竞争者原字节与完整 `.olpart`、失败结果不含验证成功证据、重启禁止任何原生重放；成功同FileId和完整SHA、零普通队列/媒体/资源、旧 scan409。独立原生4/4，旧 native rename9/9；`ResourceWorkGraphTests` 7/7（SQLite 含路径 claim 备份防回退与新库保持隔离），最终 Release 0 错误，PG 待综合复验。Windows 重连后确认旧 DLL 进程已退出，顺序重新构建/测试，无正式服务或真实用户内容。

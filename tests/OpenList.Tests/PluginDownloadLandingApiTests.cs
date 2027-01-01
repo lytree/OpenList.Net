@@ -11,6 +11,7 @@ using OpenList.Core.Models;
 using OpenList.Infrastructure.Data;
 using OpenList.Media.Domain;
 using OpenList.Media.Endpoints;
+using OpenList.Media.Services;
 using OpenList.Plugin.Download;
 using OpenList.Plugin.Hosting;
 
@@ -47,11 +48,14 @@ public sealed class PluginDownloadLandingApiTests
     }
 
     [Test]
-    public async Task Exact_Owner_Verified_Stage_Durable_Authorization_No_Transfer_And_Changed_Evidence_Refused()
+    [Arguments(false,false)]
+    [Arguments(true,false)]
+    [Arguments(true,true)]
+    public async Task Exact_Owner_Verified_Stage_Durable_Authorization_No_Transfer_And_Changed_Evidence_Refused(bool executeFixture,bool compete)
     {
         if(!OperatingSystem.IsWindows())return;
         var root=Path.Combine(Path.GetTempPath(),"ol-landing-qa-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);
-        var browserScript=Environment.GetEnvironmentVariable("OPENLIST_PLUGIN_LANDING_EDGE_SCRIPT");
+        var browserScript=executeFixture?null:Environment.GetEnvironmentVariable("OPENLIST_PLUGIN_LANDING_EDGE_SCRIPT");
         var oldDist=Environment.GetEnvironmentVariable("OpenList__DistDir");
         if(!string.IsNullOrWhiteSpace(browserScript)){var dist=Path.GetFullPath(Path.Combine(Path.GetDirectoryName(browserScript)!,".."));if(!File.Exists(Path.Combine(dist,"index.html")))throw new InvalidOperationException("Build isolated frontend first");Environment.SetEnvironmentVariable("OpenList__DistDir",dist);}
         var oldData=Environment.GetEnvironmentVariable("OpenList__Plugins__DataDirectory");
@@ -146,6 +150,38 @@ public sealed class PluginDownloadLandingApiTests
             }
             await Assert.That(File.Exists(factory.ResolvePath("landing/fixture.mp4"))).IsFalse();
             await Assert.That((await File.ReadAllBytesAsync(staging)).SequenceEqual(bytes)).IsTrue();
+            // Test the unbound orchestration using the genuine prior authorization receipt.
+            // No route or worker exposes this internal intent method; no native execution is called.
+            Guid executeRequest=Guid.NewGuid(),physicalAttempt=Guid.Empty;string authorizationSession;byte[] rival=[7,8,9,10];
+            using(var scope=factory.Services.CreateScope())
+            {
+                var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();var mounted=scope.ServiceProvider.GetRequiredService<OpenList.Infrastructure.Services.MountService>();
+                var maintenance=scope.ServiceProvider.GetRequiredService<IOperationMaintenanceGate>();var plugins=factory.Services.GetRequiredService<PluginHost>();
+                var saved=await db.Set<ResourceGraphReceipt>().AsNoTracking().SingleAsync(r=>r.RequestId==request);
+                var auth=JsonSerializer.Deserialize<ResourceGraphManagementEndpoints.LandingAuthorization>(saved.ResultJson)!;authorizationSession=auth.SessionDigest;
+                var bad=await ResourceGraphManagementEndpoints.BeginLandingTransferIntentAsync(library,request,executeRequest,owner,new string('0',64),db,mounted,maintenance,plugins,TimeProvider.System,default);
+                await Assert.That(bad).IsNull();
+                if(executeFixture)await Assert.That(await ResourceGraphManagementEndpoints.BeginLandingTransferIntentAsync(library,request,executeRequest,owner,authorizationSession,db,mounted,maintenance,plugins,TimeProvider.System,default,true)).IsNull();
+                var intent=await ResourceGraphManagementEndpoints.BeginLandingTransferIntentAsync(library,request,executeRequest,owner,authorizationSession,db,mounted,maintenance,plugins,TimeProvider.System,default,executeFixture,factory.Services.GetRequiredService<PluginLandingRuntime>(),compete?()=>File.WriteAllBytes(factory.ResolvePath("landing/fixture.mp4"),rival):null);
+                await Assert.That(intent).IsNotNull();await Assert.That(intent!.Fresh).IsTrue();physicalAttempt=intent.Attempt.AttemptId;await Assert.That(intent.State).IsEqualTo(executeFixture?(compete?"transfer_review_required":"landed_verified_review_required"):"attempt_recorded_not_executed");
+                if(executeFixture){var outcomeRow=await db.Set<ResourceGraphReceipt>().AsNoTracking().SingleAsync(r=>r.ResultJson.Contains("plugin-landing-transfer-outcome-v1"));var outcome=JsonSerializer.Deserialize<ResourceGraphManagementEndpoints.LandingTransferOutcome>(outcomeRow.ResultJson)!;await Assert.That(outcome.CreateAttempted&&outcome.RenameAttempted).IsTrue();await Assert.That(outcome.NativeAttemptResult).IsEqualTo(compete?"ReviewRequired":"LandedAndVerified");await Assert.That(outcome.Native!=null&&outcome.ObservationDigest!=null).IsEqualTo(!compete);}
+                await Assert.That(await db.Set<ResourceGraphReceipt>().CountAsync()).IsEqualTo(receiptCount+(executeFixture?4:3));
+                await Assert.That(await PluginLandingQuarantine.BlocksPathAsync(db,mounted,"/test/landing/fixture.mp4",default)).IsTrue();
+            }
+            await using var restarted=await factory.RestartFixtureAsync();restarted.UseKestrel(k=>k.Listen(IPAddress.Loopback,0));using var againClient=restarted.CreateClient();await Login(againClient);
+            using(var scope=restarted.Services.CreateScope())
+            {
+                var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();var mounted=scope.ServiceProvider.GetRequiredService<OpenList.Infrastructure.Services.MountService>();
+                var maintenance=scope.ServiceProvider.GetRequiredService<IOperationMaintenanceGate>();var plugins=restarted.Services.GetRequiredService<PluginHost>();
+                var retry=await ResourceGraphManagementEndpoints.BeginLandingTransferIntentAsync(library,request,executeRequest,owner,authorizationSession,db,mounted,maintenance,plugins,TimeProvider.System,default);
+                await Assert.That(retry).IsNotNull();await Assert.That(retry!.Fresh).IsFalse();await Assert.That(retry.State).IsEqualTo(executeFixture?(compete?"transfer_review_required":"landed_verified_review_required"):"attempt_recorded_review_required");
+                await Assert.That(await ResourceGraphManagementEndpoints.BeginLandingTransferIntentAsync(library,request,Guid.NewGuid(),owner,authorizationSession,db,mounted,maintenance,plugins,TimeProvider.System,default)).IsNull();
+                await Assert.That(await db.Set<ResourceGraphReceipt>().CountAsync()).IsEqualTo(receiptCount+(executeFixture?4:3));
+                await Assert.That(await db.Set<ResourceIntakeQueueEntry>().CountAsync()).IsEqualTo(0);await Assert.That(await db.MediaItems.CountAsync()).IsEqualTo(0);
+            }
+            await Assert.That(File.Exists(restarted.ResolvePath("landing/fixture.mp4"))).IsEqualTo(executeFixture);
+            if(executeFixture){await Assert.That((await File.ReadAllBytesAsync(restarted.ResolvePath("landing/fixture.mp4"))).SequenceEqual(compete?rival:bytes)).IsTrue();await Assert.That(File.Exists(restarted.ResolvePath("landing/ol-landing-"+physicalAttempt.ToString("N")+".olpart"))).IsEqualTo(compete);await Assert.That(Code(await Api(againClient,$"media/manage/library/libraries/{library}/scan",new{}))).IsEqualTo(409);}
+            await Assert.That((await File.ReadAllBytesAsync(staging)).SequenceEqual(bytes)).IsTrue();
         }
         finally
         {
@@ -168,5 +204,44 @@ public sealed class PluginDownloadLandingApiTests
         if(process.ExitCode!=0)throw new InvalidOperationException("isolated landing Edge failed: "+(await stderr).Replace(token,"[synthetic token redacted]"));
         var result=output.Split('\n').Single(s=>s.StartsWith("LANDING_CONFIRMED ")).Trim().Split(' ');
         return (Guid.Parse(result[1]),Guid.Parse(result[2]));
+    }
+    [Test]
+    public async Task Durable_Path_Claim_Quarantines_Ordinary_Preview_And_Legacy_Scan()
+    {
+        if(!OperatingSystem.IsWindows())return;
+        await using var factory=new TestWebAppFactory(false,s=>s.Replace(ServiceDescriptor.Singleton(new ResourceGraphRuntime(true))));
+        factory.UseKestrel(k=>k.Listen(IPAddress.Loopback,0));using var admin=factory.CreateClient();await Login(admin);
+        await factory.SeedStorageAsync();await factory.WriteFileAsync("quarantine/held.mp4",[1,2,3]);await factory.WriteFileAsync("quarantine/normal.mp4",[4,5,6]);
+        long id,owner;
+        using(var scope=factory.Services.CreateScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();owner=await db.Users.Where(u=>u.Username=="admin").Select(u=>u.Id).SingleAsync();
+            var lib=new MediaLibrary{Name="Synthetic quarantine",Path="/test/quarantine",Private=true,AutoScan=false};db.Add(lib);await db.SaveChangesAsync();id=lib.Id;
+        }
+        var prefix=$"media/manage/resource-intake/libraries/{id}";
+        var initial=await Api(admin,prefix+"/preview",new{origin="scan_preview"});await Assert.That(Code(initial)).IsEqualTo(200);
+        var old=initial.GetProperty("data");var held=old.GetProperty("candidates").EnumerateArray().Single(x=>x.GetProperty("path").GetString()=="/test/quarantine/held.mp4");
+        await Assert.That(old.GetProperty("candidates").GetArrayLength()).IsEqualTo(2);
+        using(var scope=factory.Services.CreateScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();var mount=scope.ServiceProvider.GetRequiredService<OpenList.Infrastructure.Services.MountService>();
+            var evidence=new PluginLandingQuarantine.Claim(owner,id,Guid.NewGuid(),Guid.NewGuid(),"/test/quarantine/held.mp4",Convert.ToHexString(SHA256.HashData(new byte[]{1,2,3})));
+            db.Add(PluginLandingQuarantine.Seal(evidence,DateTimeOffset.UtcNow));await db.SaveChangesAsync();
+            await Assert.That(await PluginLandingQuarantine.BlocksPathAsync(db,mount,"/TEST/QUARANTINE/HELD.MP4",default)).IsTrue();
+            await Assert.That(await PluginLandingQuarantine.BlocksPathAsync(db,mount,"/test/quarantine/normal.mp4",default)).IsFalse();
+            await Assert.That(await PluginLandingQuarantine.BlocksRootAsync(db,mount,"/test/quarantine",default)).IsTrue();
+        }
+        var stale=await Api(admin,prefix+"/review",new{previewId=old.GetProperty("previewId").GetGuid(),candidateIds=new[]{held.GetProperty("candidateId").GetGuid()}});await Assert.That(Code(stale)).IsEqualTo(409);
+        var fresh=await Api(admin,prefix+"/preview",new{origin="scan_preview"});await Assert.That(Code(fresh)).IsEqualTo(200);
+        var remaining=fresh.GetProperty("data").GetProperty("candidates").EnumerateArray().ToArray();await Assert.That(remaining.Length).IsEqualTo(1);
+        await Assert.That(remaining[0].GetProperty("path").GetString()).IsEqualTo("/test/quarantine/normal.mp4");
+        var legacy=await Api(admin,$"media/manage/library/libraries/{id}/scan",new{});await Assert.That(Code(legacy)).IsEqualTo(409);
+        using(var scope=factory.Services.CreateScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();await Assert.That(await db.MediaItems.CountAsync()).IsEqualTo(0);
+            await Assert.That(await db.MediaFiles.CountAsync()).IsEqualTo(0);await Assert.That(await db.Set<ResourceCatalogEntry>().CountAsync()).IsEqualTo(0);
+            await Assert.That(await db.Set<ResourceIntakeQueueEntry>().CountAsync()).IsEqualTo(0);
+        }
+        await Assert.That((await File.ReadAllBytesAsync(factory.ResolvePath("quarantine/held.mp4"))).SequenceEqual(new byte[]{1,2,3})).IsTrue();
     }
 }

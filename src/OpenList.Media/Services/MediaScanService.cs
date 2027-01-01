@@ -65,6 +65,8 @@ public sealed class MediaScanService : IMediaScanService
         try { plan = MediaScanRootPlan.Primary(libraryId, lib.Path, lib.RootIdentity, lib.RootVersion); }
         catch (ArgumentException) { return Resp.Fail("invalid scan root", RespCodes.BadRequest); }
 
+        if(await PluginLandingQuarantine.BlocksRootAsync(db,_mounts,lib.Path,ct))return Resp.Fail("plugin_landing_path_review_required",409);
+
         MediaLibraryLease? libraryLease;
         MediaRootOwnershipLease? ownershipLease;
         IDisposable? lease;
@@ -243,6 +245,7 @@ public sealed class MediaScanService : IMediaScanService
             using var scope = _scopeFactory.CreateScope();
             var db = scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
             var fs = scope.ServiceProvider.GetRequiredService<IFileSystemService>();
+            if(await PluginLandingQuarantine.BlocksRootAsync(db,_mounts,rootPath,ct))throw new MediaScanIncompleteException("plugin_landing_path_review_required",rootPath);
             var discovery=scope.ServiceProvider.GetService<ResourceIntakeBackgroundDiscovery>();
             if(discovery is {Enabled:true})
             {
