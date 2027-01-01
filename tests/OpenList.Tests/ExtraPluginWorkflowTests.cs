@@ -17,9 +17,9 @@ public class ExtraPluginWorkflowTests
     {
         public string Root {get;} = Path.Combine(Path.GetTempPath(),"OpenListExtra-"+Guid.NewGuid().ToString("N"));
         public PluginHostOptions Options {get;}
-        public Fixture(bool preinstalled=true)
+        public Fixture(bool preinstalled=true, PluginWorkflowMaintenanceGate? workflow=null)
         {
-            Options = new() {DataDirectory=Path.Combine(Root,"data"),PreinstalledDirectory=Path.Combine(Root,"preinstalled")};
+            Options = new() {DataDirectory=Path.Combine(Root,"data"),PreinstalledDirectory=Path.Combine(Root,"preinstalled"),PrototypeWorkflowMaintenance=workflow};
             if(!preinstalled) return;
             var path=Path.Combine(Options.PreinstalledDirectory,"samples","offline");
             Directory.CreateDirectory(path);
@@ -412,5 +412,291 @@ public class ExtraPluginWorkflowTests
         var denied=await fresh.DeliverNotificationAsync("offline","qa-retry",rejected,expected:binding,retryOnly:true,retryAuthorization:_=>Task.FromResult(false));
         await Assert.That(denied.State).IsEqualTo(PluginOperationState.Unknown);
         await Assert.That((await fresh.DeliverNotificationAsync("offline","qa-retry",rejected,expected:binding,retryOnly:true,retryAuthorization:Allowed)).Attempts).IsEqualTo(2);
+    }
+
+    private static async Task WorkflowDenied(Func<Task> action)
+    {
+        PluginException? denied=null;
+        try { await action(); } catch(PluginException ex) { denied=ex; }
+        await Assert.That(denied).IsNotNull();
+        await Assert.That(denied!.Kind).IsEqualTo(PluginErrorKind.TemporarilyUnavailable);
+        await Assert.That(denied.Retryable).IsFalse();
+    }
+
+    private static PluginEvent FixtureEvent(string id,Clock clock) =>
+        new(id,PluginEventType.ResourceDiscovered,1,clock.Now,"resource-1","work-1",1,id,null);
+
+    private static WorkflowRow DurableAttempt(Fixture f)
+    {
+        var path=Directory.EnumerateFiles(Path.Combine(f.Options.DataDirectory,"workflow-journal","operations"),"*.json").Single();
+        return JsonSerializer.Deserialize<WorkflowRow>(File.ReadAllBytes(path))!;
+    }
+
+    [Test]
+    public async Task Workflow_Maintenance_Waits_Through_Real_Provider_And_Durable_Completion_Across_Runtimes()
+    {
+        var gate=new PluginWorkflowMaintenanceGate();
+        using var f=new Fixture(workflow:gate); await using var host=await f.Load();
+        var clock=new Clock(); var one=new PluginWorkflowRuntime(host,clock); var two=new PluginWorkflowRuntime(host,clock);
+        var evt=one.RecordEvent(FixtureEvent("wf-held-proposal",clock));
+        var binding=one.CaptureResourceEventProposalBinding("offline","qa-hold");
+        var intent=new string('A',64);
+        var entered=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resume=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var once=0;
+        async Task<bool> Authorize(CancellationToken ct)
+        {
+            if(Interlocked.Increment(ref once)==1)
+            { entered.TrySetResult(); await resume.Task.WaitAsync(ct); }
+            return true;
+        }
+        using var safety=new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var inFlight=one.DeliverResourceEventProposalOnceAsync(evt.EventId,binding,intent,Authorize,safety.Token);
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await Assert.That(DurableAttempt(f).Status).IsEqualTo(JournalStatus.Unknown);
+            await Assert.That(gate.Activity.Active).IsEqualTo(1L);
+            var drain=gate.TryBeginDrainAsync(TimeSpan.FromSeconds(10));
+            await Assert.That(gate.Activity.Closed).IsTrue();
+            await Assert.That(drain.IsCompleted).IsFalse();
+            await WorkflowDenied(()=>Task.Run(()=>two.RecordEvent(FixtureEvent("wf-forbidden",clock))));
+            await WorkflowDenied(()=>Task.Run(()=>two.FindEvent(evt.EventId)));
+            await WorkflowDenied(()=>Task.Run(()=>two.ListEvents()));
+            await WorkflowDenied(()=>Task.Run(()=>two.CaptureEventBinding("offline","default")));
+            await WorkflowDenied(()=>Task.Run(()=>two.CaptureNotificationBinding("offline","default")));
+            await WorkflowDenied(()=>Task.Run(()=>two.CaptureResourceEventProposalBinding("offline","default")));
+            await WorkflowDenied(()=>Task.Run(()=>two.ReadResourceEventProposalOnce(evt.EventId,binding,intent)));
+            await WorkflowDenied(()=>two.DeliverResourceEventProposalOnceAsync(evt.EventId,binding,intent,Authorize));
+            await WorkflowDenied(()=>two.DeliverEventAsync("offline","default",evt.EventId));
+            var notification=new NotificationRequest("forbidden",NotificationTopic.DownloadCompleted,1);
+            await WorkflowDenied(()=>two.DeliverNotificationAsync("offline","default",notification));
+            var download=new DownloadSubmitRequest("wf-forbidden-download","synthetic:ok","stage-grant");
+            await WorkflowDenied(()=>two.SubmitDownloadAsync("offline","default",download));
+            await WorkflowDenied(()=>two.RecoverDownloadAsync("offline","default",download));
+            await WorkflowDenied(()=>two.CancelDownloadAsync("offline","default",download,"cancel"));
+            await WorkflowDenied(()=>two.OpenDownloadArtifactAsync("offline","default",download,new DownloadArtifact("fixture",1)));
+
+            var raw=new PluginWorkflowJournal(f.Options.DataDirectory,clock,gate);
+            await WorkflowDenied(()=>Task.Run(()=>raw.RecordEvent(FixtureEvent("wf-bypass",clock))));
+            using(var foreign=new PluginWorkflowMaintenanceGate().Enter())
+                await WorkflowDenied(()=>Task.Run(()=>raw.FindEvent(evt.EventId,foreign)));
+            await Assert.That(DurableAttempt(f).Status).IsEqualTo(JournalStatus.Unknown);
+            resume.TrySetResult();
+            // The real offline sample qa-hold delays in its provider body.
+            // The maintenance barrier must outlive both its SDK call and
+            // subsequent actual durable Complete.
+            var limit=DateTime.UtcNow.AddSeconds(5);
+            while(host.DispatchActivity.ActiveCalls==0 && !inFlight.IsCompleted && DateTime.UtcNow<limit)
+                await Task.Delay(10);
+            await Assert.That(host.DispatchActivity.ActiveCalls>0).IsTrue();
+            await Assert.That(drain.IsCompleted).IsFalse();
+            var result=await inFlight.WaitAsync(TimeSpan.FromSeconds(8));
+            using var settled=await drain.WaitAsync(TimeSpan.FromSeconds(5)) ?? throw new InvalidOperationException("Drain refused");
+            await Assert.That(result.State).IsEqualTo(PluginOperationState.Completed);
+            await Assert.That(DurableAttempt(f).Status).IsEqualTo(JournalStatus.Completed);
+            await Assert.That(DurableAttempt(f).Attempts).IsEqualTo(1);
+            await Assert.That(gate.Activity.Active).IsEqualTo(0L);
+            await Assert.That(settled.CanSealBackup).IsFalse();
+            await Assert.That(settled.IsGlobalFreeze).IsFalse();
+            await WorkflowDenied(()=>Task.Run(()=>two.FindEvent(evt.EventId)));
+            settled.Dispose();
+            var checks=once;
+            await Assert.That((await two.DeliverResourceEventProposalOnceAsync(evt.EventId,binding,intent,Authorize)).Attempts).IsEqualTo(1);
+            await Assert.That(once).IsEqualTo(checks);
+        }
+        finally { resume.TrySetResult(); safety.Cancel(); try { await inFlight; } catch(PluginException) { } catch(OperationCanceledException) { } }
+    }
+
+    [Test]
+    public async Task Workflow_Maintenance_Timeout_Cancel_And_Unknown_Claim_Never_Reissue()
+    {
+        var gate=new PluginWorkflowMaintenanceGate();
+        using var f=new Fixture(workflow:gate); await using var host=await f.Load();
+        var clock=new Clock(); var runtime=new PluginWorkflowRuntime(host,clock);
+        var evt=runtime.RecordEvent(FixtureEvent("wf-cancel",clock));
+        var binding=runtime.CaptureResourceEventProposalBinding("offline","default");
+        var intent=new string('B',64);
+        var entered=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var operationCancel=new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        async Task<bool> Block(CancellationToken ct)
+        { entered.TrySetResult(); await Task.Delay(Timeout.InfiniteTimeSpan,ct); return true; }
+        var pending=runtime.DeliverResourceEventProposalOnceAsync(evt.EventId,binding,intent,Block,operationCancel.Token);
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await Assert.That(await gate.TryBeginDrainAsync(TimeSpan.Zero)).IsNull();
+            await Assert.That(gate.Activity.Closed).IsFalse();
+            using(var cancel=new CancellationTokenSource())
+            {
+                var waiting=gate.TryBeginDrainAsync(TimeSpan.FromSeconds(10),cancel.Token);
+                cancel.Cancel(); bool canceled=false;
+                try { await waiting; } catch(OperationCanceledException) { canceled=true; }
+                await Assert.That(canceled).IsTrue(); await Assert.That(gate.Activity.Closed).IsFalse();
+            }
+            var final=gate.TryBeginDrainAsync(TimeSpan.FromSeconds(10));
+            operationCancel.Cancel();
+            bool operationCanceled=false;
+            try { await pending; } catch(OperationCanceledException) { operationCanceled=true; }
+            await Assert.That(operationCanceled).IsTrue();
+            using var local=await final ?? throw new InvalidOperationException("Local drain was not obtained");
+            await Assert.That(DurableAttempt(f).Status).IsEqualTo(JournalStatus.Unknown);
+            await Assert.That(DurableAttempt(f).Attempts).IsEqualTo(1);
+            await Assert.That(gate.Activity.JournalUncertain).IsFalse();
+            local.Dispose();
+            var replayed=0;
+            var replay=await new PluginWorkflowRuntime(host,clock).DeliverResourceEventProposalOnceAsync(evt.EventId,binding,intent,_=>{replayed++;return Task.FromResult(true);});
+            await Assert.That(replay.State).IsEqualTo(PluginOperationState.Unknown);
+            await Assert.That(replayed).IsEqualTo(0);
+            await Assert.That(DurableAttempt(f).Attempts).IsEqualTo(1);
+        }
+        finally { operationCancel.Cancel(); try { await pending; } catch(OperationCanceledException) { } }
+    }
+
+    [Test]
+    public async Task Workflow_Maintenance_Existing_Reviewed_Retry_May_Complete_But_New_Retry_Is_Denied()
+    {
+        var gate=new PluginWorkflowMaintenanceGate();
+        using var f=new Fixture(workflow:gate); await using var host=await f.Load();
+        var clock=new Clock(); var one=new PluginWorkflowRuntime(host,clock); var two=new PluginWorkflowRuntime(host,clock);
+        var request=new NotificationRequest("wf-reviewed-retry",NotificationTopic.DownloadCompleted,1);
+        var binding=one.CaptureNotificationBinding("offline","qa-retry");
+        var first=await one.DeliverNotificationAsync("offline","qa-retry",request,expected:binding);
+        await Assert.That(first.State).IsEqualTo(PluginOperationState.RetryLater);
+        await Assert.That(DurableAttempt(f).Status).IsEqualTo(JournalStatus.RetryLater);
+        clock.Now+=TimeSpan.FromSeconds(3);
+        var entered=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resume=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        async Task<bool> Auth(CancellationToken ct) { entered.TrySetResult(); await resume.Task.WaitAsync(ct); return true; }
+        using var safety=new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var pending=one.DeliverNotificationAsync("offline","qa-retry",request,safety.Token,binding,true,Auth);
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await Assert.That(DurableAttempt(f).Status).IsEqualTo(JournalStatus.Unknown);
+            await Assert.That(DurableAttempt(f).Attempts).IsEqualTo(2);
+            var drain=gate.TryBeginDrainAsync(TimeSpan.FromSeconds(10));
+            await WorkflowDenied(()=>two.DeliverNotificationAsync("offline","qa-retry",request,expected:binding,retryOnly:true,retryAuthorization:Auth));
+            await Assert.That(drain.IsCompleted).IsFalse();
+            resume.TrySetResult();
+            await Assert.That((await pending).State).IsEqualTo(PluginOperationState.Completed);
+            using var held=await drain ?? throw new InvalidOperationException("Local drain was not obtained");
+            await Assert.That(DurableAttempt(f).Status).IsEqualTo(JournalStatus.Completed);
+            await Assert.That(DurableAttempt(f).Attempts).IsEqualTo(2);
+        }
+        finally { resume.TrySetResult(); safety.Cancel(); try { await pending; } catch(OperationCanceledException) { } }
+    }
+
+    [Test]
+    public async Task Workflow_Maintenance_Actual_Journal_Claim_Write_Failure_Latches_Admission()
+    {
+        var gate=new PluginWorkflowMaintenanceGate();
+        using var f=new Fixture(workflow:gate); await using var host=await f.Load();
+        var clock=new Clock(); var runtime=new PluginWorkflowRuntime(host,clock);
+        var e=FixtureEvent("wf-event-collision",clock);
+        var key=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(e.EventId)));
+        var blocked=Path.Combine(f.Options.DataDirectory,"workflow-journal","events",key+".json");
+        Directory.CreateDirectory(blocked); // real destination collision, no mocked IO
+        await WorkflowDenied(()=>Task.Run(()=>runtime.RecordEvent(e)));
+        await Assert.That(gate.Activity.JournalUncertain).IsTrue();
+        await Assert.That(gate.Activity.Active).IsEqualTo(0L);
+        await Assert.That(await gate.TryBeginDrainAsync(TimeSpan.Zero)).IsNull();
+        await WorkflowDenied(()=>Task.Run(()=>new PluginWorkflowRuntime(host,clock).RecordEvent(FixtureEvent("wf-after-fault",clock))));
+        await Assert.That(Directory.Exists(blocked)).IsTrue();
+    }
+
+    [Test]
+    public async Task Workflow_Maintenance_Uncertain_Completion_Does_Not_Plan_Another_Event_Retry()
+    {
+        var gate=new PluginWorkflowMaintenanceGate();
+        using var f=new Fixture(workflow:gate); await using var host=await f.Load();
+        var clock=new Clock(); var runtime=new PluginWorkflowRuntime(host,clock);
+        var e=runtime.RecordEvent(FixtureEvent("wf-corrupt-complete",clock));
+        var binding=runtime.CaptureEventBinding("offline","qa-retry");
+        var initial=await runtime.DeliverEventAsync("offline","qa-retry",e.EventId,expected:binding);
+        await Assert.That(initial.State).IsEqualTo(PluginOperationState.RetryLater);
+        clock.Now+=TimeSpan.FromSeconds(3);
+        var entered=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resume=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        async Task<bool> Auth(CancellationToken ct){entered.TrySetResult();await resume.Task.WaitAsync(ct);return true;}
+        using var safety=new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var pending=runtime.DeliverEventAsync("offline","qa-retry",e.EventId,safety.Token,binding,true,Auth);
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            var path=Directory.EnumerateFiles(Path.Combine(f.Options.DataDirectory,"workflow-journal","operations"),"*.json").Single();
+            await Assert.That(DurableAttempt(f).Status).IsEqualTo(JournalStatus.Unknown);
+            var original=File.ReadAllBytes(path);
+            // Synthetic corruption between durable claim and provider response,
+            // preserving the exact unknown row separately for inspection.
+            File.WriteAllBytes(Path.Combine(f.Root,"synthetic-original-unknown.json"),original);
+            File.WriteAllText(path,"synthetic-inconsistent-journal");
+            var waiting=gate.TryBeginDrainAsync(TimeSpan.FromSeconds(10));
+            resume.TrySetResult();
+            var result=await pending.WaitAsync(TimeSpan.FromSeconds(5));
+            await Assert.That(result.State).IsEqualTo(PluginOperationState.Unknown);
+            await Assert.That(result.Attempts).IsEqualTo(2);
+            await Assert.That(await waiting).IsNull();
+            await Assert.That(gate.Activity.JournalUncertain).IsTrue();
+            await Assert.That(File.ReadAllText(path)).IsEqualTo("synthetic-inconsistent-journal");
+            await WorkflowDenied(()=>runtime.DeliverEventAsync("offline","qa-retry",e.EventId,expected:binding,retryOnly:true,retryAuthorization:Auth));
+            await Assert.That(await gate.TryBeginDrainAsync(TimeSpan.Zero)).IsNull();
+        }
+        finally { resume.TrySetResult(); safety.Cancel(); try { await pending; } catch(OperationCanceledException) { } }
+    }
+
+    [Test]
+    public async Task Workflow_Maintenance_Artifact_Stream_Remains_An_Independent_F1A_Resource()
+    {
+        var gate=new PluginWorkflowMaintenanceGate();
+        using var f=new Fixture(workflow:gate); await using var host=await f.Load();
+        var runtime=new PluginWorkflowRuntime(host);
+        var request=new DownloadSubmitRequest("wf-download","synthetic:lost","stage-grant");
+        await Assert.That((await runtime.SubmitDownloadAsync("offline","default",request)).State).IsEqualTo(PluginOperationState.Unknown);
+        var recovered=await runtime.RecoverDownloadAsync("offline","default",request);
+        var artifact=recovered.Artifacts!.Single();
+        await using var stream=await runtime.OpenDownloadArtifactAsync("offline","default",request,artifact,1,2);
+        await Assert.That(host.DispatchActivity.HeldResources).IsEqualTo(1L);
+        using var local=await gate.TryBeginDrainAsync(TimeSpan.Zero) ?? throw new InvalidOperationException("Local journal drain refused");
+        await Assert.That(local.CanSealBackup).IsFalse();
+        await Assert.That(await host.TryBeginDispatchDrainAsync(TimeSpan.Zero)).IsNull();
+        await WorkflowDenied(()=>runtime.OpenDownloadArtifactAsync("offline","default",request,artifact));
+        using var buffer=new MemoryStream();await stream.CopyToAsync(buffer);
+        await Assert.That(Convert.ToHexString(buffer.ToArray())).IsEqualTo("0203");
+        await stream.DisposeAsync();
+        await Assert.That(host.DispatchActivity.HeldResources).IsEqualTo(0L);
+    }
+
+    [Test]
+    public async Task Workflow_Maintenance_Explicit_Permit_PlanRetry_And_Root_Identity_Are_Not_Implicit()
+    {
+        var gate=new PluginWorkflowMaintenanceGate();
+        using var f=new Fixture(workflow:gate); await using var host=await f.Load();
+        var clock=new Clock(); var runtime=new PluginWorkflowRuntime(host,clock);
+        var journal=new PluginWorkflowJournal(f.Options.DataDirectory,clock,gate);
+        var binding=new PluginOperationBinding("fixture","fixture","1","default",0);
+        var id="wf-direct-durable";
+        var digest=PluginWorkflowJournal.Digest("synthetic");
+        await WorkflowDenied(()=>Task.Run(()=>journal.Claim("event-delivery",binding,id,digest,3)));
+        using(var forged=new PluginWorkflowMaintenanceGate.Permit(gate))
+            await WorkflowDenied(()=>Task.Run(()=>journal.Claim("event-delivery",binding,id,digest,3,permit:forged)));
+        await Assert.That(gate.Activity.Active).IsEqualTo(0L);
+        using var permit=gate.Enter();
+        var unenrolled=new PluginWorkflowJournal(f.Options.DataDirectory,clock);
+        await WorkflowDenied(()=>Task.Run(()=>unenrolled.Claim("event-delivery",binding,id,digest,3,permit:permit)));
+        await WorkflowDenied(()=>Task.Run(()=>new PluginWorkflowJournal(Path.Combine(f.Root,"foreign-root"),clock,gate)));
+        var claim=journal.Claim("event-delivery",binding,id,digest,3,permit:permit);
+        var drain=gate.TryBeginDrainAsync(TimeSpan.FromSeconds(10));
+        await Assert.That(drain.IsCompleted).IsFalse();
+        var next=journal.PlanRetry<EventHandlerResult>(claim.Row,null,TimeSpan.FromSeconds(2),permit);
+        await Assert.That(next.Status).IsEqualTo(JournalStatus.RetryLater);
+        await Assert.That(next.Attempts).IsEqualTo(1);
+        permit.Dispose();
+        using var settled=await drain ?? throw new InvalidOperationException("Direct admitted durable plan was not drained");
+        await WorkflowDenied(()=>Task.Run(()=>journal.Claim("event-delivery",binding,id,digest,3,permit:permit)));
+        using(var different=new Fixture(workflow:gate))
+        await using(var otherHost=await different.Load())
+            await WorkflowDenied(()=>Task.Run(()=>new PluginWorkflowRuntime(otherHost,clock)));
+        await Assert.That(DurableAttempt(f).Status).IsEqualTo(JournalStatus.RetryLater);
     }
 }

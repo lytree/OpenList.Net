@@ -13,6 +13,8 @@ public sealed class PluginHostOptions
     // configuration. Existing production startup remains unchanged.
     internal bool RequirePrototypeRootFence { get; init; }
     internal PluginRootFence? PrototypeRootFence { get; init; }
+    // Separate workflow-only, programmatic opt-in; never bound from server configuration.
+    internal PluginWorkflowMaintenanceGate? PrototypeWorkflowMaintenance { get; init; }
 
     internal void RequirePrototypeStateAccess()
     {
