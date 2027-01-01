@@ -271,3 +271,9 @@ Windows Release 0 错误；真实管理员随机 Kestrel / Edge 组3/3、资源�
 
 综合 aa27192 全类初轮 Graph20/21，唯一真实事件界面脚本在等待分页 GET 时超时（证据 openlist-admission-event-review-edge-lhmtp8，0截图）；同一基线独立原脚本复验 32/32、8图，说明失败具有时序性而非确定性的业务契约故障。父 pending 队列读取与子事件列表原本同时争用库租约，子组件已接收 locked 却未用于首次 GET；本批仅前端串行化加载：父 locked 时不发送初始事件 GET，解锁后恰一次；库或 JWT 变化失效旧结果，分页/刷新尊重 locked。后端当前主体/ACL/源证据及共享租约全部保持不变。实际 Edge 验收先同步真实初始 GET，再使用服务端返回的不透明 cursor 精确匹配请求响应；暂时漏项只允许有界只读刷新。显式确认仍只发一次，历史仅只读。
 独立修改后实际 Windows Kestrel 1/1、Edge 1440/390 深浅四组 37/37（原32项 + 四组初始 GET + 至少一次真实 opaque cursor GET），8图；证据 openlist-admission-event-review-edge-2xAe7b/result.json success=true。组件定向13/13（新增首读锁定/解锁及精确cursor分页去重两项），TypeScript、production build通过。未调用插件、未改正式门禁或数据、未推送部署。综合全类复验由综合工作树继续。
+
+### 6bc62aec5214aa27a55a10187a3375a2eab79200 最终综合验收
+
+- 合并事件列表串行化及真实分页回归 `f4e4a6f` 后，Windows 完整 ResourceGraphManagementApiTests 21/21、0 失败/跳过，2m39s；真实事件 Edge 37/37（8 图，`openlist-admission-event-review-edge-sAEh1H/result.json` success=true）、reader ACL Edge 28/28（6 图，`openlist-reader-grants-ui-FEUDCK/result.json` success=true）。初次 aa27192 的唯一事件分页 GET 超时已由真实综合复测解除；此前 158 模型/SDK + 14 候选 + 5 业务 + 9 主管保持同一后端，与本次 Graph21 共 207 个不同 Windows 合同最终全部通过。初次 TimeOut 保留上文，不当成一次通过。
+- 112 个前端测试文件 741/741（较初次新增2条），TypeScript、production build 均通过。合成真实 Edge 共七组195项最终通过、40张截图（重复 reader ACL 取新证据），此前未变六组和本次新事件分页断言合计；不等同真实生产/外部服务测试。`git diff aa27192..6bc62ae -- src tests` 为空，后端精确一致，沿用上述 Linux 125/125（真实 PG11、其它114）证据，未重复运行 Linux。
+- 专用候选仍非媒体作品和可播放对象，永久 claim 未释放；历史 raw VFS 权限边界仍待证实，真实作品/媒体链接必须先具备永久消费隔离和明确授权。资源事件只具备显式非执行人工审核，未知历史 ACL/资源主体不得伪造，未开放实际 proposal/dispatch。SDK单进程 drain 非全域冻结；插件备份诊断/预检非可恢复备份。未改原仓库/正式服务/真实媒体/外部供应商，全部正式门保持关闭，未推送或发版。
