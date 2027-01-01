@@ -13,6 +13,37 @@ internal sealed class PluginWorkflowMaintenanceGate
     private bool _closed, _uncertain;
     private TaskCompletionSource? _drained;
     private string? _root;
+    private PluginHost? _boundHost;
+
+    // An opted gate is owned by one concrete PluginHost for its lifetime,
+    // not by any new Host that happens to use the same path/options.
+    internal void BindHost(PluginHost host)
+    {
+        if (!ReferenceEquals(host.Options.PrototypeWorkflowMaintenance, this) ||
+            host.Options.RequirePrototypeRootFence || host.Options.PrototypeRootFence is not null)
+            throw Denied("Prototype workflow gate is not configured for this host.");
+        BindRoot(host.Options.DataDirectory);
+        lock (_sync)
+        {
+            if (_boundHost is not null && !ReferenceEquals(_boundHost, host))
+                throw Denied("Prototype workflow gate belongs to another host instance.");
+            _boundHost ??= host;
+        }
+    }
+
+    internal bool IsBoundHost(PluginHost host)
+    {
+        if (!ReferenceEquals(host.Options.PrototypeWorkflowMaintenance, this)) return false;
+        string root;
+        try { root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(host.Options.DataDirectory)); }
+        catch (Exception e) when (e is ArgumentException or NotSupportedException or IOException) { return false; }
+        lock (_sync)
+        {
+            var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            return ReferenceEquals(_boundHost, host) && _root is not null &&
+                string.Equals(_root, root, comparison);
+        }
+    }
 
     internal void BindRoot(string root)
     {
