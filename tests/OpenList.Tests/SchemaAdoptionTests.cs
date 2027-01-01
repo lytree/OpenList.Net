@@ -58,6 +58,8 @@ public class SchemaAdoptionTests
             return new OpenListDbContext(builder.Options, new DatabaseConfig { Type = pg == null ? "sqlite" : "postgres" });
         }
 
+        const string oldWorkPath = "/legacy/root/ordinary-work";
+        long oldWorkId;
         await using (var before = Open(true))
         {
             var previous = before.Database.GetMigrations().TakeWhile(m => !m.EndsWith("_MediaProtection")).Last();
@@ -67,6 +69,13 @@ public class SchemaAdoptionTests
                 INSERT INTO "x_media_libraries" ("Name","Path","Type","AutoScan","Private","CreatedBy","CreatedAt","UpdatedAt")
                 VALUES ({"Legacy identity"},{"/legacy/root"},{2},{false},{true},{0L},{now},{now});
                 """);
+            var oldLibraryId = await before.Database.SqlQuery<long>($"""SELECT "Id" AS "Value" FROM "x_media_libraries" WHERE "Path" = {"/legacy/root"}""").SingleAsync();
+            // The historical model predates both CandidateJson and WorkOrigin.
+            await before.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO "x_media_items" ("LibraryId","Type","Title","Status","DirectoryPath","CreatedAt","UpdatedAt")
+                VALUES ({oldLibraryId},{0},{"Legacy ordinary work"},{0},{oldWorkPath},{now},{now});
+                """);
+            oldWorkId = await before.Database.SqlQuery<long>($"""SELECT "Id" AS "Value" FROM "x_media_items" WHERE "DirectoryPath" = {oldWorkPath}""").SingleAsync();
         }
         await using var db = Open();
         if (legacy)
@@ -99,6 +108,12 @@ public class SchemaAdoptionTests
         await Assert.That(await db.MediaContentDrafts.CountAsync()).IsEqualTo(0);
         await Assert.That(await db.MediaContentDraftRules.CountAsync()).IsEqualTo(0);
         var migratedRoot = await db.MediaLibraries.AsNoTracking().SingleAsync(l => l.Path == "/legacy/root");
+        var migratedWork = await db.MediaItems.IgnoreQueryFilters().AsNoTracking().SingleAsync(i => i.DirectoryPath == oldWorkPath);
+        await Assert.That(migratedWork.Id).IsEqualTo(oldWorkId);
+        await Assert.That(migratedWork.LibraryId).IsEqualTo(migratedRoot.Id);
+        await Assert.That(migratedWork.WorkOrigin).IsEqualTo(MediaWorkOrigin.Directory);
+        await Assert.That(migratedWork.Title).IsEqualTo("Legacy ordinary work");
+        await Assert.That(migratedWork.CandidateJson).IsNull();
         await Assert.That(MediaRootPath.HasValidIdentity(migratedRoot.RootIdentity, migratedRoot.RootVersion)).IsTrue();
         var identityBefore = migratedRoot.RootIdentity;
         await DbInitializer.MigrateSchemaAsync(db, pg != null, default);
@@ -112,7 +127,8 @@ public class SchemaAdoptionTests
         db.MediaScanLogs.Add(new MediaScanLog { RunId = schema, Scope = "full", Coverage = "complete", MissingCount = 1 });
         await db.SaveChangesAsync();
         await using var reopened = Open();
-        var saved = await reopened.MediaItems.SingleAsync();
+        var saved = await reopened.MediaItems.SingleAsync(i => i.Id == item.Id);
+        await Assert.That(await reopened.MediaItems.IgnoreQueryFilters().CountAsync()).IsEqualTo(2);
         await Assert.That(await reopened.Set<MediaTextIndex>().AnyAsync(t => t.Term == "深海")).IsTrue();
         await Assert.That(await OpenList.Media.Services.MediaKeywords.Match(reopened.MediaItems, reopened, "深海 sample", false).CountAsync()).IsEqualTo(1);
         await Assert.That((await reopened.SearchIndex.SingleAsync()).ModifiedTicks).IsEqualTo(1234L);
@@ -157,6 +173,11 @@ public class SchemaAdoptionTests
         var safety = Path.Combine(Path.GetTempPath(), schema);
         await backup.RestoreAsync(archive, null, safety);
         await using var restored = Open();
+        var restoredWork = await restored.MediaItems.IgnoreQueryFilters().AsNoTracking().SingleAsync(i => i.DirectoryPath == oldWorkPath);
+        await Assert.That(restoredWork.Id).IsEqualTo(oldWorkId);
+        await Assert.That(restoredWork.WorkOrigin).IsEqualTo(MediaWorkOrigin.Directory);
+        await Assert.That(restoredWork.CandidateJson).IsNull();
+        await Assert.That(await restored.MediaItems.IgnoreQueryFilters().CountAsync()).IsEqualTo(2);
         await Assert.That((await restored.Set<MediaDecision>().SingleAsync()).RequestId).IsEqualTo("saved");
         await Assert.That((await restored.MediaLibraryRootDrafts.SingleAsync()).LibraryId).IsEqualTo(rootLibrary.Id);
         var restoredReservation = await restored.MediaLibraryRootDrafts.SingleAsync();

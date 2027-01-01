@@ -108,6 +108,10 @@ internal static class LegacySchemaAdopter
             || m.Key.EndsWith("_MediaTextTerms", StringComparison.Ordinal)
             || m.Key.EndsWith("_IndexedModificationTime", StringComparison.Ordinal)
             || m.Key.EndsWith("_EpisodeDownloads", StringComparison.Ordinal)
+            // StandaloneWorkPathShape rebuilds x_media_items on SQLite before
+            // DbInitializer can run its post-adoption compatibility column list.
+            // Materialize the historical nullable candidate field first.
+            || m.Key.EndsWith("_AddMediaScrapeCandidate", StringComparison.Ordinal)
             || m.Key.EndsWith("_AddMediaLibraryScrapeRules", StringComparison.Ordinal)
             || m.Key.EndsWith("_AddCanonicalRootBinding", StringComparison.Ordinal)
             || m.Key.EndsWith("_BindCanonicalWatchGeneration", StringComparison.Ordinal)
