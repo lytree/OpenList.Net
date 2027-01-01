@@ -383,3 +383,8 @@ Windows Release 0 错误；真实管理员随机 Kestrel / Edge 组3/3、资源�
 ### S0-c2 普通读取及 DTO 兼容基础（2027-01-01）
 
 普通 MediaItem 投影/CanSeeItem/catalog/keyword/已存在 Graph consumer 明确目录来源；现有授权、DTO、普通无文件与 Missing 保留。Windows 9/9，实际 PG 和联合回归待最终阶段。直接 MediaFile 过滤未改，独立作品仍不可创建：[实施记录](standalone-directory-read-c2.md)。
+
+
+### S0-c3 既有目录管理和元数据（2027-01-01）
+
+旧目录候选目标与新观察父目录严格分离，普通 Graph/path capture/元数据入口明确目录型；不开放独立作品，无外部实际 source。Windows 定向5/5、真实 PG 和联合回归待最终：[实施记录](standalone-directory-management-c3.md)。
