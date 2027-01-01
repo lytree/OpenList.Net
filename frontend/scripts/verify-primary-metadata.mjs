@@ -30,19 +30,42 @@ try{
    await priority.getByRole("button",{name:"Add spare",exact:true}).click()
    await priority.getByRole("button",{name:"Move up spare",exact:true}).click()
    check("ordered draft not yet saved",JSON.stringify(await priority.locator("[data-primary-source]").evaluateAll(rows=>rows.map(r=>r.getAttribute("data-primary-source"))))===JSON.stringify(["spare","fixture"]))
-   const readPolicy=async()=> (await (await fetch(base+"/api/media/manage/library/"+library+"/primary-metadata-policy",{headers:{Authorization:token}})).json()).data
+   const policyPath="/api/media/manage/library/"+library+"/primary-metadata-policy"
+   const readPolicy=async()=>{
+    const response=await fetch(base+policyPath,{headers:{Authorization:token},cache:"no-store"})
+    assert.equal(response.status,200)
+    const body=await response.json()
+    assert.equal(body.code,200)
+    return body.data
+   }
+   const saveAndReadback=async expected=>{
+    // Playwright's async waitForFunction predicate can yield a truthy Promise before
+    // its boolean resolves. Observe one real PUT, then await authoritative GETs.
+    const [response]=await Promise.all([
+     p.waitForResponse(r=>r.request().method()==="PUT"&&new URL(r.url()).origin===url.origin&&new URL(r.url()).pathname===policyPath),
+     save.click(),
+    ])
+    assert.equal(response.status(),200)
+    assert.equal((await response.json()).code,200)
+    const deadline=Date.now()+30_000
+    let actual
+    do{
+     actual=(await readPolicy()).sources
+     if(JSON.stringify(actual)===JSON.stringify(expected))return
+     await new Promise(resolve=>setTimeout(resolve,100))
+    }while(Date.now()<deadline)
+    assert.deepEqual(actual,expected,"saved source array did not match authoritative readback")
+   }
    check("no implicit source selection", (await readPolicy()).sources.length===0)
-   await save.click()
+   await saveAndReadback(["spare","fixture"])
    await panel.getByRole("button",{name:"Search and preview",exact:true}).waitFor()
    check("actual stored priority",JSON.stringify((await readPolicy()).sources)===JSON.stringify(["spare","fixture"]))
    await priority.getByRole("button",{name:"Move down spare",exact:true}).click()
-   await save.click()
+   await saveAndReadback(["fixture","spare"])
    await priority.getByRole("button",{name:"Remove spare",exact:true}).waitFor()
-   await p.waitForFunction(async({base,library,token})=>JSON.stringify((await (await fetch(base+"/api/media/manage/library/"+library+"/primary-metadata-policy",{headers:{Authorization:token}})).json()).data.sources)===JSON.stringify(["fixture","spare"]),{base,library,token})
    check("actual explicit saved reordered priority",JSON.stringify((await readPolicy()).sources)===JSON.stringify(["fixture","spare"]))
    await priority.getByRole("button",{name:"Remove spare",exact:true}).click()
-   await save.click()
-   await p.waitForFunction(async({base,library,token})=>JSON.stringify((await (await fetch(base+"/api/media/manage/library/"+library+"/primary-metadata-policy",{headers:{Authorization:token}})).json()).data.sources)===JSON.stringify(["fixture"]),{base,library,token})
+   await saveAndReadback(["fixture"])
    check("explicit removal persisted",JSON.stringify((await readPolicy()).sources)===JSON.stringify(["fixture"]))
    await p.waitForFunction(()=>{const b=[...document.querySelectorAll("[data-primary-metadata] button")].find(x=>x.textContent.trim()==="Save policy");return b&&!b.disabled})
    const history=panel.locator("[data-primary-history]")
