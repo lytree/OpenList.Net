@@ -29,6 +29,7 @@ vi.mock("~/api/tasks", async (importOriginal) => {
     listTasks: api.listTasks,
     taskPending: api.taskPending,
     pluginDownloadCandidate: api.candidate,
+    pluginBusinessDispatchAvailability:()=>Promise.resolve({code:200,data:{notification:false,event:false}}),
     taskAction: api.taskAction,
     taskBulkAction: api.taskBulkAction,
     taskConfirm: api.taskConfirm,

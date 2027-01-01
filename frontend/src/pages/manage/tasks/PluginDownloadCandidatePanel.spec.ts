@@ -5,7 +5,7 @@ import { setLocale } from "~/i18n"
 import PluginDownloadCandidatePanel from "./PluginDownloadCandidatePanel"
 
 const api = vi.hoisted(() => ({ detail: vi.fn() }))
-vi.mock("~/api/tasks", () => ({ pluginDownloadCandidate: (...args: unknown[]) => api.detail(...args) }))
+vi.mock("~/api/tasks", () => ({ pluginDownloadCandidate: (...args: unknown[]) => api.detail(...args), pluginBusinessDispatchAvailability:()=>Promise.resolve({code:200,data:{notification:false,event:false}}) }))
 const data = {
   taskId: "task-1",
   candidates: [{ artifact: { relativePath: "synthetic.mp4", size: 42, sha256: "A".repeat(64) }, verified: true }],

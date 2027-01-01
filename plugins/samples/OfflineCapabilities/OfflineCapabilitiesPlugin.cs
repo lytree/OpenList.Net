@@ -66,7 +66,7 @@ public sealed class OfflineCapabilitiesPlugin : ISubtitlePlugin, IDownloadFetchP
         return Task.FromResult(new NotificationReceipt(r.MessageId,r.MessageId=="retry" && attempts==1 ? NotificationDelivery.DefinitelyNotDelivered : NotificationDelivery.Delivered));
     }
     public Task<IReadOnlyList<EventSubscription>> SubscriptionsAsync(PluginInvocationContext c, CancellationToken ct) =>
-        Task.FromResult<IReadOnlyList<EventSubscription>>([new(PluginEventType.ScanCompleted, 1)]);
+        Task.FromResult<IReadOnlyList<EventSubscription>>([new(PluginEventType.ScanCompleted, 1),new(PluginEventType.DownloadCompleted,1)]);
     public Task<EventHandlerResult> HandleAsync(PluginEvent e, PluginInvocationContext c, CancellationToken ct) =>
-        Task.FromResult(new EventHandlerResult([new(ProposedActionKind.CreateMetadataCandidate,e.ResourceId ?? e.WorkId!)]));
+        Task.FromResult(e.Type==PluginEventType.DownloadCompleted?new EventHandlerResult([]):new EventHandlerResult([new(ProposedActionKind.CreateMetadataCandidate,e.ResourceId ?? e.WorkId!)]));
 }

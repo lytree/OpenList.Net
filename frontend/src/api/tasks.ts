@@ -140,3 +140,24 @@ export const pluginDownloadSubmit = (source: string): PResp<{ taskId: string; op
   http.post("/task/plugin_download/submit", { source })
 export const pluginDownloadCandidate = (tid: string): PResp<PluginDownloadCandidateReceipt> =>
   http.get("/task/plugin_download/candidate", { params: { tid } })
+export type PluginDispatchKind = "notification" | "event"
+export interface PluginBusinessDispatchReview {
+  taskId: string
+  completionId: string
+  candidateDigest: string
+  count: number
+  occurredAt: string
+  target: { kind: PluginDispatchKind; pluginId: string; providerId: string; version: string; instanceId: string; configurationRevision: number }
+}
+export interface PluginBusinessDispatchResult {
+  state: "Completed" | "Unknown" | "RetryLater" | "AttemptsExhausted"
+  attempts: number
+  nextAttemptAt?: string | null
+  proposalCount: number
+}
+export const pluginBusinessDispatchAvailability = (tid: string): PResp<{notification:boolean;event:boolean}> =>
+  http.get("/task/plugin_download/dispatch-availability",{params:{tid}})
+export const pluginBusinessDispatchPreview = (tid: string,kind: PluginDispatchKind): PResp<PluginBusinessDispatchReview> =>
+  http.get("/task/plugin_download/dispatch-preview",{params:{tid,kind}})
+export const pluginBusinessDispatchConfirm = (review: PluginBusinessDispatchReview): PResp<PluginBusinessDispatchResult> =>
+  http.post("/task/plugin_download/dispatch-confirm",{review})

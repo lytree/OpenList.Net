@@ -36,6 +36,18 @@ try {
     check("candidate receipt within viewport " + width + " " + theme, await panel.evaluate(el => {
       const r = el.getBoundingClientRect(); return r.left >= -1 && r.right <= innerWidth + 1
     }))
+    const dispatch=panel.getByTestId("plugin-business-dispatch")
+    await dispatch.waitFor()
+    await dispatch.getByRole("button",{name:"Review notification summary",exact:true}).click()
+    await dispatch.getByRole("button",{name:"Confirm send summary",exact:true}).waitFor()
+    check("reviewed provider visible "+width+" "+theme,await dispatch.getByText(/sample.offline-capabilities/).count()===1)
+    await dispatch.getByRole("button",{name:"Confirm send summary",exact:true}).click()
+    await dispatch.getByText("Completed",{exact:true}).waitFor()
+    check("isolated notification completion "+width+" "+theme,await dispatch.getByText(/Attempts 1/).count()===1)
+    await dispatch.getByRole("button",{name:"Review automation event",exact:true}).click()
+    await dispatch.getByRole("button",{name:"Confirm event (proposals only)",exact:true}).click()
+    await dispatch.getByText("Completed",{exact:true}).waitFor()
+    check("isolated event and zero proposals "+width+" "+theme,await dispatch.getByText(/Proposals for review 0/).count()===1)
     await page.screenshot({ path: join(output, `candidate-${width}-${theme}.png`) })
     await panel.getByRole("button", { name: "Close", exact: true }).click()
     check("close discards visible receipt " + width + " " + theme, await panel.count() === 0)

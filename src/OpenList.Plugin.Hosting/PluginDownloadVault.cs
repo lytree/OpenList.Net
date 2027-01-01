@@ -11,6 +11,9 @@ public sealed record PluginDownloadBinding(string OperationId,long OwnerId,strin
     string InstanceId,long ConfigurationRevision,string SourceDigest);
 public sealed record PluginDownloadCandidate(DownloadArtifact Artifact,bool Verified);
 public sealed record PluginDownloadCandidateReceipt(string TaskId,PluginDownloadBinding Binding,IReadOnlyList<PluginDownloadCandidate> Candidates);
+/// <summary>Minimal durable evidence that the task owner reviewed one subscriber and a verified completion.</summary>
+public sealed record PluginBusinessDispatchReview(string TaskId,string CompletionId,string CandidateDigest,int Count,
+    DateTimeOffset OccurredAt,PluginDispatchBinding Target);
 
 /// <summary>Encrypted source snapshots and immutable candidate manifests, independent from the canonical media/VFS store.</summary>
 public sealed class PluginDownloadVault(PluginHostOptions options)
@@ -116,6 +119,41 @@ public sealed class PluginDownloadVault(PluginHostOptions options)
         }
         catch(Exception ex)when(ex is IOException or UnauthorizedAccessException or JsonException)
         {throw PluginErrors.Unavailable("Download candidate receipt unavailable.");}
+    }
+    public static string CandidateDigest(PluginDownloadCandidateReceipt receipt)=>
+        Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(receipt)));
+    private string ReviewedPath(PluginDownloadBinding binding,string kind)
+    {
+        if(kind is not ("notification" or "event"))throw PluginErrors.InvalidRequest("Unknown business capability.");
+        return Path.Combine(_root,binding.OperationId+".review-"+kind+".json");
+    }
+    private PluginBusinessDispatchReview? ReadReviewUnlocked(PluginDownloadBinding binding,string kind)
+    {
+        var path=ReviewedPath(binding,kind);
+        if(!File.Exists(path))return null;
+        try{var review=JsonSerializer.Deserialize<PluginBusinessDispatchReview>(ReadSafe(path,32*1024));
+            if(review is null||review.Target is null||review.Target.Kind!=kind||!SafeDigest(review.CompletionId)||
+               !SafeDigest(review.CandidateDigest)||!ExtraPluginProvider.Token(review.TaskId)||review.Count is <1 or >100||
+               !ExtraPluginProvider.Token(review.Target.ProviderId)||!PluginManifestValidator.IsValidPluginId(review.Target.PluginId)||
+               !PluginSemVer.TryParse(review.Target.Version,out _)||!ExtraPluginProvider.Token(review.Target.InstanceId)||review.Target.ConfigurationRevision<0)
+                throw PluginErrors.Conflict("Business review evidence changed.");
+            return review;}
+        catch(Exception ex)when(ex is IOException or UnauthorizedAccessException or JsonException)
+        {throw PluginErrors.Unavailable("Business review evidence unavailable.");}
+    }
+    public PluginBusinessDispatchReview? ReadBusinessReview(PluginDownloadBinding binding,string kind)
+    {Validate(binding);using var gate=Lock();return ReadReviewUnlocked(binding,kind);}
+    public void RecordBusinessReview(PluginDownloadBinding binding,PluginBusinessDispatchReview review)
+    {
+        Validate(binding);
+        using var gate=Lock();
+        var receipt=ReadCandidateUnlocked(binding)??throw PluginErrors.Conflict("Verified candidates are missing.");
+        if(receipt.TaskId!=review.TaskId||receipt.Candidates.Count!=review.Count||receipt.Candidates.Any(c=>!c.Verified||!SafeDigest(c.Artifact.Sha256))||
+           CandidateDigest(receipt)!=review.CandidateDigest||!SafeDigest(review.CompletionId)||review.Target is null)
+            throw PluginErrors.Conflict("Download business evidence changed.");
+        var existing=ReadReviewUnlocked(binding,review.Target.Kind);
+        if(existing is not null){if(existing!=review)throw PluginErrors.Conflict("Original business review cannot be replaced.");return;}
+        WriteAtomic(ReviewedPath(binding,review.Target.Kind),JsonSerializer.SerializeToUtf8Bytes(review));
     }
     public async Task StageArtifactAsync(PluginDownloadBinding binding, DownloadArtifact artifact, Stream source, CancellationToken ct)
     {

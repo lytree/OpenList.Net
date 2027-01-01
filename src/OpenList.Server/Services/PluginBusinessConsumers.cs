@@ -8,6 +8,7 @@ public static class PluginBusinessConsumers
     public static IServiceCollection AddPluginBusinessConsumers(this IServiceCollection services)
     {
         services.TryAddSingleton<PluginDownloadTaskService>();
+        services.TryAddSingleton<PluginBusinessDispatchService>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<ITaskRecoveryHandler,PluginDownloadRecoveryHandler>());
         return services;
     }

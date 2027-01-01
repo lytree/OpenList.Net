@@ -11,6 +11,8 @@ internal sealed record PluginOperationBinding(string PluginId, string ProviderId
 {
     public string Scope => PluginId.ToUpperInvariant() + ":" + ProviderId.ToUpperInvariant() + ":" + InstanceId.ToUpperInvariant();
 }
+/// <summary>Exact reviewed subscriber identity for one business capability. Never an authorization by itself.</summary>
+public sealed record PluginDispatchBinding(string Kind,string PluginId,string ProviderId,string Version,string InstanceId,long ConfigurationRevision);
 public enum PluginOperationState { Completed, Unknown, RetryLater, AttemptsExhausted }
 public sealed record PluginOperationOutcome<T>(PluginOperationState State, T? Receipt = default,
     int Attempts = 0, DateTimeOffset? NextAttemptAt = null);
@@ -139,13 +141,23 @@ public sealed class PluginWorkflowRuntime
         if(!string.Equals(digest,artifact.Sha256,StringComparison.OrdinalIgnoreCase))
             throw PluginErrors.Conflict("Staged download digest does not match the reviewed artifact.");
     }
+    private static PluginDispatchBinding Reviewed(string kind,PluginOperationBinding b)=>new(kind,b.PluginId,b.ProviderId,b.Version,b.InstanceId,b.Revision);
+    public PluginDispatchBinding CaptureNotificationBinding(string providerId,string instanceId)=>Reviewed("notification",Notifier(providerId).Binding(instanceId));
+    public PluginDispatchBinding CaptureEventBinding(string providerId,string instanceId)=>Reviewed("event",Handler(providerId).Binding(instanceId));
+    private static void CheckReviewed(string kind,PluginOperationBinding current,PluginDispatchBinding? expected)
+    {
+        if(expected is not null&&Reviewed(kind,current)!=expected)
+            throw PluginErrors.Conflict("Reviewed subscriber version, instance or settings changed.");
+    }
+
     public async Task<PluginOperationOutcome<NotificationReceipt>> DeliverNotificationAsync(string providerId, string instanceId,
-        NotificationRequest request, CancellationToken ct = default)
+        NotificationRequest request, CancellationToken ct = default, PluginDispatchBinding? expected = null)
     {
         ExtraPluginProvider.Require(PluginNotificationProvider.ValidMessage(request), "Invalid notification request.");
         ct.ThrowIfCancellationRequested();
         var provider = Notifier(providerId);
         var binding = provider.Binding(instanceId);
+        CheckReviewed("notification",binding,expected);
         var claim = _journal.Claim("notification", binding, request.MessageId, PluginWorkflowJournal.Digest(request), 3);
         if (!claim.Acquired) return claim.Row.ToOutcome<NotificationReceipt>();
         try
@@ -175,12 +187,13 @@ public sealed class PluginWorkflowRuntime
 
     /// <summary>Durable delivery to one subscriber. Actions are merely proposals in its receipt, not executed here.</summary>
     public async Task<PluginOperationOutcome<EventHandlerResult>> DeliverEventAsync(string providerId, string instanceId,
-        string eventId, CancellationToken ct = default)
+        string eventId, CancellationToken ct = default, PluginDispatchBinding? expected = null)
     {
         ct.ThrowIfCancellationRequested();
         var @event = _journal.FindEvent(eventId) ?? throw PluginErrors.NotFound("Event does not exist.");
         var provider = Handler(providerId);
         var binding = provider.Binding(instanceId);
+        CheckReviewed("event",binding,expected);
         var claim = _journal.Claim("event-delivery", binding, @event.EventId, PluginWorkflowJournal.Digest(@event), 3);
         if (!claim.Acquired) return claim.Row.ToOutcome<EventHandlerResult>();
         try

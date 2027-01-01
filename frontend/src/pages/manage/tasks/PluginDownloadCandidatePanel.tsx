@@ -4,6 +4,7 @@ import { pluginDownloadCandidate, type PluginDownloadCandidateReceipt } from "~/
 import { t } from "~/i18n"
 import { UiAlert, UiButton, UiCard, UiTag } from "~/ui"
 import { humanSize } from "~/utils/format"
+import PluginBusinessDispatchPanel from "./PluginBusinessDispatchPanel"
 
 export default defineComponent({
   name: "PluginDownloadCandidatePanel",
@@ -71,6 +72,7 @@ export default defineComponent({
             </div>
           ))}
         </div>}
+        {receipt.value&&<PluginBusinessDispatchPanel taskId={props.taskId}/> }
       </UiCard>
     )
   },

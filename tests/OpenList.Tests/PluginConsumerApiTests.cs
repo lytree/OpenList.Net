@@ -157,6 +157,10 @@ public class PluginConsumerApiTests
         await Assert.That(subtitle.GetProperty("data").GetBoolean()).IsFalse();
         var preview=await Read(await client.PostAsJsonAsync("/api/fs/plugin-preview",new{path="/test/unknown.txt"}));
         await Assert.That(preview.GetProperty("data").GetProperty("available").GetBoolean()).IsFalse();
+        var unavailable=await Read(await client.GetAsync("/api/task/plugin_download/dispatch-availability?tid=missing-task"));
+        await Assert.That(unavailable.GetProperty("data").GetProperty("notification").GetBoolean()).IsFalse();
+        await Assert.That(unavailable.GetProperty("data").GetProperty("event").GetBoolean()).IsFalse();
+        await Assert.That((await Read(await client.GetAsync("/api/task/plugin_download/dispatch-preview?tid=missing-task&kind=notification"))).GetProperty("code").GetInt32()).IsEqualTo(404);
     }
     [Test]
     public async Task Actual_Plugin_Download_Persists_Candidate_Without_Transfer_And_Rejects_Replay_Changes()
@@ -167,7 +171,9 @@ public class PluginConsumerApiTests
             ["OpenList__Plugins__PreinstalledDirectory"]=Path.Combine(root,"preinstalled"),
             ["OpenList__Plugins__DataDirectory"]=Path.Combine(root,"data"),
             ["OpenList__Plugins__Consumers__Download__Enabled"]="true",
-            ["OpenList__Plugins__Consumers__Download__ProviderId"]="offline"
+            ["OpenList__Plugins__Consumers__Download__ProviderId"]="offline",
+            ["OpenList__Plugins__Consumers__Notification__Enabled"]="true",["OpenList__Plugins__Consumers__Notification__ProviderId"]="offline",
+            ["OpenList__Plugins__Consumers__Event__Enabled"]="true",["OpenList__Plugins__Consumers__Event__ProviderId"]="offline"
         };
         var browserScript=Environment.GetEnvironmentVariable("OPENLIST_PLUGIN_DOWNLOAD_EDGE_SCRIPT");
         if(!string.IsNullOrWhiteSpace(browserScript))
@@ -201,6 +207,7 @@ public class PluginConsumerApiTests
             await Assert.That(file.GetProperty("artifact").GetProperty("relativePath").GetString()).IsEqualTo("synthetic.bin");
             await Assert.That(file.GetProperty("verified").GetBoolean()).IsTrue();
             await Assert.That(file.GetProperty("artifact").GetProperty("size").GetInt64()).IsEqualTo(3);
+            await Assert.That(new PluginWorkflowRuntime(factory.Services.GetRequiredService<PluginHost>()).ListEvents().Count).IsEqualTo(0);
             if(!string.IsNullOrWhiteSpace(browserScript))
             {
                 var address=client.BaseAddress!;
@@ -227,6 +234,51 @@ public class PluginConsumerApiTests
                 await Assert.That(await db.MediaFiles.CountAsync()).IsEqualTo(0);
                 await Assert.That(await db.MediaItems.CountAsync()).IsEqualTo(0);
             }
+            // Completion, owner and verified staging receipt must all be true before the business event exists.
+            async Task<JsonElement> Preview(string kind)
+            {
+                JsonElement response=default;
+                for(var i=0;i<100;i++)
+                {
+                    response=await Read(await client.GetAsync("/api/task/plugin_download/dispatch-preview?tid="+id+"&kind="+kind));
+                    if(response.GetProperty("code").GetInt32()==200)break;
+                    await Task.Delay(100);
+                }
+                await Assert.That(response.GetProperty("code").GetInt32()).IsEqualTo(200);
+                return response.GetProperty("data").Clone();
+            }
+            async Task<JsonElement> Confirm(PluginBusinessDispatchReview review)=>
+                await Read(await client.PostAsJsonAsync("/api/task/plugin_download/dispatch-confirm",new{review}));
+            await Assert.That((await guest.GetAsync("/api/task/plugin_download/dispatch-preview?tid="+id+"&kind=notification")).StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
+            var notify=(await Preview("notification")).Deserialize<PluginBusinessDispatchReview>(new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+            var evt=(await Preview("event")).Deserialize<PluginBusinessDispatchReview>(new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+            await Assert.That(notify.Count).IsEqualTo(1);
+            var available=await Read(await client.GetAsync("/api/task/plugin_download/dispatch-availability?tid="+id));
+            await Assert.That(available.GetProperty("data").GetProperty("notification").GetBoolean()).IsTrue();
+            await Assert.That(available.GetProperty("data").GetProperty("event").GetBoolean()).IsTrue();
+            await Assert.That((await Confirm(notify with{Target=notify.Target with{ConfigurationRevision=notify.Target.ConfigurationRevision+1}})).GetProperty("code").GetInt32()).IsEqualTo(409);
+            await Assert.That(notify.CompletionId).IsEqualTo(evt.CompletionId);
+            await Assert.That((await Confirm(notify with{Count=2})).GetProperty("code").GetInt32()).IsEqualTo(409);
+            var delivered=await Confirm(notify);
+            await Assert.That(delivered.GetProperty("code").GetInt32()).IsEqualTo(200);
+            await Assert.That(delivered.GetProperty("data").GetProperty("state").GetString()).IsEqualTo("Completed");
+            await Assert.That(delivered.GetProperty("data").GetProperty("attempts").GetInt32()).IsEqualTo(1);
+            var replay=await Confirm(notify);
+            await Assert.That(replay.GetProperty("data").GetProperty("attempts").GetInt32()).IsEqualTo(1);
+            var handled=await Confirm(evt);
+            await Assert.That(handled.GetProperty("code").GetInt32()).IsEqualTo(200);
+            await Assert.That(handled.GetProperty("data").GetProperty("state").GetString()).IsEqualTo("Completed");
+            await Assert.That(handled.GetProperty("data").GetProperty("proposalCount").GetInt32()).IsEqualTo(0);
+            var runtime=new PluginWorkflowRuntime(factory.Services.GetRequiredService<PluginHost>());
+            var recorded=runtime.FindEvent(notify.CompletionId);
+            await Assert.That(recorded is not null&&recorded.ResourceId is null&&recorded.WorkId is null&&recorded.CausationId is null).IsTrue();
+            await Assert.That(Directory.GetFiles(Path.Combine(root,"data","download-candidates"),"*.review-*.json").Length).IsEqualTo(2);
+            using(var scope=factory.Services.CreateScope())
+            {
+                var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+                await Assert.That(await db.MediaItems.CountAsync()).IsEqualTo(0);
+                await Assert.That(await db.MediaFiles.CountAsync()).IsEqualTo(0);
+            }
             var vault=Path.Combine(root,"data","download-candidates");
             await Assert.That(Directory.GetFiles(vault,"*.source.json").Length).IsEqualTo(1);
             await Assert.That(File.ReadAllBytes(Directory.GetFiles(Path.Combine(vault,"staging"),"*.bin",SearchOption.AllDirectories).Single()).SequenceEqual(new byte[]{1,2,3})).IsTrue();
@@ -234,6 +286,10 @@ public class PluginConsumerApiTests
             var disabled=factory.Services.GetRequiredService<PluginInstaller>().PreviewAction("sample.offline-capabilities","disable");
             factory.Services.GetRequiredService<PluginInstaller>().ConfirmAction(disabled.PreviewId,"disable-download-fixture");
             await Assert.That((await Submit("synthetic:other")).GetProperty("code").GetInt32()).IsEqualTo(404);
+            var closed=await Read(await client.GetAsync("/api/task/plugin_download/dispatch-availability?tid="+id));
+            await Assert.That(closed.GetProperty("data").GetProperty("notification").GetBoolean()).IsFalse();
+            await Assert.That(closed.GetProperty("data").GetProperty("event").GetBoolean()).IsFalse();
+            await Assert.That((await Confirm(notify)).GetProperty("code").GetInt32()).IsNotEqualTo(200);
         }
         finally
         {

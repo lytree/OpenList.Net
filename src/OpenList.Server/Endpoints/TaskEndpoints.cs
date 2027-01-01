@@ -69,6 +69,28 @@ public static class TaskEndpoints
             return Results.Ok(service is null?Resp<object>.Fail("download plugin unavailable",404):
                 (object)await service.DetailAsync(tid,ctx.User.ToUser(),ct));
         });
+        g.MapGet("/plugin_download/dispatch-availability",async(string tid,HttpContext ctx,CancellationToken ct)=>
+        {
+            var service=ctx.RequestServices.GetService<PluginBusinessDispatchService>();
+            ctx.Response.Headers.CacheControl="no-store";
+            return Results.Ok(service is null?Resp<PluginBusinessDispatchAvailability>.Ok(new(false,false)):
+                await service.AvailabilityAsync(tid,ctx.User.ToUser(),ct));
+        });
+        g.MapGet("/plugin_download/dispatch-preview",async(string tid,string kind,HttpContext ctx,CancellationToken ct)=>
+        {
+            var service=ctx.RequestServices.GetService<PluginBusinessDispatchService>();
+            ctx.Response.Headers.CacheControl="no-store";
+            return Results.Ok(service is null?(object)Resp.Fail("review unavailable",404):
+                await service.PreviewAsync(tid,kind,ctx.User.ToUser(),ct));
+        });
+        g.MapPost("/plugin_download/dispatch-confirm",async(PluginBusinessDispatchRequest request,HttpContext ctx,CancellationToken ct)=>
+        {
+            var service=ctx.RequestServices.GetService<PluginBusinessDispatchService>();
+            ctx.Response.Headers.CacheControl="no-store";
+            return Results.Ok(service is null?(object)Resp.Fail("review unavailable",404):
+                await service.ConfirmAsync(request.Review,ctx.User.ToUser(),ct));
+        });
+
         g.MapGet("/offline_detail", async (string tid, OpenListDbContext db, CancellationToken ct) =>
         {
             var rows = db.BackgroundTasks.AsNoTracking();
