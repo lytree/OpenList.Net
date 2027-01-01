@@ -12,6 +12,7 @@ using OpenList.Core.Configuration;
 using OpenList.Core.Interfaces;
 using OpenList.Infrastructure.Data;
 using OpenList.Infrastructure.Services;
+using OpenList.Media.Domain;
 
 namespace OpenList.Infrastructure.Backup;
 
@@ -582,6 +583,13 @@ public sealed class FullBackupService
                 var column = schema.Columns.Single(c => c.Name == columnName);
                 row[columnName] = BackupSchema.DecodeValue(column, value);
             }
+            // The current migration permits only directory-origin media works.
+            // Check the decoded row both in preview and actual restore; never infer
+            // a missing origin/path or defer an invalid archive to destructive DML.
+            if (BackupSchema.ShortName(manifest.Name).Equals("media_items", StringComparison.OrdinalIgnoreCase) &&
+                (row.GetValueOrDefault("WorkOrigin") is not int origin || origin != (int)MediaWorkOrigin.Directory ||
+                 row.GetValueOrDefault("DirectoryPath") is not string))
+                throw new BackupException("Directory-only media work origin is not supported by this backup.");
             var identity = EncodeKey(manifest.PrimaryKey.Select(k => row.GetValueOrDefault(k)));
             if (!seen.Add(identity)) throw new BackupException($"Duplicate primary key in {manifest.Name}: {identity}");
             for (var i = 0; i < schema.UniqueIndexes.Count; i++)

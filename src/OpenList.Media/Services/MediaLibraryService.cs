@@ -288,8 +288,12 @@ public sealed class MediaLibraryService : IMediaLibraryService
             return Resp.Fail("root_conflict: pending media download destination", RespCodes.Conflict);
 
         // 级联清理：条目 → 文件/创作者关联/个人状态 → 扫描历史 → 库本身。
-        var libraryItems = _db.MediaItems.IgnoreQueryFilters().Where(i => i.LibraryId == id);
-        var itemIds = await libraryItems.Select(i => i.Id).ToListAsync(ct);
+        // Keep the full raw library index; filtering away an unknown origin would
+        // silently leave its history or ownership behind during a library removal.
+        var libraryItems = await _db.MediaItems.IgnoreQueryFilters().Where(i => i.LibraryId == id).ToListAsync(ct);
+        if (libraryItems.Any(i => !DirectoryWork.IsDirectory(i)))
+            return Resp.Fail("directory-origin library cleanup requires manual review", RespCodes.Conflict);
+        var itemIds = libraryItems.Select(i => i.Id).ToList();
         if (itemIds.Count > 0)
         {
             var states = await _db.UserMediaStates.Where(s => itemIds.Contains(s.ItemId)).ToListAsync(ct);
@@ -298,7 +302,7 @@ public sealed class MediaLibraryService : IMediaLibraryService
             _db.UserMediaStates.RemoveRange(states);
             _db.MediaItemPersons.RemoveRange(credits);
             _db.MediaFiles.RemoveRange(files);
-            _db.MediaItems.RemoveRange(await libraryItems.ToListAsync(ct));
+            _db.MediaItems.RemoveRange(libraryItems);
         }
         _db.MediaScanLogs.RemoveRange(await _db.MediaScanLogs.Where(l => l.LibraryId == id).ToListAsync(ct));
         _db.MediaLibraries.Remove(lib);

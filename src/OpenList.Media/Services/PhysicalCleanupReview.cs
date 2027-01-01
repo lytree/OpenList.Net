@@ -200,8 +200,8 @@ public sealed partial class MediaCleanupService
                 true, files, dirs, CanRemoveEmptyDirectories(trash!));
         }
 
-        var item = await _db.MediaItems.AsNoTracking().SingleOrDefaultAsync(i => i.Id == targetId && i.LibraryId == libraryId, ct);
-        ReviewRequire(item != null, "item not found", RespCodes.NotFound);
+        var item = await DirectoryWork.Query(_db.MediaItems.AsNoTracking()).SingleOrDefaultAsync(i => i.Id == targetId && i.LibraryId == libraryId, ct);
+        ReviewRequire(item != null && DirectoryWork.IsDirectory(item), "item not found", RespCodes.NotFound);
         ReviewRequire(await ItemsOwnedAsync([item!], roots, ct), "root_conflict");
         var rows = await _db.MediaFiles.AsNoTracking().Where(f => f.ItemId == targetId).OrderBy(f => f.Id)
             .Take(MaxPhysicalReviewEntries + 1).ToListAsync(ct);
@@ -400,7 +400,7 @@ public sealed partial class MediaCleanupService
             var item = await _db.MediaItems.SingleOrDefaultAsync(i => i.Id == plan.TargetId && i.LibraryId == plan.LibraryId, CancellationToken.None);
             var rows = await _db.MediaFiles.AsNoTracking().Where(f => f.ItemId == plan.TargetId)
                 .OrderBy(f => f.Id).ToListAsync(CancellationToken.None);
-            ReviewRequire(item != null && item.DirectoryPath == plan.ItemDirectory && item.Title == plan.ItemTitle &&
+            ReviewRequire(item != null && DirectoryWork.IsDirectory(item) && item.DirectoryPath == plan.ItemDirectory && item.Title == plan.ItemTitle &&
                 item.UpdatedAt == plan.ItemUpdatedAt && rows.Count == plan.Files.Length &&
                 rows.Zip(plan.Files).All(pair => pair.First.Id == pair.Second.FileId &&
                     pair.First.Revision == pair.Second.Revision && pair.First.Path == pair.Second.Path &&

@@ -79,7 +79,7 @@ public sealed partial class MediaCleanupService : IMediaCleanupService
 
         var libIds = libs.Select(l => l.Id).ToList();
         var libNames = libs.ToDictionary(l => l.Id, l => l.Name);
-        var items = await _db.MediaItems.AsNoTracking()
+        var items = await DirectoryWork.Query(_db.MediaItems.AsNoTracking())
             .Where(i => libIds.Contains(i.LibraryId))
             .ToListAsync(ct);
         if (items.Count == 0) return Resp<List<OrphanItem>>.Ok([]);
@@ -95,7 +95,7 @@ public sealed partial class MediaCleanupService : IMediaCleanupService
             .Select(f => new { f.ItemId, f.Path })
             .ToListAsync(ct);
         var pathsByItem = files.ToLookup(f => f.ItemId);
-        items.RemoveAll(i => !roots.OwnsForMutation(i.LibraryId, i.DirectoryPath) ||
+        items.RemoveAll(i => !DirectoryWork.IsDirectory(i) || !roots.OwnsForMutation(i.LibraryId, i.DirectoryPath) ||
             pathsByItem[i.Id].Any(f => !roots.OwnsForMutation(i.LibraryId, f.Path)));
         var verdicts = await MediaRetentionPolicy.EvaluateAsync(_db, items, FileExists,
             item => libById.TryGetValue(item.LibraryId, out var lib) && SourceRootExists(lib.Path), ct);
@@ -534,7 +534,7 @@ public sealed partial class MediaCleanupService : IMediaCleanupService
 
     private async Task<bool> ItemsOwnedAsync(IReadOnlyList<MediaItem> items, MediaActiveRootResolver roots, CancellationToken ct)
     {
-        if (items.Any(i => !roots.OwnsForMutation(i.LibraryId, i.DirectoryPath))) return false;
+        if (items.Any(i => !DirectoryWork.IsDirectory(i) || !roots.OwnsForMutation(i.LibraryId, i.DirectoryPath))) return false;
         var owners = items.ToDictionary(i => i.Id, i => i.LibraryId);
         var ids = owners.Keys.ToArray();
         var paths = await _db.MediaFiles.AsNoTracking().Where(f => ids.Contains(f.ItemId))
@@ -548,6 +548,8 @@ public sealed partial class MediaCleanupService : IMediaCleanupService
     /// </summary>
     private async Task DeleteItemRowsAsync(List<MediaItem> doomed, CancellationToken ct)
     {
+        if (doomed.Any(i => !DirectoryWork.IsDirectory(i)))
+            throw new InvalidOperationException("directory-origin item cleanup requires manual review");
         var delIds = doomed.Select(i => i.Id).ToList();
 
         _db.MediaFiles.RemoveRange(await _db.MediaFiles.Where(f => delIds.Contains(f.ItemId)).ToListAsync(ct));
