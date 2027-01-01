@@ -96,6 +96,7 @@ public static class MediaModule
         services.AddScoped<IMediaMetadataService, MediaMetadataService>();
         services.AddSingleton(new PrimaryMetadataRuntime(false));
         services.AddScoped<PrimaryMetadataService>();
+        services.AddScoped<IPrimaryMetadataProviderResolver, OfficialPrimaryMetadataProviderResolver>();
         services.AddScoped<PrimaryMetadataSyncService>();
         services.AddScoped<IPrimaryMetadataConditionalWriter, ClosedPrimaryMetadataWriter>();
         // 创作者身份治理：别名与合并（旧 id 沿合并链解析到目标）。

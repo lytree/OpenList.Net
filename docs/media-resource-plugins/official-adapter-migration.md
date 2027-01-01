@@ -58,3 +58,10 @@ S3 SDK 自身默认不暴露写 session。宿主必须显式提供单次授权�
 SDK `StatAsync` 的 S3 非目录对象使用专用 SigV4 HEAD，签名同一挂载配置的 endpoint、bucket、root prefix、精确 object key，兼容 session token；不返回内部签名地址、不跳转、不输出凭据。通过当前授权和父目录读取后，已明确观察到的虚拟目录仍按目录处理；没有目录命中的精确对象只以 HEAD 状态判定：200 且显式长度为存在，返回原生 ETag/修改时间；明确 HTTP 404（无额外错误码或 NoSuchKey/NotFound）为 NotFound。NoSuchBucket、其他错误码、403、超时、网络异常、重定向、响应对象不一致、缺失内容长度，以及失败列表/未知状态保持 unavailable。空列表或 Complete=false 本身不能证明不存在。此语义供经额外授权的条件 CreateOnly 使用，仍不代替真实供应商条件写原子验证、目标目录租约或业务授权；不会改变旧消费者行为。
 
 第四批 Windows Release 编译0错误；OfficialLegacyAdapterTests 16/16、S3DirectUploadTests 3/3、DriverTests 20/20（39/39）。独立合成签名HEAD精确键与session token、404/403/timeout、错误桶、未知状态、重定向、缺失长度、空/失败列表、ACL拒绝均验证。
+
+## 2027-01-01 · 主管元数据实际消费与独立浏览器验收
+
+- 主管库刮削的生产 DI 已接入官方可信 resolver；选择 tmdb/code 后，仅使用现有 provider 实例、既有设置、官方已注册宿主，以及当次 scope/revision；每次 API 查当前主管库、作品、收录、策略、指纹、离线和受保护状态。禁用、未配置及等待宿主重启时明确不可用，不退回旧刮削或其他来源。
+- SDK 详情保留人物来源标识及结构化字段。原图 URL 仅保存在本次 SDK 绑定，候选可持久化的是版本化、不透明 SHA256 描述，不包含原始 URL 或凭据。Apply 重新从相同来源取完整候选并核对，图片变化拒绝；本次详情才能使用对应短期艺术资源票据。任何授权变化、跨源或未授权 URL 均拒绝。
+- Windows Release 0 错误；OfficialLegacyAdapterTests 17/17，包括合成真实 TMDB HTTP 的独立 scope 新票据、人物来源ID、稳定描述及已撤销授权无额外请求。实际 Kestrel、临时 SQLite 及合成 TMDB HTTP 的 OfficialPrimaryMetadataResolverTests 1/1：拒绝非官方来源，签发真实预览，图像描述变化旧确认拒绝，重新预览并应用后手工标题保留且只新增一个元数据修订和一个独立原图，原片源数量不变，错误指纹/未选来源拒绝，宿主禁用后不再发供应商请求。
+- 独立真实 Edge 插件界面 28/28 断言（桌面/390、深浅主题），新调用停用后立即封锁、重新启用仍待重启、其他存储继续可用、无 JS 错误和横向溢出。旧脚本 404 原因是测试宿主 dist 相对目录，改为脚本同仓库的绝对前端 build 路径，测试结束恢复原环境变量。实际数据库/挂载/供应商、正式服务和开关均未触碰；新流程仍为默认关闭的实验功能。
