@@ -285,8 +285,41 @@
 }
 .ol-review-field .ui-checkbox[data-state=checked] .ui-checkbox__indicator { background-color:var(--ui-primary);border-color:var(--ui-primary);color:var(--ui-primary-foreground); }
 .ol-review-field .ol-review-comparison > div:only-child { grid-column:1/-1; }
+/* Resource graph can contain long metadata/candidate panels. Keep the footer
+   outside the scrolling body so applying a visible candidate is never covered. */
 .ol-resource-graph-dialog {
-  width: min(680px, calc(100vw - 24px));
+  --ui-dialog-width: min(680px, calc(100vw - 24px));
+  width: 100%;
+  overflow: hidden;
+  > .ui-dialog__header, > .ui-dialog__footer {
+    flex: 0 0 auto;
+    min-width: 0;
+  }
+  > .ui-dialog__body {
+    flex: 1 1 auto;
+    min-height: 0;
+    min-width: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+  [data-primary-metadata] {
+    grid-template-columns: minmax(0, 1fr);
+    overflow-wrap: anywhere;
+    > * {
+      min-width: 0;
+      max-width: 100%;
+      box-sizing: border-box;
+    }
+    .ol-graph-membership-actions, .ol-graph-membership-row {
+      flex-wrap: wrap;
+      min-width: 0;
+    }
+    .ui-input, .ui-select, .ui-button {
+      min-width: 0;
+      max-width: 100%;
+      box-sizing: border-box;
+    }
+  }
 }
 .ol-graph-facts {
   display: grid;

@@ -23,13 +23,22 @@ try{
   if(width===1440&&theme==="light"){
    await panel.locator("input").nth(0).fill("fixture")
    await panel.getByRole("button",{name:"Save policy",exact:true}).click()
-   await panel.getByRole("button",{name:"Search and preview",exact:true}).waitFor()
-   await panel.getByRole("button",{name:"Search and preview",exact:true}).click()
-   await panel.getByRole("button",{name:"Select",exact:true}).click()
-   await panel.getByRole("button",{name:"Apply candidate",exact:true}).waitFor()
-   check("actual metadata provider selected",await panel.getByText("Provider title",{exact:false}).count()===1)
-   await p.screenshot({path:join(out,"preview.png"),fullPage:true,animations:"disabled"})
-   await panel.getByRole("button",{name:"Apply candidate",exact:true}).click()
+  }
+  await panel.getByRole("button",{name:"Search and preview",exact:true}).waitFor()
+  await panel.getByRole("button",{name:"Search and preview",exact:true}).click()
+  await panel.getByRole("button",{name:"Select",exact:true}).click()
+  const apply=panel.getByRole("button",{name:"Apply candidate",exact:true})
+  await apply.waitFor()
+  check("actual metadata provider selected "+width+" "+theme,await panel.getByText("Provider title",{exact:false}).count()===1)
+  await apply.click({trial:true})
+  check("scroll body and footer independent "+width+" "+theme,await apply.evaluate(el=>{
+    const popup=el.closest(".ol-resource-graph-dialog"),body=popup.querySelector(":scope > .ui-dialog__body"),footer=popup.querySelector(":scope > .ui-dialog__footer")
+    const a=el.getBoundingClientRect(),b=body.getBoundingClientRect(),f=footer.getBoundingClientRect(),hit=document.elementFromPoint(a.x+a.width/2,a.y+a.height/2)
+    return b.bottom<=f.top+1&&a.bottom<=b.bottom+1&&a.top>=b.top-1&&el.contains(hit)&&body.scrollWidth<=body.clientWidth+2&&f.bottom<=innerHeight
+  }))
+  await p.screenshot({path:join(out,"preview-"+width+"-"+theme+".png"),fullPage:true,animations:"disabled"})
+  if(width===390&&theme==="dark"){
+   await apply.click()
    await panel.getByRole("button",{name:"Apply candidate",exact:true}).waitFor({state:"detached"})
    const history=await (await fetch(base+"/api/media/manage/works/"+id+"/metadata-history",{headers:{Authorization:token}})).json()
    check("actual metadata apply preserved manual title",history.code===200&&history.data.revisions.length===1&&JSON.parse(history.data.revisions[0].metadataJson).Title==="Manual title")
