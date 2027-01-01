@@ -25,7 +25,7 @@ internal sealed record StandaloneWorkRuntime(bool IsolatedEnabled,long AdminUser
 internal sealed record StandaloneWorkInput(string? Title,MediaLibraryType Type,string? OriginalTitle=null,int? Year=null,string? Overview=null);
 internal sealed record StandaloneWorkConfirm(Guid PreviewId,Guid RequestId);
 internal sealed record StandaloneWorkResult(long ItemId,long LibraryId,long Revision,string Title,MediaLibraryType Type,string? OriginalTitle,int? Year,string? Overview,DateTimeOffset CreatedAt);
-internal sealed record StandaloneLibrarySnapshot(long Id,string Name,MediaLibraryType Type,long CreatedBy,string RootIdentity,long RootVersion,DateTimeOffset UpdatedAt);
+internal sealed record StandaloneLibrarySnapshot(long Id,string Name,MediaLibraryType Type,long CreatedBy,string RootIdentity,long RootVersion,DateTimeOffset UpdatedAt,int? ProfileRevision);
 internal sealed record StandaloneWorkPlan(StandaloneLibrarySnapshot Library,StandaloneWorkInput Metadata,long Actor,ContentPlaybackAuthProof Auth,DateTimeOffset ExpiresAt,long StartStamp);
 internal sealed class StandaloneWorkPlanStore : IDisposable
 {
@@ -36,7 +36,7 @@ internal sealed class StandaloneWorkPlanStore : IDisposable
     public void Dispose()=>plans.Dispose();
 }
 
-internal static class StandaloneWorkEndpoints
+internal static partial class StandaloneWorkEndpoints
 {
     private const string Operation="standalone_metadata_create";
     private static readonly TimeSpan Lifetime=TimeSpan.FromMinutes(5);
@@ -48,6 +48,7 @@ internal static class StandaloneWorkEndpoints
         group.MapGet("/libraries/{libraryId:long}",ListAsync);
         group.MapPost("/libraries/{libraryId:long}/preview",PreviewAsync);
         group.MapPost("/libraries/{libraryId:long}/confirm",ConfirmAsync);
+        MapStandaloneManualMetadata(group);
     }
 
     private static Resp<object> Fail(string reason,int code=409)=>Resp<object>.Fail(reason,code);
@@ -66,10 +67,11 @@ internal static class StandaloneWorkEndpoints
     }
     private static IQueryable<MediaLibrary> OwnedLibraries(OpenListDbContext db,long actor)=>
         db.MediaLibraries.AsNoTracking().Where(l=>l.CreatedBy==actor&&l.Private&&
+            !db.Set<LibraryProfile>().Any(p=>p.LibraryId==l.Id&&p.Offline)&&
             !db.MediaContentPublications.Any(x=>x.LibraryId==l.Id)&&!db.MediaContentPublicationStates.Any(x=>x.LibraryId==l.Id)&&
             !db.MediaContentPublicationHistories.Any(x=>x.LibraryId==l.Id)&&!db.MediaContentDrafts.Any(x=>x.LibraryId==l.Id));
     private static Task<StandaloneLibrarySnapshot?> LibraryAsync(OpenListDbContext db,long actor,long library,CancellationToken ct)=>
-        OwnedLibraries(db,actor).Where(l=>l.Id==library).Select(l=>new StandaloneLibrarySnapshot(l.Id,l.Name,l.Type,l.CreatedBy,l.RootIdentity,l.RootVersion,l.UpdatedAt)).SingleOrDefaultAsync(ct);
+        OwnedLibraries(db,actor).Where(l=>l.Id==library).Select(l=>new StandaloneLibrarySnapshot(l.Id,l.Name,l.Type,l.CreatedBy,l.RootIdentity,l.RootVersion,l.UpdatedAt,db.Set<LibraryProfile>().Where(p=>p.LibraryId==l.Id).Select(p=>(int?)p.Revision).SingleOrDefault())).SingleOrDefaultAsync(ct);
     private static bool Compatible(MediaLibraryType library,MediaLibraryType work)=>
         work is MediaLibraryType.Movie or MediaLibraryType.TvShow or MediaLibraryType.Code && (library==MediaLibraryType.Mixed||library==work);
     private static StandaloneWorkInput? Normalize(StandaloneWorkInput i)

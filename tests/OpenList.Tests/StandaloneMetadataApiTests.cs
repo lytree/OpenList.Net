@@ -160,6 +160,29 @@ public sealed class StandaloneMetadataApiTests
         row = await ReaderRow();
         await Api(admin, manage + "/grant", Command(row, true, Guid.NewGuid()));
         await Api(reader, detail);
+        // An offline profile independently denies access, and re-enabling it
+        // with a new revision must not revive the prior work grant.
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            db.Add(new LibraryProfile { LibraryId = libId, Offline = true, Revision = 1 });
+            await db.SaveChangesAsync();
+        }
+        await Api(reader, detail, code:404);
+        await Api(reader, browse, code:404);
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            await db.Set<LibraryProfile>().Where(p => p.LibraryId == libId).ExecuteUpdateAsync(s => s.SetProperty(p => p.Offline, false).SetProperty(p => p.Revision, p => p.Revision + 1));
+        }
+        await Api(reader, detail, code:404);
+        row = await ReaderRow();
+        await Assert.That(row.GetProperty("recordedAllowed").GetBoolean()).IsTrue();
+        await Assert.That(row.GetProperty("allowed").GetBoolean()).IsFalse();
+        await Api(admin, manage + "/grant", Command(row, false, Guid.NewGuid()));
+        row = await ReaderRow();
+        await Api(admin, manage + "/grant", Command(row, true, Guid.NewGuid()));
+        await Api(reader, detail);
         // A change in current root authority invalidates a still allowed row.
         await using (var scope = factory.Services.CreateAsyncScope())
         {

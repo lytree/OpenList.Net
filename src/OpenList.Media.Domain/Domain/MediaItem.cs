@@ -176,9 +176,16 @@ public sealed class MediaItem
     // Domain factory only: no public setter and no VFS path inference. The
     // isolated management command owns authorization and history-ID checks.
     public static MediaItem NewStandaloneMetadata(long libraryId,MediaLibraryType type,string title,string? originalTitle,int? year,string? overview,DateTimeOffset now)
-        => new(){LibraryId=libraryId,Type=type,Title=title,OriginalTitle=originalTitle,Year=year,Overview=overview,
+    {
+        // Only fields explicitly supplied on creation receive manual ownership.
+        var owners = new Dictionary<string,string>(StringComparer.Ordinal) { ["title"] = MediaFieldOwners.Manual };
+        if (originalTitle != null) owners["original_title"] = MediaFieldOwners.Manual;
+        if (year != null) owners["year"] = MediaFieldOwners.Manual;
+        if (overview != null) owners["overview"] = MediaFieldOwners.Manual;
+        return new(){LibraryId=libraryId,Type=type,Title=title,OriginalTitle=originalTitle,Year=year,Overview=overview,
             WorkOrigin=MediaWorkOrigin.Standalone,DirectoryPath=null,Status=MediaItemStatus.Ignored,
-            Revision=1,CreatedAt=now,UpdatedAt=now};
+            Revision=1,CreatedAt=now,UpdatedAt=now,FieldOwnersJson=MediaFieldOwners.Serialize(owners)};
+    }
     /// <summary>创建时间。</summary>
     public DateTimeOffset CreatedAt { get; set; }
     /// <summary>更新时间。</summary>

@@ -25,7 +25,7 @@ internal static class StandaloneMetadataEndpoints
 
     internal sealed record GrantCommand(Guid RequestId, long UserId, bool Allowed, long LibraryRevision, long? ExpectedRevision, string ScopeDigest);
     private sealed record WorkScope(long UserId, string UserDigest, long LibraryId, string RootIdentity, long RootVersion, string RootPathDigest,
-        DateTimeOffset LibraryCreatedAt, DateTimeOffset LibraryUpdatedAt, long ItemId, DateTimeOffset CreatedAt, long ItemRevision,
+        DateTimeOffset LibraryCreatedAt, DateTimeOffset LibraryUpdatedAt, int? ProfileRevision, long ItemId, DateTimeOffset CreatedAt, long ItemRevision,
         long OwnershipRevision, long MembershipRevision, long LibraryGrantRevision, long LibraryGrantActor, DateTimeOffset LibraryGrantChangedAt);
     private sealed record GrantEvidence(string Operation, GrantCommand Command, long LibraryId, long ItemId, string AdminTokenDigest,
         string AdminActorDigest, long Revision, long ChangedBy, DateTimeOffset ChangedAt, string ScopeDigest);
@@ -82,6 +82,7 @@ internal static class StandaloneMetadataEndpoints
     {
         var owner = AdminId(http);
         var library = await db.MediaLibraries.AsNoTracking().SingleOrDefaultAsync(l => l.Id == libraryId && l.CreatedBy == owner && l.Private &&
+            !db.Set<LibraryProfile>().Any(p => p.LibraryId == l.Id && p.Offline) &&
             !db.MediaContentPublications.Any(x => x.LibraryId == l.Id) &&
             !db.MediaContentPublicationStates.Any(x => x.LibraryId == l.Id) &&
             !db.MediaContentPublicationHistories.Any(x => x.LibraryId == l.Id) &&
@@ -94,23 +95,26 @@ internal static class StandaloneMetadataEndpoints
         return roots.AllowsOwnedMetadata(library.Id, library.Path) ? library : null;
     }
 
-    private static async Task<bool> HasCreationEvidenceAsync(OpenListDbContext db, MediaItem item, long admin, CancellationToken ct)
+    internal static async Task<StandaloneWorkResult?> ReadCreationEvidenceAsync(OpenListDbContext db, MediaItem item, long admin, CancellationToken ct)
     {
         var marker = "\"Result\":{\"ItemId\":" + item.Id.ToString(CultureInfo.InvariantCulture) + ",";
         var receipts = await db.Set<ResourceGraphReceipt>().AsNoTracking().Where(r => r.ActorId == admin &&
             r.ResultJson.Contains("\"Action\":\"standalone_metadata_create\"") &&
             r.ResultJson.Contains(marker)).Take(2).ToListAsync(ct);
-        if (receipts.Count != 1 || receipts[0].ResultJson.Length > 8192) return false;
+        if (receipts.Count != 1 || receipts[0].ResultJson.Length > 8192) return null;
         try
         {
             var receipt = JsonSerializer.Deserialize<GraphReceiptEnvelope<StandaloneWorkResult>>(receipts[0].ResultJson);
             return receipt is { Binding.Action: "standalone_metadata_create", Result: not null } &&
                 receipt.Binding.ItemId == item.LibraryId && receipt.Binding.PreviewId != Guid.Empty &&
                 receipt.Result.ItemId == item.Id && receipt.Result.LibraryId == item.LibraryId &&
-                receipt.Result.CreatedAt.UtcTicks / 10 == item.CreatedAt.UtcTicks / 10;
+                receipt.Result.CreatedAt.UtcTicks / 10 == item.CreatedAt.UtcTicks / 10 ? receipt.Result : null;
         }
-        catch (JsonException) { return false; }
+        catch (JsonException) { return null; }
     }
+
+    internal static async Task<bool> HasCreationEvidenceAsync(OpenListDbContext db, MediaItem item, long admin, CancellationToken ct) =>
+        await ReadCreationEvidenceAsync(db, item, admin, ct) != null;
 
     private static async Task<(WorkScope Scope, MediaItem Item, MediaGraphConsumerGrant LibraryGrant)?> CaptureAsync(
         HttpContext http, OpenListDbContext db, MountService mount, long libraryId, long itemId, User reader, CancellationToken ct)
@@ -130,6 +134,7 @@ internal static class StandaloneMetadataEndpoints
             grant is not { Allowed: true, Revision: > 0, ChangedBy: > 0 }) return null;
         return (new(reader.Id, ContentPlaybackGrantEndpoints.ActorDigest(reader), library.Id, library.RootIdentity, library.RootVersion,
             Digest(library.Path), library.CreatedAt.ToUniversalTime(), library.UpdatedAt.ToUniversalTime(),
+            await db.Set<LibraryProfile>().Where(p => p.LibraryId == library.Id).Select(p => (int?)p.Revision).SingleOrDefaultAsync(ct),
             item.Id, item.CreatedAt.ToUniversalTime(), item.Revision, owner.Revision, member.Revision, grant.Revision, grant.ChangedBy,
             grant.ChangedAt.ToUniversalTime()), item, grant);
     }
