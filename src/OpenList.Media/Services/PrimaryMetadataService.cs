@@ -36,9 +36,25 @@ internal sealed class PrimaryMetadataService(OpenListDbContext db, TimeProvider 
          db.Set<PrimaryMetadataPolicy>().Any(policy=>policy.LibraryId==owner.PrimaryLibraryId)) select owner.ItemId).AnyAsync(ct);
     internal Task<PrimaryMetadataContext?> CaptureAsync(long id, CancellationToken ct) => CaptureAsync(db, id, ct);
 
+    // The set query is shared with paginated receipt browsing. Keep ordinary global query
+    // filters; do not use a receipt or historical target as evidence of current eligibility.
+    internal static IQueryable<MediaItem> EligibleItems(OpenListDbContext db) =>
+        from item in db.MediaItems.AsNoTracking()
+        join owner in db.Set<MediaWorkOwnership>() on item.Id equals owner.ItemId
+        where item.SourceRootDraftId == null && !owner.Archived && owner.PrimaryLibraryId.HasValue
+        where db.Set<MediaLibraryItemLink>().Any(x => x.ItemId == item.Id &&
+            x.LibraryId == owner.PrimaryLibraryId && x.Status == "included")
+        where db.Set<PrimaryMetadataPolicy>().Any(x => x.LibraryId == owner.PrimaryLibraryId)
+        where db.MediaLibraries.Any(x => x.Id == owner.PrimaryLibraryId)
+        where !db.Set<LibraryProfile>().Any(x => x.LibraryId == owner.PrimaryLibraryId && x.Offline)
+        where !db.MediaContentPublications.Any(x => x.LibraryId == owner.PrimaryLibraryId || x.LibraryId == item.LibraryId)
+        where !db.MediaContentPublicationStates.Any(x => x.LibraryId == owner.PrimaryLibraryId || x.LibraryId == item.LibraryId)
+        where !db.MediaContentPublicationHistories.Any(x => x.LibraryId == owner.PrimaryLibraryId || x.LibraryId == item.LibraryId)
+        where !db.MediaContentDrafts.Any(x => x.LibraryId == owner.PrimaryLibraryId || x.LibraryId == item.LibraryId)
+        select item;
     internal static async Task<PrimaryMetadataContext?> CaptureAsync(OpenListDbContext db, long id, CancellationToken ct)
     {
-        var item = await db.MediaItems.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id, ct);
+        var item = await EligibleItems(db).SingleOrDefaultAsync(x => x.Id == id, ct);
         var owner = await db.Set<MediaWorkOwnership>().AsNoTracking().SingleOrDefaultAsync(x => x.ItemId == id, ct);
         if (item == null || item.AdditionalReadOnly || owner is not { Archived: false, PrimaryLibraryId: long library })
             return null;

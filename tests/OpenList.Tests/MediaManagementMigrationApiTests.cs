@@ -313,10 +313,10 @@ public class MediaManagementMigrationApiTests
                 .Select(method => (Path: "/" + (route.RoutePattern.RawText ?? "").TrimStart('/'), Method: method, Route: route)))
             .ToArray();
         var canonical = endpoints.Where(e => e.Path.StartsWith("/api/media/manage/", StringComparison.Ordinal)).ToArray();
-        // 214 administrator routes (including 36 gated resource graph/intake, 10 primary metadata endpoints and 3 reader grant actions); optional protocol registration adds two deliberately account-scoped pairing actions. Runtime protected playback gates stay disabled.
+        // 215 administrator routes (including 36 gated resource graph/intake, 11 primary metadata endpoints and 3 reader grant actions); optional protocol registration adds two deliberately account-scoped pairing actions. Runtime protected playback gates stay disabled.
         const string pairing = "/api/media/manage/client/jellyfin/protected/pair/";
         var consumerPairing = canonical.Where(e => e.Path.StartsWith(pairing, StringComparison.Ordinal)).ToArray();
-        await Assert.That(canonical.Length).IsEqualTo(jellyfinRegistered ? 216 : 214);
+        await Assert.That(canonical.Length).IsEqualTo(jellyfinRegistered ? 217 : 215);
         await Assert.That(consumerPairing.Length).IsEqualTo(jellyfinRegistered ? 2 : 0);
         const string graph = "/api/media/manage/works/{id:long}/resource-graph";
         const string intake = "/api/media/manage/resource-intake";
@@ -358,6 +358,7 @@ public class MediaManagementMigrationApiTests
             ("/api/media/manage/works/{id:long}/metadata-history", "GET"),
             ("/api/media/manage/works/{id:long}/metadata-asset/{kind}", "GET"),
             ("/api/media/manage/works/{id:long}/sync", "GET"),
+            ("/api/media/manage/sync/tasks", "GET"),
             ("/api/media/manage/works/{id:long}/sync/target", "POST"),
             ("/api/media/manage/sync/{id:guid}/resolve", "POST"),
         };
