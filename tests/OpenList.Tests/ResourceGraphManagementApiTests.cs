@@ -1181,7 +1181,14 @@ public sealed class ResourceGraphManagementApiTests
         const string prefix="OpenList:Plugins:Consumers:ResourceAdmissionCapture:";
         const string poll="OpenList__Plugins__Consumers__ResourceAdmissionCapture__PollSeconds";
         var eventRoot=Path.Combine(Path.GetTempPath(),"OpenListAdmissionEvent-"+Guid.NewGuid().ToString("N"));
-        var variables=new Dictionary<string,string?>{{poll,"5"},{"OpenList__Plugins__DataDirectory",Path.Combine(eventRoot,"data")},{"OpenList__Plugins__PreinstalledDirectory",Path.Combine(eventRoot,"empty")}};
+        var target=Path.Combine(eventRoot,"preinstalled","samples","offline");Directory.CreateDirectory(target);
+        var assembly=typeof(OpenList.Plugin.Sample.OfflineCapabilities.OfflineCapabilitiesPlugin).Assembly.Location;
+        File.Copy(assembly,Path.Combine(target,Path.GetFileName(assembly)));
+        File.WriteAllText(Path.Combine(target,"plugin.json"),JsonSerializer.Serialize(new{id="sample.offline-capabilities",version="1.0.0",
+            displayName=new Dictionary<string,string>{{"en-US","Synthetic capabilities"}},sdkRange=">=1.1.0 <2.0.0",targetFramework="net10.0",
+            runtimeIds=new[]{"any"},entryAssembly=Path.GetFileName(assembly),entryType=typeof(OpenList.Plugin.Sample.OfflineCapabilities.OfflineCapabilitiesPlugin).FullName,
+            capabilities=new[]{"subtitle","download","preview","notification","event"}.Select(type=>new{type,providerId="offline",contractVersion="1.0",configSchemaVersion=1}),settings=Array.Empty<object>()}));
+        var variables=new Dictionary<string,string?>{{poll,"5"},{"OpenList__Plugins__DataDirectory",Path.Combine(eventRoot,"data")},{"OpenList__Plugins__PreinstalledDirectory",Path.Combine(eventRoot,"preinstalled")}};
         var prior=variables.ToDictionary(x=>x.Key,x=>Environment.GetEnvironmentVariable(x.Key));foreach(var v in variables)Environment.SetEnvironmentVariable(v.Key,v.Value);
         try
         {
@@ -1246,6 +1253,44 @@ public sealed class ResourceGraphManagementApiTests
             // A revoked scope re-enabled at revision 3 must not revive the old invitation to an event.
             await Grant(aclAdmission.GetProperty("itemId").GetInt64(),aclAdmission.GetProperty("unitId").GetGuid(),aclAdmission.GetProperty("fileId").GetInt64(),true,2);
             await worker.CapturePageAsync(0,CancellationToken.None);await worker.CapturePageAsync(0,CancellationToken.None);
+            const string reviewPrefix="OpenList:Plugins:Consumers:ResourceAdmissionReview:";
+            var reviewRoot=root+"/queue/"+valid+"/event-review";
+            async Task<JsonElement> Preview(bool allowed)
+            {
+                var result=await Api(admin,reviewRoot+"/preview",new{});
+                await Assert.That(result.GetProperty("code").GetInt32()==200).IsEqualTo(allowed);
+                return result;
+            }
+            await Preview(false);
+            config[reviewPrefix+"Enabled"]="true";config[reviewPrefix+"OwnerId"]=owner.ToString();
+            config[reviewPrefix+"ProviderId"]="offline";config[reviewPrefix+"PolicyEpoch"]=Guid.NewGuid().ToString();
+            var item=admitted.GetProperty("itemId").GetInt64();var unit=admitted.GetProperty("unitId").GetGuid();var file=admitted.GetProperty("fileId").GetInt64();
+            // Admission preceded these grants. A new explicit review binds the current ordinal, not a fabricated historical revision.
+            await Grant(item,unit,file,false,1);await Preview(false);await Grant(item,unit,file,true,2);
+            var old=(await Preview(true)).GetProperty("data");await Assert.That(old.GetProperty("file").GetInt64()).IsEqualTo(3L);
+            object ConfirmRequest(JsonElement value)=>new{previewId=value.GetProperty("previewId").GetGuid(),requestId=Guid.NewGuid(),eventId=evt.EventId};
+            var oldRequest=ConfirmRequest(old);
+            await Grant(item,unit,file,false,3);await Grant(item,unit,file,true,4);
+            var obsolete=await Api(admin,reviewRoot+"/confirm",oldRequest);await Assert.That(obsolete.GetProperty("code").GetInt32()).IsEqualTo(409);
+            var epochPreview=(await Preview(true)).GetProperty("data");config[reviewPrefix+"PolicyEpoch"]=Guid.NewGuid().ToString();
+            await Assert.That((await Api(admin,reviewRoot+"/confirm",ConfirmRequest(epochPreview))).GetProperty("code").GetInt32()).IsEqualTo(409);
+            var bindingPreview=(await Preview(true)).GetProperty("data");config[reviewPrefix+"ProviderId"]="not-a-provider";
+            await Assert.That((await Api(admin,reviewRoot+"/confirm",ConfirmRequest(bindingPreview))).GetProperty("code").GetInt32()).IsEqualTo(409);
+            config[reviewPrefix+"ProviderId"]="offline";config[reviewPrefix+"OwnerId"]=(owner+100).ToString();
+            await Preview(false);config[reviewPrefix+"OwnerId"]=owner.ToString();
+            var current=(await Preview(true)).GetProperty("data");await Assert.That(current.GetProperty("file").GetInt64()).IsEqualTo(5L);
+            // A separate currently valid admin login is not the preview's exact JWT.
+            await Task.Delay(1100);using var another=factory.CreateClient();await Login(another);
+            await Assert.That((await Api(another,reviewRoot+"/confirm",ConfirmRequest(current))).GetProperty("code").GetInt32()).IsEqualTo(409);
+            var request=ConfirmRequest(current);
+            var confirmedReview=await Api(admin,reviewRoot+"/confirm",request);await Assert.That(confirmedReview.GetProperty("code").GetInt32()).IsEqualTo(200);
+            var reviewData=confirmedReview.GetProperty("data");await Assert.That(reviewData.GetProperty("state").GetString()).IsEqualTo("recorded-review-only");
+            await Assert.That(reviewData.GetProperty("dispatchAllowed").GetBoolean()).IsFalse();await Assert.That(reviewData.GetProperty("executionAllowed").GetBoolean()).IsFalse();
+            await Assert.That(reviewData.GetRawText().Contains("a.mp4")||reviewData.GetRawText().Contains("Synthetic title")||reviewData.GetRawText().Contains("TokenDigest")).IsFalse();
+            // No new review may replace the original, even after regrant. Exact request only reads history.
+            await Grant(item,unit,file,false,5);await Grant(item,unit,file,true,6);await Preview(false);
+            var replay=await Api(admin,reviewRoot+"/confirm",request);await Assert.That(replay.GetProperty("data").GetProperty("state").GetString()).IsEqualTo("historical-review-only");
+            await Assert.That((await Api(admin,reviewRoot+"/confirm",ConfirmRequest(current))).GetProperty("code").GetInt32()).IsEqualTo(409);
             var reloaded=new OpenList.Plugin.Hosting.PluginWorkflowRuntime(host);await Assert.That(reloaded.ListEvents().Count).IsEqualTo(1);await Assert.That(reloaded.ListEvents()[0]).IsEqualTo(evt);
             var ops=Path.Combine(host.Options.DataDirectory,"workflow-journal","operations");await Assert.That(Directory.GetFiles(ops,"*.json").Length).IsEqualTo(0);
             using var finalScope=factory.Services.CreateScope();var db=finalScope.ServiceProvider.GetRequiredService<OpenListDbContext>();
@@ -1253,6 +1298,18 @@ public sealed class ResourceGraphManagementApiTests
             await Assert.That(await db.Set<ResourceIntakeQueueEntry>().CountAsync(x=>x.Status=="admitted")).IsEqualTo(3);
             await Assert.That(await db.Set<ResourceIntakeQueueEntry>().CountAsync(x=>x.Id==pending&&x.Status=="pending")).IsEqualTo(1);
             await Assert.That(await db.Set<ResourceIntakeQueueEntry>().CountAsync(x=>x.Status=="rejected")).IsEqualTo(1);
+            // A second real admitted source obtains its own recorded event and preview; replacing the bytes invalidates this preview.
+            var replacedQueue=await Enqueue("review-replaced");var replacedAdmission=await Decide(replacedQueue);await GrantWork(replacedAdmission);
+            await worker.CapturePageAsync(0,CancellationToken.None);
+            var replacedEvent=runtime.ListEvents().Single(e=>e.ResourceId==replacedAdmission.GetProperty("resourceId").GetGuid().ToString("N"));
+            var replacedRoot=root+"/queue/"+replacedQueue+"/event-review";
+            var replacedPreview=await Api(admin,replacedRoot+"/preview",new{});await Assert.That(replacedPreview.GetProperty("code").GetInt32()).IsEqualTo(200);
+            var replacedPath=factory.ResolvePath("qa/review-replaced/a.mp4");var replacedMtime=File.GetLastWriteTimeUtc(replacedPath);
+            await File.WriteAllBytesAsync(replacedPath,[7,5,3,1]);File.SetLastWriteTimeUtc(replacedPath,replacedMtime);
+            var replacedConfirm=await Api(admin,replacedRoot+"/confirm",new{previewId=replacedPreview.GetProperty("data").GetProperty("previewId").GetGuid(),
+                requestId=Guid.NewGuid(),eventId=replacedEvent.EventId});
+            await Assert.That(replacedConfirm.GetProperty("code").GetInt32()).IsEqualTo(409);
+            await Assert.That(Directory.GetFiles(ops,"*.json").Length).IsEqualTo(0);
         }
         finally{foreach(var v in prior)Environment.SetEnvironmentVariable(v.Key,v.Value);try{Directory.Delete(eventRoot,true);}catch(IOException){}catch(UnauthorizedAccessException){}}
     }
