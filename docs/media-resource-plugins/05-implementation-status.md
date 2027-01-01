@@ -255,3 +255,10 @@ Windows Release 0 错误；真实管理员随机 Kestrel / Edge 组3/3、资源�
 - 验收：已完成 Windows Release 编译、前端 TypeScript/production build、两个定向 Vitest 文件 11/11（含5项新组件测试）；实际Kestrel+Edge采用随机回环、独立临时 profile，首轮在静态站点未注入 DistDir 时导航失败（0浏览器断言）；已修复隔离 fixture，最终验收结果另记。无正式服务、实际外部渠道、自动派发或真实媒体数据变化。
 
 - 最终验收（2027-01-01 12:21 CST）：Windows Release 0错误、12既有警告；实际隔离 Kestrel 事件联合与 ACL 租约并发回归 2/2、0失败0跳过；真实 Edge 1440×900、390×844 × 深浅色 32/32、8张预览/历史图（脚本 frontend/scripts/verify-admission-event-review.mjs，独立临时证据 openlist-admission-event-review-edge-PC4P64/result.json）。四个真实已入库合成事件分别由页面预览、明确确认、只读历史核对，响应及界面无执行权、无来源路径、无横向溢出或 JS 错误。测试数据库恰记录5个审核（1 API、4浏览器），插件 operations=0。观察worker租约冲突时仅允许重新发起只读预览（不重试确认）；最终四组均通过。全前端 Vitest 112文件735/735、TypeScript 与 production build 通过。没有启用正式门禁、调用外部渠道或执行任何自动化提议。
+
+## 2027-01-01 综合续批：隔离资源候选、真实事件审查UI、SDK资源生命周期（独立验收已证）
+
+- `c435b4d`（独立 `227c165`）：[候选转存授权实施记录第七批](plugin-download-landing-authorization.md) 的专用显式候选入库已实现并保留原永久 claim。默认关闭的新 `admission/preview|confirm` 两路由只接受同原 owner/JWT/完整证据，串行化真实数据库写入 isolated_candidate 资源、原生编号、位置和 isolated_pending candidate，将原专用 queue rev2；不创建 MediaItem/File/Unit/ACL、不授播放、无物理写入。独立真实Windows 33个旧回归全过，Kestrel初轮13/14的唯一测试安全守卫拒绝正常篡改，修正隔离底层 corruption 夹具复跑1/1；有效47个 Windows 合同，真实新Edge32/32/5图及旧两套45/45/9图；三组件13/13、type/build。原有raw VFS权限不由本次修改，不能宣称实际已落地物理文件隐形，正式物理入库仍关闭。
+- `945ffef`（独立 `f45240`）与 `4184889`（独立 `4443672`）：当前 owner、真实事件/四级当前ACL、不可替换具体插件版本/实例/配置、显式不可执行人工审查/历史/管理列表UI。独立真实 Kestrel21/21（UI专项2/2）、Edge32/32/8图、Web112文件735/735、type/build。已完成的是当前授权审查记录，不是历史原始ACL快照、不向订阅者发送实际事件、不产生或执行动作提议。
+- `08204a5`（独立 `d195080`）：[插件维护栅栏计划F1-A](plugin-maintenance-fence-plan.md) 扩展SDK长期响应资源/流/枚举的可追踪生命周期及明确停用 drain，独立 Windows/Linux 各33/33。单进程可信守卫可审计，不代表跨进程全域冻结、真正外部执行、完整备份迁移或正式运营开关已打开。
+- 合并后新增管理路径共6（专用候选2、事件审查4），总211、可选账号配对协议时213；同时保留前端两组入口的类型/函数、语言及各自真实测试脚本。综合精准源码验收单列在下方（尚不以独立结果替代综合结果）。
