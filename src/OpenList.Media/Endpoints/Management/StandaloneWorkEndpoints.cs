@@ -162,7 +162,14 @@ internal static partial class StandaloneWorkEndpoints
             if(item.Id<=0||await HasPriorItemHistoryAsync(db,item.Id,ct))return Fail("standalone_identity_history_conflict");
             db.Add(new MediaWorkOwnership{ItemId=item.Id,PrimaryLibraryId=libraryId});
             db.Add(new MediaLibraryItemLink{ItemId=item.Id,LibraryId=libraryId,Status="included"});
-            var result=Result(item);
+            // Record the exact persisted result, not an in-memory timestamp
+            // with precision the relational provider may not preserve.
+            // Keep the current-work replay comparison strict and fail closed
+            // if the just-inserted standalone identity cannot be read back.
+            var persisted=await db.MediaItems.IgnoreQueryFilters().AsNoTracking().SingleAsync(x=>
+                x.Id==item.Id&&x.LibraryId==libraryId&&x.WorkOrigin==MediaWorkOrigin.Standalone&&
+                x.DirectoryPath==null&&x.Revision==1,ct);
+            var result=Result(persisted);
             db.Add(new ResourceGraphReceipt{RequestId=input.RequestId,ActorId=actor,
                 Fingerprint=Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new {binding,plan.Metadata,plan.Library}))),
                 ResultJson=JsonSerializer.Serialize(new GraphReceiptEnvelope<StandaloneWorkResult>(binding,result)),RecordedAt=clock.GetUtcNow()});

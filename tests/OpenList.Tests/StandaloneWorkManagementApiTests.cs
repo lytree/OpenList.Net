@@ -16,6 +16,16 @@ namespace OpenList.Tests;
 public sealed class StandaloneWorkManagementApiTests
 {
     private const string Path="media/manage/standalone-works";
+    // Preserve real elapsed/UTC timing while making the sub-microsecond
+    // digit deterministic for the cross-provider receipt round-trip.
+    private sealed class FractionalClock : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow()
+        {
+            var ticks=DateTimeOffset.UtcNow.UtcTicks;
+            return new DateTimeOffset(ticks-ticks%10+7,TimeSpan.Zero);
+        }
+    }
     private static async Task<JsonElement> Api(HttpClient client,string path,object? body=null,int code=200)
     {
         using var response=body==null?await client.GetAsync("/api/"+path):await client.PostAsJsonAsync("/api/"+path,body);
@@ -47,7 +57,10 @@ public sealed class StandaloneWorkManagementApiTests
     public async Task Explicit_admin_private_library_creates_real_distinct_null_ids_with_atomic_receipt_and_preserves_legacy_history()
     {
         using var database=await StandaloneApiTestDatabase.BeforeHostAsync();
-        await using var factory=new TestWebAppFactory(false,s=>{s.Replace(ServiceDescriptor.Singleton(new StandaloneWorkRuntime(true,1)));s.AddSingleton(new GlobalTokenEpoch(null));});
+        await using var factory=new TestWebAppFactory(false,s=>{
+            s.Replace(ServiceDescriptor.Singleton(new StandaloneWorkRuntime(true,1)));s.AddSingleton(new GlobalTokenEpoch(null));
+            s.Replace(ServiceDescriptor.Singleton<TimeProvider>(new FractionalClock()));
+        });
         factory.UseKestrel(k=>k.Listen(IPAddress.Loopback,0));using var admin=factory.CreateClient();using var ordinary=factory.CreateClient();
         await database.VerifyHostAsync(factory,admin);
         await factory.SeedStorageAsync();await factory.WriteFileAsync("standalone-fixture/ordinary.txt",[1]);await factory.WriteFileAsync("public-fixture/ordinary.txt",[2]);
@@ -85,6 +98,21 @@ public sealed class StandaloneWorkManagementApiTests
         var first=await Api(admin,route+"/confirm",new {previewId,requestId});
         var firstId=first.GetProperty("result").GetProperty("itemId").GetInt64();
         await Assert.That(first.GetProperty("directoryPath").ValueKind).IsEqualTo(JsonValueKind.Null);
+        // The received result and stored immutable receipt must both agree
+        // exactly with the timestamp actually persisted by this provider.
+        await Assert.That(factory.Services.GetRequiredService<TimeProvider>().GetUtcNow().UtcTicks%10).IsEqualTo(7L);
+        await using(var scope=factory.Services.CreateAsyncScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            var persisted=await db.MediaItems.IgnoreQueryFilters().AsNoTracking().SingleAsync(i=>i.Id==firstId&&i.LibraryId==libraryId);
+            var receipt=await db.Set<ResourceGraphReceipt>().AsNoTracking().SingleAsync(r=>r.RequestId==requestId);
+            using var document=JsonDocument.Parse(receipt.ResultJson);
+            var receiptAt=document.RootElement.GetProperty("Result").GetProperty("CreatedAt").GetDateTimeOffset();
+            var firstAt=first.GetProperty("result").GetProperty("createdAt").GetDateTimeOffset();
+            await Assert.That(persisted.CreatedAt.UtcTicks%10).IsEqualTo(db.Database.IsNpgsql()?0L:7L);
+            await Assert.That(firstAt).IsEqualTo(persisted.CreatedAt);
+            await Assert.That(receiptAt).IsEqualTo(persisted.CreatedAt);
+        }
         var replay=await Api(admin,route+"/confirm",new {previewId,requestId});
         await Assert.That(replay.GetProperty("result").GetProperty("itemId").GetInt64()).IsEqualTo(firstId);
         await Api(admin,route+"/confirm",new {previewId,requestId=Guid.NewGuid()},409);
@@ -130,6 +158,19 @@ public sealed class StandaloneWorkManagementApiTests
             var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();await db.MediaLibraries.Where(l=>l.Id==libraryId).ExecuteUpdateAsync(u=>u.SetProperty(l=>l.Name,"Synthetic changed"));
         }
         await Api(admin,route+"/confirm",new {previewId=stale,requestId=Guid.NewGuid()},409);
+        // Do not relax current result equality: a later real (synthetic)
+        // metadata change must still make the old immutable receipt inert.
+        await using(var scope=factory.Services.CreateAsyncScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            await Assert.That(await db.MediaItems.IgnoreQueryFilters().Where(i=>i.Id==firstId&&i.LibraryId==libraryId)
+                .ExecuteUpdateAsync(s=>s.SetProperty(i=>i.Title,"Synthetic later title"))).IsEqualTo(1);
+        }
+        using var rejected=await admin.PostAsJsonAsync("/api/"+route+"/confirm",new {previewId,requestId});
+        await Assert.That((int)rejected.StatusCode).IsEqualTo(200);
+        var denied=await rejected.Content.ReadFromJsonAsync<JsonElement>();
+        await Assert.That(denied.GetProperty("code").GetInt32()).IsEqualTo(409);
+        await Assert.That(denied.GetProperty("message").GetString()).IsEqualTo("standalone_receipt_review_required");
     }
 
     [Test]
