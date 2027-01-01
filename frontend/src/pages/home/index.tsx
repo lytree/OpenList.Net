@@ -76,6 +76,9 @@ import { downloadLink, thunderLink } from "~/utils/link"
 import { pathDir, pathSegments } from "~/utils/path"
 import { useUserStore } from "~/stores/user"
 import { mediaQueryFileLinks, type MediaAssociationLink as Link } from "~/api/media/association"
+import { getToken } from "~/api/client"
+import FileAssociationPicker from "./FileAssociationPicker"
+import { associationAction, collectAssociations, currentAssociation, type AssociationMode } from "./mediaAssociationChoices"
 import { stageMediaManagement, clearMediaManagement } from "~/composables/mediaManagementIntent"
 import { mediaSearchLocation } from "~/utils/mediaLinks"
 import { t } from "~/i18n"
@@ -96,54 +99,81 @@ export default defineComponent({
     const settings = useSettingsStore()
     const user = useUserStore()
     const showMedia = ref(localStorage.getItem("files.showMedia") === "1")
-    const associations = ref(new Map<string, Link>())
+    const associations = ref(new Map<string, Link[]>())
     const handoffBusy = ref(false)
     const linkFailed = ref(false)
+    const associationChoice = ref<{ obj: Obj; path: string; links: Link[]; mode: AssociationMode; ticket: number; token: string }>()
+    const linksFor = (obj: Obj) => associations.value.get(files.objPath(obj)) ?? []
+    const canDisplay = (obj: Obj) => !obj.is_dir && user.isLogin && writable.value
     function mediaLabel(obj:Obj) {
-      const hit = associations.value.get(files.objPath(obj))
-      if (!hit) return ""
+      const hits = linksFor(obj)
+      if (!hits.length) return ""
+      if (hits.length > 1) return t("fileAssociations.count", { count: hits.length })
+      const hit = hits[0]!
       if (hit.hidden) return t("ops.restore_display")
       return hit.missing ? t("media.missing_file") : t("ops.displayed") + " · " + hit.title
     }
     const displayPending = new Set<number>()
     function displayAction(obj: Obj) {
-      const hit = associations.value.get(files.objPath(obj))
-      if (!hit || obj.is_dir || !user.isLogin || !writable.value) return
-      return t(hit.hidden ? "ops.restore_display" : "ops.hide_display")
+      const hits = linksFor(obj)
+      if (!hits.length || !canDisplay(obj)) return ""
+      if (hits.length > 1) return t("fileAssociations.choose_display")
+      return t(hits[0]!.hidden ? "ops.restore_display" : "ops.hide_display")
     }
-    async function toggleDisplay(obj: Obj) {
-      const hit = associations.value.get(files.objPath(obj))
-      const label = displayAction(obj)
-      if (!hit || !label || displayPending.has(hit.fileId)) return
+    async function displayExact(obj: Obj, hit: Link) {
+      if (!canDisplay(obj) || displayPending.has(hit.fileId)) return
       displayPending.add(hit.fileId)
       try {
         stageMediaManagement({ kind: "display", link: { ...hit }, returnTo: router.currentRoute.value.fullPath })
         if (await router.push({ name: "manage-media-import" })) clearMediaManagement()
       } finally { displayPending.delete(hit.fileId) }
     }
-    function openMedia(obj:Obj) {
-      const hit = associations.value.get(files.objPath(obj))
+    function actOnAssociation(obj: Obj, selected: Link, mode: AssociationMode) {
+      const hit = currentAssociation(linksFor(obj), selected)
       if (!hit) return
-      if (hit.hidden) return void toggleDisplay(obj)
-      rememberRow(obj)
-      void router.push({name:"media-item", params:{id:hit.itemId}, query:{focus:hit.fileId}})
+      const action = associationAction(hit, mode, canDisplay(obj))
+      if (action === "display") return void displayExact(obj, hit)
+      if (action === "open") {
+        rememberRow(obj)
+        void router.push({name:"media-item", params:{id:hit.itemId}, query:{focus:hit.fileId}})
+      }
     }
+    function pickAssociation(obj: Obj, mode: AssociationMode) {
+      const hits = linksFor(obj)
+      if (!hits.length || mode === "display" && !canDisplay(obj)) return
+      if (hits.length === 1) return actOnAssociation(obj, hits[0]!, mode)
+      associationChoice.value = { obj, path: files.objPath(obj), links: hits.map(link => ({ ...link })),
+        mode, ticket: linkTicket, token: getToken() }
+    }
+    function chooseAssociation(selected: Link) {
+      const choice = associationChoice.value
+      associationChoice.value = undefined
+      if (!choice || choice.ticket !== linkTicket || choice.token !== getToken() ||
+        files.objPath(choice.obj) !== choice.path || !user.isLogin || !showMedia.value) return
+      actOnAssociation(choice.obj, selected, choice.mode)
+    }
+    function toggleDisplay(obj: Obj) { pickAssociation(obj, "display") }
+    function openMedia(obj: Obj) { pickAssociation(obj, "open") }
     function focused(obj:Obj) { return router.currentRoute.value.query.focus === files.objPath(obj) }
     let linkTicket = 0
     async function links() {
-      const ticket = ++linkTicket
+      const ticket = ++linkTicket, token = getToken()
+      associationChoice.value = undefined
       linkFailed.value = false
       associations.value = new Map()
       if (!showMedia.value || !user.isLogin) return
-      const paths = files.viewObjs.value.filter(o => !o.is_dir).map(o => files.objPath(o))
+      const paths = [...new Set(files.viewObjs.value.filter(o => !o.is_dir).map(o => files.objPath(o)))]
       for (let i = 0; i < paths.length; i += 100) {
-        const result = await mediaQueryFileLinks(paths.slice(i, i + 100)).catch(() => null)
-        if (ticket !== linkTicket) return
+        const batch = paths.slice(i, i + 100)
+        const result = await mediaQueryFileLinks(batch).catch(() => null)
+        if (ticket !== linkTicket || token !== getToken()) return
         if (!result || result.code !== 200) { linkFailed.value = true; continue }
-        for (const link of result.data ?? []) associations.value.set(link.path, link)
+        const grouped = collectAssociations(batch, result.data ?? [])
+        for (const [path, hits] of grouped) associations.value.set(path, hits)
       }
     }
-    watch([showMedia, files.viewObjs, () => user.isLogin], () => void links(), { immediate: true })
+    watch([showMedia, files.viewObjs, () => user.isLogin, getToken], () => void links(), { immediate: true })
+    onUnmounted(() => { linkTicket++; associationChoice.value = undefined })
     function batchAction(label: string, Icon: typeof Plus, run: () => void, disabled = false, danger = false) {
       return <UiTooltip content={label} placement="top">
         <button type="button" class={["ol-batch-action", danger && "is-danger"]}
@@ -1201,6 +1231,8 @@ export default defineComponent({
           />
         )}
       </div>
+
+        {associationChoice.value && <FileAssociationPicker links={associationChoice.value.links} mode={associationChoice.value.mode} canDisplay={canDisplay(associationChoice.value.obj)} onClose={() => { associationChoice.value = undefined }} onChoose={chooseAssociation} />}
 
         <FolderPickerDialog
           visible={pickerMode.value !== null}
