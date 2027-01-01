@@ -14,6 +14,7 @@ export default defineComponent({
   setup(props){
     const tr=(key:string)=>t("media.resource_intake."+key)
     const origin=ref<IntakeOrigin>("manual_selection"), target=ref(props.initialLibraryId), text=ref(props.initialPaths.join("\n"))
+    const legacyAfter=ref(0)
     const download=ref(0), downloads=ref<IntakeDownload[]>([]), loadingDownloads=ref(false)
     const plan=ref<IntakePreview|null>(null), reviewed=ref<IntakeReview|null>(null), picked=ref(new Set<string>())
     const busy=ref(false), error=ref(""), closed=ref(false)
@@ -40,13 +41,13 @@ export default defineComponent({
 
     const paths=computed(()=>[...new Set(text.value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean))])
     const valid=computed(()=>!closed.value && !!target.value&&(origin.value==="manual_selection"?paths.value.length>0&&paths.value.length<=16:
-      origin.value==="scan_preview"||downloads.value.some(x=>x.id===download.value)))
+      origin.value==="legacy_backfill"||origin.value==="scan_preview"||downloads.value.some(x=>x.id===download.value)))
     const reset=()=>{plan.value=null;reviewed.value=null;picked.value=new Set();queued.value=null;error.value=""}
     function setOrigin(v:string|number|undefined){
-      if(busy.value||uncertain.value||!["scan_preview","manual_selection","completed_download"].includes(String(v)))return
-      origin.value=v as IntakeOrigin;download.value=0;reset();void loadDownloads()
+      if(busy.value||uncertain.value||!["scan_preview","manual_selection","completed_download","legacy_backfill"].includes(String(v)))return
+      origin.value=v as IntakeOrigin;legacyAfter.value=0;download.value=0;reset();void loadDownloads()
     }
-    function setLibrary(v:string|number|undefined){if(busy.value||uncertain.value)return;target.value=Number(v)||0;download.value=0;reset();void loadDownloads()}
+    function setLibrary(v:string|number|undefined){if(busy.value||uncertain.value)return;target.value=Number(v)||0;legacyAfter.value=0;download.value=0;reset();void loadDownloads()}
     async function loadDownloads(){
       const generation=++downloadSeq, token=getToken();downloads.value=[];loadingDownloads.value=false
       if(origin.value!=="completed_download"||!target.value||closed.value)return
@@ -72,7 +73,7 @@ export default defineComponent({
       reset();const generation=++seq,token=getToken()
       busy.value=true
       try{
-        const r=await resourceIntakePreview(target.value,origin.value,paths.value,download.value)
+        const r=await resourceIntakePreview(target.value,origin.value,paths.value,download.value,legacyAfter.value)
         if(generation!==seq||token!==getToken())return
         if(r.code===200&&r.data?.readOnly===true&&r.data.candidateOnly===true&&r.data.associationAllowed===false&&
           r.data.libraryId===target.value&&r.data.origin===origin.value&&Array.isArray(r.data.candidates))plan.value=r.data
@@ -120,7 +121,7 @@ export default defineComponent({
       <div class={["ol-intake-grid",plan.value&&"has-preview"]}><section class="ol-graph-facts">
         <label>{tr("origin")}</label>
         <UiSelect modelValue={origin.value} disabled={busy.value||uncertain.value||closed.value} onUpdate:modelValue={setOrigin}>
-          {(["manual_selection","scan_preview","completed_download"] as const).map(x=><UiSelectOption key={x} value={x} label={tr(x)}/>)}
+          {(["manual_selection","scan_preview","completed_download","legacy_backfill"] as const).map(x=><UiSelectOption key={x} value={x} label={tr(x)}/>)}
         </UiSelect>
         <label>{tr("target")}</label>
         <UiSelect modelValue={target.value||undefined} placeholder={tr("target")} disabled={busy.value||uncertain.value||closed.value} onUpdate:modelValue={setLibrary}>
@@ -130,6 +131,7 @@ export default defineComponent({
           <UiInput type="textarea" rows={Math.min(5,Math.max(2,paths.value.length+1))} modelValue={text.value} disabled={busy.value||uncertain.value||closed.value}
             onUpdate:modelValue={(v:string)=>{text.value=v;reset()}}/>
           <span class="ol-field-help">{paths.value.length}/16</span></>}
+        {origin.value==="legacy_backfill"&&<p class="ol-field-help">{tr("legacy_hint")}</p>}
         {origin.value==="scan_preview"&&<p class="ol-field-help">{tr("scan_hint")}</p>}
         {origin.value==="completed_download"&&<>
           <label>{tr("download_record")}</label><UiSelect modelValue={download.value||undefined}
@@ -152,6 +154,7 @@ export default defineComponent({
         <UiButton type="primary" disabled={!picked.value.size||busy.value||queueBusy.value||uncertain.value||queued.value!==null||!!reviewed.value} loading={busy.value&&!!plan.value} onClick={()=>void review()}>{tr("review")}</UiButton>
         {props.queueAllowed&&<UiButton type="primary" plain disabled={busy.value||queueBusy.value||!!decision.value||queued.value!==null||!picked.value.size&&!pending.value}
           onClick={()=>void enqueue()} loading={busy.value&&!!pending.value}>{pending.value?tr("queue_retry"):tr("queue_add")}</UiButton>}
+        {origin.value==="legacy_backfill"&&plan.value.nextLegacyFileId!=null&&<UiButton size="small" disabled={busy.value||queueBusy.value||uncertain.value} onClick={()=>{legacyAfter.value=plan.value!.nextLegacyFileId!;void makePreview()}}>{tr("legacy_next")}</UiButton>}
         {queued.value!==null&&<UiAlert type="success" title={tr("queue_saved")+" · "+queued.value} closable={false}/>}
 
       </section>}

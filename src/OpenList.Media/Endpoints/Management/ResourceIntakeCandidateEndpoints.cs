@@ -3,6 +3,7 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Cors;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.DependencyInjection;
 using OpenList.Core.Drivers;
 using OpenList.Core.Interfaces;
 using OpenList.Core.Models;
@@ -15,7 +16,7 @@ using OpenList.Vfs;
 
 namespace OpenList.Media.Endpoints;
 
-internal sealed record ResourceIntakePreviewInput(string Origin, string[]? Paths = null, long? DownloadId = null);
+internal sealed record ResourceIntakePreviewInput(string Origin, string[]? Paths = null, long? DownloadId = null, long? AfterFileId = null);
 internal sealed record ResourceIntakeReviewInput(Guid PreviewId, Guid[]? CandidateIds);
 
 internal static partial class ResourceGraphManagementEndpoints
@@ -49,8 +50,8 @@ internal static partial class ResourceGraphManagementEndpoints
             if (await ContentPlaybackGrantEndpoints.AuthenticatedAsync(http, db) == null)
                 return Fail("resource_graph_unauthorized", 403);
             return Success(new { enabled = Enabled(http) && OperatingSystem.IsWindows(),
-                origins = new[] { "scan_preview", "manual_selection", "completed_download" },
-                schedulerHook = false, downloadHook = false, readOnly = true, associationAllowed = false, queueAllowed = Enabled(http) && OperatingSystem.IsWindows(), decisionAllowed = Enabled(http) && OperatingSystem.IsWindows() });
+                origins = new[] { "scan_preview", "manual_selection", "completed_download", "legacy_backfill" },
+                schedulerHook = Enabled(http)&&http.RequestServices.GetRequiredService<ResourceGraphRuntime>().BackgroundDiscoveryEnabled&&OperatingSystem.IsWindows(), downloadHook = Enabled(http)&&http.RequestServices.GetRequiredService<ResourceGraphRuntime>().BackgroundDiscoveryEnabled&&OperatingSystem.IsWindows(), readOnly = true, associationAllowed = false, queueAllowed = Enabled(http) && OperatingSystem.IsWindows(), decisionAllowed = Enabled(http) && OperatingSystem.IsWindows() });
         });
         group.MapGet("/libraries/{id:long}/completed-downloads", IntakeCompletedDownloadsAsync);
         group.MapPost("/libraries/{id:long}/preview", IntakeCandidatePreviewAsync);
@@ -244,10 +245,11 @@ internal static partial class ResourceGraphManagementEndpoints
         if (!Enabled(http) || !OperatingSystem.IsWindows()) return Fail("resource_graph_writes_closed", 403);
         if (id <= 0 || (input.Origin switch
         {
-            "scan_preview" => input.Paths is not { Length: > 0 } && input.DownloadId == null,
-            "manual_selection" => input.DownloadId == null && input.Paths is { Length: > 0 and <= 16 } &&
+            "scan_preview" => input.Paths is not { Length: > 0 } && input.DownloadId == null && input.AfterFileId==null,
+            "manual_selection" => input.DownloadId == null && input.AfterFileId==null && input.Paths is { Length: > 0 and <= 16 } &&
                 input.Paths.All(IntakePathValid) && input.Paths.Distinct(StringComparer.OrdinalIgnoreCase).Count() == input.Paths.Length,
-            "completed_download" => input.DownloadId > 0 && input.Paths is not { Length: > 0 },
+            "completed_download" => input.DownloadId > 0 && input.AfterFileId==null && input.Paths is not { Length: > 0 },
+            "legacy_backfill" => input.DownloadId==null && input.Paths is not {Length:>0} && input.AfterFileId is not <0,
             _ => false
         }) == false) return Fail("resource_graph_invalid", 400);
         var auth = await ContentPlaybackGrantEndpoints.AuthenticatedAsync(http, db);
@@ -265,12 +267,26 @@ internal static partial class ResourceGraphManagementEndpoints
             if (context == null) return Fail("resource_intake_scope_unverified");
             var requested = input.Origin == "manual_selection" ? input.Paths! :
                 new[] { context.Download?.TargetDirectory ?? context.Target.Root };
-            var paths = await FindIntakePathsAsync(id, requested, db, mount, scanner, context, ct);
-            var rows = new List<IntakeRow>(); var unavailable = 0;
+                        long? nextLegacyFileId=null;Dictionary<string,long>? legacy=null;string[] paths;
+            if(input.Origin=="legacy_backfill")
+            {
+                // An explicit, bounded page of legacy rows. Only current native observations of
+                // their exact recorded paths may enter the common candidate flow; no inference of identity.
+                var old=await (from f in db.MediaFiles.IgnoreQueryFilters().AsNoTracking()
+                    join item in db.MediaItems.IgnoreQueryFilters().AsNoTracking() on f.ItemId equals item.Id
+                    where item.LibraryId==id&&item.SourceRootDraftId==null&&!item.Folded&&f.SourceRootDraftId==null&&f.Id>(input.AfterFileId??0)&&
+                    !db.Set<MediaFileResourceLink>().Any(x=>x.FileId==f.Id)&&!db.MediaSuppressions.Any(x=>x.FileId==f.Id)
+                    orderby f.Id select new {f.Id,f.Path}).Take(17).ToArrayAsync(ct);
+                var selected=old.Take(16).ToArray();nextLegacyFileId=old.Length>16?selected[^1].Id:null;
+                legacy=selected.GroupBy(x=>x.Path,StringComparer.OrdinalIgnoreCase).Where(g=>g.Count()==1).ToDictionary(g=>g.Key,g=>g.Single().Id,StringComparer.OrdinalIgnoreCase);
+                paths=legacy.Keys.ToArray();
+            }
+            else paths=await FindIntakePathsAsync(id, requested, db, mount, scanner, context, ct);
+            var rows=new List<IntakeRow>();var unavailable=0;
             foreach (var path in paths)
             {
                 var observation = await ObserveIntakeAsync(id, path, db, mount, context, ct);
-                if (observation == null) { unavailable++; continue; }
+                if (observation == null || legacy!=null&&(observation.FileId!=legacy[path]||observation.State!="legacy_path_review")) { unavailable++; continue; }
                 rows.Add(new IntakeRow(Guid.NewGuid(), observation));
             }
             // Never select two physical aliases as separate resources.
@@ -287,7 +303,7 @@ internal static partial class ResourceGraphManagementEndpoints
                 auth.Value.Actor.Id, auth.Value.Proof, expiresAt, clock.GetTimestamp()),
                 new MemoryCacheEntryOptions().SetSize(1).SetAbsoluteExpiration(Lifetime));
             return Success(new { previewId, expiresAt, libraryId = id, input.Origin, candidates = result.Select(PublicIntakeRow),
-                unavailableCount = unavailable, readOnly = true, candidateOnly = true, associationAllowed = false,
+                unavailableCount = unavailable, nextLegacyFileId, readOnly = true, candidateOnly = true, associationAllowed = false,
                 schedulerHook = false, downloadHook = false });
         }
         catch (IntakeCandidateFault ex) { return Fail(ex.Message); }

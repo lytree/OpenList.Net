@@ -1,14 +1,14 @@
 import { http } from "../client"
 import type { Resp } from "../types"
 
-export type IntakeOrigin = "scan_preview" | "manual_selection" | "completed_download"
+export type IntakeOrigin = "scan_preview" | "manual_selection" | "completed_download" | "legacy_backfill"
 export interface IntakeCandidate {
   candidateId: string; path: string; size: number; state: string; selectable: boolean;
   itemId?: number | null; fileId?: number | null; catalogPathObserved: boolean;
 }
 export interface IntakePreview {
   previewId: string; expiresAt: string; libraryId: number; origin: IntakeOrigin;
-  candidates: IntakeCandidate[]; unavailableCount: number; readOnly: true; candidateOnly: true; associationAllowed: false;
+  candidates: IntakeCandidate[]; unavailableCount: number; nextLegacyFileId?:number|null; readOnly: true; candidateOnly: true; associationAllowed: false;
 }
 export interface IntakeReview {
   libraryId: number; origin: IntakeOrigin; reviewed: IntakeCandidate[];
@@ -21,8 +21,8 @@ export const resourceIntakeStatus = () =>
   http.get<{enabled:boolean;readOnly:boolean;associationAllowed:boolean;queueAllowed?:boolean;decisionAllowed?:boolean}>(root + "/status") as Promise<Resp<{enabled:boolean;readOnly:boolean;associationAllowed:boolean;queueAllowed?:boolean;decisionAllowed?:boolean}>>
 export const resourceIntakeDownloads = (id:number) =>
   http.get<{libraryId:number;downloads:IntakeDownload[];readOnly:true}>(library(id)+"/completed-downloads") as Promise<Resp<{libraryId:number;downloads:IntakeDownload[];readOnly:true}>>
-export const resourceIntakePreview = (id:number,origin:IntakeOrigin,paths:string[],downloadId?:number) =>
-  http.post<IntakePreview>(library(id)+"/preview",{origin,paths:origin==="manual_selection"?paths:[],downloadId:origin==="completed_download"?downloadId:null}) as Promise<Resp<IntakePreview>>
+export const resourceIntakePreview = (id:number,origin:IntakeOrigin,paths:string[],downloadId?:number,afterFileId?:number) =>
+  http.post<IntakePreview>(library(id)+"/preview",{origin,paths:origin==="manual_selection"?paths:[],downloadId:origin==="completed_download"?downloadId:null,afterFileId:origin==="legacy_backfill"?afterFileId??0:null}) as Promise<Resp<IntakePreview>>
 export const resourceIntakeReview = (id:number,previewId:string,candidateIds:string[]) =>
   http.post<IntakeReview>(library(id)+"/review",{previewId,candidateIds}) as Promise<Resp<IntakeReview>>
 

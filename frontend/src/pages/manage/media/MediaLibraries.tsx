@@ -862,7 +862,7 @@ export default defineComponent({
                       {{
                         default: ({ row }) => {
                           const r = row as MediaScanLog
-                          return <span class="ol-mono">{scanLogSummary(r)}
+                          return <span class="ol-mono">{r.coverage === "candidate_only" && !r.error ? t("media.candidate_scan_summary", {review:r.reviewCount ?? 0}) : scanLogSummary(r)}
                             {!!r.missingCount && <div>{t("media.missing_summary", {
                               missing: r.missingCount, protected: r.protectedCount, review: r.reviewCount,
                             })}</div>}

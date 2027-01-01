@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.DependencyInjection;
 using OpenList.Core.Interfaces;
 using OpenList.Core.Models;
 using OpenList.Infrastructure.Data;
@@ -47,6 +48,7 @@ public sealed class MediaDownloadService : IMediaDownloadService
     private readonly TimeProvider _time;
     private readonly ILogger<MediaDownloadService>? _logger;
     private readonly IOfflineMediaTargetGuard? _targets;
+    private readonly IServiceScopeFactory? _scopeFactory;
 
     /// <summary>创建下载服务实例。</summary>
     public MediaDownloadService(
@@ -58,7 +60,7 @@ public sealed class MediaDownloadService : IMediaDownloadService
         IFileSystemService fs,
         IMediaScanService scans,
         TimeProvider? time = null,
-        ILogger<MediaDownloadService>? logger = null, IOfflineMediaTargetGuard? targets = null)
+        ILogger<MediaDownloadService>? logger = null, IOfflineMediaTargetGuard? targets = null, IServiceScopeFactory? scopeFactory = null)
     {
         _db = db;
         _libraries = libraries;
@@ -70,6 +72,7 @@ public sealed class MediaDownloadService : IMediaDownloadService
         _time = time ?? TimeProvider.System;
         _logger = logger;
         _targets = targets;
+        _scopeFactory = scopeFactory;
     }
 
     /// <inheritdoc />
@@ -283,7 +286,8 @@ public sealed class MediaDownloadService : IMediaDownloadService
         await ScanCompletedAsync(now, ct);
 
         // 已入库回填与扫描无强依赖：用户也可能自己把文件放进库再扫，这里一并补齐。
-        await _wants.LinkIngestedAsync(null, ct);
+        using(var discoveryScope=_scopeFactory?.CreateScope())
+        if(discoveryScope?.ServiceProvider.GetService<ResourceIntakeBackgroundDiscovery>() is not {Enabled:true}) await _wants.LinkIngestedAsync(null, ct);
         return changed;
     }
 
@@ -379,6 +383,15 @@ public sealed class MediaDownloadService : IMediaDownloadService
             using var targetLease = captured;
             row.UpdatedAt = now;
             touched = true;
+            using(var discoveryScope=_scopeFactory?.CreateScope())
+            {
+                if(discoveryScope?.ServiceProvider.GetService<ResourceIntakeBackgroundDiscovery>() is {Enabled:true} discovery)
+                {
+                    var result=await discovery.DiscoverCompletedDownloadAsync(row.LibraryId,row.Id,targetLease,ct);
+                    if(result.Completed)_logger?.LogInformation("media download {DownloadId} verified candidate discovery: {CandidateCount}",row.Id,result.Added+result.Reobserved);
+                    continue; // never route verified candidate mode back to eager canonical scan
+                }
+            }
             if (!started.Add(row.LibraryId)) continue;
 
             var resp = await _scans.StartAsync(row.LibraryId, system, ct);

@@ -243,6 +243,21 @@ public sealed class MediaScanService : IMediaScanService
             using var scope = _scopeFactory.CreateScope();
             var db = scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
             var fs = scope.ServiceProvider.GetRequiredService<IFileSystemService>();
+            var discovery=scope.ServiceProvider.GetService<ResourceIntakeBackgroundDiscovery>();
+            if(discovery is {Enabled:true})
+            {
+                var candidates=await discovery.DiscoverScanUnderExistingLeaseAsync(libraryId,ct);
+                log.Scope="intake_queue";log.ReviewCount=candidates.Added+candidates.Reobserved+candidates.Existing;
+                progress.Found=candidates.Observed;progress.ReviewCount=log.ReviewCount;
+                if(!candidates.Completed)throw new MediaScanIncompleteException(candidates.FailureCode??"resource_intake_scope_unverified",rootPath);
+                // A discovery scan is not complete canonical coverage and cannot
+                // mark missing/deleted files or update library file counters.
+                log.Coverage="candidate_only";log.FinishedAt=_time.GetUtcNow();db.MediaScanLogs.Add(log);
+                var discoveryLibrary=await db.MediaLibraries.SingleOrDefaultAsync(x=>x.Id==libraryId,ct);
+                if(discoveryLibrary!=null){discoveryLibrary.LastScanAt=log.FinishedAt;discoveryLibrary.UpdatedAt=log.FinishedAt.Value;}
+                await db.SaveChangesAsync(ct);progress.Coverage="candidate_only";progress.State="completed";progress.FinishedAt=log.FinishedAt;
+                return;
+            }
 
             var activeRoots = await MediaActiveRootResolver.CaptureAsync(db, ct);
             var reservedPaths = activeRoots.Snapshot().Where(r => r.Reservation).Select(r => r.Path).ToArray();

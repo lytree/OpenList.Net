@@ -55,6 +55,9 @@
     "completed_download": "已完成下载记录",
     "target": "请选择目标媒体库",
     "paths": "资源路径（每行一个）",
+    "legacy_backfill": "旧资源批次补录",
+    "legacy_hint": "按旧文件编号分批核验，每页最多16项；不自动入库、继承权限或合并。",
+    "legacy_next": "下一批旧资源",
     "scan_hint": "只检查当前主根，不启动定时扫描或更新索引。",
     "download_record": "请选择已完成下载",
     "already_ingested": "曾已入库",
@@ -718,6 +721,7 @@
   "retry_files": "重试文件搜索",
   "retry_media": "媒体搜索失败，重试",
   "missing_file": "文件失联",
+  "candidate_scan_summary": "仅候选 · 待核对 {review}（未入库）",
   "missing_summary": "失联 {missing} · 保护 {protected} · 待确认 {review}",
   "retention": {
     "root_conflict": "存储根归属冲突，原记录保留",

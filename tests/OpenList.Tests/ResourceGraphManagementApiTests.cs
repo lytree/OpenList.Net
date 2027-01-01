@@ -7,6 +7,9 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using OpenList.Infrastructure.Services;
 using OpenList.Infrastructure.Data;
+using OpenList.Infrastructure.TaskRecovery;
+using OpenList.Core.Models;
+using OpenList.Core.Interfaces;
 using OpenList.Media.Domain;
 using OpenList.Media.Endpoints;
 using OpenList.Media.Services;
@@ -578,6 +581,101 @@ public sealed class ResourceGraphManagementApiTests
         await Assert.That(await final.MediaFiles.IgnoreQueryFilters().CountAsync()).IsEqualTo(3);
         await Assert.That(await final.Set<UserMediaState>().CountAsync()).IsEqualTo(2);
     }
+    [Test]
+    public async Task Background_Scan_And_Manual_Scan_Use_Same_Durable_Candidates_Not_Canonical_Ingestion()
+    {
+        await using var factory = new TestWebAppFactory(false, s => s.Replace(ServiceDescriptor.Singleton(new ResourceGraphRuntime(true,true))));
+        factory.UseKestrel(k => k.Listen(IPAddress.Loopback,0)); using var admin=factory.CreateClient(); var ids=await SeedAsync(factory); await Login(admin);
+        var root=$"media/manage/resource-intake/libraries/{ids.LibraryId}";
+        var status=(await Api(admin,"media/manage/resource-intake/status")).GetProperty("data");
+        await Assert.That(status.GetProperty("schedulerHook").GetBoolean()).IsEqualTo(OperatingSystem.IsWindows());
+        if(!OperatingSystem.IsWindows())return;
+        await factory.WriteFileAsync("qa/fresh.mp4",[2,4,6,8]);
+        var scans=factory.Services.GetRequiredService<OpenList.Media.Domain.Abstractions.IMediaScanService>();
+        async Task Done()
+        {
+            for(var i=0;i<150;i++) { var p=(await scans.GetProgressAsync(ids.LibraryId)).Data!; if(p.State!="running") {await Assert.That(p.State).IsEqualTo("completed");await Assert.That(p.Coverage).IsEqualTo("candidate_only");return;} await Task.Delay(100); }
+            throw new TimeoutException("candidate scan did not complete");
+        }
+        await Assert.That((await Api(admin,$"media/manage/library/libraries/{ids.LibraryId}/scan",new{})).GetProperty("code").GetInt32()).IsEqualTo(200);
+        await Done();
+        var entries=(await Api(admin,root+"/queue")).GetProperty("data").GetProperty("candidates");
+        var fresh=entries.EnumerateArray().Single(r=>r.GetProperty("path").GetString()=="/test/qa/fresh.mp4");var qid=fresh.GetProperty("id").GetInt64();
+        await Assert.That(fresh.GetProperty("verified").GetBoolean()).IsTrue();
+        await Assert.That(entries.EnumerateArray().Any(r=>r.GetProperty("path").GetString()=="/test/qa/hidden.mp4")).IsFalse();
+        await Assert.That((await scans.StartAsync(ids.LibraryId,OpenList.Core.Models.User.System("media-scheduler"))).Code).IsEqualTo(200); await Done();
+        var again=(await Api(admin,root+"/queue")).GetProperty("data").GetProperty("candidates").EnumerateArray().Single(r=>r.GetProperty("id").GetInt64()==qid);
+        await Assert.That(again.GetProperty("revision").GetInt64()).IsEqualTo(1L);
+        await factory.WriteFileAsync("qa/fresh.mp4",[4,3,2,1]);
+        await Assert.That((await scans.StartAsync(ids.LibraryId,OpenList.Core.Models.User.System("media-scheduler"))).Code).IsEqualTo(200); await Done();
+        var changed=(await Api(admin,root+"/queue")).GetProperty("data").GetProperty("candidates").EnumerateArray().Single(r=>r.GetProperty("id").GetInt64()==qid);
+        await Assert.That(changed.GetProperty("revision").GetInt64()).IsEqualTo(2L);
+        using var scope=factory.Services.CreateScope();var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+        await Assert.That(await db.Set<ResourceGraphReceipt>().CountAsync(x=>x.ActorId==0)).IsEqualTo(2);
+        await Assert.That(await db.Set<ResourceCatalogEntry>().CountAsync()).IsEqualTo(0);
+        await Assert.That(await db.MediaFiles.CountAsync()).IsEqualTo(3);
+        await Assert.That(await db.Set<UserMediaFileState>().CountAsync()).IsEqualTo(2);
+        await Assert.That(await db.MediaScanLogs.CountAsync(x=>x.Scope=="intake_queue"&&x.Coverage=="candidate_only")).IsEqualTo(3);
+        // A failed/forged download callback cannot enter candidate mode without a live target lease.
+        var discovery=scope.ServiceProvider.GetRequiredService<ResourceIntakeBackgroundDiscovery>();
+        await Assert.That((await discovery.DiscoverCompletedDownloadAsync(ids.LibraryId,999,null,CancellationToken.None)).Completed).IsFalse();
+    }
+
+    [Test]
+    public async Task Automatic_Completed_Download_Requires_Exact_Transfer_Manifest_And_Actual_Current_Lease()
+    {
+        await using var factory=new TestWebAppFactory(false,s=>s.Replace(ServiceDescriptor.Singleton(new ResourceGraphRuntime(true,true))));
+        factory.UseKestrel(k=>k.Listen(IPAddress.Loopback,0));using var admin=factory.CreateClient();var ids=await SeedAsync(factory);await Login(admin);if(!OperatingSystem.IsWindows())return;
+        await factory.WriteFileAsync("qa/downloads/exact.mp4",[1,2,3,4]);await factory.WriteFileAsync("qa/downloads/unrelated.mp4",[5,6,7,8]);
+        const string target="/test/qa/downloads";
+        using(var scope=factory.Services.CreateScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            var guard=scope.ServiceProvider.GetRequiredService<IOfflineMediaTargetGuard>();
+            OfflineMediaTarget grant;using(var captured=await guard.CaptureAsync(ids.LibraryId,target,default))grant=captured.Authorization;
+            var now=DateTimeOffset.UtcNow;var want=new MediaWant{ExternalId="synthetic",MediaType="movie",Title="QA only",CreatedAt=now};db.Add(want);await db.SaveChangesAsync();
+            var row=new MediaDownload{WantId=want.Id,LibraryId=ids.LibraryId,TargetDirectory=target,TaskId="qa-transfer-parent",Status=MediaDownloadStatus.Completed,CompletedAt=now.AddMinutes(-5),CreatedAt=now.AddMinutes(-6),UpdatedAt=now.AddMinutes(-5)};
+            db.Add(row);var transfer=new BackgroundTask{Id="qa-transfer-child",DedupeKey="transfer:qa-transfer-parent",Type=TaskType.Aria2Transfer,State=TaskState.Succeeded,EndTime=now.AddMinutes(-5),Payload=TaskRecoveryJson.Serialize(new OfflineTransferPayload{DestPath=target,MediaTarget=grant,Files=[new(){Relative="exact.mp4",Size=4}]})};db.Add(transfer);await db.SaveChangesAsync();
+            var downloads=scope.ServiceProvider.GetRequiredService<OpenList.Media.Domain.Abstractions.IMediaDownloadService>();await downloads.RefreshAsync();
+            await Assert.That(await db.Set<ResourceIntakeQueueEntry>().CountAsync()).IsEqualTo(0); // success without completed checkpoint is not a callback
+            db.TaskItems.Add(new(){TaskId=transfer.Id,RelativePath="exact.mp4",Stage="Completed",SourceSize=4,DestinationSize=4});await db.SaveChangesAsync();
+            await downloads.RefreshAsync();
+        }
+        using(var scope=factory.Services.CreateScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();var candidates=await db.Set<ResourceIntakeQueueEntry>().AsNoTracking().ToArrayAsync();
+            await Assert.That(candidates.Length).IsEqualTo(1);await Assert.That(candidates[0].Origin).IsEqualTo("completed_download");await Assert.That(candidates[0].VirtualPath).IsEqualTo(target+"/exact.mp4");
+            await Assert.That(await db.Set<ResourceGraphReceipt>().CountAsync(x=>x.ActorId==0)).IsEqualTo(1);await Assert.That(await db.Set<ResourceCatalogEntry>().CountAsync()).IsEqualTo(0);
+            await Assert.That(await db.MediaFiles.CountAsync()).IsEqualTo(3);await Assert.That((await db.MediaDownloads.SingleAsync()).IngestedAt).IsNull();
+        }
+    }
+
+    [Test]
+    public async Task Legacy_Backfill_Page_Explicitly_Admits_Original_File_And_Preserves_User_State()
+    {
+        await using var factory=new TestWebAppFactory(false,s=>s.Replace(ServiceDescriptor.Singleton(new ResourceGraphRuntime(true,true))));
+        factory.UseKestrel(k=>k.Listen(IPAddress.Loopback,0));using var admin=factory.CreateClient();var ids=await SeedAsync(factory);await Login(admin);if(!OperatingSystem.IsWindows())return;
+        var root=$"media/manage/resource-intake/libraries/{ids.LibraryId}";
+        for(var i=0;i<17;i++)await factory.WriteFileAsync($"qa/legacy-{i:D2}.mp4",[1,2,3,4]);
+        using(var scope=factory.Services.CreateScope()) { var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();var now=DateTimeOffset.UtcNow;for(var i=0;i<17;i++)db.Add(new MediaFile{ItemId=ids.ItemId,Path=$"/test/qa/legacy-{i:D2}.mp4",Size=4,Availability=MediaAvailability.Available,Revision=1,CreatedAt=now});await db.SaveChangesAsync(); }
+        var p=(await Api(admin,root+"/preview",new {origin="legacy_backfill",afterFileId=0})).GetProperty("data");
+        var candidates=p.GetProperty("candidates").EnumerateArray().ToArray();await Assert.That(candidates.Length).IsEqualTo(16);
+        await Assert.That(candidates.Any(x=>x.GetProperty("fileId").GetInt64()==ids.Hidden)).IsFalse();
+        var selected=candidates.Single(x=>x.GetProperty("fileId").GetInt64()==ids.One);
+        await Assert.That(selected.GetProperty("state").GetString()).IsEqualTo("legacy_path_review");
+        var page2=(await Api(admin,root+"/preview",new {origin="legacy_backfill",afterFileId=p.GetProperty("nextLegacyFileId").GetInt64()})).GetProperty("data");
+        await Assert.That(page2.GetProperty("candidates").GetArrayLength()).IsEqualTo(3);
+        await Assert.That(page2.GetProperty("nextLegacyFileId").ValueKind).IsEqualTo(JsonValueKind.Null);
+        var enqueue=(await Api(admin,root+"/queue/enqueue",new{previewId=p.GetProperty("previewId").GetGuid(),requestId=Guid.NewGuid(),candidateIds=new[]{selected.GetProperty("candidateId").GetGuid()}})).GetProperty("data").GetProperty("result").GetProperty("rows")[0];
+        var decision=(await Api(admin,root+"/queue/decision/preview",new {queueId=enqueue.GetProperty("id").GetInt64(),expectedRevision=enqueue.GetProperty("revision").GetInt64(),action="attach",itemId=ids.ItemId,versionLabel="Original QA"}));
+        await Assert.That(decision.GetProperty("code").GetInt32()).IsEqualTo(200);
+        var result=(await Api(admin,root+"/queue/decision/confirm",new{previewId=decision.GetProperty("data").GetProperty("previewId").GetGuid(),requestId=Guid.NewGuid()})).GetProperty("data").GetProperty("result");
+        await Assert.That(result.GetProperty("fileId").GetInt64()).IsEqualTo(ids.One);await Assert.That(result.GetProperty("itemId").GetInt64()).IsEqualTo(ids.ItemId);
+        using var finalScope=factory.Services.CreateScope();var final=finalScope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+        await Assert.That(await final.MediaFiles.CountAsync()).IsEqualTo(20);await Assert.That(await final.Set<ResourceCatalogEntry>().CountAsync()).IsEqualTo(1);await Assert.That(await final.Set<UserMediaFileState>().CountAsync()).IsEqualTo(2);
+        await Assert.That(await final.Set<UserMediaFileState>().Where(x=>x.FileId==ids.One&&x.UserId==33).Select(x=>x.PositionSeconds).SingleAsync()).IsEqualTo(8L);
+    }
+
     [Test]
     public async Task Explicit_Durable_Intake_Queue_Deduplicates_And_Does_Not_Associate()
     {

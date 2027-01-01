@@ -19,7 +19,7 @@ namespace OpenList.Media.Endpoints;
 
 // Deliberately not configuration-driven: only an isolated acceptance host can replace it.
 // Existing media paths, user state, ACL and playback remain completely independent.
-internal sealed record ResourceGraphRuntime(bool IsolatedEnabled);
+internal sealed record ResourceGraphRuntime(bool IsolatedEnabled, bool BackgroundDiscoveryEnabled = false);
 internal sealed record GraphAssociationInput(long FileId, Guid? ExistingUnitId = null);
 internal sealed record GraphAssociationConfirm(Guid PreviewId, Guid RequestId);
 

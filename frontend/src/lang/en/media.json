@@ -55,6 +55,9 @@
     "completed_download": "Completed download record",
     "target": "Choose target library",
     "paths": "Resource paths (one per line)",
+    "legacy_backfill": "Legacy resource backfill",
+    "legacy_hint": "Verify legacy file IDs in batches of 16; no automatic ingestion, grants or merging.",
+    "legacy_next": "Next legacy batch",
     "scan_hint": "Inspect the current primary root only; this does not start a scheduled scan or update its index.",
     "download_record": "Choose completed download",
     "already_ingested": "Previously ingested",
@@ -718,6 +721,7 @@
   "retry_files": "Retry file search",
   "retry_media": "Media search failed. Retry",
   "missing_file": "Missing file",
+  "candidate_scan_summary": "Candidates only · {review} for review (not ingested)",
   "missing_summary": "Missing {missing} · Protected {protected} · Review {review}",
   "retention": {
     "root_conflict": "Storage root ownership conflict; record retained",

@@ -27,7 +27,7 @@ internal static partial class ResourceGraphManagementEndpoints
     private static string IntakePersistentContext(IntakeContext c) => IntakeDigest(new
     {
         c.Target.LibraryId, c.Target.Root, c.Target.Identity, c.Target.Version, c.Target.Private,
-        c.Target.ConfigurationDigest, c.Contract, c.Meta, c.Download
+        c.Target.ConfigurationDigest, c.Contract, c.Meta, Download = c.Download == null ? null : new { c.Download.Id, c.Download.LibraryId, c.Download.TargetDirectory, c.Download.Completed }
     });
     private static string IntakePersistentObservation(IntakeObservation o) => IntakeDigest(new
     {
@@ -194,8 +194,22 @@ internal static partial class ResourceGraphManagementEndpoints
             await tx.CommitAsync(ct);
             return existing;
         }
+        var contextDigest=IntakePersistentContext(plan.Context);
+        var changed=await UpsertIntakeQueueAsync(db,id,plan.Origin,plan.Context,selected,requestId,now,ct);
+        var result = new ResourceIntakeQueueResult(id, ids,
+            changed.Select(x=>new ResourceIntakeQueueResultRow(x.Entry.Id, x.Entry.Revision, x.Disposition)).ToArray());
+        db.Add(new ResourceGraphReceipt { RequestId = requestId, ActorId = actor,
+            Fingerprint = IntakeDigest(new { binding, ids, id, contextDigest, selected = selected.Select(x=>IntakePersistentObservation(x.Observation)) }),
+            ResultJson = JsonSerializer.Serialize(new GraphReceiptEnvelope<ResourceIntakeQueueResult>(binding, result, contextDigest)),
+            RecordedAt = now });
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+        return result;
+    }
+    private static async Task<List<(ResourceIntakeQueueEntry Entry,string Disposition)>> UpsertIntakeQueueAsync(OpenListDbContext db,long id,string origin,IntakeContext context,IntakeRow[] selected,Guid requestId,DateTimeOffset now,CancellationToken ct)
+    {
         var changed = new List<(ResourceIntakeQueueEntry Entry, string Disposition)>();
-        var contextDigest = IntakePersistentContext(plan.Context);
+        var contextDigest = IntakePersistentContext(context);
         var count = await db.Set<ResourceIntakeQueueEntry>().CountAsync(x=>x.LibraryId==id, ct);
         foreach (var candidate in selected)
         {
@@ -218,26 +232,20 @@ internal static partial class ResourceGraphManagementEndpoints
                 // Processed rows are not reopened by a scan or by another discovery origin.
                 changed.Add((row, "processed")); continue;
             }
+            else if (row.ObservationDigest==digest && row.DownloadId.HasValue && context.Download==null)
+            { changed.Add((row,"existing"));continue; }
             else if (row.ObservationDigest != digest || row.ContextDigest != contextDigest)
             { row.Revision++; disposition = "reobserved"; }
             if (disposition != "existing")
             {
                 row.VirtualPath = o.Path; row.ObservationDigest = digest; row.ContextDigest = contextDigest;
-                row.Origin = plan.Origin; row.DownloadId = plan.Context.Download?.Id;
+                row.Origin = origin; row.DownloadId = context.Download?.Id;
                 row.Size = o.Size; row.ObservationState = o.State; row.ObservedAt = now; row.LastRequestId = requestId;
             }
             changed.Add((row, disposition));
         }
         // Database-generated queue ids become known inside the same transaction.
         await db.SaveChangesAsync(ct);
-        var result = new ResourceIntakeQueueResult(id, ids,
-            changed.Select(x=>new ResourceIntakeQueueResultRow(x.Entry.Id, x.Entry.Revision, x.Disposition)).ToArray());
-        db.Add(new ResourceGraphReceipt { RequestId = requestId, ActorId = actor,
-            Fingerprint = IntakeDigest(new { binding, ids, id, contextDigest, selected = selected.Select(x=>IntakePersistentObservation(x.Observation)) }),
-            ResultJson = JsonSerializer.Serialize(new GraphReceiptEnvelope<ResourceIntakeQueueResult>(binding, result, contextDigest)),
-            RecordedAt = now });
-        await db.SaveChangesAsync(ct);
-        await tx.CommitAsync(ct);
-        return result;
+        return changed;
     }
 }
