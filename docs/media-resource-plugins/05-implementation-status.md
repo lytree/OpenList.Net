@@ -378,3 +378,8 @@ Windows Release 0 错误；真实管理员随机 Kestrel / Edge 组3/3、资源�
 ### S0-c1 普通目录消费者（2027-01-01）
 
 已完成普通 scanner/series/Missing typed directory projection，严格保持 WorkOrigin=0；Windows 定向14/14，实际 PG 与全量联合回归待最终阶段。未开放独立无路径作品：[实施记录](standalone-directory-processing-c1.md)。
+
+
+### S0-c2 普通读取及 DTO 兼容基础（2027-01-01）
+
+普通 MediaItem 投影/CanSeeItem/catalog/keyword/已存在 Graph consumer 明确目录来源；现有授权、DTO、普通无文件与 Missing 保留。Windows 9/9，实际 PG 和联合回归待最终阶段。直接 MediaFile 过滤未改，独立作品仍不可创建：[实施记录](standalone-directory-read-c2.md)。
