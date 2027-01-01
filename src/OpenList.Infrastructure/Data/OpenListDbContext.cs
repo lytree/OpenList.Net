@@ -208,7 +208,10 @@ public sealed class OpenListDbContext : DbContext
             (!FilterContentDisplay ||
              !MediaItems.IgnoreQueryFilters().Any(i => i.Id == f.ItemId && ContentProtectedLibraries.Contains(i.LibraryId)) ||
              ContentReadableFiles.Contains(f.Id)));
-        b.Entity<MediaItem>().HasQueryFilter(i => (
+        // Until a distinct metadata-only consumer policy exists, the ordinary
+        // item projection is directory-origin only. Raw reconciliation queries
+        // retain the complete index; the existing authorization rules follow.
+        b.Entity<MediaItem>().HasQueryFilter(i => i.WorkOrigin == MediaWorkOrigin.Directory && (
             (i.SourceRootDraftId == null && i.SourceRootIdentity == null && i.SourceRootVersion == null &&
              i.SourceRootGeneration == null && (!i.Folded && (!FilterMediaDisplay ||
             (!MediaLibraryRootDrafts.Any(r =>

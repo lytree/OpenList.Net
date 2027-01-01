@@ -18,6 +18,9 @@ internal sealed class DirectoryWork
     public static IQueryable<MediaItem> Query(IQueryable<MediaItem> items) =>
         items.Where(i => i.WorkOrigin == MediaWorkOrigin.Directory);
 
+    public static bool IsDirectory(MediaItem item) =>
+        item.WorkOrigin == MediaWorkOrigin.Directory && item.DirectoryPath is not null;
+
     public static DirectoryWork Require(MediaItem item)
     {
         var path = item.DirectoryPath;

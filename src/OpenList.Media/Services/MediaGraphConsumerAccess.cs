@@ -19,9 +19,9 @@ internal sealed class MediaGraphConsumerAccess(OpenListDbContext db, MountServic
     internal async Task<long[]> VisibleMembershipsAsync(User user,long itemId,long? libraryId,CancellationToken ct)
     {
         if (user.Disabled || user.Id<0) return [];
-        var item=await db.MediaItems.AsNoTracking().SingleOrDefaultAsync(x=>x.Id==itemId,ct);
+        var item=await DirectoryWork.Query(db.MediaItems.AsNoTracking()).SingleOrDefaultAsync(x=>x.Id==itemId,ct);
         var work=await db.Set<MediaWorkOwnership>().AsNoTracking().SingleOrDefaultAsync(x=>x.ItemId==itemId,ct);
-        if(item==null || work==null || work.Archived || item.AdditionalReadOnly || item.SourceRootDraftId!=null) return [];
+        if(item==null || !DirectoryWork.IsDirectory(item) || work==null || work.Archived || item.AdditionalReadOnly || item.SourceRootDraftId!=null) return [];
         var candidates=await db.Set<MediaLibraryItemLink>().AsNoTracking().Where(x=>x.ItemId==itemId && x.Status=="included" &&
             (libraryId==null || x.LibraryId==libraryId)).Select(x=>x.LibraryId).ToListAsync(ct);
         // An existing restricted/experimental publication is never made public by the consumer graph.
@@ -50,7 +50,8 @@ internal sealed class MediaGraphConsumerAccess(OpenListDbContext db, MountServic
     {
         var libraryIds=await VisibleMembershipsAsync(user,itemId,libraryId,ct);
         if(libraryIds.Length==0)return new Dictionary<long,Guid>();
-        var item=await db.MediaItems.AsNoTracking().SingleAsync(x=>x.Id==itemId,ct);
+        var item=await DirectoryWork.Query(db.MediaItems.AsNoTracking()).SingleOrDefaultAsync(x=>x.Id==itemId,ct);
+        if(item==null || !DirectoryWork.IsDirectory(item))return new Dictionary<long,Guid>();
         var grants=await db.Set<MediaGraphConsumerGrant>().AsNoTracking().Where(g=>g.UserId==user.Id && libraryIds.Contains(g.LibraryId) && g.ItemId==itemId).ToListAsync(ct);
         var rows=await (from source in db.Set<MediaLibrarySourceLink>().AsNoTracking()
             join link in db.Set<MediaFileResourceLink>().AsNoTracking() on new{source.FileId,source.ItemId} equals new{link.FileId,link.ItemId}
@@ -94,8 +95,8 @@ internal sealed class MediaGraphConsumerAccess(OpenListDbContext db, MountServic
         // Metadata-only membership never reveals an artwork source. Explicit playable
         // source grant and a current owner-root path proof are both required.
         if((await ReadSourcesAsync(user,itemId,libraryId,ct)).Count==0)return null;
-        var item=await db.MediaItems.AsNoTracking().SingleOrDefaultAsync(i=>i.Id==itemId,ct);
-        if(item==null)return null;
+        var item=await DirectoryWork.Query(db.MediaItems.AsNoTracking()).SingleOrDefaultAsync(i=>i.Id==itemId,ct);
+        if(item==null || !DirectoryWork.IsDirectory(item))return null;
         var path=kind=="backdrop"?item.BackdropPath:item.PosterPath;
         if(string.IsNullOrEmpty(path)||!new[]{".png",".jpg",".jpeg",".webp",".gif"}.Contains(Path.GetExtension(path).ToLowerInvariant())||!MediaScanRootPlan.IsCanonicalPath(path)||
             !MediaActiveRootResolver.ContainsIgnoringCase(item.DirectoryPath,path))return null;

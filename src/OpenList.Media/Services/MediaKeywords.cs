@@ -9,6 +9,9 @@ internal static class MediaKeywords
     public static IQueryable<MediaItem> Match(this IQueryable<MediaItem> query,
         OpenListDbContext db, string text, bool guest)
     {
+        // This legacy keyword projection includes directory and file names. A
+        // future metadata-only origin needs a separate authorized search path.
+        query = DirectoryWork.Query(query);
         var enabled = Environment.GetEnvironmentVariable("OPENLIST_TERM_INDEX") != "0";
         foreach (var term in SearchTerms.Split(text))
         {

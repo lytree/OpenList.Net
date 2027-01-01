@@ -572,7 +572,7 @@ public sealed class MediaCatalogService : IMediaCatalogService
     /// <summary>加载当前用户可见的条目（可限定单个库）。</summary>
     private async Task<List<MediaItem>> LoadVisibleItemsAsync(long? libraryId, User user, CancellationToken ct)
     {
-        var query = _db.MediaItems.AsNoTracking();
+        var query = DirectoryWork.Query(_db.MediaItems.AsNoTracking());
         if(_libraries is MediaLibraryService graph && graph.GraphConsumerEnabled)
         {
             var managed=_db.Set<MediaWorkOwnership>().Select(w=>w.ItemId);
@@ -599,7 +599,7 @@ public sealed class MediaCatalogService : IMediaCatalogService
     {
         if(_db.FilterContentDisplay||_libraries is MediaLibraryService { GraphConsumerEnabled:true })
             return (await LoadVisibleItemsAsync(libraryId,user,ct)).Select(i=>i.Id).ToHashSet();
-        var rows = await _db.MediaItems.AsNoTracking()
+        var rows = await DirectoryWork.Query(_db.MediaItems.AsNoTracking())
             .Select(i => new { i.Id, i.LibraryId, i.DirectoryPath })
             .ToListAsync(ct);
         var visibleLibIds = (await LoadVisibleLibrariesAsync(user, ct)).Select(l => l.Id).ToHashSet();

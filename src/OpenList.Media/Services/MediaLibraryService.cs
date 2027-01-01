@@ -335,7 +335,7 @@ public sealed class MediaLibraryService : IMediaLibraryService
         {
             var libs = await _db.MediaLibraries.AsNoTracking().ToListAsync(ct);
             var visibleIds = libs.Where(l => CanSeeLibrary(user, l)).Select(l => l.Id).ToList();
-            q = _db.MediaItems.AsNoTracking().Where(i => visibleIds.Contains(i.LibraryId));
+            q = DirectoryWork.Query(_db.MediaItems.AsNoTracking()).Where(i => visibleIds.Contains(i.LibraryId));
         }
         else
         {
@@ -345,7 +345,7 @@ public sealed class MediaLibraryService : IMediaLibraryService
             // 直接带 id 访问也不该得到「permission denied」这种存在性信号。
             if (!CanSeeLibrary(user, lib))
                 return Resp<PageResp<MediaItem>>.Fail("library not found", RespCodes.NotFound);
-            q = _db.MediaItems.AsNoTracking().Where(i => i.LibraryId == query.LibraryId);
+            q = DirectoryWork.Query(_db.MediaItems.AsNoTracking()).Where(i => i.LibraryId == query.LibraryId);
         }
 
         if(GraphConsumerEnabled)
@@ -354,7 +354,7 @@ public sealed class MediaLibraryService : IMediaLibraryService
             var graphVisible=await GraphVisibleIdsAsync(user,requested,ct);
             var managed=_db.Set<MediaWorkOwnership>().Select(w=>w.ItemId);
             var ordinary=q.Where(i=>!managed.Contains(i.Id));
-            q=ordinary.Union(_db.MediaItems.AsNoTracking().Where(i=>graphVisible.Contains(i.Id)));
+            q=ordinary.Union(DirectoryWork.Query(_db.MediaItems.AsNoTracking()).Where(i=>graphVisible.Contains(i.Id)));
         }
         if (query.Status is not null) q = q.Where(i => i.Status == query.Status);
         if (query.Types is { Count: > 0 } types) q = q.Where(i => types.Contains(i.Type));
@@ -535,7 +535,7 @@ public sealed class MediaLibraryService : IMediaLibraryService
             return Resp<PageResp<MediaItem>>.Ok(new() { Content = content, Total = total });
         }
         var items = await q.ToListAsync(ct);
-        var visible = items.Where(i => IsPathVisible(user, i.DirectoryPath));
+        var visible = items.Where(i => DirectoryWork.IsDirectory(i) && IsPathVisible(user, i.DirectoryPath));
         if (!string.IsNullOrWhiteSpace(query.Genre))
         {
             var genre = query.Genre.Trim();
@@ -746,6 +746,7 @@ public sealed class MediaLibraryService : IMediaLibraryService
 
     /// <summary>判断条目路径是否在用户根目录范围内（单用户产品下恒可见）。</summary>
     public bool CanSeeItem(User user, MediaItem item) =>
+        DirectoryWork.IsDirectory(item) &&
         (!GraphConsumerEnabled||!_db.Set<MediaWorkOwnership>().Any(x=>x.ItemId==item.Id)) &&
         (!_db.FilterContentDisplay||!_db.ContentProtectedLibraries.Contains(item.LibraryId)||_db.ContentReadableItems.Contains(item.Id)) &&
         (item.AdditionalReadOnly
@@ -763,6 +764,9 @@ public sealed class MediaLibraryService : IMediaLibraryService
     /// </summary>
     public async Task<bool> CanSeeItemAsync(User user, MediaItem item, CancellationToken ct = default)
     {
+        // A pathless origin has no legacy directory, root, or graph grant.
+        // Do not substitute library.Path or rely on the current path-visible stub.
+        if(!DirectoryWork.IsDirectory(item)) return false;
         if(GraphConsumerEnabled && await GraphAccess.IsManagedAsync(item.Id,ct))
             return (await GraphAccess.VisibleMembershipsAsync(user,item.Id,GraphLibraryId,ct)).Length>0;
         if (_db.FilterContentDisplay && _db.ContentProtectedLibraries.Contains(item.LibraryId) &&
