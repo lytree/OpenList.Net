@@ -4,10 +4,11 @@ using Microsoft.EntityFrameworkCore;
 using OpenList.Infrastructure.Data;
 using OpenList.Media.Domain;
 using OpenList.Media.Domain.Abstractions;
+using OpenList.Plugin.Abstractions;
 
 namespace OpenList.Media.Services;
 
-internal sealed record PrimaryMetadataRuntime(bool IsolatedEnabled);
+internal sealed record PrimaryMetadataRuntime(bool IsolatedEnabled, bool AutoRunEnabled = false);
 internal sealed record PrimaryPolicyInput(long ExpectedRevision, string Mode, string[] Sources, string Language);
 internal sealed record PrimaryScrapeInput(string? Source = null, string? ExternalId = null);
 internal sealed record PrimaryApplyInput(Guid OperationId);
@@ -17,15 +18,25 @@ internal sealed record PrimaryMetadataCandidate(MediaMetadata Metadata, string I
 internal sealed record PrimaryMetadataContext(PrimaryMetadataStamp Stamp, MediaItem Item, PrimaryMetadataPolicy Policy);
 
 /// <summary>Separate, revision-fenced primary metadata path. No source directory is written by scraping.</summary>
-internal sealed class PrimaryMetadataService(OpenListDbContext db, IEnumerable<IMetadataProvider> providers, TimeProvider clock)
+internal sealed class PrimaryMetadataService(OpenListDbContext db, IEnumerable<IMetadataProvider> providers, TimeProvider clock, IPrimaryMetadataProviderResolver? resolver = null)
 {
+    private async Task<IMetadataProvider?> ResolveProviderAsync(PrimaryMetadataStamp stamp,string source,CancellationToken ct)
+    {
+        if(resolver==null) return providers.SingleOrDefault(p=>p.Name==source); // only the isolated legacy fixture path
+        var result=await resolver.ResolveAsync(new(stamp.ItemId,stamp.LibraryId,stamp.OwnershipRevision,
+            stamp.PolicyRevision,stamp.ItemRevision,stamp.ItemFingerprint),source,ct);
+        return result?.Name==source?result:null;
+    }
     internal static string[] Sources(PrimaryMetadataPolicy p) =>
         JsonSerializer.Deserialize<string[]>(p.SourcesJson) ?? [];
 
     internal static Task<bool> OwnedByPrimaryPipelineAsync(OpenListDbContext db, long id, CancellationToken ct) =>
-        (from owner in db.Set<MediaWorkOwnership>() join policy in db.Set<PrimaryMetadataPolicy>()
-         on owner.PrimaryLibraryId equals (long?)policy.LibraryId where owner.ItemId == id select owner.ItemId).AnyAsync(ct);
-    internal async Task<PrimaryMetadataContext?> CaptureAsync(long id, CancellationToken ct)
+        (from owner in db.Set<MediaWorkOwnership>() join item in db.MediaItems.IgnoreQueryFilters() on owner.ItemId equals item.Id
+         where owner.ItemId == id && (owner.Archived || owner.PrimaryLibraryId != item.LibraryId ||
+         db.Set<PrimaryMetadataPolicy>().Any(policy=>policy.LibraryId==owner.PrimaryLibraryId)) select owner.ItemId).AnyAsync(ct);
+    internal Task<PrimaryMetadataContext?> CaptureAsync(long id, CancellationToken ct) => CaptureAsync(db, id, ct);
+
+    internal static async Task<PrimaryMetadataContext?> CaptureAsync(OpenListDbContext db, long id, CancellationToken ct)
     {
         var item = await db.MediaItems.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id, ct);
         var owner = await db.Set<MediaWorkOwnership>().AsNoTracking().SingleOrDefaultAsync(x => x.ItemId == id, ct);
@@ -51,10 +62,13 @@ internal sealed class PrimaryMetadataService(OpenListDbContext db, IEnumerable<I
         if (!new[] {"manual", "confirm_first", "automatic"}.Contains(input.Mode) ||
             input.Sources == null || input.Sources.Length is < 1 or > 16 ||
             input.Sources.Distinct(StringComparer.OrdinalIgnoreCase).Count() != input.Sources.Length ||
-            input.Sources.Any(x => !providers.Any(p => p.Name == x)) ||
+            input.Sources.Any(x => string.IsNullOrWhiteSpace(x) || x.Length > 128 || x != x.Trim() || MediaFieldOwners.Rank(x) >= 2) ||
             string.IsNullOrWhiteSpace(input.Language) || input.Language.Length > 32 ||
             !input.Language.All(c => char.IsAsciiLetterOrDigit(c) || c == '-'))
             throw new InvalidOperationException("primary_policy_invalid");
+        foreach(var source in input.Sources)
+            if(resolver!=null ? !await resolver.IsKnownSourceAsync(library,source,ct) : !providers.Any(p=>p.Name==source))
+                throw new InvalidOperationException("primary_policy_source_unknown");
         using var lease = MediaLibraryLease.TryAcquire(db, library) ?? throw new InvalidOperationException("primary_busy");
         if (!await db.MediaLibraries.AnyAsync(x => x.Id == library, ct))
             throw new InvalidOperationException("primary_library_missing");
@@ -82,10 +96,12 @@ internal sealed class PrimaryMetadataService(OpenListDbContext db, IEnumerable<I
         var sources = Sources(policy);
         if (input.Source != null && !sources.Contains(input.Source)) throw new InvalidOperationException("primary_source_not_selected");
         if (input.ExternalId != null && input.Source == null) throw new InvalidOperationException("primary_source_required");
+        if (input.Source == null && policy.Mode != "manual" && item.Type == MediaLibraryType.Mixed)
+            throw new InvalidOperationException("primary_mixed_type_requires_review");
         var pool = input.Source == null ? sources : [input.Source];
         foreach (var source in pool)
         {
-            var provider = providers.SingleOrDefault(p => p.Name == source);
+            var provider = await ResolveProviderAsync(stamp,source,ct);
             // Do not silently fall through disabled/unconfigured selected source.
             if (provider == null || !await provider.IsConfiguredAsync(ct))
                 throw new InvalidOperationException("primary_source_unavailable");
@@ -93,16 +109,20 @@ internal sealed class PrimaryMetadataService(OpenListDbContext db, IEnumerable<I
             if (input.ExternalId == null)
             {
                 var candidates = await provider.SearchAsync(item.Title, item.Year, item.Type, policy.Language, ct);
+                if ((await CaptureAsync(id, ct))?.Stamp != stamp) throw new InvalidOperationException("primary_context_changed");
                 if (candidates.Count == 0) continue;
+                if (candidates.Count > 500 || candidates.Any(c => string.IsNullOrWhiteSpace(c.Id) || c.Id.Length > 256 || string.IsNullOrWhiteSpace(c.Title)))
+                    throw new InvalidOperationException("primary_search_result_invalid");
                 // Manual search returns candidates only. Automatic matching requires a unique exact title/year.
                 var exact = candidates.Where(c => string.Equals(c.Title.Trim(), item.Title.Trim(), StringComparison.OrdinalIgnoreCase) &&
                     (item.Year == null || c.Year == item.Year)).ToArray();
                 if (policy.Mode == "manual" || exact.Length != 1)
                     return new(source,null,null,null,candidates.Take(50).ToArray(),true,[],new {item.Title},stamp);
                 result = await provider.GetAsync(exact[0].Id, item.Type, policy.Language, ct);
+                if (result != null && result.Id != exact[0].Id) throw new InvalidOperationException("primary_detail_identity_changed");
             }
             else result = await provider.GetAsync(input.ExternalId, item.Type, policy.Language, ct);
-            if (result == null || string.IsNullOrWhiteSpace(result.Id)) throw new InvalidOperationException("primary_detail_unavailable");
+            if (result == null || string.IsNullOrWhiteSpace(result.Id) || result.Id.Length > 256 || string.IsNullOrWhiteSpace(result.Title)) throw new InvalidOperationException("primary_detail_unavailable");
             if (input.ExternalId != null && result.Id != input.ExternalId) throw new InvalidOperationException("primary_detail_identity_changed");
             var json = JsonSerializer.Serialize(new PrimaryMetadataCandidate(result, stamp.ItemFingerprint));
             if (json.Length > 1_000_000) throw new InvalidOperationException("primary_detail_limit");
@@ -128,14 +148,14 @@ internal sealed class PrimaryMetadataService(OpenListDbContext db, IEnumerable<I
             .OrderByDescending(x=>x.Revision).FirstOrDefaultAsync(ct);
         if(policy.Mode=="manual" || (policy.Mode=="confirm_first" && previous==null))
             return await PreviewAsync(id,actor,session,new(),ct);
-        PrimaryScrapeInput input=previous!=null && Sources(policy).Contains(previous.Provider)
+        PrimaryScrapeInput input=previous!=null && previous.AuthorityRevision==current.Stamp.OwnershipRevision && previous.PolicyRevision==current.Stamp.PolicyRevision && Sources(policy).Contains(previous.Provider)
             ? new(previous.Provider,previous.ExternalId) : new();
         if(policy.Mode=="confirm_first" && input.ExternalId==null) throw new InvalidOperationException("primary_confirm_required");
         var preview=await PreviewAsync(id,actor,session,input,ct);
         if(preview.OperationId==null || preview.Candidate==null) return preview;
         var candidate=preview.Candidate;
         if(input.ExternalId==null &&
-            (candidate.Confidence is double confidence && confidence<0.9 ||
+            (candidate.Confidence is double confidence && (!double.IsFinite(confidence) || confidence<0.9 || confidence>1) ||
             !string.Equals(candidate.Title.Trim(),current.Item.Title.Trim(),StringComparison.OrdinalIgnoreCase) ||
             current.Item.Year==null || candidate.Year!=current.Item.Year))
             return preview;
@@ -154,9 +174,12 @@ internal sealed class PrimaryMetadataService(OpenListDbContext db, IEnumerable<I
         var expected = new PrimaryMetadataStamp(id, op.LibraryId, op.OwnershipRevision, op.PolicyRevision, op.ItemRevision, candidate.ItemFingerprint);
         var current = await CaptureAsync(id, ct);
         if (current?.Stamp != expected) throw new InvalidOperationException("primary_context_changed");
-        var provider = providers.SingleOrDefault(p => p.Name == op.Source);
+        var provider = await ResolveProviderAsync(expected,op.Source,ct);
         if (provider == null || !await provider.IsConfiguredAsync(ct)) throw new InvalidOperationException("primary_source_unavailable");
-        var meta = candidate.Metadata;
+        var meta = await provider.GetAsync(op.ExternalId,current.Item.Type,current.Policy.Language,ct);
+        if(meta==null || meta.Id!=op.ExternalId || JsonSerializer.Serialize(meta)!=JsonSerializer.Serialize(candidate.Metadata))
+            throw new InvalidOperationException("primary_detail_changed_repreview_required");
+        if((await CaptureAsync(id,ct))?.Stamp!=expected)throw new InvalidOperationException("primary_context_changed");
         var overwrite = current.Policy.Mode != "confirm_first" ||
             !await db.Set<WorkMetadataRevision>().AnyAsync(x => x.ItemId == id, ct);
         var assets = new List<WorkMetadataAsset>();
@@ -165,7 +188,11 @@ internal sealed class PrimaryMetadataService(OpenListDbContext db, IEnumerable<I
             if (string.IsNullOrWhiteSpace(path) || !MediaFieldOwners.CanWrite(current.Item.FieldOwners, field, op.Source)) continue;
             if (!overwrite && (await db.Set<WorkMetadataAsset>().AnyAsync(x => x.ItemId == id && x.Kind == kind, ct) ||
                 (kind == "poster" ? current.Item.PosterPath : current.Item.BackdropPath) != null)) continue;
-            var bytes = await provider.GetImageAsync(path, ct);
+            byte[]? bytes;
+            try { bytes = await provider.GetImageAsync(path, ct); }
+            catch (HttpRequestException) { bytes = null; }
+            catch (TimeoutException) { bytes = null; }
+            catch (PluginException e) when (e.Kind is PluginErrorKind.NotFound or PluginErrorKind.TemporarilyUnavailable or PluginErrorKind.RateLimited) { bytes = null; }
             var content = TypeOf(bytes);
             if (content != null) assets.Add(new() { ItemId = id, Kind = kind, Source = op.Source, ContentType = content,
                 Bytes = bytes!, Digest = Convert.ToHexString(SHA256.HashData(bytes!)) });
@@ -187,12 +214,24 @@ internal sealed class PrimaryMetadataService(OpenListDbContext db, IEnumerable<I
         if (trackedOp.State != "awaiting_confirmation") throw new InvalidOperationException("primary_operation_changed");
         var revision = (await db.Set<WorkMetadataRevision>().Where(x => x.ItemId == id).MaxAsync(x => (long?)x.Revision, ct) ?? 0) + 1;
         ApplyFields(item, meta, op.Source, overwrite);
+        await ApplyRelatedFieldsAsync(item, meta, op.Source, overwrite, ct);
+        // Asset bytes are the master references, not physical source paths. An unavailable
+        // replacement never erases the previously accepted image.
+        var fieldOwners = new Dictionary<string,string>(item.FieldOwners, StringComparer.Ordinal);
+        foreach (var asset in assets) fieldOwners[asset.Kind == "poster" ? "poster_path" : "backdrop_path"] = op.Source;
+        item.FieldOwnersJson = MediaFieldOwners.Serialize(fieldOwners);
+        var persons = await (from link in db.MediaItemPersons.AsNoTracking()
+            join person in db.MediaPersons.AsNoTracking() on link.PersonId equals person.Id
+            where link.ItemId == item.Id orderby link.Order, link.Id
+            select new { person.Name, link.Role, link.Character, link.Order }).ToArrayAsync(ct);
+        var studio = await db.MediaStudios.Where(x=>x.Id==item.StudioId).Select(x=>x.Name).SingleOrDefaultAsync(ct);
+        var series = await db.MediaSeries.Where(x=>x.Id==item.SeriesId).Select(x=>x.Name).SingleOrDefaultAsync(ct);
         item.UpdatedAt = clock.GetUtcNow();
         item.Revision++;
         var metadataRevision = new WorkMetadataRevision { ItemId = id, Revision = revision, AuthorityRevision = op.OwnershipRevision,
             PolicyRevision = op.PolicyRevision, LibraryId = op.LibraryId, Provider = op.Source, ExternalId = op.ExternalId,
             MetadataJson = JsonSerializer.Serialize(new { item.Title, item.OriginalTitle, item.Year, item.Overview, item.Rating, item.Genres,
-                meta.Persons, meta.Studio, meta.Series, item.FieldOwners }), CreatedAt = clock.GetUtcNow() };
+                Persons=persons, Studio=studio, Series=series, item.Type, item.FieldOwners }), CreatedAt = clock.GetUtcNow() };
         db.Add(metadataRevision);
         var targets = await db.Set<WorkMetadataSyncTarget>().AsNoTracking().Where(x => x.ItemId == id && x.Enabled).Take(101).ToArrayAsync(ct);
         if (targets.Length > 100) throw new InvalidOperationException("sync_target_limit");
@@ -205,6 +244,25 @@ internal sealed class PrimaryMetadataService(OpenListDbContext db, IEnumerable<I
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
         return trackedOp;
+    }
+
+    private async Task ApplyRelatedFieldsAsync(MediaItem item, MediaMetadata meta, string source, bool overwrite, CancellationToken ct)
+    {
+        var owners=new Dictionary<string,string>(item.FieldOwners,StringComparer.Ordinal);
+        if (MediaFieldOwners.CanWrite(owners,"studio",source) && (overwrite || item.StudioId==null) && !string.IsNullOrWhiteSpace(meta.Studio))
+        { item.StudioId=await MediaTaxonomySync.ResolveStudioAsync(db,clock.GetUtcNow(),meta.Studio,ct); owners["studio"]=source; }
+        if (MediaFieldOwners.CanWrite(owners,"series",source) && (overwrite || item.SeriesId==null) && !string.IsNullOrWhiteSpace(meta.Series))
+        { item.SeriesId=await MediaTaxonomySync.ResolveSeriesAsync(db,clock.GetUtcNow(),meta.Series,ct); owners["series"]=source; }
+        if (MediaFieldOwners.CanWrite(owners,"persons",source) && meta.Persons.Count>0 &&
+            (overwrite || !await db.MediaItemPersons.AnyAsync(x=>x.ItemId==item.Id,ct)))
+        {
+            // The canonical person model uses TMDB IDs; other provider identities must not collide.
+            // Do not persist provider-controlled artwork paths as public person images.
+            await MediaPersonSync.ReplaceAsync(db,clock,item.Id,meta.Persons.Select(p=>new MediaPersonSync.Entry(
+                p.Name,source=="tmdb"?p.ProviderId:null,p.Role,p.Character,null,p.Order)),ct);
+            owners["persons"]=source;
+        }
+        item.FieldOwnersJson=MediaFieldOwners.Serialize(owners);
     }
 
     private static string Fingerprint(MediaItem item) => Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
@@ -238,7 +296,7 @@ internal sealed class PrimaryMetadataService(OpenListDbContext db, IEnumerable<I
         if (source == "tmdb") Write("tmdb_id", meta.Id, item.TmdbId != null, v => item.TmdbId = v);
         if (source == "code") Write("code", meta.Id, item.Code != null, v => item.Code = v);
         item.FieldOwnersJson = MediaFieldOwners.Serialize(owners);
-        item.MetadataProvider = source;
+        if (overwrite || string.IsNullOrEmpty(item.MetadataProvider)) item.MetadataProvider = source;
         item.Status = MediaItemStatus.Matched;
     }
 }

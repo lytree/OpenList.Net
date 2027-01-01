@@ -35,6 +35,7 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\OpenList.Core\OpenList.Core.csproj" />
+    <ProjectReference Include="..\OpenList.Plugin.Abstractions\OpenList.Plugin.Abstractions.csproj" />
     <ProjectReference Include="..\OpenList.Media.Domain\OpenList.Media.Domain.csproj" />
     <ProjectReference Include="..\OpenList.Infrastructure\OpenList.Infrastructure.csproj" />
     <ProjectReference Include="..\OpenList.Plugin.Scraper\OpenList.Plugin.Scraper.csproj" />

@@ -5,6 +5,7 @@ using OpenList.Core.Models;
 using OpenList.Infrastructure.Data;
 using OpenList.Media.Domain;
 using OpenList.Media.Services;
+using OpenList.Plugin.Abstractions;
 
 namespace OpenList.Media.Endpoints;
 
@@ -24,6 +25,15 @@ internal static class PrimaryMetadataEndpoints
         group.MapPost("/works/{id:long}/sync/target", SyncTargetAsync);
         group.MapPost("/sync/{id:guid}/resolve", SyncResolveAsync);
     }
+
+    private static Resp<object> PluginFailure(PluginException e) => e.Kind switch
+    {
+        PluginErrorKind.Conflict or PluginErrorKind.InvalidRequest => Resp<object>.Fail("primary_provider_context_changed",409),
+        PluginErrorKind.NotConfigured or PluginErrorKind.AuthExpired or PluginErrorKind.NotSupported =>
+            Resp<object>.Fail("primary_source_unavailable",409),
+        PluginErrorKind.RateLimited => Resp<object>.Fail("primary_provider_rate_limited",429),
+        _ => Resp<object>.Fail("primary_provider_unavailable",502)
+    };
 
     private static Resp<object> Denied() => Resp<object>.Fail("primary_metadata_closed",403);
     private static bool Enabled(HttpContext http)
@@ -47,6 +57,7 @@ internal static class PrimaryMetadataEndpoints
     {
         if (!Enabled(http) || await ContentPlaybackGrantEndpoints.AuthenticatedAsync(http, db) is null) return Denied();
         try { return Resp<object>.Ok(await service.SavePolicyAsync(library, input, http.RequestAborted)); }
+        catch (PluginException e) { return PluginFailure(e); }
         catch (InvalidOperationException e) { return Resp<object>.Fail(e.Message, 409); }
         catch (DbUpdateException) { return Resp<object>.Fail("primary_policy_changed", 409); }
     }
@@ -58,6 +69,7 @@ internal static class PrimaryMetadataEndpoints
         var auth = await ContentPlaybackGrantEndpoints.AuthenticatedAsync(http, db);
         if (auth == null || auth.Value.Actor.Id <= 0) return Denied();
         try { return Resp<object>.Ok(await service.PreviewAsync(id, auth.Value.Actor.Id, auth.Value.Proof.TokenDigest, input, http.RequestAborted)); }
+        catch (PluginException e) { return PluginFailure(e); }
         catch (InvalidOperationException e) { return Resp<object>.Fail(e.Message,409); }
         catch (HttpRequestException) { return Resp<object>.Fail("primary_provider_unavailable", 502); }
         catch (DbUpdateException) { return Resp<object>.Fail("primary_context_changed", 409); }
@@ -69,6 +81,7 @@ internal static class PrimaryMetadataEndpoints
         var auth=await ContentPlaybackGrantEndpoints.AuthenticatedAsync(http,db);
         if(auth==null || auth.Value.Actor.Id<=0) return Denied();
         try { return Resp<object>.Ok(await service.RefreshAsync(id,auth.Value.Actor.Id,auth.Value.Proof.TokenDigest,http.RequestAborted));}
+        catch(PluginException e) {return PluginFailure(e);}
         catch(InvalidOperationException e) {return Resp<object>.Fail(e.Message,409);}
         catch(DbUpdateException) {return Resp<object>.Fail("primary_context_changed",409);}
         catch(HttpRequestException) {return Resp<object>.Fail("primary_provider_unavailable",502);}
@@ -84,6 +97,7 @@ internal static class PrimaryMetadataEndpoints
             var op = await service.ApplyAsync(id, input.OperationId, auth.Value.Actor.Id, auth.Value.Proof.TokenDigest, http.RequestAborted);
             return Resp<object>.Ok(new { operationId = op.Id, op.ItemId, op.State, op.AppliedRevision, op.Error });
         }
+        catch (PluginException e) { return PluginFailure(e); }
         catch (InvalidOperationException e) { return Resp<object>.Fail(e.Message,409); }
         catch (HttpRequestException) { return Resp<object>.Fail("primary_provider_unavailable", 502); }
         catch (DbUpdateException) { return Resp<object>.Fail("primary_context_changed", 409); }
@@ -102,6 +116,7 @@ internal static class PrimaryMetadataEndpoints
     {
         if (!Enabled(http) || await ContentPlaybackGrantEndpoints.AuthenticatedAsync(http,db) is null) return Denied();
         try { return Resp<object>.Ok(await service.CreateTargetAsync(id,input,http.RequestAborted)); }
+        catch(PluginException e) {return PluginFailure(e);}
         catch(InvalidOperationException e) {return Resp<object>.Fail(e.Message,409);}
         catch(DbUpdateException) {return Resp<object>.Fail("sync_target_changed",409);}
     }
@@ -110,6 +125,7 @@ internal static class PrimaryMetadataEndpoints
     {
         if (!Enabled(http) || await ContentPlaybackGrantEndpoints.AuthenticatedAsync(http,db) is null) return Denied();
         try {return Resp<object>.Ok(await service.ResolveAsync(id,input,http.RequestAborted));}
+        catch(PluginException e) {return PluginFailure(e);}
         catch(InvalidOperationException e) {return Resp<object>.Fail(e.Message,409);}
         catch(DbUpdateException) {return Resp<object>.Fail("sync_receipt_changed",409);}
         catch(HttpRequestException) {return Resp<object>.Fail("sync_attempt_unconfirmed",503);}
@@ -131,6 +147,7 @@ internal static class PrimaryMetadataEndpoints
             .OrderByDescending(x => x.Revision).Take(100).ToArrayAsync(http.RequestAborted);
         var images = await db.Set<WorkMetadataAsset>().AsNoTracking().Where(x => x.ItemId == id)
             .OrderByDescending(x => x.Revision).Take(200).Select(x => new { x.Revision, x.Kind, x.ContentType, x.Digest, x.Source }).ToArrayAsync(http.RequestAborted);
-        return Resp<object>.Ok(new { revisions, images });
+        var operations = await db.Set<WorkMetadataOperation>().AsNoTracking().Where(x=>x.ItemId==id).OrderByDescending(x=>x.Id).Take(100).Select(x=>new{x.Id,x.State,x.Source,x.ExternalId,x.AppliedRevision,x.Error,x.CreatedAt}).ToArrayAsync(http.RequestAborted);
+        return Resp<object>.Ok(new { revisions, images, operations });
     }
 }
