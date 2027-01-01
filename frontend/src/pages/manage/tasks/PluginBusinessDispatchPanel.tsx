@@ -73,6 +73,7 @@ export default defineComponent({
         <strong>{tr(review.value.target.kind)}</strong>
         <div>{review.value.target.pluginId} / {review.value.target.providerId} · v{review.value.target.version}</div>
         <div class="ol-field-help">{review.value.target.instanceId} · {tr("revision")} {review.value.target.configurationRevision} · {tr("count")} {review.value.count}</div>
+        {review.value.retryPolicyEpoch&&<UiAlert type="info">{tr("retry_policy")}</UiAlert>}
         <div class="ol-manage-toolbar">
           {!attempted.value&&<UiButton size="small" disabled={busy.value} onClick={()=>{review.value=undefined}}>{t("global.cancel")}</UiButton>}
           {(!outcome.value||outcome.value.state==="Unknown"||outcome.value.state==="RetryLater")&&

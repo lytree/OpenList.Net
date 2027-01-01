@@ -150,18 +150,32 @@ public sealed class PluginWorkflowRuntime
             throw PluginErrors.Conflict("Reviewed subscriber version, instance or settings changed.");
     }
 
+    public PluginOperationOutcome<NotificationReceipt> ReadReviewedNotification(NotificationRequest request,PluginDispatchBinding expected)
+    {
+        ExtraPluginProvider.Require(PluginNotificationProvider.ValidMessage(request),"Invalid notification request.");
+        var binding=Notifier(expected.ProviderId).Binding(expected.InstanceId);CheckReviewed("notification",binding,expected);
+        return _journal.RequireRecord("notification",binding,request.MessageId,PluginWorkflowJournal.Digest(request)).ToOutcome<NotificationReceipt>();
+    }
+    public PluginOperationOutcome<EventHandlerResult> ReadReviewedEvent(string eventId,PluginDispatchBinding expected)
+    {
+        var evt=_journal.FindEvent(eventId)??throw PluginErrors.NotFound("Event does not exist.");
+        var binding=Handler(expected.ProviderId).Binding(expected.InstanceId);CheckReviewed("event",binding,expected);
+        return _journal.RequireRecord("event-delivery",binding,eventId,PluginWorkflowJournal.Digest(evt)).ToOutcome<EventHandlerResult>();
+    }
     public async Task<PluginOperationOutcome<NotificationReceipt>> DeliverNotificationAsync(string providerId, string instanceId,
-        NotificationRequest request, CancellationToken ct = default, PluginDispatchBinding? expected = null)
+        NotificationRequest request, CancellationToken ct = default, PluginDispatchBinding? expected = null, bool retryOnly=false,Func<CancellationToken,Task<bool>>? retryAuthorization=null)
     {
         ExtraPluginProvider.Require(PluginNotificationProvider.ValidMessage(request), "Invalid notification request.");
         ct.ThrowIfCancellationRequested();
         var provider = Notifier(providerId);
         var binding = provider.Binding(instanceId);
         CheckReviewed("notification",binding,expected);
-        var claim = _journal.Claim("notification", binding, request.MessageId, PluginWorkflowJournal.Digest(request), 3);
+        if(retryOnly&&(expected is null||retryAuthorization is null))throw PluginErrors.InvalidRequest("Retry requires original reviewed binding.");
+        var claim = _journal.Claim("notification", binding, request.MessageId, PluginWorkflowJournal.Digest(request), 3,retryOnly);
         if (!claim.Acquired) return claim.Row.ToOutcome<NotificationReceipt>();
         try
         {
+            if(retryOnly&&!await retryAuthorization!(ct))return claim.Row.ToOutcome<NotificationReceipt>();
             var receipt = await provider.SendAsync(instanceId, request, ct, binding.Revision);
             return receipt.Delivery switch
             {
@@ -187,17 +201,19 @@ public sealed class PluginWorkflowRuntime
 
     /// <summary>Durable delivery to one subscriber. Actions are merely proposals in its receipt, not executed here.</summary>
     public async Task<PluginOperationOutcome<EventHandlerResult>> DeliverEventAsync(string providerId, string instanceId,
-        string eventId, CancellationToken ct = default, PluginDispatchBinding? expected = null)
+        string eventId, CancellationToken ct = default, PluginDispatchBinding? expected = null, bool retryOnly=false,Func<CancellationToken,Task<bool>>? retryAuthorization=null)
     {
         ct.ThrowIfCancellationRequested();
         var @event = _journal.FindEvent(eventId) ?? throw PluginErrors.NotFound("Event does not exist.");
         var provider = Handler(providerId);
         var binding = provider.Binding(instanceId);
         CheckReviewed("event",binding,expected);
-        var claim = _journal.Claim("event-delivery", binding, @event.EventId, PluginWorkflowJournal.Digest(@event), 3);
+        if(retryOnly&&(expected is null||retryAuthorization is null))throw PluginErrors.InvalidRequest("Retry requires original reviewed binding.");
+        var claim = _journal.Claim("event-delivery", binding, @event.EventId, PluginWorkflowJournal.Digest(@event), 3,retryOnly);
         if (!claim.Acquired) return claim.Row.ToOutcome<EventHandlerResult>();
         try
         {
+            if(retryOnly&&!await retryAuthorization!(ct))return claim.Row.ToOutcome<EventHandlerResult>();
             var result = await provider.HandleAsync(instanceId, @event, ct, binding.Revision);
             return _journal.Complete(claim.Row, result).ToOutcome<EventHandlerResult>();
         }
@@ -323,11 +339,15 @@ internal sealed class PluginWorkflowJournal(string dataDirectory, TimeProvider t
         return row;
     }
 
-    internal WorkflowClaim Claim(string kind, PluginOperationBinding binding, string id, string digest, int attempts)
+    internal WorkflowClaim Claim(string kind, PluginOperationBinding binding, string id, string digest, int attempts,bool retryOnly=false)
     {
         using var gate = Gate();
         var path = OperationPath(kind, binding, id);
         var previous = ReadRow(path, kind, binding, id, digest);
+        if(retryOnly&&previous is null)throw PluginErrors.NotFound("No durably attempted delivery; automatic first attempt prohibited.");
+        if(retryOnly&&previous?.Status==JournalStatus.RetryLater && (previous.Attempts>=previous.MaxAttempts||
+            (kind=="notification"&&(previous.ToOutcome<NotificationReceipt>().Receipt is not {Delivery:NotificationDelivery.DefinitelyNotDelivered} receipt||receipt.MessageId!=id))||
+            (kind=="event-delivery"&&previous.ReceiptJson is not null)))throw PluginErrors.Conflict("No verified retryable original attempt.");
         if (previous is not null && (previous.MaxAttempts != attempts))
             throw PluginErrors.Conflict("Plugin attempt policy changed.");
         var now = time.GetUtcNow();

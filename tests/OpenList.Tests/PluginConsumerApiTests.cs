@@ -349,4 +349,106 @@ public class PluginConsumerApiTests
             try{Directory.Delete(root,true);}catch(IOException){}catch(UnauthorizedAccessException){}
         }
     }
+    [Test]
+    public async Task Actual_Reviewed_Only_Retry_Kestrel_Worker_And_Permanent_Denial_On_Policy_Change()
+    {
+        var root=Path.Combine(Path.GetTempPath(),"OpenListReviewedRetry-"+Guid.NewGuid().ToString("N"));PreparePlugin(root);
+        const string prefix="OpenList:Plugins:Consumers:Retry:";
+        var epoch=Guid.NewGuid().ToString("N");
+        var variables=new Dictionary<string,string?>
+        {
+            ["OpenList__Plugins__PreinstalledDirectory"]=Path.Combine(root,"preinstalled"),
+            ["OpenList__Plugins__DataDirectory"]=Path.Combine(root,"data"),
+            ["OpenList__Plugins__Consumers__Download__Enabled"]="true",["OpenList__Plugins__Consumers__Download__ProviderId"]="offline",
+            ["OpenList__Plugins__Consumers__Notification__Enabled"]="true",["OpenList__Plugins__Consumers__Notification__ProviderId"]="offline",
+            ["OpenList__Plugins__Consumers__Notification__InstanceId"]="qa-retry",
+            ["OpenList__Plugins__Consumers__Event__Enabled"]="true",["OpenList__Plugins__Consumers__Event__ProviderId"]="offline",
+            ["OpenList__Plugins__Consumers__Event__InstanceId"]="qa-retry",
+            ["OpenList__Plugins__Consumers__EventCapture__PollSeconds"]="5",
+            ["OpenList__Plugins__Consumers__Retry__Enabled"]="true",["OpenList__Plugins__Consumers__Retry__Notification"]="true",
+            ["OpenList__Plugins__Consumers__Retry__Event"]="true",["OpenList__Plugins__Consumers__Retry__OwnerId"]="1",
+            ["OpenList__Plugins__Consumers__Retry__PolicyEpoch"]=epoch
+        };
+        var prior=variables.ToDictionary(x=>x.Key,x=>Environment.GetEnvironmentVariable(x.Key));
+        try
+        {
+            foreach(var v in variables)Environment.SetEnvironmentVariable(v.Key,v.Value);
+            await using var factory=new TestWebAppFactory();factory.UseKestrel(k=>k.Listen(IPAddress.Loopback,0));
+            using var client=factory.CreateClient();await Login(client);
+            var service=factory.Services.GetRequiredService<OpenList.Server.Services.PluginBusinessDispatchService>();
+            var config=factory.Services.GetRequiredService<Microsoft.Extensions.Configuration.IConfiguration>();
+            var ops=Path.Combine(root,"data","workflow-journal","operations");var vault=Path.Combine(root,"data","download-candidates");
+            async Task<PluginBusinessDispatchReview> Start(string source,string kind)
+            {
+                var submitted=await Read(await client.PostAsJsonAsync("/api/task/plugin_download/submit",new{source}));
+                await Assert.That(submitted.GetProperty("code").GetInt32()).IsEqualTo(200);
+                var id=submitted.GetProperty("data").GetProperty("taskId").GetString()!;return await Review(id,kind);
+            }
+            async Task<PluginBusinessDispatchReview> Review(string id,string kind)
+            {
+                var response=default(JsonElement);
+                for(var i=0;i<150;i++)
+                {
+                    response=await Read(await client.GetAsync("/api/task/plugin_download/dispatch-preview?tid="+id+"&kind="+kind));
+                    if(response.GetProperty("code").GetInt32()==200)break;
+                    await Task.Delay(60);
+                }
+                await Assert.That(response.GetProperty("code").GetInt32()).IsEqualTo(200);
+                return response.GetProperty("data").Deserialize<PluginBusinessDispatchReview>(new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+            }
+            async Task<JsonElement> Confirm(PluginBusinessDispatchReview review)
+            {
+                var resp=await Read(await client.PostAsJsonAsync("/api/task/plugin_download/dispatch-confirm",new{review}));
+                await Assert.That(resp.GetProperty("code").GetInt32()).IsEqualTo(200);return resp.GetProperty("data");
+            }
+            JsonElement? Operation(PluginBusinessDispatchReview review)
+            {
+                if(!Directory.Exists(ops))return null;
+                return Directory.GetFiles(ops,"*.json").Select(p=>JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(p)))
+                    .Where(x=>x.GetProperty("Id").GetString()==review.CompletionId&&x.GetProperty("Kind").GetString()==(review.Target.Kind=="event"?"event-delivery":"notification"))
+                    .Select(x=>(JsonElement?)x).SingleOrDefault();
+            }
+            int Attempts(PluginBusinessDispatchReview review)=>Operation(review)?.GetProperty("Attempts").GetInt32()??0;
+            int? Status(PluginBusinessDispatchReview review)=>Operation(review)?.GetProperty("Status").GetInt32();
+            var previewOnly=await Start("synthetic:retry-preview-only","notification");
+            await service.RetryPageAsync(0,CancellationToken.None);await Assert.That(Attempts(previewOnly)).IsEqualTo(0);
+            var forged=await Read(await client.PostAsJsonAsync("/api/task/plugin_download/dispatch-confirm",new{review=previewOnly with{RetryPolicyEpoch=Guid.NewGuid().ToString("N")}}));
+            await Assert.That(forged.GetProperty("code").GetInt32()).IsEqualTo(409);await Assert.That(Attempts(previewOnly)).IsEqualTo(0);
+            var accepted=await Start("synthetic:retry-accepted","notification");var evt=await Review(accepted.TaskId,"event");
+            await Assert.That((await Confirm(accepted)).GetProperty("state").GetString()).IsEqualTo("RetryLater");
+            await Assert.That((await Confirm(evt)).GetProperty("state").GetString()).IsEqualTo("RetryLater");
+            await Assert.That(Attempts(accepted)).IsEqualTo(1);await Assert.That(Attempts(evt)).IsEqualTo(1);
+            await Assert.That(Directory.GetFiles(vault,"*.retry").Length).IsEqualTo(2);
+            // Only the actual hosted worker may deliver the second attempt; read its durable receipt without re-confirming.
+            for(var i=0;i<160&&(Status(accepted)!=1||Status(evt)!=1);i++)await Task.Delay(100);
+            await Assert.That(Status(accepted)).IsEqualTo(1);await Assert.That(Status(evt)).IsEqualTo(1);
+            await Assert.That(Attempts(accepted)).IsEqualTo(2);await Assert.That(Attempts(evt)).IsEqualTo(2);
+            await service.RetryPageAsync(0,CancellationToken.None);await Assert.That(Attempts(accepted)).IsEqualTo(2);
+            await Assert.That(Attempts(previewOnly)).IsEqualTo(0);
+            var revoked=await Start("synthetic:retry-revoked","notification");
+            await Assert.That((await Confirm(revoked)).GetProperty("state").GetString()).IsEqualTo("RetryLater");
+            config[prefix+"Enabled"]="false";await service.RetryPageAsync(0,CancellationToken.None);config[prefix+"Enabled"]="true";
+            await Task.Delay(2500);await service.RetryPageAsync(0,CancellationToken.None);
+            await Assert.That(Attempts(revoked)).IsEqualTo(1);
+            await Assert.That((await Confirm(revoked)).GetProperty("attempts").GetInt32()).IsEqualTo(1);
+            config[prefix+"Enabled"]="false";var unarmed=await Start("synthetic:retry-unarmed","notification");
+            await Assert.That((await Confirm(unarmed)).GetProperty("state").GetString()).IsEqualTo("RetryLater");
+            config[prefix+"Enabled"]="true";await Task.Delay(2500);await service.RetryPageAsync(0,CancellationToken.None);
+            await Assert.That(Attempts(unarmed)).IsEqualTo(1);
+            await Assert.That((await Confirm(unarmed)).GetProperty("attempts").GetInt32()).IsEqualTo(1);
+            config["OpenList:Plugins:Consumers:Notification:InstanceId"]="qa-unknown";
+            var unknown=await Start("synthetic:retry-unknown","notification");
+            await Assert.That((await Confirm(unknown)).GetProperty("state").GetString()).IsEqualTo("Unknown");
+            await Assert.That(Attempts(unknown)).IsEqualTo(1);await service.RetryPageAsync(0,CancellationToken.None);
+            await Assert.That(Attempts(unknown)).IsEqualTo(1);
+            using var scope=factory.Services.CreateScope();var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            await Assert.That(await db.MediaItems.CountAsync()).IsEqualTo(0);await Assert.That(await db.MediaFiles.CountAsync()).IsEqualTo(0);
+            await Assert.That(await db.BackgroundTasks.CountAsync(x=>x.Type==OpenList.Core.Interfaces.TaskType.PluginDownload&&x.State==OpenList.Core.Interfaces.TaskState.Succeeded)).IsEqualTo(5);
+        }
+        finally
+        {
+            foreach(var v in prior)Environment.SetEnvironmentVariable(v.Key,v.Value);
+            try{Directory.Delete(root,true);}catch(IOException){}catch(UnauthorizedAccessException){}
+        }
+    }
 }

@@ -40,8 +40,21 @@ describe("business dispatch review",()=>{
   await press("Review notification summary");await press("Confirm send summary")
   expect(w.text()).toContain("Delivery is unconfirmed")
   expect(w.findAll("button").find(b=>b.text()==="Review automation event")?.attributes("disabled")).toBeDefined()
-  await press("Recheck or retry original review")
+  await press("Recheck original receipt")
   expect(api.confirm).toHaveBeenCalledTimes(2);expect(api.confirm.mock.calls[1]![0]).toEqual(exact)
+ })
+ it("discloses automatic retry only for the exact opted-in policy review",async()=>{
+  const optedIn={...exact,retryPolicyEpoch:"12345678123456781234567812345678"}
+  api.preview.mockResolvedValueOnce({code:200,data:optedIn})
+  api.confirm.mockResolvedValueOnce({code:200,data:{state:"RetryLater",attempts:1,proposalCount:0,nextAttemptAt:"2027-01-01T00:00:04Z"}})
+  w=mount(PluginBusinessDispatchPanel,{props:{taskId:exact.taskId}})
+  await press("Review notification summary")
+  expect(w.text()).toContain("up to 3 total attempts within 15 minutes")
+  expect(api.confirm).not.toHaveBeenCalled()
+  await press("Confirm send summary")
+  expect(api.confirm).toHaveBeenCalledWith(optedIn)
+  await press("Recheck original receipt")
+  expect(api.confirm.mock.calls[1]![0]).toEqual(optedIn)
  })
  it("a changed account invalidates pending preview",async()=>{
   let resolve!:(v:unknown)=>void

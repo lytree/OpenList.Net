@@ -13,8 +13,11 @@ public sealed record PluginDownloadCandidate(DownloadArtifact Artifact,bool Veri
 public sealed record PluginDownloadCandidateReceipt(string TaskId,PluginDownloadBinding Binding,IReadOnlyList<PluginDownloadCandidate> Candidates);
 /// <summary>Minimal durable evidence that the task owner reviewed one subscriber and a verified completion.</summary>
 public sealed record PluginBusinessDispatchReview(string TaskId,string CompletionId,string CandidateDigest,int Count,
-    DateTimeOffset OccurredAt,PluginDispatchBinding Target);
+    DateTimeOffset OccurredAt,PluginDispatchBinding Target,string? RetryPolicyEpoch=null);
 
+/// <summary>Immutable automatic-retry permission, issued only by a live manual confirmation after a known failed first attempt.</summary>
+public sealed record PluginBusinessRetryGrant(PluginBusinessDispatchReview Review,string PolicyEpoch,string OwnerStamp,string LifecycleDigest,
+    DateTimeOffset CreatedAt,DateTimeOffset ExpiresAt);
 /// <summary>Encrypted source snapshots and immutable candidate manifests, independent from the canonical media/VFS store.</summary>
 public sealed class PluginDownloadVault(PluginHostOptions options)
 {
@@ -135,7 +138,7 @@ public sealed class PluginDownloadVault(PluginHostOptions options)
             if(review is null||review.Target is null||review.Target.Kind!=kind||!SafeDigest(review.CompletionId)||
                !SafeDigest(review.CandidateDigest)||!ExtraPluginProvider.Token(review.TaskId)||review.Count is <1 or >100||
                !ExtraPluginProvider.Token(review.Target.ProviderId)||!PluginManifestValidator.IsValidPluginId(review.Target.PluginId)||
-               !PluginSemVer.TryParse(review.Target.Version,out _)||!ExtraPluginProvider.Token(review.Target.InstanceId)||review.Target.ConfigurationRevision<0)
+               !PluginSemVer.TryParse(review.Target.Version,out _)||!ExtraPluginProvider.Token(review.Target.InstanceId)||review.Target.ConfigurationRevision<0||review.RetryPolicyEpoch is not null&&(!Guid.TryParseExact(review.RetryPolicyEpoch,"N",out var retryEpoch)||retryEpoch==Guid.Empty))
                 throw PluginErrors.Conflict("Business review evidence changed.");
             return review;}
         catch(Exception ex)when(ex is IOException or UnauthorizedAccessException or JsonException)
@@ -143,7 +146,7 @@ public sealed class PluginDownloadVault(PluginHostOptions options)
     }
     public PluginBusinessDispatchReview? ReadBusinessReview(PluginDownloadBinding binding,string kind)
     {Validate(binding);using var gate=Lock();return ReadReviewUnlocked(binding,kind);}
-    public void RecordBusinessReview(PluginDownloadBinding binding,PluginBusinessDispatchReview review)
+    public bool RecordBusinessReview(PluginDownloadBinding binding,PluginBusinessDispatchReview review)
     {
         Validate(binding);
         using var gate=Lock();
@@ -152,8 +155,43 @@ public sealed class PluginDownloadVault(PluginHostOptions options)
            CandidateDigest(receipt)!=review.CandidateDigest||!SafeDigest(review.CompletionId)||review.Target is null)
             throw PluginErrors.Conflict("Download business evidence changed.");
         var existing=ReadReviewUnlocked(binding,review.Target.Kind);
-        if(existing is not null){if(existing!=review)throw PluginErrors.Conflict("Original business review cannot be replaced.");return;}
+        if(existing is not null){if(existing!=review)throw PluginErrors.Conflict("Original business review cannot be replaced.");return false;}
         WriteAtomic(ReviewedPath(binding,review.Target.Kind),JsonSerializer.SerializeToUtf8Bytes(review));
+        return true;
+    }
+    private string RetryPath(PluginDownloadBinding binding,string kind)=>ReviewedPath(binding,kind)+".retry";
+    private PluginBusinessRetryGrant? ReadRetryUnlocked(PluginDownloadBinding binding,string kind)
+    {
+        var path=RetryPath(binding,kind);
+        if(!File.Exists(path))return null;
+        var result=JsonSerializer.Deserialize<PluginBusinessRetryGrant>(ReadSafe(path,64*1024));
+        if(result is null||result.Review is null||result.Review.RetryPolicyEpoch!=result.PolicyEpoch||result.Review.Target?.Kind!=kind||!Guid.TryParseExact(result.PolicyEpoch,"N",out var epoch)||epoch==Guid.Empty||
+            !SafeDigest(result.OwnerStamp)||!SafeDigest(result.LifecycleDigest)||result.ExpiresAt<=result.CreatedAt||
+            result.ExpiresAt-result.CreatedAt>TimeSpan.FromMinutes(15)||ReadReviewUnlocked(binding,kind)!=result.Review)
+            throw PluginErrors.Conflict("Retry grant is not the immutable original review.");
+        return result;
+    }
+    public PluginBusinessRetryGrant? ReadRetryGrant(PluginDownloadBinding binding,string kind)
+    {
+        Validate(binding);using var gate=Lock();
+        if(File.Exists(RetryPath(binding,kind)+".revoked"))return null;
+        return ReadRetryUnlocked(binding,kind);
+    }
+    public void GrantRetry(PluginDownloadBinding binding,PluginBusinessRetryGrant grant)
+    {
+        Validate(binding);using var gate=Lock();var kind=grant.Review.Target.Kind;
+        if(File.Exists(RetryPath(binding,kind)+".revoked"))return;
+        var original=ReadRetryUnlocked(binding,kind);
+        if(original is not null)return; // Never renew, even with fresh confirmation or a longer deadline.
+        if(ReadReviewUnlocked(binding,kind)!=grant.Review||grant.Review.RetryPolicyEpoch!=grant.PolicyEpoch||!Guid.TryParseExact(grant.PolicyEpoch,"N",out var epoch)||epoch==Guid.Empty||
+            !SafeDigest(grant.OwnerStamp)||!SafeDigest(grant.LifecycleDigest)||grant.ExpiresAt<=grant.CreatedAt||grant.ExpiresAt-grant.CreatedAt>TimeSpan.FromMinutes(15))
+            throw PluginErrors.Conflict("Retry authorization does not match a manual review.");
+        WriteAtomic(RetryPath(binding,kind),JsonSerializer.SerializeToUtf8Bytes(grant));
+    }
+    public void RevokeRetry(PluginDownloadBinding binding,string kind)
+    {
+        Validate(binding);using var gate=Lock();var path=RetryPath(binding,kind)+".revoked";
+        if(!File.Exists(path)&&ReadRetryUnlocked(binding,kind) is not null)WriteAtomic(path,"revoked-v1"u8.ToArray());
     }
     public async Task StageArtifactAsync(PluginDownloadBinding binding, DownloadArtifact artifact, Stream source, CancellationToken ct)
     {

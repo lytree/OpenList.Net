@@ -327,4 +327,32 @@ public class ExtraPluginWorkflowTests
         await Assert.That(fresh.TryGetNotificationProvider("offline",out _)).IsTrue();
         await Assert.That(fresh.TryGetEventProvider("offline",out _)).IsTrue();
     }
+    [Test]
+    public async Task Retry_Only_Requires_Durable_Original_Claim_And_Does_Not_Reissue_Unknown()
+    {
+        using var f=new Fixture();await using var host=await f.Load();var clock=new Clock();var runtime=new PluginWorkflowRuntime(host,clock);
+        var binding=runtime.CaptureNotificationBinding("offline","qa-retry");
+        var request=new NotificationRequest("reviewed-retry",NotificationTopic.DownloadCompleted,1);
+        Task<bool> Allowed(CancellationToken _)=>Task.FromResult(true);
+        await Denied(()=>runtime.DeliverNotificationAsync("offline","qa-retry",request,expected:binding,retryOnly:true,retryAuthorization:Allowed));
+        await Assert.That((await runtime.DeliverNotificationAsync("offline","qa-retry",request,expected:binding)).State).IsEqualTo(PluginOperationState.RetryLater);
+        await Assert.That((await runtime.DeliverNotificationAsync("offline","qa-retry",request,expected:binding,retryOnly:true,retryAuthorization:Allowed)).Attempts).IsEqualTo(1);
+        clock.Now+=TimeSpan.FromSeconds(3);
+        // New runtime reads the same durable journal. Two simultaneous retries have a single claimant.
+        var fresh=new PluginWorkflowRuntime(host,clock);
+        await Task.WhenAll(Enumerable.Range(0,2).Select(_=>fresh.DeliverNotificationAsync("offline","qa-retry",request,expected:binding,retryOnly:true,retryAuthorization:Allowed)));
+        var finished=fresh.ReadReviewedNotification(request,binding);await Assert.That(finished.State).IsEqualTo(PluginOperationState.Completed);
+        await Assert.That(finished.Attempts).IsEqualTo(2);
+        var unknown=new NotificationRequest("unknown",NotificationTopic.DownloadCompleted,1);
+        var unknownBinding=fresh.CaptureNotificationBinding("offline","default");
+        await Assert.That((await fresh.DeliverNotificationAsync("offline","default",unknown)).State).IsEqualTo(PluginOperationState.Unknown);
+        clock.Now+=TimeSpan.FromMinutes(5);
+        await Assert.That((await fresh.DeliverNotificationAsync("offline","default",unknown,expected:unknownBinding,retryOnly:true,retryAuthorization:Allowed)).Attempts).IsEqualTo(1);
+        var rejected=new NotificationRequest("reviewed-revocation",NotificationTopic.DownloadCompleted,1);
+        await Assert.That((await fresh.DeliverNotificationAsync("offline","qa-retry",rejected,expected:binding)).State).IsEqualTo(PluginOperationState.RetryLater);
+        clock.Now+=TimeSpan.FromSeconds(3);
+        var denied=await fresh.DeliverNotificationAsync("offline","qa-retry",rejected,expected:binding,retryOnly:true,retryAuthorization:_=>Task.FromResult(false));
+        await Assert.That(denied.State).IsEqualTo(PluginOperationState.Unknown);
+        await Assert.That((await fresh.DeliverNotificationAsync("offline","qa-retry",rejected,expected:binding,retryOnly:true,retryAuthorization:Allowed)).Attempts).IsEqualTo(2);
+    }
 }

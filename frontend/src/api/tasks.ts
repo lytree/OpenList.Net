@@ -147,6 +147,7 @@ export interface PluginBusinessDispatchReview {
   candidateDigest: string
   count: number
   occurredAt: string
+  retryPolicyEpoch?: string | null
   target: { kind: PluginDispatchKind; pluginId: string; providerId: string; version: string; instanceId: string; configurationRevision: number }
 }
 export interface PluginBusinessDispatchResult {
