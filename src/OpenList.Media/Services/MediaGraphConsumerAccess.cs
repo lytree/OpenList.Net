@@ -64,11 +64,13 @@ internal sealed class MediaGraphConsumerAccess(OpenListDbContext db, MountServic
         var roots=await MediaRootReadScope.CaptureAsync(db,mounts,ct);
         var catalog=await MediaRootMountCatalog.LoadAsync(db,ct);
         var suppressions=await db.MediaSuppressions.AsNoTracking().Where(x=>x.ItemId==itemId).Select(x=>x.FileId).ToListAsync(ct);
+        var landingPaths=await PluginLandingQuarantine.AllowedReadPathsAsync(db,mounts,rows.Select(r=>r.Path),ct);
         var result=new Dictionary<long,Guid>();
+        if(landingPaths==null)return result;
         foreach(var row in rows)
         {
             if(!Allowed(grants,row.LibraryId,itemId,row.UnitId)||!Allowed(grants,row.LibraryId,itemId,row.UnitId,row.FileId)
-                || suppressions.Contains(row.FileId)||!roots.AllowsOwnedFile(item.LibraryId,row.Path)
+                || suppressions.Contains(row.FileId)||!roots.AllowsOwnedFile(item.LibraryId,row.Path)||!landingPaths.Contains(row.Path)
                 || mounts.UploadIdentity(row.Path)!=row.StorageIdentity)continue;
             var matching=catalog.Enabled.Where(x=>MediaActiveRootResolver.ContainsIgnoringCase(x.MountPath,row.Path))
                 .OrderByDescending(x=>x.MountPath.Length).ToArray();
@@ -98,7 +100,8 @@ internal sealed class MediaGraphConsumerAccess(OpenListDbContext db, MountServic
         if(string.IsNullOrEmpty(path)||!new[]{".png",".jpg",".jpeg",".webp",".gif"}.Contains(Path.GetExtension(path).ToLowerInvariant())||!MediaScanRootPlan.IsCanonicalPath(path)||
             !MediaActiveRootResolver.ContainsIgnoringCase(item.DirectoryPath,path))return null;
         var scope=await MediaRootReadScope.CaptureAsync(db,mounts,ct);
-        if(!scope.AllowsOwnedFile(item.LibraryId,path)||!MediaCleanupService.NoLocalLink(mounts,path,false))return null;
+        if(!scope.AllowsOwnedFile(item.LibraryId,path)||!MediaCleanupService.NoLocalLink(mounts,path,false)||
+            !await PluginLandingQuarantine.AllowsReadPathAsync(db,mounts,path,ct))return null;
         try
         {
             return mounts.Root.FileExists(new OpenList.Vfs.UPath(path))?path:null;

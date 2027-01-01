@@ -615,6 +615,11 @@ public sealed class MediaLibraryService : IMediaLibraryService
                 return Resp<List<MediaFile>>.Fail("item not found", RespCodes.NotFound);
             files = files.Where(f => readable.AllowsOwnedFile(item.LibraryId, f.Path)).ToList();
         }
+        // All old, graph and explicitly canonical paths use a fresh exact-key
+        // lookup. Missing or malformed key evidence cannot be a consumer grant.
+        var landingPaths=await PluginLandingQuarantine.AllowedReadPathsAsync(_db,_mounts,files.Select(f=>f.Path),ct);
+        if(landingPaths==null)return Resp<List<MediaFile>>.Fail("file visibility unavailable",404);
+        files=files.Where(f=>landingPaths.Contains(f.Path)).ToList();
         if(GraphConsumerEnabled && await GraphAccess.IsManagedAsync(item.Id,ct))
         {
             var allowed=await GraphAccess.ReadSourcesAsync(user,item.Id,GraphLibraryId,ct);

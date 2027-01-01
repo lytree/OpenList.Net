@@ -27,3 +27,13 @@
 - 当前资源路径标记不等于 NTFS FileId。同一目录真实别名可阻断，但硬链接、不同驱动/挂载的同物理对象、未知结果后外部移动、跨进程目录换名均不能靠字符串证明。需从现有不可变 admission+ResourceID 绑定实际 native scope/object，真正打开目标 handle 并在当前授权/全 SHA/租约下复核，不能用路径推断稳定 ID。
 - 普通请求 `MediaRootOwnershipLease.TryRead` 对 transfer intent 也是 read lease；后者另持 `MediaLibraryLease` 并先写 durable claim。普通旧流可能只持 root read 或没有同一 library lease，单次快照不能证明同时写入 claim 与传输之间的无竞态。新流程不得自动创建/解除 claim、不得发布源或生成可播放 ACL；必须先统一 request/query 与 byte/handle 生命周期读取门、验证所有消费面，覆盖默认闭门 fallback。
 - promotion 须新增耐久 preview/confirm 手动证据，绑定原 claim、精确 ResourceID/path/native 当前 revision、现 owner/JWT/membership/link/ACL，显式选择现有作品或另行新建；不得将孤立候选自动挂接作品，不得把历史 raw VFS 权限当作媒体授予。当前未实现该操作。
+
+## B 批：实际返回文件的 exact key 再检查
+
+`AllowedReadPathsAsync` 对本次实际待返回路径先捕获永久 claim/ResourceID/历史路径并作当前 Local 路径别名检查，再将候选虚拟路径的 exact `PluginLandingQuarantine.Key`（大小写归一）分批 256 查询任意 ledger receipt，即使该 receipt marker 或 JSON 损坏也不允许对应 exact path；最大 20,000 个本次待返回 path，不扫描或限制无关业务 ledger 条数。新增覆盖 `MediaLibraryService.ListItemFilesAsync` 的 legacy/Graph/额外 canonical 三条枚举，`MediaGraphConsumerAccess.ReadSourcesAsync`/Artwork、普通 `MediaImages`、本地字幕和弹幕的来源、目录条目及 raw 路径、旧字幕/弹幕受控保存目的、插件字幕既有授权源。旧授权、bind、Meta/root 检查均保留，新增仅拒绝，不触发任何外部请求或新的写入行为。
+
+损坏标记时 exact key 保护**精确 VFS 路径**，不等于未解析历史 claim 的物理别名证明；如果 marker/JSON 都毁损且尚无 admission history，另一个任意 alias 不能从 key 逆推出原路径，故仍关闭实际转存/promotion；需完整身份及持久证据，而非猜测。测试使用已有合成拒绝场景中的历史索引、同原 claim，在独立 SQLite 先断言正常 EF append-only 拒绝，再用直接 SQL 模拟 marker corruption；在路径快照为空时，exact key 仍排除原路径/大小写并允许正常相邻候选，真实旧文件列表无隔离 ID、GET bytes 404。未新造任何关联记录。
+
+后续请求级 EF 遮罩、旧 bookmarks/state/history/missing/profile及播放事件、缓存/已签发票据/独立 protected transport、跨别名对象身份、读时绑定同库租约和持真实 NTFS handle 均需继续。此批不能宣称完整永久消费无旁路，也不能将 existing resource raw ACL 改成媒体消费许可。
+
+**B 批精确 Windows 证据**：Release 最终增量0错误12既有警告（初次测试局部变量名遮蔽编译错误，已修正并重编；未改 append-only 保护）。实际 root read1/1、privacy7/7、Jellyfin5/5、canonical playback1/1、ResourceGraphManagementApiTests21/21、PluginConsumerApiTests5/5、PluginDownloadLandingApiTests14/14（3m01s990ms），共54个不同合同，0失败/跳过。独立末组中的 exact marker corruption 测试另单跑1/1（26s054ms），重复合同不计55个独立测试。真实Kestrel/临时合成 SQLite 与回环合成协议；未执行真实Edge、真实PostgreSQL或外部供应商，这些仍须综合复验。日志 `%TEMP%/openlist-consumer-exact-key-6e62fa43b27341c0a2a243dc13521e9a`。仍保持正式门关闭，未连接/写任何正式数据，未推送发版。

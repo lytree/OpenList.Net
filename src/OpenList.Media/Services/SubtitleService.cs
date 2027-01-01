@@ -64,7 +64,8 @@ public sealed class SubtitleService : ISubtitleService
 
         var readable = await MediaRootReadScope.CaptureAsync(_db, _mounts, ct);
         var files = await _db.MediaFiles.AsNoTracking().Where(f => f.ItemId == itemId).OrderBy(f => f.Path).ToListAsync(ct);
-        var file = files.FirstOrDefault(f => readable.AllowsOwnedFile(item.LibraryId, f.Path));
+        var sourcePaths=await PluginLandingQuarantine.AllowedReadPathsAsync(_db,_mounts,files.Select(f=>f.Path),ct);
+        var file = files.FirstOrDefault(f => readable.AllowsOwnedFile(item.LibraryId, f.Path)&&sourcePaths?.Contains(f.Path)==true);
         if (file is null) return Resp<string>.Fail("no media file for this item", RespCodes.NotFound);
 
         var provider = _providers.FirstOrDefault(p => p.Name == InferProvider(candidate));
@@ -79,7 +80,8 @@ public sealed class SubtitleService : ISubtitleService
         var path = $"{dir}/{baseName}.{lang}.{candidate.Format}";
 
         using var rootLease = MediaRootOwnershipLease.TryRead(_db);
-        if (rootLease is null || !(await MediaRootReadScope.CaptureAsync(_db, _mounts, ct)).AllowsOwnedFile(item.LibraryId, path))
+        if (rootLease is null || !(await MediaRootReadScope.CaptureAsync(_db, _mounts, ct)).AllowsOwnedFile(item.LibraryId, path)||
+            !await PluginLandingQuarantine.AllowsReadPathAsync(_db,_mounts,path,ct))
             return Resp<string>.Fail("source unavailable", RespCodes.NotFound);
         try
         {
@@ -127,7 +129,8 @@ public sealed class SubtitleService : ISubtitleService
         var readable = await MediaRootReadScope.CaptureAsync(_db, _mounts, ct);
         var bindings=_libraries is MediaLibraryService graph?await graph.GraphBindingsAsync(user,itemId,ct):null;
         var registered=files.ToList();
-        files = files.Where(f => readable.AllowsOwnedFile(item.LibraryId, f.Path) && (bindings==null || bindings.ContainsKey(f.Id))).ToList();
+        var sourcePaths=await PluginLandingQuarantine.AllowedReadPathsAsync(_db,_mounts,files.Select(f=>f.Path),ct);
+        files = files.Where(f => readable.AllowsOwnedFile(item.LibraryId, f.Path) && sourcePaths?.Contains(f.Path)==true && (bindings==null || bindings.ContainsKey(f.Id))).ToList();
         if (files.Count == 0) return Resp<List<ItemSubtitleFile>>.Ok([]);
 
         var result = new List<ItemSubtitleFile>();
@@ -135,9 +138,10 @@ public sealed class SubtitleService : ISubtitleService
         {
             var videos = files.Where(f => string.Equals(DirectoryOf(f.Path), dir, StringComparison.Ordinal)).ToList();
             var entries = await ListDirectoryAsync(dir, ct);
+            var entryPaths=await PluginLandingQuarantine.AllowedReadPathsAsync(_db,_mounts,entries.Where(e=>!e.IsDir&&SubtitleExtensions.Contains(Path.GetExtension(e.Name))).Select(e=>JoinPath(dir,e.Name)),ct);
             foreach (var entry in entries)
             {
-                if (entry.IsDir || !readable.AllowsOwnedFile(item.LibraryId, JoinPath(dir, entry.Name))) continue;
+                if (entry.IsDir || !readable.AllowsOwnedFile(item.LibraryId, JoinPath(dir, entry.Name))||entryPaths?.Contains(JoinPath(dir,entry.Name))!=true) continue;
                 var extension = Path.GetExtension(entry.Name);
                 if (!SubtitleExtensions.Contains(extension)) continue;
 
@@ -212,9 +216,10 @@ public sealed class SubtitleService : ISubtitleService
             .Select(f => f.Path)
             .ToListAsync(ct);
         var readable = await MediaRootReadScope.CaptureAsync(_db, _mounts, ct);
-        if (!readable.AllowsOwnedFile(item.LibraryId, normalized))
+        var allowedPaths=await PluginLandingQuarantine.AllowedReadPathsAsync(_db,_mounts,files.Append(normalized),ct);
+        if (!readable.AllowsOwnedFile(item.LibraryId, normalized)||allowedPaths?.Contains(normalized)!=true)
             return Resp<byte[]>.Fail("subtitle not found", RespCodes.NotFound);
-        var allowedDirs = files.Where(f => readable.AllowsOwnedFile(item.LibraryId, f))
+        var allowedDirs = files.Where(f => readable.AllowsOwnedFile(item.LibraryId, f)&&allowedPaths?.Contains(f)==true)
             .Select(DirectoryOf)
             .ToHashSet(StringComparer.Ordinal);
         if (!allowedDirs.Contains(DirectoryOf(normalized)) || !SubtitleExtensions.Contains(Path.GetExtension(normalized)))

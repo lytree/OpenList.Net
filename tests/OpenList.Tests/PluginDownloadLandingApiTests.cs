@@ -548,6 +548,29 @@ public sealed class PluginDownloadLandingApiTests
             await Assert.That(await db.Set<ResourceIntakeQueueEntry>().CountAsync()).IsEqualTo(0);
             await Assert.That(await db.MediaSuppressions.CountAsync()).IsEqualTo(0);
         }
+        // Corrupt an already-existing claim marker strictly in temporary SQLite to
+        // verify exact-key rejection independent of marker parsing. No extra MediaFile
+        // association is created. The normal claim mutation path remains append-only.
+        using(var scope=factory.Services.CreateScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            var mount=scope.ServiceProvider.GetRequiredService<OpenList.Infrastructure.Services.MountService>();
+            var key=PluginLandingQuarantine.Key(heldPath);
+            var ledger=await db.Set<ResourceGraphReceipt>().SingleAsync(r=>r.RequestId==key);
+            ledger.Fingerprint=new string('C',64);bool markerMutationBlocked=false;
+            try{await db.SaveChangesAsync();}catch(InvalidOperationException ex)when(ex.Message.Contains("resource graph audit history is append-only",StringComparison.Ordinal)){markerMutationBlocked=true;}
+            await Assert.That(markerMutationBlocked).IsTrue();db.ChangeTracker.Clear();
+            await Assert.That(db.Database.IsSqlite()).IsTrue();
+            await Assert.That(await db.Set<ResourceGraphReceipt>().Where(r=>r.RequestId==key).ExecuteUpdateAsync(u=>u.SetProperty(r=>r.Fingerprint,new string('C',64)))).IsEqualTo(1);
+            await Assert.That((await PluginLandingQuarantine.CaptureReadPathsAsync(db,default))!.Length).IsEqualTo(0);
+            var exact=await PluginLandingQuarantine.AllowedReadPathsAsync(db,mount,new[]{heldPath,normalPath,"/TEST/QUARANTINE/HELD.MP4"},default);
+            await Assert.That(exact!.SetEquals(new[]{normalPath})).IsTrue();
+        }
+        var corruptedFiles=await admin.GetFromJsonAsync<JsonElement>($"/api/media/items/{itemId}/files");
+        await Assert.That(Code(corruptedFiles)).IsEqualTo(200);
+        await Assert.That(corruptedFiles.GetProperty("data").EnumerateArray().Any(f=>f.GetProperty("id").GetInt64()==heldId)).IsFalse();
+        using(var heldAfterMarkerDamage=await admin.GetAsync(heldStream))
+            await Assert.That(heldAfterMarkerDamage.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
         await Assert.That((await File.ReadAllBytesAsync(factory.ResolvePath("quarantine/held.mp4"))).SequenceEqual(new byte[]{1,2,3})).IsTrue();
     }
     [Test]

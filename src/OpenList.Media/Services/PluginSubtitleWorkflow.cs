@@ -53,7 +53,7 @@ public sealed class PluginSubtitleWorkflow(OpenListDbContext db,IMediaLibrarySer
         var file=await db.MediaFiles.AsNoTracking().SingleOrDefaultAsync(x=>x.Id==fileId && x.ItemId==itemId,ct);
         if(file is null || file.Availability!=MediaAvailability.Available || file.SourceRootDraftId.HasValue || file.Path!=permitted.Path)return null;
         var readable=await MediaRootReadScope.CaptureAsync(db,mounts,ct);
-        if(!readable.AllowsOwnedFile(item.LibraryId,file.Path))return null;
+        if(!readable.AllowsOwnedFile(item.LibraryId,file.Path)||!await PluginLandingQuarantine.AllowsReadPathAsync(db,mounts,file.Path,ct))return null;
         var link=await db.Set<MediaFileResourceLink>().AsNoTracking().SingleOrDefaultAsync(x=>x.FileId==fileId,ct);
         MediaPlaybackUnit? unit=null;
         if(link is not null)

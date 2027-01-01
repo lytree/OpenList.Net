@@ -70,16 +70,19 @@ public sealed class DanmakuService : IDanmakuService
             .OrderBy(f => f.Path)
             .ToListAsync(ct);
         var readable = await MediaRootReadScope.CaptureAsync(_db, _mounts, ct);
-        files = files.Where(f => readable.AllowsOwnedFile(item.LibraryId, f.Path)).ToList();
+        var allowedPaths=await PluginLandingQuarantine.AllowedReadPathsAsync(_db,_mounts,files.Select(f=>f.Path),ct);
+        files = files.Where(f => readable.AllowsOwnedFile(item.LibraryId, f.Path)&&allowedPaths?.Contains(f.Path)==true).ToList();
         if (files.Count == 0) return Resp<List<ItemDanmakuFile>>.Ok([]);
 
         var result = new List<ItemDanmakuFile>();
         foreach (var dir in files.Select(f => DirectoryOf(f.Path)).Distinct(StringComparer.Ordinal))
         {
             var videos = files.Where(f => string.Equals(DirectoryOf(f.Path), dir, StringComparison.Ordinal)).ToList();
-            foreach (var entry in await ListDirectoryAsync(dir, ct))
+            var entries=await ListDirectoryAsync(dir,ct);
+            var entryPaths=await PluginLandingQuarantine.AllowedReadPathsAsync(_db,_mounts,entries.Where(e=>!e.IsDir&&Extensions.Contains(Path.GetExtension(e.Name))).Select(e=>JoinPath(dir,e.Name)),ct);
+            foreach (var entry in entries)
             {
-                if (entry.IsDir || !readable.AllowsOwnedFile(item.LibraryId, JoinPath(dir, entry.Name))) continue;
+                if (entry.IsDir || !readable.AllowsOwnedFile(item.LibraryId, JoinPath(dir, entry.Name))||entryPaths?.Contains(JoinPath(dir,entry.Name))!=true) continue;
                 var extension = Path.GetExtension(entry.Name);
                 if (!Extensions.Contains(extension)) continue;
 
@@ -120,9 +123,10 @@ public sealed class DanmakuService : IDanmakuService
             .Select(f => f.Path)
             .ToListAsync(ct);
         var readable = await MediaRootReadScope.CaptureAsync(_db, _mounts, ct);
-        if (!readable.AllowsOwnedFile(item.LibraryId, normalized))
+        var allowedPaths=await PluginLandingQuarantine.AllowedReadPathsAsync(_db,_mounts,files.Append(normalized),ct);
+        if (!readable.AllowsOwnedFile(item.LibraryId, normalized)||allowedPaths?.Contains(normalized)!=true)
             return Resp<byte[]>.Fail("danmaku not found", RespCodes.NotFound);
-        var allowedDirs = files.Where(f => readable.AllowsOwnedFile(item.LibraryId, f)).Select(DirectoryOf).ToHashSet(StringComparer.Ordinal);
+        var allowedDirs = files.Where(f => readable.AllowsOwnedFile(item.LibraryId, f)&&allowedPaths?.Contains(f)==true).Select(DirectoryOf).ToHashSet(StringComparer.Ordinal);
         if (!allowedDirs.Contains(DirectoryOf(normalized))
             || !Extensions.Contains(Path.GetExtension(normalized)))
             return Resp<byte[]>.Fail("danmaku not found", RespCodes.NotFound);
@@ -209,7 +213,8 @@ public sealed class DanmakuService : IDanmakuService
             .Select(f => f.Path)
             .ToListAsync(ct);
         var readable = await MediaRootReadScope.CaptureAsync(_db, _mounts, ct);
-        files = files.Where(f => readable.AllowsOwnedFile(item.LibraryId, f)).ToList();
+        var sourcePaths=await PluginLandingQuarantine.AllowedReadPathsAsync(_db,_mounts,files,ct);
+        files = files.Where(f => readable.AllowsOwnedFile(item.LibraryId, f)&&sourcePaths?.Contains(f)==true).ToList();
         if (files.Count == 0 || !string.IsNullOrWhiteSpace(videoPath) && !files.Contains(videoPath.Trim(), StringComparer.Ordinal))
             return Resp<string>.Fail("no media file for this item", RespCodes.NotFound);
 
@@ -229,7 +234,8 @@ public sealed class DanmakuService : IDanmakuService
 
         // 用调用者身份写盘：没有写权限的账号在这一步被 IFileSystemService 拦住。
         using var rootLease = MediaRootOwnershipLease.TryRead(_db);
-        if (rootLease is null || !(await MediaRootReadScope.CaptureAsync(_db, _mounts, ct)).AllowsOwnedFile(item.LibraryId, path))
+        if (rootLease is null || !(await MediaRootReadScope.CaptureAsync(_db, _mounts, ct)).AllowsOwnedFile(item.LibraryId, path)||
+            !await PluginLandingQuarantine.AllowsReadPathAsync(_db,_mounts,path,ct))
             return Resp<string>.Fail("source unavailable", RespCodes.NotFound);
         using var ms = new MemoryStream(Encoding.UTF8.GetBytes(fetched.Data));
         var written = await _fs.PutStreamAsync(path, ms, user, ct);

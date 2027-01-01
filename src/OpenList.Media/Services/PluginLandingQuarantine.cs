@@ -68,6 +68,24 @@ internal static class PluginLandingQuarantine
         return mount!=null&&!paths.Any(p=>MediaRootReservations.Overlaps(p,path))&&
             !MediaRootReservations.LocalOverlap(mount,path,paths);
     }
+    // Verify the exact durable keyed receipt independent of its marker or JSON. A
+    // corrupt marker cannot make the corresponding ordinary read path available.
+    // The caller supplies only the bounded paths about to be returned, not every
+    // unrelated ledger entry. Also recapture ResourceID/history and virtual/Local paths.
+    internal static async Task<HashSet<string>?> AllowedReadPathsAsync(OpenListDbContext db,MountService? mount,IEnumerable<string> input,CancellationToken ct)
+    {
+        var paths=input.Distinct(StringComparer.Ordinal).Take(20001).ToArray();
+        if(paths.Length>20000)return null;
+        var fence=await CaptureReadPathsAsync(db,ct);if(fence==null)return null;
+        var candidates=paths.Where(p=>!string.IsNullOrWhiteSpace(p)&&AllowsReadPath(fence,mount,p)).ToArray();
+        var sealedKeys=new HashSet<Guid>();
+        foreach(var batch in candidates.Select(Key).Distinct().Chunk(256))
+            sealedKeys.UnionWith(await db.Set<ResourceGraphReceipt>().AsNoTracking().Where(r=>batch.Contains(r.RequestId)).Select(r=>r.RequestId).ToArrayAsync(ct));
+        return candidates.Where(p=>!sealedKeys.Contains(Key(p))).ToHashSet(StringComparer.Ordinal);
+    }
+
+    internal static async Task<bool> AllowsReadPathAsync(OpenListDbContext db,MountService? mount,string path,CancellationToken ct)
+        => (await AllowedReadPathsAsync(db,mount,[path],ct))?.Contains(path)==true;
     internal static async Task<bool> BlocksPathAsync(OpenListDbContext db,MountService mount,string path,CancellationToken ct)
     {
         if(!MediaScanRootPlan.IsCanonicalPath(path))return true;

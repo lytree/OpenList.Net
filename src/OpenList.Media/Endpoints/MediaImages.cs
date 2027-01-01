@@ -50,7 +50,7 @@ internal static class MediaImages
 
         var db = ctx.RequestServices.GetRequiredService<OpenListDbContext>();
         var readable = await MediaRootReadScope.CaptureAsync(db, ctx.RequestServices.GetService<MountService>(), ct);
-        if (!readable.AllowsFile(path)) return Results.NotFound();
+        if (!readable.AllowsFile(path)||!await PluginLandingQuarantine.AllowsReadPathAsync(db,ctx.RequestServices.GetService<MountService>(),path,ct)) return Results.NotFound();
         var read = await fs.ReadFileAsync(path, MaxBytes, user, ct);
         if (read.Code != 200 || read.Data is null) return Results.NotFound();
         return Results.File(read.Data, ContentTypeOf(path));
