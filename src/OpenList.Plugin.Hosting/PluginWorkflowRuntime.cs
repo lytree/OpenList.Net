@@ -41,13 +41,21 @@ public sealed class PluginWorkflowRuntime
     private static void ValidateDownload(DownloadSubmitRequest request) =>
         ExtraPluginProvider.Require(PluginDownloadProvider.ValidSubmit(request), "Invalid download request.");
 
+    private static void CheckExpected(PluginOperationBinding current,DownloadSubmitRequest request,PluginDownloadBinding? expected)
+    {
+        if(expected is null)return;
+        if(current.PluginId!=expected.PluginId||current.ProviderId!=expected.ProviderId||current.Version!=expected.Version||
+            current.InstanceId!=expected.InstanceId||current.Revision!=expected.ConfigurationRevision||request.OperationId!=expected.OperationId||
+            PluginDownloadVault.SourceDigest(request.Source)!=expected.SourceDigest)throw PluginErrors.Conflict("Reviewed download binding changed.");
+    }
     public async Task<PluginOperationOutcome<DownloadSubmission>> SubmitDownloadAsync(string providerId, string instanceId,
-        DownloadSubmitRequest request, CancellationToken ct = default)
+        DownloadSubmitRequest request, CancellationToken ct = default, PluginDownloadBinding? expected=null)
     {
         ValidateDownload(request);
         ct.ThrowIfCancellationRequested();
         var provider = Downloader(providerId);
         var binding = provider.Binding(instanceId);
+        CheckExpected(binding,request,expected);
         var claim = _journal.Claim("download-submit", binding, request.OperationId, PluginWorkflowJournal.Digest(request), 1);
         if (!claim.Acquired) return claim.Row.ToOutcome<DownloadSubmission>();
         try
@@ -65,11 +73,12 @@ public sealed class PluginWorkflowRuntime
 
     /// <summary>After restart, reconcile the same request by its original idempotency key, never by re-submitting.</summary>
     public async Task<DownloadStatus> RecoverDownloadAsync(string providerId, string instanceId,
-        DownloadSubmitRequest request, CancellationToken ct = default)
+        DownloadSubmitRequest request, CancellationToken ct = default, PluginDownloadBinding? expected=null)
     {
         ValidateDownload(request);
         var provider = Downloader(providerId);
         var binding = provider.Binding(instanceId);
+        CheckExpected(binding,request,expected);
         var row = _journal.RequireRecord("download-submit", binding, request.OperationId, PluginWorkflowJournal.Digest(request));
         var receipt = row.ToOutcome<DownloadSubmission>().Receipt;
         var current = await provider.GetStatusAsync(instanceId, new(request.OperationId, receipt?.ExternalTaskId), ct, binding.Revision);
@@ -81,13 +90,14 @@ public sealed class PluginWorkflowRuntime
     }
 
     public async Task<PluginOperationOutcome<DownloadStatus>> CancelDownloadAsync(string providerId, string instanceId,
-        DownloadSubmitRequest request, string cancellationId, CancellationToken ct = default)
+        DownloadSubmitRequest request, string cancellationId, CancellationToken ct = default, PluginDownloadBinding? expected=null)
     {
         ValidateDownload(request);
         ExtraPluginProvider.Require(ExtraPluginProvider.Token(cancellationId), "Invalid cancellation identifier.");
         ct.ThrowIfCancellationRequested();
         var provider = Downloader(providerId);
         var binding = provider.Binding(instanceId);
+        CheckExpected(binding,request,expected);
         var original = _journal.RequireRecord("download-submit", binding, request.OperationId, PluginWorkflowJournal.Digest(request));
         var submission = original.ToOutcome<DownloadSubmission>().Receipt ??
             throw PluginErrors.Conflict("Reconcile the submitted download before cancellation.");
@@ -107,11 +117,12 @@ public sealed class PluginWorkflowRuntime
     }
 
     public async Task<Stream> OpenDownloadArtifactAsync(string providerId, string instanceId, DownloadSubmitRequest request,
-        DownloadArtifact artifact, long offset = 0, long? length = null, CancellationToken ct = default)
+        DownloadArtifact artifact, long offset = 0, long? length = null, CancellationToken ct = default, PluginDownloadBinding? expected=null)
     {
         ValidateDownload(request);
         var provider = Downloader(providerId);
         var binding = provider.Binding(instanceId);
+        CheckExpected(binding,request,expected);
         var original = _journal.RequireRecord("download-submit", binding, request.OperationId, PluginWorkflowJournal.Digest(request));
         var receipt = original.ToOutcome<DownloadSubmission>().Receipt ??
             throw PluginErrors.Conflict("Reconcile the submitted download before fetching artifacts.");
@@ -120,10 +131,10 @@ public sealed class PluginWorkflowRuntime
 
     /// <summary>Verify the entire staged artifact against its declared SHA-256 before a controlled importer may consider it.</summary>
     public async Task VerifyDownloadArtifactAsync(string providerId,string instanceId,DownloadSubmitRequest request,
-        DownloadArtifact artifact,CancellationToken ct=default)
+        DownloadArtifact artifact,CancellationToken ct=default, PluginDownloadBinding? expected=null)
     {
         ExtraPluginProvider.Require(artifact.Sha256 is {Length:64} && artifact.Sha256.All(char.IsAsciiHexDigit),"A full SHA-256 is required for verified intake.");
-        await using var stream=await OpenDownloadArtifactAsync(providerId,instanceId,request,artifact,0,null,ct);
+        await using var stream=await OpenDownloadArtifactAsync(providerId,instanceId,request,artifact,0,null,ct,expected);
         var digest=Convert.ToHexString(await SHA256.HashDataAsync(stream,ct));
         if(!string.Equals(digest,artifact.Sha256,StringComparison.OrdinalIgnoreCase))
             throw PluginErrors.Conflict("Staged download digest does not match the reviewed artifact.");

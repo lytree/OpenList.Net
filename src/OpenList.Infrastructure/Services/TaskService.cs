@@ -111,6 +111,7 @@ public sealed class TaskService : ITaskService
     /// </summary>
     public async Task<Resp> DeleteAsync(TaskType type, string tid, CancellationToken ct = default)
     {
+        if(type==TaskType.PluginDownload)return Resp.Fail("plugin download evidence must be retained for reconciliation",RespCodes.Conflict);
         if (!_tasks.TryRemove(tid, out var rec) || rec.Info.Type != type)
             return Resp.Fail("task not found", RespCodes.NotFound);
         CancelRecoveryTimer(rec);
@@ -144,6 +145,7 @@ public sealed class TaskService : ITaskService
     /// </summary>
     public async Task<Resp> ClearAsync(TaskType type, CancellationToken ct = default)
     {
+        if(type==TaskType.PluginDownload)return Resp.Fail("plugin download evidence must be retained for reconciliation",RespCodes.Conflict);
         foreach (var kvp in _tasks)
         {
             if (kvp.Value.Info.Type == type && IsFinished(kvp.Value.Info.State)
@@ -163,6 +165,7 @@ public sealed class TaskService : ITaskService
     /// </summary>
     public async Task<Resp> ClearSucceededAsync(TaskType type, CancellationToken ct = default)
     {
+        if(type==TaskType.PluginDownload)return Resp.Fail("plugin download evidence must be retained for reconciliation",RespCodes.Conflict);
         foreach (var kvp in _tasks)
         {
             if (kvp.Value.Info.Type == type && kvp.Value.Info.State == TaskState.Succeeded && _tasks.TryRemove(kvp.Key, out var rec))
@@ -243,7 +246,7 @@ public sealed class TaskService : ITaskService
         if (rec.Info.Recovery is TaskRecoveryState.RetryLater or TaskRecoveryState.Reconciling)
             return Resp.Fail("task is waiting for reconciliation; use re-check instead", RespCodes.BadRequest);
         // 离线任务即使没有经历重启，也不能重放已提交的下载或已写入的文件。
-        if (rec.Payload is not null && (OfflineDownloadCatalog.IsDownloadType(type) || OfflineDownloadCatalog.IsTransferType(type)))
+        if (rec.Payload is not null && (OfflineDownloadCatalog.IsDownloadType(type) || OfflineDownloadCatalog.IsTransferType(type) || type==TaskType.PluginDownload))
         {
             var checkedTask = await RecheckAsync(type, tid, ct);
             if (checkedTask.Data is not { } info) return Resp.Fail(checkedTask.Message, checkedTask.Code);
@@ -291,6 +294,8 @@ public sealed class TaskService : ITaskService
     /// </summary>
     public async Task<Resp<TaskInfo>> ConfirmAsync(TaskType type, string tid, TaskConfirmDecision decision, CancellationToken ct = default)
     {
+        if(type==TaskType.PluginDownload&&decision!=TaskConfirmDecision.Retry)
+            return Resp<TaskInfo>.Fail("plugin download requires verified staged candidate; manual completion or source deletion is forbidden",RespCodes.Conflict);
         if (!_tasks.TryGetValue(tid, out var rec) || rec.Info.Type != type)
             return Resp<TaskInfo>.Fail("task not found", RespCodes.NotFound);
         if (rec.Info.State != TaskState.Errored || rec.Info.Recovery != TaskRecoveryState.NeedsConfirmation)

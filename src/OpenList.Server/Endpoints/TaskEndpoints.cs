@@ -8,6 +8,7 @@ using OpenList.Core.Interfaces;
 using OpenList.Core.Models;
 using OpenList.Core.Security;
 using OpenList.Server.Models;
+using OpenList.Server.Services;
 
 namespace OpenList.Server.Endpoints;
 
@@ -53,6 +54,21 @@ public static class TaskEndpoints
             return u.IsAdmin() ? tids.ToList() : tids.Where(t => tasks.OwnerOf(t) == u.Id).ToList();
         }
 
+        g.MapGet("/plugin_download/availability",(HttpContext ctx)=>
+            Results.Ok(Resp<bool>.Ok(ctx.User.ToUser().Id>0&&ctx.RequestServices.GetService<PluginDownloadTaskService>()?.Enabled()==true)));
+        g.MapPost("/plugin_download/submit",async(PluginDownloadRequest request,HttpContext ctx,CancellationToken ct)=>
+        {
+            var service=ctx.RequestServices.GetService<PluginDownloadTaskService>();
+            return Results.Ok(service is null?Resp<PluginDownloadSubmission>.Fail("download plugin unavailable",404):
+                await service.SubmitAsync(request.Source,ctx.User.ToUser(),ct));
+        });
+        g.MapGet("/plugin_download/candidate",async(string tid,HttpContext ctx,CancellationToken ct)=>
+        {
+            var service=ctx.RequestServices.GetService<PluginDownloadTaskService>();
+            ctx.Response.Headers.CacheControl="no-store";
+            return Results.Ok(service is null?Resp<object>.Fail("download plugin unavailable",404):
+                (object)await service.DetailAsync(tid,ctx.User.ToUser(),ct));
+        });
         g.MapGet("/offline_detail", async (string tid, OpenListDbContext db, CancellationToken ct) =>
         {
             var rows = db.BackgroundTasks.AsNoTracking();
@@ -212,6 +228,11 @@ public static class TaskEndpoints
                 return Results.Ok(Resp.Fail("tid is required", RespCodes.BadRequest));
             if (!CanManage(user, tasks, tid))
                 return Results.Ok(Resp.Fail("task not found", RespCodes.NotFound));
+            if(taskType==TaskType.PluginDownload)
+            {
+                var service=ctx.RequestServices.GetService<PluginDownloadTaskService>();
+                return Results.Ok(service is null?Resp.Fail("download plugin unavailable",404):await service.CancelAsync(tid,user.ToUser(),ctx.RequestAborted));
+            }
             return Results.Ok(await tasks.CancelAsync(taskType, tid, ctx.RequestAborted));
         });
 
@@ -291,6 +312,12 @@ public static class TaskEndpoints
         {
             if (!TryParseType(type, out var taskType))
                 return Results.Ok(Resp.Fail($"unknown task type: {type}", RespCodes.BadRequest));
+            if(taskType==TaskType.PluginDownload)
+            {
+                var service=ctx.RequestServices.GetService<PluginDownloadTaskService>(); var errors=new Dictionary<string,string>();
+                foreach(var tid in tids.Distinct(StringComparer.Ordinal)){var result=service is null?Resp.Fail("download plugin unavailable",404):await service.CancelAsync(tid,user.ToUser(),ctx.RequestAborted);if(result.Code!=200)errors[tid]=result.Message;}
+                return Results.Ok(Resp<Dictionary<string,string>>.Ok(errors));
+            }
             return Results.Ok(await GuardBatchAsync(user, tasks, taskType, tids, tasks.CancelSomeAsync, ctx.RequestAborted));
         });
 
@@ -366,6 +393,7 @@ public static class TaskEndpoints
         ["115_transfer"] = TaskType.Pan115Transfer,
         ["pikpak_down"] = TaskType.PikPakDown,
         ["pikpak_transfer"] = TaskType.PikPakTransfer,
+        ["plugin_download"] = TaskType.PluginDownload,
     };
 
     private static string AliasOf(TaskType type)
@@ -407,4 +435,5 @@ public static class TaskEndpoints
             return true;
         return Enum.TryParse(value, ignoreCase: true, out type);
     }
+    public sealed record PluginDownloadRequest(string Source);
 }

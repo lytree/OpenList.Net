@@ -19,6 +19,8 @@ import {
 import { localThunderLink } from "~/utils/link"
 import { DeletePolicy, fetchOfflineDownloadTools, fsAddOfflineDownload, checkOfflineDownload, type OfflineCheck } from "~/api/fs"
 
+import { pluginDownloadAvailable, pluginDownloadSubmit } from "~/api/tasks"
+const PLUGIN = "plugin-download"
 const LOCAL = "local-thunder"
 const POLICIES: { value: DeletePolicy; label: string }[] = [
   { value: DeletePolicy.DeleteOnUploadSucceed, label: "上传成功后删除" },
@@ -47,6 +49,7 @@ export default defineComponent({
     const tools = ref<string[]>([])
     const tool = ref("")
     const local = computed(() => tool.value === LOCAL)
+    const plugin = computed(() => tool.value === PLUGIN)
     let selected = false
     const policy = ref<DeletePolicy>(DeletePolicy.DeleteOnUploadSucceed)
     const urlsText = ref("")
@@ -58,7 +61,7 @@ export default defineComponent({
     async function probe() {
       const current = ++sequence
       check.value = undefined
-      checking.value = !local.value && !!tool.value && props.visible
+      checking.value = !plugin.value && !local.value && !!tool.value && props.visible
       if (!checking.value) return
       try {
         const resp = await checkOfflineDownload(tool.value, props.dir)
@@ -68,7 +71,7 @@ export default defineComponent({
       }
     }
     watch([tool, () => props.dir, () => props.visible], probe)
-    const ready = computed(() => local.value || check.value?.configured && check.value.writable && check.value.connected !== false)
+    const ready = computed(() => plugin.value || local.value || check.value?.configured && check.value.writable && check.value.connected !== false)
 
     const urls = computed(() =>
       urlsText.value
@@ -94,7 +97,9 @@ export default defineComponent({
       try {
         const resp = await fetchOfflineDownloadTools().catch(() => null)
         available = resp?.code === 200 ? (resp.data ?? []) : []
+        const pluginReady = await pluginDownloadAvailable().catch(() => null)
         tools.value = [...new Set(["qBittorrent", LOCAL, ...available, "aria2", "Transmission", "Thunder"])]
+        if (pluginReady?.code === 200 && pluginReady.data) tools.value.push(PLUGIN)
         chooseTool()
 
       } finally {
@@ -139,6 +144,17 @@ export default defineComponent({
         window.location.href = link
         toast.info("已请求打开本机迅雷，请在客户端确认下载")
         close()
+        return
+      }
+      if (plugin.value) {
+        if (urls.value.length !== 1) { toast.warning("插件下载一次仅接受一条链接"); return }
+        busy.value = true
+        try {
+          const resp = await pluginDownloadSubmit(urls.value[0])
+          if (resp.code !== 200) { toast.error(resp.message || "提交失败"); return }
+          toast.success("已提交插件下载候选；不会写入当前目录")
+          emit("done"); close()
+        } finally { busy.value = false }
         return
       }
       if (urls.value.some((url) => !check.value?.schemes.includes(url.split(":")[0].toLowerCase()))) {
@@ -195,12 +211,12 @@ export default defineComponent({
                     }}
                   >
                     {tools.value.map((name) => (
-                      <UiSelectOption key={name} label={name === LOCAL ? "本机迅雷" : name === "Thunder" ? "迅雷云离线" : name} value={name} />
+                      <UiSelectOption key={name} label={name === PLUGIN ? "插件下载候选" : name === LOCAL ? "本机迅雷" : name === "Thunder" ? "迅雷云离线" : name} value={name} />
                     ))}
                   </UiSelect>
                 </div>
                 <div class="ol-dialog-field">
-                  {local.value ? <span class="ol-dialog-hint">
+                  {plugin.value ? <span class="ol-dialog-hint">仅下载到隔离暂存并核对完整摘要；不会转存当前目录或自动入库。</span> : local.value ? <span class="ol-dialog-hint">
                     仅打开浏览器所在设备的迅雷。保存目录和进度由迅雷管理，不提交到云盘或 OpenList 任务中心。
                   </span> : <span class="ol-dialog-hint">
                     {checking.value ? "正在检查…" : !check.value ? "检查失败" :
@@ -210,13 +226,13 @@ export default defineComponent({
                       tool.value === "SimpleHttp" ? "内置工具，无需配置" : "已配置，连接状态未知"}
                     <UiButton size="sm" variant="ghost" disabled={checking.value} onClick={probe}>重新检查</UiButton>
                   </span>}
-                  {!local.value && check.value && <span class="ol-dialog-hint">
+                  {!plugin.value && !local.value && check.value && <span class="ol-dialog-hint">
                     支持 {check.value.schemes.join(" / ")}{check.value.torrentOnly ? "（仅种子链接或磁力链接）" : ""}。
                     {tool.value === "Thunder" && "需在管理台配置迅雷 refresh_token。链接会提交至迅雷云盘，完成后经服务器暂存并转存。"}
                     {check.value.sharedDirectory && "下载器和服务端须能访问同一路径的暂存目录。"}
                     {!check.value.writable && "目标目录不存在、只读或不支持上传。"}
                   </span>}
-                  <span class="ol-dialog-label">{local.value ? "链接（一次一条）" : "链接（每行一个）"}</span>
+                  <span class="ol-dialog-label">{local.value || plugin.value ? "链接（一次一条）" : "链接（每行一个）"}</span>
                   <UiInput
                     modelValue={urlsText.value}
                     type="textarea"
@@ -225,7 +241,7 @@ export default defineComponent({
                     onUpdate:modelValue={(value: string) => (urlsText.value = value)}
                   />
                 </div>
-                {!local.value && <div class="ol-dialog-field">
+                {!plugin.value && !local.value && <div class="ol-dialog-field">
                   <span class="ol-dialog-label">下载完成后</span>
                   <UiSelect
                     modelValue={policy.value}
@@ -242,7 +258,7 @@ export default defineComponent({
                     ))}
                   </UiSelect>
                 </div>}
-                {!local.value && <span class="ol-dialog-hint">
+                {!plugin.value && !local.value && <span class="ol-dialog-hint">
                   保存目录：{props.dir}。任务在后台执行，可到管理台「任务」查看进度。
                 </span>}
               </div>

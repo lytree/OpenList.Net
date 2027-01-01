@@ -47,6 +47,7 @@ export const TASK_TYPES = [
   "115_transfer",
   "pikpak_down",
   "pikpak_transfer",
+  "plugin_download",
 ] as const
 
 export type TaskTypeKey = (typeof TASK_TYPES)[number]
@@ -129,3 +130,13 @@ export const taskConfirm = (
 
 export const taskRecheck = (type: TaskTypeKey, tid: string): PResp<TaskInfo> =>
   http.post<TaskInfo>(`/task/${type}/recheck`, undefined, { params: { tid } })
+
+export interface PluginDownloadCandidateReceipt {
+  taskId: string
+  candidates: { artifact: { relativePath: string; size: number; sha256: string }; verified: boolean }[]
+}
+export const pluginDownloadAvailable = (): PResp<boolean> => http.get<boolean>("/task/plugin_download/availability")
+export const pluginDownloadSubmit = (source: string): PResp<{ taskId: string; operationId: string }> =>
+  http.post("/task/plugin_download/submit", { source })
+export const pluginDownloadCandidate = (tid: string): PResp<PluginDownloadCandidateReceipt> =>
+  http.get("/task/plugin_download/candidate", { params: { tid } })

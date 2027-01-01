@@ -4,10 +4,12 @@ import { createPinia, setActivePinia } from "pinia"
 import { createMemoryHistory, createRouter } from "vue-router"
 import TasksPage from "~/pages/manage/tasks/Tasks"
 import type { TaskInfo } from "~/api/types"
+import { setToken } from "~/api/client"
 
 const api = vi.hoisted(() => ({
   listTasks: vi.fn(),
   taskPending: vi.fn(),
+  candidate: vi.fn(),
   taskAction: vi.fn(),
   taskBulkAction: vi.fn(),
   taskConfirm: vi.fn(),
@@ -26,6 +28,7 @@ vi.mock("~/api/tasks", async (importOriginal) => {
     ...actual,
     listTasks: api.listTasks,
     taskPending: api.taskPending,
+    pluginDownloadCandidate: api.candidate,
     taskAction: api.taskAction,
     taskBulkAction: api.taskBulkAction,
     taskConfirm: api.taskConfirm,
@@ -60,7 +63,7 @@ function task(over: Partial<TaskInfo> = {}): TaskInfo {
   }
 }
 
-async function mountPending() {
+async function mountPending(path = "/@manage/tasks?pending=1") {
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
@@ -68,7 +71,7 @@ async function mountPending() {
       { path: "/:pathMatch(.*)*", component: { render: () => null } },
     ],
   })
-  await router.push("/@manage/tasks?pending=1")
+  await router.push(path)
   await router.isReady()
   const wrapper = mount(TasksPage, { global: { plugins: [router] } })
   await flushPromises()
@@ -145,5 +148,28 @@ describe("任务中心待确认视图", () => {
     expect(wrapper.text()).not.toContain("move a")
     expect(wrapper.text()).toContain("Pending confirmation (0)")
     wrapper.unmount()
+  })
+
+  it("opens the actual plugin download receipt only for the selected task and closes on tab switch", async () => {
+    setToken("synthetic-session")
+    api.listTasks.mockResolvedValue({ code: 200, data: [task({ id: "plugin-1", name: "Synthetic staged download", state: 2, recovery: 1 })] })
+    api.candidate.mockReset().mockResolvedValue({ code: 200, data: {
+      taskId: "plugin-1", candidates: [{ artifact: { relativePath: "synthetic-candidate.mp4", size: 42, sha256: "A".repeat(64) }, verified: true }],
+    }})
+    const { wrapper, router } = await mountPending("/@manage/tasks?type=plugin_download&done=1")
+    try {
+      expect(api.listTasks).toHaveBeenCalledWith("plugin_download", "done")
+      expect(api.candidate).not.toHaveBeenCalled()
+      await button(wrapper, "Staged candidates")!.trigger("click")
+      await flushPromises()
+      expect(api.candidate).toHaveBeenCalledWith("plugin-1")
+      expect(wrapper.text()).toContain("synthetic-candidate.mp4")
+      await router.push("/@manage/tasks?type=copy&done=1")
+      await flushPromises()
+      expect(wrapper.text()).not.toContain("synthetic-candidate.mp4")
+    } finally {
+      wrapper.unmount()
+      setToken(null)
+    }
   })
 })

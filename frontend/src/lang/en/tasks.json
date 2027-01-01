@@ -1,4 +1,9 @@
 {
+  "plugin_candidate_title": "Staged candidates",
+  "plugin_candidate_hint": "Verified staging receipt only. Nothing has been copied into the resource or media library.",
+  "plugin_candidate_unavailable": "No verified receipt is available for this task or account.",
+  "plugin_candidate_verified": "Verified",
+  "plugin_download": "Plugin download candidate",
   "offline_detail": "Download details",
   "external_id": "External ID",
   "files": "files",

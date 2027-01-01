@@ -50,6 +50,8 @@ public enum TaskType
     PikPakDown,
     /// <summary>PikPak 云离线下载转移。</summary>
     PikPakTransfer,
+    // Append only; existing persisted task enum values remain unchanged.
+    PluginDownload,
 }
 
 /// <summary>

@@ -1,0 +1,180 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using OpenList.Plugin.Abstractions;
+using OpenList.Plugin.Download;
+
+namespace OpenList.Plugin.Hosting;
+
+/// <summary>Application-authorized stable request binding. Raw sources are never in task payloads or receipts.</summary>
+public sealed record PluginDownloadBinding(string OperationId,long OwnerId,string ProviderId,string PluginId,string Version,
+    string InstanceId,long ConfigurationRevision,string SourceDigest);
+public sealed record PluginDownloadCandidate(DownloadArtifact Artifact,bool Verified);
+public sealed record PluginDownloadCandidateReceipt(string TaskId,PluginDownloadBinding Binding,IReadOnlyList<PluginDownloadCandidate> Candidates);
+
+/// <summary>Encrypted source snapshots and immutable candidate manifests, independent from the canonical media/VFS store.</summary>
+public sealed class PluginDownloadVault(PluginHostOptions options)
+{
+    private sealed record SourceRecord(PluginDownloadBinding Binding,DownloadSubmitRequest Request);
+    private readonly string _root=Path.GetFullPath(Path.Combine(options.DataDirectory,"download-candidates"));
+    private readonly PluginSettingsProtection _protection=new(options);
+    private static string Sha(string source)=>Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(source)));
+    public static string SourceDigest(string source)=>Sha(source);
+    private static bool SafeDigest(string? value)=>value is {Length:64}&&value.All(char.IsAsciiHexDigit);
+    private static void Validate(PluginDownloadBinding binding)
+    {
+        if(!SafeDigest(binding.OperationId)||!SafeDigest(binding.SourceDigest)||binding.OwnerId<=0||
+            !ExtraPluginProvider.Token(binding.ProviderId)||!PluginManifestValidator.IsValidPluginId(binding.PluginId)||
+            !PluginSemVer.TryParse(binding.Version,out _)||!ExtraPluginProvider.Token(binding.InstanceId)||binding.ConfigurationRevision<0)
+            throw PluginErrors.InvalidRequest("Invalid download authorization binding.");
+    }
+    private static bool Link(string path)
+    {try{return(File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0;}catch(FileNotFoundException){return false;}catch(DirectoryNotFoundException){return false;}}
+    private FileStream Lock()
+    {
+        Directory.CreateDirectory(_root);
+        if(Link(_root))throw PluginErrors.Unavailable("Download evidence path is not trusted.");
+        var path=Path.Combine(_root,"vault.lock");
+        for(var i=0;i<100;i++)
+        {
+            try
+            {
+                if(Link(path))throw PluginErrors.Unavailable("Download evidence lock is not trusted.");
+                return new FileStream(path,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);
+            }
+            catch(IOException)when(i<99){Thread.Sleep(20);}
+            catch(IOException){break;}
+            catch(UnauthorizedAccessException){break;}
+        }
+        throw PluginErrors.Unavailable("Download evidence is unavailable.");
+    }
+    private string SourcePath(PluginDownloadBinding b)=>Path.Combine(_root,b.OperationId+".source.json");
+    private string CandidatePath(PluginDownloadBinding b)=>Path.Combine(_root,b.OperationId+".candidate.json");
+    private static string Scope(PluginDownloadBinding b)=>"download-source:"+b.OperationId+":"+b.OwnerId;
+    private static string ReadSafe(string path,long max)
+    {
+        if(Link(path)||new FileInfo(path).Length>max)throw PluginErrors.Unavailable("Download evidence is invalid.");
+        return File.ReadAllText(path);
+    }
+    private static void WriteAtomic(string path,byte[] bytes)
+    {
+        var temp=path+".tmp-"+Guid.NewGuid().ToString("N");
+        try
+        {
+            using(var output=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None,8192,FileOptions.WriteThrough))
+            {output.Write(bytes);output.Flush(true);}
+            File.Move(temp,path,false);
+        }
+        finally{if(File.Exists(temp))File.Delete(temp);}
+    }
+    public void StoreSource(PluginDownloadBinding binding,DownloadSubmitRequest request)
+    {
+        Validate(binding);
+        ExtraPluginProvider.Require(PluginDownloadProvider.ValidSubmit(request)&&request.OperationId==binding.OperationId&&Sha(request.Source)==binding.SourceDigest,
+            "Download source does not match authorization.");
+        using var gate=Lock();
+        var path=SourcePath(binding);
+        if(File.Exists(path))
+        {
+            if(ReadSourceUnlocked(binding)!=request)throw PluginErrors.Conflict("Download source authorization changed.");
+            return;
+        }
+        var encrypted=_protection.Encrypt(JsonSerializer.SerializeToUtf8Bytes(new SourceRecord(binding,request)),Scope(binding));
+        WriteAtomic(path,Encoding.UTF8.GetBytes(encrypted));
+    }
+    public DownloadSubmitRequest ReadSource(PluginDownloadBinding binding)
+    {Validate(binding);using var gate=Lock();return ReadSourceUnlocked(binding);}
+    private DownloadSubmitRequest ReadSourceUnlocked(PluginDownloadBinding binding)
+    {
+        byte[]? clear=null;
+        try
+        {
+            clear=_protection.Decrypt(ReadSafe(SourcePath(binding),128*1024),Scope(binding));
+            var record=JsonSerializer.Deserialize<SourceRecord>(clear);
+            if(record is null||record.Binding!=binding||record.Request is null||record.Request.OperationId!=binding.OperationId||
+                Sha(record.Request.Source)!=binding.SourceDigest||!PluginDownloadProvider.ValidSubmit(record.Request))
+                throw PluginErrors.Conflict("Download authorization changed.");
+            return record.Request;
+        }
+        catch(Exception ex)when(ex is IOException or UnauthorizedAccessException or CryptographicException or JsonException or FormatException)
+        {throw PluginErrors.Unavailable("Encrypted download authorization is unavailable.");}
+        finally{if(clear is not null)CryptographicOperations.ZeroMemory(clear);}
+    }
+    public PluginDownloadCandidateReceipt? ReadCandidate(PluginDownloadBinding binding)
+    {Validate(binding);using var gate=Lock();return ReadCandidateUnlocked(binding);}
+    private PluginDownloadCandidateReceipt? ReadCandidateUnlocked(PluginDownloadBinding binding)
+    {
+        var path=CandidatePath(binding);
+        if(!File.Exists(path))return null;
+        try
+        {
+            var candidate=JsonSerializer.Deserialize<PluginDownloadCandidateReceipt>(ReadSafe(path,1024*1024));
+            if(candidate is null||candidate.Binding!=binding||!ExtraPluginProvider.Token(candidate.TaskId)||candidate.Candidates is null||
+                candidate.Candidates.Count is <1 or >100||candidate.Candidates.Any(c=>c is null||c.Artifact is null))
+                throw PluginErrors.Conflict("Download candidate receipt changed.");
+            return candidate;
+        }
+        catch(Exception ex)when(ex is IOException or UnauthorizedAccessException or JsonException)
+        {throw PluginErrors.Unavailable("Download candidate receipt unavailable.");}
+    }
+    public async Task StageArtifactAsync(PluginDownloadBinding binding, DownloadArtifact artifact, Stream source, CancellationToken ct)
+    {
+        Validate(binding);
+        if (!SafeDigest(artifact.Sha256) || artifact.Size < 0 || artifact.Size > 2L * 1024 * 1024 * 1024 ||
+            !PluginPackageInspector.TryNormalizeEntryName(artifact.RelativePath,false,out var normalized) || normalized != artifact.RelativePath)
+            throw PluginErrors.InvalidRequest("Staged artifact exceeds safe host transfer limits.");
+        string path;
+        using (Lock())
+        {
+            var dir=Path.Combine(_root,"staging",binding.OperationId);
+            Directory.CreateDirectory(dir);
+            if(Link(Path.Combine(_root,"staging"))||Link(dir))throw PluginErrors.Unavailable("Staging path not trusted.");
+            path=Path.Combine(dir,Sha(artifact.RelativePath)+".bin");
+        }
+        var temp=path+".tmp-"+Guid.NewGuid().ToString("N");
+        try
+        {
+            var buffer=new byte[64*1024];long count=0;
+            using var digest=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            await using(var output=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None,buffer.Length,FileOptions.Asynchronous|FileOptions.WriteThrough))
+            {
+                int read;
+                while((read=await source.ReadAsync(buffer,ct))>0)
+                {
+                    count+=read;
+                    if(count>artifact.Size)throw PluginErrors.Conflict("Staged artifact length mismatch.");
+                    digest.AppendData(buffer,0,read);await output.WriteAsync(buffer.AsMemory(0,read),ct);
+                }
+                if(count!=artifact.Size||!string.Equals(Convert.ToHexString(digest.GetHashAndReset()),artifact.Sha256,StringComparison.OrdinalIgnoreCase))
+                    throw PluginErrors.Conflict("Staged artifact length or digest mismatch.");
+                await output.FlushAsync(ct);output.Flush(true);
+            }
+            using var gate=Lock();
+            if(File.Exists(path))
+            {
+                if(Link(path))throw PluginErrors.Unavailable("Staged artifact path is not trusted.");
+                using var retained=File.OpenRead(path);
+                if(retained.Length!=artifact.Size||!string.Equals(Convert.ToHexString(SHA256.HashData(retained)),artifact.Sha256,StringComparison.OrdinalIgnoreCase))
+                    throw PluginErrors.Conflict("Retained artifact differs; do not overwrite.");
+            }
+            else File.Move(temp,path,false);
+        }
+        finally {if(File.Exists(temp))File.Delete(temp);}
+    }
+    public void RecordCandidate(PluginDownloadCandidateReceipt receipt)
+    {
+        Validate(receipt.Binding);
+        if(!ExtraPluginProvider.Token(receipt.TaskId)||receipt.Candidates.Count is <1 or >100||
+            receipt.Candidates.Any(c=>c.Artifact.Size<0||!PluginPackageInspector.TryNormalizeEntryName(c.Artifact.RelativePath,false,out var path)||path!=c.Artifact.RelativePath||
+                c.Verified&&!SafeDigest(c.Artifact.Sha256)))
+            throw PluginErrors.InvalidRequest("Invalid staged candidate receipt.");
+        using var gate=Lock();
+        var existing=ReadCandidateUnlocked(receipt.Binding);
+        if(existing is not null)
+        {
+            if(JsonSerializer.Serialize(existing)!=JsonSerializer.Serialize(receipt))throw PluginErrors.Conflict("Download candidate receipt is immutable.");
+            return;
+        }
+        WriteAtomic(CandidatePath(receipt.Binding),JsonSerializer.SerializeToUtf8Bytes(receipt));
+    }
+}

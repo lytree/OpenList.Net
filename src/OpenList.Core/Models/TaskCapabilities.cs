@@ -36,6 +36,7 @@ public static class TaskCapabilities
         [TaskType.Pan115Transfer] = "115_transfer",
         [TaskType.PikPakDown] = "pikpak_down",
         [TaskType.PikPakTransfer] = "pikpak_transfer",
+        [TaskType.PluginDownload] = "plugin_download",
     };
 
     /// <summary>全部类型的能力声明。</summary>
@@ -53,6 +54,7 @@ public static class TaskCapabilities
             var (reconcile, retry, cancel) = type switch
             {
                 TaskType.Copy => ("auto", true, true),
+                TaskType.PluginDownload => ("confirm", true, true),
                 TaskType.Move => ("confirm", true, true),
                 TaskType.OfflineDownload => ("confirm", true, true),
                 TaskType.OfflineDownloadTransfer => ("auto", true, true),

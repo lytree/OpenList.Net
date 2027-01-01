@@ -153,4 +153,87 @@ public class PluginConsumerApiTests
         var preview=await Read(await client.PostAsJsonAsync("/api/fs/plugin-preview",new{path="/test/unknown.txt"}));
         await Assert.That(preview.GetProperty("data").GetProperty("available").GetBoolean()).IsFalse();
     }
+    [Test]
+    public async Task Actual_Plugin_Download_Persists_Candidate_Without_Transfer_And_Rejects_Replay_Changes()
+    {
+        var root=Path.Combine(Path.GetTempPath(),"OpenListPluginDownload-"+Guid.NewGuid().ToString("N"));PreparePlugin(root);
+        var variables=new Dictionary<string,string?>
+        {
+            ["OpenList__Plugins__PreinstalledDirectory"]=Path.Combine(root,"preinstalled"),
+            ["OpenList__Plugins__DataDirectory"]=Path.Combine(root,"data"),
+            ["OpenList__Plugins__Consumers__Download__Enabled"]="true",
+            ["OpenList__Plugins__Consumers__Download__ProviderId"]="offline"
+        };
+        var browserScript=Environment.GetEnvironmentVariable("OPENLIST_PLUGIN_DOWNLOAD_EDGE_SCRIPT");
+        if(!string.IsNullOrWhiteSpace(browserScript))
+        {
+            if(!OperatingSystem.IsWindows()||!File.Exists(browserScript))throw new InvalidOperationException("invalid isolated Edge script");
+            var dist=Path.GetFullPath(Path.Combine(Path.GetDirectoryName(browserScript)!,".."));
+            if(!File.Exists(Path.Combine(dist,"index.html")))throw new InvalidOperationException("Build the isolated frontend for Edge acceptance.");
+            variables["OpenList__DistDir"]=dist;
+        }
+        var prior=variables.ToDictionary(x=>x.Key,x=>Environment.GetEnvironmentVariable(x.Key));
+        try
+        {
+            foreach(var v in variables)Environment.SetEnvironmentVariable(v.Key,v.Value);
+            await using var factory=new TestWebAppFactory();factory.UseKestrel(k=>k.Listen(IPAddress.Loopback,0));
+            using var client=factory.CreateClient();using var guest=factory.CreateClient();await Login(client);
+            await Assert.That((await guest.GetAsync("/api/task/plugin_download/availability")).StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
+            await Assert.That((await Read(await client.GetAsync("/api/task/plugin_download/availability"))).GetProperty("data").GetBoolean()).IsTrue();
+            async Task<JsonElement> Submit(string source)=>await Read(await client.PostAsJsonAsync("/api/task/plugin_download/submit",new{source}));
+            var result=await Submit("synthetic:lost");await Assert.That(result.GetProperty("code").GetInt32()).IsEqualTo(200);
+            var id=result.GetProperty("data").GetProperty("taskId").GetString()!;
+            var duplicate=await Submit("synthetic:lost");await Assert.That(duplicate.GetProperty("data").GetProperty("taskId").GetString()).IsEqualTo(id);
+            var candidate=default(JsonElement);
+            for(var attempt=0;attempt<100;attempt++)
+            {
+                candidate=await Read(await client.GetAsync("/api/task/plugin_download/candidate?tid="+id));
+                if(candidate.GetProperty("code").GetInt32()==200)break;
+                await Task.Delay(100);
+            }
+            await Assert.That(candidate.GetProperty("code").GetInt32()).IsEqualTo(200);
+            var file=candidate.GetProperty("data").GetProperty("candidates")[0];
+            await Assert.That(file.GetProperty("artifact").GetProperty("relativePath").GetString()).IsEqualTo("synthetic.bin");
+            await Assert.That(file.GetProperty("verified").GetBoolean()).IsTrue();
+            await Assert.That(file.GetProperty("artifact").GetProperty("size").GetInt64()).IsEqualTo(3);
+            if(!string.IsNullOrWhiteSpace(browserScript))
+            {
+                var address=client.BaseAddress!;
+                await Assert.That(address.IsLoopback&&address.Port!=5244&&address.Port!=8787).IsTrue();
+                var psi=new System.Diagnostics.ProcessStartInfo("node")
+                {UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true,WorkingDirectory=Path.GetDirectoryName(browserScript)!};
+                psi.ArgumentList.Add(browserScript);psi.ArgumentList.Add(address.GetLeftPart(UriPartial.Authority));psi.ArgumentList.Add(id);
+                var token=client.DefaultRequestHeaders.GetValues("Authorization").Single();
+                psi.Environment["OPENLIST_PLUGIN_DOWNLOAD_EDGE_TOKEN"]=token;
+                using var process=System.Diagnostics.Process.Start(psi)??throw new InvalidOperationException("Edge unavailable");
+                var stdout=process.StandardOutput.ReadToEndAsync();var stderr=process.StandardError.ReadToEndAsync();
+                using var timeout=new CancellationTokenSource(TimeSpan.FromMinutes(2));
+                try{await process.WaitForExitAsync(timeout.Token);}
+                catch(OperationCanceledException){process.Kill(entireProcessTree:true);throw;}
+                Console.WriteLine((await stdout).Replace(token,"[synthetic token redacted]"));
+                if(process.ExitCode!=0)throw new InvalidOperationException("isolated download Edge failed: "+(await stderr).Replace(token,"[synthetic token redacted]"));
+            }
+            using(var scope=factory.Services.CreateScope())
+            {
+                var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+                var tasks=await db.BackgroundTasks.Where(x=>x.Type==OpenList.Core.Interfaces.TaskType.PluginDownload).ToListAsync();
+                await Assert.That(tasks.Count).IsEqualTo(1);
+                await Assert.That(tasks[0].Payload!.Contains("synthetic:lost")).IsFalse();
+                await Assert.That(await db.MediaFiles.CountAsync()).IsEqualTo(0);
+                await Assert.That(await db.MediaItems.CountAsync()).IsEqualTo(0);
+            }
+            var vault=Path.Combine(root,"data","download-candidates");
+            await Assert.That(Directory.GetFiles(vault,"*.source.json").Length).IsEqualTo(1);
+            await Assert.That(File.ReadAllBytes(Directory.GetFiles(Path.Combine(vault,"staging"),"*.bin",SearchOption.AllDirectories).Single()).SequenceEqual(new byte[]{1,2,3})).IsTrue();
+            await Assert.That(File.ReadAllText(Directory.GetFiles(vault,"*.source.json").Single()).Contains("synthetic:lost")).IsFalse();
+            var disabled=factory.Services.GetRequiredService<PluginInstaller>().PreviewAction("sample.offline-capabilities","disable");
+            factory.Services.GetRequiredService<PluginInstaller>().ConfirmAction(disabled.PreviewId,"disable-download-fixture");
+            await Assert.That((await Submit("synthetic:other")).GetProperty("code").GetInt32()).IsEqualTo(404);
+        }
+        finally
+        {
+            foreach(var v in prior)Environment.SetEnvironmentVariable(v.Key,v.Value);
+            try{Directory.Delete(root,true);}catch(IOException){}catch(UnauthorizedAccessException){}
+        }
+    }
 }

@@ -45,6 +45,7 @@ import {
 import type { TaskInfo } from "~/api/types"
 import { formatTime, humanSize } from "~/utils/format"
 import { t } from "~/i18n"
+import PluginDownloadCandidatePanel from "./PluginDownloadCandidatePanel"
 
 /**
  * 任务管理（M2）。
@@ -445,8 +446,11 @@ export default defineComponent({
     )
 
     const detail = ref<OfflineDetail>()
+    const candidateTaskId = ref<string>()
+    watch([type, listState, pendingView], () => { candidateTaskId.value = undefined })
     let detailRequest = 0
     async function inspect(id: string) {
+      candidateTaskId.value = undefined
       const request = ++detailRequest
       const resp = await offlineDetail(id)
       if (request !== detailRequest) return
@@ -464,6 +468,7 @@ export default defineComponent({
                 <div class="ol-task-name">
                   <span>{r.name}</span>
                   <span class="ol-mono ol-muted">{r.id}</span>
+                  {rowType === "plugin_download" && <UiButton size="small" text={true} onClick={() => { detailRequest++; detail.value = undefined; candidateTaskId.value = r.id }}>{t("tasks.plugin_candidate_title")}</UiButton>}
                   {(rowType.startsWith("offline_download") || /_(down|transfer)$/.test(rowType)) &&
                     <UiButton size="small" text={true} onClick={() => inspect(r.id)}>{t("tasks.offline_detail")}</UiButton>}
                 </div>
@@ -665,6 +670,7 @@ export default defineComponent({
 
     return () => (
       <div class="ol-manage-page">
+        {candidateTaskId.value && <PluginDownloadCandidatePanel taskId={candidateTaskId.value} onClose={() => { candidateTaskId.value = undefined }} />}
         {detail.value && <UiCard shadow="never">
           <div class="ol-manage-toolbar">
             <strong>{t("tasks.offline_detail")}</strong>

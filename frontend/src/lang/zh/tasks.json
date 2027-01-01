@@ -1,4 +1,9 @@
 {
+  "plugin_candidate_title": "暂存候选",
+  "plugin_candidate_hint": "仅展示已核验的暂存回执，尚未写入资源库或媒体库。",
+  "plugin_candidate_unavailable": "当前任务尚无已核验回执，或当前账号无权查看。",
+  "plugin_candidate_verified": "已核验",
+  "plugin_download": "插件下载候选",
   "offline_detail": "下载详情",
   "external_id": "外部任务 ID",
   "files": "个文件",
