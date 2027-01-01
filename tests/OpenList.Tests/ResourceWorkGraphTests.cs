@@ -361,6 +361,47 @@ public sealed class ResourceWorkGraphTests
             await Assert.That(await db.Set<ResourceCatalogEntry>().CountAsync()).IsEqualTo(1);await Assert.That(await db.Set<ResourceGraphReceipt>().CountAsync()).IsEqualTo(1);await Assert.That((await db.Set<ResourceIntakeQueueEntry>().SingleAsync(x=>x.Id==queueId)).Status).IsEqualTo("admitted");
         }
     }
+    [Test]
+    public async Task Reader_Grant_Migration_And_Backup_Rejects_Revision_Rollback_And_Disables_Imported_Allow()
+    {
+        await using var source=await Fixture.CreateAsync();
+        byte[] archive;
+        await using(var db=source.Open())
+        {
+            var previous=db.Database.GetMigrations().TakeWhile(x=>!x.EndsWith("_MediaGraphConsumerAcl")).Last();
+            await db.GetService<IMigrator>().MigrateAsync(previous);
+            await db.Database.MigrateAsync();
+            await DbInitializer.MigrateSchemaAsync(db,db.Database.IsNpgsql(),default);
+            await Assert.That(await db.Set<MediaGraphConsumerGrant>().CountAsync()).IsEqualTo(0);
+            db.Add(new User{Id=7,Username="admin",PasswordHash="synthetic",CreatedAt=Now,UpdatedAt=Now});
+            db.Add(new MediaGraphConsumerGrant{UserId=7,LibraryId=4,Allowed=true,Revision=1,ChangedBy=7,ChangedAt=Now});
+            await db.SaveChangesAsync();
+            using var output=new MemoryStream();
+            await new FullBackupService(db,source.Config,new BackupMaintenanceGate()).ExportAsync(output,null);
+            archive=output.ToArray();
+        }
+        await using var target=await Fixture.CreateAsync();
+        await using(var db=target.Open())
+        {
+            await db.Database.MigrateAsync();
+            await DbInitializer.MigrateSchemaAsync(db,db.Database.IsNpgsql(),default);
+            using var input=new MemoryStream(archive,false);
+            var service=new FullBackupService(db,target.Config,new BackupMaintenanceGate());
+            await service.RestoreAsync(input,null,null);
+            var grant=await db.Set<MediaGraphConsumerGrant>().AsNoTracking().SingleAsync();
+            await Assert.That(grant.Allowed).IsFalse();
+            await Assert.That(grant.Revision).IsEqualTo(2L);
+            using var old=new MemoryStream(archive,false);
+            await RejectAsync<BackupException>(()=>service.RestoreAsync(old,null,null));
+        }
+        await using(var db=target.Open())
+        {
+            var grant=await db.Set<MediaGraphConsumerGrant>().AsNoTracking().SingleAsync();
+            await Assert.That(grant.Allowed).IsFalse();
+            await Assert.That(grant.Revision).IsEqualTo(2L);
+        }
+    }
+
     private sealed class Fixture(string path, string? pg, string? schema, string? fullPg) : IAsyncDisposable
     {
         public static async Task<Fixture> CreateAsync()

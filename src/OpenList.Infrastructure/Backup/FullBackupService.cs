@@ -415,6 +415,7 @@ public sealed class FullBackupService
             var renameExecutionGuard = await RenameExecutionRestoreGuard.CaptureAsync(_db, ct);
             var resourceGraphGuard = await ResourceGraphRestoreGuard.CaptureAsync(_db, ct);
             var primaryMetadataGuard = await PrimaryMetadataRestoreGuard.CaptureAsync(_db, ct);
+            var graphAclGuard = await MediaGraphConsumerRestoreGuard.CaptureAsync(_db,ct);
             var publicationRestoreTime = _time.GetUtcNow();
 
             foreach (var table in ordered.Reverse())
@@ -467,6 +468,8 @@ public sealed class FullBackupService
             await resourceGraphGuard.VerifyAsync(_db, ct);
             if (await primaryMetadataGuard.VerifyAndDeactivateAsync(_db, publicationRestoreTime, ct))
                 warnings.Add("Restored metadata synchronization targets and unstarted operations require explicit review; unknown attempts remain quarantined.");
+            if(await graphAclGuard.VerifyAndDisableAsync(_db,publicationRestoreTime,ct))
+                warnings.Add("Restored media graph reader grants are disabled; fresh explicit grants are required.");
             await ResetSequencesAsync(connection, transaction.GetDbTransaction(), ct);
             await transaction.CommitAsync(ct);
             committed = true;

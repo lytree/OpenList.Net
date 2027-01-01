@@ -590,6 +590,52 @@ public sealed class FullBackupTests
     }
 
     [Test]
+    public async Task Graph_Reader_Grant_Backup_Never_Revives_And_Rejects_Older_Revisions()
+    {
+        await using var fixture=await SqliteFixture.CreateAsync(migrate:true);
+        var admin=await fixture.SeedAdminAsync();
+        await using(var db=fixture.CreateContext())
+        {
+            await DbInitializer.MigrateSchemaAsync(db,false,default);
+            db.Add(new MediaGraphConsumerGrant{UserId=admin.Id,LibraryId=3,Allowed=true,Revision=1,ChangedBy=admin.Id,ChangedAt=FixedTime});
+            await db.SaveChangesAsync();
+        }
+        var old=await ExportAsync(fixture,null);
+        await using(var db=fixture.CreateContext())
+        {
+            using var input=new MemoryStream(old,false);
+            var restored=await new FullBackupService(db,fixture.Config,new BackupMaintenanceGate()).RestoreAsync(input,null,null);
+            await Assert.That(restored.RestoredRows).IsGreaterThan(0);
+            var grant=await db.Set<MediaGraphConsumerGrant>().AsNoTracking().SingleAsync();
+            await Assert.That(grant.Allowed).IsFalse();
+            await Assert.That(grant.Revision).IsEqualTo(2L);
+        }
+        await using(var db=fixture.CreateContext())
+        {
+            using var input=new MemoryStream(old,false);
+            var error=await Assert.ThrowsAsync<BackupException>(()=>new FullBackupService(db,fixture.Config,new BackupMaintenanceGate()).RestoreAsync(input,null,null));
+            await Assert.That(error.Message.Contains("ACL restore refused")).IsTrue();
+        }
+        await using(var db=fixture.CreateContext())
+        {
+            var grant=await db.Set<MediaGraphConsumerGrant>().AsNoTracking().SingleAsync();
+            await Assert.That(grant.Allowed).IsFalse();
+            await Assert.That(grant.Revision).IsEqualTo(2L);
+        }
+        // Fresh target may import evidence, but never inherit active grants.
+        await using var target=await SqliteFixture.CreateAsync(migrate:true);
+        await using(var db=target.CreateContext())
+        {
+            await DbInitializer.MigrateSchemaAsync(db,false,default);
+            using var input=new MemoryStream(old,false);
+            await new FullBackupService(db,target.Config,new BackupMaintenanceGate()).RestoreAsync(input,null,null);
+            var grant=await db.Set<MediaGraphConsumerGrant>().AsNoTracking().SingleAsync();
+            await Assert.That(grant.Allowed).IsFalse();
+            await Assert.That(grant.Revision).IsEqualTo(2L);
+        }
+    }
+
+    [Test]
     public async Task Real_Migration_Database_Restores_And_Sqlite_New_Id_Does_Not_Collide()
     {
         await using var fixture = await SqliteFixture.CreateAsync(migrate: true);
