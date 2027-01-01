@@ -35,10 +35,7 @@ public static class PrimaryMetadataTargetAccess
         if (item == null || item.AdditionalReadOnly) return null;
         var policy = await db.Set<PrimaryMetadataPolicy>().AsNoTracking().SingleOrDefaultAsync(x => x.LibraryId == library, ct);
         if (policy == null || !await db.Set<MediaLibraryItemLink>().AnyAsync(m => m.LibraryId == library && m.ItemId == item.Id && m.Status == "included", ct)) return null;
-        if (!await (from link in db.Set<MediaFileResourceLink>() join member in db.Set<MediaLibrarySourceLink>()
-            on new { link.ItemId, link.FileId } equals new { member.ItemId, member.FileId }
-            where link.ItemId == item.Id && link.ResourceId == resource.Id && member.LibraryId == library && member.Status == "included"
-            select member.FileId).AnyAsync(ct)) return null;
+        if (!await HasCurrentSourceAsync(db, item.Id, library, resource.Id, ct)) return null;
         if (await db.Set<LibraryProfile>().AnyAsync(p => p.LibraryId == library && p.Offline, ct)) return null;
         foreach (var id in new[] {library, item.LibraryId}.Distinct())
             if (await db.MediaContentPublications.AnyAsync(x => x.LibraryId == id, ct) ||
@@ -69,6 +66,21 @@ public static class PrimaryMetadataTargetAccess
         return new(storage, revision, library, owner.Revision, policy.Revision, root.Identity!, root.Version,
             parent, relativeParent, "/" + MetaAccess.Name(target.Path));
     }
+
+    internal static Task<bool> HasCurrentSourceAsync(OpenListDbContext db, long itemId, long libraryId,
+        Guid resourceId, CancellationToken ct) =>
+        (from link in db.Set<MediaFileResourceLink>().AsNoTracking()
+         join member in db.Set<MediaLibrarySourceLink>().AsNoTracking()
+            on new { link.ItemId, link.FileId } equals new { member.ItemId, member.FileId }
+         join file in db.MediaFiles.AsNoTracking() on new { link.ItemId, link.FileId } equals new { file.ItemId, FileId = file.Id }
+         join resource in db.Set<ResourceCatalogEntry>().AsNoTracking() on link.ResourceId equals resource.Id
+         where link.ItemId == itemId && link.ResourceId == resourceId && member.LibraryId == libraryId &&
+            member.Status == "included" && resource.Availability == "observed" &&
+            file.Availability == MediaAvailability.Available && file.Path == resource.CurrentPath &&
+            resource.Size != null && resource.Size == file.Size &&
+            file.SourceRootDraftId == null && file.SourceRootIdentity == null && file.SourceRootVersion == null &&
+            file.SourceRootGeneration == null
+         select file.Id).AnyAsync(ct);
 
     public static bool Same(PrimaryMetadataWriteScope a, PrimaryMetadataWriteScope b) =>
         a.Storage.Id == b.Storage.Id && a.Storage.MountPath == b.Storage.MountPath && a.Storage.Driver == b.Storage.Driver &&

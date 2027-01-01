@@ -171,10 +171,10 @@ public sealed class PrimaryMetadataApiTests
         using(var scope=factory.Services.CreateScope())
         {
             var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
-            var file=new MediaFile {ItemId=ids.item,Path="/qa/work/synthetic.mp4",Size=4,Revision=1};
+            var file=new MediaFile {ItemId=ids.item,Path="/qa/work/synthetic.mp4",Size=4,Availability=MediaAvailability.Available,Revision=1};
             db.Add(file);await db.SaveChangesAsync();
             var unit=Guid.NewGuid();
-            db.Add(new ResourceCatalogEntry {Id=resourceId,StorageId=1,StorageIdentity="fixture-storage",CurrentPath=file.Path,Availability="observed"});
+            db.Add(new ResourceCatalogEntry {Id=resourceId,StorageId=1,StorageIdentity="fixture-storage",CurrentPath=file.Path,Size=file.Size,Availability="observed"});
             db.Add(new MediaPlaybackUnit {Id=unit,ItemId=ids.item});
             db.Add(new MediaFileResourceLink {FileId=file.Id,ItemId=ids.item,UnitId=unit,ResourceId=resourceId});
             db.Add(new MediaLibrarySourceLink {LibraryId=ids.library,ItemId=ids.item,FileId=file.Id});
@@ -183,6 +183,21 @@ public sealed class PrimaryMetadataApiTests
         var policyPath=$"media/manage/library/{ids.library}/primary-metadata-policy";
         var path=$"media/manage/works/{ids.item}";
         await Assert.That((await Api(admin,policyPath,new {expectedRevision=0,mode="manual",sources=new[]{"fixture"},language="zh-CN"},true)).GetProperty("code").GetInt32()).IsEqualTo(200);
+        async Task ChangeSource(string currentPath, MediaAvailability availability, long size)
+        {
+            using var scope = factory.Services.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            var file = await db.MediaFiles.SingleAsync(f => f.ItemId == ids.item);
+            file.Path = currentPath; file.Availability = availability; file.Size = size;
+            await db.SaveChangesAsync();
+        }
+        await ChangeSource("/qa/work/old.mp4", MediaAvailability.Available, 4);
+        await Assert.That((await Api(admin,path+"/sync/target",new {resourceId,kind="nfo"})).GetProperty("code").GetInt32()).IsEqualTo(409);
+        await ChangeSource("/qa/work/synthetic.mp4", MediaAvailability.Missing, 4);
+        await Assert.That((await Api(admin,path+"/sync/target",new {resourceId,kind="nfo"})).GetProperty("code").GetInt32()).IsEqualTo(409);
+        await ChangeSource("/qa/work/synthetic.mp4", MediaAvailability.Available, 5);
+        await Assert.That((await Api(admin,path+"/sync/target",new {resourceId,kind="nfo"})).GetProperty("code").GetInt32()).IsEqualTo(409);
+        await ChangeSource("/qa/work/synthetic.mp4", MediaAvailability.Available, 4);
         await Assert.That((await Api(admin,path+"/sync/target",new {resourceId,kind="nfo"})).GetProperty("code").GetInt32()).IsEqualTo(200);
         async Task Refresh()
         {

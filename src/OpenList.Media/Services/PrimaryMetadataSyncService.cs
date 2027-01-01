@@ -81,10 +81,7 @@ internal sealed class PrimaryMetadataSyncService(OpenListDbContext db, PrimaryMe
         db.Set<WorkMetadataRevision>().AsNoTracking().Where(x=>x.ItemId==itemId).OrderByDescending(x=>x.Revision).FirstOrDefaultAsync(ct);
 
     private Task<bool> HasSourceAsync(PrimaryMetadataStamp stamp, Guid resource, CancellationToken ct) =>
-        (from link in db.Set<MediaFileResourceLink>() join member in db.Set<MediaLibrarySourceLink>()
-         on new {link.ItemId,link.FileId} equals new {member.ItemId,member.FileId}
-         where link.ItemId==stamp.ItemId && link.ResourceId==resource && member.LibraryId==stamp.LibraryId &&
-            member.Status=="included" select link.FileId).AnyAsync(ct);
+        PrimaryMetadataTargetAccess.HasCurrentSourceAsync(db, stamp.ItemId, stamp.LibraryId, resource, ct);
 
     private async Task<bool> LockContextAsync(PrimaryMetadataStamp stamp,CancellationToken ct) =>
         await db.Set<MediaWorkOwnership>().Where(x=>x.ItemId==stamp.ItemId && x.PrimaryLibraryId==stamp.LibraryId && !x.Archived &&
