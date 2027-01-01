@@ -388,3 +388,8 @@ Windows Release 0 错误；真实管理员随机 Kestrel / Edge 组3/3、资源�
 ### S0-c3 既有目录管理和元数据（2027-01-01）
 
 旧目录候选目标与新观察父目录严格分离，普通 Graph/path capture/元数据入口明确目录型；不开放独立作品，无外部实际 source。Windows 定向5/5、真实 PG 和联合回归待最终：[实施记录](standalone-directory-management-c3.md)。
+
+
+### S0-c4 普通目录备份与删除（2027-01-01）
+
+备份预检/恢复、普通库删除及清理明确目录类型，保留旧历史和邻接库。Windows 合成5/5，真实 PG 待综合回归，独立作品仍关闭。[实施记录](standalone-directory-backup-delete-c4.md)。
