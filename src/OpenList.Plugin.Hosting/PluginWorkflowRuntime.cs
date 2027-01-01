@@ -38,7 +38,7 @@ public sealed class PluginWorkflowRuntime
         if (host.Options.RequirePrototypeRootFence || host.Options.PrototypeRootFence is not null)
             throw PluginErrors.Unavailable("Prototype root lease does not authorize workflow operations.");
         _maintenance = host.Options.PrototypeWorkflowMaintenance;
-        _maintenance?.BindRoot(host.Options.DataDirectory);
+        _maintenance?.BindHost(host);
         _journal = new PluginWorkflowJournal(host.Options.DataDirectory, _time, _maintenance);
     }
 

@@ -699,4 +699,264 @@ public class ExtraPluginWorkflowTests
             await WorkflowDenied(()=>Task.Run(()=>new PluginWorkflowRuntime(otherHost,clock)));
         await Assert.That(DurableAttempt(f).Status).IsEqualTo(JournalStatus.RetryLater);
     }
+
+    private static async Task<Stream> HoldActualDownload(PluginWorkflowRuntime runtime,string id)
+    {
+        var request=new DownloadSubmitRequest(id,"synthetic:lost","stage-grant");
+        await Assert.That((await runtime.SubmitDownloadAsync("offline","default",request)).State).IsEqualTo(PluginOperationState.Unknown);
+        var recovered=await runtime.RecoverDownloadAsync("offline","default",request);
+        return await runtime.OpenDownloadArtifactAsync("offline","default",request,recovered.Artifacts!.Single(),1,2);
+    }
+    private static async Task Until(Func<bool> condition)
+    {
+        var until=DateTime.UtcNow.AddSeconds(8);
+        while(!condition() && DateTime.UtcNow<until) await Task.Delay(10);
+        await Assert.That(condition()).IsTrue();
+    }
+    private static WorkflowRow AttemptById(Fixture f,string id) =>
+        Directory.EnumerateFiles(Path.Combine(f.Options.DataDirectory,"workflow-journal","operations"),"*.json")
+            .Select(p=>JsonSerializer.Deserialize<WorkflowRow>(File.ReadAllBytes(p))!).Single(r=>r.Id==id);
+
+    [Test]
+    public async Task Local_Maintenance_Coordinator_Drains_Old_Claim_Before_Closing_Sdk_And_Waits_Real_Stream()
+    {
+        var gate=new PluginWorkflowMaintenanceGate();
+        using var f=new Fixture(workflow:gate);await using var host=await f.Load();
+        var clock=new Clock();var runtime=new PluginWorkflowRuntime(host,clock);
+        var another=new PluginWorkflowRuntime(host,clock);
+        await using var stream=await HoldActualDownload(runtime,"local-d-closing-stream");
+        await Assert.That(host.TryGetPreviewProvider("offline",out var preview)).IsTrue();
+        var evt=runtime.RecordEvent(FixtureEvent("local-d-held-claim",clock));
+        var binding=runtime.CaptureResourceEventProposalBinding("offline","qa-hold");
+        var intent=new string('D',64); var checks=0;
+        var entered=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        async Task<bool> Auth(CancellationToken ct)
+        { if(Interlocked.Increment(ref checks)==1){entered.TrySetResult();await release.Task.WaitAsync(ct);}return true; }
+        using var safety=new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var inFlight=runtime.DeliverResourceEventProposalOnceAsync(evt.EventId,binding,intent,Auth,safety.Token);
+        Task<PluginLocalMaintenanceLease?>? draining=null;
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await Assert.That(AttemptById(f,evt.EventId).Status).IsEqualTo(JournalStatus.Unknown);
+            draining=PluginLocalMaintenanceCoordinator.TryBeginAsync(host,gate,TimeSpan.FromSeconds(12),safety.Token);
+            await Until(()=>gate.Activity.Closed);
+            await Assert.That(host.DispatchActivity.AdmissionClosed).IsFalse();
+            await Assert.That(draining.IsCompleted).IsFalse();
+            await WorkflowDenied(()=>Task.Run(()=>another.RecordEvent(FixtureEvent("local-d-denied",clock))));
+            await Assert.That((await preview.DescribeFormatsAsync("default")).Count).IsGreaterThan(0);
+            release.TrySetResult();
+            // Existing actual claim can still enter its real provider while
+            // workflow admission is closed, otherwise it would self-lock.
+            await Until(()=>host.DispatchActivity.ActiveCalls>0);
+            await Assert.That(host.DispatchActivity.AdmissionClosed).IsFalse();
+            await Assert.That((await inFlight.WaitAsync(TimeSpan.FromSeconds(8))).State).IsEqualTo(PluginOperationState.Completed);
+            await Until(()=>host.DispatchActivity.AdmissionClosed);
+            await Assert.That(AttemptById(f,evt.EventId).Status).IsEqualTo(JournalStatus.Completed);
+            await Assert.That(gate.Activity.Active).IsEqualTo(0L);
+            await Assert.That(host.DispatchActivity.HeldResources).IsEqualTo(1L);
+            await Assert.That(draining.IsCompleted).IsFalse();
+            await WorkflowDenied(()=>preview.DescribeFormatsAsync("default"));
+            await WorkflowDenied(()=>Task.Run(()=>another.FindEvent(evt.EventId)));
+            using var bytes=new MemoryStream();await stream.CopyToAsync(bytes);
+            await Assert.That(Convert.ToHexString(bytes.ToArray())).IsEqualTo("0203");
+            await stream.DisposeAsync();
+            using var local=await draining.WaitAsync(TimeSpan.FromSeconds(6)) ?? throw new InvalidOperationException("Composite local drain refused");
+            await Assert.That(local.CanSealBackup).IsFalse();
+            await Assert.That(local.IsGlobalFreeze).IsFalse();
+            await Assert.That(local.HasNativeRootFence).IsFalse();
+            await Assert.That(gate.Activity.Closed).IsTrue();
+            await Assert.That(host.DispatchActivity.AdmissionClosed).IsTrue();
+            await Assert.That(await PluginLocalMaintenanceCoordinator.TryBeginAsync(host,gate,TimeSpan.Zero)).IsNull();
+            await Assert.That(await host.TryBeginDispatchDrainAsync(TimeSpan.Zero)).IsNull();
+            await Assert.That(await gate.TryBeginDrainAsync(TimeSpan.Zero)).IsNull();
+            local.Dispose();
+            await Assert.That(gate.Activity.Closed).IsFalse();
+            await Assert.That(host.DispatchActivity.AdmissionClosed).IsFalse();
+            await Assert.That((await preview.DescribeFormatsAsync("default")).Count).IsGreaterThan(0);
+            await Assert.That(another.FindEvent(evt.EventId)).IsNotNull();
+            await Assert.That(AttemptById(f,evt.EventId).Attempts).IsEqualTo(1);
+        }
+        finally
+        {
+            release.TrySetResult();safety.Cancel();
+            try { await inFlight; } catch(PluginException) { } catch(OperationCanceledException) { }
+            if(draining is not null)try { (await draining)?.Dispose(); } catch(OperationCanceledException) { }
+        }
+    }
+
+    [Test]
+    public async Task Local_Maintenance_Coordinator_Uses_One_Deadline_And_Does_Not_Force_Stream_Close()
+    {
+        var gate=new PluginWorkflowMaintenanceGate();
+        using var f=new Fixture(workflow:gate);await using var host=await f.Load();
+        var runtime=new PluginWorkflowRuntime(host);
+        await using var stream=await HoldActualDownload(runtime,"local-d-deadline");
+        using var permit=gate.Enter();
+        var drain=PluginLocalMaintenanceCoordinator.TryBeginAsync(host,gate,TimeSpan.FromSeconds(3));
+        await Assert.That(gate.Activity.Closed).IsTrue();
+        await Assert.That(host.DispatchActivity.AdmissionClosed).IsFalse();
+        // Spend most of the budget in the first stage. A second complete
+        // timeout would not finish during the following remaining window.
+        await Task.Delay(TimeSpan.FromMilliseconds(1800));
+        permit.Dispose();
+        await Until(()=>host.DispatchActivity.AdmissionClosed || drain.IsCompleted);
+        await Assert.That(host.DispatchActivity.AdmissionClosed).IsTrue();
+        await Assert.That(drain.IsCompleted).IsFalse();
+        using var local=await drain.WaitAsync(TimeSpan.FromMilliseconds(2200));
+        await Assert.That(local).IsNull();
+        await Assert.That(gate.Activity.Closed).IsFalse();
+        await Assert.That(host.DispatchActivity.AdmissionClosed).IsFalse();
+        await Assert.That(host.DispatchActivity.HeldResources).IsEqualTo(1L);
+        using var bytes=new MemoryStream();await stream.CopyToAsync(bytes);
+        await Assert.That(Convert.ToHexString(bytes.ToArray())).IsEqualTo("0203");
+    }
+
+    [Test]
+    public async Task Local_Maintenance_Coordinator_Cancel_During_Sdk_Wait_Only_Releases_Original_Tokens()
+    {
+        var gate=new PluginWorkflowMaintenanceGate();
+        using var f=new Fixture(workflow:gate);await using var host=await f.Load();
+        var runtime=new PluginWorkflowRuntime(host);
+        await using var stream=await HoldActualDownload(runtime,"local-d-cancel");
+        using var cancel=new CancellationTokenSource();
+        var draining=PluginLocalMaintenanceCoordinator.TryBeginAsync(host,gate,TimeSpan.FromSeconds(10),cancel.Token);
+        await Until(()=>gate.Activity.Closed && host.DispatchActivity.AdmissionClosed);
+        cancel.Cancel();
+        bool canceled=false;
+        try { using var unexpected=await draining; } catch(OperationCanceledException){canceled=true;}
+        await Assert.That(canceled).IsTrue();
+        await Assert.That(gate.Activity.Closed).IsFalse();
+        await Assert.That(host.DispatchActivity.AdmissionClosed).IsFalse();
+        await Assert.That(host.DispatchActivity.HeldResources).IsEqualTo(1L);
+        await stream.DisposeAsync();
+        using var next=await PluginLocalMaintenanceCoordinator.TryBeginAsync(host,gate,TimeSpan.Zero);
+        await Assert.That(next).IsNotNull();
+    }
+
+    [Test]
+    public async Task Local_Maintenance_Coordinator_Does_Not_Release_Independent_Existing_Drain_Tokens()
+    {
+        var gate=new PluginWorkflowMaintenanceGate();
+        using var f=new Fixture(workflow:gate);await using var host=await f.Load();
+        _=new PluginWorkflowRuntime(host);
+        using(var existing=await host.TryBeginDispatchDrainAsync(TimeSpan.Zero) ?? throw new InvalidOperationException("SDK drain missing"))
+        {
+            await Assert.That(await PluginLocalMaintenanceCoordinator.TryBeginAsync(host,gate,TimeSpan.Zero)).IsNull();
+            await Assert.That(host.DispatchActivity.AdmissionClosed).IsTrue();
+            await Assert.That(gate.Activity.Closed).IsFalse();
+        }
+        using(var existing=await gate.TryBeginDrainAsync(TimeSpan.Zero) ?? throw new InvalidOperationException("Workflow drain missing"))
+        {
+            await Assert.That(await PluginLocalMaintenanceCoordinator.TryBeginAsync(host,gate,TimeSpan.Zero)).IsNull();
+            await Assert.That(gate.Activity.Closed).IsTrue();
+            await Assert.That(host.DispatchActivity.AdmissionClosed).IsFalse();
+        }
+        using var both=await PluginLocalMaintenanceCoordinator.TryBeginAsync(host,gate,TimeSpan.Zero)
+            ?? throw new InvalidOperationException("Composite drain missing");
+        await Assert.That(await PluginLocalMaintenanceCoordinator.TryBeginAsync(host,gate,TimeSpan.Zero)).IsNull();
+        await Assert.That(gate.Activity.Closed && host.DispatchActivity.AdmissionClosed).IsTrue();
+    }
+
+    [Test]
+    public async Task Local_Maintenance_Coordinator_Requires_Exact_Enrolled_Host_And_Rejects_Root_Prototype()
+    {
+        var gate=new PluginWorkflowMaintenanceGate();
+        using var f=new Fixture(workflow:gate);await using var host=await f.Load();
+        await Assert.That(await PluginLocalMaintenanceCoordinator.TryBeginAsync(host,gate,TimeSpan.Zero)).IsNull();
+        _=new PluginWorkflowRuntime(host); // explicit actual gate enrollment
+        await using(var another=new PluginHost(f.Options,new PluginStateStore(f.Options),new PluginSettingsStore(f.Options)))
+        {
+            // Same configured root and even same options object are not
+            // proof of ownership of the originally enrolled Host.
+            await WorkflowDenied(()=>Task.Run(()=>new PluginWorkflowRuntime(another)));
+            await Assert.That(await PluginLocalMaintenanceCoordinator.TryBeginAsync(another,gate,TimeSpan.Zero)).IsNull();
+            await Assert.That(another.DispatchActivity.AdmissionClosed).IsFalse();
+        }
+        await Assert.That(await PluginLocalMaintenanceCoordinator.TryBeginAsync(host,new PluginWorkflowMaintenanceGate(),TimeSpan.Zero)).IsNull();
+        var rootMode=new PluginHostOptions{DataDirectory=f.Options.DataDirectory,RequirePrototypeRootFence=true,PrototypeWorkflowMaintenance=gate};
+        // Synthetic mismatched dependencies intentionally demonstrate the
+        // coordinator's direct root flag denial before any provider loading.
+        await using(var rootHost=new PluginHost(rootMode,new PluginStateStore(f.Options),new PluginSettingsStore(f.Options)))
+        {
+            await Assert.That(await PluginLocalMaintenanceCoordinator.TryBeginAsync(rootHost,gate,TimeSpan.Zero)).IsNull();
+            await Denied(()=>Task.Run(()=>new PluginWorkflowRuntime(rootHost)));
+            await Assert.That(rootHost.DispatchActivity.AdmissionClosed).IsFalse();
+        }
+        await Assert.That(gate.Activity.Closed || host.DispatchActivity.AdmissionClosed).IsFalse();
+        var original=f.Options.DataDirectory;
+        f.Options.DataDirectory=Path.Combine(f.Root,"changed-root");
+        try { await Assert.That(await PluginLocalMaintenanceCoordinator.TryBeginAsync(host,gate,TimeSpan.Zero)).IsNull(); }
+        finally { f.Options.DataDirectory=original; }
+        using var accepted=await PluginLocalMaintenanceCoordinator.TryBeginAsync(host,gate,TimeSpan.Zero);
+        await Assert.That(accepted).IsNotNull();
+    }
+
+    private sealed class LocalFailedClose : MemoryStream
+    {
+        public int Attempts;
+        public override ValueTask DisposeAsync()
+        { Interlocked.Increment(ref Attempts);return ValueTask.FromException(new IOException("synthetic uncertain SDK disposal")); }
+    }
+
+    [Test]
+    public async Task Local_Maintenance_Coordinator_Leaves_Sdk_Unknown_Resource_Count_And_Rejects_Future_Drains()
+    {
+        var gate=new PluginWorkflowMaintenanceGate();
+        using var f=new Fixture(workflow:gate);await using var host=await f.Load();
+        _=new PluginWorkflowRuntime(host);
+        var descriptor=host.Find("sample.offline-capabilities")!;
+        var inner=new LocalFailedClose();
+        await using var held=await host.DispatchWithLifetimeAsync(descriptor,call=>Task.FromResult(call.RetainStream(inner)),default);
+        var attempt=PluginLocalMaintenanceCoordinator.TryBeginAsync(host,gate,TimeSpan.FromSeconds(10));
+        await Until(()=>gate.Activity.Closed && host.DispatchActivity.AdmissionClosed);
+        await Assert.ThrowsAsync<IOException>(async()=>await held.DisposeAsync());
+        await Assert.That(await attempt).IsNull();
+        await Assert.That(host.DispatchActivity.HeldResources).IsEqualTo(1L);
+        await Assert.That(host.DispatchActivity.DisposalUncertain).IsTrue();
+        await Assert.That(gate.Activity.Closed).IsFalse();
+        await held.DisposeAsync(); // duplicate close may never erase uncertain count
+        await Assert.That(inner.Attempts).IsEqualTo(1);
+        await Assert.That(await PluginLocalMaintenanceCoordinator.TryBeginAsync(host,gate,TimeSpan.Zero)).IsNull();
+        await Assert.That(host.DispatchActivity.HeldResources).IsEqualTo(1L);
+    }
+
+    [Test]
+    public async Task Local_Maintenance_Coordinator_Leaves_Workflow_Journal_Fault_Closed()
+    {
+        var gate=new PluginWorkflowMaintenanceGate();
+        using var f=new Fixture(workflow:gate);await using var host=await f.Load();
+        var runtime=new PluginWorkflowRuntime(host);var clock=new Clock();
+        var e=FixtureEvent("local-d-journal-collision",clock);
+        var key=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(e.EventId)));
+        var collision=Path.Combine(f.Options.DataDirectory,"workflow-journal","events",key+".json");
+        Directory.CreateDirectory(collision);
+        await WorkflowDenied(()=>Task.Run(()=>runtime.RecordEvent(e)));
+        await Assert.That(gate.Activity.JournalUncertain).IsTrue();
+        await Assert.That(await PluginLocalMaintenanceCoordinator.TryBeginAsync(host,gate,TimeSpan.Zero)).IsNull();
+        await Assert.That(gate.Activity.Closed).IsTrue();
+        await Assert.That(host.DispatchActivity.AdmissionClosed).IsFalse();
+        await Assert.That(Directory.Exists(collision)).IsTrue();
+    }
+
+    private sealed class RecordingLocalRelease(Action action) : IDisposable
+    { public void Dispose() => action(); }
+
+    [Test]
+    public async Task Local_Maintenance_Coordinator_Lease_Releases_In_Reverse_And_Does_Not_Guess_Thaw_On_Error()
+    {
+        var order=new List<string>();
+        using(var lease=new PluginLocalMaintenanceLease(new RecordingLocalRelease(()=>order.Add("sdk")),new RecordingLocalRelease(()=>order.Add("workflow"))))
+        { lease.Dispose();lease.Dispose(); }
+        await Assert.That(string.Join(",",order)).IsEqualTo("sdk,workflow");
+        order.Clear();
+        using(var lease=new PluginLocalMaintenanceLease(new RecordingLocalRelease(()=>{order.Add("sdk");throw new IOException("synthetic release failure");}),new RecordingLocalRelease(()=>order.Add("workflow"))))
+        {
+            bool fail=false;try{lease.Dispose();}catch(IOException){fail=true;}
+            await Assert.That(fail).IsTrue();lease.Dispose();
+        }
+        // An uncertain SDK release must never reopen workflow behind it.
+        await Assert.That(string.Join(",",order)).IsEqualTo("sdk");
+    }
 }

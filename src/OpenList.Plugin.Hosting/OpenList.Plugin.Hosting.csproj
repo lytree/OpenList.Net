@@ -24,5 +24,6 @@
   <ItemGroup>
     <InternalsVisibleTo Include="OpenList.Tests" />
     <InternalsVisibleTo Include="OpenList.Plugin.RootFenceProbe" />
+    <InternalsVisibleTo Include="OpenList.Plugin.LocalMaintenanceProbe" />
   </ItemGroup>
 </Project>
