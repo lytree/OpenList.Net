@@ -78,7 +78,7 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
         long itemId, User user, string? providerName = null, long? fileId = null, CancellationToken ct = default)
     {
         var item = await _db.MediaItems.FirstOrDefaultAsync(i => i.Id == itemId, ct);
-        if (item is null) return Resp<MediaItem>.Fail("item not found", RespCodes.NotFound);
+        if (item is null || !DirectoryWork.IsDirectory(item)) return Resp<MediaItem>.Fail("item not found", RespCodes.NotFound);
         if (!_libraries.CanSeeItem(user, item)) return Resp<MediaItem>.Fail("permission denied", 403);
 
         var library = await _db.MediaLibraries.AsNoTracking().FirstOrDefaultAsync(l => l.Id == item.LibraryId, ct);
@@ -372,6 +372,7 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
         bool overwrite,
         CancellationToken ct)
     {
+        if(!DirectoryWork.IsDirectory(item))return new ScrapeOutcome(ScrapeOutcomeKind.Skipped, "directory-origin metadata required");
         using var primaryLease = MediaLibraryLease.TryAcquire(db, item.LibraryId);
         if (primaryLease == null || await PrimaryMetadataService.OwnedByPrimaryPipelineAsync(db, item.Id, ct))
             return new ScrapeOutcome(ScrapeOutcomeKind.PrimaryManaged, "primary_metadata_managed");
@@ -400,7 +401,7 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
         else
         {
             // 混合库：只按自定义刮削规则路由；未命中规则或命中 none 规则时不刮削（不改状态、不发请求）。
-            var rule = MixedScrapeRules.Match(library.ScrapeRules, library.Path, item.DirectoryPath, file?.Path);
+            var rule = MixedScrapeRules.Match(library.ScrapeRules, library.Path, DirectoryWork.Require(item).Path, file?.Path);
             if (!MixedScrapeRules.IsScrapingRule(rule))
             {
                 return new ScrapeOutcome(ScrapeOutcomeKind.Skipped, rule is null
@@ -543,7 +544,7 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
             : MediaNaming.ExtractCode(file.Path[(file.Path.LastIndexOf('/') + 1)..]);
         return fromFile
             ?? item.Code
-            ?? MediaNaming.ExtractCode(item.DirectoryPath)
+            ?? MediaNaming.ExtractCode(DirectoryWork.Require(item).Path)
             ?? MediaNaming.ExtractCode(item.Title);
     }
 
@@ -559,7 +560,8 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
             hints.Add(file.Path[(file.Path.LastIndexOf('/') + 1)..]);
             hints.Add(file.Path);
         }
-        if (!string.IsNullOrWhiteSpace(item.DirectoryPath)) hints.Add(item.DirectoryPath);
+        var directory=DirectoryWork.Require(item).Path;
+        if (!string.IsNullOrWhiteSpace(directory)) hints.Add(directory);
         if (!string.IsNullOrWhiteSpace(item.Title)) hints.Add(item.Title);
         return hints;
     }
@@ -601,7 +603,7 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
     public async Task<Resp<MediaItem>> MatchItemAsync(long itemId, string providerId, User user, CancellationToken ct = default)
     {
         var item = await _db.MediaItems.FirstOrDefaultAsync(i => i.Id == itemId, ct);
-        if (item is null) return Resp<MediaItem>.Fail("item not found", RespCodes.NotFound);
+        if (item is null || !DirectoryWork.IsDirectory(item)) return Resp<MediaItem>.Fail("item not found", RespCodes.NotFound);
         if (!_libraries.CanSeeItem(user, item)) return Resp<MediaItem>.Fail("permission denied", 403);
         if (string.IsNullOrWhiteSpace(providerId)) return Resp<MediaItem>.Fail("provider id is required", RespCodes.BadRequest);
         using var primaryLease = MediaLibraryLease.TryAcquire(_db, item.LibraryId);
@@ -627,7 +629,7 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
     {
         if (!user.IsAdmin()) return Resp<MediaItem>.Fail("permission denied", 403);
         var item = await _db.MediaItems.FirstOrDefaultAsync(i => i.Id == itemId, ct);
-        if (item is null) return Resp<MediaItem>.Fail("item not found", RespCodes.NotFound);
+        if (item is null || !DirectoryWork.IsDirectory(item)) return Resp<MediaItem>.Fail("item not found", RespCodes.NotFound);
         if (!await _libraries.CanSeeItemAsync(user, item, ct))
             return Resp<MediaItem>.Fail("item not found", RespCodes.NotFound);
         using var primaryLease = MediaLibraryLease.TryAcquire(_db, item.LibraryId);
@@ -764,7 +766,7 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
                             token.ThrowIfCancellationRequested();
                             cursor = candidate.Id;
                             // 混合库只把命中可刮削规则的条目放进本批；未命中 / none 规则保持原样，不占批次名额。
-                            if (isMixed && !IsMixedScrapeTarget(library, candidate.DirectoryPath)) continue;
+                            if (!DirectoryWork.IsDirectory(candidate) || isMixed && !IsMixedScrapeTarget(library, DirectoryWork.Require(candidate).Path)) continue;
                             if (db.Entry(candidate).State == EntityState.Detached) db.Attach(candidate);
                             yield return candidate;
                             if (--remaining == 0) yield break;
@@ -1008,6 +1010,7 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
         OpenListDbContext db, IFileSystemService fs, IMetadataProvider provider, TimeProvider time,
         MediaItem item, MediaMetadata meta, bool overwrite, double? confidence, CancellationToken ct)
     {
+        _ = DirectoryWork.Require(item); // before applying any legacy metadata or local sidecar writes
         bool Missing(string? s) => string.IsNullOrWhiteSpace(s);
 
         // 字段所有权：人工 > nfo > provider。低优先级来源不得改写高优先级来源写下的字段，
@@ -1191,7 +1194,7 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
     /// <summary>条目对应的目录（若条目键是库根散文件，则取其所在目录）。</summary>
     private static string NfoDirectory(MediaItem item)
     {
-        var dir = item.DirectoryPath;
+        var dir = DirectoryWork.Require(item).Path;
         var ext = Path.GetExtension(dir);
         if (!string.IsNullOrEmpty(ext) && VideoExtensions.Contains(ext))
             return dir[..dir.LastIndexOf('/')];
@@ -1201,7 +1204,7 @@ public sealed partial class MediaMetadataService : IMediaMetadataService
     /// <summary>NFO 文件名：使用条目目录名（Jellyfin/Kodi 均识别 &lt;目录名&gt;.nfo）；散文件用文件名。</summary>
     private static string NfoFileName(MediaItem item)
     {
-        var dir = item.DirectoryPath;
+        var dir = DirectoryWork.Require(item).Path;
         var ext = Path.GetExtension(dir);
         var name = !string.IsNullOrEmpty(ext) && VideoExtensions.Contains(ext)
             ? Path.GetFileNameWithoutExtension(dir)

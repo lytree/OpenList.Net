@@ -169,7 +169,7 @@ internal static partial class MediaBridgeEndpoints
         OpenListDbContext db, MountService mount,long libraryId, long itemId, string sourcePath, CancellationToken ct)
     {
         if (!roots.OwnsForMutation(libraryId, sourcePath)) return false;
-        var directory = await db.MediaItems.IgnoreQueryFilters().AsNoTracking()
+        var directory = await DirectoryWork.Query(db.MediaItems.IgnoreQueryFilters().AsNoTracking())
             .Where(i => i.Id == itemId && i.LibraryId == libraryId).Select(i => i.DirectoryPath).SingleOrDefaultAsync(ct);
         if (directory == null || !roots.OwnsForMutation(libraryId, directory)) return false;
         var paths = await db.MediaFiles.IgnoreQueryFilters().AsNoTracking()
@@ -324,6 +324,7 @@ internal static partial class MediaBridgeEndpoints
         if (old != null && accepted.Length == 1)
         {
             var item = await db.MediaItems.SingleAsync(i => i.Id == old.ItemId && i.LibraryId == id, ct);
+            if(!DirectoryWork.IsDirectory(item))return Resp<object>.Fail("directory conflict",409);
             var series = new SeriesFolders(lib.Path, lib.SeriesFoldersJson);
             var dir = series.Resolve(accepted[0].Path);
             if (!roots.OwnsForMutation(id, dir))

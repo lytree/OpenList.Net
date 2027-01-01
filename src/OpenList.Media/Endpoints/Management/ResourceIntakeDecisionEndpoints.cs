@@ -72,7 +72,7 @@ internal static partial class ResourceGraphManagementEndpoints
         if(input.ItemId.HasValue)
         {
             item=await db.MediaItems.IgnoreQueryFilters().AsNoTracking().SingleOrDefaultAsync(x=>x.Id==input.ItemId.Value&&x.LibraryId==id,ct);
-            if(item==null||item.AdditionalReadOnly||item.Folded||o.ItemId.HasValue&&o.ItemId!=item.Id)return null;
+            if(item==null||!DirectoryWork.IsDirectory(item)||item.AdditionalReadOnly||item.Folded||o.ItemId.HasValue&&o.ItemId!=item.Id)return null;
             ownership=await db.Set<MediaWorkOwnership>().AsNoTracking().SingleOrDefaultAsync(x=>x.ItemId==item.Id,ct);
             if(ownership!=null&&(ownership.Archived||ownership.PrimaryLibraryId!=id||!await db.Set<MediaLibraryItemLink>().AnyAsync(x=>x.ItemId==item.Id&&x.LibraryId==id&&x.Status=="included",ct)))return null;
             if(input.UnitId.HasValue)
@@ -82,7 +82,10 @@ internal static partial class ResourceGraphManagementEndpoints
             }
         }
         else if(o.ItemId.HasValue||o.FileId.HasValue)return null;
-        var directory=item?.DirectoryPath??o.Path[..o.Path.LastIndexOf('/')];
+        // Only a genuinely new directory work derives its directory from the observed file.
+        // An existing unsupported origin must never fall through to this creation rule.
+        var directory=DirectoryWork.IntakeDirectory(item,o.Path);
+        if(directory==null)return null;
         var type=item?.Type??input.Type!.Value;
         if(type==MediaLibraryType.Mixed||library.Type!=MediaLibraryType.Mixed&&library.Type!=type)return null;
         var roots=await MediaActiveRootResolver.CaptureAsync(db,ct);
@@ -124,7 +127,7 @@ internal static partial class ResourceGraphManagementEndpoints
         var ct=http.RequestAborted;
         var source=await DecisionSourceAsync(id,queueId,db,mount,ct);
         if(source==null)return Fail("resource_intake_candidate_changed");
-        var query=db.MediaItems.AsNoTracking().Where(x=>x.LibraryId==id&&x.SourceRootDraftId==null&&!x.Folded&&x.Id>(after??0));
+        var query=DirectoryWork.Query(db.MediaItems.AsNoTracking()).Where(x=>x.LibraryId==id&&x.SourceRootDraftId==null&&!x.Folded&&x.Id>(after??0));
         if(source.Observation.ItemId.HasValue)query=query.Where(x=>x.Id==source.Observation.ItemId.Value);
         if(!string.IsNullOrWhiteSpace(title))query=query.Where(x=>x.Title.Contains(title));
         var rows=await query.OrderBy(x=>x.Id).Take(21).ToArrayAsync(ct);
@@ -132,6 +135,7 @@ internal static partial class ResourceGraphManagementEndpoints
         var activeRoots=await MediaActiveRootResolver.CaptureAsync(db,ct);
         foreach(var item in rows.Take(20))
         {
+            if(!DirectoryWork.IsDirectory(item))continue;
             var owner=await db.Set<MediaWorkOwnership>().AsNoTracking().SingleOrDefaultAsync(x=>x.ItemId==item.Id,ct);
             if(owner!=null&&(owner.Archived||owner.PrimaryLibraryId!=id)||!IntakePathValid(item.DirectoryPath)||!activeRoots.OwnsForMutation(id,item.DirectoryPath)||!IntakeLocal(mount,item.DirectoryPath)||!mount.Root.DirectoryExists(new UPath(item.DirectoryPath))||await MediaRootReservations.OverlapsAsync(db,item.DirectoryPath,ct,mount))continue;
             var units=await db.Set<MediaPlaybackUnit>().AsNoTracking().Where(x=>x.ItemId==item.Id).OrderBy(x=>x.Id).Take(101).ToArrayAsync(ct);
@@ -213,6 +217,7 @@ internal static partial class ResourceGraphManagementEndpoints
                     var now=clock.GetUtcNow(); var o=source.Observation;
                     var item=target.ItemId.HasValue?await db.MediaItems.IgnoreQueryFilters().SingleAsync(x=>x.Id==target.ItemId.Value,ct):
                         new MediaItem {LibraryId=id,DirectoryPath=target.Directory,Title=target.Title,Type=target.Type,Revision=1,Status=MediaItemStatus.Pending,CreatedAt=now,UpdatedAt=now};
+                    if(!DirectoryWork.IsDirectory(item)||DirectoryWork.Require(item).Path!=target.Directory)return Fail("resource_intake_candidate_changed");
                     if(!target.ItemId.HasValue){db.Add(item);await db.SaveChangesAsync(ct);}
                     var file=o.FileId.HasValue?await db.MediaFiles.IgnoreQueryFilters().SingleAsync(x=>x.Id==o.FileId.Value,ct):
                         new MediaFile {ItemId=item.Id,Path=o.Path,Size=o.Size,Revision=1,Availability=MediaAvailability.Available,CreatedAt=now};

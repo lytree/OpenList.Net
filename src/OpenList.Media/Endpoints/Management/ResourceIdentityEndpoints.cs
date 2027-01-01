@@ -97,7 +97,7 @@ internal static partial class ResourceGraphManagementEndpoints
         var item=await db.MediaItems.IgnoreQueryFilters().AsNoTracking().SingleOrDefaultAsync(x=>x.Id==id,ct);
         var file=await db.MediaFiles.IgnoreQueryFilters().AsNoTracking().SingleOrDefaultAsync(x=>x.Id==input.FileId&&x.ItemId==id,ct);
         var link=await db.Set<MediaFileResourceLink>().AsNoTracking().SingleOrDefaultAsync(x=>x.FileId==input.FileId&&x.ItemId==id,ct);
-        if(item==null||file==null||link==null||item.AdditionalReadOnly||item.Folded||file.SourceRootDraftId!=null||
+        if(item==null||!DirectoryWork.IsDirectory(item)||file==null||link==null||item.AdditionalReadOnly||item.Folded||file.SourceRootDraftId!=null||
             await db.MediaSuppressions.AnyAsync(x=>x.FileId==file.Id,ct))return null;
         var owner=await db.Set<MediaWorkOwnership>().AsNoTracking().SingleOrDefaultAsync(x=>x.ItemId==id,ct);
         var resource=await db.Set<ResourceCatalogEntry>().AsNoTracking().SingleOrDefaultAsync(x=>x.Id==link.ResourceId,ct);

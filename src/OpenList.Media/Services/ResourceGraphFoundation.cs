@@ -159,7 +159,7 @@ internal sealed class ResourceGraphFoundation(OpenListDbContext db)
         var obs = confirmation.Observation;
         Require(item.Revision == confirmation.ExpectedItemRevision && file.Revision == confirmation.ExpectedFileRevision &&
             item.LibraryId == confirmation.PrimaryLibraryId && file.ItemId == item.Id, "legacy item/file revision or ownership changed");
-        Require(item.SourceRootDraftId == null && file.SourceRootDraftId == null &&
+        Require(DirectoryWork.IsDirectory(item) && item.SourceRootDraftId == null && file.SourceRootDraftId == null &&
             file.Availability == MediaAvailability.Available && file.Path == obs.Path && file.Size == obs.Size &&
             obs.Size >= 0 && Canonical(obs.Path) && obs.Path != "/", "legacy source observation is not current primary evidence");
         var library = await db.MediaLibraries.AsNoTracking().SingleAsync(x => x.Id == item.LibraryId, ct);
@@ -258,7 +258,7 @@ internal sealed class ResourceGraphFoundation(OpenListDbContext db)
         var work = await db.Set<MediaWorkOwnership>().SingleAsync(x => x.ItemId == confirmation.ItemId, ct);
         Require(!work.Archived && work.PrimaryLibraryId.HasValue && work.Revision == confirmation.ExpectedOwnershipRevision &&
             work.PrimaryLibraryId != confirmation.LibraryId, "shadow ownership changed");
-        Require(await db.MediaItems.IgnoreQueryFilters().AnyAsync(x => x.Id == work.ItemId && x.LibraryId == work.PrimaryLibraryId &&
+        Require(await DirectoryWork.Query(db.MediaItems.IgnoreQueryFilters()).AnyAsync(x => x.Id == work.ItemId && x.LibraryId == work.PrimaryLibraryId &&
             x.SourceRootDraftId == null, ct) && await db.MediaLibraries.AnyAsync(x => x.Id == confirmation.LibraryId, ct),
             "legacy work or target library unavailable");
         Require(await db.Set<MediaLibraryItemLink>().AnyAsync(x => x.ItemId == work.ItemId && x.LibraryId == work.PrimaryLibraryId && x.Status == "included", ct), "primary membership no longer current");

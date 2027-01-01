@@ -32,7 +32,7 @@ internal static partial class ResourceGraphManagementEndpoints
     private static async Task<DirectoryIdentitySnapshot?> CaptureDirectoryIdentityAsync(long id,string newDirectory,OpenListDbContext db,MountService mount,CancellationToken ct)
     {
         var item=await db.MediaItems.IgnoreQueryFilters().AsNoTracking().SingleOrDefaultAsync(x=>x.Id==id,ct);
-        if(item==null||item.AdditionalReadOnly||item.Folded||!IntakePathValid(item.DirectoryPath)||!IntakePathValid(newDirectory))return null;
+        if(item==null||!DirectoryWork.IsDirectory(item)||item.AdditionalReadOnly||item.Folded||!IntakePathValid(item.DirectoryPath)||!IntakePathValid(newDirectory))return null;
         var ctx=await CaptureIntakeContextAsync(item.LibraryId,null,db,mount,ct);if(ctx==null)return null;
         if(item.DirectoryPath.Equals(ctx.Target.Root,StringComparison.OrdinalIgnoreCase)||newDirectory.Equals(ctx.Target.Root,StringComparison.OrdinalIgnoreCase)||
             MediaActiveRootResolver.ContainsIgnoringCase(item.DirectoryPath,newDirectory)||MediaActiveRootResolver.ContainsIgnoringCase(newDirectory,item.DirectoryPath)||

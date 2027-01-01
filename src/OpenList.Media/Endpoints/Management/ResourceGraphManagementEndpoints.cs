@@ -72,7 +72,7 @@ internal static partial class ResourceGraphManagementEndpoints
         var auth = await ContentPlaybackGrantEndpoints.AuthenticatedAsync(http, db);
         if (auth == null || auth.Value.Actor.Id <= 0) return Fail("resource_graph_unauthorized", 403);
         var item = await db.MediaItems.IgnoreQueryFilters().AsNoTracking().SingleOrDefaultAsync(x => x.Id == id, ct);
-        if (item == null) return Fail("resource_graph_not_found", 404);
+        if (item == null || !DirectoryWork.IsDirectory(item)) return Fail("resource_graph_not_found", 404);
         if (item.AdditionalReadOnly || await ProtectedAsync(db, item.LibraryId, ct))
             return Success(new { itemId = id, enabled = false, reason = "resource_graph_protected", visibility = "shadow_only" });
         var library = await db.MediaLibraries.AsNoTracking().SingleOrDefaultAsync(x => x.Id == item.LibraryId, ct);
@@ -141,7 +141,7 @@ internal static partial class ResourceGraphManagementEndpoints
     {
         var item = await db.MediaItems.IgnoreQueryFilters().AsNoTracking().SingleOrDefaultAsync(x => x.Id == itemId, ct);
         var file = await db.MediaFiles.IgnoreQueryFilters().AsNoTracking().SingleOrDefaultAsync(x => x.Id == fileId && x.ItemId == itemId, ct);
-        if (item == null || file == null || item.AdditionalReadOnly || file.SourceRootDraftId != null ||
+        if (item == null || !DirectoryWork.IsDirectory(item) || file == null || item.AdditionalReadOnly || file.SourceRootDraftId != null ||
             file.Availability != MediaAvailability.Available || file.Size <= 0 ||
             !MediaScanRootPlan.IsCanonicalPath(file.Path) || await PluginLandingQuarantine.BlocksPathAsync(db,mount,file.Path,ct) || await ProtectedAsync(db, item.LibraryId, ct) ||
             await db.MediaSuppressions.AsNoTracking().AnyAsync(x => x.FileId == file.Id, ct))
@@ -150,7 +150,7 @@ internal static partial class ResourceGraphManagementEndpoints
         if (library == null) return null;
         var ownership = await MediaActiveRootResolver.CaptureAsync(db, ct);
         if (!ownership.OwnsForMutation(library.Id, file.Path) ||
-            !ownership.OwnsForMutation(library.Id, item.DirectoryPath) ||
+            !ownership.OwnsForMutation(library.Id, DirectoryWork.Require(item).Path) ||
             !MediaLibraryFilter.Create(library.IncludeRegexes, library.ExcludeRegexes, library.Path).IsIncluded(file.Path)) return null;
         var catalog = await MediaRootMountCatalog.LoadAsync(db, ct);
         if (catalog.DisabledBoundary(file.Path) != null ||
@@ -256,7 +256,7 @@ internal static partial class ResourceGraphManagementEndpoints
             if (await graph.ReplayApiReceiptAsync<AssociationResult>(input.RequestId, auth.Value.Actor.Id, binding, ct) is { } replay)
             {
                 var replayItem = await db.MediaItems.IgnoreQueryFilters().AsNoTracking().SingleOrDefaultAsync(x => x.Id == replay.ItemId, ct);
-                if (replayItem == null || replayItem.AdditionalReadOnly || await ProtectedAsync(db, replayItem.LibraryId, ct) ||
+                if (replayItem == null || !DirectoryWork.IsDirectory(replayItem) || replayItem.AdditionalReadOnly || await ProtectedAsync(db, replayItem.LibraryId, ct) ||
                     await db.MediaSuppressions.AsNoTracking().AnyAsync(x => x.FileId == replay.FileId, ct))
                     return Fail("resource_graph_receipt_review_required");
                 return Success(replay);

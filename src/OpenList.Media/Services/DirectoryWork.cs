@@ -21,6 +21,15 @@ internal sealed class DirectoryWork
     public static bool IsDirectory(MediaItem item) =>
         item.WorkOrigin == MediaWorkOrigin.Directory && item.DirectoryPath is not null;
 
+    // Only a new directory work may derive its directory from a real observation.
+    // This helper does not validate or authorize that path; the caller still must.
+    public static string? IntakeDirectory(MediaItem? existing, string observedFilePath)
+    {
+        if (existing is not null) return IsDirectory(existing) ? Require(existing).Path : null;
+        var slash = observedFilePath.LastIndexOf('/');
+        return slash < 0 ? null : observedFilePath[..slash];
+    }
+
     public static DirectoryWork Require(MediaItem item)
     {
         var path = item.DirectoryPath;

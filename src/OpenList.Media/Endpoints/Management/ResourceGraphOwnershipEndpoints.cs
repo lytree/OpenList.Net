@@ -27,7 +27,7 @@ internal static partial class ResourceGraphManagementEndpoints
     {
         var item = await db.MediaItems.IgnoreQueryFilters().AsNoTracking().SingleOrDefaultAsync(x => x.Id == id, ct);
         var work = await db.Set<MediaWorkOwnership>().AsNoTracking().SingleOrDefaultAsync(x => x.ItemId == id, ct);
-        if (item == null || item.AdditionalReadOnly || item.SourceRootDraftId != null ||
+        if (item == null || !DirectoryWork.IsDirectory(item) || item.AdditionalReadOnly || item.SourceRootDraftId != null ||
             work == null || work.Archived || work.PrimaryLibraryId is not long primary ||
             await ProtectedAsync(db, item.LibraryId, ct) || await ProtectedAsync(db, primary, ct)) return null;
         return await db.Set<MediaLibraryItemLink>().AsNoTracking().AnyAsync(x => x.ItemId == id &&

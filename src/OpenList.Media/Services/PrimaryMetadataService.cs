@@ -39,7 +39,7 @@ internal sealed class PrimaryMetadataService(OpenListDbContext db, TimeProvider 
     // The set query is shared with paginated receipt browsing. Keep ordinary global query
     // filters; do not use a receipt or historical target as evidence of current eligibility.
     internal static IQueryable<MediaItem> EligibleItems(OpenListDbContext db) =>
-        from item in db.MediaItems.AsNoTracking()
+        from item in DirectoryWork.Query(db.MediaItems.AsNoTracking())
         join owner in db.Set<MediaWorkOwnership>() on item.Id equals owner.ItemId
         where item.SourceRootDraftId == null && !owner.Archived && owner.PrimaryLibraryId.HasValue
         where db.Set<MediaLibraryItemLink>().Any(x => x.ItemId == item.Id &&
@@ -56,7 +56,7 @@ internal sealed class PrimaryMetadataService(OpenListDbContext db, TimeProvider 
     {
         var item = await EligibleItems(db).SingleOrDefaultAsync(x => x.Id == id, ct);
         var owner = await db.Set<MediaWorkOwnership>().AsNoTracking().SingleOrDefaultAsync(x => x.ItemId == id, ct);
-        if (item == null || item.AdditionalReadOnly || owner is not { Archived: false, PrimaryLibraryId: long library })
+        if (item == null || !DirectoryWork.IsDirectory(item) || item.AdditionalReadOnly || owner is not { Archived: false, PrimaryLibraryId: long library })
             return null;
         if (!await db.Set<MediaLibraryItemLink>().AnyAsync(x => x.ItemId == id && x.LibraryId == library && x.Status == "included", ct))
             return null;
