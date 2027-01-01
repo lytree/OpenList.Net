@@ -277,3 +277,9 @@ Windows Release 0 错误；真实管理员随机 Kestrel / Edge 组3/3、资源�
 - 合并事件列表串行化及真实分页回归 `f4e4a6f` 后，Windows 完整 ResourceGraphManagementApiTests 21/21、0 失败/跳过，2m39s；真实事件 Edge 37/37（8 图，`openlist-admission-event-review-edge-sAEh1H/result.json` success=true）、reader ACL Edge 28/28（6 图，`openlist-reader-grants-ui-FEUDCK/result.json` success=true）。初次 aa27192 的唯一事件分页 GET 超时已由真实综合复测解除；此前 158 模型/SDK + 14 候选 + 5 业务 + 9 主管保持同一后端，与本次 Graph21 共 207 个不同 Windows 合同最终全部通过。初次 TimeOut 保留上文，不当成一次通过。
 - 112 个前端测试文件 741/741（较初次新增2条），TypeScript、production build 均通过。合成真实 Edge 共七组195项最终通过、40张截图（重复 reader ACL 取新证据），此前未变六组和本次新事件分页断言合计；不等同真实生产/外部服务测试。`git diff aa27192..6bc62ae -- src tests` 为空，后端精确一致，沿用上述 Linux 125/125（真实 PG11、其它114）证据，未重复运行 Linux。
 - 专用候选仍非媒体作品和可播放对象，永久 claim 未释放；历史 raw VFS 权限边界仍待证实，真实作品/媒体链接必须先具备永久消费隔离和明确授权。资源事件只具备显式非执行人工审核，未知历史 ACL/资源主体不得伪造，未开放实际 proposal/dispatch。SDK单进程 drain 非全域冻结；插件备份诊断/预检非可恢复备份。未改原仓库/正式服务/真实媒体/外部供应商，全部正式门保持关闭，未推送或发版。
+
+### 候选永久消费隔离 A：主根旧文件字节共享 scope（仍不开放作品链接）
+
+- [永久消费隔离审计](plugin-resource-consumer-fence.md)：在既有媒体字节读取 scope 中追加有效 claim、isolated resource/pending candidate，以及不可变 admission location history 对原始路径和同 ResourceID 当前路径的永久锁。闭门 fallback 同样执行；精确路径及可证 Local alias 不读，非法/损坏已识别 claim/超限快照失败关闭。只读门不给新 ACL、不创建/修改 MediaItem 或 MediaFile、不解除 claim，也不变更旧 raw VFS 权限。
+- Windows 第一实现实际候选 API 14/14；追加 current ResourceID 路径和实际旧读端断言后的 Release 增量0错13既有警告，RootReadScope 1/1、ResourceGraphManagementApiTests21/21，单独真实旧 direct 1/1：隔离路径/alias GET+HEAD 404、不出文件ID、playback resolve 拒绝，正常相邻文件由既有真实关联 API 唯一关联且返回4/5/6字节；原已存在的历史索引拒绝测试未新建额外旧绕过记录。第二轮候选全量第一次因Windows重连进程退出-1、无结果，正在重新执行最终全类，不宣称本轮14/14。
+- 尚未证实全部旧索引 EF、书签/状态/下载、HLS/cache/mpv设备票据、损坏 marker 的精确 key、不依赖路径的 NTFS FileId/hardlink、同库租约竞态及 raw VFS 权限边界。保持正式作品关联及实际转存关闭；后续须继续逐路径读取 gate、明确手动 promotion 证据及长期保护，不凭路径/普通ACL猜测资源身份。

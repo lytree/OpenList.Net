@@ -41,6 +41,33 @@ internal static class PluginLandingQuarantine
         catch(Exception ex)when(ex is JsonException or ArgumentException or NullReferenceException){return null;}
         return paths.ToArray();
     }
+    // Reads do not depend on an experimental consumer flag. Keep the durable claim,
+    // isolated resource row and immutable admission history as independent fences.
+    // A malformed/over-limit snapshot, or missing local mapping, cannot authorize bytes.
+    internal static async Task<string[]?> CaptureReadPathsAsync(OpenListDbContext db,CancellationToken ct)
+    {
+        var claims=await ClaimsAsync(db,ct);
+        if(claims==null)return null;
+        var isolated=await db.Set<ResourceCatalogEntry>().AsNoTracking().Where(r=>r.Availability=="isolated_candidate" ||
+            db.Set<ResourceDiscoveryCandidate>().Any(c=>c.ResourceId==r.Id&&c.Status=="isolated_pending") ||
+            db.Set<ResourceLocationHistory>().Any(h=>h.ResourceId==r.Id&&h.Result=="plugin-candidate-admitted"))
+            .Select(r=>r.CurrentPath).Take(10001).ToArrayAsync(ct);
+        var admitted=await db.Set<ResourceLocationHistory>().AsNoTracking().Where(h=>h.Result=="plugin-candidate-admitted")
+            .Select(h=>h.CurrentPath).Take(10001).ToArrayAsync(ct);
+        if(isolated.Length>10000||admitted.Length>10000)return null;
+        var paths=claims.Concat(isolated).Concat(admitted).Distinct(StringComparer.OrdinalIgnoreCase).Take(10001).ToArray();
+        return paths.Length>10000||paths.Any(p=>string.IsNullOrWhiteSpace(p)||!MediaScanRootPlan.IsCanonicalPath(p))?null:paths;
+    }
+
+    internal static bool AllowsReadPath(string[]? paths,MountService? mount,string path)
+    {
+        if(paths==null||!MediaScanRootPlan.IsCanonicalPath(path))return false;
+        if(paths.Length==0)return true;
+        // A non-present mount cannot prove aliases are disjoint. Exact virtual overlap
+        // is independent of provider, casing and currently active mount configuration.
+        return mount!=null&&!paths.Any(p=>MediaRootReservations.Overlaps(p,path))&&
+            !MediaRootReservations.LocalOverlap(mount,path,paths);
+    }
     internal static async Task<bool> BlocksPathAsync(OpenListDbContext db,MountService mount,string path,CancellationToken ct)
     {
         if(!MediaScanRootPlan.IsCanonicalPath(path))return true;

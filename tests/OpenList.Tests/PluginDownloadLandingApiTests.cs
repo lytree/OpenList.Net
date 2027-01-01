@@ -307,6 +307,11 @@ public sealed class PluginDownloadLandingApiTests
                             var resource=await db.Set<ResourceCatalogEntry>().SingleAsync();var candidate=await db.Set<ResourceDiscoveryCandidate>().SingleAsync();
                             await Assert.That(resource.Id).IsEqualTo(recordedResource);await Assert.That(resource.Availability).IsEqualTo("isolated_candidate");
                             await Assert.That(resource.CurrentPath).IsEqualTo("/test/landing/fixture.mp4");await Assert.That(resource.Size).IsEqualTo((long)bytes.Length);
+                            var readMount=scope.ServiceProvider.GetRequiredService<OpenList.Infrastructure.Services.MountService>();
+                            var originalFence=await MediaRootReadScope.CaptureAsync(db,readMount,default);
+                            await Assert.That(originalFence.AllowsFile(resource.CurrentPath)).IsFalse();
+                            var noAliasProof=await MediaRootReadScope.CaptureAsync(db,null,default);
+                            await Assert.That(noAliasProof.AllowsFile(resource.CurrentPath)).IsFalse();
                             await Assert.That(candidate.Status).IsEqualTo("isolated_pending");await Assert.That(candidate.ResourceId).IsEqualTo(recordedResource);
                             await Assert.That(await db.Set<ResourceNativeIdentity>().CountAsync()).IsEqualTo(1);await Assert.That(await db.Set<ResourceLocationHistory>().CountAsync()).IsEqualTo(1);
                             var row=await db.Set<ResourceIntakeQueueEntry>().AsNoTracking().SingleAsync();await Assert.That(row.Status).IsEqualTo("admitted");
@@ -357,6 +362,10 @@ public sealed class PluginDownloadLandingApiTests
                 await Assert.That(await ResourceGraphManagementEndpoints.BeginLandingTransferIntentAsync(library,request,Guid.NewGuid(),owner,authorizationSession,db,mounted,maintenance,plugins,TimeProvider.System,default)).IsNull();
                 await Assert.That(await db.Set<ResourceGraphReceipt>().CountAsync()).IsEqualTo(receiptCount+(executeFixture?4:3)+reviewReceipts+admissionReceipts);
                 await Assert.That(await db.Set<ResourceIntakeQueueEntry>().CountAsync()).IsEqualTo(expectedQueue);await Assert.That(await db.Set<ResourceCatalogEntry>().CountAsync()).IsEqualTo(recordedResource==Guid.Empty?0:1);await Assert.That(await db.MediaItems.CountAsync()).IsEqualTo(0);
+                // Restarted fixture has the candidate/transfer feature gates disabled.
+                // Permanent read quarantine must not fall back to legacy visibility.
+                var restartedRead=await MediaRootReadScope.CaptureAsync(db,mounted,default);
+                await Assert.That(restartedRead.AllowsFile("/test/landing/fixture.mp4")).IsFalse();
             }
             await Assert.That(File.Exists(restarted.ResolvePath("landing/fixture.mp4"))).IsEqualTo(executeFixture);
             if(executeFixture){await Assert.That((await File.ReadAllBytesAsync(restarted.ResolvePath("landing/fixture.mp4"))).SequenceEqual(compete||reviewTamper||admissionMode=="tamper"?rival:bytes)).IsTrue();await Assert.That(File.Exists(restarted.ResolvePath("landing/ol-landing-"+physicalAttempt.ToString("N")+".olpart"))).IsEqualTo(compete);await Assert.That(Code(await Api(againClient,$"media/manage/library/libraries/{library}/scan",new{}))).IsEqualTo(409);}
@@ -428,6 +437,11 @@ public sealed class PluginDownloadLandingApiTests
             await Assert.That(await PluginLandingQuarantine.BlocksPathAsync(db,mount,"/TEST/QUARANTINE/HELD.MP4",default)).IsTrue();
             await Assert.That(await PluginLandingQuarantine.BlocksPathAsync(db,mount,"/test/quarantine/normal.mp4",default)).IsFalse();
             await Assert.That(await PluginLandingQuarantine.BlocksRootAsync(db,mount,"/test/quarantine",default)).IsTrue();
+            var read=await MediaRootReadScope.CaptureAsync(db,mount,default);
+            await Assert.That(read.AllowsFile(heldPath)).IsFalse();
+            await Assert.That(read.AllowsFile("/TEST/QUARANTINE/HELD.MP4")).IsFalse();
+            await Assert.That(read.AllowsOwnedFile(id,normalPath)).IsTrue();
+            await Assert.That((await MediaRootReadScope.CaptureAsync(db,null,default)).AllowsFile(normalPath)).IsFalse();
         }
         var stale=await Api(admin,prefix+"/review",new{previewId=old.GetProperty("previewId").GetGuid(),candidateIds=new[]{held.GetProperty("candidateId").GetGuid()}});await Assert.That(Code(stale)).IsEqualTo(409);
         var fresh=await Api(admin,prefix+"/preview",new{origin="scan_preview"});await Assert.That(Code(fresh)).IsEqualTo(200);
@@ -460,7 +474,15 @@ public sealed class PluginDownloadLandingApiTests
         {
             var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
             var normal=await db.MediaFiles.SingleAsync();await Assert.That(normal.Path).IsEqualTo(normalPath);
-            fileId=normal.Id;itemId=normal.ItemId;normal.Availability=MediaAvailability.Missing;await db.SaveChangesAsync();
+            fileId=normal.Id;itemId=normal.ItemId;
+            // Normal file was admitted by the ordinary explicit API above, after the
+            // sibling quarantine already existed; no synthetic legacy association is added.
+            using(var normalRead=await admin.GetAsync($"/api/media/items/{itemId}/stream?file={Uri.EscapeDataString(normalPath)}"))
+            {
+                await Assert.That(normalRead.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                await Assert.That((await normalRead.Content.ReadAsByteArrayAsync()).SequenceEqual(new byte[]{4,5,6})).IsTrue();
+            }
+            normal.Availability=MediaAvailability.Missing;await db.SaveChangesAsync();
         }
         var choices=await admin.GetFromJsonAsync<JsonElement>($"/api/media/manage/association/files/{fileId}/relink/candidates");
         await Assert.That(Code(choices)).IsEqualTo(200);
@@ -477,6 +499,16 @@ public sealed class PluginDownloadLandingApiTests
             var prior=new MediaFile{ItemId=itemId,Path=heldPath,Size=3,Availability=MediaAvailability.Available};
             db.MediaFiles.Add(prior);await db.SaveChangesAsync();heldId=prior.Id;heldRevision=prior.Revision;
         }
+        // Existing historical-row denial fixture above is unchanged. Test actual old
+        // consumer paths, not a new association or a playback permission.
+        var ordinaryFiles=await admin.GetFromJsonAsync<JsonElement>($"/api/media/items/{itemId}/files");
+        await Assert.That(Code(ordinaryFiles)).IsEqualTo(200);
+        await Assert.That(ordinaryFiles.GetProperty("data").EnumerateArray().Any(f=>f.GetProperty("id").GetInt64()==heldId)).IsFalse();
+        var heldStream=$"/api/media/items/{itemId}/stream?file={Uri.EscapeDataString(heldPath)}";
+        using(var heldGet=await admin.GetAsync(heldStream))await Assert.That(heldGet.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+        using(var req=new HttpRequestMessage(HttpMethod.Head,heldStream))using(var heldHead=await admin.SendAsync(req))await Assert.That(heldHead.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+        using(var resolve=await admin.PostAsJsonAsync("/api/media/playback/resolve",new{itemId,fileId=heldId}))
+            await Assert.That(resolve.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
         var graph=await Api(admin,$"media/manage/works/{itemId}/resource-graph/association/preview",new{fileId=heldId});
         await Assert.That(Code(graph)).IsEqualTo(409);
         var graphStatus=await admin.GetFromJsonAsync<JsonElement>($"/api/media/manage/works/{itemId}/resource-graph");
@@ -496,11 +528,16 @@ public sealed class PluginDownloadLandingApiTests
         {
             var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();var mount=scope.ServiceProvider.GetRequiredService<OpenList.Infrastructure.Services.MountService>();
             await Assert.That(await PluginLandingQuarantine.BlocksPathAsync(db,mount,aliasPath,default)).IsTrue();
+            var readAlias=await MediaRootReadScope.CaptureAsync(db,mount,default);
+            await Assert.That(readAlias.AllowsFile(aliasPath)).IsFalse();
+            await Assert.That(readAlias.AllowsOwnedFile(id,normalPath)).IsTrue();
             var permitted=await PluginLandingQuarantine.AllowedPathsAsync(db,mount,new[]{aliasPath,normalPath},default);
             await Assert.That(permitted!.SetEquals(new[]{normalPath})).IsTrue();
             var alias=new MediaFile{ItemId=itemId,Path=aliasPath,Size=3,Availability=MediaAvailability.Available};
             db.MediaFiles.Add(alias);await db.SaveChangesAsync();aliasId=alias.Id;aliasRevision=alias.Revision;
         }
+        using(var aliasRead=await admin.GetAsync($"/api/media/items/{itemId}/stream?file={Uri.EscapeDataString(aliasPath)}"))
+            await Assert.That(aliasRead.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
         var aliasLinks=await Api(admin,"media/manage/association/files/links",new{paths=new[]{aliasPath,normalPath}});
         await Assert.That(Code(aliasLinks)).IsEqualTo(200);await Assert.That(aliasLinks.GetProperty("data").GetArrayLength()).IsEqualTo(1);
         await Assert.That(Code(await Api(admin,$"media/manage/association/files/{aliasId}/display",new{libraryId=id,itemId,path=aliasPath,revision=aliasRevision,hidden=true,requestId=Guid.NewGuid().ToString("N")}))).IsEqualTo(409);
