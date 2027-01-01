@@ -67,10 +67,11 @@ public sealed class OfflineCapabilitiesPlugin : ISubtitlePlugin, IDownloadFetchP
         return Task.FromResult(new NotificationReceipt(r.MessageId,(r.MessageId=="retry" || c.InstanceId=="qa-retry") && attempts==1 ? NotificationDelivery.DefinitelyNotDelivered : NotificationDelivery.Delivered));
     }
     public Task<IReadOnlyList<EventSubscription>> SubscriptionsAsync(PluginInvocationContext c, CancellationToken ct) =>
-        Task.FromResult<IReadOnlyList<EventSubscription>>([new(PluginEventType.ScanCompleted, 1),new(PluginEventType.DownloadCompleted,1)]);
+        Task.FromResult<IReadOnlyList<EventSubscription>>([new(PluginEventType.ScanCompleted, 1),new(PluginEventType.DownloadCompleted,1),new(PluginEventType.ResourceDiscovered,1)]);
     public Task<EventHandlerResult> HandleAsync(PluginEvent e, PluginInvocationContext c, CancellationToken ct)
     {
         var attempts=_events.AddOrUpdate(e.EventId,1,(_,x)=>x+1);
+        if(e.Type==PluginEventType.ResourceDiscovered&&c.InstanceId=="qa-wrong-subject")return Task.FromResult(new EventHandlerResult([new(ProposedActionKind.CreateMetadataCandidate,"foreign-subject")]));
         if(c.InstanceId=="qa-unknown")throw new InvalidOperationException("Synthetic unknown event response.");
         if(c.InstanceId=="qa-retry"&&attempts==1)throw new PluginException(PluginErrorKind.TemporarilyUnavailable,"Synthetic retryable proposal computation.",retryable:true);
         return Task.FromResult(e.Type==PluginEventType.DownloadCompleted?new EventHandlerResult([]):new EventHandlerResult([new(ProposedActionKind.CreateMetadataCandidate,e.ResourceId ?? e.WorkId!)]));

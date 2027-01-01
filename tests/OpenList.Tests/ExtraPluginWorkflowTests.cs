@@ -151,6 +151,60 @@ public class ExtraPluginWorkflowTests
     }
 
     [Test]
+    public async Task Explicit_Resource_Proposal_Once_Binds_Lifecycle_Intent_And_Subject_Without_Retry()
+    {
+        using var f=new Fixture();var clock=new Clock();await using var host=await f.Load();
+        var runtime=new PluginWorkflowRuntime(host,clock);
+        PluginEvent Event(string id)=>new(id,PluginEventType.ResourceDiscovered,1,clock.Now,"resource-1","work-1",1,id,null);
+        var evt=runtime.RecordEvent(Event("actual-review-1"));
+        var binding=runtime.CaptureResourceEventProposalBinding("offline","default");
+        var intent=new string('A',64);var checks=0;
+        Task<bool> Auth(CancellationToken _){checks++;return Task.FromResult(true);}
+        var first=await runtime.DeliverResourceEventProposalOnceAsync(evt.EventId,binding,intent,Auth);
+        await Assert.That(first.State).IsEqualTo(PluginOperationState.Completed);await Assert.That(first.Attempts).IsEqualTo(1);
+        await Assert.That(first.Receipt!.Actions.Single().SubjectId).IsEqualTo(evt.ResourceId);
+        var afterChecks=checks;await Assert.That(afterChecks>=4).IsTrue();
+        var repeated=await new PluginWorkflowRuntime(host,clock).DeliverResourceEventProposalOnceAsync(evt.EventId,binding,intent,Auth);
+        await Assert.That(repeated.State).IsEqualTo(PluginOperationState.Completed);await Assert.That(repeated.Attempts).IsEqualTo(1);
+        await Assert.That(checks).IsEqualTo(afterChecks);
+        await Assert.That(runtime.ReadResourceEventProposalOnce(evt.EventId,binding,intent).Receipt!.Actions.Single()).IsEqualTo(first.Receipt.Actions.Single());
+        await Denied(()=>runtime.DeliverEventAsync("offline","default",evt.EventId));
+        await Denied(()=>runtime.DeliverResourceEventProposalOnceAsync(evt.EventId,binding,new string('B',64),Auth));
+        foreach(var instance in new[]{"qa-retry","qa-unknown","qa-wrong-subject"})
+        {
+            var e=runtime.RecordEvent(Event("review-"+instance));var b=runtime.CaptureResourceEventProposalBinding("offline",instance);
+            var a=await runtime.DeliverResourceEventProposalOnceAsync(e.EventId,b,intent,Auth);
+            await Assert.That(a.State).IsEqualTo(PluginOperationState.Unknown);await Assert.That(a.Attempts).IsEqualTo(1);await Assert.That(a.NextAttemptAt).IsNull();
+            var before=checks;clock.Now=clock.Now.AddHours(1);
+            await Assert.That((await runtime.DeliverResourceEventProposalOnceAsync(e.EventId,b,intent,Auth)).State).IsEqualTo(PluginOperationState.Unknown);
+            await Assert.That(checks).IsEqualTo(before);await Assert.That(runtime.ReadResourceEventProposalOnce(e.EventId,b,intent).Receipt).IsNull();
+        }
+        var denied=runtime.RecordEvent(Event("review-owner-denied"));
+        var noAuthority=await runtime.DeliverResourceEventProposalOnceAsync(denied.EventId,binding,intent,_=>Task.FromResult(false));
+        await Assert.That(noAuthority.State).IsEqualTo(PluginOperationState.Unknown);await Assert.That(noAuthority.Attempts).IsEqualTo(1);
+        var prevented=checks;await runtime.DeliverResourceEventProposalOnceAsync(denied.EventId,binding,intent,Auth);await Assert.That(checks).IsEqualTo(prevented);
+        var other=runtime.RecordEvent(Event("review-lifecycle-changed"));
+        var stale=runtime.CaptureResourceEventProposalBinding("offline","default");var admitted=host.Find("sample.offline-capabilities")!.CompletedDispatchCount;
+        var changed=false;
+        Task<bool> ChangeLifecycle(CancellationToken _)
+        {
+            if(!changed)
+            {
+                changed=true;host.StateStore.Mutate(state=>state.Plugins["sample.lifecycle-change"]=new PluginStateEntry{Enabled=false});
+            }
+            return Task.FromResult(true);
+        }
+        var conflict=await runtime.DeliverResourceEventProposalOnceAsync(other.EventId,stale,intent,ChangeLifecycle);
+        await Assert.That(conflict.State).IsEqualTo(PluginOperationState.Unknown);
+        await Assert.That(host.Find("sample.offline-capabilities")!.CompletedDispatchCount).IsEqualTo(admitted);
+        await Assert.That(runtime.ReadResourceEventProposalOnce(other.EventId,stale,intent).Attempts).IsEqualTo(1);
+        // New lifecycle capture cannot overwrite an already attempted operation.
+        await Denied(()=>runtime.DeliverResourceEventProposalOnceAsync(other.EventId,runtime.CaptureResourceEventProposalBinding("offline","default"),intent,Auth));
+        await Denied(()=>runtime.DeliverResourceEventProposalOnceAsync(evt.EventId,binding,"invalid-intent",Auth));
+        var descendant=runtime.RecordEvent(new PluginEvent("not-root",PluginEventType.ResourceDiscovered,1,clock.Now,"other-resource","work-1",2,evt.EventId,evt.EventId));
+        await Denied(()=>runtime.DeliverResourceEventProposalOnceAsync(descendant.EventId,binding,intent,Auth));
+    }
+    [Test]
     public async Task Event_Proposals_Durable_And_Causation_Loop_Rejected()
     {
         using var f=new Fixture(); var clock=new Clock(); await using var host=await f.Load();

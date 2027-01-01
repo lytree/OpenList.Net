@@ -13,6 +13,8 @@ internal sealed record PluginOperationBinding(string PluginId, string ProviderId
 }
 /// <summary>Exact reviewed subscriber identity for one business capability. Never an authorization by itself.</summary>
 public sealed record PluginDispatchBinding(string Kind,string PluginId,string ProviderId,string Version,string InstanceId,long ConfigurationRevision);
+/// <summary>Exact current subscriber lifecycle snapshot. This is evidence, never authorization.</summary>
+public sealed record ResourceEventProposalBinding(PluginDispatchBinding Target,string LifecycleDigest);
 public enum PluginOperationState { Completed, Unknown, RetryLater, AttemptsExhausted }
 public sealed record PluginOperationOutcome<T>(PluginOperationState State, T? Receipt = default,
     int Attempts = 0, DateTimeOffset? NextAttemptAt = null);
@@ -199,6 +201,80 @@ public sealed class PluginWorkflowRuntime
     public PluginEvent? FindEvent(string eventId) => _journal.FindEvent(eventId);
     public IReadOnlyList<PluginEvent> ListEvents(int limit = 100) => _journal.ListEvents(limit);
 
+    private static bool Sha256Text(string? value)=>value is {Length:64}&&value.All(char.IsAsciiHexDigit);
+    private static string? ResourceEventLifecycleDigest(PluginStateDocument state,PluginDispatchBinding target)
+    {
+        if(state.PendingInstall is not null||state.PendingRemovals.Contains(target.PluginId)||
+            state.Plugins.TryGetValue(target.PluginId,out var entry)&&(!entry.Enabled||entry.PendingVersion is not null||
+                entry.ActiveVersion!=null&&entry.ActiveVersion!=target.Version||entry.DesiredVersion!=null&&entry.DesiredVersion!=target.Version))return null;
+        // Include the target state revision/time and all lifecycle receipts. Any observed
+        // mutation is conservatively a different review, including changes to other plugins.
+        return PluginWorkflowJournal.Digest(new{state.SchemaVersion,
+            Receipts=state.LifecycleReceipts.OrderBy(x=>x.Key,StringComparer.Ordinal).Select(x=>new{x.Key,x.Value.Fingerprint,x.Value.ResultJson}).ToArray(),
+            Entries=state.Plugins.OrderBy(x=>x.Key,StringComparer.Ordinal).Select(x=>new{x.Key,x.Value.Enabled,x.Value.DesiredVersion,x.Value.ActiveVersion,x.Value.PendingVersion,x.Value.PreviousVersion,x.Value.UpdatedAt}).ToArray(),
+            Removals=state.PendingRemovals.OrderBy(x=>x,StringComparer.Ordinal).ToArray()});
+    }
+    public ResourceEventProposalBinding CaptureResourceEventProposalBinding(string providerId,string instanceId)
+    {
+        var target=CaptureEventBinding(providerId,instanceId);
+        var digest=ResourceEventLifecycleDigest(_host.StateStore.Load(),target)??throw PluginErrors.Conflict("Subscriber lifecycle is unavailable.");
+        return new(target,digest);
+    }
+    private static void ValidateResourceProposal(PluginEvent evt,ResourceEventProposalBinding expected,string approvalDigest)
+    {
+        ExtraPluginProvider.Require(evt.Type==PluginEventType.ResourceDiscovered&&evt.Revision>0&&evt.CausationId is null&&evt.CorrelationId==evt.EventId&&
+            ExtraPluginProvider.Token(evt.ResourceId)&&ExtraPluginProvider.Token(evt.WorkId)&&expected.Target.Kind=="event"&&
+            Sha256Text(expected.LifecycleDigest)&&Sha256Text(approvalDigest),"Resource proposal review evidence is incomplete.");
+    }
+    private static string ResourceProposalDigest(PluginEvent evt,ResourceEventProposalBinding expected,string approvalDigest)
+        =>PluginWorkflowJournal.Digest(new{kind="resource-event-proposal-once-v1",evt,expected,approvalDigest});
+    private static PluginOperationOutcome<EventHandlerResult> CheckedOnceOutcome(WorkflowRow row,PluginEvent evt)
+    {
+        if(row.MaxAttempts!=1||row.Attempts!=1||row.Status is not(JournalStatus.Completed or JournalStatus.Unknown)||
+            row.Status==JournalStatus.Unknown&&row.ReceiptJson is not null)throw PluginErrors.Conflict("Invalid one-shot proposal history.");
+        var result=row.ToOutcome<EventHandlerResult>();
+        if(row.Status==JournalStatus.Completed&&!(result.Receipt?.Actions is {Count:<=8} actions&&actions.All(a=>a is not null&&
+            Enum.IsDefined(a.Kind)&&ExtraPluginProvider.Token(a.SubjectId)&&(a.SubjectId==evt.ResourceId||a.SubjectId==evt.WorkId))&&actions.Distinct().Count()==actions.Count))
+            throw PluginErrors.Conflict("Invalid historical proposal subjects.");
+        return result;
+    }
+    /// <summary>Read only an exact already-recorded one-shot attempt. This cannot
+    /// claim or rebind a journal entry and does not require the provider to be live.</summary>
+    public PluginOperationOutcome<EventHandlerResult> ReadResourceEventProposalOnce(string eventId,ResourceEventProposalBinding expected,string approvalDigest)
+    {
+        var evt=_journal.FindEvent(eventId)??throw PluginErrors.NotFound("Resource event does not exist.");
+        ValidateResourceProposal(evt,expected,approvalDigest);
+        var target=expected.Target;
+        var binding=new PluginOperationBinding(target.PluginId,target.ProviderId,target.Version,target.InstanceId,target.ConfigurationRevision);
+        return CheckedOnceOutcome(_journal.RequireRecord("event-delivery",binding,eventId,ResourceProposalDigest(evt,expected,approvalDigest)),evt);
+    }
+    /// <summary>One-shot proposal computation. The caller must supply a distinct
+    /// durable human intent digest and current authority callback; neither SDK nor
+    /// journal authenticates application principals. No action is executed.</summary>
+    public async Task<PluginOperationOutcome<EventHandlerResult>> DeliverResourceEventProposalOnceAsync(string eventId,
+        ResourceEventProposalBinding expected,string approvalDigest,Func<CancellationToken,Task<bool>> authorize,CancellationToken ct=default)
+    {
+        ArgumentNullException.ThrowIfNull(authorize);ct.ThrowIfCancellationRequested();
+        var evt=_journal.FindEvent(eventId)??throw PluginErrors.NotFound("Resource event does not exist.");
+        ValidateResourceProposal(evt,expected,approvalDigest);
+        var provider=Handler(expected.Target.ProviderId);
+        var binding=provider.Binding(expected.Target.InstanceId);
+        CheckReviewed("event",binding,expected.Target);
+        var claim=_journal.Claim("event-delivery",binding,eventId,ResourceProposalDigest(evt,expected,approvalDigest),1);
+        // Same operation key as legacy event delivery, but a distinct digest and one
+        // attempt policy; old SDK calls cannot replay/retry a reviewed operation.
+        if(!claim.Acquired)return CheckedOnceOutcome(claim.Row,evt);
+        try
+        {
+            if(!await authorize(ct))return CheckedOnceOutcome(claim.Row,evt);
+            var result=await provider.HandleReviewedOnceAsync(binding.InstanceId,evt,binding.Revision,
+                state=>ResourceEventLifecycleDigest(state,expected.Target)==expected.LifecycleDigest,authorize,ct);
+            return CheckedOnceOutcome(_journal.Complete(claim.Row,result),evt);
+        }
+        catch(OperationCanceledException)when(ct.IsCancellationRequested){throw;}
+        catch(PluginException){return CheckedOnceOutcome(claim.Row,evt);}
+        // No RetryLater branch, even if plugin reports retriable pure computation.
+    }
     /// <summary>Durable delivery to one subscriber. Actions are merely proposals in its receipt, not executed here.</summary>
     public async Task<PluginOperationOutcome<EventHandlerResult>> DeliverEventAsync(string providerId, string instanceId,
         string eventId, CancellationToken ct = default, PluginDispatchBinding? expected = null, bool retryOnly=false,Func<CancellationToken,Task<bool>>? retryAuthorization=null)

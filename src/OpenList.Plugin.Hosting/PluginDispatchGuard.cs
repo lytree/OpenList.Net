@@ -55,7 +55,7 @@ public sealed partial class PluginHost
         DispatchWithLifetimeAsync(descriptor, _ => invoke(), ct);
 
     internal async Task<T> DispatchWithLifetimeAsync<T>(PluginDescriptor descriptor,
-        Func<DispatchCall, Task<T>> invoke, CancellationToken ct)
+        Func<DispatchCall, Task<T>> invoke, CancellationToken ct, Func<PluginStateDocument,bool>? stateProof=null)
     {
         ct.ThrowIfCancellationRequested();
         using var admission = BeginDispatchCall(descriptor);
@@ -63,7 +63,7 @@ public sealed partial class PluginHost
         lock (counter.Sync)
         {
             bool available;
-            try { available = IsDispatchAvailable(descriptor, _stateStore.Load(), alreadyAdmitted: true); }
+            try { var snapshot=_stateStore.Load();available = IsDispatchAvailable(descriptor, snapshot, alreadyAdmitted: true)&&(stateProof is null||stateProof(snapshot)); }
             catch (PluginHostException) { available = false; }
             if (!available)
                 throw new PluginException(PluginErrorKind.TemporarilyUnavailable, "Plugin dispatch is disabled until restart.", retryable: false);

@@ -30,7 +30,7 @@ public abstract class ExtraPluginProvider
 
     private protected Task<T> RunWithLifetime<T>(string instanceId,
         Func<PluginInvocationContext, PluginHost.DispatchCall, Task<T>> call,
-        CancellationToken ct, bool sideEffect = false, long? expectedRevision = null) =>
+        CancellationToken ct, bool sideEffect = false, long? expectedRevision = null, Func<PluginStateDocument,bool>? stateProof=null) =>
         _host.DispatchWithLifetimeAsync(_descriptor, async admission =>
         {
             var context = _host.CreateInvocationContext(PluginId, instanceId, ct);
@@ -50,7 +50,7 @@ public abstract class ExtraPluginProvider
             {
                 throw new PluginException(PluginErrorKind.Unknown, "Plugin request failed; no provider details disclosed.", retryable: false);
             }
-        }, ct);
+        }, ct, stateProof);
 
     private static TimeSpan? SafeRetry(TimeSpan? delay) => delay is { } d && d >= TimeSpan.Zero && d <= TimeSpan.FromHours(24) ? d : null;
     internal static bool Token(string? value, int max = 128) => !string.IsNullOrEmpty(value) && value.Length <= max &&
@@ -322,18 +322,33 @@ public sealed class PluginEventProvider : ExtraPluginProvider
     public Task<IReadOnlyList<EventSubscription>> SubscriptionsAsync(string instanceId, CancellationToken ct = default) =>
         Run(instanceId, async context => CheckSubscriptions(await _plugin.SubscriptionsAsync(context, ct)), ct);
     internal Task<EventHandlerResult> HandleAsync(string instanceId, PluginEvent @event, CancellationToken ct = default, long? expectedRevision = null)
+        => HandleCoreAsync(instanceId,@event,ct,expectedRevision,null,null);
+
+    // An explicit reviewed one-shot operation tests exactly the lifecycle snapshot
+    // used by the cooperative host at admission, not a separate preflight read.
+    internal Task<EventHandlerResult> HandleReviewedOnceAsync(string instanceId,PluginEvent @event,long expectedRevision,
+        Func<PluginStateDocument,bool> stateProof,Func<CancellationToken,Task<bool>> authorize,CancellationToken ct)
+        =>HandleCoreAsync(instanceId,@event,ct,expectedRevision,stateProof,authorize);
+
+    private Task<EventHandlerResult> HandleCoreAsync(string instanceId,PluginEvent @event,CancellationToken ct,long? expectedRevision,
+        Func<PluginStateDocument,bool>? stateProof,Func<CancellationToken,Task<bool>>? authorize)
     {
         Require(ValidEvent(@event), "Invalid event envelope.");
-        return Run(instanceId, async context =>
+        return RunWithLifetime(instanceId, async (context,_) =>
         {
+            if(authorize is not null&&!await authorize(ct))throw PluginErrors.Conflict("Reviewed event authority changed.");
             var subscriptions = CheckSubscriptions(await _plugin.SubscriptionsAsync(context, ct));
             Require(subscriptions.Contains(new EventSubscription(@event.Type, @event.SchemaVersion)), "Handler is not subscribed to this event.");
+            // Subscriptions are plugin code, so check the application authority again
+            // before invoking the actual event handler; no external action is executed.
+            if(authorize is not null&&!await authorize(ct))throw PluginErrors.Conflict("Reviewed event authority changed.");
             var result = await _plugin.HandleAsync(@event, context, ct);
             Require(result?.Actions is { Count: <= 8 } && result.Actions.All(a => a is not null &&
                 Enum.IsDefined(a.Kind) && Token(a.SubjectId) && (a.SubjectId == @event.ResourceId || a.SubjectId == @event.WorkId)) &&
                 result.Actions.Distinct().Count() == result.Actions.Count, "Handler requested an action outside its permitted subject.");
+            if(authorize is not null&&!await authorize(ct))throw PluginErrors.Conflict("Reviewed event authority changed.");
             return new EventHandlerResult(result!.Actions.ToArray());
-        }, ct, expectedRevision: expectedRevision);
+        }, ct, expectedRevision: expectedRevision,stateProof:stateProof);
     }
 }
 
