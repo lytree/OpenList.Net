@@ -108,6 +108,10 @@ public class ExtraPluginWorkflowTests
         await using var stream=await runtime.OpenDownloadArtifactAsync("offline","default",request,recovered.Artifacts!.Single(),1,2);
         using var output=new MemoryStream(); await stream.CopyToAsync(output);
         await Assert.That(Convert.ToHexString(output.ToArray())).IsEqualTo("0203");
+        await Assert.That(host.DispatchActivity.HeldResources).IsEqualTo(1L);
+        await Assert.That(await host.TryBeginDispatchDrainAsync(TimeSpan.Zero)).IsNull();
+        await stream.DisposeAsync();
+        await Assert.That(host.DispatchActivity.HeldResources).IsEqualTo(0L);
         await Denied(()=>runtime.SubmitDownloadAsync("offline","default",request with {Source="synthetic:other"}));
         var cancelled=await runtime.CancelDownloadAsync("offline","default",request,"cancel-1");
         await Assert.That(cancelled.State).IsEqualTo(PluginOperationState.Completed);

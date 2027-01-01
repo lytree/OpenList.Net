@@ -92,14 +92,13 @@ public sealed partial class PluginHost
     {
         ValidateTrustedContext(request.Context);
         var descriptor = GetTrustedBinding(PluginSdk.StorageCapability, providerId);
-        return await DispatchAsync(descriptor, async () =>
+        return await DispatchWithLifetimeAsync(descriptor, async admission =>
         {
             var instance = bindAuthorized();
             instance.Initialize(new PluginEnvironment(descriptor.Id, descriptor.Version!,
                 new PluginHostServices(_loggerFactory, descriptor.Id, TimeProvider.System)));
             var session = await instance.OpenMountAsync(request, ct);
-            try { return GuardedStorageSession.Wrap(this, descriptor, session); }
-            catch { await session.DisposeAsync(); throw; }
+            return await GuardedStorageSession.WrapAsync(this, descriptor, session, admission);
         }, ct);
     }
 

@@ -1024,7 +1024,8 @@ public class PluginHostTests
         var scraper = host.ScraperProviders["offline-sample"];
         var initial = host.Find(storageId)!;
         var fixture = new GuardFixtureWriteMove();
-        await using var writeMove = GuardedStorageSession.Wrap(host, initial, fixture);
+        await using var writeMove = await host.DispatchWithLifetimeAsync(initial, admission =>
+            GuardedStorageSession.WrapAsync(host, initial, fixture, admission), default);
         await Assert.That(writeMove is IStorageWriteSession && writeMove is IStorageMoveSession).IsTrue();
         await ((IStorageWriteSession)writeMove).WriteAsync(new StorageWriteRequest { Path="/synthetic" }, default);
         await ((IStorageMoveSession)writeMove).MoveAsync(new StorageMoveRequest { SourcePath="/synthetic", DestinationPath="/synthetic-2" }, default);
@@ -1093,7 +1094,7 @@ public class PluginHostTests
         await Assert.That(await inflight).IsEqualTo(1);
         var finished = host.Find(storageId)!;
         await Assert.That(finished.ActiveDispatchCount).IsEqualTo(0);
-        await Assert.That(finished.CompletedDispatchCount).IsEqualTo(5);
+        await Assert.That(finished.CompletedDispatchCount).IsEqualTo(6);
         await Assert.That(finished.FailedDispatchCount).IsEqualTo(0);
         await using var restarted = ws.NewHost();
         await restarted.LoadAsync();
@@ -1106,4 +1107,251 @@ public class PluginHostTests
         File.WriteAllText(Path.Combine(ws.DataDir, "plugins-state.json"), "{ invalid");
         await Denied(() => newSession.StatAsync("/README.txt", default));
     }
+    [Test]
+    public async Task Actual_Loaded_Storage_And_Artwork_Must_Close_Before_Cooperative_Drain()
+    {
+        using var ws = new TempWorkspace();
+        ws.InstallPreinstalledSample("official.readonly-storage", "readonly-storage", ReadOnlyAssembly);
+        ws.InstallPreinstalledSample("official.offline-scraper", "offline-scraper", ScraperAssembly,
+            BuildScraperManifest("official.offline-scraper", "1.0.0", "offline-sample"));
+        await using var host = ws.NewHost();
+        await host.LoadAsync();
+        var storage = host.StorageProviders["readonly-sample"];
+        var scraper = host.ScraperProviders["offline-sample"];
+        var context = scraper.CreateContext();
+        await using var session = await storage.OpenMountAsync("default", "/");
+        await using var stream = await session.OpenReadAsync("/README.txt", null, null, default);
+        await using var artwork = await scraper.Plugin.OpenArtworkAsync(new ScraperArtworkRequest
+        {
+            Context = context, Source = "offline-sample", SourceId = "sample-1", ArtworkId = "poster"
+        }, default);
+        await Assert.That(host.DispatchActivity.ActiveCalls).IsEqualTo(0L);
+        await Assert.That(host.DispatchActivity.HeldResources).IsEqualTo(3L);
+        await Assert.That(host.Find("official.readonly-storage")!.HeldDispatchResourceCount).IsEqualTo(2L);
+        await Assert.That(host.Find("official.offline-scraper")!.HeldDispatchResourceCount).IsEqualTo(1L);
+        var draining = host.TryBeginDispatchDrainAsync(TimeSpan.FromSeconds(5));
+        await Assert.That(host.DispatchActivity.AdmissionClosed).IsTrue();
+        await Assert.That(draining.IsCompleted).IsFalse();
+        await Assert.ThrowsAsync<PluginException>(() => session.StatAsync("/README.txt", default));
+        await Assert.ThrowsAsync<PluginException>(() => storage.OpenMountAsync("default", "/"));
+        await Assert.That(await host.TryBeginDispatchDrainAsync(TimeSpan.Zero)).IsNull();
+        // Already returned streams may drain while admission is closed.
+        using (var reader = new StreamReader(stream, leaveOpen: true))
+            await Assert.That((await reader.ReadToEndAsync()).Length).IsGreaterThan(0);
+        await session.DisposeAsync();
+        await artwork.DisposeAsync();
+        await Assert.That(host.DispatchActivity.HeldResources).IsEqualTo(1L);
+        await Assert.That(draining.IsCompleted).IsFalse();
+        await stream.DisposeAsync();
+        using var barrier = await draining;
+        await Assert.That(barrier).IsNotNull();
+        await Assert.That(barrier!.CanSealBackup || barrier.IsGlobalFreeze).IsFalse();
+        await Assert.That(host.DispatchActivity.HeldResources).IsEqualTo(0L);
+        await Assert.That(host.DispatchActivity.AdmissionClosed).IsTrue();
+        await Assert.That(host.Find("official.readonly-storage")!.DispatchAvailable).IsFalse();
+        await Assert.ThrowsAsync<PluginException>(() => storage.OpenMountAsync("default", "/"));
+        barrier.Dispose();
+        await Assert.That(host.DispatchActivity.AdmissionClosed).IsFalse();
+        await using var again = await storage.OpenMountAsync("default", "/");
+        await Assert.That((await again.StatAsync("/README.txt", default)).Size).IsGreaterThan(0L);
+    }
+
+    private sealed class PendingIoStream : MemoryStream
+    {
+        public readonly TaskCompletionSource Entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public readonly TaskCompletionSource Release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public int Disposals;
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken ct = default)
+        {
+            Entered.TrySetResult();
+            await Release.Task.WaitAsync(ct);
+            buffer.Span[0] = 42;
+            return 1;
+        }
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) Interlocked.Increment(ref Disposals);
+            base.Dispose(disposing);
+        }
+    }
+
+    [Test]
+    public async Task Returned_Resource_From_Admitted_Call_And_Pending_Io_Do_Not_Create_Drain_Gap()
+    {
+        using var ws = new TempWorkspace();
+        ws.InstallPreinstalledSample("official.readonly-storage", "readonly-storage", ReadOnlyAssembly);
+        await using var host = ws.NewHost();
+        await host.LoadAsync();
+        var descriptor = host.Find("official.readonly-storage")!;
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var inner = new PendingIoStream();
+        var opening = host.DispatchWithLifetimeAsync(descriptor, async admission =>
+        {
+            entered.SetResult();
+            await release.Task;
+            return admission.RetainStream(inner);
+        }, default);
+        await entered.Task;
+        var drain = host.TryBeginDispatchDrainAsync(TimeSpan.FromSeconds(5));
+        await Assert.That(host.DispatchActivity.ActiveCalls).IsEqualTo(1L);
+        await Assert.That(drain.IsCompleted).IsFalse();
+        release.SetResult();
+        await using var stream = await opening;
+        await Assert.That(host.DispatchActivity.ActiveCalls).IsEqualTo(0L);
+        await Assert.That(host.DispatchActivity.HeldResources).IsEqualTo(1L);
+        await Assert.That(drain.IsCompleted).IsFalse();
+        var read = stream.ReadAsync(new Memory<byte>(new byte[1])).AsTask();
+        await inner.Entered.Task;
+        // Underlying close can succeed before the pending IO actually returns.
+        await stream.DisposeAsync();
+        await stream.DisposeAsync();
+        await Assert.That(inner.Disposals).IsEqualTo(1);
+        await Assert.That(host.DispatchActivity.HeldResources).IsEqualTo(1L);
+        await Assert.That(drain.IsCompleted).IsFalse();
+        inner.Release.SetResult();
+        await Assert.That(await read).IsEqualTo(1);
+        using var barrier = await drain;
+        await Assert.That(barrier).IsNotNull();
+        await Assert.That(host.DispatchActivity.HeldResources).IsEqualTo(0L);
+    }
+
+    private sealed class DelayedCloseStream : MemoryStream
+    {
+        public readonly TaskCompletionSource Closing = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public readonly TaskCompletionSource Release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public int Starts;
+        public override async ValueTask DisposeAsync()
+        {
+            Interlocked.Increment(ref Starts);
+            Closing.TrySetResult();
+            await Release.Task;
+            base.Dispose(true);
+        }
+    }
+
+    [Test]
+    public async Task Async_Close_Timeout_And_Cancellation_Stay_Conservative()
+    {
+        using var ws = new TempWorkspace();
+        ws.InstallPreinstalledSample("official.readonly-storage", "readonly-storage", ReadOnlyAssembly);
+        await using var host = ws.NewHost();
+        await host.LoadAsync();
+        var descriptor = host.Find("official.readonly-storage")!;
+        var inner = new DelayedCloseStream();
+        await using var stream = await host.DispatchWithLifetimeAsync(descriptor,
+            scope => Task.FromResult(scope.RetainStream(inner)), default);
+        await Assert.That(await host.TryBeginDispatchDrainAsync(TimeSpan.Zero)).IsNull();
+        await Assert.That(host.DispatchActivity.AdmissionClosed).IsFalse();
+
+        using var cts = new CancellationTokenSource();
+        var canceled = host.TryBeginDispatchDrainAsync(TimeSpan.FromSeconds(5), cts.Token);
+        await Assert.That(host.DispatchActivity.AdmissionClosed).IsTrue();
+        cts.Cancel();
+        await Assert.ThrowsAsync<OperationCanceledException>(async () => { await canceled; });
+        await Assert.That(host.DispatchActivity.AdmissionClosed).IsFalse();
+
+        var closing = stream.DisposeAsync().AsTask();
+        await inner.Closing.Task;
+        var pending = host.TryBeginDispatchDrainAsync(TimeSpan.FromSeconds(5));
+        await Assert.That(pending.IsCompleted).IsFalse();
+        await stream.DisposeAsync();
+        await Assert.That(inner.Starts).IsEqualTo(1);
+        await Assert.That(host.DispatchActivity.HeldResources).IsEqualTo(1L);
+        inner.Release.SetResult();
+        await closing;
+        using var barrier = await pending;
+        await Assert.That(barrier).IsNotNull();
+        await Assert.That(host.DispatchActivity.HeldResources).IsEqualTo(0L);
+    }
+
+    private sealed class FailedCloseStream : MemoryStream
+    {
+        public int Starts;
+        public override ValueTask DisposeAsync()
+        {
+            Interlocked.Increment(ref Starts);
+            return ValueTask.FromException(new IOException("synthetic uncertain disposal"));
+        }
+    }
+
+    [Test]
+    public async Task Failed_Resource_Disposal_Never_Obtains_Drain_Permission()
+    {
+        using var ws = new TempWorkspace();
+        ws.InstallPreinstalledSample("official.readonly-storage", "readonly-storage", ReadOnlyAssembly);
+        await using var host = ws.NewHost();
+        await host.LoadAsync();
+        var descriptor = host.Find("official.readonly-storage")!;
+        var inner = new FailedCloseStream();
+        await using var stream = await host.DispatchWithLifetimeAsync(descriptor,
+            scope => Task.FromResult(scope.RetainStream(inner)), default);
+        var draining = host.TryBeginDispatchDrainAsync(TimeSpan.FromSeconds(5));
+        await Assert.ThrowsAsync<IOException>(async () => await stream.DisposeAsync());
+        await Assert.That(await draining).IsNull();
+        await Assert.That(host.DispatchActivity.DisposalUncertain).IsTrue();
+        await Assert.That(host.DispatchActivity.HeldResources).IsEqualTo(1L);
+        await stream.DisposeAsync();
+        await Assert.That(inner.Starts).IsEqualTo(1);
+        await Assert.That(await host.TryBeginDispatchDrainAsync(TimeSpan.FromSeconds(1))).IsNull();
+    }
+
+    private sealed class DelayedCloseSession(bool fail) : IStorageMountSession
+    {
+        public readonly TaskCompletionSource Closing = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public readonly TaskCompletionSource Release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public int Starts;
+        public string? StableStorageId => "synthetic";
+        public Task<StorageListResult> ListAsync(StorageListRequest request, CancellationToken ct) =>
+            Task.FromResult(new StorageListResult());
+        public Task<StorageObjectInfo> StatAsync(string path, CancellationToken ct) =>
+            Task.FromResult(new StorageObjectInfo { Path = path });
+        public Task<Stream> OpenReadAsync(string path, long? offset, long? length, CancellationToken ct) =>
+            Task.FromResult<Stream>(new MemoryStream([1]));
+        public async ValueTask DisposeAsync()
+        {
+            Interlocked.Increment(ref Starts);
+            Closing.TrySetResult();
+            await Release.Task;
+            if (fail) throw new IOException("synthetic uncertain session disposal");
+        }
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Session_Async_Disposal_Is_Held_Until_Real_Result(bool fail)
+    {
+        using var ws = new TempWorkspace();
+        ws.InstallPreinstalledSample("official.readonly-storage", "readonly-storage", ReadOnlyAssembly);
+        await using var host = ws.NewHost();
+        await host.LoadAsync();
+        var descriptor = host.Find("official.readonly-storage")!;
+        var inner = new DelayedCloseSession(fail);
+        await using var session = await host.DispatchWithLifetimeAsync(descriptor,
+            scope => GuardedStorageSession.WrapAsync(host, descriptor, inner, scope), default);
+        var draining = host.TryBeginDispatchDrainAsync(TimeSpan.FromSeconds(5));
+        var closing = session.DisposeAsync().AsTask();
+        await inner.Closing.Task;
+        await session.DisposeAsync();
+        await Assert.That(inner.Starts).IsEqualTo(1);
+        await Assert.That(host.DispatchActivity.HeldResources).IsEqualTo(1L);
+        await Assert.That(draining.IsCompleted).IsFalse();
+        inner.Release.SetResult();
+        if (fail)
+        {
+            await Assert.ThrowsAsync<IOException>(() => closing);
+            await Assert.That(await draining).IsNull();
+            await Assert.That(host.DispatchActivity.DisposalUncertain).IsTrue();
+            await Assert.That(host.DispatchActivity.HeldResources).IsEqualTo(1L);
+        }
+        else
+        {
+            await closing;
+            using var barrier = await draining;
+            await Assert.That(barrier).IsNotNull();
+            await Assert.That(host.DispatchActivity.HeldResources).IsEqualTo(0L);
+        }
+    }
+
 }

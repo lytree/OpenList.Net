@@ -13,6 +13,7 @@ public sealed partial class PluginHost
         public readonly object Sync = new();
         public int Quiesced;
         public long Active;
+        public long Held;
         public long Completed;
         public long Failed;
     }
@@ -30,12 +31,14 @@ public sealed partial class PluginHost
 
     internal bool IsDispatchAvailable(PluginDescriptor descriptor)
     {
+        if (IsDrainRequested) return false;
         try { return IsDispatchAvailable(descriptor, _stateStore.Load()); }
         catch (PluginHostException) { return false; }
     }
-    private bool IsDispatchAvailable(PluginDescriptor descriptor, PluginStateDocument state)
+    private bool IsDispatchAvailable(PluginDescriptor descriptor, PluginStateDocument state, bool alreadyAdmitted = false)
     {
-        if (Volatile.Read(ref _dispatchDisposed) != 0 || Volatile.Read(ref Counter(descriptor.Id).Quiesced) != 0)
+        if ((!alreadyAdmitted && IsDrainRequested) || Volatile.Read(ref _dispatchDisposed) != 0 ||
+            Volatile.Read(ref Counter(descriptor.Id).Quiesced) != 0)
             return false;
         var exists = state.Plugins.TryGetValue(descriptor.Id, out var entry);
         if (descriptor.Source == "external" && !exists || entry?.Enabled == false)
@@ -48,19 +51,27 @@ public sealed partial class PluginHost
 
     // The state read is the admission point; admitted calls may finish after disable.
     // This is a cooperative host API gate, not a CLR isolation/security sandbox.
-    internal async Task<T> DispatchAsync<T>(PluginDescriptor descriptor, Func<Task<T>> invoke, CancellationToken ct)
+    internal Task<T> DispatchAsync<T>(PluginDescriptor descriptor, Func<Task<T>> invoke, CancellationToken ct) =>
+        DispatchWithLifetimeAsync(descriptor, _ => invoke(), ct);
+
+    internal async Task<T> DispatchWithLifetimeAsync<T>(PluginDescriptor descriptor,
+        Func<DispatchCall, Task<T>> invoke, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
+        using var admission = BeginDispatchCall(descriptor);
         var counter = Counter(descriptor.Id);
         lock (counter.Sync)
         {
-            if (!IsDispatchAvailable(descriptor))
+            bool available;
+            try { available = IsDispatchAvailable(descriptor, _stateStore.Load(), alreadyAdmitted: true); }
+            catch (PluginHostException) { available = false; }
+            if (!available)
                 throw new PluginException(PluginErrorKind.TemporarilyUnavailable, "Plugin dispatch is disabled until restart.", retryable: false);
             Interlocked.Increment(ref counter.Active);
         }
         try
         {
-            var result = await invoke().ConfigureAwait(false);
+            var result = await invoke(admission).ConfigureAwait(false);
             Interlocked.Increment(ref counter.Completed);
             return result;
         }
@@ -78,19 +89,35 @@ public sealed partial class PluginHost
 // These wrappers keep every retained provider/session reference behind the same
 // admission barrier. Existing streams already granted pre-disable may drain.
 // Optional write/move marker interfaces exactly reflect the actual plugin session.
-internal class GuardedStorageSession(PluginHost host, PluginDescriptor descriptor, IStorageMountSession inner)
-    : IStorageMountSession
+internal class GuardedStorageSession(PluginHost host, PluginDescriptor descriptor,
+    IStorageMountSession inner, PluginHost.DispatchResource lifetime) : IStorageMountSession
 {
     private int _disposed;
     protected IStorageMountSession Inner { get; } = inner;
-    internal static IStorageMountSession Wrap(PluginHost host, PluginDescriptor descriptor, IStorageMountSession inner)
-        => inner switch
+
+    internal static async Task<IStorageMountSession> WrapAsync(PluginHost host, PluginDescriptor descriptor,
+        IStorageMountSession inner, PluginHost.DispatchCall admission)
+    {
+        var held = admission.Retain();
+        try
         {
-            IStorageWriteSession when inner is IStorageMoveSession => new GuardedWriteMoveSession(host, descriptor, inner),
-            IStorageWriteSession => new GuardedWriteSession(host, descriptor, inner),
-            IStorageMoveSession => new GuardedMoveSession(host, descriptor, inner),
-            _ => new GuardedStorageSession(host, descriptor, inner),
-        };
+            return inner switch
+            {
+                IStorageWriteSession when inner is IStorageMoveSession => new GuardedWriteMoveSession(host, descriptor, inner, held),
+                IStorageWriteSession => new GuardedWriteSession(host, descriptor, inner, held),
+                IStorageMoveSession => new GuardedMoveSession(host, descriptor, inner, held),
+                _ => new GuardedStorageSession(host, descriptor, inner, held),
+            };
+        }
+        catch
+        {
+            bool disposed = false;
+            try { await inner.DisposeAsync().ConfigureAwait(false); disposed = true; }
+            finally { held.Finish(disposed); }
+            throw;
+        }
+    }
+
     public string? StableStorageId { get; } = inner.StableStorageId;
     protected Task<T> Run<T>(Func<Task<T>> invoke, CancellationToken ct)
     {
@@ -101,24 +128,34 @@ internal class GuardedStorageSession(PluginHost host, PluginDescriptor descripto
         Run(() => Inner.ListAsync(request, ct), ct);
     public Task<StorageObjectInfo> StatAsync(string path, CancellationToken ct) =>
         Run(() => Inner.StatAsync(path, ct), ct);
-    public Task<Stream> OpenReadAsync(string path, long? offset, long? length, CancellationToken ct) =>
-        Run(() => Inner.OpenReadAsync(path, offset, length, ct), ct);
-    public ValueTask DisposeAsync() => Interlocked.Exchange(ref _disposed, 1) == 0 ? Inner.DisposeAsync() : ValueTask.CompletedTask;
+    public Task<Stream> OpenReadAsync(string path, long? offset, long? length, CancellationToken ct)
+    {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        return host.DispatchWithLifetimeAsync(descriptor, async admission =>
+            admission.RetainStream(await Inner.OpenReadAsync(path, offset, length, ct).ConfigureAwait(false)), ct);
+    }
+    public async ValueTask DisposeAsync()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        bool disposed = false;
+        try { await Inner.DisposeAsync().ConfigureAwait(false); disposed = true; }
+        finally { lifetime.Finish(disposed); }
+    }
 }
-internal sealed class GuardedWriteSession(PluginHost host, PluginDescriptor descriptor, IStorageMountSession inner)
-    : GuardedStorageSession(host, descriptor, inner), IStorageWriteSession
+internal sealed class GuardedWriteSession(PluginHost host, PluginDescriptor descriptor, IStorageMountSession inner,
+    PluginHost.DispatchResource lifetime) : GuardedStorageSession(host, descriptor, inner, lifetime), IStorageWriteSession
 {
     public Task<StorageWriteResult> WriteAsync(StorageWriteRequest request, CancellationToken ct) =>
         Run(() => ((IStorageWriteSession)Inner).WriteAsync(request, ct), ct);
 }
-internal sealed class GuardedMoveSession(PluginHost host, PluginDescriptor descriptor, IStorageMountSession inner)
-    : GuardedStorageSession(host, descriptor, inner), IStorageMoveSession
+internal sealed class GuardedMoveSession(PluginHost host, PluginDescriptor descriptor, IStorageMountSession inner,
+    PluginHost.DispatchResource lifetime) : GuardedStorageSession(host, descriptor, inner, lifetime), IStorageMoveSession
 {
     public Task<StorageMoveResult> MoveAsync(StorageMoveRequest request, CancellationToken ct) =>
         Run(() => ((IStorageMoveSession)Inner).MoveAsync(request, ct), ct);
 }
-internal sealed class GuardedWriteMoveSession(PluginHost host, PluginDescriptor descriptor, IStorageMountSession inner)
-    : GuardedStorageSession(host, descriptor, inner), IStorageWriteSession, IStorageMoveSession
+internal sealed class GuardedWriteMoveSession(PluginHost host, PluginDescriptor descriptor, IStorageMountSession inner,
+    PluginHost.DispatchResource lifetime) : GuardedStorageSession(host, descriptor, inner, lifetime), IStorageWriteSession, IStorageMoveSession
 {
     public Task<StorageWriteResult> WriteAsync(StorageWriteRequest request, CancellationToken ct) =>
         Run(() => ((IStorageWriteSession)Inner).WriteAsync(request, ct), ct);
@@ -136,5 +173,14 @@ internal sealed class GuardedScraper(PluginHost host, PluginDescriptor descripto
     public Task<ScraperDetails> GetDetailsAsync(ScraperDetailsRequest request, CancellationToken ct) =>
         host.DispatchAsync(descriptor, () => inner.GetDetailsAsync(request, ct), ct);
     public Task<ScraperArtworkContent> OpenArtworkAsync(ScraperArtworkRequest request, CancellationToken ct) =>
-        host.DispatchAsync(descriptor, () => inner.OpenArtworkAsync(request, ct), ct);
+        host.DispatchWithLifetimeAsync(descriptor, async admission =>
+        {
+            var result = await inner.OpenArtworkAsync(request, ct).ConfigureAwait(false);
+            return new ScraperArtworkContent
+            {
+                ContentType = result.ContentType,
+                Version = result.Version,
+                Content = admission.RetainStream(result.Content)
+            };
+        }, ct);
 }

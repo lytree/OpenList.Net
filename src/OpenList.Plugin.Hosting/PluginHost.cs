@@ -63,6 +63,8 @@ public sealed class PluginDescriptor
     public bool DispatchAvailable { get; init; }
     public bool DispatchQuiesced { get; init; }
     public long ActiveDispatchCount { get; init; }
+    /// <summary>Returned provider streams/sessions not yet confirmed disposed.</summary>
+    public long HeldDispatchResourceCount { get; init; }
     public long CompletedDispatchCount { get; init; }
     public long FailedDispatchCount { get; init; }
     public string? SdkRange { get; init; }
@@ -101,12 +103,11 @@ public sealed class PluginStorageProvider
     /// <summary>以实例配置打开挂载会话。</summary>
     public async Task<IStorageMountSession> OpenMountAsync(string instanceId, string rootPath, CancellationToken ct = default)
     {
-        var context = _host.CreateInvocationContext(_descriptor.Id, instanceId, ct);
-        return await _host.DispatchAsync(_descriptor, async () =>
+        return await _host.DispatchWithLifetimeAsync(_descriptor, async admission =>
         {
+            var context = _host.CreateInvocationContext(_descriptor.Id, instanceId, ct);
             var session = await _plugin.OpenMountAsync(new StorageMountRequest { Context = context, RootPath = rootPath }, ct);
-            try { return GuardedStorageSession.Wrap(_host, _descriptor, session); }
-            catch { await session.DisposeAsync(); throw; }
+            return await GuardedStorageSession.WrapAsync(_host, _descriptor, session, admission);
         }, ct);
     }
 }
@@ -831,6 +832,7 @@ public sealed partial class PluginHost : IAsyncDisposable
             DispatchAvailable = available,
             DispatchQuiesced = quiesced,
             ActiveDispatchCount = Interlocked.Read(ref counter.Active),
+            HeldDispatchResourceCount = Interlocked.Read(ref counter.Held),
             CompletedDispatchCount = Interlocked.Read(ref counter.Completed),
             FailedDispatchCount = Interlocked.Read(ref counter.Failed),
             ErrorCode = original.ErrorCode,
@@ -950,6 +952,7 @@ public sealed partial class PluginHost : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         Interlocked.Exchange(ref _dispatchDisposed, 1);
+        NotifyDispatchDisposed();
         foreach (var loaded in _loaded.Values)
         {
             try { loaded.Context.Unload(); }

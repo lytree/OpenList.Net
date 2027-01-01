@@ -51,6 +51,14 @@ public class TrustedBuiltInBridgeTests
                 // Scope-specific bindings cannot be obtained through the unscoped dynamic registry.
                 await Assert.That(host.TryGetStorageProvider(providerId, out _)).IsFalse();
                 await using var session = await host.OpenTrustedStorageAsync(providerId, Bind, request);
+                await Assert.That(host.DispatchActivity.HeldResources).IsEqualTo(1L);
+                await using (var stream = await session.OpenReadAsync("/one.txt", null, null, default))
+                {
+                    await Assert.That(host.DispatchActivity.HeldResources).IsEqualTo(2L);
+                    await Assert.That(await host.TryBeginDispatchDrainAsync(TimeSpan.Zero)).IsNull();
+                    await Assert.That(stream.ReadByte()).IsGreaterThanOrEqualTo(0);
+                }
+                await Assert.That(host.DispatchActivity.HeldResources).IsEqualTo(1L);
                 await Assert.That((await session.StatAsync("/one.txt", default)).Size).IsEqualTo(7L);
                 await Assert.That(ReferenceEquals(original, mount.FindMountedDriver("/fixture"))).IsTrue();
                 authorized = false;

@@ -26,12 +26,17 @@ public abstract class ExtraPluginProvider
 
     protected Task<T> Run<T>(string instanceId, Func<PluginInvocationContext, Task<T>> call,
         CancellationToken ct, bool sideEffect = false, long? expectedRevision = null) =>
-        _host.DispatchAsync(_descriptor, async () =>
+        RunWithLifetime(instanceId, (context, _) => call(context), ct, sideEffect, expectedRevision);
+
+    private protected Task<T> RunWithLifetime<T>(string instanceId,
+        Func<PluginInvocationContext, PluginHost.DispatchCall, Task<T>> call,
+        CancellationToken ct, bool sideEffect = false, long? expectedRevision = null) =>
+        _host.DispatchWithLifetimeAsync(_descriptor, async admission =>
         {
             var context = _host.CreateInvocationContext(PluginId, instanceId, ct);
             if (expectedRevision is { } revision && context.ConfigurationRevision != revision)
                 throw PluginErrors.Conflict("Plugin configuration changed; explicit reconciliation is required.");
-            try { return await call(context).ConfigureAwait(false); }
+            try { return await call(context, admission).ConfigureAwait(false); }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
             catch (PluginException ex)
             {
@@ -196,19 +201,20 @@ public sealed class PluginDownloadProvider : ExtraPluginProvider
             request.Offset <= request.Artifact.Size && (request.Length is null || request.Length >= 0 && request.Length <= request.Artifact.Size - request.Offset),
             "Invalid download artifact or byte range.");
         if (_plugin is not IDownloadFetchPlugin fetch) throw PluginErrors.NotSupported("This downloader exposes no fetch capability.");
-        return Run(instanceId, async context =>
+        return RunWithLifetime(instanceId, async (context, admission) =>
         {
             var current = CheckStatus(request.Task, await _plugin.GetStatusAsync(request.Task, context, ct));
             Require(current.State == DownloadState.Completed && current.Artifacts!.Contains(request.Artifact),
                 "Staged download output changed or is not complete.");
             var result = await fetch.FetchAsync(request, context, ct);
             if (result?.Content is null) throw PluginErrors.InvalidRequest("Missing download artifact stream.");
+            var retained = admission.RetainStream(result.Content);
             try
             {
-                Require(result.Artifact == request.Artifact && result.Content.CanRead, "Staged artifact changed.");
-                return (Stream)new PluginReadOnlyStream(result.Content, request.Length ?? request.Artifact.Size - request.Offset, exact: true);
+                Require(result.Artifact == request.Artifact && retained.CanRead, "Staged artifact changed.");
+                return (Stream)new PluginReadOnlyStream(retained, request.Length ?? request.Artifact.Size - request.Offset, exact: true);
             }
-            catch { await result.Content.DisposeAsync(); throw; }
+            catch { await retained.DisposeAsync(); throw; }
         }, ct, expectedRevision: expectedRevision);
     }
 }
