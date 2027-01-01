@@ -5,4 +5,6 @@
   "refresh": "按策略刷新", "select": "选择", "protected": "保护字段", "apply": "应用候选", "sync": "目录同步",
   "resource": "选择已确认片源", "nfo": "NFO", "poster": "海报", "backdrop": "背景图", "add_target": "启用目标",
   "retry": "重新核验", "keep": "保留现有文件", "overwrite": "确认覆盖", "overwrite_warning": "仅覆盖刚刚核验的冲突版本，目标变化则拒绝。"
+,
+  "use_priority": "按配置优先级"
 }

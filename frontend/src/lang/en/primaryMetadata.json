@@ -23,4 +23,6 @@
   "overwrite_warning": "Overwrite only the exact conflicting version you have just reviewed.",
   "protected": "Protected fields",
   "preview": "Search and preview"
+,
+  "use_priority": "Configured priority"
 }

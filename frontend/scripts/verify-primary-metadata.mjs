@@ -1,0 +1,43 @@
+// Runs only against a synthetic TestWebAppFactory host on a random loopback port.
+import assert from "node:assert/strict"
+import { chromium } from "playwright"
+import { mkdtempSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+const [base,id,library]=process.argv.slice(2);const url=new URL(base)
+const token=process.env.OPENLIST_PRIMARY_METADATA_EDGE_TOKEN
+assert(url.hostname==="127.0.0.1"&&url.protocol==="http:"&&![5244,8787,5432].includes(+url.port)&&token)
+const browser=await chromium.launch({channel:"msedge",headless:true})
+const out=mkdtempSync(join(tmpdir(),"openlist-primary-metadata-edge-"));const checks=[]
+function check(name,valid){assert(valid,name);checks.push(name);console.log("PASS",name)}
+try{
+ for(const [width,height,theme] of [[1440,900,"light"],[1440,900,"dark"],[390,844,"light"],[390,844,"dark"]]){
+  const p=await browser.newPage({locale:"en-US",viewport:{width,height}})
+  const errors=[];p.on("pageerror",e=>errors.push(String(e)))
+  await p.addInitScript(({token,theme})=>{localStorage.setItem("token",token);localStorage.setItem("lang","en");localStorage.setItem("theme-mode",theme)},{token,theme})
+  await p.goto(base+"/@manage/media-items")
+  await p.getByText("Manual title",{exact:true}).first().waitFor()
+  await p.getByRole("button",{name:"Resource and work associations",exact:true}).first().click()
+  const panel=p.locator("[data-primary-metadata]");await panel.waitFor()
+  check("actual primary policy "+width+" "+theme,await panel.getByText(/Primary metadata/).count()===1)
+  if(width===1440&&theme==="light"){
+   await panel.locator("input").nth(0).fill("fixture")
+   await panel.getByRole("button",{name:"Save policy",exact:true}).click()
+   await panel.getByRole("button",{name:"Search and preview",exact:true}).waitFor()
+   await panel.getByRole("button",{name:"Search and preview",exact:true}).click()
+   await panel.getByRole("button",{name:"Select",exact:true}).click()
+   await panel.getByRole("button",{name:"Apply candidate",exact:true}).waitFor()
+   check("actual metadata provider selected",await panel.getByText("Provider title",{exact:false}).count()===1)
+   await p.screenshot({path:join(out,"preview.png"),fullPage:true,animations:"disabled"})
+   await panel.getByRole("button",{name:"Apply candidate",exact:true}).click()
+   await panel.getByRole("button",{name:"Apply candidate",exact:true}).waitFor({state:"detached"})
+   const history=await (await fetch(base+"/api/media/manage/works/"+id+"/metadata-history",{headers:{Authorization:token}})).json()
+   check("actual metadata apply preserved manual title",history.code===200&&history.data.revisions.length===1&&JSON.parse(history.data.revisions[0].metadataJson).Title==="Manual title")
+  }
+  check("no page error "+width+" "+theme,errors.length===0)
+  check("panel width "+width+" "+theme,await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+2))
+  await p.screenshot({path:join(out,"panel-"+width+"-"+theme+".png"),fullPage:true,animations:"disabled"})
+  await p.close()
+ }
+ writeFileSync(join(out,"checks.json"),JSON.stringify(checks,null,2));console.log("EVIDENCE",out)
+}finally{await browser.close()}

@@ -18,11 +18,11 @@ internal sealed record PrimaryMetadataCandidate(MediaMetadata Metadata, string I
 internal sealed record PrimaryMetadataContext(PrimaryMetadataStamp Stamp, MediaItem Item, PrimaryMetadataPolicy Policy);
 
 /// <summary>Separate, revision-fenced primary metadata path. No source directory is written by scraping.</summary>
-internal sealed class PrimaryMetadataService(OpenListDbContext db, IEnumerable<IMetadataProvider> providers, TimeProvider clock, IPrimaryMetadataProviderResolver? resolver = null)
+internal sealed class PrimaryMetadataService(OpenListDbContext db, TimeProvider clock, IPrimaryMetadataProviderResolver? resolver = null)
 {
     private async Task<IMetadataProvider?> ResolveProviderAsync(PrimaryMetadataStamp stamp,string source,CancellationToken ct)
     {
-        if(resolver==null) return providers.SingleOrDefault(p=>p.Name==source); // only the isolated legacy fixture path
+        if(resolver==null) return null; // missing trusted host is closed, never falls back to legacy
         var result=await resolver.ResolveAsync(new(stamp.ItemId,stamp.LibraryId,stamp.OwnershipRevision,
             stamp.PolicyRevision,stamp.ItemRevision,stamp.ItemFingerprint),source,ct);
         return result?.Name==source?result:null;
@@ -67,7 +67,7 @@ internal sealed class PrimaryMetadataService(OpenListDbContext db, IEnumerable<I
             !input.Language.All(c => char.IsAsciiLetterOrDigit(c) || c == '-'))
             throw new InvalidOperationException("primary_policy_invalid");
         foreach(var source in input.Sources)
-            if(resolver!=null ? !await resolver.IsKnownSourceAsync(library,source,ct) : !providers.Any(p=>p.Name==source))
+            if(resolver==null || !await resolver.IsKnownSourceAsync(library,source,ct))
                 throw new InvalidOperationException("primary_policy_source_unknown");
         using var lease = MediaLibraryLease.TryAcquire(db, library) ?? throw new InvalidOperationException("primary_busy");
         if (!await db.MediaLibraries.AnyAsync(x => x.Id == library, ct))

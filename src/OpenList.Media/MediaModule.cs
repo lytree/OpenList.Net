@@ -174,6 +174,7 @@ public static class MediaModule
         services.AddHostedService<MediaOrganizeRecovery>();
         services.AddHostedService<LibraryExtractionWorker>();
         services.AddHostedService<MediaAutoScanHostedService>();
+        services.AddHostedService<PrimaryMetadataWorker>();
         // 关注更新检查：间隔取自 media_follow_check_interval_hours，0 表示关闭（默认）。
         services.AddHostedService<MediaFollowCheckHostedService>();
         // 下载状态轮询：把下载器任务状态映射回 x_media_downloads，并在完成后触发扫描。

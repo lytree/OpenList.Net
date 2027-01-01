@@ -12,13 +12,13 @@ export default defineComponent({
   setup(props){
     const tr=(key:string)=>t("primaryMetadata."+key)
     const policy=ref<PrimaryPolicy>(); const sources=ref(""); const sync=ref<PrimarySync>();const preview=ref<PrimaryPreview>()
-    const error=ref("");const busy=ref(false);const resource=ref("");const kind=ref("nfo")
+    const error=ref("");const busy=ref(false);const resource=ref("");const kind=ref("nfo");const selectedSource=ref("")
     let sequence=0
     async function load(){
       const seq=++sequence;const token=getToken();busy.value=true
       const result=await readPrimaryPolicy(props.libraryId)
       if(seq!==sequence||token!==getToken())return
-      if(result.code===200&&result.data){policy.value=result.data;sources.value=result.data.sources.join(", ");error.value=""}
+      if(result.code===200&&result.data){policy.value=result.data;sources.value=result.data.sources.join(", ");if(!result.data.sources.includes(selectedSource.value))selectedSource.value="";error.value=""}
       else{policy.value=undefined;if(result.code!==403)error.value=result.message}
       if(policy.value&&props.itemId>0&&policy.value.revision>0){
         const response=await readPrimarySync(props.itemId)
@@ -27,7 +27,7 @@ export default defineComponent({
       }
       busy.value=false
     }
-    watch(()=>[props.libraryId,props.itemId,getToken()],()=>{sequence++;policy.value=undefined;sync.value=undefined;preview.value=undefined;void load()},{immediate:true})
+    watch(()=>[props.libraryId,props.itemId,getToken()],()=>{sequence++;policy.value=undefined;sync.value=undefined;preview.value=undefined;selectedSource.value="";void load()},{immediate:true})
     async function run(action:()=>Promise<{code?:number;message:string;data?:unknown}>,reload=true){
       if(busy.value)return
       const seq=++sequence;const token=getToken();busy.value=true;error.value=""
@@ -61,7 +61,11 @@ export default defineComponent({
       <UiButton disabled={busy.value||!sources.value.trim()} onClick={()=>void save()}>{tr("save")}</UiButton>
       {props.itemId>0&&policy.value.revision>0&&<>
         <div class="ol-graph-membership-actions">
-          <UiButton disabled={busy.value} onClick={()=>void run(()=>previewPrimary(props.itemId),false)}>{tr("preview")}</UiButton>
+          <UiSelect modelValue={selectedSource.value||undefined} placeholder={tr("use_priority")} disabled={busy.value} onUpdate:modelValue={(v)=>{selectedSource.value=v==="__priority__"?"":String(v??"");preview.value=undefined}}>
+            <UiSelectOption value="__priority__" label={tr("use_priority")}/>
+            {policy.value.sources.map(source=><UiSelectOption value={source} label={source}/>)}
+          </UiSelect>
+          <UiButton disabled={busy.value} onClick={()=>void run(()=>previewPrimary(props.itemId,selectedSource.value||undefined),false)}>{tr("preview")}</UiButton>
           <UiButton disabled={busy.value} onClick={()=>void run(()=>refreshPrimary(props.itemId),false)}>{tr("refresh")}</UiButton>
         </div>
         {preview.value?.candidates?.map(c=><div key={c.id} class="ol-graph-membership-row"><span>{c.title} · {c.year??"—"}</span>
@@ -85,9 +89,9 @@ export default defineComponent({
         {sync.value?.receipts.map(r=><div class="ol-graph-facts" key={r.id}>
           <div class="ol-graph-path">{sync.value?.targets.find(x=>x.id===r.targetId)?.path}</div>
           <UiTag size="small">{r.state} · v{r.metadataRevision}</UiTag><div class="ol-field-help">{r.error}</div>
-          {!["success","retained","superseded"].includes(r.state)&&<div class="ol-graph-membership-actions">
+          {!["success","verified_content","retained","superseded"].includes(r.state)&&<div class="ol-graph-membership-actions">
             <UiButton size="small" disabled={busy.value} onClick={()=>void resolve(r,"retry")}>{tr("retry")}</UiButton>
-            <UiButton size="small" disabled={busy.value} onClick={()=>void resolve(r,"keep")}>{tr("keep")}</UiButton>
+            {r.state!=="unknown"&&<UiButton size="small" disabled={busy.value} onClick={()=>void resolve(r,"keep")}>{tr("keep")}</UiButton>}
             {r.state==="conflict"&&r.actualVersion&&r.actualDigest&&<UiButton size="small" disabled={busy.value} onClick={()=>void resolve(r,"overwrite")}>{tr("overwrite")}</UiButton>}
           </div>}
         </div>)}
