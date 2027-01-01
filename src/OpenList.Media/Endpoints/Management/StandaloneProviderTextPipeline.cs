@@ -26,7 +26,7 @@ internal sealed record StandaloneProviderCurrentEvidence(bool StandaloneGate, bo
     bool PrivateUnprotectedOwner, bool ExactRootCurrent, bool CreationAndFullHistoryVerified, bool NoFileUnitSourceAsset,
     bool ConfiguredTrustedOfficialHost);
 internal sealed record StandaloneProviderAuthorityStamp(long ActorId, ContentPlaybackAuthProof Auth, StandaloneManualStamp Current,
-    StandaloneProviderPolicySnapshot Policy, string RootConfigurationDigest, string RootRuntimeDigest, string HistoryDigest,
+    StandaloneProviderPolicySnapshot Policy, string RootConfigurationDigest, string RootRuntimeDigest, string ProfileDigest, string HistoryDigest,
     StandaloneProviderHostStamp Host, StandaloneProviderCurrentEvidence Evidence);
 
 /// <summary>Future implementations must independently recapture actual current
@@ -99,7 +99,7 @@ internal sealed class StandaloneProviderTextPipeline(StandaloneProviderTextRunti
             stamp.Policy.Revision != request.PolicyRevision || stamp.Current.PolicyRevision != request.PolicyRevision ||
             work.CreatedAt == default || !MediaRootPath.HasValidIdentity(library.RootIdentity, library.RootVersion) ||
             library.ProfileRevision is <= 0 || !Digest(stamp.RootConfigurationDigest) || !Digest(stamp.RootRuntimeDigest) ||
-            !Digest(stamp.HistoryDigest) || !Digest(proof.TokenDigest) || !Digest(proof.ActorDigest) ||
+            !Digest(stamp.ProfileDigest) || !Digest(stamp.HistoryDigest) || !Digest(proof.TokenDigest) || !Digest(proof.ActorDigest) ||
             proof.ValidFromUtc.Kind != DateTimeKind.Utc || proof.ValidToUtc.Kind != DateTimeKind.Utc ||
             proof.ValidFromUtc > now || proof.ValidToUtc <= now ||
             stamp.Evidence is not { StandaloneGate: true, PrimaryGate: true, LocalAuthenticatedAdmin: true,
@@ -107,19 +107,22 @@ internal sealed class StandaloneProviderTextPipeline(StandaloneProviderTextRunti
                 NoFileUnitSourceAsset: true, ConfiguredTrustedOfficialHost: true })
             return false;
 
-        if (host.Source != request.Source || host.PluginId != "official." + OfficialScraperSdkCatalog.ProviderIdFor(request.Source) ||
-            host.Version != "1.0.0" || host.ConfigurationRevision <= 0 || !Digest(host.ConfigurationDigest) ||
-            !host.InstanceId.StartsWith("standalone:", StringComparison.Ordinal) ||
-            !Guid.TryParseExact(host.InstanceId["standalone:".Length..], "N", out var instance) || instance == Guid.Empty ||
-            (request.Source == "tmdb" && work.Type is not (MediaLibraryType.Movie or MediaLibraryType.TvShow)) ||
-            (request.Source == "code" && work.Type != MediaLibraryType.Code))
-            return false;
+        if (!HostMatches(request.Source, work.Type, host)) return false;
 
         // Reuse the existing field-planner's exact policy, source, language,
         // manual ownership and revision checks; a blank result is just a check,
         // not an actual provider search.
         return StandaloneWorkEndpoints.ProjectStandaloneProviderSearch(stamp.Current, stamp.Policy.ToPolicy(), request.Source, []) != null;
     }
+
+    internal static bool HostMatches(string source, MediaLibraryType type, StandaloneProviderHostStamp? host) =>
+        host != null && OfficialScraperSdkAdapter.SupportedSources.Contains(source, StringComparer.Ordinal) &&
+        host.Source == source && host.PluginId == "official." + OfficialScraperSdkCatalog.ProviderIdFor(source) &&
+        host.Version == "1.0.0" && host.ConfigurationRevision > 0 && Digest(host.ConfigurationDigest) &&
+        host.InstanceId.StartsWith("standalone:", StringComparison.Ordinal) &&
+        Guid.TryParseExact(host.InstanceId["standalone:".Length..], "N", out var instance) && instance != Guid.Empty &&
+        (source == "tmdb" && type is (MediaLibraryType.Movie or MediaLibraryType.TvShow) ||
+         source == "code" && type == MediaLibraryType.Code);
 
     private async Task<StandaloneProviderAuthorityStamp?> CurrentAsync(StandaloneProviderTextRequest request, CancellationToken ct)
     {

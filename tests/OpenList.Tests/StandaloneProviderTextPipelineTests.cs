@@ -77,7 +77,7 @@ public sealed class StandaloneProviderTextPipelineTests
             new(9, 7, 4, "Manual title", MediaLibraryType.Movie, null, 2024, null, clock.Now),
             owners, 2, 5, 3, Digest(policy.ToPolicy()), 3);
         return new(1, new(new string('A',64), new string('B',64), clock.Now.UtcDateTime.AddMinutes(-1), clock.Now.UtcDateTime.AddHours(1)),
-            current, policy, new string('C',64), new string('D',64), new string('E',64),
+            current, policy, new string('C',64), new string('D',64), new string('7',64), new string('E',64),
             new("tmdb", "official.legacy-scraper-tmdb", "standalone:22222222222242228222222222222222", "1.0.0", 8, new string('F',64)),
             new(true,true,true,true,true,true,true,true));
     }
@@ -168,6 +168,7 @@ public sealed class StandaloneProviderTextPipelineTests
             good with { Policy=good.Policy with { Language="en-US" } },
             good with { RootConfigurationDigest="invalid" },
             good with { RootRuntimeDigest="invalid" },
+            good with { ProfileDigest="invalid" },
             good with { HistoryDigest="invalid" },
             good with { Host=good.Host with { ConfigurationRevision=0 } },
             good with { Host=good.Host with { ConfigurationDigest="invalid" } },

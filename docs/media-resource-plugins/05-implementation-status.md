@@ -471,3 +471,7 @@ S1 前置补验：真实独立 PG3/3，RC23514/RR40001双向竞争终态通过�
 
 从已验收 aee7f45 单独创建 work/standalone-provider-assets-20270101，原验证分支和 main 保留。A1.0仅未注册的合成文本 authority stamp、read-only fake transport contract 与明确候选/字段/当前scope前后重捕获计划，不写业务、不联系外部、不开放正式权限/图片/源。当前五组新合成fixture源码待定向编译/测试，实际server capture、真实SDK、A2 ledger、B对象权限未实施，详见 standalone-provider-authority-a1-0.md。
 A1.0 定向实测：Windows Release 0 错误（77 条既有警告），新增纯合成 pipeline 5/5 + 离线字段 planner 回归 3/3，0 失败/跳过；原验收分支和 main 冻结对象保持。未注册真实 host/route，A1.1/A2/B/S3 未实施。
+
+A1.1 源码候选：未注册服务端只读捕获复用实际现有授权、根与人工历史，严格当前 policy/profile/root / full manual chain，同源 fake host 前后重捕；两项实际隔离 SQLite/Kestrel 合成 fixture 源码准备完成，尚未编译执行。真实 SDK/route、A2 持久化及 B 对象权限继续保持关闭。详见 standalone-provider-authority-a1-1.md。
+
+A1.1 定向实测：Release 0错/77既有警告、真实隔离 SQLite/Kestrel 合成 authority 2/2、新前端无变动、A1.0 原 8/8，0失败/跳过。实际仅只读独立候选与 fake，所有测试进程退出。真实 provider/route/PG A1.1、A2/B/S3 未实现或未验。
