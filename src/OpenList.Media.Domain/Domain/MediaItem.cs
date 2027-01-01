@@ -5,6 +5,10 @@ namespace OpenList.Media.Domain;
 
 public enum MediaAvailability { Unverified, Available, Missing }
 
+/// <summary>Directory is the only accepted persisted work origin in the current
+/// additive schema. Standalone is reserved, not a creation or read capability.</summary>
+public enum MediaWorkOrigin { Directory = 0, Standalone = 1 }
+
 public sealed class MediaMaintenanceEvidence
 {
     public long Id { get; set; }
@@ -166,6 +170,9 @@ public sealed class MediaItem
     /// <summary>条目根目录（VFS 标准化绝对路径）。同一库内唯一。</summary>
     [JsonPropertyName("directory_path")]
     public string DirectoryPath { get; set; } = string.Empty;
+    // S0-b groundwork only: existing DTO and directory semantics stay unchanged.
+    // The relational CHECK disallows Standalone until a later reviewed migration.
+    [JsonIgnore] public MediaWorkOrigin WorkOrigin { get; private set; } = MediaWorkOrigin.Directory;
     /// <summary>创建时间。</summary>
     public DateTimeOffset CreatedAt { get; set; }
     /// <summary>更新时间。</summary>

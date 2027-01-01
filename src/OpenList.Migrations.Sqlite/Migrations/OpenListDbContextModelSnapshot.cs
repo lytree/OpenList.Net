@@ -1990,6 +1990,11 @@ namespace OpenList.Migrations.Sqlite.Migrations
                     b.Property<DateTimeOffset>("UpdatedAt")
                         .HasColumnType("TEXT");
 
+                    b.Property<int>("WorkOrigin")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(0);
+
                     b.Property<int?>("Year")
                         .HasColumnType("INTEGER");
 
@@ -2010,7 +2015,10 @@ namespace OpenList.Migrations.Sqlite.Migrations
                     b.HasIndex("LibraryId", "DirectoryPath")
                         .IsUnique();
 
-                    b.ToTable("x_media_items", (string)null);
+                    b.ToTable("x_media_items", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_media_items_work_origin_directory_only", "\"WorkOrigin\" = 0");
+                        });
                 });
 
             modelBuilder.Entity("OpenList.Media.Domain.MediaItemPerson", b =>

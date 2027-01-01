@@ -2033,6 +2033,11 @@ namespace OpenList.Migrations.Postgres.Migrations
                     b.Property<DateTimeOffset>("UpdatedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<int>("WorkOrigin")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0);
+
                     b.Property<int?>("Year")
                         .HasColumnType("integer");
 
@@ -2053,7 +2058,10 @@ namespace OpenList.Migrations.Postgres.Migrations
                     b.HasIndex("LibraryId", "DirectoryPath")
                         .IsUnique();
 
-                    b.ToTable("x_media_items", (string)null);
+                    b.ToTable("x_media_items", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_media_items_work_origin_directory_only", "\"WorkOrigin\" = 0");
+                        });
                 });
 
             modelBuilder.Entity("OpenList.Media.Domain.MediaItemPerson", b =>

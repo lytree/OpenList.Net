@@ -327,8 +327,9 @@ internal static class MediaModelConfiguration
         });
         b.Entity<MediaItem>(e =>
         {
-            e.ToTable(prefix + "media_items");
+            e.ToTable(prefix + "media_items", t => t.HasCheckConstraint("CK_media_items_work_origin_directory_only", "\"WorkOrigin\" = 0"));
             e.HasKey(i => i.Id);
+            e.Property(i => i.WorkOrigin).HasDefaultValue(MediaWorkOrigin.Directory);
             e.HasIndex(i => i.SourceRootDraftId);
             e.Property(i => i.SourceRootIdentity).HasMaxLength(32);
             e.Property(i => i.SourceRootGeneration).HasMaxLength(32);

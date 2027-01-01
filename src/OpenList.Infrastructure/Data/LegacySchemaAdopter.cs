@@ -142,6 +142,10 @@ internal static class LegacySchemaAdopter
         // Root identity is data, not only an extra column. Backfill once before
         // stamping the provider migration; do not run ordinary new-grant logic.
         await PrimaryRootIdentitySchema.EnsureAsync(db, isPostgres, adoptingLegacy: true, ct);
+        // The new additive work-origin column is physical evidence, not merely a
+        // migration history entry. Verify it (or add it to a proven legacy table)
+        // before recording the provider migrations as applied.
+        await MediaWorkOriginSchema.EnsureDirectoryOnlyAsync(db,isPostgres,adoptingLegacy:true,ct);
 
         // 盖章：先确保历史表存在，再逐个写入。
         var history = db.GetService<IHistoryRepository>();

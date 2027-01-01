@@ -31,14 +31,14 @@ public sealed class StandaloneWorkSchemaRehearsalTests
     private const string Constraint = "CK_x_media_items_work_origin_path";
     private const string Rule = """("WorkOrigin" = 0 AND "DirectoryPath" IS NOT NULL) OR ("WorkOrigin" = 1 AND "DirectoryPath" IS NULL)""";
     private static readonly DateTimeOffset At = new(2027,1,1,0,0,0,TimeSpan.Zero);
-    private static readonly string[] PreservedTables = [
+    internal static readonly string[] PreservedTables = [
         "x_media_libraries", "x_media_files", "x_user_media_states", "x_user_media_file_states",
         "x_media_watch_sessions", "x_media_maintenance_evidence", "x_media_work_ownership",
         "x_media_library_item_links", "x_primary_metadata_policies", "x_work_metadata_revisions",
         "x_resource_graph_receipts"
     ];
 
-    private sealed class ProposedSnapshot(ModelSnapshot original, bool pg) : ModelSnapshot
+    private sealed class ProposedSnapshot(ModelSnapshot original) : ModelSnapshot
     {
         protected override void BuildModel(ModelBuilder builder)
         {
@@ -48,8 +48,13 @@ public sealed class StandaloneWorkSchemaRehearsalTests
             builder.Entity(Item, e =>
             {
                 e.Property<string>("DirectoryPath").IsRequired(false);
-                e.Property<int>("WorkOrigin").HasColumnType(pg ? "integer" : "INTEGER").HasDefaultValue(0);
-                e.ToTable(Table, t => t.HasCheckConstraint(Constraint, Rule));
+                // S0-b already reserves WorkOrigin=0. This remains a TEST-ONLY
+                // hypothetical next-stage relaxation, never a registered migration.
+                e.Metadata.RemoveCheckConstraint("CK_media_items_work_origin_directory_only");
+                e.ToTable(Table, t =>
+                {
+                    t.HasCheckConstraint(Constraint,Rule);
+                });
             });
         }
     }
@@ -68,21 +73,21 @@ public sealed class StandaloneWorkSchemaRehearsalTests
             new DatabaseConfig { Type="postgres" });
 
     private static (IReadOnlyList<MigrationOperation> Operations, IReadOnlyList<MigrationCommand> Commands)
-        Generate(OpenListDbContext db, bool pg)
+        Generate(OpenListDbContext db)
     {
         var original=db.GetService<IMigrationsAssembly>().ModelSnapshot
             ?? throw new InvalidOperationException("exact provider snapshot missing");
         var initialize=db.GetService<IModelRuntimeInitializer>();
         var oldModel=initialize.Initialize(original.Model,designTime:true);
-        var target=initialize.Initialize(new ProposedSnapshot(original,pg).Model,designTime:true);
+        var target=initialize.Initialize(new ProposedSnapshot(original).Model,designTime:true);
         var modelDiffer=db.GetService<IMigrationsModelDiffer>();
         var actual=db.GetService<IDesignTimeModel>().Model;
         var baseline=modelDiffer.GetDifferences(oldModel.GetRelationalModel(),actual.GetRelationalModel());
         if(baseline.Count!=0)throw new InvalidOperationException("exact old snapshot differs from current runtime design: "+
             string.Join(",",baseline.Select(o=>o.GetType().Name)));
         var ops=modelDiffer.GetDifferences(oldModel.GetRelationalModel(),target.GetRelationalModel());
-        if(ops.Count!=3 || ops.OfType<AddColumnOperation>().SingleOrDefault() is not
-            { Table:Table,Name:"WorkOrigin",IsNullable:false,DefaultValue:0 } ||
+        if(ops.Count!=3 || ops.OfType<DropCheckConstraintOperation>().SingleOrDefault() is not
+            { Table:Table,Name:"CK_media_items_work_origin_directory_only" } ||
             ops.OfType<AlterColumnOperation>().SingleOrDefault() is not
             { Table:Table,Name:"DirectoryPath",IsNullable:true } ||
             ops.OfType<AddCheckConstraintOperation>().SingleOrDefault() is not {Table:Table,Name:Constraint})
@@ -95,13 +100,13 @@ public sealed class StandaloneWorkSchemaRehearsalTests
     public async Task Postgres_provider_generates_exact_proposed_transition_without_opening_a_connection()
     {
         await using var db=PostgresDesignOnly();
-        var (ops,commands)=Generate(db,true);
+        var (ops,commands)=Generate(db);
         var sql=string.Join("\n",commands.Select(c=>c.CommandText));
         await Assert.That(ops.Count).IsEqualTo(3);
         Console.WriteLine("POSTGRES design SQL ONLY; no database opened.\n"+sql);
         Evidence("postgres-generated.sql",sql);
         await Assert.That(Regex.IsMatch(sql,"""ALTER TABLE (?:x_media_items|"x_media_items") ALTER COLUMN "DirectoryPath" DROP NOT NULL""")).IsTrue();
-        await Assert.That(sql.Contains("""ADD "WorkOrigin" integer NOT NULL DEFAULT 0""")).IsTrue();
+        await Assert.That(sql.Contains("DROP CONSTRAINT \"CK_media_items_work_origin_directory_only\"")).IsTrue();
         await Assert.That(sql.Contains(Constraint)).IsTrue();
         await Assert.That(sql.Contains("DROP TABLE",StringComparison.OrdinalIgnoreCase)).IsFalse();
         await Assert.That(db.Database.GetDbConnection().State).IsEqualTo(System.Data.ConnectionState.Closed);
@@ -129,7 +134,7 @@ public sealed class StandaloneWorkSchemaRehearsalTests
             var oldColumns=(await Rows(connection,"PRAGMA table_info('x_media_items');")).Select(r=>r[1]).ToArray();
             var oldPath=(await Rows(connection,"PRAGMA table_info('x_media_items');")).Single(r=>r[1]=="DirectoryPath");
             await Assert.That(oldPath[3]).IsEqualTo("1");
-            await Assert.That(oldColumns.Contains("WorkOrigin")).IsFalse();
+            await Assert.That(oldColumns.Contains("WorkOrigin")).IsTrue();
             var oldSelect="SELECT "+string.Join(",",oldColumns.Select(Quote))+" FROM "+Quote(Table)+" ORDER BY \"Id\";";
             var oldRows=await Digest(connection,oldSelect);
             var oldIndex=await Indexes(connection);
@@ -140,7 +145,7 @@ public sealed class StandaloneWorkSchemaRehearsalTests
 
             // Rehearsal executes ONLY generated SQL on this private transient file. This
             // is not validation of a production migration's atomic recovery behavior.
-            var (ops,commands)=Generate(db,false);
+            var (ops,commands)=Generate(db);
             var sql=string.Join("\n",commands.Select(c=>c.CommandText));
             await Assert.That(ops.Count).IsEqualTo(3);
             await Assert.That(sql.Contains("ef_temp_x_media_items")).IsTrue();
@@ -206,10 +211,10 @@ public sealed class StandaloneWorkSchemaRehearsalTests
             if(connection.State!=System.Data.ConnectionState.Open)await connection.OpenAsync();
             var cols=await Rows(connection,"PRAGMA table_info('x_media_items');");
             await Assert.That(cols.Single(r=>r[1]=="DirectoryPath")[3]).IsEqualTo("1");
-            await Assert.That(cols.Any(r=>r[1]=="WorkOrigin")).IsFalse();
+            await Assert.That(cols.Single(r=>r[1]=="WorkOrigin")[3]).IsEqualTo("1");
             await Assert.That(await Scalar(connection,"SELECT COUNT(*) FROM x_media_items;")).IsEqualTo(3L);
             await Assert.That((await Rows(connection,"PRAGMA integrity_check;")).Single().Single()).IsEqualTo("ok");
-            var report="LEGACY actual prior adoption stamps exact existing migrations and leaves NOT NULL DirectoryPath. Hypothetical WorkOrigin migration is deliberately not registered; source review identifies future stamping blocker, not a production schema test.\n";
+            var report="LEGACY actual adoption stamps exact existing migrations and preserves the directory-only WorkOrigin schema, including NOT NULL DirectoryPath. Hypothetical nullable/standalone migration is deliberately not registered.\n";
             Evidence("legacy-adoption-result.txt",report);Console.WriteLine(report);
         }
         finally
@@ -219,14 +224,48 @@ public sealed class StandaloneWorkSchemaRehearsalTests
         }
     }
 
-    private static async Task<(long Library,long Fileless,long Missing)> Seed(OpenListDbContext db,bool explicitIds=true)
+    internal static async Task<(long Library,long Fileless,long Missing)> Seed(OpenListDbContext db,bool explicitIds=true,bool preOriginSchema=false)
     {
         var library=new MediaLibrary {Name="Synthetic migration only",Path="/synthetic/rehearsal",AutoScan=false,Private=true,CreatedAt=At,UpdatedAt=At};
         db.Add(library);await db.SaveChangesAsync();
         var regular=new MediaItem {Id=explicitIds?41:0,LibraryId=library.Id,Title="Same old title",DirectoryPath="/synthetic/rehearsal/regular",Type=MediaLibraryType.Movie,Revision=3,CreatedAt=At,UpdatedAt=At};
         var fileless=new MediaItem {Id=explicitIds?57:0,LibraryId=library.Id,Title="Same old title",DirectoryPath="/synthetic/rehearsal/fileless",Type=MediaLibraryType.Movie,Revision=5,CreatedAt=At,UpdatedAt=At};
         var missing=new MediaItem {Id=explicitIds?63:0,LibraryId=library.Id,Title="Missing old title",DirectoryPath="/synthetic/rehearsal/missing",Type=MediaLibraryType.Movie,Revision=7,CreatedAt=At,UpdatedAt=At};
-        db.AddRange(regular,fileless,missing);await db.SaveChangesAsync();
+        if(preOriginSchema)
+        {
+            // The current runtime model includes WorkOrigin; old schema fixtures
+            // must insert the old genuine directory rows without that column.
+            foreach(var item in new[]{regular,fileless,missing})
+            {
+                if(!explicitIds)
+                {
+                    var conn=db.Database.GetDbConnection();
+                    var opened=conn.State==System.Data.ConnectionState.Open;
+                    if(!opened)await conn.OpenAsync();
+                    try
+                    {
+                        await using var command=conn.CreateCommand();
+                        command.CommandText="""
+                            INSERT INTO "x_media_items" ("LibraryId","Type","Title","Revision","Status","DirectoryPath","CreatedAt","UpdatedAt","Provenance","Folded")
+                            VALUES (@library,0,@title,@revision,0,@path,@at,@at,0,FALSE)
+                            RETURNING "Id";
+                            """;
+                        foreach(var (name,value) in new (string,object)[]{("library",library.Id),("title",item.Title),("revision",item.Revision),("path",item.DirectoryPath),("at",At)})
+                        {var param=command.CreateParameter();param.ParameterName=name;param.Value=value;command.Parameters.Add(param);}
+                        item.Id=Convert.ToInt64(await command.ExecuteScalarAsync(),CultureInfo.InvariantCulture);
+                    }
+                    finally {if(!opened)await conn.CloseAsync();}
+                }
+                else
+                {
+                    await db.Database.ExecuteSqlInterpolatedAsync($"""
+                        INSERT INTO "x_media_items" ("Id","LibraryId","Type","Title","Revision","Status","DirectoryPath","CreatedAt","UpdatedAt","Provenance","Folded")
+                        VALUES ({item.Id},{item.LibraryId},{0},{item.Title},{item.Revision},{0},{item.DirectoryPath},{At},{At},{0},{false});
+                        """);
+                }
+            }
+        }
+        else {db.AddRange(regular,fileless,missing);await db.SaveChangesAsync();}
         var file=new MediaFile {Id=explicitIds?71:0,ItemId=regular.Id,Path=regular.DirectoryPath+"/old.mp4",Size=17,DurationSeconds=120,Availability=MediaAvailability.Available,CreatedAt=At,Revision=2};
         var absent=new MediaFile {Id=explicitIds?79:0,ItemId=missing.Id,Path=missing.DirectoryPath+"/old-missing.mp4",Size=19,Availability=MediaAvailability.Missing,MissingSince=At,CreatedAt=At,Revision=4};
         db.AddRange(file,absent);await db.SaveChangesAsync();
@@ -269,7 +308,7 @@ public sealed class StandaloneWorkSchemaRehearsalTests
         var ids=await Seed(db,false);
         var oldColumns=(await Rows(connection,"SELECT column_name,is_nullable FROM information_schema.columns WHERE table_schema='public' AND table_name='x_media_items' ORDER BY ordinal_position;"));
         await Assert.That(oldColumns.Single(r=>r[0]=="DirectoryPath")[1]).IsEqualTo("NO");
-        await Assert.That(oldColumns.Any(r=>r[0]=="WorkOrigin")).IsFalse();
+        await Assert.That(oldColumns.Any(r=>r[0]=="WorkOrigin")).IsTrue();
         var oldSelect="SELECT "+string.Join(",",oldColumns.Select(r=>Quote(r[0])))+" FROM "+Quote(Table)+" ORDER BY \"Id\";";
         var oldRows=await Digest(connection,oldSelect);
         const string indexSql="SELECT indexname,indexdef FROM pg_indexes WHERE schemaname='public' AND tablename='x_media_items' ORDER BY indexname;";
@@ -279,7 +318,7 @@ public sealed class StandaloneWorkSchemaRehearsalTests
         var oldEvidence=new Dictionary<string,string>(StringComparer.Ordinal);
         foreach(var table in PreservedTables)
             oldEvidence.Add(table,await Digest(connection,"SELECT * FROM "+Quote(table)+";",true));
-        var (ops,commands)=Generate(db,true);
+        var (ops,commands)=Generate(db);
         await Assert.That(ops.Count).IsEqualTo(3);
         await using(var transaction=await connection.BeginTransactionAsync())
         {
@@ -356,8 +395,8 @@ public sealed class StandaloneWorkSchemaRehearsalTests
         writer.Write(content);
     }
 
-    private static string Quote(string name)=>"\""+name.Replace("\"","\"\"")+"\"";
-    private static async Task<List<string[]>> Rows(DbConnection connection,string sql)
+    internal static string Quote(string name)=>"\""+name.Replace("\"","\"\"")+"\"";
+    internal static async Task<List<string[]>> Rows(DbConnection connection,string sql)
     {
         await using var cmd=connection.CreateCommand();cmd.CommandText=sql;
         await using var reader=await cmd.ExecuteReaderAsync();
@@ -372,14 +411,14 @@ public sealed class StandaloneWorkSchemaRehearsalTests
         }
         return rows;
     }
-    private static async Task<string> Digest(DbConnection connection,string sql,bool sort=false)
+    internal static async Task<string> Digest(DbConnection connection,string sql,bool sort=false)
     {
         var rows=await Rows(connection,sql);
         var serialized=rows.Select(r=>JsonSerializer.Serialize(r));
         if(sort)serialized=serialized.Order(StringComparer.Ordinal);
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join("\n",serialized))));
     }
-    private static async Task<string> Indexes(DbConnection connection)
+    internal static async Task<string> Indexes(DbConnection connection)
     {
         var rows=await Rows(connection,"PRAGMA index_list('x_media_items');");
         var result=new List<string>();
@@ -390,11 +429,11 @@ public sealed class StandaloneWorkSchemaRehearsalTests
         }
         return string.Join("\n",result);
     }
-    private static async Task Execute(DbConnection connection,string sql)
+    internal static async Task Execute(DbConnection connection,string sql)
     {
         await using var command=connection.CreateCommand();command.CommandText=sql;await command.ExecuteNonQueryAsync();
     }
-    private static async Task<long> Scalar(DbConnection connection,string sql)
+    internal static async Task<long> Scalar(DbConnection connection,string sql)
     {
         await using var cmd=connection.CreateCommand();cmd.CommandText=sql;
         return Convert.ToInt64(await cmd.ExecuteScalarAsync(),CultureInfo.InvariantCulture);

@@ -42,10 +42,12 @@ public sealed class ResourceWorkGraphTests
             storageId = stor.Id; storageId2 = mirror.Id; library1 = a.Id; library2 = b.Id;
             identity = MountService.ConfiguredIdentity(storageId, stor.MountPath, stor.Driver, stor.Addition);
             identity2 = MountService.ConfiguredIdentity(storageId2, mirror.MountPath, mirror.Driver, mirror.Addition);
-            var item = new MediaItem { LibraryId = library1, Title = "Synthetic work", DirectoryPath = "/fixture/library/work", Revision = 7,
-                CreatedAt = Now, UpdatedAt = Now };
-            old.Add(item); await old.SaveChangesAsync();
-            itemId = item.Id;
+            // Write using the historical schema, not current EF's newly added WorkOrigin.
+            await old.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO "x_media_items" ("LibraryId","Type","Title","Revision","Status","DirectoryPath","CreatedAt","UpdatedAt","Provenance","Folded")
+                VALUES ({library1},{0},{"Synthetic work"},{7},{0},{"/fixture/library/work"},{Now},{Now},{0},{false});
+                """);
+            itemId = await old.Database.SqlQuery<long>($"""SELECT "Id" AS "Value" FROM "x_media_items" WHERE "DirectoryPath" = {"/fixture/library/work"}""").SingleAsync();
             MediaFile File(string name) => new() { ItemId = itemId, Path = "/fixture/library/work/" + name,
                 Size = 1024, Availability = MediaAvailability.Available, Revision = 9, CreatedAt = Now };
             var f1 = File("one.mp4"); var f2 = File("mirror/two.mp4"); var f3 = File("different.mp4");
