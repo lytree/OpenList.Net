@@ -232,7 +232,7 @@ public sealed class StandaloneProviderAuthorityCaptureTests
     public async Task Durable_intent_is_committed_before_fresh_fake_detail_and_replay_never_dispatches()
     {
         using var database = await StandaloneApiTestDatabase.BeforeHostAsync();
-        if (database.IsPostgres) throw new InvalidOperationException("A2.1a isolated SQLite fixture only");
+        // SQLite by default; actual PostgreSQL requires the existing per-test independent empty DB/role proof.
         await using var factory = Factory();
         factory.UseKestrel(k => k.Listen(IPAddress.Loopback, 0));
         using var admin = factory.CreateClient();
@@ -311,7 +311,7 @@ public sealed class StandaloneProviderAuthorityCaptureTests
     public async Task Closed_or_prior_receipt_or_stale_authority_never_dispatch_and_unknown_intent_stays_quarantined()
     {
         using var database = await StandaloneApiTestDatabase.BeforeHostAsync();
-        if (database.IsPostgres) throw new InvalidOperationException("A2.1a isolated SQLite fixture only");
+        // SQLite by default; actual PostgreSQL requires the existing per-test independent empty DB/role proof.
         await using var factory = Factory();
         factory.UseKestrel(k => k.Listen(IPAddress.Loopback, 0));
         using var admin = factory.CreateClient();
