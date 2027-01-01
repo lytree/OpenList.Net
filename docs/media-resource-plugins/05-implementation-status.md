@@ -368,3 +368,8 @@ Windows Release 0 错误；真实管理员随机 Kestrel / Edge 组3/3、资源�
 
 - 用户授权一次性本地合并当前已完成批次，待根核实执行。以独立候选方式合并先前验收 `e180e09` 及共同基线的 `3f38e9e5d90af406ba5cb9a562170cba0547552f`（主管历史UI）和 `328b5e0c56c9c540708a3e6f370bdcaaa649a279`（只读同步回执工作台），两个精确父的合并代码 `d9ef394664f76b4695bf66a254b0551980976119`、tree `186a332c91d5322d0aa2bcd2da89a44fc1c22791`。仅05文档追加冲突保留双方完整记录，其余19项目文件blob逐一与原候选一致，不含未完成工作。
 - 该精确综合 Windows SDK10.0.405 Release build 0错误、29既有警告；实际SQLite/回环和任务回归27/27（PrimarySyncTasksApi2、PrimaryMetadataApi9、MediaManagementMigrationApi4、TaskService12），0失败0跳过。随后顺序运行完整Frontend Vitest（4 workers，无并行后端）114/114文件、749/749测试，0失败，114.08s；TypeScript/生产build exit0，既有chunk和dashjs CommonJS提示。原双方已验真实Edge与先前跨平台证据保留，不假称本次再次运行或简单加总。新增同步回执查询尚无真实PG专项验证。Windows脱敏证据ZIP 2219 bytes，SHA256 `262c4b9ef1a0b02dcbe4106ce57bbbac0424fb1ebca57d720612f700a83f0482`，Library `libfile_fde3_f-625249f0adbc8191b8a75e21d1a6baf2_3ff19058bffc8191853cb2dd5fdfac3b`。本记录仅文档，无生产门或正式数据动作，未修改main、未推送、未部署。
+
+
+### S0-b 作品来源基础（2027-01-01）
+
+> S0-b 已实现严格目录型来源字段及双提供方加法迁移/接管；实际 Windows 93/93 + 独立 PostgreSQL 8/8。`DirectoryPath` 仍非空、无独立作品业务入口：[S0-b 实施与验收](standalone-work-origin-foundation.md)。

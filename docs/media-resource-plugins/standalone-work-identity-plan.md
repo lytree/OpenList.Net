@@ -110,3 +110,6 @@ S0 及 S1 任一必需项未证实，不可宣称完成无文件创建，更不�
 
 
 > S0 可行性补充：[真实 SQLite / PostgreSQL 隔离 schema 演练记录](standalone-work-schema-rehearsal.md)。正常模型迁移 SQL 已在合成数据库验证，尚未注册或实现任何产品迁移、adoption 修正或旧消费者迁移；新建业务继续关闭。
+
+
+> S0-b 已实现严格目录型来源字段及双提供方加法迁移/接管；实际 Windows 93/93 + 独立 PostgreSQL 8/8。`DirectoryPath` 仍非空、无独立作品业务入口：[S0-b 实施与验收](standalone-work-origin-foundation.md)。
