@@ -143,6 +143,9 @@ public sealed class ScraperPerson
     /// <summary>姓名。</summary>
     public string Name { get; init; } = string.Empty;
 
+    /// <summary>Optional provider-local identity; not a host or cross-provider ID.</summary>
+    public string? SourceId { get; init; }
+
     /// <summary>角色类别：actor / director / writer / producer 等。</summary>
     public string Role { get; init; } = "actor";
 

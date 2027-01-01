@@ -128,6 +128,49 @@ public class OfficialLegacyAdapterTests
     }
 
     [Test]
+    public async Task PrimarySdkFreshDetails_StableOpaqueArtwork_RejectsForeignOrStaleTickets()
+    {
+        string artwork = "/fixture.jpg";
+        bool authorized = true;
+        var http = new StubHttp(req =>
+        {
+            if (req.RequestUri!.Host == "image.tmdb.org")
+                return new(HttpStatusCode.OK) { Content = new ByteArrayContent([0xff, 0xd8, 0xff, 0x01]) };
+            if (req.RequestUri.AbsolutePath.Contains("/search/"))
+                return Json("""{"results":[{"id":42,"title":"Fixture","release_date":"2020-01-01"}]}""");
+            return Json($$$"""{"id":42,"title":"Fixture","release_date":"2020-01-01","poster_path":"{{{artwork}}}","genres":[{"name":"Drama"}],"credits":{"cast":[{"id":77,"name":"Person","character":"Role","order":0,"profile_path":"/person.jpg"}]}}""");
+        });
+        var actual = new TmdbMetadataProvider(http, new Settings("synthetic-key"));
+        Task<bool> Validate(CancellationToken ct) => Task.FromResult(authorized);
+        OfficialPrimaryMetadataProvider Bind(string scope) => new("tmdb",
+            new OfficialScraperSdkAdapter(actual, scope, 1, Validate), Context(scope), Validate);
+        var preview = Bind("preview");
+        var apply = Bind("apply");
+        var type = OpenList.Media.Domain.MediaLibraryType.Movie;
+        await Assert.That((await preview.SearchAsync("Fixture", 2020, type, "zh-CN")).Single().Id).IsEqualTo("42");
+        var first = (await preview.GetAsync("42", type, "zh-CN"))!;
+        await Assert.That(first.PosterPath!.StartsWith("official-artwork:v1:")).IsTrue();
+        await Assert.That(first.PosterPath.Contains("fixture")).IsFalse();
+        await Assert.That(first.Persons.Single().ProviderId).IsEqualTo("77");
+        int attempts = http.Count;
+        await Assert.That(await Error(() => apply.GetImageAsync(first.PosterPath))).IsEqualTo(PluginErrorKind.InvalidRequest);
+        await Assert.That(await Error(() => apply.GetImageAsync("https://image.tmdb.org/fixture.jpg"))).IsEqualTo(PluginErrorKind.InvalidRequest);
+        await Assert.That(http.Count).IsEqualTo(attempts);
+        var second = (await apply.GetAsync("42", type, "zh-CN"))!;
+        await Assert.That(JsonSerializer.Serialize(second)).IsEqualTo(JsonSerializer.Serialize(first));
+        await Assert.That((await apply.GetImageAsync(second.PosterPath!))!.Length).IsEqualTo(4);
+        artwork = "/changed.jpg";
+        var changed = (await apply.GetAsync("42", type, "zh-CN"))!;
+        await Assert.That(changed.PosterPath).IsNotEqualTo(first.PosterPath);
+        await Assert.That(await Error(() => apply.GetImageAsync(first.PosterPath))).IsEqualTo(PluginErrorKind.InvalidRequest);
+        authorized = false;
+        attempts = http.Count;
+        await Assert.That(await Error(() => apply.GetImageAsync(changed.PosterPath!))).IsEqualTo(PluginErrorKind.Conflict);
+        await Assert.That(await Error(() => apply.GetAsync("42", type, "zh-CN"))).IsEqualTo(PluginErrorKind.Conflict);
+        await Assert.That(http.Count).IsEqualTo(attempts);
+    }
+
+    [Test]
     public async Task LegacyTmdbEmptyFailureIsNeverAuthoritativeAbsence()
     {
         var http = new StubHttp(_ => new(HttpStatusCode.ServiceUnavailable));

@@ -3,6 +3,8 @@ using OpenList.Media.Domain.Abstractions;
 using OpenList.Plugin.Abstractions;
 using OpenList.Plugin.Scraper;
 using System.Net;
+using System.Security.Cryptography;
+using System.Text.Json;
 
 namespace OpenList.Media.Providers;
 
@@ -149,13 +151,15 @@ public sealed class OfficialScraperSdkAdapter : IScraperPlugin
                 if (_grants.Count >= 512) _grants.Clear();
                 var key = Guid.NewGuid().ToString("N");
                 _grants[key] = new(request.SourceId, path, DateTimeOffset.UtcNow.AddMinutes(10));
-                artworks.Add(new() { Id = key, Kind = kind });
+                // Stable opaque identity for fresh-detail comparison; never persist a raw provider URL or transient ticket.
+                var fingerprint = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new[] { _provider.Name, request.SourceId, kind, path })));
+                artworks.Add(new() { Id = key, Kind = kind, Description = "official-artwork:v1:" + fingerprint });
                 return key;
             }
         }
         Art(row.PosterPath, "poster"); Art(row.BackdropPath, "backdrop");
         var people = row.Persons.Where(x => !string.IsNullOrWhiteSpace(x.Name)).Take(100)
-            .Select(x => new ScraperPerson { Name = x.Name, Role = x.Role, Character = x.Character, Order = x.Order, ArtworkId = Art(x.ProfilePath, "person") }).ToArray();
+            .Select(x => new ScraperPerson { Name = x.Name, SourceId = x.ProviderId, Role = x.Role, Character = x.Character, Order = x.Order, ArtworkId = Art(x.ProfilePath, "person") }).ToArray();
         return new ScraperDetails { Source = request.Source, SourceId = request.SourceId, Fields = fields,
             Genres = row.Genres.Count == 0 ? null : row.Genres.ToArray(), People = people.Length == 0 ? null : people,
             Artworks = artworks.Count == 0 ? null : artworks };
