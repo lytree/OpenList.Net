@@ -65,3 +65,4 @@ SDK `StatAsync` 的 S3 非目录对象使用专用 SigV4 HEAD，签名同一挂�
 - SDK 详情保留人物来源标识及结构化字段。原图 URL 仅保存在本次 SDK 绑定，候选可持久化的是版本化、不透明 SHA256 描述，不包含原始 URL 或凭据。Apply 重新从相同来源取完整候选并核对，图片变化拒绝；本次详情才能使用对应短期艺术资源票据。任何授权变化、跨源或未授权 URL 均拒绝。
 - Windows Release 0 错误；OfficialLegacyAdapterTests 17/17，包括合成真实 TMDB HTTP 的独立 scope 新票据、人物来源ID、稳定描述及已撤销授权无额外请求。实际 Kestrel、临时 SQLite 及合成 TMDB HTTP 的 OfficialPrimaryMetadataResolverTests 1/1：拒绝非官方来源，签发真实预览，图像描述变化旧确认拒绝，重新预览并应用后手工标题保留且只新增一个元数据修订和一个独立原图，原片源数量不变，错误指纹/未选来源拒绝，宿主禁用后不再发供应商请求。
 - 独立真实 Edge 插件界面 28/28 断言（桌面/390、深浅主题），新调用停用后立即封锁、重新启用仍待重启、其他存储继续可用、无 JS 错误和横向溢出。旧脚本 404 原因是测试宿主 dist 相对目录，改为脚本同仓库的绝对前端 build 路径，测试结束恢复原环境变量。实际数据库/挂载/供应商、正式服务和开关均未触碰；新流程仍为默认关闭的实验功能。
+- 补验：同一实际主管 API 另建独立合成 Code 作品和库，只注册既有 CustomApiCodeSource，采用旧 media_code_api_url 配置及假 HTTP handler；TMDB 已停用时独立 Code 预览及确认仍成功，studio/series/confidence/源ID一致，两个独立主管元数据修订正确记录。真实 Kestrel 1/1、Release 0 错误。Web 全量 105 文件 706/706 通过，TypeScript/production build通过。

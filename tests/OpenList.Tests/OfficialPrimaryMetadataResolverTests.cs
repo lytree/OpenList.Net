@@ -10,6 +10,7 @@ using OpenList.Infrastructure.Data;
 using OpenList.Media.Domain;
 using OpenList.Media.Domain.Abstractions;
 using OpenList.Media.Services;
+using OpenList.Media.Providers.Code;
 using OpenList.Plugin.Hosting;
 
 namespace OpenList.Tests;
@@ -27,6 +28,8 @@ public sealed class OfficialPrimaryMetadataResolverTests
             if (request.RequestUri!.Host == "image.tmdb.org")
                 return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content =
                     new ByteArrayContent(Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jP1sAAAAASUVORK5CYII=")) });
+            if (request.RequestUri.Host == "fixture.invalid" && request.RequestUri.AbsolutePath == "/lookup/FIX-123")
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("""{"title":"Synthetic catalogue item","overview":"Code provider overview","studio":"Fixture studio","series":"Fixture series","year":2022,"genres":["Sample"]}""", Encoding.UTF8, "application/json") });
             if (request.RequestUri.Host != "api.themoviedb.org" || !request.RequestUri.Query.Contains("api_key=synthetic-token"))
                 throw new InvalidOperationException("Unexpected synthetic provider request");
             var json = request.RequestUri.AbsolutePath.Contains("/search/")
@@ -61,6 +64,9 @@ public sealed class OfficialPrimaryMetadataResolverTests
             {
                 services.Replace(ServiceDescriptor.Singleton(new PrimaryMetadataRuntime(true)));
                 services.AddHttpClient("tmdb").ConfigurePrimaryHttpMessageHandler(() => http);
+                services.AddHttpClient("code").ConfigurePrimaryHttpMessageHandler(() => http);
+                services.RemoveAll<ICodeSource>();
+                services.AddScoped<ICodeSource, CustomApiCodeSource>();
             });
             factory.UseKestrel(k => k.Listen(IPAddress.Loopback, 0));
             using var client = factory.CreateClient();
@@ -126,6 +132,42 @@ public sealed class OfficialPrimaryMetadataResolverTests
             var unavailable = await Api(client, work + "/scrape/preview", new { source = "tmdb", externalId = "42" });
             await Assert.That(unavailable.GetProperty("code").GetInt32()).IsEqualTo(409);
             await Assert.That(http.Requests).IsEqualTo(requests);
+
+            // Independently exercise the original code source chain and its existing settings via
+            // the same actual trusted resolver. Only the synthetic custom source is registered.
+            await factory.SetSettingAsync(CodeSourceKeys.CustomApiUrl, "https://fixture.invalid/lookup/{code}");
+            using (var scope = factory.Services.CreateScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+                var library = new MediaLibrary { Name = "Synthetic code", Path = "/catalogue", AutoScan = false, Type = MediaLibraryType.Code };
+                db.Add(library); await db.SaveChangesAsync();
+                var item = new MediaItem { LibraryId = library.Id, DirectoryPath = "/catalogue/work", Title = "FIX-123", Type = MediaLibraryType.Code, Revision = 2 };
+                db.Add(item); await db.SaveChangesAsync();
+                db.Add(new MediaWorkOwnership { ItemId = item.Id, PrimaryLibraryId = library.Id, Revision = 1 });
+                db.Add(new MediaLibraryItemLink { ItemId = item.Id, LibraryId = library.Id });
+                await db.SaveChangesAsync();
+                (libId, workId) = (library.Id, item.Id);
+            }
+            policy = $"media/manage/library/{libId}/primary-metadata-policy";
+            work = $"media/manage/works/{workId}";
+            saved = await Api(client, policy, new { expectedRevision = 0, mode = "manual", sources = new[] { "code" }, language = "zh-CN" }, true);
+            await Assert.That(saved.GetProperty("code").GetInt32()).IsEqualTo(200);
+            var codePreview = await Api(client, work + "/scrape/preview", new { source = "code", externalId = "FIX-123" });
+            await Assert.That(codePreview.GetProperty("code").GetInt32()).IsEqualTo(200);
+            var codeCandidate = codePreview.GetProperty("data").GetProperty("candidate");
+            await Assert.That(codeCandidate.GetProperty("studio").GetString()).IsEqualTo("Fixture studio");
+            await Assert.That(codeCandidate.GetProperty("series").GetString()).IsEqualTo("Fixture series");
+            await Assert.That(codeCandidate.GetProperty("confidence").GetDouble()).IsGreaterThan(0d);
+            var codeApply = await Api(client, work + "/scrape/apply", new { operationId = codePreview.GetProperty("data").GetProperty("operationId").GetGuid() });
+            await Assert.That(codeApply.GetProperty("code").GetInt32()).IsEqualTo(200);
+            using (var scope = factory.Services.CreateScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+                await Assert.That(await db.Set<WorkMetadataRevision>().CountAsync()).IsEqualTo(2);
+                var revision = await db.Set<WorkMetadataRevision>().SingleAsync(x => x.ItemId == workId);
+                await Assert.That(revision.Provider).IsEqualTo("code");
+                await Assert.That(revision.ExternalId).IsEqualTo("FIX-123");
+            }
         }
         finally
         {
