@@ -9,10 +9,24 @@ const token=process.env.OPENLIST_PRIMARY_METADATA_EDGE_TOKEN
 assert(url.hostname==="127.0.0.1"&&url.protocol==="http:"&&![5244,8787,5432].includes(+url.port)&&token)
 const browser=await chromium.launch({channel:"msedge",headless:true})
 const out=mkdtempSync(join(tmpdir(),"openlist-primary-metadata-edge-"));const checks=[]
+let offOriginRequests=0
+async function localPage(options){
+ const p=await browser.newPage({...options,serviceWorkers:"block"})
+ await p.route("**/*",route=>{
+  const requestUrl=new URL(route.request().url())
+  if(requestUrl.origin===url.origin || ["data:","blob:"].includes(requestUrl.protocol))return route.continue()
+  offOriginRequests++;return route.abort()
+ })
+ return p
+}
+async function localFetch(address,options){
+ assert.equal(new URL(address).origin,url.origin)
+ return fetch(address,{...options,redirect:"error"})
+}
 function check(name,valid){assert(valid,name);checks.push(name);console.log("PASS",name)}
 try{
  for(const [width,height,theme] of [[1440,900,"light"],[1440,900,"dark"],[390,844,"light"],[390,844,"dark"]]){
-  const p=await browser.newPage({locale:"en-US",viewport:{width,height}})
+  const p=await localPage({locale:"en-US",viewport:{width,height}})
   const errors=[];p.on("pageerror",e=>errors.push(String(e)))
   await p.addInitScript(({token,theme})=>{localStorage.setItem("token",token);localStorage.setItem("lang","en");localStorage.setItem("theme-mode",theme)},{token,theme})
   await p.goto(base+"/@manage/media-items")
@@ -32,7 +46,7 @@ try{
    check("ordered draft not yet saved",JSON.stringify(await priority.locator("[data-primary-source]").evaluateAll(rows=>rows.map(r=>r.getAttribute("data-primary-source"))))===JSON.stringify(["spare","fixture"]))
    const policyPath="/api/media/manage/library/"+library+"/primary-metadata-policy"
    const readPolicy=async()=>{
-    const response=await fetch(base+policyPath,{headers:{Authorization:token},cache:"no-store"})
+    const response=await localFetch(base+policyPath,{headers:{Authorization:token},cache:"no-store"})
     assert.equal(response.status,200)
     const body=await response.json()
     assert.equal(body.code,200)
@@ -73,7 +87,7 @@ try{
    await history.getByText("No metadata revisions yet",{exact:true}).waitFor()
    check("real empty metadata history",await history.getByText("No metadata operations yet",{exact:true}).isVisible())
    let release;const held=new Promise(resolve=>{release=resolve})
-   await p.route("**/metadata-history",async route=>{await held;try{await route.continue()}catch{}},{times:1})
+   await p.route("**/metadata-history",async route=>{assert.equal(new URL(route.request().url()).origin,url.origin);await held;try{await route.continue()}catch{}},{times:1})
    await history.getByRole("button",{name:"Reload history",exact:true}).click()
    await history.getByText("Loading…",{exact:true}).waitFor()
    await history.getByRole("button",{name:"Cancel loading",exact:true}).click()
@@ -82,7 +96,7 @@ try{
    await history.getByRole("button",{name:"Reload history",exact:true}).click()
    await history.getByText("No metadata revisions yet",{exact:true}).waitFor()
    await p.route("**/metadata-history",async route=>{
-    const actual=await route.fetch({url:base+"/api/media/manage/works/99999999/metadata-history"})
+    assert.equal(new URL(route.request().url()).origin,url.origin); const actual=await route.fetch({url:base+"/api/media/manage/works/99999999/metadata-history",maxRedirects:0})
     assert.equal((await actual.json()).code,409)
     await route.fulfill({response:actual})
    },{times:1})
@@ -110,7 +124,7 @@ try{
   if(width===390&&theme==="dark"){
    await apply.click()
    await panel.getByRole("button",{name:"Apply candidate",exact:true}).waitFor({state:"detached"})
-   const history=await (await fetch(base+"/api/media/manage/works/"+id+"/metadata-history",{headers:{Authorization:token}})).json()
+   const history=await (await localFetch(base+"/api/media/manage/works/"+id+"/metadata-history",{headers:{Authorization:token}})).json()
    check("actual metadata apply preserved manual title",history.code===200&&history.data.revisions.length===1&&JSON.parse(history.data.revisions[0].metadataJson).Title==="Manual title")
   }
   check("no page error "+width+" "+theme,errors.length===0)
@@ -119,7 +133,7 @@ try{
   await p.close()
  }
  for(const [width,height,theme] of [[1440,900,"light"],[1440,900,"dark"],[390,844,"light"],[390,844,"dark"]]){
-  const p=await browser.newPage({locale:"en-US",viewport:{width,height}});const errors=[];p.on("pageerror",e=>errors.push(String(e)))
+  const p=await localPage({locale:"en-US",viewport:{width,height}});const errors=[];p.on("pageerror",e=>errors.push(String(e)))
   await p.addInitScript(({token,theme})=>{localStorage.setItem("token",token);localStorage.setItem("lang","en");localStorage.setItem("theme-mode",theme)},{token,theme})
   await p.goto(base+"/@manage/media-items");await p.getByText(/^Manual title(?:\s*\(2024\))?$/).first().waitFor()
   await p.getByRole("button",{name:"Resource and work associations",exact:true}).first().click()
@@ -135,7 +149,7 @@ try{
  }
  // The same priority editor is also exposed directly inside media-library management.
  for(const [width,height,theme] of [[1440,900,"light"],[390,844,"dark"]]){
-  const p=await browser.newPage({locale:"en-US",viewport:{width,height}})
+  const p=await localPage({locale:"en-US",viewport:{width,height}})
   await p.addInitScript(({token,theme})=>{localStorage.setItem("token",token);localStorage.setItem("lang","en");localStorage.setItem("theme-mode",theme)},{token,theme})
   await p.goto(base+"/@manage/media")
   await p.getByRole("button",{name:"Primary QA",exact:true}).click()
@@ -146,11 +160,11 @@ try{
  }
  // Compatibility projections of the actual persisted GET, not fabricated saves.
  for(const legacy of ["without-catalog","missing-selected-source"]){
-  const p=await browser.newPage({locale:"en-US",viewport:{width:390,height:844}})
+  const p=await localPage({locale:"en-US",viewport:{width:390,height:844}})
   await p.addInitScript(({token})=>{localStorage.setItem("token",token);localStorage.setItem("lang","en")},{token})
   await p.route("**/primary-metadata-policy",async route=>{
    if(route.request().method()!=="GET")throw Error("unexpected policy write in compatibility case")
-   const actual=await route.fetch(); const json=await actual.json()
+   assert.equal(new URL(route.request().url()).origin,url.origin);const actual=await route.fetch({maxRedirects:0}); const json=await actual.json()
    assert.deepEqual(json.data.sources,["fixture"])
    if(legacy==="without-catalog")delete json.data.sourceCatalog
    else json.data.sourceCatalog=json.data.sourceCatalog.filter(x=>x.source!=="fixture")
@@ -165,9 +179,10 @@ try{
   if(legacy==="without-catalog")check("old server read-only priority",await priority.getByText(/did not supply a provider catalog/).isVisible()&&await priority.getByRole("button").count()===0)
   await p.close()
  }
- const image=await fetch(base+"/api/media/manage/works/"+id+"/metadata-asset/poster",{headers:{Authorization:token}})
+ const image=await localFetch(base+"/api/media/manage/works/"+id+"/metadata-asset/poster",{headers:{Authorization:token}})
  check("actual authenticated independent asset bytes",image.status===200&&image.headers.get("content-type")==="image/png"&&(await image.arrayBuffer()).byteLength>0)
- const missing=await fetch(base+"/api/media/manage/works/"+id+"/metadata-asset/backdrop",{headers:{Authorization:token}})
+ const missing=await localFetch(base+"/api/media/manage/works/"+id+"/metadata-asset/backdrop",{headers:{Authorization:token}})
  check("actual missing independent asset",missing.status===404)
+ check("no off-origin requests",offOriginRequests===0)
  writeFileSync(join(out,"checks.json"),JSON.stringify(checks,null,2));console.log("EVIDENCE",out)
 }finally{await browser.close()}

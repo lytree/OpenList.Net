@@ -5,12 +5,17 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 const [url,libraryId]=process.argv.slice(2),base=new URL(url),token=process.env.OPENLIST_STANDALONE_UI_TOKEN
 assert(base.protocol==="http:"&&base.hostname==="127.0.0.1"&&Number(base.port)>1024&&![5244,8787].includes(Number(base.port))&&token&&Number(libraryId)>0)
-const out=mkdtempSync(join(tmpdir(),"openlist-standalone-work-ui-")),checks=[]
+const out=mkdtempSync(join(tmpdir(),"openlist-standalone-work-ui-")),checks=[];let offOriginRequests=0
 function check(label,value){assert(value,label);checks.push(label);console.log("PASS",label)}
 const browser=await chromium.launch({channel:"msedge",headless:true})
 try{
  for(const [width,height,theme] of [[1440,900,"light"],[1440,900,"dark"],[390,844,"light"],[390,844,"dark"]]){
-  const p=await browser.newPage({locale:"en-US",viewport:{width,height}}),errors=[],requests=[]
+  const p=await browser.newPage({locale:"en-US",viewport:{width,height},serviceWorkers:"block"}),errors=[],requests=[]
+  await p.route("**/*",route=>{
+   const requestUrl=new URL(route.request().url())
+   if(requestUrl.origin===base.origin || ["data:","blob:"].includes(requestUrl.protocol))return route.continue()
+   offOriginRequests++;return route.abort()
+  })
   p.on("pageerror",e=>errors.push(String(e)));p.on("request",r=>requests.push({url:r.url(),method:r.method()}))
   await p.addInitScript(({token,theme})=>{localStorage.setItem("token",token);localStorage.setItem("lang","en");localStorage.setItem("theme-mode",theme)},{token,theme})
   await p.goto(base.origin+"/@manage/media-items")
@@ -38,7 +43,8 @@ try{
   check("no runtime errors "+width+" "+theme,errors.length===0)
   await p.close()
  }
- const response=await fetch(base.origin+`/api/media/manage/standalone-works/libraries/${libraryId}`,{headers:{Authorization:token}}),data=await response.json()
+ const response=await fetch(base.origin+`/api/media/manage/standalone-works/libraries/${libraryId}`,{headers:{Authorization:token},redirect:"error"}),data=await response.json()
  check("exact one real admin work",data.code===200&&data.data.works.length===1&&data.data.works[0].title==="Synthetic Edge standalone")
- writeFileSync(join(out,"summary.json"),JSON.stringify({checks,success:true},null,2));console.log("EVIDENCE",out)
+ check("no off-origin requests",offOriginRequests===0)
+ writeFileSync(join(out,"summary.json"),JSON.stringify({checks,excludedOffOriginRequests:offOriginRequests,success:true},null,2));console.log("EVIDENCE",out)
 }finally{await browser.close()}
