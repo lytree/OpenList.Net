@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Configuration;
@@ -23,7 +24,8 @@ internal static partial class ResourceGraphManagementEndpoints
     internal sealed record AdmissionReviewConfirm(Guid PreviewId,Guid RequestId,string EventId);
     private sealed record AdmissionReviewTarget(Guid Epoch,PluginDispatchBinding Binding,string LifecycleDigest);
     private sealed record AdmissionReviewPlan(long Library,long Queue,long Owner,ContentPlaybackAuthProof Auth,
-        AdmissionReviewEvidence Evidence,AdmissionReviewTarget Target,DateTimeOffset ExpiresAt);
+        AdmissionReviewEvidence Evidence,AdmissionReviewTarget Target,DateTimeOffset ExpiresAt,
+        [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] ResourceProposalEvidence? ProposalEvidence=null);
     private sealed record AdmissionReviewReceipt(string Kind,Guid PreviewId,Guid RequestId,AdmissionReviewPlan Plan,DateTimeOffset RecordedAt);
 
     private static void MapResourceAdmissionReview(RouteGroupBuilder group)
@@ -32,6 +34,7 @@ internal static partial class ResourceGraphManagementEndpoints
         group.MapPost("/libraries/{id:long}/queue/{queueId:long}/event-review/history",AdmissionReviewHistoryAsync);
         group.MapPost("/libraries/{id:long}/queue/{queueId:long}/event-review/preview",AdmissionReviewPreview);
         group.MapPost("/libraries/{id:long}/queue/{queueId:long}/event-review/confirm",AdmissionReviewConfirmAsync);
+        MapResourceProposalReview(group);
     }
     private static async Task<Resp<object>> AdmissionReviewListAsync(long id,string? cursor,HttpContext http,OpenListDbContext db,MountService mounts)
     {
@@ -157,7 +160,7 @@ internal static partial class ResourceGraphManagementEndpoints
                     if(await db.Set<ResourceGraphReceipt>().AsNoTracking().AnyAsync(x=>x.RequestId==AdmissionReviewKey(evidence.Event.EventId,owner),token))return false;
                     var fresh=await ContentPlaybackGrantEndpoints.AuthenticatedAsync(http,db);
                     if(fresh?.Proof!=auth.Value.Proof||fresh?.Actor.Id!=owner||AdmissionTarget(http,owner,host,runtime)!=target)return false;
-                    var previewId=Guid.NewGuid();var plan=new AdmissionReviewPlan(id,queueId,owner,auth.Value.Proof,evidence,target,clock.GetUtcNow().AddMinutes(5));
+                    var previewId=Guid.NewGuid();var plan=new AdmissionReviewPlan(id,queueId,owner,auth.Value.Proof,evidence,target,clock.GetUtcNow().AddMinutes(5),OptionalResourceProposalEvidence(http,owner,host,runtime,target));
                     AdmissionReviews.Set(previewId,plan,new MemoryCacheEntryOptions{Size=1,AbsoluteExpirationRelativeToNow=TimeSpan.FromMinutes(5)});
                     response=Success(AdmissionReviewView(previewId,plan,"preview-only"));return true;
                 });
@@ -207,7 +210,7 @@ internal static partial class ResourceGraphManagementEndpoints
                 http.RequestServices.GetRequiredService<RevokedTokenRegistry>(),runtime,()=>AdmissionTarget(http,owner,host,runtime)==plan.Target,ct,
                 async(evidence,token)=>
                 {
-                    if(evidence!=plan.Evidence||plan.ExpiresAt<=clock.GetUtcNow())return false;
+                    if(evidence!=plan.Evidence||plan.ExpiresAt<=clock.GetUtcNow()||plan.ProposalEvidence is not null&&OptionalResourceProposalEvidence(http,owner,host,runtime,plan.Target)!=plan.ProposalEvidence)return false;
                     var fresh=await ContentPlaybackGrantEndpoints.AuthenticatedAsync(http,db);
                     if(fresh?.Proof!=plan.Auth||fresh?.Actor.Id!=owner||AdmissionTarget(http,owner,host,runtime)!=plan.Target)return false;
                     // A single immutable receipt per real observed event + owner. No dispatch or side effects follow this record.

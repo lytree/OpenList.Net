@@ -1297,6 +1297,15 @@ public sealed class ResourceGraphManagementApiTests
             await Assert.That((await Api(admin,reviewRoot+"/history",request)).GetProperty("code").GetInt32()).IsEqualTo(404);
             var confirmedReview=await Api(admin,reviewRoot+"/confirm",request);await Assert.That(confirmedReview.GetProperty("code").GetInt32()).IsEqualTo(200);
             var reviewData=confirmedReview.GetProperty("data");await Assert.That(reviewData.GetProperty("state").GetString()).IsEqualTo("recorded-review-only");
+            // The ordinary isolated resource graph still cannot enable proposals by configuration alone.
+            const string proposalPrefix="OpenList:Plugins:Consumers:ResourceAdmissionProposal:";
+            config[proposalPrefix+"Enabled"]="true";config[proposalPrefix+"OwnerId"]=owner.ToString();
+            config[proposalPrefix+"ProviderId"]="offline";config[proposalPrefix+"InstanceId"]="default";config[proposalPrefix+"PolicyEpoch"]=Guid.NewGuid().ToString();
+            var originalRequest=JsonSerializer.SerializeToElement(request);
+            var closedProposal=await Api(admin,root+"/queue/"+valid+"/event-proposal/preview",new{
+                reviewPreviewId=originalRequest.GetProperty("previewId").GetGuid(),reviewRequestId=originalRequest.GetProperty("requestId").GetGuid(),eventId=evt.EventId});
+            await Assert.That(closedProposal.GetProperty("code").GetInt32()).IsEqualTo(403);
+            config[proposalPrefix+"Enabled"]="false";
             await Assert.That(reviewData.GetProperty("dispatchAllowed").GetBoolean()).IsFalse();await Assert.That(reviewData.GetProperty("executionAllowed").GetBoolean()).IsFalse();
             await Assert.That(reviewData.GetRawText().Contains("a.mp4")||reviewData.GetRawText().Contains("Synthetic title")||reviewData.GetRawText().Contains("TokenDigest")).IsFalse();
             // No new review may replace the original, even after regrant. Exact request only reads history.
@@ -1350,6 +1359,188 @@ public sealed class ResourceGraphManagementApiTests
             }
         }
         finally{foreach(var v in prior)Environment.SetEnvironmentVariable(v.Key,v.Value);try{Directory.Delete(eventRoot,true);}catch(IOException){}catch(UnauthorizedAccessException){}}
+    }
+    [Test]
+    public async Task Actual_Resource_Proposal_Requires_New_Strong_Review_Then_Separate_One_Shot_Confirmation()
+    {
+        if(!OperatingSystem.IsWindows())return;
+        var root=Path.Combine(Path.GetTempPath(),"OpenListResourceProposal-"+Guid.NewGuid().ToString("N"));
+        var target=Path.Combine(root,"preinstalled","samples","offline");Directory.CreateDirectory(target);
+        var assembly=typeof(OpenList.Plugin.Sample.OfflineCapabilities.OfflineCapabilitiesPlugin).Assembly.Location;
+        File.Copy(assembly,Path.Combine(target,Path.GetFileName(assembly)));
+        File.WriteAllText(Path.Combine(target,"plugin.json"),JsonSerializer.Serialize(new{id="sample.offline-capabilities",version="1.0.0",
+            displayName=new Dictionary<string,string>{{"en-US","Offline proposal fixture"}},sdkRange=">=1.1.0 <2.0.0",targetFramework="net10.0",
+            runtimeIds=new[]{"any"},entryAssembly=Path.GetFileName(assembly),entryType=typeof(OpenList.Plugin.Sample.OfflineCapabilities.OfflineCapabilitiesPlugin).FullName,
+            capabilities=new[]{"subtitle","download","preview","notification","event"}.Select(type=>new{type,providerId="offline",contractVersion="1.0",configSchemaVersion=1}),settings=Array.Empty<object>()}));
+        var variables=new Dictionary<string,string?>{{"OpenList__Plugins__DataDirectory",Path.Combine(root,"data")},{"OpenList__Plugins__PreinstalledDirectory",Path.Combine(root,"preinstalled")},
+            {"OpenList__Plugins__Consumers__ResourceAdmissionCapture__PollSeconds","300"}};
+        var prior=variables.ToDictionary(x=>x.Key,x=>Environment.GetEnvironmentVariable(x.Key));foreach(var v in variables)Environment.SetEnvironmentVariable(v.Key,v.Value);
+        try
+        {
+            await using var factory=new TestWebAppFactory(false,s=>{
+                s.Replace(ServiceDescriptor.Singleton(new ResourceGraphRuntime(true,ResourceProposalTestEnabled:true)));
+                s.Replace(ServiceDescriptor.Singleton(new MediaGraphConsumerRuntime(true,1)));s.AddSingleton(new GlobalTokenEpoch(null));});
+            factory.UseKestrel(k=>k.Listen(IPAddress.Loopback,0));using var admin=factory.CreateClient();var ids=await SeedAsync(factory);await Login(admin);
+            await Assert.That(admin.BaseAddress!.IsLoopback&&admin.BaseAddress.Port!=5244&&admin.BaseAddress.Port!=8787).IsTrue();
+            var host=factory.Services.GetRequiredService<OpenList.Plugin.Hosting.PluginHost>();
+            var runtime=new OpenList.Plugin.Hosting.PluginWorkflowRuntime(host);
+            var worker=factory.Services.GetServices<Microsoft.Extensions.Hosting.IHostedService>().OfType<OpenList.Media.Hosting.ResourceAdmissionEventCaptureWorker>().Single();
+            var cfg=factory.Services.GetRequiredService<Microsoft.Extensions.Configuration.IConfiguration>();
+            long owner;using(var scope=factory.Services.CreateScope())owner=await scope.ServiceProvider.GetRequiredService<OpenListDbContext>().Users.Where(x=>x.Username=="admin").Select(x=>x.Id).SingleAsync();
+            const string capture="OpenList:Plugins:Consumers:ResourceAdmissionCapture:",review="OpenList:Plugins:Consumers:ResourceAdmissionReview:",proposal="OpenList:Plugins:Consumers:ResourceAdmissionProposal:";
+            cfg[capture+"Enabled"]="true";cfg[capture+"OwnerId"]=owner.ToString();
+            cfg[review+"Enabled"]="true";cfg[review+"OwnerId"]=owner.ToString();cfg[review+"ProviderId"]="offline";cfg[review+"InstanceId"]="default";cfg[review+"PolicyEpoch"]=Guid.NewGuid().ToString();
+            var lib=$"media/manage/resource-intake/libraries/{ids.LibraryId}";
+            async Task<int> Code(string path,object body,HttpClient? client=null)
+                =>(await Api(client??admin,path,body)).GetProperty("code").GetInt32();
+            async Task Grant(long item,Guid unit,long file,bool allowed=true,long? revision=null)
+            {
+                await Assert.That(await Code("media/manage/resource-graph/reader-grants",new{requestId=Guid.NewGuid(),userId=owner,libraryId=ids.LibraryId,itemId=item,unitId=unit,fileId=file,allowed,expectedRevision=revision})).IsEqualTo(200);
+            }
+            await Grant(0,Guid.Empty,0);
+            async Task<(long Queue,long Item,Guid Unit,long File,string Event,string Resource,string Path)> Admit(string name)
+            {
+                var path="qa/proposal-"+name+"/a.mp4";await factory.WriteFileAsync(path,[1,3,5,7]);
+                var p=await Api(admin,lib+"/preview",new{origin="manual_selection",paths=new[]{"/test/"+path}});await Assert.That(p.GetProperty("code").GetInt32()).IsEqualTo(200);
+                var d=p.GetProperty("data");var en=await Api(admin,lib+"/queue/enqueue",new{previewId=d.GetProperty("previewId").GetGuid(),requestId=Guid.NewGuid(),candidateIds=new[]{d.GetProperty("candidates")[0].GetProperty("candidateId").GetGuid()}});
+                var queue=en.GetProperty("data").GetProperty("result").GetProperty("rows")[0].GetProperty("id").GetInt64();
+                p=await Api(admin,lib+"/queue/decision/preview",new{queueId=queue,expectedRevision=1,action="create",title="Synthetic proposal must not leave source",type=0,versionLabel="QA"});
+                await Assert.That(p.GetProperty("code").GetInt32()).IsEqualTo(200);
+                var done=await Api(admin,lib+"/queue/decision/confirm",new{previewId=p.GetProperty("data").GetProperty("previewId").GetGuid(),requestId=Guid.NewGuid()});
+                await Assert.That(done.GetProperty("code").GetInt32()).IsEqualTo(200);var result=done.GetProperty("data").GetProperty("result");
+                var item=result.GetProperty("itemId").GetInt64();var unit=result.GetProperty("unitId").GetGuid();var file=result.GetProperty("fileId").GetInt64();
+                await Grant(item,Guid.Empty,0);await Grant(item,unit,0);await Grant(item,unit,file);
+                var resource=result.GetProperty("resourceId").GetGuid().ToString("N");await worker.CapturePageAsync(0,CancellationToken.None);
+                for(var i=0;i<50&&!runtime.ListEvents().Any(e=>e.ResourceId==resource);i++){await Task.Delay(100);await worker.CapturePageAsync(0,CancellationToken.None);}
+                var evt=runtime.ListEvents().Single(e=>e.ResourceId==resource);
+                return(queue,item,unit,file,evt.EventId,resource,path);
+            }
+            string PathOf(long queue,string kind)=>lib+"/queue/"+queue+"/event-"+kind;
+            async Task<(Guid Preview,Guid Request)> Review(long queue,string evt)
+            {
+                var r=await Api(admin,PathOf(queue,"review")+"/preview",new{});await Assert.That(r.GetProperty("code").GetInt32()).IsEqualTo(200);
+                var preview=r.GetProperty("data").GetProperty("previewId").GetGuid();var request=Guid.NewGuid();
+                r=await Api(admin,PathOf(queue,"review")+"/confirm",new{previewId=preview,requestId=request,eventId=evt});
+                await Assert.That(r.GetProperty("code").GetInt32()).IsEqualTo(200);await Assert.That(r.GetProperty("data").GetProperty("dispatchAllowed").GetBoolean()).IsFalse();
+                return(preview,request);
+            }
+            object PreviewInput((Guid Preview,Guid Request) original,string evt)=>new{reviewPreviewId=original.Preview,reviewRequestId=original.Request,eventId=evt};
+            async Task<Guid> Preview(long queue,string evt,(Guid Preview,Guid Request) original)
+            {
+                var r=await Api(admin,PathOf(queue,"proposal")+"/preview",PreviewInput(original,evt));
+                await Assert.That(r.GetProperty("code").GetInt32()).IsEqualTo(200);
+                return r.GetProperty("data").GetProperty("previewId").GetGuid();
+            }
+            var legacy=await Admit("legacy");var oldReview=await Review(legacy.Queue,legacy.Event);
+            await Assert.That(await Code(PathOf(legacy.Queue,"proposal")+"/preview",PreviewInput(oldReview,legacy.Event))).IsEqualTo(403);
+            cfg[proposal+"Enabled"]="true";cfg[proposal+"OwnerId"]=owner.ToString();cfg[proposal+"ProviderId"]="offline";cfg[proposal+"InstanceId"]="default";cfg[proposal+"PolicyEpoch"]=Guid.NewGuid().ToString();
+            await Assert.That(await Code(PathOf(legacy.Queue,"proposal")+"/preview",PreviewInput(oldReview,legacy.Event))).IsEqualTo(409);
+            var valid=await Admit("valid");
+            await Assert.That(await Code(PathOf(valid.Queue,"proposal")+"/preview",PreviewInput(oldReview,valid.Event))).IsEqualTo(409);
+            var original=await Review(valid.Queue,valid.Event);
+            var ops=Path.Combine(host.Options.DataDirectory,"workflow-journal","operations");
+            await Assert.That(Directory.GetFiles(ops,"*.json").Length).IsEqualTo(0); // New nonexec review does not dispatch.
+            var preview=await Preview(valid.Queue,valid.Event,original);
+            var request=new{previewId=preview,requestId=Guid.NewGuid(),eventId=valid.Event};
+            await Assert.That(await Code(PathOf(valid.Queue,"proposal")+"/history",request)).IsEqualTo(404);
+            await Task.Delay(1100);using var different=factory.CreateClient();await Login(different);
+            await Assert.That(await Code(PathOf(valid.Queue,"proposal")+"/confirm",request,different)).IsEqualTo(409);
+            await Assert.That(Directory.GetFiles(ops,"*.json").Length).IsEqualTo(0);
+            var finished=await Api(admin,PathOf(valid.Queue,"proposal")+"/confirm",request);
+            await Assert.That(finished.GetProperty("code").GetInt32()).IsEqualTo(200);var result=finished.GetProperty("data");
+            await Assert.That(result.GetProperty("state").GetString()).IsEqualTo("proposal-recorded-only");
+            await Assert.That(result.GetProperty("executionAllowed").GetBoolean()).IsFalse();await Assert.That(result.GetProperty("externalDispatchAllowed").GetBoolean()).IsFalse();
+            await Assert.That(result.GetProperty("proposalCount").GetInt32()).IsEqualTo(1);
+            await Assert.That(result.GetProperty("proposals")[0].GetProperty("subjectId").GetString()).IsEqualTo(valid.Resource);
+            await Assert.That(result.GetProperty("correlationId").GetString()).IsEqualTo(valid.Event);
+            await Assert.That(result.GetProperty("causationId").ValueKind).IsEqualTo(JsonValueKind.Null);
+            await Assert.That(result.GetRawText().Contains("Synthetic proposal")||result.GetRawText().Contains("a.mp4")).IsFalse();
+            var historic=await Api(admin,PathOf(valid.Queue,"proposal")+"/confirm",request);
+            await Assert.That(historic.GetProperty("data").GetProperty("state").GetString()).IsEqualTo("historical-proposal-only");
+            await Assert.That(historic.GetProperty("data").GetProperty("proposals").ValueKind).IsEqualTo(JsonValueKind.Null);
+            await Assert.That(await Code(PathOf(valid.Queue,"proposal")+"/preview",PreviewInput(original,valid.Event))).IsEqualTo(409);
+            // Current source/evidence changes invalidate new proposal previews before any claim.
+            var changed=await Admit("acl");var changedReview=await Review(changed.Queue,changed.Event);var changedPreview=await Preview(changed.Queue,changed.Event,changedReview);
+            await Grant(changed.Item,changed.Unit,changed.File,false,1);await Grant(changed.Item,changed.Unit,changed.File,true,2);
+            await Assert.That(await Code(PathOf(changed.Queue,"proposal")+"/confirm",new{previewId=changedPreview,requestId=Guid.NewGuid(),eventId=changed.Event})).IsEqualTo(409);
+            await Assert.That(await Code(PathOf(changed.Queue,"proposal")+"/preview",PreviewInput(changedReview,changed.Event))).IsEqualTo(409);
+            var replaced=await Admit("bytes");var replacedReview=await Review(replaced.Queue,replaced.Event);var replacedPreview=await Preview(replaced.Queue,replaced.Event,replacedReview);
+            var file=factory.ResolvePath(replaced.Path);var mtime=File.GetLastWriteTimeUtc(file);await File.WriteAllBytesAsync(file,[7,5,3,1]);File.SetLastWriteTimeUtc(file,mtime);
+            await Assert.That(await Code(PathOf(replaced.Queue,"proposal")+"/confirm",new{previewId=replacedPreview,requestId=Guid.NewGuid(),eventId=replaced.Event})).IsEqualTo(409);
+            var epochChanged=await Admit("epoch");var epochReview=await Review(epochChanged.Queue,epochChanged.Event);
+            cfg[proposal+"ProviderId"]="legacy-provider";
+            await Assert.That(await Code(PathOf(epochChanged.Queue,"proposal")+"/preview",PreviewInput(epochReview,epochChanged.Event))).IsEqualTo(409);
+            cfg[proposal+"ProviderId"]="offline";
+            var closedPreview=await Preview(epochChanged.Queue,epochChanged.Event,epochReview);var closedRequest=new{previewId=closedPreview,requestId=Guid.NewGuid(),eventId=epochChanged.Event};
+            cfg[proposal+"Enabled"]="false";await Assert.That(await Code(PathOf(epochChanged.Queue,"proposal")+"/confirm",closedRequest)).IsEqualTo(403);
+            cfg[proposal+"Enabled"]="true";await Assert.That(await Code(PathOf(epochChanged.Queue,"proposal")+"/confirm",closedRequest)).IsEqualTo(409);
+            var epochPreview=await Preview(epochChanged.Queue,epochChanged.Event,epochReview);
+            cfg[proposal+"PolicyEpoch"]=Guid.NewGuid().ToString();
+            await Assert.That(await Code(PathOf(epochChanged.Queue,"proposal")+"/confirm",new{previewId=epochPreview,requestId=Guid.NewGuid(),eventId=epochChanged.Event})).IsEqualTo(409);
+            var lifeChanged=await Admit("lifecycle");var lifeReview=await Review(lifeChanged.Queue,lifeChanged.Event);var lifePreview=await Preview(lifeChanged.Queue,lifeChanged.Event,lifeReview);
+            host.StateStore.Mutate(state=>state.Plugins["sample.synthetic-lifecycle-change"]=new OpenList.Plugin.Hosting.PluginStateEntry{Enabled=false});
+            await Assert.That(await Code(PathOf(lifeChanged.Queue,"proposal")+"/confirm",new{previewId=lifePreview,requestId=Guid.NewGuid(),eventId=lifeChanged.Event})).IsEqualTo(409);
+            await Assert.That(await Code(PathOf(lifeChanged.Queue,"proposal")+"/preview",PreviewInput(lifeReview,lifeChanged.Event))).IsEqualTo(409);
+            foreach(var instance in new[]{"qa-unknown","qa-retry","qa-wrong-subject"})
+            {
+                cfg[review+"InstanceId"]=instance;cfg[proposal+"InstanceId"]=instance;var errorEvent=await Admit(instance);
+                var r=await Review(errorEvent.Queue,errorEvent.Event);var plan=await Preview(errorEvent.Queue,errorEvent.Event,r);
+                var once=new{previewId=plan,requestId=Guid.NewGuid(),eventId=errorEvent.Event};
+                var denied=await Api(admin,PathOf(errorEvent.Queue,"proposal")+"/confirm",once);
+                await Assert.That(denied.GetProperty("data").GetProperty("state").GetString()).IsEqualTo("proposal-unknown");
+                await Assert.That(denied.GetProperty("data").GetProperty("attempts").GetInt32()).IsEqualTo(1);
+                var again=await Api(admin,PathOf(errorEvent.Queue,"proposal")+"/confirm",once);
+                await Assert.That(again.GetProperty("data").GetProperty("state").GetString()).IsEqualTo("proposal-unknown");
+                await Assert.That(again.GetProperty("data").GetProperty("attempts").GetInt32()).IsEqualTo(1);
+                await Assert.That(await Code(PathOf(errorEvent.Queue,"proposal")+"/preview",PreviewInput(r,errorEvent.Event))).IsEqualTo(409);
+                if(instance=="qa-unknown")
+                {
+                    // An absent SDK claim after a durable business intent must not initiate another attempt.
+                    // Temporarily withhold the actual synthetic journal row (not a fabricated result), then restore.
+                    var operation=Directory.GetFiles(ops,"*.json").Single(path=>JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(path)).GetProperty("Id").GetString()==errorEvent.Event);
+                    var held=Path.Combine(root,"withheld-synthetic-attempt.json");File.Move(operation,held);
+                    try
+                    {
+                        var missing=await Api(admin,PathOf(errorEvent.Queue,"proposal")+"/history",once);
+                        await Assert.That(missing.GetProperty("data").GetProperty("state").GetString()).IsEqualTo("proposal-unknown");
+                        await Assert.That(missing.GetProperty("data").GetProperty("attempts").GetInt32()).IsEqualTo(0);
+                        var readAgain=await Api(admin,PathOf(errorEvent.Queue,"proposal")+"/confirm",once);
+                        await Assert.That(readAgain.GetProperty("data").GetProperty("attempts").GetInt32()).IsEqualTo(0);
+                        await Assert.That(File.Exists(operation)).IsFalse();
+                    }
+                    finally{File.Move(held,operation);}
+                }
+            }
+            cfg[review+"InstanceId"]="qa-hold";cfg[proposal+"InstanceId"]="qa-hold";
+            var heldResource=await Admit("held");var heldReview=await Review(heldResource.Queue,heldResource.Event);
+            var heldPreview=await Preview(heldResource.Queue,heldResource.Event,heldReview);
+            var heldRequest=new{previewId=heldPreview,requestId=Guid.NewGuid(),eventId=heldResource.Event};
+            // Hold the actual trusted offline handler open while the real ACL writer races.
+            // The app intent and SDK attempt must already be durable before the provider is active.
+            var pending=Api(admin,PathOf(heldResource.Queue,"proposal")+"/confirm",heldRequest);
+            for(var i=0;i<100&&host.Find("sample.offline-capabilities")!.ActiveDispatchCount==0;i++)await Task.Delay(20);
+            await Assert.That(host.Find("sample.offline-capabilities")!.ActiveDispatchCount>0).IsTrue();
+            using(var observe=factory.Services.CreateScope())
+            {
+                var checking=observe.ServiceProvider.GetRequiredService<OpenListDbContext>();
+                await Assert.That(await checking.Set<ResourceGraphReceipt>().AnyAsync(r=>r.ResultJson.Contains("resource-event-proposal-intent-v1")&&r.ResultJson.Contains(heldResource.Event))).IsTrue();
+                await Assert.That(Directory.GetFiles(ops,"*.json").Any(path=>JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(path)).GetProperty("Id").GetString()==heldResource.Event)).IsTrue();
+            }
+            var revoke=new{requestId=Guid.NewGuid(),userId=owner,libraryId=ids.LibraryId,itemId=heldResource.Item,unitId=heldResource.Unit,fileId=heldResource.File,allowed=false,expectedRevision=1L};
+            await Assert.That(await Code("media/manage/resource-graph/reader-grants",revoke)).IsEqualTo(409);
+            var heldOutcome=await pending;await Assert.That(heldOutcome.GetProperty("data").GetProperty("state").GetString()).IsEqualTo("proposal-recorded-only");
+            await Assert.That(heldOutcome.GetProperty("data").GetProperty("proposals")[0].GetProperty("subjectId").GetString()).IsEqualTo(heldResource.Resource);
+            // The same uncommitted revoke now succeeds. Historical receipt is not another call.
+            await Assert.That(await Code("media/manage/resource-graph/reader-grants",revoke)).IsEqualTo(200);
+            var heldHistory=await Api(admin,PathOf(heldResource.Queue,"proposal")+"/history",heldRequest);
+            await Assert.That(heldHistory.GetProperty("data").GetProperty("state").GetString()).IsEqualTo("historical-proposal-only");
+            await Assert.That(heldHistory.GetProperty("data").GetProperty("proposals").ValueKind).IsEqualTo(JsonValueKind.Null);
+            await Assert.That(Directory.GetFiles(ops,"*.json").Length).IsEqualTo(5);
+            using var final=factory.Services.CreateScope();var db=final.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            await Assert.That(await db.Set<ResourceGraphReceipt>().CountAsync(r=>r.ResultJson.Contains("resource-event-proposal-intent-v1"))).IsEqualTo(5);
+            await Assert.That(await db.Set<ResourceCatalogEntry>().CountAsync()).IsEqualTo(10);
+        }
+        finally{foreach(var v in prior)Environment.SetEnvironmentVariable(v.Key,v.Value);try{Directory.Delete(root,true);}catch(IOException){}catch(UnauthorizedAccessException){}}
     }
     [Test]
     public async Task Resource_Event_And_Real_Acl_Revocation_Use_The_Same_Library_Lease()
