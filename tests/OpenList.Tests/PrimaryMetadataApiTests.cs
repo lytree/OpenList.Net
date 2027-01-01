@@ -19,6 +19,7 @@ public sealed class PrimaryMetadataApiTests
     {
         public string Name {get;init;} = "fixture";
         public int DetailCalls { get; private set; }
+        public bool Configured {get;set;}=true;
         public bool MatchTitle {get;set;}
         public bool EmptySearch {get;set;}
         public bool AmbiguousSearch {get;set;}
@@ -27,7 +28,7 @@ public sealed class PrimaryMetadataApiTests
         public int SearchCalls {get;private set;}
         public bool MissingImage {get;set;}
         public double? Confidence {get;set;}
-        public Task<bool> IsConfiguredAsync(CancellationToken ct = default) => Task.FromResult(true);
+        public Task<bool> IsConfiguredAsync(CancellationToken ct = default) => Task.FromResult(Configured);
         public Task<List<MetadataSearchResult>> SearchAsync(string title, int? year, MediaLibraryType type, string language, CancellationToken ct = default)
             {
             SearchCalls++;
@@ -84,6 +85,9 @@ public sealed class PrimaryMetadataApiTests
         var ids = await Seed(factory);
         var response = await Api(admin,$"media/manage/works/{ids.item}/scrape/preview",new {});
         await Assert.That(response.GetProperty("code").GetInt32()).IsEqualTo(403);
+        var catalog=await Api(admin,$"media/manage/library/{ids.library}/primary-metadata-policy");
+        await Assert.That(catalog.GetProperty("code").GetInt32()).IsEqualTo(403);
+        await Assert.That(catalog.TryGetProperty("data",out var data)&&data.ValueKind==JsonValueKind.Object&&data.TryGetProperty("sourceCatalog",out _)).IsFalse();
     }
 
     [Test]
@@ -328,7 +332,7 @@ public sealed class PrimaryMetadataApiTests
         await using var factory=new TestWebAppFactory(false,s=>
         {
             s.Replace(ServiceDescriptor.Singleton(new PrimaryMetadataRuntime(true)));
-            s.RemoveAll<IPrimaryMetadataProviderResolver>(); s.RemoveAll<IMetadataProvider>();s.AddSingleton<IPrimaryMetadataProviderResolver>(new FixtureResolver(new FixtureProvider()));
+            s.RemoveAll<IPrimaryMetadataProviderResolver>(); s.RemoveAll<IMetadataProvider>();s.AddSingleton<IPrimaryMetadataProviderResolver>(new FixtureResolver(new FixtureProvider(),new FixtureProvider{Name="spare",Configured=false}));
         });
         factory.UseKestrel(k=>k.Listen(IPAddress.Loopback,0));
         using var admin=factory.CreateClient();var ids=await Seed(factory);await Login(admin);
@@ -391,6 +395,12 @@ public sealed class PrimaryMetadataApiTests
         { LastContext=context;return Task.FromResult<IMetadataProvider?>(Enabled?providers.SingleOrDefault(p=>p.Name==source):null); }
         public Task<bool> IsKnownSourceAsync(long libraryId,string source,CancellationToken ct)
             => Task.FromResult(providers.Any(p=>p.Name==source));
+        public async Task<IReadOnlyList<PrimaryMetadataSourceStatus>?> ListSourcesAsync(long libraryId,CancellationToken ct)
+        {
+            var result=new List<PrimaryMetadataSourceStatus>();
+            foreach(var p in providers)result.Add(new(p.Name,!Enabled?"disabled":await p.IsConfiguredAsync(ct)?"configured":"unconfigured"));
+            return result;
+        }
     }
 
     [Test]

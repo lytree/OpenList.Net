@@ -44,12 +44,13 @@ internal static class PrimaryMetadataEndpoints
             ContentPlaybackGrantEndpoints.Local(http);
     }
 
-    private static async Task<Resp<object>> PolicyAsync(long library, HttpContext http, OpenListDbContext db)
+    private static async Task<Resp<object>> PolicyAsync(long library, HttpContext http, OpenListDbContext db, PrimaryMetadataService service)
     {
         if (!Enabled(http) || await ContentPlaybackGrantEndpoints.AuthenticatedAsync(http, db) is null) return Denied();
         var policy = await db.Set<PrimaryMetadataPolicy>().AsNoTracking().SingleOrDefaultAsync(x => x.LibraryId == library, http.RequestAborted);
         return Resp<object>.Ok(new { libraryId = library, revision = policy?.Revision ?? 0, mode = policy?.Mode ?? "manual",
-            sources = policy == null ? [] : PrimaryMetadataService.Sources(policy), language = policy?.Language ?? "zh-CN" });
+            sources = policy == null ? [] : PrimaryMetadataService.Sources(policy), language = policy?.Language ?? "zh-CN",
+            sourceCatalog = await service.SourceCatalogAsync(library, http.RequestAborted) });
     }
 
     private static async Task<Resp<object>> SavePolicyAsync(long library, PrimaryPolicyInput input,

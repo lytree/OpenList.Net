@@ -3,7 +3,7 @@
   "mode": "Scrape policy",
   "poster": "Poster",
   "select": "Select",
-  "sources": "Ordered provider IDs (comma separated)",
+  "sources": "Provider priority",
   "nfo": "NFO",
   "language": "Language",
   "automatic": "Automatic",
@@ -55,5 +55,18 @@
   "compare_field": "Field",
   "history_cancelled": "Loading cancelled",
   "field_title": "Title",
-  "history_assets": "Independent images"
+  "history_assets": "Independent images",
+  "source_notice": "The saved order is tried from top to bottom. Changes take effect after saving. Configuration status is local; it does not prove a provider can reach its service or is supported for this work. An unavailable selected source stops the request.",
+  "source_catalog_unavailable": "The server did not supply a provider catalog. Existing priority is shown read-only.",
+  "source_empty": "No provider selected.",
+  "source_available": "Additional providers",
+  "source_status_configured": "Configured",
+  "source_status_unconfigured": "Not configured",
+  "source_status_disabled": "Disabled or unavailable",
+  "source_status_unavailable": "Unavailable",
+  "source_status_unknown": "Unknown source",
+  "source_up": "Move up",
+  "source_down": "Move down",
+  "source_remove": "Remove",
+  "source_add": "Add"
 }

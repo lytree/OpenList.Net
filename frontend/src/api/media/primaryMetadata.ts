@@ -1,7 +1,8 @@
 import { http } from "~/api/client"
 import { apiUrl } from "~/api/config"
 import type { Resp } from "~/api/types"
-export interface PrimaryPolicy { libraryId: number; revision: number; mode: string; sources: string[]; language: string }
+export interface PrimarySourceStatus { source: string; status: string }
+export interface PrimaryPolicy { libraryId: number; revision: number; mode: string; sources: string[]; language: string; sourceCatalog?: PrimarySourceStatus[] | null }
 export interface PrimaryFields { title?: string | null; originalTitle?: string | null; year?: number | null; overview?: string | null; rating?: number | null }
 export interface PrimaryCandidate extends PrimaryFields { id: string; title: string }
 export interface PrimaryPreview { source: string; operationId?: string; candidate?: PrimaryCandidate; candidates?: PrimaryCandidate[]; protectedFields?: string[]; current?: PrimaryFields }
