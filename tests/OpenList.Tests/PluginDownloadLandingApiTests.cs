@@ -554,6 +554,7 @@ public sealed class PluginDownloadLandingApiTests
         async Task Report(long item,long? file,string token,long position)=>await Write("media/watch/report",new{item_id=item,file_id=file,token,position_seconds=position,duration_seconds=100});
         static long[] Ids(JsonElement array,string key="id")=>array.EnumerateArray().Select(x=>x.GetProperty(key).GetInt64()).ToArray();
         foreach(var item in new[]{held.Item,hidden.Item,next.Item,missing.Item})await Write($"media/items/{item}/state",new{favorite=true,watch_later=true,flagged=true});
+        await Write($"media/items/{held.Item}/state",new{watched=true});
         await Report(normal.Item,normal.File,"normal",2);await Report(normal.Item,normal.File,"normal",7);
         await Write($"media/files/{normal.File}/state",new{position_seconds=17,watched=false});
         await Task.Delay(20);
@@ -567,8 +568,29 @@ public sealed class PluginDownloadLandingApiTests
         await Report(held.Item,null,"mixed-fileless",20);await Report(held.Item,null,"mixed-fileless",80);
         await Write($"media/items/{held.Item}/state",new{progress_seconds=80});
         await Report(hidden.Item,hidden.File,"hidden",10);await Report(hidden.Item,hidden.File,"hidden",45);
+        await Write($"media/items/{hidden.Item}/state",new{watched=true});
         await Write($"media/files/{missing.File}/state",new{position_seconds=11});
         await Write($"media/items/{missing.Item}/state",new{progress_seconds=11});
+        await Task.Delay(20);await Write($"media/items/{hidden.Item}/state",new{favorite=true});
+        // Keep actual API-created source identity; assign distinct synthetic probe metadata to the existing rows.
+        using(var scope=factory.Services.CreateScope())
+        {
+            var db=scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            var source=await db.MediaFiles.Where(f=>paths.Contains(f.Path)).ToListAsync();
+            foreach(var file in source)file.DurationSeconds=10*(Array.IndexOf(paths,file.Path)+1);
+            var newest=await db.MediaItems.SingleAsync(i=>i.Id==hidden.Item);newest.CreatedAt=DateTimeOffset.UtcNow.AddMinutes(1);
+            await db.SaveChangesAsync();
+        }
+        var baseline=(await Get($"media/stats?library_id={library}")).GetProperty("data");
+        await Assert.That(baseline.GetProperty("item_count").GetInt32()).IsEqualTo(4);
+        await Assert.That(baseline.GetProperty("file_count").GetInt32()).IsEqualTo(5);
+        await Assert.That(baseline.GetProperty("total_bytes").GetInt64()).IsEqualTo(15L);
+        await Assert.That(baseline.GetProperty("total_duration_seconds").GetInt64()).IsEqualTo(150L);
+        await Assert.That(baseline.GetProperty("watched_count").GetInt32()).IsEqualTo(2);
+        await Assert.That(baseline.GetProperty("favorite_count").GetInt32()).IsEqualTo(4);
+        var baselineHome=(await Get("media/home?limit=1")).GetProperty("data");
+        await Assert.That(Ids(baselineHome.GetProperty("recently_added")).SequenceEqual(new[]{hidden.Item})).IsTrue();
+        await Assert.That(Ids(baselineHome.GetProperty("recently_favorited")).SequenceEqual(new[]{hidden.Item})).IsTrue();
         var physical=factory.ResolvePath("personal-aggregate/"+names[4]);File.Delete(physical);
         using(var scope=factory.Services.CreateScope())
         {
@@ -597,7 +619,25 @@ public sealed class PluginDownloadLandingApiTests
                 await Assert.That(dto.GetProperty("total").GetInt32()).IsEqualTo(3);
                 await Assert.That(Ids(dto.GetProperty("content")).Concat(Ids(tail.GetProperty("content"))).Order().SequenceEqual(new[]{held.Item,next.Item,missing.Item}.Order())).IsTrue();
             }
-            var progress=(await Get("media/in-progress?page=1&per_page=2")).GetProperty("data");
+            foreach(var route in new[]{"media/stats",$"media/stats?library_id={library}"})
+            {
+                var totals=(await Get(route)).GetProperty("data");
+                await Assert.That(totals.GetProperty("item_count").GetInt32()).IsEqualTo(3);
+                await Assert.That(totals.GetProperty("file_count").GetInt32()).IsEqualTo(3);
+                await Assert.That(totals.GetProperty("total_bytes").GetInt64()).IsEqualTo(9L);
+                await Assert.That(totals.GetProperty("total_duration_seconds").GetInt64()).IsEqualTo(110L);
+                await Assert.That(totals.GetProperty("watched_count").GetInt32()).IsEqualTo(0);
+                await Assert.That(totals.GetProperty("favorite_count").GetInt32()).IsEqualTo(3);
+            }
+            var home=(await Get("media/home?limit=10")).GetProperty("data");
+            await Assert.That(Ids(home.GetProperty("recently_added")).Order().SequenceEqual(new[]{held.Item,next.Item,missing.Item}.Order())).IsTrue();
+            await Assert.That(Ids(home.GetProperty("recently_favorited")).Order().SequenceEqual(new[]{held.Item,next.Item,missing.Item}.Order())).IsTrue();
+            await Assert.That(Ids(home.GetProperty("continue_watching")).SequenceEqual(new[]{next.Item,held.Item})).IsTrue();
+            var limited=(await Get("media/home?limit=1")).GetProperty("data");
+            await Assert.That(Ids(limited.GetProperty("continue_watching")).SequenceEqual(new[]{next.Item})).IsTrue();
+            await Assert.That(Ids(limited.GetProperty("recently_added")).Length).IsEqualTo(1);
+            await Assert.That(Ids(limited.GetProperty("recently_favorited")).Length).IsEqualTo(1);
+            await Assert.That(!Ids(limited.GetProperty("recently_added")).Contains(hidden.Item)&&!Ids(limited.GetProperty("recently_favorited")).Contains(hidden.Item)).IsTrue();            var progress=(await Get("media/in-progress?page=1&per_page=2")).GetProperty("data");
             await Assert.That(progress.GetProperty("total").GetInt32()).IsEqualTo(2);
             await Assert.That(Ids(progress.GetProperty("content")).SequenceEqual(new[]{next.Item,held.Item})).IsTrue();
             var history=(await Get("media/watch/history?days=0")).GetProperty("data");

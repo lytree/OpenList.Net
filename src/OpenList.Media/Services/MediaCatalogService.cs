@@ -155,21 +155,40 @@ public sealed class MediaCatalogService : IMediaCatalogService
         });
     }
 
+    // Scope only the ordinary home/statistics presentation. Do not expand the
+    // graph consumer's independent unit-level capability or alter all catalog queries.
+    private async Task<Dictionary<long,MediaLibraryService.PersonalClaimScope>> OrdinaryClaimScopesAsync(User user,List<MediaItem> items,CancellationToken ct)
+    {
+        if(_libraries is not MediaLibraryService real)return new();
+        var ids=items.Select(i=>i.Id).ToList();
+        if(real.GraphConsumerEnabled)
+        {
+            var managed=await _db.Set<MediaWorkOwnership>().AsNoTracking().Where(w=>ids.Contains(w.ItemId)).Select(w=>w.ItemId).ToListAsync(ct);
+            ids=ids.Except(managed).ToList();
+        }
+        return await real.PersonalClaimScopesAsync(user,ids,ct);
+    }
     /// <inheritdoc />
     public async Task<Resp<MediaStats>> GetStatsAsync(long? libraryId, User user, CancellationToken ct = default)
     {
+        using var lease=MediaRootOwnershipLease.TryRead(_db);
+        if(lease==null)return Resp<MediaStats>.Fail("scope unavailable",404);
         var items = await LoadVisibleItemsAsync(libraryId, user, ct);
+        var scopes=await OrdinaryClaimScopesAsync(user,items,ct);
+        items=items.Where(i=>scopes.GetValueOrDefault(i.Id)?.Allowed.Count!=0).ToList();
         var idSet = items.Select(i => i.Id).ToHashSet();
 
         var files = await _db.MediaFiles.AsNoTracking()
             .Where(f => idSet.Contains(f.ItemId))
-            .Select(f => new { f.Size, f.DurationSeconds })
+            .Select(f => new { f.Id,f.ItemId,f.Size, f.DurationSeconds })
             .ToListAsync(ct);
 
         var states = await _db.UserMediaStates.AsNoTracking()
             .Where(s => s.UserId == user.Id && idSet.Contains(s.ItemId))
-            .Select(s => new { s.Favorite, s.Watched })
             .ToListAsync(ct);
+        files=files.Where(f=>!scopes.TryGetValue(f.ItemId,out var scope)||scope.Allowed.Contains(f.Id)).ToList();
+        foreach(var state in states)
+            if(scopes.TryGetValue(state.ItemId,out var scope))await UserMediaStateService.ProjectClaimProgressAsync(_db,state,scope,ct);
 
         var byYear = items
             .Where(i => i.Year is not null)
@@ -225,7 +244,11 @@ public sealed class MediaCatalogService : IMediaCatalogService
     public async Task<Resp<MediaHome>> GetHomeAsync(int limit, User user, CancellationToken ct = default)
     {
         var take = Math.Clamp(limit, 1, 60);
+        using var lease=MediaRootOwnershipLease.TryRead(_db);
+        if(lease==null)return Resp<MediaHome>.Fail("scope unavailable",404);
         var items = await LoadVisibleItemsAsync(null, user, ct);
+        var scopes=await OrdinaryClaimScopesAsync(user,items,ct);
+        items=items.Where(i=>scopes.GetValueOrDefault(i.Id)?.Allowed.Count!=0).ToList();
         var byId = items.ToDictionary(i => i.Id);
 
         var recentlyAdded = items
@@ -237,21 +260,20 @@ public sealed class MediaCatalogService : IMediaCatalogService
         var states = await _db.UserMediaStates.AsNoTracking()
             .Where(s => s.UserId == user.Id)
             .ToListAsync(ct);
+        states=states.Where(s=>byId.ContainsKey(s.ItemId)).ToList();
+        foreach(var state in states)
+            if(scopes.TryGetValue(state.ItemId,out var scope))await UserMediaStateService.ProjectClaimProgressAsync(_db,state,scope,ct);
+        var recentlyFavorited = states.Where(s=>s.Favorite).OrderByDescending(s=>s.UpdatedAt).Take(take).Select(s=>byId[s.ItemId]).ToList();
+        foreach(var state in states)
+            if(scopes.TryGetValue(state.ItemId,out var scope))await UserMediaStateService.ProjectClaimProgressAsync(_db,state,new(scope.Available,scope.Available),ct);
 
         var progressIds = states.Where(s => s.ProgressSeconds > 0 && !s.Watched).Select(s => s.ItemId).ToList();
         var unavailable = (await _db.MediaFiles.AsNoTracking().Where(f => progressIds.Contains(f.ItemId))
             .GroupBy(f => f.ItemId).Where(group => !group.Any(f => f.Availability != MediaAvailability.Missing))
             .Select(group => group.Key).ToListAsync(ct)).ToHashSet();
-        var continueWatching = states.Where(s => !unavailable.Contains(s.ItemId))
+        var continueWatching = states.Where(s => !unavailable.Contains(s.ItemId)&&scopes.GetValueOrDefault(s.ItemId)?.Available.Count!=0)
             .Where(s => s.ProgressSeconds > 0 && !s.Watched && byId.ContainsKey(s.ItemId))
             .OrderByDescending(s => s.LastPlayedAt ?? s.UpdatedAt)
-            .Take(take)
-            .Select(s => byId[s.ItemId])
-            .ToList();
-
-        var recentlyFavorited = states
-            .Where(s => s.Favorite && byId.ContainsKey(s.ItemId))
-            .OrderByDescending(s => s.UpdatedAt)
             .Take(take)
             .Select(s => byId[s.ItemId])
             .ToList();

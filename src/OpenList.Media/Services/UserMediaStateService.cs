@@ -34,11 +34,13 @@ public sealed class UserMediaStateService : IUserMediaStateService
 
     // Mixed historical work: item-level choices survive; playback values without an exact
     // currently readable FileId cannot be reused. Never persist this projection.
-    private async Task ProjectClaimProgressAsync(UserMediaState state,MediaLibraryService.PersonalClaimScope scope,CancellationToken ct)
+    private Task ProjectClaimProgressAsync(UserMediaState state,MediaLibraryService.PersonalClaimScope scope,CancellationToken ct)
+        =>ProjectClaimProgressAsync(_db,state,scope,ct);
+    internal static async Task ProjectClaimProgressAsync(OpenListDbContext db,UserMediaState state,MediaLibraryService.PersonalClaimScope scope,CancellationToken ct)
     {
-        var files=await _db.UserMediaFileStates.AsNoTracking().Where(f=>f.UserId==state.UserId&&f.ItemId==state.ItemId&&scope.Allowed.Contains(f.FileId)).ToListAsync(ct);
+        var files=await db.UserMediaFileStates.AsNoTracking().Where(f=>f.UserId==state.UserId&&f.ItemId==state.ItemId&&scope.Allowed.Contains(f.FileId)).ToListAsync(ct);
         var last=files.Where(f=>f.LastPlayedAt.HasValue).OrderByDescending(f=>f.LastPlayedAt).ThenBy(f=>f.FileId).FirstOrDefault();
-        var sessions=await _db.MediaWatchSessions.AsNoTracking().Where(s=>s.UserId==state.UserId&&s.ItemId==state.ItemId&&s.FileId.HasValue&&scope.Allowed.Contains(s.FileId.Value)).ToListAsync(ct);
+        var sessions=await db.MediaWatchSessions.AsNoTracking().Where(s=>s.UserId==state.UserId&&s.ItemId==state.ItemId&&s.FileId.HasValue&&scope.Allowed.Contains(s.FileId.Value)).ToListAsync(ct);
         state.ProgressSeconds=last?.PositionSeconds??0;
         state.LastPlayedAt=last?.LastPlayedAt;
         state.Watched=scope.Allowed.Count>0&&files.Count==scope.Allowed.Count&&files.All(f=>f.Watched);
