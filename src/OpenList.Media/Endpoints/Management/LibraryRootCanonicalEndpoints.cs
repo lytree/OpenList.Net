@@ -67,8 +67,12 @@ internal static partial class LibraryRootDraftEndpoints
                 !MediaNaming.IsVideoFile(Path.GetFileName(f.RelativePath))) ||
             candidates.Select(f => f.RelativePath).Distinct(StringComparer.OrdinalIgnoreCase).Count() != candidates.Length)
             return "pilot index inconsistent";
-        var items = (await db.MediaItems.IgnoreQueryFilters().Where(i => i.SourceRootDraftId == draftId)
-            .ToListAsync(ct)).ToDictionary(i => i.DirectoryPath, StringComparer.Ordinal);
+        // Read all historic rows first: silently filtering a conflicting origin would
+        // allow a new directory identity to be projected over retained evidence.
+        var rawItems = await db.MediaItems.IgnoreQueryFilters().Where(i => i.SourceRootDraftId == draftId)
+            .ToListAsync(ct);
+        if (rawItems.Any(i => !DirectoryWork.IsDirectory(i))) return "canonical index has non-directory work";
+        var items = rawItems.Select(DirectoryWork.Require).ToDictionary(i => i.Path, i => i.Item, StringComparer.Ordinal);
         var files = (await db.MediaFiles.IgnoreQueryFilters().Where(f => f.SourceRootDraftId == draftId)
             .ToListAsync(ct)).ToDictionary(f => f.Path, StringComparer.Ordinal);
         // Keep IDs and historical rows alive through reindex. Old generation records
@@ -146,7 +150,8 @@ internal static partial class LibraryRootDraftEndpoints
                 return Resp<object>.Fail("disable owned canonical index first", 409);
             var items = db.MediaItems.IgnoreQueryFilters().Where(i => i.SourceRootDraftId == draftId);
             var files = db.MediaFiles.IgnoreQueryFilters().Where(f => f.SourceRootDraftId == draftId);
-            if (await items.AnyAsync(i => i.LibraryId != id || i.SourceRootIdentity != grant.ReservationIdentity ||
+            if (await items.AnyAsync(i => i.WorkOrigin != MediaWorkOrigin.Directory || i.DirectoryPath == null ||
+                i.LibraryId != id || i.SourceRootIdentity != grant.ReservationIdentity ||
                 i.SourceRootVersion != grant.ReservationVersion || i.MetadataProvider != null || i.FieldOwnersJson != null ||
                 i.Status != MediaItemStatus.Ignored, ct) ||
                 await files.AnyAsync(f => f.SourceRootIdentity != grant.ReservationIdentity ||

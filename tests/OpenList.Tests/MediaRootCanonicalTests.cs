@@ -118,6 +118,10 @@ public sealed class MediaRootCanonicalTests
             await Assert.That(await db.MediaItems.CountAsync()).IsEqualTo(1);
             await Assert.That(await db.MediaFiles.CountAsync()).IsEqualTo(1);
             var bound=await db.MediaFiles.IgnoreQueryFilters().SingleAsync(f=>f.Id==fid);
+            var work=await db.MediaItems.IgnoreQueryFilters().SingleAsync(i=>i.Id==aid);
+            await Assert.That(work.WorkOrigin).IsEqualTo(MediaWorkOrigin.Directory);
+            await Assert.That(work.DirectoryPath).IsEqualTo("/test/extra/a.mp4");
+            await Assert.That(bound.ItemId).IsEqualTo(work.Id);
             await Assert.That(bound.SourceRootDraftId).IsEqualTo(draftId);
             await Assert.That(bound.SourceRootGeneration).IsEqualTo(gen);
             await Assert.That(bound.ScrapeEnabled).IsFalse();
