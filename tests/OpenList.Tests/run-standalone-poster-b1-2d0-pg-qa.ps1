@@ -6,7 +6,7 @@ $ErrorActionPreference='Stop'
 $tree='G:\Code\Dotnet\OpenList.Net-standalone-directory-backup-delete-20270101'
 $bin='C:\Users\hiyan\FenbiQA-PG17.12-20270101-a2f8eef\portable\pgsql\bin'
 $rel=@(
- @('b12d0-small-archive','StandaloneProviderAuthorityCaptureTests','Poster_archive_entry_bounds_preview_restore_and_real_small_pair_same_database',1,'api')
+ ,@('b12d0-small-archive','StandaloneProviderAuthorityCaptureTests','Poster_archive_entry_bounds_preview_restore_and_real_small_pair_same_database',1,'api')
 )
 if($Phase -eq 'Plan'){foreach($c in $rel){Write-Output (($c -join ' | ')+' | SQLite+real PG')};return}
 if((Resolve-Path -LiteralPath .).Path -ne $tree -or (git branch --show-current) -ne 'work/standalone-poster-restore-20270102'){throw 'Unexpected worktree or branch.'}
