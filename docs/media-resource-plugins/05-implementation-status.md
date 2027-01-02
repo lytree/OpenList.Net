@@ -525,3 +525,5 @@ B1.1b 独立一次人工 poster 批准及同scope opaque descriptor/fake PNG内�
 B1.1b双库实际补验f0db0d7 QA-only：test-only26.71秒0错18旧警告，SQLite1/1 exact（前24子集）+真实PG17.12独立空DB有限owner/Npgsql1/1，32源/6程序集+runner SHA一致；真实合成一次批准/拒复用/scope/fake PNG/零新资产权限。PID16128/58116正常关停并独立复核三证；B1.2 durable/B1.3/B2/S3未实施，正式未开放。
 
 B1.2a独立海报poster event/object append-only 双模型迁移（e67a34d），真实Release113.70秒0错77旧警告、新schema3/3+旧text3/3+普通primary1/1=7/7，SQLite空Up/Down/Up旧行保留、FK/unique/shape/非空Down拒，PG/SQLite EF模型闭连接无pending；实际PG两schema fixture脚本AST/Plan通过待窗。原旧archive missing_table严格不变，无业务writer/资产read/真实provider/权限；全局/库实际聚合和完整restore仍B1.2c/d，未声明生产可用。详 standalone-provider-asset-b1-2a.md。
+
+B1.2a真实双库精确84f8b0c QA-only复用Release：SQLite3/3 exact（前7子集、双模型闭连接无pending）+官方PG17.12两独立空DB有限owner真实schema2/2，Up/Down/Up旧ordinary行/FK/SQL shape/unique/append-only/非空Down拒，24源/6程序集+runner SHA一致，PID26396/60032正常关停并复核三证。B1.2b–d、真实writer/聚合预算/完整restore、B1.3/B2/S3未开放。
