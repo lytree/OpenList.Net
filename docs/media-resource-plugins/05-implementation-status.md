@@ -531,3 +531,5 @@ B1.2a真实双库精确84f8b0c QA-only复用Release：SQLite3/3 exact（前7子�
 B1.2b独立durable pending（22c5bcd）真实private批准proof/同scope/Serializable和actual commit+独立读回先于唯一fake fetch，跨context unique/unknown不派/坏fetch/恢复代际/取消永久pending隔离，无terminal/object/grant/真实provider。Release80.11秒0错77旧警告、实际capture16/16+纯8+PNG5+schema3=32/32；PG五独立fixture脚本AST/Plan通过待exact运行。B1.2c/d/B1.3/B2/S3未完成，正式关闭。详standalone-provider-asset-b1-2b.md。
 
 B1.2b真实双库精确b06d239：test-only18.09秒0错18旧警告、SQLite5/5 exact（前32子集）+官方PG17.12五独立空DB有限owner真实5/5，39源/6程序集+runner SHA一致；实际commit后未知、跨context unique、坏digest/restore/cancel保持pending、零对象/终态/grant，PID25256/51747正常停并复核三证。B1.2c/d/B1.3/B2/S3及正式权限未开放。
+
+B1.2c1独立合成原子terminal/object writer（6ddbfe9），真实SQL BLOB长度/SUM全局64MiB/库16MiB/单2MiB、preflight+事务分配前预算/同scope+双SHA、两行actual readback/rollback/unknown不重派；真实Release80.90秒0错77旧警告、capture20/20+纯8+PNG5+schema3=36/36。PG4个exact脚本AST/Plan通过待运行；C2大预算/跨库实际并发、d恢复guard、B1.3/B2/S3未完成，无正式provider/读权限。详 standalone-provider-asset-b1-2c1.md。
