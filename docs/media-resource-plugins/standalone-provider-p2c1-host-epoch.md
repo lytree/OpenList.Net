@@ -16,3 +16,12 @@ Evidence local root `OpenListQA-P2c1-72b221d36d914a2e8d04f3f741ad0070`:
 | StandaloneOfficialTextSdkBoundaryTests.out.log | 39A5AEB4E58AA4448AC2EBB286356738CF13FBAF8B821935BF69C67BD3A450D7 |
 
 Exact independently isolated PG launcher `2e65818ef47184756a91f3946a4a90898862bc4f` tree `8f2cde64852d70b0393866d07c6d5bf7b5403b6f`, SHA256 `DBCF559AF60EFB3F7034FC485595FB86590FDBB64CFE25C9ACA76B1412FB08C0` prepared and static AST/Plan verified; execution deferred to dedicated window. P2c2 independent text-only adapter, actual current actor/provider binding and configured status remain separate. Existing credentials, real providers, production gate and B2 reader ACL stay closed. No merge/push/release. Paused capacity/concurrency remains untouched.
+
+## Exact dual-database acceptance
+
+Exact candidate `d7653acb5efbbd64d80aa8708d8f91073d32dba3` tree `ef92c1f108d5514b77fd26516d0daff71b117e5c`, source/product `0a3829f`, QA launcher `2e65818`. Actual exact SQLite3/3 (subset of prior 12) and PostgreSQL17.12 3/3, all exit0/no failures/skips. Same 36 exact source files, ten dependent DLLs and runner SHA256 `059E54DBD1378A507C2AD915A13E7816213F49B29188DED9FCE651A936675C59`. Independent fresh empty database/limited DB owner per method, actual loopback SCRAM endpoint. Each method proved actual host/epoch, synthetic admitted result rejection, Busy/success/failure restore or store/revision latch. No real provider or credential. Own PG PID17156/port59496 shut down, postmaster.pid absent, zero listeners, TCP refused. All temporary host directories gone; G final 19,523,645,440 bytes.
+
+- SQLite exact evidence `OpenListQA-P2c1-Sqlite-a95b2c363dca4d2eb7677dc2e12c967c`, run-status SHA256 `9DD1DBDAC2523A51F09F643F9A7817759326E8E66D64AA270EBA3953F27F8077`.
+- PG real evidence `OpenListQA-P2c1-Postgres-bf8d5260213b454696fbc4fa05af7d17`, run-status SHA256 `79A66802A1AECDAE7030EC0485F2F4886A98BD07FE834568DC1566A330EC3F86`.
+
+P2c2 still requires separate independent typed text-only SDK adapter and explicit synthetic configured probe. Existing production authority/legacy adapter/network remain untouched. B2 separate reader grant and paused capacity/concurrency unchanged.

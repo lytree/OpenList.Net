@@ -571,3 +571,5 @@ B1.2c1真实双库exact441268a QA-only：test-only17.82秒0错18旧警告，SQLi
 
 ## 2027-01-02 P2c1 - Independent actual host and nonsecret epoch proof
 - Product 0a3829f / QA 2e65818: unregistered async narrow epoch/host proof, fixed scope, double actual capture, store generation/revision latch, transactional snapshot refusal and maintenance restore generation. Actual Release 0 errors; new3 SQLite/real host + old4 + old5=12/12; own PIDs and temp roots closed. Exact PG3 launcher prepared, runtime pending. See standalone-provider-p2c1-host-epoch.md. No credentials/provider/artwork/production authorization; P2c2/P3/B2/S3 separate, capacity/concurrency paused.
+
+- P2c1 exact dual database QA d7653ac: actual SQLite3/3 subset + real PostgreSQL17.12 3/3, same 36 sources/10 dependent DLLs+runner, three fresh independent DB proofs and own PID17156/port59496 closed. Real host/epoch/current stale/recovery behavior verified with offline fake only, no production authorization/provider; see standalone-provider-p2c1-host-epoch.md.
