@@ -19,6 +19,7 @@ public sealed class BackupColumn
 public sealed class BackupTable
 {
     public required string Name { get; init; }
+    internal Type? EntityClrType { get; init; }
     public required string? Schema { get; init; }
     public required string Entry { get; init; }
     public required IReadOnlyList<BackupColumn> Columns { get; init; }
@@ -72,6 +73,7 @@ public static class BackupSchema
             tables.Add(new BackupTable
             {
                 Name = name,
+                EntityClrType = entity.ClrType,
                 Schema = schema,
                 Entry = $"{FullBackupFormat.TableEntryPrefix}{name}.json",
                 Columns = columns.OrderBy(c => c.Name, StringComparer.Ordinal).ToList(),

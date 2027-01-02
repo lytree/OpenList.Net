@@ -1,0 +1,17 @@
+# B1.2d 独立海报恢复保护
+
+从 B1.2c1 已通过 f47a9fbdbb97bb3acf12ad82b11d70171415cef5 建立候选 work/standalone-poster-restore-20270102。B1.2c2 大容量及并发专项按用户指示暂停，失败QA和诊断仅保留 work/standalone-poster-quota-paused-20270102 b63048d0ca1ee050737b5cd6ffa70166fa98ab76，未纳入本候选；原64/16/2MiB实际SQL硬限不变。
+
+## d0 恢复入口有界格式、实际字节安全限制
+
+仅实际EF CLR mapping识别新独立PosterEvent/Object两表，独立于表前缀及manifest；旧已有归档/缺表规则不变。明文/加密预览和恢复实际spool独立64/128MiB，在通用JsonElement前用固定缓冲增量Utf8JsonReader限制每row及token：events最大10000/objects5000，row 16KiB/3MiB，metadata token16KiB/property128B/最多40属性，拒重复、嵌套及转义的Bytes；encoded cap为2MiB canonical base64所需上限。先根据编码数学长度、库及声明长度复核单项/累计预算才分配BLOB，decode后确认实际canonical base64实际bytes和声明一致，并按实长累计2/16/64MiB。
+
+accepted restore gate进入后、安全备份读取当前BLOB前，用实际SQL count、length、SUM和分组SUM验证；同Serializable事务删除前、导入后及commit前重复。关系SQL不加载BLOB，失败仍原rollback/fault lock。不打开任何图片/源/用户新权限，d1/d2未开放。
+
+Windows独立实际Release 76.25s，0错/77既有警告；测试2纯入口边界、1实际首链合成小型poster，明文及加密真实备份恢复，错误声明/过长编码/超限metadata的3种坏归档均在preview拒绝、restore零插入且原小型pair及旧文本/ACL不变；原FullBackup18项。共21/21真实通过。未运行暂停的c2或任何大库并发/PNG诊断。证据目录 OpenListQA-B12d0-ArchiveEntry-3c2b3bf266284dddbd0e68186f52c70d：build SHA256 F4BEBE0CC042618A903AEFD13CDBC3F743014E088E65E9F9F6BC7ECD7EF8DA5C，runner FD4A8FC8E8E1FBBCB4323D18CC43BE15CB8232FBD99C49C2DD44C64204307015；pure 528D2FD2594D7BE3110E59C3DFA971A6686C7F3C4D428510D1CCE51A5BB7398C，small B1B0F2EDD83ED1DA68275F98C3F3CAFF49230FEEB4249F5890C746FBCF387BFA，FullBackup 3527D61029BD61D29DB8B485CB510E359DE9B7C1CDA9E56842FB2B9575A6DAC7。PG真实小型1项待另证。同一已实现范围外不得冒称全验收。
+
+## d1（待实施）
+独立恢复guard覆盖现存不可逆事件/object联合完整历史锚及当前证据，精确首provider历史/receipt/owner、actual SHA/strict PNG canonical，对象逐个读取前实际SQL容量校验，拒孤立/篡改/整体回滚。历史host/descriptor/approval及raw源SHA摘要只证明记录保留一致性，不当成真实历史授权，原A2及其它guard不替换。
+
+## d2（待实施）
+全部guard成功后同恢复事务追加未确认phase1的superseded terminal，精确参数化INSERT、readback、原保护及新guard复核后commit；不可更改旧intent、无result/object/receipt、禁止重派、旧归档不复活；既有accepted成功/失败RestoreGeneration变化、Busy不变。管理/用户对象读取、真实provider仍未注册或启用。

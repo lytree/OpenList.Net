@@ -1649,4 +1649,73 @@ public sealed class StandaloneProviderAuthorityCaptureTests
         await Assert.That(await pipeline.ConfirmAndApplyIsolatedAsync(again!, ApprovePoster(again!), Guid.NewGuid(), journal, writer)).IsNull();
         await Assert.That(fake.Describes).IsEqualTo(describes); await Assert.That(fake.Fetches).IsEqualTo(1);
     }
+
+    [Test]
+    public async Task Poster_archive_entry_bounds_preview_restore_and_real_small_pair_same_database()
+    {
+        using var database = await StandaloneApiTestDatabase.BeforeHostAsync();
+        await using var factory = Factory(); factory.UseKestrel(k => k.Listen(IPAddress.Loopback, 0));
+        using var admin = factory.CreateClient(); await database.VerifyHostAsync(factory, admin);
+        var ids = await Seed(factory, admin);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider; var db = services.GetRequiredService<OpenListDbContext>();
+        var http = Context(services, admin, ids.Token); var host = Host();
+        var mount = services.GetRequiredService<MountService>(); var gate = services.GetRequiredService<BackupMaintenanceGate>();
+        var clock = services.GetRequiredService<TimeProvider>();
+        await SeedFirstPosterText(db, http, mount, gate, host, clock, ids.Library, ids.Item);
+        var receiptCount = await db.Set<ResourceGraphReceipt>().CountAsync();
+        var runtime = new StandalonePosterRuntime(true, 1);
+        var capture = new StandalonePosterAuthorityCapture(runtime, http, db, mount, gate, () => host);
+        var journal = new StandalonePosterIntentJournal(new(true, 1), runtime, http, db, mount, gate, () => host, clock);
+        var writer = new StandalonePosterAtomicApply(new(true, 1), runtime, http, db, mount, gate, () => host, clock);
+        var fake = new PosterFake(); var pipeline = new StandalonePosterPipeline(runtime, capture, fake, clock);
+        var request = new StandalonePosterRequest(ids.Library, ids.Item, 3, 1, "tmdb", "poster");
+        var plan = await pipeline.PrepareAsync(request); await Assert.That(plan).IsNotNull();
+        var requestId = Guid.NewGuid();
+        await Assert.That(await pipeline.ConfirmAndApplyIsolatedAsync(plan!, ApprovePoster(plan!), requestId, journal, writer)).IsNotNull();
+        var backup = Backup(db, services);
+        var original = await db.Set<StandalonePosterObject>().AsNoTracking().SingleAsync();
+        var archive = await ExportBackupAsync(backup);
+        var table = BackupSchema.Included(db).Single(t => BackupSchema.ShortName(t.Name) == "standalone_poster_objects").Name;
+        var entry = FullBackupTests.FindManifestEntry(archive, table);
+        byte[] Tamper(Action<System.Text.Json.Nodes.JsonObject> change)
+        {
+            var rows = System.Text.Json.Nodes.JsonNode.Parse(FullBackupTests.ReadZipEntry(archive, entry))!.AsArray();
+            change(rows[0]!.AsObject());
+            return FullBackupTests.RewriteTableRows(archive, table, System.Text.Encoding.UTF8.GetBytes(rows.ToJsonString(new JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping })), 1);
+        }
+        int inserts = 0;
+        backup.BeforeRowInsertAsync = (_, _) => { inserts++; return Task.CompletedTask; };
+        foreach (var corrupt in new[]
+        {
+            Tamper(row => row["ByteLength"] = original.ByteLength + 1),
+            Tamper(row => row["Bytes"] = new string('A', StandalonePosterArchiveBudget.MaxEncodedBytes + 4)),
+            Tamper(row => row["HostDigest"] = new string('A', StandalonePosterArchiveBudget.MaxMetadataTokenBytes + 1))
+        })
+        {
+            using var previewStream = new MemoryStream(corrupt, writable: false);
+            var preview = await backup.PreviewAsync(previewStream, null);
+            await Assert.That(preview.CanRestore).IsFalse();
+            await Assert.That(preview.Errors.Any(x => x.Contains("Standalone poster archive", StringComparison.Ordinal))).IsTrue();
+            using var restored = new MemoryStream(corrupt, writable: false);
+            var generation = gate.RestoreGeneration;
+            await Assert.ThrowsAsync<BackupException>(() => backup.RestoreAsync(restored, null, null));
+            await Assert.That(gate.RestoreGeneration != generation && inserts == 0).IsTrue();
+            await Assert.That(await db.Set<StandalonePosterObject>().CountAsync()).IsEqualTo(1);
+        }
+        // Exercise both plaintext and encrypted bounded spools for the same
+        // tiny verified synthetic pair; no large quota or concurrency test.
+        using var plain = new MemoryStream(archive, writable: false);
+        await Assert.That((await backup.RestoreAsync(plain, null, null)).RestoredRows > 0).IsTrue();
+        using var encrypted = new MemoryStream();
+        await backup.ExportAsync(encrypted, "synthetic-poster-archive-only");
+        encrypted.Position = 0;
+        await Assert.That((await backup.RestoreAsync(encrypted, "synthetic-poster-archive-only", null)).RestoredRows > 0).IsTrue();
+        var value = await db.Set<StandalonePosterObject>().AsNoTracking().SingleAsync();
+        var ledger = await db.Set<StandalonePosterEvent>().AsNoTracking().OrderBy(e => e.Phase).ToListAsync();
+        await Assert.That(ledger.Count == 2 && StandalonePosterEvidenceRules.MatchingTerminal(ledger[0], ledger[1]) &&
+            StandalonePosterEvidenceRules.MatchingObject(ledger[1], value) && value.Bytes.AsSpan().SequenceEqual(original.Bytes)).IsTrue();
+        await Assert.That(fake.Fetches).IsEqualTo(1);
+        await PosterOnlyObjectState(db, ids.Item, receiptCount);
+    }
 }

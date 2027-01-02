@@ -459,6 +459,10 @@ public sealed class FullBackupService
         if (!archiveStream.CanSeek) throw new BackupException("Restore requires a seekable stream.");
         archiveStream.Position = 0;
 
+        // The newly introduced poster tables have an independent relational
+        // hard limit. Check under the accepted restore gate before optional
+        // safety backup can read current BLOBs; repeat inside the transaction.
+        await StandalonePosterArchiveBudget.VerifyDatabaseBudgetAsync(_db, ct);
         string? safetyFile = null;
         if (!string.IsNullOrWhiteSpace(safetyBackupDirectory))
         {
@@ -517,6 +521,7 @@ public sealed class FullBackupService
             var resourceGraphGuard = await ResourceGraphRestoreGuard.CaptureAsync(_db, ct);
             var primaryMetadataGuard = await PrimaryMetadataRestoreGuard.CaptureAsync(_db, ct);
             var standaloneProviderGuard = await StandaloneProviderRestoreGuard.CaptureAsync(_db, ct);
+            await StandalonePosterArchiveBudget.VerifyDatabaseBudgetAsync(_db, ct);
             var graphAclGuard = await MediaGraphConsumerRestoreGuard.CaptureAsync(_db,ct);
             var publicationRestoreTime = _time.GetUtcNow();
 
@@ -567,6 +572,7 @@ public sealed class FullBackupService
                 warnings.Add("Restored publication evidence is inactive; a fresh explicit activation is required. Revoked publications and immutable history remain protected.");
             if (await renameExecutionGuard.VerifyCompletedAsync(_db, ct))
                 warnings.Add("Restored rename execution quarantine remains disabled; manual review is required. No execution is resumed.");
+            await StandalonePosterArchiveBudget.VerifyDatabaseBudgetAsync(_db, ct);
             await resourceGraphGuard.VerifyAsync(_db, ct);
             await standaloneProviderGuard.VerifyAsync(_db, ct);
             if (await primaryMetadataGuard.VerifyAndDeactivateAsync(_db, publicationRestoreTime, ct))
@@ -580,6 +586,7 @@ public sealed class FullBackupService
                 await standaloneProviderGuard.VerifyAsync(_db, ct);
                 warnings.Add("Restored standalone provider text attempts are superseded; no unconfirmed search or application is resumed.");
             }
+            await StandalonePosterArchiveBudget.VerifyDatabaseBudgetAsync(_db, ct);
             await ResetSequencesAsync(connection, transaction.GetDbTransaction(), ct);
             await transaction.CommitAsync(ct);
             committed = true;
@@ -645,6 +652,9 @@ public sealed class FullBackupService
         DecompressedBudget budget,
         [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
     {
+        var posterBudget = StandalonePosterArchiveBudget.ForTable(schema);
+        if (posterBudget != null && (manifest.Rows < 0 || manifest.Rows > posterBudget.MaxRows))
+            throw new BackupException("Standalone poster archive row count exceeds limits.", 409);
         var entry = archive.GetEntry(manifest.Entry) ?? throw new BackupException($"Missing entry {manifest.Entry}");
         await using var compressed = entry.Open();
         await using var temporary = new FileStream(
@@ -659,13 +669,29 @@ public sealed class FullBackupService
                 {
                     if (string.IsNullOrWhiteSpace(manifest.Nonce)) throw new BackupException($"Missing table nonce: {manifest.Name}");
                     var plainBytes = await BackupCrypto.DecryptAsync(compressed, hashing, key!, manifest.Nonce, manifest.Name,
-                        FullBackupFormat.MaxUncompressedBytes - budget.Total, ct);
+                        Math.Min(FullBackupFormat.MaxUncompressedBytes - budget.Total, posterBudget?.MaxTableBytes ?? long.MaxValue), ct);
                     budget.Add(plainBytes);
                 }
                 else
                 {
                     await using var limited = new LimitedReadStream(compressed, budget, FullBackupFormat.MaxUncompressedBytes);
-                    await limited.CopyToAsync(hashing, 64 * 1024, ct);
+                    if (posterBudget == null) await limited.CopyToAsync(hashing, 64 * 1024, ct);
+                    else
+                    {
+                        // Bound the actual uncompressed table independently,
+                        // before the generic JSON iterator or its spool grows.
+                        byte[] buffer = new byte[64 * 1024];
+                        long written = 0;
+                        while (true)
+                        {
+                            int n = await limited.ReadAsync(buffer.AsMemory(), ct);
+                            if (n == 0) break;
+                            if (written > posterBudget.MaxTableBytes - n)
+                                throw new BackupException("Standalone poster archive table exceeds limits.", 409);
+                            written += n;
+                            await hashing.WriteAsync(buffer.AsMemory(0, n), ct);
+                        }
+                    }
                 }
                 await hashing.FlushFinalBlockAsync(ct);
             }
@@ -675,6 +701,12 @@ public sealed class FullBackupService
             throw new BackupException($"SHA-256 mismatch for {manifest.Name}.");
         temporary.Position = 0;
 
+        if (posterBudget != null)
+        {
+            // Special bounded token/row pass before JsonElement materialization.
+            await posterBudget.ScanAsync(temporary, ct);
+            temporary.Position = 0;
+        }
         var options = new JsonSerializerOptions { PropertyNameCaseInsensitive = false };
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var uniqueSeen = schema.UniqueIndexes
@@ -690,7 +722,14 @@ public sealed class FullBackupService
                 if (!element.TryGetProperty(columnName, out var value))
                     throw new BackupException($"Missing column {columnName} in {manifest.Name}");
                 var column = schema.Columns.Single(c => c.Name == columnName);
-                row[columnName] = BackupSchema.DecodeValue(column, value);
+                if (posterBudget != null && column.ClrType == typeof(byte[]))
+                {
+                    if (!element.TryGetProperty("LibraryId", out var library) || library.ValueKind != JsonValueKind.Number || !library.TryGetInt64(out var libraryId) ||
+                        !element.TryGetProperty("ByteLength", out var length) || length.ValueKind != JsonValueKind.Number || !length.TryGetInt32(out var declared))
+                        throw new BackupException("Standalone poster archive object identity or size is invalid.", 409);
+                    row[columnName] = posterBudget.DecodeBytes(value, libraryId, declared);
+                }
+                else row[columnName] = BackupSchema.DecodeValue(column, value);
             }
             // Exact path shape applies to both origin kinds.
             // Check the decoded row both in preview and actual restore; never infer
@@ -700,6 +739,7 @@ public sealed class FullBackupService
                   !((origin==(int)MediaWorkOrigin.Directory && row.GetValueOrDefault("DirectoryPath") is string) ||
                     (origin==(int)MediaWorkOrigin.Standalone && row.GetValueOrDefault("DirectoryPath") is null or DBNull))))
                 throw new BackupException("Media work origin/path shape is invalid.");
+            posterBudget?.AcceptDecodedRow(row);
             var identity = EncodeKey(manifest.PrimaryKey.Select(k => row.GetValueOrDefault(k)));
             if (!seen.Add(identity)) throw new BackupException($"Duplicate primary key in {manifest.Name}: {identity}");
             for (var i = 0; i < schema.UniqueIndexes.Count; i++)
