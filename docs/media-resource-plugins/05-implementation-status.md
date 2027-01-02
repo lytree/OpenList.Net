@@ -499,3 +499,5 @@ A2.2a 首条历史纯 verifier：b24278b，Release 0错77既有警告，真实 S
 A2.2a双库补验：735f137 QA-only，test-only增量20.10秒0错18既有警告；SQLite真实1/1精确proof（前轮7中之一），PG17.12真实首链/篡改负例1/1，21源/6程序集+runner SHA一致，独立空DB/有限owner/Npgsql证明；PID8056/53055关闭三证。A2.2b/c、后续mixed manual、B/S3尚未实施，不开启正式入口。
 
 A2.2b1 完整恢复 guard：a149e01，原restore事务/所有旧guard保留；独立首Applied/非Applied隔离链前后当前四字段/owner/rev/真实shape，5个manifest-valid坏archive实际插入后409整事务回滚，正常restore保留并禁旧ACL，pending仍原唯一记录。Windows Release 0错78警告（1新增测试nullable），真实SQLite/Kestrel7/7、纯8/8、既有FullBackup18/18，共33/33。QA-only nullable修正及PG双例脚本Plan/AST通过，待真实SQLite reproof/PG两项；不写终态/epoch，不启用正式provider。详 standalone-provider-authority-a2-2b1.md。
+
+A2.2b1双库补验 a95c99c QA-only：test-only17.31秒0错18既有警告；SQLite2/2精确proof（前7子集），PG17.12首Applied及pending真实恢复2/2，5坏archive/全量成功恢复旧ACL关闭、pending保持。23源/6程序集+runner SHA同一；独立DB/有限owner/Npgsql证明，PID33720/49302关闭三证。b2终态append、b3 epoch、c/S3/B尚未实施，正式入口保持关闭。
