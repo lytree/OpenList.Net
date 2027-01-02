@@ -151,6 +151,10 @@ internal sealed class StandaloneProviderTextReaderRestoreGuard
         var keys = ids.ToArray();
         if (await db.Set<StandaloneProviderTextEvent>().AnyAsync(e => keys.Contains(e.OperationId) || keys.Contains(e.RequestId), ct) ||
             await db.Set<StandalonePosterEvent>().AnyAsync(e => keys.Contains(e.OperationId) || keys.Contains(e.RequestId), ct) ||
+            // B2's own row/epoch IDs reserve a namespace; its ScopeJson
+            // legitimately contains C grant and provider references.
+            await db.Set<StandalonePosterReaderGrantEvent>().AnyAsync(e => keys.Contains(e.RequestId) || keys.Contains(e.Epoch), ct) ||
+            await db.Set<StandalonePosterReaderEpoch>().AnyAsync(e => keys.Contains(e.Epoch), ct) ||
             await db.Set<ResourceGraphReceipt>().AnyAsync(e => keys.Contains(e.RequestId), ct)) return false;
         var receipts = await db.Set<ResourceGraphReceipt>().AsNoTracking().Take(MaxRows + 1)
             .Select(r => new ReceiptHint(r.RequestId, r.ResultJson)).ToListAsync(ct);

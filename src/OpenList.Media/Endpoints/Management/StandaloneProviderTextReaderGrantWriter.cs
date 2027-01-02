@@ -97,12 +97,14 @@ internal sealed partial class StandaloneProviderTextReaderCapture
             var rows = await Rows(db, target).OrderBy(r => r.Sequence)
                 .Take(StandaloneProviderTextReaderEvidenceRules.MaximumChain + 1).ToListAsync(ct);
             if (epoch == null && (rows.Count != 0 || await db.Set<StandaloneProviderTextReaderGrantEvent>().AnyAsync(ct))) return null;
+            if (epoch != null && !await PosterReaderOwnIdsAvailable(db, [epoch.Id], ct)) return null;
             if (rows.Count != 0)
             {
                 if (epoch == null || !StandaloneProviderTextReaderEvidenceRules.ValidChain(rows) ||
                     rows.Any(r => r.EpochRevision > epoch.Revision || r.EpochRevision == epoch.Revision && r.Epoch != epoch.Id ||
                         r.Action != "restore_revoke" && r.ActorId != writerRuntime.AdminUserId)) return null;
-                if (!await IdsAvailable(db, capture, rows.Select(r => r.RequestId).ToArray(), checkNewLedger: false, ct)) return null;
+                if (!await PosterReaderOwnIdsAvailable(db, rows.Select(r => r.Epoch).Distinct().ToArray(), ct) ||
+                    !await IdsAvailable(db, capture, rows.Select(r => r.RequestId).ToArray(), checkNewLedger: false, ct)) return null;
             }
             return new(Stamp(epoch, rows), rows);
         }
@@ -111,6 +113,7 @@ internal sealed partial class StandaloneProviderTextReaderCapture
             Guid[] ids, bool checkNewLedger, CancellationToken ct)
         {
             if (ids.Any(id => id == Guid.Empty) || ids.Distinct().Count() != ids.Length ||
+                !await PosterReaderOwnIdsAvailable(db, ids, ct) ||
                 await db.Set<ResourceGraphReceipt>().AnyAsync(r => ids.Contains(r.RequestId), ct) ||
                 await db.Set<StandaloneProviderTextEvent>().AnyAsync(e => ids.Contains(e.OperationId) || ids.Contains(e.RequestId), ct) ||
                 await db.Set<StandalonePosterEvent>().AnyAsync(e => ids.Contains(e.OperationId) || ids.Contains(e.RequestId), ct) ||
@@ -287,7 +290,8 @@ internal sealed partial class StandaloneProviderTextReaderCapture
                     if (command.Action != "allow" || chain.Rows.Count != 0 ||
                         await origin.Set<StandaloneProviderTextReaderGrantEvent>().AnyAsync(ct)) return null;
                     var row = new StandaloneProviderTextReaderEpoch { Epoch = Guid.NewGuid(), UpdatedAt = now };
-                    if (!StandaloneProviderTextReaderEvidenceRules.ValidEpoch(row)) return null;
+                    if (!StandaloneProviderTextReaderEvidenceRules.ValidEpoch(row) ||
+                        !await IdsAvailable(origin, source, [row.Epoch], true, ct)) return null;
                     origin.Add(row);
                     epoch = new(row.Epoch, row.Revision, row.UpdatedAt);
                 }

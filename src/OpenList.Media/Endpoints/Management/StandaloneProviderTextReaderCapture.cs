@@ -165,6 +165,17 @@ internal sealed partial class StandaloneProviderTextReaderCapture(StandaloneProv
         return false;
     }
 
+    // Only the B2 ledger's own request/epoch identities are reserved.
+    // B2 ScopeJson deliberately references C/first-provider evidence and is
+    // not an additional namespace. Never scan those legitimate references.
+    private static async Task<bool> PosterReaderOwnIdsAvailable(OpenListDbContext candidate, Guid[] ids, CancellationToken ct)
+    {
+        if (ids.Length == 0 || ids.Contains(Guid.Empty)) return false;
+        return !await candidate.Set<StandalonePosterReaderGrantEvent>().AnyAsync(e =>
+                ids.Contains(e.RequestId) || ids.Contains(e.Epoch), ct) &&
+            !await candidate.Set<StandalonePosterReaderEpoch>().AnyAsync(e => ids.Contains(e.Epoch), ct);
+    }
+
     private async Task<string?> Namespace(long item, IReadOnlyList<ResourceGraphReceipt> receipts,
         IReadOnlyList<StandaloneProviderTextEvent> events, CancellationToken ct)
     {
@@ -186,6 +197,7 @@ internal sealed partial class StandaloneProviderTextReaderCapture(StandaloneProv
                 (keys.Contains(e.OperationId) || keys.Contains(e.RequestId)), ct) ||
             await db.Set<StandalonePosterEvent>().AnyAsync(e => keys.Contains(e.OperationId) || keys.Contains(e.RequestId), ct) ||
             await db.Set<StandaloneProviderTextReaderGrantEvent>().AnyAsync(e => keys.Contains(e.RequestId), ct) ||
+            !await PosterReaderOwnIdsAvailable(db, keys, ct) ||
             await db.Set<ResourceGraphReceipt>().AnyAsync(r => !requests.Contains(r.RequestId) && keys.Contains(r.RequestId), ct) ||
             await AnyForeignPreview(keys, requests, ct)) return null;
         return Hash(keys);
@@ -308,7 +320,9 @@ internal sealed partial class StandaloneProviderTextReaderCapture(StandaloneProv
             row.RecordedAt < epoch.UpdatedAt || old == null ||
             !StandaloneProviderReaderHistoryValidation.SamePersistentScope(old, scope)) return null;
         var requests = rows.Select(r => r.RequestId).ToArray();
-        if (await db.Set<ResourceGraphReceipt>().AnyAsync(r => requests.Contains(r.RequestId), ct) ||
+        var ownIds = requests.Concat(rows.Select(r => r.Epoch)).Append(epoch.Epoch).Distinct().ToArray();
+        if (!await PosterReaderOwnIdsAvailable(db, ownIds, ct) ||
+            await db.Set<ResourceGraphReceipt>().AnyAsync(r => requests.Contains(r.RequestId), ct) ||
             await db.Set<StandaloneProviderTextEvent>().AnyAsync(e => requests.Contains(e.OperationId) || requests.Contains(e.RequestId), ct) ||
             await db.Set<StandalonePosterEvent>().AnyAsync(e => requests.Contains(e.OperationId) || requests.Contains(e.RequestId), ct) ||
             await AnyForeignPreview(requests, [], ct)) return null;
