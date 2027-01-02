@@ -352,6 +352,22 @@
 
 .ol-graph-membership-row { display: flex; align-items: center; gap: 6px; justify-content: space-between; min-width: 0; }
 .ol-graph-membership-row .ol-graph-path { flex: 1; }
+/* Only standalone work rows: keep labels and explicit independent actions
+   readable at narrow widths without altering shared resource graph rows. */
+.ol-standalone-work-row {
+  .ol-standalone-work-title { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+  .ol-standalone-work-actions { display: flex; flex: 0 1 auto; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 6px; min-width: 0; }
+}
+@media (max-width: 600px) {
+  .ol-standalone-work-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+    justify-content: stretch;
+    .ol-standalone-work-actions { grid-column: 1 / -1; justify-content: flex-start; }
+    .ol-standalone-work-actions > button { max-width: 100%; white-space: normal; }
+  }
+}
 .ol-graph-membership-actions { display: inline-flex; gap: 2px; flex-shrink: 0; }
 
 .ol-resource-intake .ol-intake-candidate { display:flex;align-items:center;gap:8px;min-width:0;overflow-wrap:anywhere; }
