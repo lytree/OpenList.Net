@@ -60,6 +60,14 @@ public sealed class OpenListDbContext : DbContext
         if (ChangeTracker.Entries<StandaloneProviderTextReaderEpoch>().Any(e => e.State is EntityState.Modified or EntityState.Deleted ||
                 e.State == EntityState.Added && (!StandaloneProviderTextReaderEvidenceRules.ValidEpoch(e.Entity) || e.Entity.Revision != 1)))
             throw new InvalidOperationException("standalone text reader epoch is closed to modification");
+        if (ChangeTracker.Entries<StandalonePosterReaderGrantEvent>().Any(e => e.State is EntityState.Modified or EntityState.Deleted ||
+                e.State == EntityState.Added && !StandalonePosterReaderEvidenceRules.Valid(e.Entity)))
+            throw new InvalidOperationException("standalone poster reader evidence must be valid and append-only");
+        // Schema-only gate: future isolated restore/writer code must explicitly
+        // implement controlled epoch initialization/rotation before use.
+        if (ChangeTracker.Entries<StandalonePosterReaderEpoch>().Any(e => e.State is EntityState.Modified or EntityState.Deleted ||
+                e.State == EntityState.Added && (!StandalonePosterReaderEvidenceRules.ValidEpoch(e.Entity) || e.Entity.Revision != 1)))
+            throw new InvalidOperationException("standalone poster reader epoch is closed to modification");
         if (ChangeTracker.Entries<StandalonePosterEvent>().Any(e => e.State is EntityState.Modified or EntityState.Deleted ||
                 e.State == EntityState.Added && !StandalonePosterEvidenceRules.Valid(e.Entity)) ||
             ChangeTracker.Entries<StandalonePosterObject>().Any(e => e.State is EntityState.Modified or EntityState.Deleted ||
@@ -359,6 +367,7 @@ public sealed class OpenListDbContext : DbContext
         ResourceWorkGraphConfiguration.Apply(b, prefix);
         PrimaryMetadataConfiguration.Apply(b, prefix);
         StandaloneProviderTextReaderEvidenceConfiguration.Apply(b, prefix);
+        StandalonePosterReaderEvidenceConfiguration.Apply(b, prefix);
         MediaGraphConsumerGrantConfiguration.Apply(b, prefix);
     }
 }

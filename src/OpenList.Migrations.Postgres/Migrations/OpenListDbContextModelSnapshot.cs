@@ -4222,6 +4222,29 @@ namespace OpenList.Migrations.Postgres.Migrations
                         });
                 });
 
+            modelBuilder.Entity("OpenList.Media.Domain.StandalonePosterReaderEpoch", b =>
+                {
+                    b.Property<Guid>("Epoch")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Id")
+                        .HasColumnType("integer");
+
+                    b.Property<long>("Revision")
+                        .IsConcurrencyToken()
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("x_standalone_poster_reader_epoch", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_poster_reader_epoch", " \"Id\"=1 AND \"Epoch\"<>'00000000-0000-0000-0000-000000000000' AND \"Revision\">0 ");
+                        });
+                });
+
             modelBuilder.Entity("OpenList.Media.Domain.StandaloneProviderTextReaderGrantEvent", b =>
                 {
                     b.Property<string>("Action")
@@ -4294,6 +4317,88 @@ namespace OpenList.Migrations.Postgres.Migrations
                     b.ToTable("x_standalone_text_reader_events", null, t =>
                         {
                             t.HasCheckConstraint("CK_mixed_text_reader_event", " \"ReaderId\" > 0 AND \"LibraryId\" > 0 AND \"ItemId\" > 0 AND \"Sequence\" > 0 AND \"Version\" = 1 AND \"RequestId\" <> '00000000-0000-0000-0000-000000000000' AND \"Epoch\" <> '00000000-0000-0000-0000-000000000000' AND \"EpochRevision\" > 0 AND length(\"EventDigest\") = 64 AND length(\"ScopeDigest\") = 64 AND length(\"ScopeJson\") BETWEEN 2 AND 8192 AND ((\"Sequence\" = 1 AND \"PriorSequence\" IS NULL AND \"PreviousDigest\" IS NULL AND \"Action\" = 'allow') OR (\"Sequence\" > 1 AND \"PriorSequence\" IS NOT NULL AND \"PriorSequence\" = \"Sequence\" - 1 AND \"PreviousDigest\" IS NOT NULL AND length(\"PreviousDigest\") = 64)) AND ((\"Action\" IN ('allow','revoke') AND \"ActorId\" > 0) OR (\"Action\" = 'restore_revoke' AND \"ActorId\" = 0)) ");
+                        });
+                });
+
+            modelBuilder.Entity("OpenList.Media.Domain.StandalonePosterReaderGrantEvent", b =>
+                {
+                    b.Property<long>("AssetRevision")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Action")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<long>("ActorId")
+                        .HasColumnType("bigint");
+
+                    b.Property<Guid>("Epoch")
+                        .HasColumnType("uuid");
+
+                    b.Property<long>("EpochRevision")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("EventDigest")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<long>("ItemId")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("LibraryId")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("PreviousDigest")
+                        .HasColumnType("text");
+
+                    b.Property<long?>("PriorSequence")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("ReaderId")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTimeOffset>("RecordedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("RequestId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ScopeDigest")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("ScopeJson")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<long>("Sequence")
+                        .HasColumnType("bigint");
+
+                    b.Property<int>("Version")
+                        .HasColumnType("integer");
+
+                    b.HasKey("ReaderId", "LibraryId", "ItemId", "AssetRevision", "Kind", "Sequence");
+
+                    b.HasAlternateKey("ReaderId", "LibraryId", "ItemId", "AssetRevision", "Kind", "Sequence", "EventDigest")
+                        .HasName("AK_poster_reader_digest");
+
+                    b.HasIndex("ItemId")
+                        .HasDatabaseName("IX_poster_reader_work");
+
+                    b.HasIndex("RequestId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_poster_reader_request");
+
+                    b.HasIndex("ReaderId", "LibraryId", "ItemId", "AssetRevision", "Kind", "PriorSequence", "PreviousDigest")
+                        .HasDatabaseName("IX_poster_reader_prior");
+
+                    b.ToTable("x_standalone_poster_reader_events", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_poster_reader_event", " \"ReaderId\">0 AND \"LibraryId\">0 AND \"ItemId\">0 AND \"AssetRevision\"=1 AND \"Kind\"='poster' AND \"Sequence\" BETWEEN 1 AND 256 AND \"Version\"=1 AND \"RequestId\"<>'00000000-0000-0000-0000-000000000000' AND \"Epoch\"<>'00000000-0000-0000-0000-000000000000' AND \"EpochRevision\">0 AND length(\"EventDigest\")=64 AND length(\"ScopeDigest\")=64 AND length(\"ScopeJson\") BETWEEN 2 AND 8192 AND ((\"Sequence\"=1 AND \"PriorSequence\" IS NULL AND \"PreviousDigest\" IS NULL AND \"Action\"='allow') OR (\"Sequence\">1 AND \"PriorSequence\" IS NOT NULL AND \"PriorSequence\"=\"Sequence\"-1 AND \"PreviousDigest\" IS NOT NULL AND length(\"PreviousDigest\")=64)) AND ((\"Action\" IN ('allow','revoke') AND \"ActorId\">0) OR (\"Action\"='restore_revoke' AND \"ActorId\"=0)) ");
                         });
                 });
 
@@ -4970,6 +5075,23 @@ namespace OpenList.Migrations.Postgres.Migrations
                         .HasPrincipalKey("ReaderId", "LibraryId", "ItemId", "Sequence", "EventDigest")
                         .OnDelete(DeleteBehavior.Restrict)
                         .HasConstraintName("FK_mixed_text_reader_prior");
+                });
+
+            modelBuilder.Entity("OpenList.Media.Domain.StandalonePosterReaderGrantEvent", b =>
+                {
+                    b.HasOne("OpenList.Media.Domain.MediaWorkOwnership", null)
+                        .WithMany()
+                        .HasForeignKey("ItemId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("FK_poster_reader_ownership");
+
+                    b.HasOne("OpenList.Media.Domain.StandalonePosterReaderGrantEvent", null)
+                        .WithMany()
+                        .HasForeignKey("ReaderId", "LibraryId", "ItemId", "AssetRevision", "Kind", "PriorSequence", "PreviousDigest")
+                        .HasPrincipalKey("ReaderId", "LibraryId", "ItemId", "AssetRevision", "Kind", "Sequence", "EventDigest")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("FK_poster_reader_prior");
                 });
 
             modelBuilder.Entity("OpenList.Media.Domain.WorkMetadataAsset", b =>

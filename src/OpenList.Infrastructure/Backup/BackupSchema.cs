@@ -173,6 +173,8 @@ public static class BackupSchema
             ["standalone_text_reader_events"] = 49,
             ["standalone_poster_events"] = 49,
             ["standalone_poster_objects"] = 50,
+            ["standalone_poster_reader_epoch"] = 51,
+            ["standalone_poster_reader_events"] = 52,
             ["work_metadata_assets"] = 48,
             ["work_metadata_sync_receipts"] = 48,
         };

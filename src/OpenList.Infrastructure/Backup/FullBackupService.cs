@@ -627,6 +627,7 @@ public sealed class FullBackupService
             // P4d1d preserves the exact existing ledger and epoch, never foreign
             // grants or historical archives, then only appends restore revocations.
             var readerRestoreGuard = await StandaloneProviderTextReaderRestoreGuard.CaptureAsync(_db, transaction.GetDbTransaction(), _maintenance, ct);
+            await StandalonePosterReaderSchemaRestoreGuard.RequireEmptyAsync(_db, false, ct);
             await StandalonePosterArchiveBudget.VerifyDatabaseBudgetAsync(_db, ct);
             var standalonePosterGuard = await StandalonePosterRestoreGuard.CaptureAsync(_db, ct);
             var graphAclGuard = await MediaGraphConsumerRestoreGuard.CaptureAsync(_db,ct);
@@ -683,6 +684,7 @@ public sealed class FullBackupService
             }
 
             await readerRestoreGuard.VerifyImportedAsync(_db, transaction.GetDbTransaction(), ct);
+            await StandalonePosterReaderSchemaRestoreGuard.RequireEmptyAsync(_db, true, ct);
             if (publicationGuard.VerifyCompleted())
                 warnings.Add("Restored publication evidence is inactive; a fresh explicit activation is required. Revoked publications and immutable history remain protected.");
             if (await renameExecutionGuard.VerifyCompletedAsync(_db, ct))
