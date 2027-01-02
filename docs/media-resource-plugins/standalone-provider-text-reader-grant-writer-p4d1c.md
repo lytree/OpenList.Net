@@ -73,3 +73,10 @@ real provider, production grants or capacity/concurrency testing.
 - 实际环境变量 process-only 清除36、独立合成文件11 SQLite/1 临时 JWT/1空锁在真实自然退出后精确清理 12,488,736B，own PID=0；未记录单独 Kestrel 端口，不冒称逐口验收。
 - Evidence ZIP 14 日志，9,214B SHA256 `D293E7B18464FF6D40FC0409C7377DABE681B86162987175157086DF4FFB3934`，Library `libfile_fde3_f-75deb951cc08819187834d6789c14942_3ff19058bffc8191853cb2dd5fdfac3b`。
 - PG17.12 launcher 仅静态准备：固定相同7程序集及实际 SQLite build/run SHA、逐例 fresh high loopback PGDATA/有限role/空库；需独占窗口授权方可运行。PG 第3用例不将 SQLite 的复制库断言冒称PG复制；共同的跨writer/epoch/nonce/权限逻辑仍实测。未执行PG。
+
+## 精准 PostgreSQL 实证（2027-01-02；Windows）
+
+- 实际 PG17.12（官方 portable archive SHA256 A8CC32B7B87F849FE02F53A07A08F5F3FEA1941BD607D347F1454E0502806A08），同一已通过的 7 assemblies，source ee47caa3，QA docs+launcher 7d59315。未经重编，9 个具名用例全部实测通过，0 failed/skipped，每例 TUnit exit 0。
+- 每例真实新独立 PGDATA/有限独立角色/实际空库/高位 loopback；真实 host restart、撤销/再授、未知实际 commit、取消/rollback、独立读回变化均通过。PG第3例不声称SQLite独有的复制DB分支。
+- 9 个各自高位端口 63691/56411/57300/49868/65401/65278/60093/54664/54337 已拒绝且专属进程/单独监听均0，actual PGDATA/合成临时文件清理，只有脱敏证据。ZIP 119文件，37,659B，SHA256 303203245DF563FBD1914C2EB8D557765375D9A502AC502889DC2213D06A13CB，Library libfile_fde3_f-0e89cc63e3c48191a96e37895051dde5_3ff19058bffc8191853cb2dd5fdfac3b。
+- 总计双库 19/19（SQLite10含旧guard，PG9新）。仍未注册生产writer/reader、未开放旧S2/真实provider/任何source或poster，restore仍仅旧schema gate，P4d1d另行。
