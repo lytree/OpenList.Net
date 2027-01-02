@@ -92,3 +92,42 @@ PID/listener/port refusal before next, only exact private/temp path cleanup
 after verified closure. First failure stops. No redundant build/SQLite
 repetition; separate exclusive window. No actual grant writer or restore,
 no production service, real provider or real user.
+
+## Actual PostgreSQL exact five tests
+
+Same final QA source `ec96a5da0103ce3a4c16bdca294f26df2abf4055`,
+product `08551d87ba62700f78282f7255c0b42a721f3c23`, seven exact accepted
+assemblies and SQLite build/status hashes verified. Docs/launcher-only
+`9bcbaa00d97f658d048d6fb735ec1b3d8ee6b53b`, tree
+`421d533c51eb7d8859fa66c648ae7498e6bd46cb`, launcher SHA256
+`AA413341316E1DA0B25CF1A53EAE7B6E578183B9A7E72927EB7A5F117BCD233A`.
+Verified portable archive SHA256
+`A8CC32B7B87F849FE02F53A07A08F5F3FEA1941BD607D347F1454E0502806A08`,
+actual PostgreSQL17.12, no redundant compile or SQLite repetition.
+
+| Actual case | total/pass, fail/skip | duration | independent port/PID |
+|---|---|---:|---|
+| Provider_reader_real_first_history_requires_actual_both_grants_and_exact_poster_anchor | 1/1, 0/0 | 15.060s | 59914 / 38920 |
+| Provider_reader_real_mixed_manual_exact_history_and_no_old_poster | 1/1, 0/0 | 18.022s | 61077 / 26756 |
+| Provider_reader_real_mixed_second_exact_history_and_no_old_poster | 1/1, 0/0 | 17.677s | 53020 / 22332 |
+| Provider_reader_real_mixed_pending_exact_history_is_denied | 1/1, 0/0 | 25.590s | 50658 / 42880 |
+| Provider_reader_real_stale_durable_epoch_and_forged_actor_do_not_authorize | 1/1, 0/0 | 20.863s | 52530 / 41056 |
+
+Each fresh PGDATA, unique limited role, empty owned database and loopback
+proof passed. All five natural exits 0, independent own clusters stopped,
+postmaster.pid absent and each high port refused. Subsequent exact owned
+processes 0, listeners 0 and all five ports refused again. All five
+private/temp pairs removed after exact own shutdown, absolute/no-reparse
+checks; sanitized logs retained. Original main
+`20017eb3710c5f910da6dbb686d6a117d91181e6` and 1131 untracked unchanged.
+No actual user, provider, entitlement writer, production or formal DB,
+merge/push/release.
+
+Evidence ZIP 20,963 bytes, 66 sanitized files, SHA256
+`3582D658393CB253F55502B9C2EBDE4A52DB37426EB09C84BC20E7650A28381C`,
+Library `libfile_fde3_f-d7e9573db1b88191823fb700b275674e_3ff19058bffc8191853cb2dd5fdfac3b`.
+Run status SHA256
+`43F9896CC53652D2AA6986009C4CCEF0DAD7D55443DADA5B82E0D3900311CC81`.
+Total P4d1b targeted actual acceptance: SQLite5 + PostgreSQL5 = 10/10.
+Independent read-only proof; actual grant row still fixture-seeded,
+P4d1c writer/P4d1d restore not enabled, no restart claim.
