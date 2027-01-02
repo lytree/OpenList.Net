@@ -50,5 +50,16 @@
   "manual_preview_failed": "Preview rejected or the revision changed. Refresh and preview again.",
   "manual_saved": "Manual edit saved, history revision",
   "manual_unknown": "Outcome unconfirmed. Retry this request only; do not submit another.",
-  "manual_conflict": "Edit rejected or scope changed. Refresh and review again."
+  "manual_conflict": "Edit rejected or scope changed. Refresh and review again.",
+  "poster_close": "Back to works",
+  "poster_confirm": "Allow one read",
+  "poster_expired": "The temporary poster approval expired.",
+  "poster_failed": "Poster unavailable or approval expired. Start again explicitly.",
+  "poster_loading": "Checking current permission…",
+  "poster_prepare": "Prepare poster read",
+  "poster_ready": "The current work is verified. Confirm explicitly to display the poster once within 60 seconds.",
+  "poster_refresh": "Clear and prepare again",
+  "poster_scope": "Read the poster for this work once. No file, source, playback or sharing permission is added.",
+  "poster_temporary": "Temporary",
+  "poster_title": "Poster"
 }

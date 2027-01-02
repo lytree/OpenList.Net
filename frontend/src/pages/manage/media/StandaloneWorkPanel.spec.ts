@@ -8,11 +8,13 @@ import StandaloneWorkPanel from "./StandaloneWorkPanel"
 const api=vi.hoisted(()=>({capability:vi.fn(),libraries:vi.fn(),works:vi.fn(),preview:vi.fn(),confirm:vi.fn(),manualHistory:vi.fn(),manualPreview:vi.fn(),manualConfirm:vi.fn()}))
 vi.mock("~/api/media/standaloneWorks",()=>({standaloneCapability:(...a:unknown[])=>api.capability(...a),standaloneLibraries:(...a:unknown[])=>api.libraries(...a),standaloneWorks:(...a:unknown[])=>api.works(...a),previewStandalone:(...a:unknown[])=>api.preview(...a),confirmStandalone:(...a:unknown[])=>api.confirm(...a)}))
 vi.mock("~/api/media/standaloneManualMetadata",()=>({standaloneManualHistory:(...a:unknown[])=>api.manualHistory(...a),previewStandaloneManual:(...a:unknown[])=>api.manualPreview(...a),confirmStandaloneManual:(...a:unknown[])=>api.manualConfirm(...a)}))
+const poster=vi.hoisted(()=>({capability:vi.fn()}))
+vi.mock("~/api/media/standalonePosterRead",async(importOriginal)=>({...await importOriginal<typeof import("~/api/media/standalonePosterRead")>(),posterReadCapability:(...a:unknown[])=>poster.capability(...a)}))
 let wrapper:ReturnType<typeof mount>|undefined
 const button=(text:string)=>[...document.querySelectorAll<HTMLButtonElement>("button")].find(b=>b.textContent?.trim()===text)!
 const metadata={title:"Synthetic work",type:0,originalTitle:null,year:null,overview:null}
 const evidence={origin:"standalone",directoryPath:null,fileCount:0,playbackGrant:false}
-beforeEach(()=>{setLocale("en");setToken("synthetic-admin");vi.resetAllMocks()})
+beforeEach(()=>{setLocale("en");setToken("synthetic-admin");vi.resetAllMocks();poster.capability.mockResolvedValue(false)})
 afterEach(()=>{wrapper?.unmount();wrapper=undefined;setToken(null)})
 describe("standalone metadata management panel",()=>{
   it("does not read private library data or show controls with the gate closed",async()=>{
@@ -58,5 +60,20 @@ describe("standalone metadata management panel",()=>{
     wrapper=mount(StandaloneWorkPanel,{attachTo:document.body});await flushPromises();button("Standalone works (no files)").click();await flushPromises()
     setToken("changed");await flushPromises();finish({code:200,data:{libraries:[{id:7,name:"Private prior account",type:2}],nextAfterId:null}});await flushPromises()
     expect(document.body.textContent).not.toContain("Private prior account");expect(api.confirm).not.toHaveBeenCalled()
+  })
+  it("shows a separate poster entry only with exact capability and eligible work revision",async()=>{
+    api.capability.mockResolvedValue({code:200,data:{enabled:true,isolatedOnly:true,manualMetadataEnabled:true}})
+    api.libraries.mockResolvedValue({code:200,data:{libraries:[{id:7,name:"Synthetic private",type:2}],nextAfterId:null}})
+    const work={...metadata,itemId:42,libraryId:7,revision:3,createdAt:"2027-01-01T00:00:00Z"}
+    api.works.mockResolvedValue({code:200,data:{works:[work,{...work,itemId:43,revision:1}],nextAfterId:null}})
+    wrapper=mount(StandaloneWorkPanel,{attachTo:document.body});await flushPromises();button("Standalone works (no files)").click();await flushPromises()
+    wrapper.findAllComponents(UiSelect)[0].vm.$emit("update:modelValue",7);await flushPromises()
+    expect(button("Poster")).toBeUndefined();expect(button("Edit metadata and history")).toBeTruthy()
+    button("Close").click();await flushPromises();poster.capability.mockResolvedValue(true)
+    button("Standalone works (no files)").click();await flushPromises();wrapper.findAllComponents(UiSelect)[0].vm.$emit("update:modelValue",7);await flushPromises()
+    expect([...document.querySelectorAll<HTMLButtonElement>("button")].filter(b=>b.textContent?.trim()==="Poster")).toHaveLength(1)
+    button("Poster").click();await flushPromises();expect(button("Prepare poster read")).toBeTruthy();expect(button("Allow one read")).toBeUndefined()
+    expect(api.manualHistory).not.toHaveBeenCalled();expect(api.confirm).not.toHaveBeenCalled()
+    setToken("changed");await flushPromises();expect(document.querySelector("[data-standalone-poster-reader]")).toBeNull()
   })
 })

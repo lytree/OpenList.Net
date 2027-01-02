@@ -50,5 +50,16 @@
   "manual_preview_failed": "预览失败或当前版本已变化，请刷新后重新预览。",
   "manual_saved": "已保存人工修改，历史版本",
   "manual_unknown": "修改结果未确认。只能重试同一请求，不能再次提交。",
-  "manual_conflict": "修改未通过或版本已变化，刷新后重新核对。"
+  "manual_conflict": "修改未通过或版本已变化，刷新后重新核对。",
+  "poster_close": "返回作品",
+  "poster_confirm": "同意读取一次",
+  "poster_expired": "临时海报读取批准已过期。",
+  "poster_failed": "海报不可用或批准已过期，请重新明确准备。",
+  "poster_loading": "正在核验当前权限…",
+  "poster_prepare": "准备读取海报",
+  "poster_ready": "已核验当前作品，请在60秒内明确同意一次读取。",
+  "poster_refresh": "清除并重新准备",
+  "poster_scope": "仅临时查看当前作品海报，不新增文件、片源、播放或分享权限。",
+  "poster_temporary": "临时查看",
+  "poster_title": "海报"
 }
