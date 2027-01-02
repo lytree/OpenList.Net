@@ -408,6 +408,7 @@ public sealed class StandaloneProviderAuthorityCaptureTests
         factory.UseKestrel(k => k.Listen(IPAddress.Loopback, 0));
         using var admin = factory.CreateClient();
         using var reader = factory.CreateClient();
+        using var otherReader = factory.CreateClient();
         await database.VerifyHostAsync(factory, admin);
         var ids = await Seed(factory, admin);
         // Only synthetic fixture uses the already existing S2 two-layer grant
@@ -416,11 +417,17 @@ public sealed class StandaloneProviderAuthorityCaptureTests
         await factory.SeedUserAsync("synthetic-reader-apply", "synthetic-reader-pass");
         var login = await Api(reader, "auth/login", new { username = "synthetic-reader-apply", password = "synthetic-reader-pass" });
         reader.DefaultRequestHeaders.TryAddWithoutValidation("Authorization", login.GetProperty("token").GetString());
+        await factory.SeedUserAsync("synthetic-library-only-apply", "synthetic-reader-pass");
+        var otherLogin = await Api(otherReader, "auth/login", new { username = "synthetic-library-only-apply", password = "synthetic-reader-pass" });
+        otherReader.DefaultRequestHeaders.TryAddWithoutValidation("Authorization", otherLogin.GetProperty("token").GetString());
         await using var scope = factory.Services.CreateAsyncScope();
         var services = scope.ServiceProvider;
         var db = services.GetRequiredService<OpenListDbContext>();
         var readerId = await db.Users.Where(u => u.Username == "synthetic-reader-apply").Select(u => u.Id).SingleAsync();
         await Api(admin, "media/manage/resource-graph/reader-grants", new { requestId = Guid.NewGuid(), userId = readerId, libraryId = ids.Library,
+            itemId = 0L, unitId = Guid.Empty, fileId = 0L, allowed = true, expectedRevision = (long?)null });
+        var otherId = await db.Users.Where(u => u.Username == "synthetic-library-only-apply").Select(u => u.Id).SingleAsync();
+        await Api(admin, "media/manage/resource-graph/reader-grants", new { requestId = Guid.NewGuid(), userId = otherId, libraryId = ids.Library,
             itemId = 0L, unitId = Guid.Empty, fileId = 0L, allowed = true, expectedRevision = (long?)null });
         var manage = "media/manage/standalone-metadata/libraries/" + ids.Library + "/works/" + ids.Item;
         var detail = "media/standalone-metadata/libraries/" + ids.Library + "/works/" + ids.Item;
@@ -430,6 +437,33 @@ public sealed class StandaloneProviderAuthorityCaptureTests
             libraryRevision = row.GetProperty("libraryRevision").GetInt64(), expectedRevision = (long?)null,
             scopeDigest = row.GetProperty("scopeDigest").GetString() };
         await Api(admin, manage + "/grant", oldGrantRequest);
+        // Compute the exact former S2 work-scope digest only in this synthetic
+        // fixture, and prove it matches an actual pre-apply review. After the
+        // provider revision even a current-form command must be denied.
+        async Task<(string Digest, long LibraryRevision)> LegacyScope(long userId)
+        {
+            string Hash<T>(T value) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(value)));
+            var user = await db.Users.AsNoTracking().SingleAsync(u => u.Id == userId);
+            var library = await db.MediaLibraries.AsNoTracking().SingleAsync(l => l.Id == ids.Library);
+            var currentWork = await db.MediaItems.IgnoreQueryFilters().AsNoTracking().SingleAsync(i => i.Id == ids.Item);
+            var ownership = await db.Set<MediaWorkOwnership>().AsNoTracking().SingleAsync(o => o.ItemId == ids.Item);
+            var member = await db.Set<MediaLibraryItemLink>().AsNoTracking().SingleAsync(m => m.ItemId == ids.Item && m.LibraryId == ids.Library);
+            var libGrant = await db.Set<MediaGraphConsumerGrant>().AsNoTracking().SingleAsync(g => g.UserId == userId &&
+                g.LibraryId == ids.Library && g.ItemId == 0 && g.UnitId == Guid.Empty && g.FileId == 0);
+            var profile = await db.Set<LibraryProfile>().Where(p => p.LibraryId == ids.Library).Select(p => (int?)p.Revision).SingleOrDefaultAsync();
+            return (Hash(new { UserId = userId, UserDigest = ContentPlaybackGrantEndpoints.ActorDigest(user),
+                LibraryId = library.Id, library.RootIdentity, library.RootVersion, RootPathDigest = Hash(library.Path),
+                LibraryCreatedAt = library.CreatedAt.ToUniversalTime(), LibraryUpdatedAt = library.UpdatedAt.ToUniversalTime(),
+                ProfileRevision = profile, ItemId = currentWork.Id, CreatedAt = currentWork.CreatedAt.ToUniversalTime(),
+                ItemRevision = currentWork.Revision, OwnershipRevision = ownership.Revision, MembershipRevision = member.Revision,
+                LibraryGrantRevision = libGrant.Revision, LibraryGrantActor = libGrant.ChangedBy,
+                LibraryGrantChangedAt = libGrant.ChangedAt.ToUniversalTime() }), libGrant.Revision);
+        }
+        var beforeOtherScope = await LegacyScope(otherId);
+        var otherRow = (await Api(admin, manage + "/readers")).GetProperty("readers").EnumerateArray()
+            .Single(x => x.GetProperty("userId").GetInt64() == otherId);
+        await Assert.That(otherRow.GetProperty("scopeDigest").GetString()).IsEqualTo(beforeOtherScope.Digest);
+        await Denied(otherReader, detail, 404);
         var visible = await Api(reader, detail);
         await Assert.That(visible.GetProperty("work").GetProperty("revision").GetInt64()).IsEqualTo(2L);
         var historyPath = "media/manage/standalone-works/libraries/" + ids.Library + "/works/" + ids.Item + "/metadata/history";
@@ -558,6 +592,20 @@ public sealed class StandaloneProviderAuthorityCaptureTests
         var afterGrants = await db.Set<MediaGraphConsumerGrant>().AsNoTracking().Where(g => g.UserId == readerId).OrderBy(g => g.ItemId).ToListAsync();
         await Assert.That(afterGrants.Select(g => (g.ItemId,g.Revision,g.Allowed)).SequenceEqual(priorGrants.Select(g => (g.ItemId,g.Revision,g.Allowed)))).IsTrue();
         await Denied(reader, detail, 404);
+        await Denied(otherReader, detail, 404);
+        var browse = "media/standalone-metadata/libraries/" + ids.Library + "/works";
+        await Assert.That((await Api(reader, browse)).GetProperty("works").GetArrayLength()).IsEqualTo(0);
+        await Assert.That((await Api(otherReader, browse)).GetProperty("works").GetArrayLength()).IsEqualTo(0);
+        await Denied(admin, manage + "/readers", 404);
+        await Denied(admin, manage + "/grant", 404, oldGrantRequest);
+        var afterOtherScope = await LegacyScope(otherId);
+        await Assert.That(afterOtherScope.Digest).IsNotEqualTo(beforeOtherScope.Digest);
+        var rejectedRequest = Guid.NewGuid();
+        await Denied(admin, manage + "/grant", 404, new { requestId = rejectedRequest, userId = otherId, allowed = true,
+            libraryRevision = afterOtherScope.LibraryRevision, expectedRevision = (long?)null, scopeDigest = afterOtherScope.Digest });
+        await Assert.That(await db.Set<MediaGraphConsumerGrant>().AnyAsync(g => g.UserId == otherId && g.ItemId == ids.Item)).IsFalse();
+        await Assert.That(await db.Set<ResourceGraphReceipt>().AnyAsync(r => r.RequestId == rejectedRequest)).IsFalse();
+        await Assert.That(await db.Set<ResourceGraphReceipt>().CountAsync(r => r.ResultJson.Contains("standalone_metadata_grant_v1"))).IsEqualTo(1);
         await Denied(admin, historyPath, 404);
         await Denied(admin, "media/items/" + ids.Item, 404);
         await Assert.That(await db.Set<WorkMetadataAsset>().AnyAsync(a => a.ItemId == ids.Item)).IsFalse();
@@ -565,6 +613,9 @@ public sealed class StandaloneProviderAuthorityCaptureTests
         await Assert.That(fake.Details).IsEqualTo(2);
         await Assert.That(await db.Set<WorkMetadataRevision>().CountAsync(r => r.ItemId == ids.Item)).IsEqualTo(2);
         await VerifyAppliedRestoreAsync(db, services, ids.Item, readerId, item, events);
+        await Denied(admin, manage + "/readers", 404);
+        await Denied(admin, manage + "/grant", 404, oldGrantRequest);
+        await Denied(otherReader, detail, 404);
         await Denied(reader, detail, 404);
     }
 

@@ -150,6 +150,75 @@ public sealed class StandaloneMetadataApiTests
             await Assert.That(await db.Set<MediaLibrarySourceLink>().AnyAsync(f => f.ItemId == itemId)).IsFalse();
             await Assert.That(await db.Set<ResourceGraphReceipt>().CountAsync(r => r.ResultJson.Contains("standalone_metadata_grant_v1"))).IsEqualTo(1);
         }
+        // A2.2c: each synthetic orphan marker alone invalidates the old
+        // metadata-only scope, without adding a grant or changing ordinary
+        // source paths. Remove each test-only mutation before the next case.
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+            var work = db.MediaItems.IgnoreQueryFilters().Where(i => i.Id == itemId);
+            var original = await work.AsNoTracking().SingleAsync();
+            var time = DateTimeOffset.UtcNow.ToUniversalTime();
+            var intent = new StandaloneProviderTextEvent
+            {
+                OperationId = Guid.NewGuid(), RequestId = Guid.NewGuid(), Phase = 1, ActorId = 1,
+                LibraryId = libId, ItemId = itemId, ExpectedItemRevision = 1, ExpectedHistoryRevision = 0,
+                SourceAlias = "tmdb", ScopeDigest = new string('A', 64), CandidateDigest = new string('B', 64),
+                SelectionDigest = new string('C', 64), RecordedAt = time
+            };
+            StandaloneProviderTextEvent Terminal(string status) => new()
+            {
+                OperationId = intent.OperationId, RequestId = intent.RequestId, Phase = 2, ActorId = intent.ActorId,
+                LibraryId = libId, ItemId = itemId, ExpectedItemRevision = 1, ExpectedHistoryRevision = 0,
+                SourceAlias = intent.SourceAlias, ScopeDigest = intent.ScopeDigest, CandidateDigest = intent.CandidateDigest,
+                SelectionDigest = intent.SelectionDigest, Status = status, RecordedAt = time,
+                ResultItemRevision = status == "applied" ? 2 : null, ResultHistoryRevision = status == "applied" ? 1 : null,
+                SnapshotDigest = status == "applied" ? new string('D', 64) : null
+            };
+            async Task MarkerDenied()
+            {
+                await Api(reader, detail, code:404);
+                await Assert.That((await Api(reader, browse)).GetProperty("works").GetArrayLength()).IsEqualTo(0);
+                await Api(admin, manage + "/readers", code:404);
+                await Api(admin, manage + "/grant", command, 404);
+                await Assert.That(await db.Set<MediaGraphConsumerGrant>().CountAsync(g => g.ItemId == itemId && g.Allowed)).IsEqualTo(1);
+            }
+            // Escaped owner label, independently parsed rather than accepted
+            // as a raw canonical substring only.
+            await work.ExecuteUpdateAsync(i => i.SetProperty(x => x.FieldOwnersJson, "{\"title\":\"standalone\\u002dprovider:tmdb\"}"));
+            try { await MarkerDenied(); }
+            finally { await work.ExecuteUpdateAsync(i => i.SetProperty(x => x.FieldOwnersJson, original.FieldOwnersJson)); }
+            var typed = new WorkMetadataRevision { ItemId = itemId, LibraryId = libId, Revision = 1, AuthorityRevision = 1,
+                PolicyRevision = 1, Provider = "standalone_provider_text_v1", ExternalId = "standalone_provider_text_v1:" + Guid.NewGuid().ToString("N"),
+                MetadataJson = "{}", CreatedAt = time };
+            db.Add(typed); await db.SaveChangesAsync(); db.ChangeTracker.Clear();
+            try { await MarkerDenied(); }
+            finally { await db.Set<WorkMetadataRevision>().Where(r => r.ItemId == itemId && r.Revision == 1).ExecuteDeleteAsync(); }
+            var orphan = new ResourceGraphReceipt { RequestId = Guid.NewGuid(), ActorId = 1, Fingerprint = new string('E', 64),
+                ResultJson = JsonSerializer.Serialize(new { Binding = new { Action = "standalone_provider_text_v1", ItemId = itemId }, Result = new { ItemId = itemId } }).Replace("standalone_provider", "standalone\\u005fprovider", StringComparison.Ordinal),
+                RecordedAt = time };
+            db.Add(orphan); await db.SaveChangesAsync(); db.ChangeTracker.Clear();
+            try { await MarkerDenied(); }
+            finally { await db.Set<ResourceGraphReceipt>().Where(r => r.RequestId == orphan.RequestId).ExecuteDeleteAsync(); }
+
+            db.Add(Terminal("superseded")); await db.SaveChangesAsync(); db.ChangeTracker.Clear();
+            try { await MarkerDenied(); }
+            finally { await db.Set<StandaloneProviderTextEvent>().Where(e => e.OperationId == intent.OperationId).ExecuteDeleteAsync(); }
+
+            db.Add(intent); db.Add(Terminal("applied")); await db.SaveChangesAsync(); db.ChangeTracker.Clear();
+            try { await MarkerDenied(); }
+            finally { await db.Set<StandaloneProviderTextEvent>().Where(e => e.OperationId == intent.OperationId).ExecuteDeleteAsync(); }
+
+            // Valid all-manual work with only pending/non-applied quarantine
+            // preserves the already existing two-layer grant and old review.
+            db.Add(intent); await db.SaveChangesAsync(); db.ChangeTracker.Clear();
+            await Api(reader, detail);
+            await Assert.That((await ReaderRow()).GetProperty("allowed").GetBoolean()).IsTrue();
+            db.Add(Terminal("superseded")); await db.SaveChangesAsync(); db.ChangeTracker.Clear();
+            await Api(reader, detail);
+            await Assert.That((await ReaderRow()).GetProperty("allowed").GetBoolean()).IsTrue();
+            await Assert.That(await db.Set<ResourceGraphReceipt>().CountAsync(r => r.ResultJson.Contains("standalone_metadata_grant_v1"))).IsEqualTo(1);
+        }
         // An old work grant remains inert after revocation and later re-grant
         // of the library, until a separately reviewed new work revision.
         await LibraryGrant(readerId, libId, false, 1);

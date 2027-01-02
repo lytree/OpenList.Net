@@ -116,6 +116,80 @@ internal static class StandaloneMetadataEndpoints
     internal static async Task<bool> HasCreationEvidenceAsync(OpenListDbContext db, MediaItem item, long admin, CancellationToken ct) =>
         await ReadCreationEvidenceAsync(db, item, admin, ct) != null;
 
+    // A2.2c: the old metadata-only ACL cannot authorize a provider/mixed
+    // revision. This is a denial boundary, not a mixed-history verifier or a
+    // new grant. Pending/non-applied evidence alone is not provider metadata.
+    private static bool SuspiciousOwners(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return false;
+        if (json.Length > 1024 || json.Contains("standalone-provider", StringComparison.Ordinal)) return true;
+        try
+        {
+            using var parsed = JsonDocument.Parse(json);
+            if (parsed.RootElement.ValueKind != JsonValueKind.Object) return true;
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            return parsed.RootElement.EnumerateObject().Any(p => !seen.Add(p.Name) ||
+                p.Name is not ("title" or "original_title" or "year" or "overview") ||
+                p.Value.ValueKind != JsonValueKind.String || p.Value.GetString() != MediaFieldOwners.Manual);
+        }
+        catch (JsonException) { return true; }
+    }
+
+    private static async Task<bool> HasUnreviewedProviderHistoryAsync(OpenListDbContext db, MediaItem item, long admin, CancellationToken ct)
+    {
+        if (SuspiciousOwners(item.FieldOwnersJson) ||
+            await db.Set<WorkMetadataRevision>().AnyAsync(r => r.ItemId == item.Id &&
+                (r.Provider != MediaFieldOwners.Manual || !r.ExternalId.StartsWith("standalone_manual_metadata_v1:")), ct))
+            return true;
+
+        // Indexed work identity; malformed/nonmatching or applied events deny
+        // even when the current owner label or other evidence is missing.
+        var events = await db.Set<StandaloneProviderTextEvent>().AsNoTracking().Where(e => e.ItemId == item.Id)
+            .Take(GrantLimit + 1).ToListAsync(ct);
+        if (events.Count > GrantLimit || events.Any(e => !StandaloneProviderTextEventRules.Valid(e) || e.Status == "applied" ||
+            e.ActorId != admin || e.LibraryId != item.LibraryId || e.ExpectedItemRevision > item.Revision)) return true;
+        var requestIds = new HashSet<Guid>();
+        var pending = 0;
+        foreach (var group in events.GroupBy(e => e.OperationId))
+        {
+            var pair = group.OrderBy(e => e.Phase).ToArray();
+            if (pair.Length is < 1 or > 2 || pair[0].Phase != 1 || !requestIds.Add(pair[0].RequestId) ||
+                pair.Length == 2 && !StandaloneProviderTextEventRules.MatchingTerminal(pair[0], pair[1])) return true;
+            if (pair.Length == 1) pending++;
+        }
+        if (pending > 1 || requestIds.Count > 0 && await db.Set<ResourceGraphReceipt>().AnyAsync(r => requestIds.Contains(r.RequestId), ct))
+            return true;
+
+        // Canonical typed provider receipts are independently a denial marker,
+        // even if an invalid archive/row lost the corresponding ledger/history.
+        // Use only exact item identity delimiters (not a substring of another ID).
+        var id = item.Id.ToString(CultureInfo.InvariantCulture);
+        var resultMarker = "\"Result\":{\"ItemId\":" + id + ",";
+        var resultOnlyMarker = "\"Result\":{\"ItemId\":" + id + "}";
+        var bindingMarker = "\",\"ItemId\":" + id + "},\"Result\":";
+        var possible = await db.Set<ResourceGraphReceipt>().AsNoTracking().Where(r =>
+            r.ResultJson.Contains(resultMarker) || r.ResultJson.Contains(resultOnlyMarker) || r.ResultJson.Contains(bindingMarker))
+            .Select(r => r.ResultJson).Take(GrantLimit + 1).ToListAsync(ct);
+        if (possible.Count > GrantLimit) return true;
+        foreach (var json in possible)
+        {
+            if (json.Length > 8192) return true;
+            try
+            {
+                using var parsed = JsonDocument.Parse(json);
+                var root = parsed.RootElement;
+                if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("Binding", out var binding) &&
+                    binding.ValueKind == JsonValueKind.Object && binding.TryGetProperty("Action", out var action) &&
+                    action.ValueKind == JsonValueKind.String && action.GetString()?.StartsWith("standalone_provider", StringComparison.Ordinal) == true)
+                    return true;
+            }
+            catch (JsonException)
+            {
+                if (json.Contains("standalone_provider", StringComparison.Ordinal)) return true;
+            }
+        }
+        return false;
+    }
     private static async Task<(WorkScope Scope, MediaItem Item, MediaGraphConsumerGrant LibraryGrant)?> CaptureAsync(
         HttpContext http, OpenListDbContext db, MountService mount, long libraryId, long itemId, User reader, CancellationToken ct)
     {
@@ -124,7 +198,8 @@ internal static class StandaloneMetadataEndpoints
         if (library == null) return null;
         var item = await StandaloneWorkEndpoints.VisibleAdminWorks(db, libraryId)
             .SingleOrDefaultAsync(i => i.Id == itemId && i.Status == MediaItemStatus.Ignored && i.Revision > 0, ct);
-        if (item == null || item.CreatedAt == default || !await HasCreationEvidenceAsync(db, item, AdminId(http), ct)) return null;
+        if (item == null || item.CreatedAt == default || !await HasCreationEvidenceAsync(db, item, AdminId(http), ct) ||
+            await HasUnreviewedProviderHistoryAsync(db, item, AdminId(http), ct)) return null;
         var owner = await db.Set<MediaWorkOwnership>().AsNoTracking().SingleOrDefaultAsync(o => o.ItemId == itemId, ct);
         var member = await db.Set<MediaLibraryItemLink>().AsNoTracking().SingleOrDefaultAsync(m => m.ItemId == itemId && m.LibraryId == libraryId, ct);
         var grant = await db.Set<MediaGraphConsumerGrant>().AsNoTracking().SingleOrDefaultAsync(g => g.UserId == reader.Id &&
@@ -190,8 +265,9 @@ internal static class StandaloneMetadataEndpoints
         using var rootLease = permit == null ? null : MediaRootOwnershipLease.TryRead(db);
         using var libraryLease = rootLease == null ? null : MediaLibraryLease.TryAcquire(db, libraryId);
         if (libraryLease == null) return Fail("standalone_metadata_busy", 503);
-        if (await LibraryAsync(http, db, mount, libraryId, ct) == null ||
-            !await StandaloneWorkEndpoints.VisibleAdminWorks(db, libraryId).AnyAsync(i => i.Id == itemId, ct))
+        var item = await StandaloneWorkEndpoints.VisibleAdminWorks(db, libraryId).SingleOrDefaultAsync(i => i.Id == itemId, ct);
+        if (await LibraryAsync(http, db, mount, libraryId, ct) == null || item == null ||
+            await HasUnreviewedProviderHistoryAsync(db, item, auth.Value.Actor.Id, ct))
             return Fail("standalone_metadata_unavailable");
         var principals = await (from grant in db.Set<MediaGraphConsumerGrant>().AsNoTracking()
             join user in db.Users.AsNoTracking() on grant.UserId equals user.Id
