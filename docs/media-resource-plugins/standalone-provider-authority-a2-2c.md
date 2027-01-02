@@ -1,0 +1,10 @@
+# A2.2c 旧独立 metadata ACL 截止（只收紧）
+
+基线 015ecb2；真实 SQLite 已验产品/测试 119d6e4e7de59fb8f26be97f6b5796ebc78cf7e6/tree f49cfc7a85305cecb92738477d0ed9f69c063064。main 20017eb不动；没有新 mixed grant、正式注册、真provider、媒体源及播放能力。
+
+- 仅旧 StandaloneMetadataEndpoints 管理 Readers 和共享 Capture（用户 List/Detail 双次验证、Grant/旧回执 replay）增加拒绝边界。实际 Applied、typed/nonmanual history、provider/异常 owner、非法/不配对 event、pending 有异常 receipt、独立 provider action receipt任一拒绝；JSON解析可识别转义owner/action，精确item身份。旧合法纯manual和仅有有效pending/nonapplied的双ACL不变，不由隔离事件推导授权。管理混合记录404无新scope、命令/重放拒不写，列表跳过无隐藏cursor、详情不出数据；旧grant记录不改，仍历史且不可读。原ManualMetadata creation/旧普通source/HLS/ACL及备份 guard 未放宽。
+- 真实首provider合成案例有旧有效单双层及第二仅library grant，预应用时真实旧review scope与测试内精确计算一致；provider后第二合成reader当前形状的全新命令和旧grant重放均404/no row/receipt，两个reader List/Detail无数据，正常restore仍拒绝；原已Applied、五个坏archive回滚/ACL关闭保持。
+- 旧真实S2案例额外五独立孤立marker（转义owner、typed history、转义provider receipt、孤立终态、Applied pair）均404、列表无条目、旧回执不复活；合法pending、superseded仍在原已双ACL许可下可读。原跨库、offline、root、撤回重发/无源原断言保留。
+- Windows Release103.78秒0错77旧警告；真实SQLite/Kestrel capture9/9、S2 2/2、纯5+3/8、FullBackup18/18、旧manual2/2、普通DirectoryBackupDeleteCompatibility1/1，共40/40，0失败/skip。进程退出，G10.89GiB。日志SHA256：release 9F6806FA145C82BFCF9C8B604288A65861F008DBBC61272EFBEA8E98A502E889；capture 6F952DF75EE52157F57BCD8D4883E5E4003FD6689177269BE4A8A4FBF0A9C4B1；S2 F2F032C199251E0844191258B683685C42F936E5888ABA1A2E1E382C413E7809；pipeline A021998F2D27DBB3532D27CE7A219CE16A631414CF5DFB4D67C662F0120200ED；fields A10FDD22500A031C77BA2678D97CE6F021BB4344BDE361188BBD5555B47D9FA5；FullBackup CCA602DC6D8693523419F83F405664C23E76F0955D67F5435E2AB86174EE55B4；manual 627D037859827B97307A52B90FEBEBF7983DCB7B6E96AAFEDBD4748D3BC48258；ordinary 54747A68D4356752F05740CE0BFEE8E9756B36DD4C931FE51C6CDEF616EFAA1D。
+- 真实PG两个关键合成fixture待独占。QA-only script run-standalone-provider-a2-2c-pg-qa.ps1 SHA 726DC18C181F5BCE6CB4001E5032060AB2ABADCB438F530329618735A35CCCC6，Plan/AST实际通过；先SQLite exact proof，再同源/程序集真实PG17.12，每例独立有限role/空DB。未运行、不冒称已完成。
+- 以后真正 mixed manual、B独立图片对象权限、S3来源仍独立设计，不可由旧grant或文本authority引出新的资产/播放权限。
