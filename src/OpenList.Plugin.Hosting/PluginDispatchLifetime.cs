@@ -44,9 +44,14 @@ public sealed partial class PluginHost
     /// admitted calls and returned streams/sessions. A timeout or uncertain
     /// disposal is not a drain; a canceled request throws cancellation and
     /// releases this attempted barrier. No provider calls are forcibly stopped.</summary>
-    public async Task<PluginDispatchDrainLease?> TryBeginDispatchDrainAsync(TimeSpan timeout,
-        CancellationToken ct = default)
+    public Task<PluginDispatchDrainLease?> TryBeginDispatchDrainAsync(TimeSpan timeout,
+        CancellationToken ct = default) =>
+        TryBeginDispatchDrainAsync(timeout, TimeProvider.System, ct);
+
+    internal async Task<PluginDispatchDrainLease?> TryBeginDispatchDrainAsync(TimeSpan timeout,
+        TimeProvider clock, CancellationToken ct)
     {
+        ArgumentNullException.ThrowIfNull(clock);
         if (timeout < TimeSpan.Zero || timeout > TimeSpan.FromMinutes(5))
             throw new ArgumentOutOfRangeException(nameof(timeout));
         ct.ThrowIfCancellationRequested();
@@ -66,7 +71,7 @@ public sealed partial class PluginHost
         bool handedOff = false;
         try
         {
-            await wait.WaitAsync(timeout, ct).ConfigureAwait(false);
+            await wait.WaitAsync(timeout, clock, ct).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
             lock (_dispatchLifetimeSync)
             {

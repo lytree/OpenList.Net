@@ -105,8 +105,12 @@ internal sealed class PluginWorkflowMaintenanceGate
         }
     }
 
-    internal async Task<DrainLease?> TryBeginDrainAsync(TimeSpan timeout, CancellationToken ct = default)
+    internal Task<DrainLease?> TryBeginDrainAsync(TimeSpan timeout, CancellationToken ct = default) =>
+        TryBeginDrainAsync(timeout, TimeProvider.System, ct);
+
+    internal async Task<DrainLease?> TryBeginDrainAsync(TimeSpan timeout, TimeProvider clock, CancellationToken ct)
     {
+        ArgumentNullException.ThrowIfNull(clock);
         if (timeout < TimeSpan.Zero || timeout > TimeSpan.FromMinutes(5))
             throw new ArgumentOutOfRangeException(nameof(timeout));
         ct.ThrowIfCancellationRequested();
@@ -125,7 +129,7 @@ internal sealed class PluginWorkflowMaintenanceGate
         bool handedOff = false;
         try
         {
-            await wait.WaitAsync(timeout, ct).ConfigureAwait(false);
+            await wait.WaitAsync(timeout, clock, ct).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
             lock (_sync)
             {

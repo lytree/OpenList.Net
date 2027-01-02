@@ -1,5 +1,3 @@
-using System.Diagnostics;
-
 namespace OpenList.Plugin.Hosting;
 
 /// <summary>Programmatic prototype only. Coordinates the original cooperative
@@ -7,9 +5,14 @@ namespace OpenList.Plugin.Hosting;
 /// authorize root/DB/all-store freeze, backup, recovery or host shutdown.</summary>
 internal static class PluginLocalMaintenanceCoordinator
 {
+    internal static Task<PluginLocalMaintenanceLease?> TryBeginAsync(PluginHost host,
+        PluginWorkflowMaintenanceGate workflow, TimeSpan timeout, CancellationToken ct = default) =>
+        TryBeginAsync(host, workflow, timeout, TimeProvider.System, ct);
+
     internal static async Task<PluginLocalMaintenanceLease?> TryBeginAsync(PluginHost host,
-        PluginWorkflowMaintenanceGate workflow, TimeSpan timeout, CancellationToken ct = default)
+        PluginWorkflowMaintenanceGate workflow, TimeSpan timeout, TimeProvider clock, CancellationToken ct)
     {
+        ArgumentNullException.ThrowIfNull(clock);
         ArgumentNullException.ThrowIfNull(host);
         ArgumentNullException.ThrowIfNull(workflow);
         if (timeout < TimeSpan.Zero || timeout > TimeSpan.FromMinutes(5))
@@ -19,7 +22,7 @@ internal static class PluginLocalMaintenanceCoordinator
         // F1-B is a deliberately non-activating native root prototype. It
         // cannot be combined with an actual loaded workflow/provider here.
         if (!Eligible(host, workflow)) return null;
-        var clock = Stopwatch.StartNew();
+        var started = clock.GetTimestamp();
         PluginWorkflowMaintenanceGate.DrainLease? workflowLease = null;
         PluginDispatchDrainLease? sdkLease = null;
         bool sdkStateKnown = true;
@@ -28,10 +31,10 @@ internal static class PluginLocalMaintenanceCoordinator
             // First drain workflow offers, leaving SDK admission open for
             // already durably claimed work to finish provider + journal.
             // Reversing this order could orphan a valid in-flight claim.
-            workflowLease = await workflow.TryBeginDrainAsync(timeout, ct).ConfigureAwait(false);
+            workflowLease = await workflow.TryBeginDrainAsync(timeout, clock, ct).ConfigureAwait(false);
             if (workflowLease is null) return null;
             ct.ThrowIfCancellationRequested();
-            var remaining = timeout - clock.Elapsed;
+            var remaining = timeout - clock.GetElapsedTime(started);
             if ((timeout != TimeSpan.Zero && remaining <= TimeSpan.Zero) || !Eligible(host, workflow))
                 return null;
 
@@ -41,7 +44,7 @@ internal static class PluginLocalMaintenanceCoordinator
             try
             {
                 sdkLease = await host.TryBeginDispatchDrainAsync(
-                    remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero, ct).ConfigureAwait(false);
+                    remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero, clock, ct).ConfigureAwait(false);
                 sdkStateKnown = true;
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -53,7 +56,7 @@ internal static class PluginLocalMaintenanceCoordinator
             }
             if (sdkLease is null) return null;
             ct.ThrowIfCancellationRequested();
-            if ((timeout != TimeSpan.Zero && clock.Elapsed > timeout) || !Eligible(host, workflow))
+            if ((timeout != TimeSpan.Zero && clock.GetElapsedTime(started) > timeout) || !Eligible(host, workflow))
                 return null;
 
             var result = new PluginLocalMaintenanceLease(sdkLease, workflowLease);

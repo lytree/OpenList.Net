@@ -786,6 +786,110 @@ public class ExtraPluginWorkflowTests
         }
     }
 
+    // A test-only monotonic clock with real one-shot timer callbacks. The
+    // registration signals are published only after a timer is installed;
+    // advancing time never relies on a thread pool scheduling window.
+    private sealed class ManualDrainTimeProvider : TimeProvider
+    {
+        private readonly object _sync = new();
+        private readonly List<ManualTimer> _timers = [];
+        private readonly TaskCompletionSource<TimeSpan>[] _registered =
+        [
+            new(TaskCreationOptions.RunContinuationsAsynchronously),
+            new(TaskCreationOptions.RunContinuationsAsynchronously)
+        ];
+        private long _timestamp;
+        private int _fired;
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+        public override long GetTimestamp() { lock (_sync) return _timestamp; }
+        public override DateTimeOffset GetUtcNow() => DateTimeOffset.UnixEpoch.AddTicks(GetTimestamp());
+        internal int Fired { get { lock (_sync) return _fired; } }
+        internal Task<TimeSpan> Registered(int index) => _registered[index].Task;
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            ArgumentNullException.ThrowIfNull(callback);
+            lock (_sync)
+            {
+                if (_timers.Count >= _registered.Length)
+                    throw new InvalidOperationException("Expected exactly two drain timer registrations.");
+                var timer = new ManualTimer(this, callback, state);
+                timer.Change(dueTime, period);
+                int index = _timers.Count;
+                _timers.Add(timer);
+                _registered[index].SetResult(dueTime);
+                return timer;
+            }
+        }
+
+        internal void Advance(TimeSpan delta)
+        {
+            ArgumentOutOfRangeException.ThrowIfLessThan(delta, TimeSpan.Zero);
+            var due = new List<(ManualTimer Timer, long Version)>();
+            lock (_sync)
+            {
+                _timestamp = checked(_timestamp + delta.Ticks);
+                foreach (var timer in _timers)
+                    if (timer.Armed && timer.DueAt <= _timestamp)
+                    {
+                        timer.Armed = false;
+                        due.Add((timer, timer.Version));
+                    }
+            }
+            foreach (var (timer, version) in due) timer.Fire(version);
+        }
+
+        private sealed class ManualTimer(ManualDrainTimeProvider owner, TimerCallback callback, object? state) : ITimer
+        {
+            private bool _disposed;
+            internal bool Armed { get; set; }
+            internal long DueAt { get; private set; }
+            internal long Version { get; private set; }
+
+            public bool Change(TimeSpan dueTime, TimeSpan period)
+            {
+                if (period != Timeout.InfiniteTimeSpan)
+                    throw new ArgumentException("Only one-shot drain timers are expected.", nameof(period));
+                if (dueTime < TimeSpan.Zero && dueTime != Timeout.InfiniteTimeSpan)
+                    throw new ArgumentOutOfRangeException(nameof(dueTime));
+                lock (owner._sync)
+                {
+                    if (_disposed) return false;
+                    Version++;
+                    Armed = dueTime != Timeout.InfiniteTimeSpan;
+                    DueAt = Armed ? checked(owner._timestamp + dueTime.Ticks) : long.MaxValue;
+                    return true;
+                }
+            }
+
+            internal void Fire(long version)
+            {
+                lock (owner._sync)
+                {
+                    if (_disposed || Version != version || Armed) return;
+                    Version++;
+                    owner._fired++;
+                }
+                // The callback may dispose the timer or complete the awaited
+                // task, so it must run outside the clock lock.
+                callback(state);
+            }
+
+            public void Dispose()
+            {
+                lock (owner._sync)
+                {
+                    if (_disposed) return;
+                    _disposed = true;
+                    Armed = false;
+                    Version++;
+                }
+            }
+
+            public ValueTask DisposeAsync() { Dispose(); return ValueTask.CompletedTask; }
+        }
+    }
+
     [Test]
     public async Task Local_Maintenance_Coordinator_Uses_One_Deadline_And_Does_Not_Force_Stream_Close()
     {
@@ -794,23 +898,49 @@ public class ExtraPluginWorkflowTests
         var runtime=new PluginWorkflowRuntime(host);
         await using var stream=await HoldActualDownload(runtime,"local-d-deadline");
         using var permit=gate.Enter();
-        var drain=PluginLocalMaintenanceCoordinator.TryBeginAsync(host,gate,TimeSpan.FromSeconds(3));
-        await Assert.That(gate.Activity.Closed).IsTrue();
-        await Assert.That(host.DispatchActivity.AdmissionClosed).IsFalse();
-        // Spend most of the budget in the first stage. A second complete
-        // timeout would not finish during the following remaining window.
-        await Task.Delay(TimeSpan.FromMilliseconds(1800));
-        permit.Dispose();
-        await Until(()=>host.DispatchActivity.AdmissionClosed || drain.IsCompleted);
-        await Assert.That(host.DispatchActivity.AdmissionClosed).IsTrue();
-        await Assert.That(drain.IsCompleted).IsFalse();
-        using var local=await drain.WaitAsync(TimeSpan.FromMilliseconds(2200));
-        await Assert.That(local).IsNull();
-        await Assert.That(gate.Activity.Closed).IsFalse();
-        await Assert.That(host.DispatchActivity.AdmissionClosed).IsFalse();
-        await Assert.That(host.DispatchActivity.HeldResources).IsEqualTo(1L);
-        using var bytes=new MemoryStream();await stream.CopyToAsync(bytes);
-        await Assert.That(Convert.ToHexString(bytes.ToArray())).IsEqualTo("0203");
+        var clock=new ManualDrainTimeProvider();
+        using var stop=new CancellationTokenSource();
+        // Real-time waits are only watchdogs for a stuck test. The fake
+        // clock, not wall time or scheduling, decides the actual deadline.
+        var watchdog=TimeSpan.FromSeconds(30);
+        var drain=PluginLocalMaintenanceCoordinator.TryBeginAsync(host,gate,TimeSpan.FromSeconds(3),clock,stop.Token);
+        try
+        {
+            await Assert.That(await clock.Registered(0).WaitAsync(watchdog)).IsEqualTo(TimeSpan.FromSeconds(3));
+            await Assert.That(gate.Activity.Closed).IsTrue();
+            await Assert.That(host.DispatchActivity.AdmissionClosed).IsFalse();
+            clock.Advance(TimeSpan.FromMilliseconds(1800));
+            await Assert.That(clock.Fired).IsEqualTo(0);
+            permit.Dispose();
+            // Registration is the actual SDK WaitAsync timer, not an
+            // admission flag that can become visible before it is installed.
+            await Assert.That(await clock.Registered(1).WaitAsync(watchdog)).IsEqualTo(TimeSpan.FromMilliseconds(1200));
+            await Assert.That(host.DispatchActivity.AdmissionClosed).IsTrue();
+            await Assert.That(drain.IsCompleted).IsFalse();
+            clock.Advance(TimeSpan.FromMilliseconds(1199));
+            await Assert.That(clock.Fired).IsEqualTo(0);
+            await Assert.That(drain.IsCompleted).IsFalse();
+            await Assert.That(gate.Activity.Closed).IsTrue();
+            await Assert.That(host.DispatchActivity.AdmissionClosed).IsTrue();
+            clock.Advance(TimeSpan.FromMilliseconds(1));
+            await Assert.That(clock.Fired).IsEqualTo(1);
+            using var local=await drain.WaitAsync(watchdog);
+            await Assert.That(local).IsNull();
+            await Assert.That(gate.Activity.Closed).IsFalse();
+            await Assert.That(host.DispatchActivity.AdmissionClosed).IsFalse();
+            await Assert.That(host.DispatchActivity.HeldResources).IsEqualTo(1L);
+            using var bytes=new MemoryStream();await stream.CopyToAsync(bytes);
+            await Assert.That(Convert.ToHexString(bytes.ToArray())).IsEqualTo("0203");
+        }
+        finally
+        {
+            // Failure of an assertion must not leave an attempted admission
+            // barrier waiting on a virtual clock that will no longer advance.
+            permit.Dispose();
+            stop.Cancel();
+            try { (await drain.WaitAsync(watchdog))?.Dispose(); }
+            catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        }
     }
 
     [Test]
