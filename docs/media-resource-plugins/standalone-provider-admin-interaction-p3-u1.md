@@ -32,6 +32,8 @@ S1 仅可在实际 gate/admin/current-scope 重捕、短 lease 和严格 typed s
 
 - API 合同单测 6 项：隔离 capability 与 scope/type；候选边界、重复、越界、地址/额外属性；当前/保护字段与 TTL；UTC+monotonic；精确确认及 readback；有界历史与禁止文件/播放授权。
 - Vue 组件单测 12 项：默认无网关/请求；延迟 capability 的旧代次与同步卸载拒绝；拒绝非隔离或权限关闭；明确搜索/唯一确认/保护字段；未配置/空结果；无效跨 scope 数据；取消/过期；账号切换丢弃迟到结果；未知不重发且只读回执；畸形成功与 scope 切换迟到确认；确认超时和 404 回执仍未知；历史分页及权限撤销。
-- 实际 Vitest、TypeScript、Edge 四布局尚未执行，需根代理安排 Windows 独占窗口；本批仅源码检查，不读取正式数据库、供应商配置或凭据。
+- 实际 Vitest、全前端 TypeScript 已完成，Edge 四布局仍待后续综合验收；未读取正式数据库、供应商配置或凭据。
 
-- 初次实际 Vitest：API 6/6、组件 10/11（共16/17）；真实失败是 Vue 同步多prop更新期间出现临时 enabled+旧gateway 组合，未运行 TypeScript。保留原失败日志（stdout F6F3A46CF387A49EA0F4031DA3D52B3D43D341F4A269436502821E3B38C61A78，stderr DF2BD21C1DD7AB883EB2F88B62079889D2128F70FC1A607610B6FEAC95552297）。仅修复同步clear/abort后按最终generation微任务加载capability，并新增卸载/连续代次定向测试；待复验18项，不预先宣称通过。
+- 初次实际 Vitest：API 6/6、组件 10/11（共16/17）；真实失败是 Vue 同步多prop更新期间出现临时 enabled+旧gateway 组合，未运行 TypeScript。保留原失败日志（stdout F6F3A46CF387A49EA0F4031DA3D52B3D43D341F4A269436502821E3B38C61A78，stderr DF2BD21C1DD7AB883EB2F88B62079889D2128F70FC1A607610B6FEAC95552297）。仅修复同步clear/abort后按最终generation微任务加载capability，并新增卸载/连续代次定向测试；最终18项已复验通过。
+
+- 最终精确候选 a2efa1604476410bc932b96f2610bf3a566d7611，runner 7458390891be9ed7a0d2525e2efafef89911eb65：Vitest 18/18（API 6，Vue 12，4.87 秒），全前端 tsc --noEmit 退出 0，stdout/stderr 均空。Vitest stdout SHA256 31054EF4E7F326DBA3C104DC5EB86C9EEF973F574587BC88A1647DD991A6335E，运行记录 26FF0FA2A61B0228BFED865969B9C969D8CD4D899C5323371641DBF83092AC17。原 G cache path/mtime/size 前后 SHA358780B6549C3A11AC6DC1129B860A2B582335F076803F444AE8926A41F9958A 相同；47 个原依赖 manifest/target/mtime 前后 SHA6063121354E14DED615B43E2FDEACA00784438788E3AC59E6F7919D4D46218CB 相同。隔离 PID15532/33472 均已退出。首次 Node 多PATH项预检失败与16/17真实失败均保留。仅 C 独立逐包 junction 和本地缓存，无真实供应商、无实际后台入口或 Edge 验收。
