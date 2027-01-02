@@ -123,3 +123,41 @@ Verify exact own PID/executable/starttime/port, stop and prove refusal
 before next; clear only private verified synthetic fixture and preserve
 sanitized evidence. First failure stops remaining cases. No real provider
 or production access. Atomic application and restore support are deferred.
+
+## Actual PostgreSQL narrow acceptance
+
+The three-case PG phase was executed, after reconnecting Windows and
+revalidating the exact accepted source, all seven assembly SHA256 values,
+original Windows evidence and the proven portable archive hash
+`A8CC32B7B87F849FE02F53A07A08F5F3FEA1941BD607D347F1454E0502806A08`.
+Actual PostgreSQL 17.12; no redundant build or Windows test re-run.
+Source `4f82d1e08579ce4892fd1ad6101fed3007a42b4a`;
+docs/launcher-only commit `224f27f640498dab1d2db65d3c896623b4028db3`
+(tree `25caf8c76dd32644df036f76f7983a7299385d14`), launcher SHA256
+`B4EE41EF58593E53F377C6CCF62D9C6BA6AD5924CECE7D8323E5714F50C1AE1E`.
+
+| Case | Actual PG result | Duration | Exact own QA high port / PID |
+|---|---|---:|---|
+| Continuation_intent_real_pending_commit_readback_once_and_exact_frozen_prefix | total/pass 1, fail/skip 0 | 15.333 s | 53959 / 28184 |
+| Continuation_intent_real_unknown_commit_never_dispatches_or_reapplies | total/pass 1, fail/skip 0 | 13.045 s | 52481 / 36596 |
+| Continuation_intent_real_cancelled_fresh_detail_stays_pending_without_redispatch | total/pass 1, fail/skip 0 | 12.433 s | 55605 / 39844 |
+
+Each real case used new independent PGDATA, a unique limited role, new empty
+owned database, actual loopback endpoint/identity proof. All three
+naturally returned exit 0. All exact own postmasters stopped independently,
+pid files absent and high ports refused; subsequent read-only checks found
+0 exact owned PIDs and 0 listeners. Three private/temporary fixture pairs
+were removed only after verified owned process closure, absolute path and
+no-reparse checks. No other QA cluster or production DB accessed; no
+real provider, user data or reader/asset entitlement. Original main
+`20017eb3710c5f910da6dbb686d6a117d91181e6` and 1131 untracked unchanged.
+
+Evidence ZIP 12,778 bytes, 40 sanitized files, SHA256
+`1E659418BB94EB98F3162349D59BFC45CC3E44D79630CC865216BF03BA5A5815`;
+Library `libfile_fde3_f-5a82b83126188191a03c74be9335984c_3ff19058bffc8191853cb2dd5fdfac3b`.
+Status SHA256
+`BDBA07F5311C1A93B3321F7AECA40C6D7A81A7065E68FCB98647E238021A4EDE`.
+No temporary DB, credentials, JWT or raw private log in the archive.
+C2a selected evidence: 5 Windows (4 new + prior C1 guard) and 3 actual PG
+= 8/8 targeted. This is durable pending evidence only; no application,
+mixed pending restoration, terminal or new grant is enabled.
