@@ -235,7 +235,8 @@ internal static partial class StandaloneWorkEndpoints
         using var roots = permit == null ? null : MediaRootOwnershipLease.TryRead(c.Db);
         using var library = roots == null ? null : MediaLibraryLease.TryAcquire(c.Db, libraryId);
         if (library == null) { return (503, null); }
-        if (!await ProviderAdminNoProviderHistoryAsync(c.Db, itemId, ct)) { return (404, null); }
+        if (!await ProviderAdminNoProviderHistoryAsync(c.Db, itemId, ct))
+            return await ProviderAdminVerifiedHistoryHeldAsync(http, c, scope, after, authProof);
         StandaloneProviderAuthorityStamp? stamp = null;
         StandaloneProviderTextRequest? request = null;
         foreach (var source in new[] { "tmdb", "code" })
