@@ -84,3 +84,36 @@ new owned empty database and high IPv4 loopback port per case: actual empty
 and owner proof, own PID/executable/starttime/listener and refusal after
 shutdown; exact private/temp path cleanup, no reparse, logs sanitized.
 First failure stops. Separate coordinator-approved exclusive window.
+
+## Actual PostgreSQL narrow acceptance
+
+Same accepted source `e3596973c4bac8a0bbd0f87a6f6a9dfd6a0f51e9`;
+seven exact accepted assemblies and SQLite build/status hashes verified.
+Docs/launcher-only commit `c70ea90b88ba1d0b2f45753b6642f3a6d6faa30c`,
+tree `aad4607236f636b7d2decf2c68bc06f059bb712e`; launcher SHA256
+`6A8ED29F9F1BF534FABA1EA00A5756C6CE3029C23410FC1E816395C94C4C754B`.
+Portable archive SHA256
+`A8CC32B7B87F849FE02F53A07A08F5F3FEA1941BD607D347F1454E0502806A08`,
+actual PostgreSQL 17.12. No redundant build or SQLite tests.
+
+| Actual case | Total/pass, fail/skip | Duration | Independent port / PID |
+|---|---|---:|---|
+| Continuation_restore_completed_good_old_bad_receipt_and_bad_event_rollback | 1/1, 0/0 | 22.418s | 61659 / 32804 |
+| Continuation_restore_known_pending_exact_foreign_old_and_changed_rejected | 1/1, 0/0 | 19.662s | 51504 / 14652 |
+
+Every case: fresh independent PGDATA, unique limited role, empty owned
+database and actual loopback proof. Both process exits 0; own clusters
+stopped, postmaster.pid absent, each high port refused. Independent
+subsequent read-only proof exact owned processes 0, listeners 0 and each
+high port refused. Both private/temp fixture pairs removed after verified
+own closure and absolute/no-reparse checks. Sanitized logs retained.
+Original main `20017eb3710c5f910da6dbb686d6a117d91181e6` and 1131 untracked
+unchanged. No formal DB, actual providers, entitlement, merge/push/release.
+
+Evidence ZIP 9,347 bytes, 27 sanitized files, SHA256
+`A3DC1CE7BA4DD9FDA412CF15179003253D9D79730CCB2D5004F366A1A3DB46F2`,
+Library `libfile_fde3_f-17c302e68484819191f7c5c5c3073d2c_3ff19058bffc8191853cb2dd5fdfac3b`.
+Run status SHA256
+`352F66361A1EA1D6EDC9885A37F4FACB77E0B86341B601E0C1EF780135ADC97A`.
+Total C2c selected coverage: actual SQLite5 plus PostgreSQL2 = 7/7.
+No mixed reader grants or production provider activation are enabled.
