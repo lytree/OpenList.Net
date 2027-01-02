@@ -502,6 +502,55 @@ public sealed class StandaloneProviderAuthorityCaptureTests
         using var envelope = JsonDocument.Parse(receipt.ResultJson);
         await Assert.That(snapshot.RootElement.GetProperty("Work").GetProperty("Revision").GetInt64()).IsEqualTo(3L);
         await Assert.That(envelope.RootElement.GetProperty("Result").GetProperty("SnapshotDigest").GetString()).IsEqualTo(events[1].SnapshotDigest);
+        // A2.2a verifies the actual committed creation/manual/provider prefix.
+        // Supply the complete bounded fixture inventory; the verifier neither
+        // queries nor grants and all negative-case mutations are detached only.
+        var chainReceipts = await db.Set<ResourceGraphReceipt>().AsNoTracking()
+            .Where(r => r.ResultJson.Contains("\"Action\":\"standalone_metadata_create\"") ||
+                r.ResultJson.Contains("\"Action\":\"standalone_manual_metadata_v1\"") ||
+                r.ResultJson.Contains("\"Action\":\"standalone_provider_text_v1\"")).ToListAsync();
+        await Assert.That(chainReceipts.Count).IsEqualTo(3);
+        bool Valid() => StandaloneProviderHistoryVerifier.VerifyFirstApplication(item, 1, revisions, chainReceipts, events);
+        await Assert.That(Valid()).IsTrue();
+        await Assert.That(StandaloneProviderHistoryVerifier.VerifyFirstApplication(item, 2, revisions, chainReceipts, events)).IsFalse();
+        await Assert.That(StandaloneProviderHistoryVerifier.VerifyFirstApplication(item, 1, revisions, chainReceipts, events.Take(1).ToArray())).IsFalse();
+        await Assert.That(StandaloneProviderHistoryVerifier.VerifyFirstApplication(item, 1, revisions, chainReceipts.Take(2).ToArray(), events)).IsFalse();
+        await Assert.That(StandaloneProviderHistoryVerifier.VerifyFirstApplication(item, 1, revisions, chainReceipts.Append(chainReceipts[0]).ToArray(), events)).IsFalse();
+        await Assert.That(StandaloneProviderHistoryVerifier.VerifyFirstApplication(item, 1, revisions.Take(1).ToArray(), chainReceipts, events)).IsFalse();
+        await Assert.That(StandaloneProviderHistoryVerifier.VerifyFirstApplication(item, 1, revisions, chainReceipts, events.Append(events[0]).ToArray())).IsFalse();
+        var savedYear = item.Year;
+        item.Year = 1900;
+        await Assert.That(Valid()).IsFalse();
+        item.Year = savedYear;
+        var savedOverview = item.Overview;
+        item.Overview = "tampered";
+        await Assert.That(Valid()).IsFalse();
+        item.Overview = savedOverview;
+        var savedOwners = item.FieldOwnersJson;
+        item.FieldOwnersJson = "{}";
+        await Assert.That(Valid()).IsFalse();
+        item.FieldOwnersJson = savedOwners;
+        var savedManual = revisions[0].MetadataJson;
+        revisions[0].MetadataJson = savedManual.Replace("Human corrected", "Tampered title", StringComparison.Ordinal);
+        await Assert.That(Valid()).IsFalse();
+        revisions[0].MetadataJson = savedManual;
+        var savedProvider = revisions[1].MetadataJson;
+        revisions[1].MetadataJson = savedProvider.Replace("Synthetic overview", "Tampered overview", StringComparison.Ordinal);
+        await Assert.That(Valid()).IsFalse();
+        revisions[1].MetadataJson = savedProvider;
+        var savedFingerprint = chainReceipts.Single(r => r.RequestId == requestId).Fingerprint;
+        chainReceipts.Single(r => r.RequestId == requestId).Fingerprint = new string('B', 64);
+        await Assert.That(Valid()).IsFalse();
+        chainReceipts.Single(r => r.RequestId == requestId).Fingerprint = savedFingerprint;
+        var savedEvent = events[1].SelectionDigest;
+        events[1].SelectionDigest = new string('C', 64);
+        await Assert.That(Valid()).IsFalse();
+        events[1].SelectionDigest = savedEvent;
+        var savedTime = events[1].RecordedAt;
+        events[1].RecordedAt = savedTime.AddTicks(10);
+        await Assert.That(Valid()).IsFalse();
+        events[1].RecordedAt = savedTime;
+        await Assert.That(Valid()).IsTrue();
         // No new grant or asset; old grants deliberately remain as historical
         // rows yet the earlier item-revision evidence cannot read this result.
         var afterGrants = await db.Set<MediaGraphConsumerGrant>().AsNoTracking().Where(g => g.UserId == readerId).OrderBy(g => g.ItemId).ToListAsync();
