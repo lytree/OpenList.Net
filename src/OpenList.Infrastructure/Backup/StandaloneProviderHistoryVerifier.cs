@@ -9,7 +9,7 @@ namespace OpenList.Infrastructure.Backup;
 // No DB, authorization, restore, route, provider or reader grant is involved.
 // The caller must supply the complete scoped history/receipt/event inventory;
 // a successful result is historical consistency, not a current permission.
-internal static class StandaloneProviderHistoryVerifier
+internal static partial class StandaloneProviderHistoryVerifier
 {
     private const string Create = "standalone_metadata_create";
     private const string Manual = "standalone_manual_metadata_v1";
