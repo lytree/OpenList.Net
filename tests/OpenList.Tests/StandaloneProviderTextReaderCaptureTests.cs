@@ -141,10 +141,18 @@ public sealed partial class StandaloneProviderContinuationAtomicApplyTests
     }
 
     [Test]
-    [Arguments("manual")]
-    [Arguments("second")]
-    [Arguments("pending")]
-    public async Task Provider_reader_real_mixed_completed_or_pending_exact_history_and_no_old_poster(string shape)
+    public Task Provider_reader_real_mixed_manual_exact_history_and_no_old_poster() =>
+        ProviderReaderMixedCompletedOrPending("manual");
+
+    [Test]
+    public Task Provider_reader_real_mixed_second_exact_history_and_no_old_poster() =>
+        ProviderReaderMixedCompletedOrPending("second");
+
+    [Test]
+    public Task Provider_reader_real_mixed_pending_exact_history_is_denied() =>
+        ProviderReaderMixedCompletedOrPending("pending");
+
+    private async Task ProviderReaderMixedCompletedOrPending(string shape)
     {
         using var database = await StandaloneApiTestDatabase.BeforeHostAsync();
         await using var factory = Factory(); factory.UseKestrel(k => k.Listen(IPAddress.Loopback, 0));
