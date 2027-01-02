@@ -1022,4 +1022,120 @@ public sealed class StandaloneProviderAuthorityCaptureTests
         await Assert.That(await pipeline.ConfirmAndApplyIsolatedAsync(preview!, requestId, ["overview"], journal, writer)).IsNull();
         await Assert.That(fake.Details).IsEqualTo(2);
     }
+
+    [Test]
+    public async Task Poster_authority_is_independent_current_first_applied_admin_scope_only()
+    {
+        using var database = await StandaloneApiTestDatabase.BeforeHostAsync();
+        await using var factory = Factory(readerFixture: true);
+        factory.UseKestrel(k => k.Listen(IPAddress.Loopback, 0));
+        using var admin = factory.CreateClient();
+        await database.VerifyHostAsync(factory, admin);
+        var ids = await Seed(factory, admin);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var db = services.GetRequiredService<OpenListDbContext>();
+        var http = Context(services, admin, ids.Token);
+        var host = Host();
+        var text = new StandaloneProviderTextRuntime(true, 1);
+        var intent = new StandaloneProviderIntentRuntime(true, 1);
+        var mount = services.GetRequiredService<MountService>();
+        var gate = services.GetRequiredService<BackupMaintenanceGate>();
+        var clock = services.GetRequiredService<TimeProvider>();
+        var textCapture = new StandaloneProviderAuthorityCapture(text, http, db, mount, gate, () => host);
+        var journal = new StandaloneProviderIntentJournal(intent, text, http, db, mount, gate, () => host, clock);
+        var writer = new StandaloneProviderAtomicApply(new(true, 1), intent, text, http, db, mount, gate, () => host, clock);
+        var fake = new TextFake();
+        var pipeline = new StandaloneProviderTextPipeline(text, textCapture, fake, clock);
+        var textRequest = new StandaloneProviderTextRequest(ids.Library, ids.Item, 2, 1, "tmdb");
+        var poster = new StandalonePosterAuthorityCapture(new(true, 1), http, db, mount, gate, () => host);
+        var request = new StandalonePosterRequest(ids.Library, ids.Item, 3, 1, "tmdb", "poster");
+        await Assert.That(await poster.CaptureAsync(request with { ItemRevision = 2 })).IsNull();
+        var search = await pipeline.SearchAsync(textRequest);
+        await Assert.That(search).IsNotNull();
+        var preview = await pipeline.PreviewAsync(search!, "42");
+        await Assert.That(preview).IsNotNull();
+        var requestId = Guid.NewGuid();
+        var applied = await pipeline.ConfirmAndApplyIsolatedAsync(preview!, requestId, ["overview"], journal, writer);
+        await Assert.That(applied).IsNotNull();
+        var stamp = await poster.CaptureAsync(request);
+        await Assert.That(stamp).IsNotNull();
+        await Assert.That(stamp!.Work.Revision).IsEqualTo(3L);
+        await Assert.That(stamp.ExternalId).IsEqualTo("42");
+        await Assert.That(stamp.TextRequestId).IsEqualTo(requestId);
+        await Assert.That(stamp.TextOperationId).IsEqualTo(preview!.OperationId);
+        await Assert.That(stamp.SnapshotDigest.Length).IsEqualTo(64);
+        await Assert.That(stamp.ChainDigest.Length).IsEqualTo(64);
+        await Assert.That(stamp.OwnerRevision > 0 && stamp.MembershipRevision > 0 && stamp.HistoryRevision == 2).IsTrue();
+        await Assert.That(await poster.CaptureAsync(request)).IsEqualTo(stamp);
+        await Assert.That(await textCapture.CaptureCurrentAsync(textRequest with { ItemRevision = 3 }, default)).IsNull();
+        await Assert.That(await new StandalonePosterAuthorityCapture(new(), http, db, mount, gate, () => host).CaptureAsync(request)).IsNull();
+        await Assert.That(await new StandalonePosterAuthorityCapture(new(true, 2), http, db, mount, gate, () => host).CaptureAsync(request)).IsNull();
+        await Assert.That(await new StandalonePosterAuthorityCapture(new(true, 1), http, db, mount, new BackupMaintenanceGate(), () => host).CaptureAsync(request)).IsNull();
+        await Assert.That(await poster.CaptureAsync(request with { ItemRevision = 2 })).IsNull();
+        await Assert.That(await poster.CaptureAsync(request with { PolicyRevision = 2 })).IsNull();
+        await Assert.That(await poster.CaptureAsync(request with { LibraryId = ids.Library + 1 })).IsNull();
+        await Assert.That(await poster.CaptureAsync(request with { Source = "code" })).IsNull();
+        await Assert.That(await poster.CaptureAsync(request with { Kind = "backdrop" })).IsNull();
+        var savedHost = host;
+        host = host with { PluginId = "untrusted" };
+        await Assert.That(await poster.CaptureAsync(request)).IsNull();
+        host = savedHost with { ConfigurationRevision = 2 };
+        var changedHost = await poster.CaptureAsync(request);
+        await Assert.That(changedHost).IsNotNull();
+        await Assert.That(changedHost).IsNotEqualTo(stamp);
+        host = savedHost;
+        http.Request.Headers.Authorization = "invalid synthetic token";
+        await Assert.That(await poster.CaptureAsync(request)).IsNull();
+        http.Request.Headers.Authorization = ids.Token;
+        using (gate.BeginRestore())
+            await Assert.That(await poster.CaptureAsync(request)).IsNull();
+        var afterEpoch = await poster.CaptureAsync(request);
+        await Assert.That(afterEpoch).IsNotNull();
+        await Assert.That(afterEpoch!.RestoreGeneration).IsNotEqualTo(stamp.RestoreGeneration);
+        await Assert.That(afterEpoch with { RestoreGeneration = stamp.RestoreGeneration }).IsEqualTo(stamp);
+        var policy = await db.Set<PrimaryMetadataPolicy>().SingleAsync(p => p.LibraryId == ids.Library);
+        policy.SourcesJson = "[]";
+        await db.SaveChangesAsync();
+        await Assert.That(await poster.CaptureAsync(request)).IsNull();
+        policy.SourcesJson = "[\"tmdb\"]";
+        await db.SaveChangesAsync();
+        var profile = await db.Set<LibraryProfile>().SingleAsync(p => p.LibraryId == ids.Library);
+        profile.Offline = true;
+        await db.SaveChangesAsync();
+        await Assert.That(await poster.CaptureAsync(request)).IsNull();
+        profile.Offline = false;
+        await db.SaveChangesAsync();
+        var owner = await db.Set<MediaWorkOwnership>().SingleAsync(o => o.ItemId == ids.Item);
+        owner.Revision++;
+        await db.SaveChangesAsync();
+        await Assert.That(await poster.CaptureAsync(request)).IsNull();
+        owner.Revision--;
+        await db.SaveChangesAsync();
+        var member = await db.Set<MediaLibraryItemLink>().SingleAsync(m => m.ItemId == ids.Item);
+        member.Revision++;
+        await db.SaveChangesAsync();
+        await Assert.That(await poster.CaptureAsync(request)).IsNull();
+        member.Revision--;
+        await db.SaveChangesAsync();
+        // A corrupt persisted row can exist despite the unchanged tracked EF
+        // append-only guard. Alter only this fixture's exact synthetic receipt.
+        var receipt = await db.Set<ResourceGraphReceipt>().AsNoTracking().SingleAsync(r => r.RequestId == requestId);
+        var original = receipt.ResultJson;
+        var corrupt = original.Replace("standalone_provider_text_v1", "standalone_provider_text_unknown", StringComparison.Ordinal);
+        await Assert.That(await db.Set<ResourceGraphReceipt>().Where(r => r.RequestId == requestId)
+            .ExecuteUpdateAsync(set => set.SetProperty(r => r.ResultJson, corrupt))).IsEqualTo(1);
+        await Assert.That(await poster.CaptureAsync(request)).IsNull();
+        await Assert.That(await db.Set<ResourceGraphReceipt>().Where(r => r.RequestId == requestId)
+            .ExecuteUpdateAsync(set => set.SetProperty(r => r.ResultJson, original))).IsEqualTo(1);
+        await Assert.That(await poster.CaptureAsync(request)).IsNotNull();
+        // No new authority or asset, no extra transport, no ordinary source.
+        await Assert.That(fake.Searches).IsEqualTo(1);
+        await Assert.That(fake.Details).IsEqualTo(2);
+        await Assert.That(await db.Set<MediaGraphConsumerGrant>().AnyAsync(g => g.ItemId == ids.Item)).IsFalse();
+        await Assert.That(await db.Set<WorkMetadataAsset>().AnyAsync(a => a.ItemId == ids.Item)).IsFalse();
+        await Assert.That(await db.Set<WorkMetadataOperation>().AnyAsync(a => a.ItemId == ids.Item)).IsFalse();
+        await Assert.That(await db.Set<WorkMetadataRevision>().CountAsync(r => r.ItemId == ids.Item)).IsEqualTo(2);
+        await Assert.That(await db.Set<StandaloneProviderTextEvent>().CountAsync(r => r.ItemId == ids.Item)).IsEqualTo(2);
+    }
 }
