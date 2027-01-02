@@ -27,7 +27,7 @@ internal sealed record StandaloneProviderTextReaderProof(StandaloneProviderTextR
 internal sealed record StandaloneProviderTextReaderRead(StandaloneProviderTextReaderWork Work,
     [property: JsonIgnore] StandaloneProviderTextReaderProof Proof);
 
-internal sealed class StandaloneProviderTextReaderCapture(StandaloneProviderTextReaderRuntime runtime,
+internal sealed partial class StandaloneProviderTextReaderCapture(StandaloneProviderTextReaderRuntime runtime,
     HttpContext http, OpenListDbContext db, MountService mount, IOperationMaintenanceGate gate)
 {
     private const int ReceiptLimit = 10_000;
@@ -38,6 +38,8 @@ internal sealed class StandaloneProviderTextReaderCapture(StandaloneProviderText
     private sealed record Context(StandaloneProviderTextReaderScope Scope, StandaloneProviderReaderHistoryProof History,
         long HistoricalActorId, StandaloneProviderTextReaderWork Work, ContentPlaybackAuthProof Auth, Guid LiveEpoch,
         string NamespaceDigest);
+    private sealed record TargetData(StandaloneProviderTextReaderScope Scope, StandaloneProviderReaderHistoryProof History,
+        long HistoricalActorId, StandaloneProviderTextReaderWork Work, string NamespaceDigest);
     private sealed record ReceiptHint(Guid RequestId, string ResultJson);
 
     private static string Hash<T>(T value) => Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(value)));
@@ -188,6 +190,20 @@ internal sealed class StandaloneProviderTextReaderCapture(StandaloneProviderText
         if (!Enabled() || !Epoch(out var live)) return null;
         var auth = await ContentPlaybackGrantEndpoints.AuthenticatedAsync(http, db);
         if (auth is not { } reader || reader.Actor.Id <= 0 || reader.Actor.Disabled) return null;
+        var data = await CaptureTargetDataHeld(libraryId, itemId, reader.Actor, ct);
+        if (data == null || data.Scope.ReaderAccountDigest != reader.Proof.ActorDigest ||
+            (await ContentPlaybackGrantEndpoints.AuthenticatedAsync(http, db))?.Proof != reader.Proof ||
+            !Epoch(out var final) || final != live) return null;
+        return new(data.Scope, data.History, data.HistoricalActorId, data.Work, reader.Proof, live, data.NamespaceDigest);
+    }
+
+    // Neutral private data capture, never a permission. The reader above
+    // still requires its own actual JWT before and after. The new nested
+    // writer can review a separately loaded target using real admin auth,
+    // but cannot construct or borrow a target JWT or return its text.
+    private async Task<TargetData?> CaptureTargetDataHeld(long libraryId, long itemId, User target, CancellationToken ct)
+    {
+        if (target.Id <= 0 || target.Disabled) return null;
         var library = await db.MediaLibraries.AsNoTracking().SingleOrDefaultAsync(l => l.Id == libraryId &&
             l.Private && l.CreatedBy == runtime.HistoricalAdminId &&
             !db.MediaContentPublications.Any(x => x.LibraryId == l.Id) &&
@@ -208,7 +224,7 @@ internal sealed class StandaloneProviderTextReaderCapture(StandaloneProviderText
         // The only inherited permission is this actual exact library-level
         // ACL. Old item grants and administrator identity grant nothing here.
         var libraryGrant = await db.Set<MediaGraphConsumerGrant>().AsNoTracking().SingleOrDefaultAsync(g =>
-            g.UserId == reader.Actor.Id && g.LibraryId == libraryId && g.ItemId == 0 && g.UnitId == Guid.Empty && g.FileId == 0, ct);
+            g.UserId == target.Id && g.LibraryId == libraryId && g.ItemId == 0 && g.UnitId == Guid.Empty && g.FileId == 0, ct);
         if (libraryGrant is not { Allowed: true, Revision: > 0 } || libraryGrant.ChangedBy != runtime.HistoricalAdminId) return null;
         var item = await db.MediaItems.IgnoreQueryFilters().AsNoTracking().SingleOrDefaultAsync(i => i.Id == itemId &&
             i.LibraryId == libraryId && i.WorkOrigin == MediaWorkOrigin.Standalone && i.DirectoryPath == null &&
@@ -239,7 +255,7 @@ internal sealed class StandaloneProviderTextReaderCapture(StandaloneProviderText
                     await db.Set<StandalonePosterObject>().AnyAsync(x => x.ItemId == itemId, ct)))) return null;
         var namespaceDigest = await Namespace(itemId, receipts, events, ct);
         if (namespaceDigest == null) return null;
-        var scope = new StandaloneProviderTextReaderScope(reader.Actor.Id, reader.Proof.ActorDigest,
+        var scope = new StandaloneProviderTextReaderScope(target.Id, ContentPlaybackGrantEndpoints.ActorDigest(target),
             library.Id, library.CreatedAt.ToUniversalTime(), library.UpdatedAt.ToUniversalTime(), item.Id,
             item.CreatedAt.ToUniversalTime(), item.Revision, verified.HistoryRevision, verified.TextHistoryDigest,
             verified.LastProviderOperationId, verified.LastProviderRequestId, verified.LastProviderResultItemRevision,
@@ -247,12 +263,10 @@ internal sealed class StandaloneProviderTextReaderCapture(StandaloneProviderText
             policy.Revision, Hash(policy), profile.Revision, Hash(profile), Hash(library.RootIdentity), library.RootVersion,
             root.ConfigurationDigest!, root.RuntimeDigest!, libraryGrant.Revision, libraryGrant.ChangedBy,
             libraryGrant.ChangedAt.ToUniversalTime());
-        if (!StandaloneProviderTextReaderEvidenceRules.ValidScope(scope) ||
-            (await ContentPlaybackGrantEndpoints.AuthenticatedAsync(http, db))?.Proof != reader.Proof ||
-            !Epoch(out var final) || final != live) return null;
+        if (!StandaloneProviderTextReaderEvidenceRules.ValidScope(scope)) return null;
         return new(scope, verified, library.CreatedBy,
             new(item.Id, library.Id, item.Revision, item.Title, item.Type, item.OriginalTitle, item.Year, item.Overview),
-            reader.Proof, live, namespaceDigest);
+            namespaceDigest);
     }
 
     // A private isolated review seam returns only scope evidence, never
