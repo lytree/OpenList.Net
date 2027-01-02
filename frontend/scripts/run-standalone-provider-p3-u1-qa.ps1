@@ -37,7 +37,7 @@ foreach($name in ($packages | Sort-Object)){
     $data=Get-Content -LiteralPath $json -Raw|ConvertFrom-Json
     $moduleTargets+=[pscustomobject]@{name=$name;source=$source;target=$target;version=$data.version;sha256=(Get-FileHash -LiteralPath $json -Algorithm SHA256).Hash}
 }
-$node=(Get-Command node -CommandType Application).Source
+$node=(Get-Command node -CommandType Application | Select-Object -First 1).Source
 if((& $node --version) -ne 'v24.13.0'){throw 'Node version mismatch'}
 $vitest=Join-Path (($moduleTargets|Where-Object name -eq 'vitest').target) 'vitest.mjs'
 $tsc=Join-Path (($moduleTargets|Where-Object name -eq 'typescript').target) 'lib\tsc.js'
