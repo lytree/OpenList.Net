@@ -1,5 +1,7 @@
 using System.Data;
 using System.Data.Common;
+using System.IO.Compression;
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
@@ -100,6 +102,51 @@ public sealed class StandaloneProviderConfigEpochTests
         });
     }
 
+    // A controlled historic schema inspection on the actual synthetic DB.
+    private static async Task<bool> Exists(OpenListDbContext db,bool pg,string name)
+    {
+        var conn=db.Database.GetDbConnection();var opened=conn.State!=ConnectionState.Open;
+        if(opened)await conn.OpenAsync();
+        try
+        {
+            await using var command=conn.CreateCommand();
+            command.CommandText=pg
+                ? "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=current_schema() AND table_name=@name;"
+                : "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=@name;";
+            var parameter=command.CreateParameter();parameter.ParameterName="@name";parameter.Value=name;command.Parameters.Add(parameter);
+            return Convert.ToInt64(await command.ExecuteScalarAsync())==1;
+        }
+        finally{if(opened)await conn.CloseAsync();}
+    }
+
+    // An archive-shaped negative fixture representing tables genuinely
+    // absent at the historic migration observed above. It is NOT an export
+    // from an older executable or an authorization to skip any current table.
+    private static byte[] WithoutLaterTables(byte[] current,string[] absent,string[] historicMigrations)
+    {
+        using var input=new ZipArchive(new MemoryStream(current,false),ZipArchiveMode.Read);
+        BackupManifest manifest;
+        using(var entry=input.GetEntry(FullBackupFormat.ManifestEntry)!.Open())
+            manifest=JsonSerializer.Deserialize<BackupManifest>(entry,BackupJson.Options)!;
+        var removed=manifest.Tables.Where(t=>absent.Contains(t.Name)).ToArray();
+        if(removed.Length!=absent.Length)throw new InvalidOperationException("Missing expected later table fixture.");
+        var omit=removed.Select(t=>t.Entry).ToHashSet(StringComparer.Ordinal);
+        manifest.Tables.RemoveAll(t=>absent.Contains(t.Name));manifest.Migrations=[..historicMigrations];
+        using var output=new MemoryStream();
+        using(var zip=new ZipArchive(output,ZipArchiveMode.Create,true))
+        {
+            foreach(var entry in input.Entries)
+            {
+                if(omit.Contains(entry.FullName))continue;
+                using var target=zip.CreateEntry(entry.FullName).Open();
+                if(entry.FullName==FullBackupFormat.ManifestEntry)
+                    target.Write(JsonSerializer.SerializeToUtf8Bytes(manifest,BackupJson.Options));
+                else{using var source=entry.Open();source.CopyTo(target);}
+            }
+        }
+        return output.ToArray();
+    }
+
     [Test]
     public async Task Actual_old_archive_shape_restore_preserves_local_epoch_and_accepted_failure_invalidates_scope_busy_does_not()
     {
@@ -112,32 +159,77 @@ public sealed class StandaloneProviderConfigEpochTests
             await DbInitializer.MigrateSchemaAsync(db,pg,default);
             db.Users.Add(new User{Username="synthetic-admin",PasswordHash="fixture-not-a-secret",CreatedAt=DateTimeOffset.UtcNow,UpdatedAt=DateTimeOffset.UtcNow});
             db.Settings.AddRange(Setting("site_title","before-epoch"),Setting("p2c_restore_fixture","synthetic-only"));await db.SaveChangesAsync();db.ChangeTracker.Clear();
-            byte[] oldArchive;string[] oldTables;
+            var historicMigrations=(await db.Database.GetAppliedMigrationsAsync()).ToArray();
+            await Assert.That(historicMigrations.Last()).IsEqualTo(Migration(db,Previous));
+            await Assert.That(historicMigrations.Contains(Migration(db,Epoch))).IsFalse();
+            await Assert.That(await Capture(db,gate)).IsNull();
+            await Assert.That(await Exists(db,pg,StandaloneProviderConfigEpochReader.TableName)).IsFalse();
+            string[] laterReaderTables=["x_standalone_text_reader_epoch","x_standalone_text_reader_events",
+                "x_standalone_poster_reader_epoch","x_standalone_poster_reader_events"];
+            foreach(var table in laterReaderTables)await Assert.That(await Exists(db,pg,table)).IsFalse();
+            await Assert.That(await SiteTitle(db)).IsEqualTo("before-epoch");
+
+            // Current backup intentionally requires every current modeled
+            // table. Migrate the same synthetic seed to latest, then export
+            // a compatible archive with pre-change settings and local raw
+            // config epoch excluded; never export using the current EF model
+            // against an older partial schema.
+            await db.Database.MigrateAsync();
+            await DbInitializer.MigrateSchemaAsync(db,pg,default);
+            await Assert.That(db.Database.HasPendingModelChanges()).IsFalse();
+            foreach(var table in laterReaderTables)await Assert.That(await Exists(db,pg,table)).IsTrue();
+            var epoch=await Required(db,gate);
+            byte[] compatibleArchive;string[] compatibleTables;
             var backup=new FullBackupService(db,config,gate);
             using(var stream=new MemoryStream())
             {
-                var manifest=await backup.ExportAsync(stream,null);oldArchive=stream.ToArray();oldTables=manifest.Tables.Select(t=>t.Name).Order().ToArray();
-                await Assert.That(oldTables.Contains(StandaloneProviderConfigEpochReader.TableName)).IsFalse();
+                var manifest=await backup.ExportAsync(stream,null);compatibleArchive=stream.ToArray();
+                compatibleTables=manifest.Tables.Select(t=>t.Name).Order().ToArray();
+                await Assert.That(compatibleTables.Contains(StandaloneProviderConfigEpochReader.TableName)).IsFalse();
+                foreach(var table in laterReaderTables)await Assert.That(compatibleTables.Contains(table)).IsTrue();
             }
-            await db.Database.MigrateAsync();var epoch=await Required(db,gate);
-            await Assert.That(BackupSchema.Included(db).Select(x=>x.Name).Order().SequenceEqual(oldTables)).IsTrue();
+            await Assert.That(BackupSchema.Included(db).Select(x=>x.Name).Order().SequenceEqual(compatibleTables)).IsTrue();
+
+            // The genuinely missing later tables remain a hard restore
+            // blocker. This shaped archive is a test fixture, not prior app output.
+            var incomplete=WithoutLaterTables(compatibleArchive,laterReaderTables,historicMigrations);
+            using(var stream=new MemoryStream(incomplete,false))
+            {
+                var preview=await backup.PreviewAsync(stream,null);
+                await Assert.That(preview.CanRestore).IsFalse();
+                foreach(var table in laterReaderTables)
+                    await Assert.That(preview.Checks.Any(c=>c.Code=="missing_table" && c.Message.Contains(table,StringComparison.Ordinal))).IsTrue();
+            }
+            var invalidInserted=0;
+            backup.BeforeRowInsertAsync=(_,_)=>{invalidInserted++;return Task.CompletedTask;};
+            try
+            {
+                using var stream=new MemoryStream(incomplete,false);
+                await Assert.ThrowsAsync<BackupException>(()=>backup.RestoreAsync(stream,null,null));
+                await Assert.That(invalidInserted).IsEqualTo(0);
+            }
+            finally{backup.BeforeRowInsertAsync=null;}
+            var rejected=await Required(db,gate);
+            await Assert.That(rejected.StoreGeneration==epoch.StoreGeneration&&rejected.Revision==epoch.Revision&&
+                rejected.RestoreGeneration!=epoch.RestoreGeneration&&await SiteTitle(db)=="before-epoch").IsTrue();
+            epoch=rejected;
             await db.Database.ExecuteSqlRawAsync("""UPDATE "x_settings" SET "Value"='after-epoch' WHERE "Key"='site_title';""");
             var changed=await Required(db,gate);await Assert.That(changed.Revision).IsEqualTo(epoch.Revision+1);
-            using(var stream=new MemoryStream(oldArchive,false)){var preview=await backup.PreviewAsync(stream,null);await Assert.That(preview.CanRestore).IsTrue();}
+            using(var stream=new MemoryStream(compatibleArchive,false)){var preview=await backup.PreviewAsync(stream,null);await Assert.That(preview.CanRestore).IsTrue();}
             using(var held=gate.EnterBackgroundOperation())
             {
-                bool busy=false;using var stream=new MemoryStream(oldArchive,false);
+                bool busy=false;using var stream=new MemoryStream(compatibleArchive,false);
                 try{await backup.RestoreAsync(stream,null,null);}catch(BackupException e)when(e.StatusCode==409){busy=true;}
                 await Assert.That(busy).IsTrue();await Assert.That(await Required(db,gate)).IsEqualTo(changed);
             }
-            using(var stream=new MemoryStream(oldArchive,false)){await backup.RestoreAsync(stream,null,null);}
+            using(var stream=new MemoryStream(compatibleArchive,false)){await backup.RestoreAsync(stream,null,null);}
             db.ChangeTracker.Clear();var restored=await Required(db,gate);
             await Assert.That(restored.StoreGeneration==changed.StoreGeneration&&restored.Revision==changed.Revision+4&&restored.RestoreGeneration!=changed.RestoreGeneration&&await SiteTitle(db)=="before-epoch").IsTrue();
             await db.Database.ExecuteSqlRawAsync("""UPDATE "x_settings" SET "Value"='after-success' WHERE "Key"='site_title';""");
             var current=await Required(db,gate);int insertedBeforeFailure=0;
             backup.BeforeRowInsertAsync=(table,n)=>
             {if(table=="x_settings"&&n==1){insertedBeforeFailure++;throw new InvalidOperationException("synthetic second insert fault");}return Task.CompletedTask;};
-            bool failed=false;using(var stream=new MemoryStream(oldArchive,false)){try{await backup.RestoreAsync(stream,null,null);}catch(Exception){failed=true;}}
+            bool failed=false;using(var stream=new MemoryStream(compatibleArchive,false)){try{await backup.RestoreAsync(stream,null,null);}catch(Exception){failed=true;}}
             await Assert.That(failed&&insertedBeforeFailure==1).IsTrue();db.ChangeTracker.Clear();var rolled=await Required(db,gate);
             await Assert.That(rolled.StoreGeneration==current.StoreGeneration&&rolled.Revision==current.Revision&&rolled.RestoreGeneration!=current.RestoreGeneration&&await SiteTitle(db)=="after-success").IsTrue();
             var fresh=await Required(db,Gate());await Assert.That(fresh.StoreGeneration==rolled.StoreGeneration&&fresh.Revision==rolled.Revision&&fresh.RestoreGeneration!=rolled.RestoreGeneration).IsTrue();

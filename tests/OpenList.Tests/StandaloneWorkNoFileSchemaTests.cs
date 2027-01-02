@@ -72,13 +72,36 @@ public sealed class StandaloneWorkNoFileSchemaTests
                 VALUES ({orphan},{ids.Library},0,'Synthetic directory',1,0,{"/synthetic/rehearsal/orphan-dir"},{at},{at},0,FALSE);
                 """);
             await Assert.That(await db.MediaItems.AnyAsync(i=>i.Id==orphan&&i.WorkOrigin==MediaWorkOrigin.Directory)).IsTrue();
-            // Guarded downgrade must fail before removing any guard or coercing NULL.
+            // No-file guard downgrade must fail before removing that guard or
+            // coercing NULL. Later empty additive migrations may already have
+            // legitimately completed their own Down steps before this refusal.
             bool downgradeRefused=false;
             try{await db.GetService<IMigrator>().MigrateAsync(old);}
             catch(DbException ex){downgradeRefused=ex is Microsoft.Data.Sqlite.SqliteException sqlite&&sqlite.SqliteErrorCode==19 || ex is Npgsql.PostgresException postgres&&postgres.MessageText.Contains("standalone works prevent downgrade",StringComparison.Ordinal);}
             await Assert.That(downgradeRefused).IsTrue();
+            var afterRefusal=(await db.Database.GetAppliedMigrationsAsync()).ToArray();
+            await Assert.That(afterRefusal.Any(m=>m.EndsWith("_StandaloneWorkNoFileGuard",StringComparison.Ordinal))).IsTrue();
             await MediaWorkOriginSchema.EnsureStandaloneShapeAsync(db,pg,adoptingLegacy:false,default);
             await Assert.That(await db.MediaItems.IgnoreQueryFilters().AnyAsync(i=>i.Id==standalone&&i.DirectoryPath==null)).IsTrue();
+            await Refuse(async()=>{
+                db.Add(new MediaFile{ItemId=standalone,Path="/synthetic/rehearsal/refused-down-never-attached.mp4",Size=0,CreatedAt=at});
+                await db.SaveChangesAsync();
+            });
+            await Assert.That(await db.MediaFiles.IgnoreQueryFilters().AnyAsync(f=>f.ItemId==standalone)).IsFalse();
+            // FullBackup uses the current EF model: reapply the empty later
+            // migrations in this synthetic fixture, never skip missing tables.
+            var allMigrations=db.Database.GetMigrations().ToArray();
+            Console.WriteLine("Actual applied migration count after guarded downgrade refusal: "+afterRefusal.Length+" / "+allMigrations.Length);
+            await db.Database.MigrateAsync();
+            await DbInitializer.MigrateSchemaAsync(db,pg,default);
+            await Assert.That((await db.Database.GetAppliedMigrationsAsync()).SequenceEqual(allMigrations)).IsTrue();
+            await Assert.That(db.Database.HasPendingModelChanges()).IsFalse();
+            await Assert.That(await db.MediaItems.CountAsync()).IsEqualTo(4);
+            await Assert.That(await db.MediaFiles.IgnoreQueryFilters().CountAsync()).IsEqualTo(3);
+            await Assert.That(await db.UserMediaStates.CountAsync()).IsEqualTo(2);
+            await Assert.That(await db.MediaWatchSessions.CountAsync()).IsEqualTo(1);
+            await Assert.That(await db.MediaItems.IgnoreQueryFilters().AnyAsync(i=>i.Id==standalone&&i.WorkOrigin==MediaWorkOrigin.Standalone&&i.DirectoryPath==null)).IsTrue();
+            await Assert.That(await db.MediaFiles.IgnoreQueryFilters().AnyAsync(f=>f.Id==orphanFile.Id&&f.ItemId==orphan)).IsTrue();
             db.Add(new User{Username="synthetic-standalone-admin",PasswordHash="synthetic",CreatedAt=at,UpdatedAt=at});
             db.Add(new MediaFile{ItemId=950003,Path="/synthetic/rehearsal/retained-orphan.mp4",Size=2,CreatedAt=at});
             await db.SaveChangesAsync();db.ChangeTracker.Clear();

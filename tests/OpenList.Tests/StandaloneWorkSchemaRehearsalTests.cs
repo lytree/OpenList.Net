@@ -57,13 +57,18 @@ public sealed class StandaloneWorkSchemaRehearsalTests
         var assembly=db.GetService<IMigrationsAssembly>();
         var prior=assembly.Migrations.Single(m=>m.Key.EndsWith("_DirectoryOnlyWorkOrigin",StringComparison.Ordinal));
         var oldSnapshot=assembly.CreateMigration(prior.Value,db.Database.ProviderName!).TargetModel;
+        var shape=assembly.Migrations.Single(m=>m.Key.EndsWith("_StandaloneWorkPathShape",StringComparison.Ordinal));
+        var shapeSnapshot=assembly.CreateMigration(shape.Value,db.Database.ProviderName!).TargetModel;
         var latestSnapshot=assembly.ModelSnapshot??throw new InvalidOperationException("provider snapshot missing");
         var initialize=db.GetService<IModelRuntimeInitializer>();
         var oldModel=initialize.Initialize(oldSnapshot,designTime:true);
-        var target=initialize.Initialize(latestSnapshot.Model,designTime:true);
+        // Do not mix later additive reader/ledger/schema changes into the
+        // exact historic directory→nullable path rehearsal.
+        var target=initialize.Initialize(shapeSnapshot,designTime:true);
+        var latest=initialize.Initialize(latestSnapshot.Model,designTime:true);
         var modelDiffer=db.GetService<IMigrationsModelDiffer>();
         var actual=db.GetService<IDesignTimeModel>().Model;
-        var baseline=modelDiffer.GetDifferences(target.GetRelationalModel(),actual.GetRelationalModel());
+        var baseline=modelDiffer.GetDifferences(latest.GetRelationalModel(),actual.GetRelationalModel());
         if(baseline.Count!=0)throw new InvalidOperationException("exact current snapshot differs from runtime: "+string.Join(",",baseline.Select(o=>o.GetType().Name)));
         var ops=modelDiffer.GetDifferences(oldModel.GetRelationalModel(),target.GetRelationalModel());
         if(ops.Count!=3 || ops.OfType<DropCheckConstraintOperation>().SingleOrDefault() is not

@@ -313,16 +313,32 @@ public class MediaManagementMigrationApiTests
                 .Select(method => (Path: "/" + (route.RoutePattern.RawText ?? "").TrimStart('/'), Method: method, Route: route)))
             .ToArray();
         var canonical = endpoints.Where(e => e.Path.StartsWith("/api/media/manage/", StringComparison.Ordinal)).ToArray();
-        // 226 administrator routes (including eight isolated standalone work actions and three isolated standalone metadata grant actions); other route groups retained. Previously 215 administrator routes (including 36 gated resource graph/intake, 11 primary metadata endpoints and 3 reader grant actions); optional protocol registration adds two deliberately account-scoped pairing actions. Runtime protected playback gates stay disabled.
+        // 229 administrator routes: the previous 226 plus exactly three
+        // independently gated standalone administrator poster-read actions.
+        // Optional Jellyfin pairing still adds two account-scoped actions;
+        // no standalone reader/B2/provider production route is inherited.
         const string pairing = "/api/media/manage/client/jellyfin/protected/pair/";
         var consumerPairing = canonical.Where(e => e.Path.StartsWith(pairing, StringComparison.Ordinal)).ToArray();
-        await Assert.That(canonical.Length).IsEqualTo(jellyfinRegistered ? 228 : 226);
+        await Assert.That(canonical.Length).IsEqualTo(jellyfinRegistered ? 231 : 229);
         await Assert.That(consumerPairing.Length).IsEqualTo(jellyfinRegistered ? 2 : 0);
         const string standalone="/api/media/manage/standalone-works";
         var standaloneRoutes=canonical.Where(e=>e.Path.StartsWith(standalone+"/",StringComparison.Ordinal)).ToArray();
-        await Assert.That(standaloneRoutes.Length).IsEqualTo(8);
+        await Assert.That(standaloneRoutes.Length).IsEqualTo(11);
         foreach(var (path,method) in new[]{("/capability","GET"),("/libraries","GET"),("/libraries/{libraryId:long}","GET"),("/libraries/{libraryId:long}/preview","POST"),("/libraries/{libraryId:long}/confirm","POST"),("/libraries/{libraryId:long}/works/{itemId:long}/metadata/preview","POST"),("/libraries/{libraryId:long}/works/{itemId:long}/metadata/confirm","POST"),("/libraries/{libraryId:long}/works/{itemId:long}/metadata/history","GET")})
             await Assert.That(standaloneRoutes.Count(e=>e.Path==standalone+path&&e.Method==method)).IsEqualTo(1);
+        var posterRoutes=standaloneRoutes.Where(e=>e.Path.StartsWith(standalone+"/poster-read/",StringComparison.Ordinal) ||
+            e.Path.Contains("/metadata/poster-read/",StringComparison.Ordinal)).ToArray();
+        await Assert.That(posterRoutes.Length).IsEqualTo(3);
+        foreach(var (path,method) in new[]{("/poster-read/capability","GET"),
+            ("/libraries/{libraryId:long}/works/{itemId:long}/metadata/poster-read/prepare","POST"),
+            ("/libraries/{libraryId:long}/works/{itemId:long}/metadata/poster-read/confirm","POST")})
+        {
+            var exact=posterRoutes.Where(e=>e.Path==standalone+path&&e.Method==method).ToArray();
+            await Assert.That(exact.Length).IsEqualTo(1);
+            await Assert.That(exact[0].Route.Metadata.GetMetadata<Microsoft.AspNetCore.Cors.DisableCorsAttribute>()).IsNotNull();
+            await Assert.That(exact[0].Route.Metadata.GetMetadata<IAllowAnonymous>()).IsNull();
+            await Assert.That(exact[0].Route.Metadata.GetOrderedMetadata<IAuthorizeData>().Any(a=>a.Policy=="admin")).IsTrue();
+        }
         const string standaloneMetadata="/api/media/manage/standalone-metadata";
         var metadataRoutes=canonical.Where(e=>e.Path.StartsWith(standaloneMetadata+"/",StringComparison.Ordinal)).ToArray();
         await Assert.That(metadataRoutes.Length).IsEqualTo(3);
