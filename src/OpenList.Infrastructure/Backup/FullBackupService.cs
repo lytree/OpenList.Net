@@ -424,6 +424,7 @@ public sealed class FullBackupService
             var renameExecutionGuard = await RenameExecutionRestoreGuard.CaptureAsync(_db, ct);
             var resourceGraphGuard = await ResourceGraphRestoreGuard.CaptureAsync(_db, ct);
             var primaryMetadataGuard = await PrimaryMetadataRestoreGuard.CaptureAsync(_db, ct);
+            var standaloneProviderGuard = await StandaloneProviderRestoreGuard.CaptureAsync(_db, ct);
             var graphAclGuard = await MediaGraphConsumerRestoreGuard.CaptureAsync(_db,ct);
             var publicationRestoreTime = _time.GetUtcNow();
 
@@ -475,6 +476,7 @@ public sealed class FullBackupService
             if (await renameExecutionGuard.VerifyCompletedAsync(_db, ct))
                 warnings.Add("Restored rename execution quarantine remains disabled; manual review is required. No execution is resumed.");
             await resourceGraphGuard.VerifyAsync(_db, ct);
+            await standaloneProviderGuard.VerifyAsync(_db, ct);
             if (await primaryMetadataGuard.VerifyAndDeactivateAsync(_db, publicationRestoreTime, ct))
                 warnings.Add("Restored metadata synchronization targets and unstarted operations require explicit review; unknown attempts remain quarantined.");
             if(await graphAclGuard.VerifyAndDisableAsync(_db,publicationRestoreTime,ct))

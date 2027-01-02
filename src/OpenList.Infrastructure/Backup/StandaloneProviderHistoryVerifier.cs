@@ -88,6 +88,96 @@ internal static class StandaloneProviderHistoryVerifier
         return true;
     }
 
+    private sealed record ManualPrefix(Work Prior, Dictionary<string, string> Owners, HashSet<Guid> Seen,
+        List<string> Proofs, Dictionary<Guid, ResourceGraphReceipt> ReceiptMap);
+
+    private static ManualPrefix? VerifyManualPrefix(MediaItem item, IReadOnlyList<WorkMetadataRevision> history,
+        IReadOnlyList<ResourceGraphReceipt> receipts)
+    {
+        // Creation and old manual fingerprints contain historical scope not
+        // retained in full. Their exact stored hashes form the prefix; they
+        // cannot be independently re-created or resist a whole-DB writer.
+        var creations = receipts.Select(r => (Row: r, Envelope: Read<Envelope<Work>>(r.ResultJson)))
+            .Where(x => Bound(x.Envelope, Create, item.LibraryId)).ToArray();
+        if (creations.Length != 1) return null;
+        var creation = creations[0];
+        var prior = creation.Envelope!.Result;
+        if (prior.ItemId != item.Id || prior.LibraryId != item.LibraryId || prior.Revision != 1 || !Normalized(prior)) return null;
+        var owners = new Dictionary<string, string>(StringComparer.Ordinal) { ["title"] = MediaFieldOwners.Manual };
+        if (prior.OriginalTitle != null) owners["original_title"] = MediaFieldOwners.Manual;
+        if (prior.Year != null) owners["year"] = MediaFieldOwners.Manual;
+        if (prior.Overview != null) owners["overview"] = MediaFieldOwners.Manual;
+        var seen = new HashSet<Guid> { creation.Row.RequestId };
+        var proofs = new List<string> { Digest(new { creation.Row.RequestId, creation.Row.Fingerprint, creation.Row.ResultJson }) };
+        var receiptMap = receipts.ToDictionary(r => r.RequestId);
+
+        foreach (var row in history.OrderBy(r => r.Revision))
+        {
+            if (row.Revision != prior.Revision || row.Provider != MediaFieldOwners.Manual ||
+                row.ExternalId is not { } external || !external.StartsWith(Manual + ":", StringComparison.Ordinal) ||
+                !Guid.TryParseExact(external[(Manual.Length + 1)..], "N", out var id) || !seen.Add(id) ||
+                !receiptMap.TryGetValue(id, out var receipt)) return null;
+            var snapshot = Read<ManualSnapshot>(row.MetadataJson);
+            var envelope = Read<Envelope<ManualReceipt>>(receipt.ResultJson);
+            if (!Bound(envelope, Manual, item.Id) || snapshot == null || snapshot.Kind != Manual ||
+                snapshot.PriorItemRevision != prior.Revision || !Next(prior, snapshot.Work)) return null;
+            var result = envelope!.Result;
+            if (result.ItemId != item.Id || result.LibraryId != item.LibraryId || result.ItemRevision != snapshot.Work.Revision ||
+                result.HistoryRevision != row.Revision || result.OwnershipRevision != row.AuthorityRevision ||
+                result.PolicyRevision != row.PolicyRevision || result.MembershipRevision <= 0 ||
+                !IsDigest(result.LibraryDigest) || !IsDigest(result.PolicyDigest) || result.SnapshotDigest != Digest(row.MetadataJson)) return null;
+            var next = snapshot.Work;
+            if (prior.Title != next.Title) owners["title"] = MediaFieldOwners.Manual;
+            if (prior.OriginalTitle != next.OriginalTitle) owners["original_title"] = MediaFieldOwners.Manual;
+            if (prior.Year != next.Year) owners["year"] = MediaFieldOwners.Manual;
+            if (prior.Overview != next.Overview) owners["overview"] = MediaFieldOwners.Manual;
+            if (snapshot.FieldOwnersJson != MediaFieldOwners.Serialize(owners)) return null;
+            proofs.Add(Digest(new { row.Revision, row.AuthorityRevision, row.PolicyRevision, row.ExternalId,
+                row.MetadataJson, row.CreatedAt, receipt.Fingerprint, receipt.ResultJson }));
+            prior = next;
+        }
+
+        return new(prior, owners, seen, proofs, receiptMap);
+    }
+
+    // Recovery-only shape evidence. No successful provider application or
+    // provider field is permitted in a quarantined all-manual chain.
+    internal static bool VerifyQuarantined(MediaItem item, long actor, IReadOnlyList<WorkMetadataRevision> history,
+        IReadOnlyList<ResourceGraphReceipt> receipts, IReadOnlyList<StandaloneProviderTextEvent> events)
+    {
+        if (actor <= 0 || item.Id <= 0 || item.LibraryId <= 0 || item.Revision is < 1 or > Limit + 1 ||
+            item.WorkOrigin != MediaWorkOrigin.Standalone || item.DirectoryPath != null || item.Status != MediaItemStatus.Ignored ||
+            item.Folded || item.SourceRootDraftId != null || item.SourceRootIdentity != null || item.SourceRootVersion != null ||
+            item.SourceRootGeneration != null || item.MetadataProvider != null || item.TmdbId != null || item.Code != null ||
+            item.PosterPath != null || item.BackdropPath != null || !Utc(item.UpdatedAt) ||
+            history.Count != item.Revision - 1 || receipts.Count != item.Revision || events.Count == 0 ||
+            history.Any(r => r.ItemId != item.Id || r.LibraryId != item.LibraryId || r.AuthorityRevision <= 0 ||
+                r.PolicyRevision < 0 || !Utc(r.CreatedAt)) ||
+            receipts.Any(r => r.ActorId != actor || r.RequestId == Guid.Empty || !IsDigest(r.Fingerprint) || !Utc(r.RecordedAt)) ||
+            receipts.Select(r => r.RequestId).Distinct().Count() != receipts.Count ||
+            events.Any(e => e.ActorId != actor || e.LibraryId != item.LibraryId || e.ItemId != item.Id ||
+                !StandaloneProviderTextEventRules.Valid(e) || e.ExpectedItemRevision > item.Revision)) return false;
+        try
+        {
+            var prefix = VerifyManualPrefix(item, history, receipts);
+            if (prefix == null || prefix.Seen.Count != receipts.Count) return false;
+            var pending = 0;
+            var requestIds = new HashSet<Guid>();
+            foreach (var group in events.GroupBy(e => e.OperationId))
+            {
+                var pair = group.OrderBy(e => e.Phase).ToArray();
+                if (pair.Length is < 1 or > 2 || pair[0].Phase != 1 ||
+                    !requestIds.Add(pair[0].RequestId) || prefix.Seen.Contains(pair[0].RequestId)) return false;
+                if (pair.Length == 1) pending++;
+                else if (!StandaloneProviderTextEventRules.MatchingTerminal(pair[0], pair[1]) || pair[1].Status == "applied") return false;
+            }
+            var current = new Work(item.Id, item.LibraryId, item.Revision, item.Title, item.Type,
+                item.OriginalTitle, item.Year, item.Overview, item.CreatedAt);
+            return pending <= 1 && prefix.Prior == current && prefix.Prior.CreatedAt.EqualsExact(current.CreatedAt) &&
+                item.FieldOwnersJson == MediaFieldOwners.Serialize(prefix.Owners);
+        }
+        catch (JsonException) { return false; }
+    }
     internal static bool VerifyFirstApplication(MediaItem item, long actor, IReadOnlyList<WorkMetadataRevision> history,
         IReadOnlyList<ResourceGraphReceipt> receipts, IReadOnlyList<StandaloneProviderTextEvent> events)
     {
@@ -105,49 +195,10 @@ internal static class StandaloneProviderHistoryVerifier
                 !StandaloneProviderTextEventRules.Valid(e))) return false;
         try
         {
-            // Creation and old manual fingerprints contain historical scope not
-            // retained in full. Their exact stored hashes form the prefix; they
-            // cannot be independently re-created or resist a whole-DB writer.
-            var creations = receipts.Select(r => (Row: r, Envelope: Read<Envelope<Work>>(r.ResultJson)))
-                .Where(x => Bound(x.Envelope, Create, item.LibraryId)).ToArray();
-            if (creations.Length != 1) return false;
-            var creation = creations[0];
-            var prior = creation.Envelope!.Result;
-            if (prior.ItemId != item.Id || prior.LibraryId != item.LibraryId || prior.Revision != 1 || !Normalized(prior)) return false;
-            var owners = new Dictionary<string, string>(StringComparer.Ordinal) { ["title"] = MediaFieldOwners.Manual };
-            if (prior.OriginalTitle != null) owners["original_title"] = MediaFieldOwners.Manual;
-            if (prior.Year != null) owners["year"] = MediaFieldOwners.Manual;
-            if (prior.Overview != null) owners["overview"] = MediaFieldOwners.Manual;
-            var seen = new HashSet<Guid> { creation.Row.RequestId };
-            var proofs = new List<string> { Digest(new { creation.Row.RequestId, creation.Row.Fingerprint, creation.Row.ResultJson }) };
-            var receiptMap = receipts.ToDictionary(r => r.RequestId);
             var sorted = history.OrderBy(r => r.Revision).ToArray();
-            foreach (var row in sorted[..^1])
-            {
-                if (row.Revision != prior.Revision || row.Provider != MediaFieldOwners.Manual ||
-                    row.ExternalId is not { } external || !external.StartsWith(Manual + ":", StringComparison.Ordinal) ||
-                    !Guid.TryParseExact(external[(Manual.Length + 1)..], "N", out var id) || !seen.Add(id) ||
-                    !receiptMap.TryGetValue(id, out var receipt)) return false;
-                var snapshot = Read<ManualSnapshot>(row.MetadataJson);
-                var envelope = Read<Envelope<ManualReceipt>>(receipt.ResultJson);
-                if (!Bound(envelope, Manual, item.Id) || snapshot == null || snapshot.Kind != Manual ||
-                    snapshot.PriorItemRevision != prior.Revision || !Next(prior, snapshot.Work)) return false;
-                var result = envelope!.Result;
-                if (result.ItemId != item.Id || result.LibraryId != item.LibraryId || result.ItemRevision != snapshot.Work.Revision ||
-                    result.HistoryRevision != row.Revision || result.OwnershipRevision != row.AuthorityRevision ||
-                    result.PolicyRevision != row.PolicyRevision || result.MembershipRevision <= 0 ||
-                    !IsDigest(result.LibraryDigest) || !IsDigest(result.PolicyDigest) || result.SnapshotDigest != Digest(row.MetadataJson)) return false;
-                var next = snapshot.Work;
-                if (prior.Title != next.Title) owners["title"] = MediaFieldOwners.Manual;
-                if (prior.OriginalTitle != next.OriginalTitle) owners["original_title"] = MediaFieldOwners.Manual;
-                if (prior.Year != next.Year) owners["year"] = MediaFieldOwners.Manual;
-                if (prior.Overview != next.Overview) owners["overview"] = MediaFieldOwners.Manual;
-                if (snapshot.FieldOwnersJson != MediaFieldOwners.Serialize(owners)) return false;
-                proofs.Add(Digest(new { row.Revision, row.AuthorityRevision, row.PolicyRevision, row.ExternalId,
-                    row.MetadataJson, row.CreatedAt, receipt.Fingerprint, receipt.ResultJson }));
-                prior = next;
-            }
-
+            var prefix = VerifyManualPrefix(item, sorted[..^1], receipts);
+            if (prefix == null) return false;
+            var (prior, owners, seen, proofs, receiptMap) = prefix;
             var last = sorted[^1];
             var provider = Read<ProviderSnapshot>(last.MetadataJson);
             var priorHistory = Digest(proofs);

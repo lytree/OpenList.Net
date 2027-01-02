@@ -562,8 +562,86 @@ public sealed class StandaloneProviderAuthorityCaptureTests
         await Assert.That(await pipeline.ConfirmAndApplyIsolatedAsync(plan!, requestId, ["overview"], journal, writer)).IsNull();
         await Assert.That(fake.Details).IsEqualTo(2);
         await Assert.That(await db.Set<WorkMetadataRevision>().CountAsync(r => r.ItemId == ids.Item)).IsEqualTo(2);
+        await VerifyAppliedRestoreAsync(db, services, ids.Item, readerId, item, events);
+        await Denied(reader, detail, 404);
     }
 
+    // The database is already proven synthetic by BeforeHost/VerifyHostAsync.
+    // Generate real manifest-valid full archives from that sandbox only, then
+    // restore the original rows before attempting the rejected restore.
+    private static FullBackupService Backup(OpenListDbContext db, IServiceProvider services) =>
+        new(db, services.GetRequiredService<OpenList.Core.Configuration.DatabaseConfig>(),
+            services.GetRequiredService<BackupMaintenanceGate>(), services.GetRequiredService<TimeProvider>());
+
+    private static async Task<byte[]> ExportBackupAsync(FullBackupService backup)
+    {
+        using var output = new MemoryStream();
+        await backup.ExportAsync(output, null);
+        return output.ToArray();
+    }
+
+    private static async Task VerifyAppliedRestoreAsync(OpenListDbContext db, IServiceProvider services, long itemId,
+        long readerId, MediaItem original, IReadOnlyList<StandaloneProviderTextEvent> ledger)
+    {
+        var backup = Backup(db, services);
+        var good = await ExportBackupAsync(backup);
+        var query = db.MediaItems.IgnoreQueryFilters().Where(x => x.Id == itemId);
+        var beforeGrants = await db.Set<MediaGraphConsumerGrant>().AsNoTracking().Where(g => g.UserId == readerId).OrderBy(g => g.ItemId).ToListAsync();
+        async Task RejectAsync(Func<Task> change, Func<Task> undo)
+        {
+            byte[] bad;
+            await change();
+            try { bad = await ExportBackupAsync(backup); }
+            finally { await undo(); db.ChangeTracker.Clear(); }
+            using var input = new MemoryStream(bad, writable: false);
+            var inserted = false;
+            backup.BeforeRowInsertAsync = (_, _) => { inserted = true; return Task.CompletedTask; };
+            try
+            {
+                var error = await Assert.ThrowsAsync<BackupException>(() => backup.RestoreAsync(input, null, null));
+                await Assert.That(error.StatusCode).IsEqualTo(409);
+                await Assert.That(error.Message.Contains("Standalone provider history restore refused", StringComparison.Ordinal)).IsTrue();
+                await Assert.That(inserted).IsTrue();
+            }
+            finally { backup.BeforeRowInsertAsync = null; }
+            await Assert.That(await query.AsNoTracking().AnyAsync(i => i.Revision == original.Revision &&
+                i.Title == original.Title && i.Overview == original.Overview && i.FieldOwnersJson == original.FieldOwnersJson)).IsTrue();
+            await Assert.That(await db.Set<StandaloneProviderTextEvent>().CountAsync(e => e.ItemId == itemId)).IsEqualTo(2);
+            await Assert.That(await db.Set<WorkMetadataAsset>().AnyAsync(a => a.ItemId == itemId)).IsFalse();
+            var currentGrants = await db.Set<MediaGraphConsumerGrant>().AsNoTracking().Where(g => g.UserId == readerId).OrderBy(g => g.ItemId).ToListAsync();
+            await Assert.That(currentGrants.Select(g => (g.ItemId, g.Revision, g.Allowed))
+                .SequenceEqual(beforeGrants.Select(g => (g.ItemId, g.Revision, g.Allowed)))).IsTrue();
+        }
+        await RejectAsync(async () => { await query.ExecuteUpdateAsync(q => q.SetProperty(i => i.Overview, "Synthetic archive change")); },
+            async () => { await query.ExecuteUpdateAsync(q => q.SetProperty(i => i.Overview, original.Overview)); });
+        await RejectAsync(async () => { await query.ExecuteUpdateAsync(q => q.SetProperty(i => i.FieldOwnersJson, "{}")); },
+            async () => { await query.ExecuteUpdateAsync(q => q.SetProperty(i => i.FieldOwnersJson, original.FieldOwnersJson)); });
+        await RejectAsync(async () => { await query.ExecuteUpdateAsync(q => q.SetProperty(i => i.Revision, original.Revision - 1)); },
+            async () => { await query.ExecuteUpdateAsync(q => q.SetProperty(i => i.Revision, original.Revision)); });
+        var terminal = ledger.Single(e => e.Phase == 2);
+        await RejectAsync(async () => { await db.Set<StandaloneProviderTextEvent>().Where(e => e.OperationId == terminal.OperationId && e.Phase == 2).ExecuteDeleteAsync(); },
+            async () => { db.Add(terminal); await db.SaveChangesAsync(); });
+        // No actual image or source: deliberately invalid synthetic bytes with
+        // matching digest test whether an added asset row is rejected by shape.
+        byte[] bytes = [1, 2, 3];
+        var asset = new WorkMetadataAsset { ItemId = itemId, Revision = original.Revision - 1,
+            Kind = "poster", Source = "synthetic", ContentType = "application/octet-stream", Bytes = bytes,
+            Digest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)) };
+        await RejectAsync(async () => { db.Add(asset); await db.SaveChangesAsync(); db.ChangeTracker.Clear(); },
+            async () => { await db.Set<WorkMetadataAsset>().Where(a => a.ItemId == itemId).ExecuteDeleteAsync(); });
+
+        using var goodInput = new MemoryStream(good, writable: false);
+        var result = await backup.RestoreAsync(goodInput, null, null);
+        await Assert.That(result.RestoredRows).IsGreaterThan(0);
+        await Assert.That(await query.AsNoTracking().AnyAsync(i => i.Revision == original.Revision &&
+            i.Overview == original.Overview && i.FieldOwnersJson == original.FieldOwnersJson)).IsTrue();
+        var grants = await db.Set<MediaGraphConsumerGrant>().AsNoTracking().Where(g => g.UserId == readerId).OrderBy(g => g.ItemId).ToListAsync();
+        await Assert.That(grants.Count).IsEqualTo(beforeGrants.Count);
+        await Assert.That(grants.Select(g => (g.ItemId, g.Revision, g.Allowed))
+            .SequenceEqual(beforeGrants.Select(g => (g.ItemId, g.Revision + (g.Allowed ? 1 : 0), false)))).IsTrue();
+        await Assert.That(await db.Set<StandaloneProviderTextEvent>().CountAsync(e => e.ItemId == itemId)).IsEqualTo(2);
+        await Assert.That(await db.Set<WorkMetadataAsset>().AnyAsync(a => a.ItemId == itemId)).IsFalse();
+    }
     private sealed class FailAfterAppliedSave : SaveChangesInterceptor
     {
         private bool armed;
@@ -684,5 +762,14 @@ public sealed class StandaloneProviderAuthorityCaptureTests
         var item = await db.MediaItems.IgnoreQueryFilters().AsNoTracking().SingleAsync(i => i.Id == ids.Item);
         await Assert.That(item.Revision).IsEqualTo(2L);
         await Assert.That(item.Overview).IsNull();
+        // A2.2b1 only preserves valid quarantine; no terminal is appended yet.
+        var backup = Backup(db, services);
+        using var input = new MemoryStream(await ExportBackupAsync(backup), writable: false);
+        await Assert.That((await backup.RestoreAsync(input, null, null)).RestoredRows).IsGreaterThan(0);
+        var saved = await db.Set<StandaloneProviderTextEvent>().AsNoTracking().SingleAsync(e => e.OperationId == pending.OperationId);
+        await Assert.That(saved.Phase == 1 && saved.Status == "pending" && saved.ScopeDigest == pending.ScopeDigest &&
+            saved.RecordedAt.EqualsExact(pending.RecordedAt)).IsTrue();
+        await Assert.That(await db.Set<ResourceGraphReceipt>().AnyAsync(r => r.RequestId == requestId)).IsFalse();
+        await Assert.That(await db.Set<WorkMetadataRevision>().CountAsync(r => r.ItemId == ids.Item)).IsEqualTo(1);
     }
 }
