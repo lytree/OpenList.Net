@@ -9,3 +9,10 @@
 - 精确甲方独立临时环境process-only清除36；own PID0、自然exit0，9SQLite/1临时JWT/1空锁共11文件/10,293,280B已清理，保日志未读临时JWT。未记录单独Kestrel端口。
 - Evidence 13日志ZIP 9,044B SHA256 B1E7B6E6EF3D64D01D2BA9976D4659CB9A4E4C2F73B89ECA0AB72A9AD07062F3，Library libfile_fde3_f-d85dd72377bc819192c4eb25d6d5bb45_3ff19058bffc8191853cb2dd5fdfac3b。
 - PG8仅静态launcher，相同7实际程序集及SQLite build/run SHA、逐例fresh independent PGDATA/limited role/actual empty/high loopback、精确闭停；等待独占授权。后续与B2已验schema进行综合命名空间独立验收，不能提前开启图片读。
+
+## 实证 PostgreSQL
+
+- 同源码 3bba5be89a93e6eef033c3aa2575ff329c4c9375 / docs+launcher b5456f7275839867600884a1e487e5bf67691e3b、相同7实际assembly SHA，未经重编。实际 portable PG17.12（原archive SHA256 A8CC32B7B87F849FE02F53A07A08F5F3FEA1941BD607D347F1454E0502806A08），8新具名全部真实通过，0 failed/skipped，各TUnit真实exit0。
+- 每例fresh独立PGDATA/limited独立role/实际空库和high loopback；reader JWT/current ACL/first-anchor、held lease/异常取消、actual revoke、admin target独立复核、target权限变化、C epoch/现graph namespace、mixed manual和second无first anchor全部真实。无实际B2 schema交叉namespace/图片正文/真实provider开启。
+- 8专属高位58414/56117/61154/56271/49769/54690/52793/50553均逐例refused，自有PGDATA/temp清理、最终own PID0/既知owned监听0；106脱敏日志ZIP 33,183B SHA256 CC837AB3834CB45C98A2498AE2C5205920DAD212F6A8C18C62E596520730AFAD，Library libfile_fde3_f-07085b4f641c8191b0809ea658c62f9b_3ff19058bffc8191853cb2dd5fdfac3b。
+- 双库17/17（SQLite9含旧d1b guard、PG8新）。新综合base后独立C/B2 own ID双向冲突测试与B2独立授权/撤销/restore/body另审，不能将held proof作为独立B2权限。
