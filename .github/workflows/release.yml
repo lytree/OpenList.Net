@@ -68,43 +68,31 @@ jobs:
         env:
           GITHUB_REF: refs/tags/${{ env.RELEASE_TAG }}
 
-  # Gate: never publish a tag whose commit does not build or pass tests.
-  build-test:
+  # Reusable shard matrix; independent runners, one test worker in each.
+  test-shards:
     needs: resolve-version
+    permissions:
+      contents: read
+    uses: ./.github/workflows/test-shards.yml
+    with:
+      sha: ${{ needs.resolve-version.outputs.sha }}
+      semver: ${{ needs.resolve-version.outputs.semver }}
+      assembly_ver: ${{ needs.resolve-version.outputs.assemblyVer }}
+      file_ver: ${{ needs.resolve-version.outputs.fileVer }}
+      info_ver: ${{ needs.resolve-version.outputs.infoVer }}
+      require_changelog: true
+
+  # Retain the existing check/job ID as an explicit fail-closed gate.
+  build-test:
+    if: always()
+    needs: test-shards
     runs-on: ubuntu-latest
+    permissions: {}
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ env.RELEASE_REF }}
-      # 规则：每个版本必须在 CHANGELOG.md 顶部有对应中文修改说明（见 AGENTS.md）。
-      # 缺失时在打包前直接失败，避免发出没有说明的版本。
-      - name: Check CHANGELOG entry for this release
-        run: node scripts/release-notes.mjs extract "${{ needs.resolve-version.outputs.semver }}" > /dev/null
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: '10.0.x'
-      - name: Restore
-        run: dotnet restore OpenList.slnx
-      - name: Build
-        run: |
-          dotnet build OpenList.slnx -c "$CONFIGURATION" --no-restore \
-            -p:Version="${{ needs.resolve-version.outputs.semver }}" \
-            -p:AssemblyVersion="${{ needs.resolve-version.outputs.assemblyVer }}" \
-            -p:FileVersion="${{ needs.resolve-version.outputs.fileVer }}" \
-            -p:InformationalVersion="${{ needs.resolve-version.outputs.infoVer }}" \
-            -p:SourceRevisionId="${{ needs.resolve-version.outputs.sha }}"
-      - name: Test
-        # MTP mode (opt-in via global.json) — `--logger` is a VSTest option and is
-        # rejected here; TRX output comes from `--report-trx` instead.
-        run: dotnet test --solution OpenList.slnx -c "$CONFIGURATION" --no-build --report-trx
-      - name: Upload test results
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: test-results
-          path: '**/TestResults/*.trx'
-          if-no-files-found: ignore
-          retention-days: 7
+      - name: Require exhaustive backend and frontend acceptance
+        env:
+          SHARDS_RESULT: ${{ needs.test-shards.result }}
+        run: test "$SHARDS_RESULT" = success
 
   # 8 server bundles + 6 desktop bundles (matrix lives in the
   # reusable workflow, shared with ci.yml).
@@ -112,7 +100,7 @@ jobs:
     needs: [resolve-version, build-test]
     uses: ./.github/workflows/build-bundles.yml
     with:
-      ref: ${{ github.event.inputs.tag || github.ref }}
+      ref: ${{ needs.resolve-version.outputs.sha }}
       semver: ${{ needs.resolve-version.outputs.semver }}
       assembly-ver: ${{ needs.resolve-version.outputs.assemblyVer }}
       file-ver: ${{ needs.resolve-version.outputs.fileVer }}
@@ -128,7 +116,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ env.RELEASE_REF }}
+          ref: ${{ needs.resolve-version.outputs.sha }}
 
       - name: Download all binary artifacts
         uses: actions/download-artifact@v4
@@ -180,7 +168,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ env.RELEASE_REF }}
+          ref: ${{ needs.resolve-version.outputs.sha }}
           fetch-depth: 0
       - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3

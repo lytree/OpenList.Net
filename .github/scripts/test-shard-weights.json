@@ -1,0 +1,711 @@
+{
+  "schemaVersion": 1,
+  "sourceCommit": "f503d96ec7eb65ce74e19a888c0a5f17a3f60496",
+  "defaultMsPerTest": 1000,
+  "classes": {
+    "OpenList.Tests.AliyundriveOpenApiTests": {
+      "count": 21,
+      "durationMs": 2283
+    },
+    "OpenList.Tests.AliyundriveOpenDriverTests": {
+      "count": 14,
+      "durationMs": 658
+    },
+    "OpenList.Tests.AppConfigurationValidationTests": {
+      "count": 5,
+      "durationMs": 4
+    },
+    "OpenList.Tests.ArchiveEncodingSettingTests": {
+      "count": 2,
+      "durationMs": 13342
+    },
+    "OpenList.Tests.ArchiveEntryStreamTests": {
+      "count": 3,
+      "durationMs": 101
+    },
+    "OpenList.Tests.AuthEndpointsTests": {
+      "count": 16,
+      "durationMs": 78685
+    },
+    "OpenList.Tests.BackupScheduleTests": {
+      "count": 12,
+      "durationMs": 19248
+    },
+    "OpenList.Tests.BencodeAndTorrentTests": {
+      "count": 8,
+      "durationMs": 17
+    },
+    "OpenList.Tests.BuildInfoTests": {
+      "count": 6,
+      "durationMs": 4
+    },
+    "OpenList.Tests.CallbackConcurrencyTests": {
+      "count": 16,
+      "durationMs": 383
+    },
+    "OpenList.Tests.CloudDriverInfraTests": {
+      "count": 26,
+      "durationMs": 738
+    },
+    "OpenList.Tests.ContentPlaybackGrantStoreTests": {
+      "count": 6,
+      "durationMs": 30
+    },
+    "OpenList.Tests.ContentPublicationLifecycleTests": {
+      "count": 2,
+      "durationMs": 5
+    },
+    "OpenList.Tests.CrossProtocolAccessTests": {
+      "count": 5,
+      "durationMs": 20048
+    },
+    "OpenList.Tests.DirectLinkParamsTests": {
+      "count": 8,
+      "durationMs": 7
+    },
+    "OpenList.Tests.DirectLinkSignTests": {
+      "count": 6,
+      "durationMs": 22002
+    },
+    "OpenList.Tests.DirectoryBackupDeleteCompatibilityTests": {
+      "count": 1,
+      "durationMs": 938
+    },
+    "OpenList.Tests.DirectoryManagementCompatibilityTests": {
+      "count": 1,
+      "durationMs": 587
+    },
+    "OpenList.Tests.DirectoryReadCompatibilityTests": {
+      "count": 1,
+      "durationMs": 723
+    },
+    "OpenList.Tests.DirectoryWorkProcessingTests": {
+      "count": 2,
+      "durationMs": 1228
+    },
+    "OpenList.Tests.DriverTests": {
+      "count": 20,
+      "durationMs": 41
+    },
+    "OpenList.Tests.ErrorHandlingMiddlewareTests": {
+      "count": 3,
+      "durationMs": 7
+    },
+    "OpenList.Tests.ExtraPluginWorkflowTests": {
+      "count": 29,
+      "durationMs": 8225
+    },
+    "OpenList.Tests.FileSystemListGetFieldsTests": {
+      "count": 8,
+      "durationMs": 14
+    },
+    "OpenList.Tests.FileSystemServiceTests": {
+      "count": 29,
+      "durationMs": 101
+    },
+    "OpenList.Tests.FsEndpointsTests": {
+      "count": 9,
+      "durationMs": 34225
+    },
+    "OpenList.Tests.FsTorrentEndpointTests": {
+      "count": 2,
+      "durationMs": 9658
+    },
+    "OpenList.Tests.FtpServerSettingsTests": {
+      "count": 14,
+      "durationMs": 187
+    },
+    "OpenList.Tests.FullBackupTests": {
+      "count": 18,
+      "durationMs": 17173
+    },
+    "OpenList.Tests.GuestAccessEndpointTests": {
+      "count": 5,
+      "durationMs": 22495
+    },
+    "OpenList.Tests.InitWizardTests": {
+      "count": 3,
+      "durationMs": 13638
+    },
+    "OpenList.Tests.JellyfinClientTests": {
+      "count": 5,
+      "durationMs": 17351
+    },
+    "OpenList.Tests.JellyfinPhysicalNamespaceTests": {
+      "count": 3,
+      "durationMs": 7
+    },
+    "OpenList.Tests.JwtServiceTests": {
+      "count": 9,
+      "durationMs": 561
+    },
+    "OpenList.Tests.LegacyZipEncodingTests": {
+      "count": 4,
+      "durationMs": 23
+    },
+    "OpenList.Tests.LibraryExtractionTests": {
+      "count": 4,
+      "durationMs": 26
+    },
+    "OpenList.Tests.LibraryProfileApiTests": {
+      "count": 1,
+      "durationMs": 6894
+    },
+    "OpenList.Tests.ListFilterOptionsTests": {
+      "count": 5,
+      "durationMs": 8
+    },
+    "OpenList.Tests.LocalDriverTests": {
+      "count": 4,
+      "durationMs": 9
+    },
+    "OpenList.Tests.M115CryptoTests": {
+      "count": 4,
+      "durationMs": 10
+    },
+    "OpenList.Tests.MaxAllowedMiddlewareTests": {
+      "count": 1,
+      "durationMs": 2
+    },
+    "OpenList.Tests.MediaBatchOperationsApiTests": {
+      "count": 8,
+      "durationMs": 40272
+    },
+    "OpenList.Tests.MediaBatchStatesTests": {
+      "count": 6,
+      "durationMs": 388
+    },
+    "OpenList.Tests.MediaBridgeApiTests": {
+      "count": 3,
+      "durationMs": 15478
+    },
+    "OpenList.Tests.MediaCleanupTests": {
+      "count": 43,
+      "durationMs": 4368
+    },
+    "OpenList.Tests.MediaCodeDomainTests": {
+      "count": 21,
+      "durationMs": 610
+    },
+    "OpenList.Tests.MediaCodeSourceTests": {
+      "count": 30,
+      "durationMs": 120
+    },
+    "OpenList.Tests.MediaContentDraftTests": {
+      "count": 2,
+      "durationMs": 10641
+    },
+    "OpenList.Tests.MediaContentPersonalTests": {
+      "count": 1,
+      "durationMs": 7434
+    },
+    "OpenList.Tests.MediaContentProjectionTests": {
+      "count": 2,
+      "durationMs": 9631
+    },
+    "OpenList.Tests.MediaContentPublicationTests": {
+      "count": 50,
+      "durationMs": 464455
+    },
+    "OpenList.Tests.MediaDownloadTargetGuardTests": {
+      "count": 6,
+      "durationMs": 24553
+    },
+    "OpenList.Tests.MediaFavoriteSortTests": {
+      "count": 6,
+      "durationMs": 565
+    },
+    "OpenList.Tests.MediaFieldOwnerTests": {
+      "count": 3,
+      "durationMs": 3
+    },
+    "OpenList.Tests.MediaFileStatesTests": {
+      "count": 8,
+      "durationMs": 582
+    },
+    "OpenList.Tests.MediaFollowWantDownloadTests": {
+      "count": 18,
+      "durationMs": 1248
+    },
+    "OpenList.Tests.MediaGenresTests": {
+      "count": 3,
+      "durationMs": 5
+    },
+    "OpenList.Tests.MediaLargeProtectedMp4Tests": {
+      "count": 2,
+      "durationMs": 22
+    },
+    "OpenList.Tests.MediaLibraryFilterTests": {
+      "count": 8,
+      "durationMs": 12
+    },
+    "OpenList.Tests.MediaLibraryPrivacyTests": {
+      "count": 7,
+      "durationMs": 576
+    },
+    "OpenList.Tests.MediaManagementMigrationApiTests": {
+      "count": 4,
+      "durationMs": 22006
+    },
+    "OpenList.Tests.MediaNamingTests": {
+      "count": 12,
+      "durationMs": 23
+    },
+    "OpenList.Tests.MediaNativeSourceVersionTests": {
+      "count": 3,
+      "durationMs": 364
+    },
+    "OpenList.Tests.MediaNfoReaderTests": {
+      "count": 6,
+      "durationMs": 10
+    },
+    "OpenList.Tests.MediaNtfsRenameLeaseTests": {
+      "count": 9,
+      "durationMs": 205
+    },
+    "OpenList.Tests.MediaOrganizeBatchTests": {
+      "count": 17,
+      "durationMs": 101583
+    },
+    "OpenList.Tests.MediaOrganizePreviewApiTests": {
+      "count": 5,
+      "durationMs": 28671
+    },
+    "OpenList.Tests.MediaPersonImageTests": {
+      "count": 9,
+      "durationMs": 5
+    },
+    "OpenList.Tests.MediaPersonMergeTests": {
+      "count": 7,
+      "durationMs": 608
+    },
+    "OpenList.Tests.MediaProtectedTranscodeTests": {
+      "count": 4,
+      "durationMs": 9
+    },
+    "OpenList.Tests.MediaProxyTests": {
+      "count": 6,
+      "durationMs": 36
+    },
+    "OpenList.Tests.MediaReviewTests": {
+      "count": 3,
+      "durationMs": 214
+    },
+    "OpenList.Tests.MediaRootBatchTests": {
+      "count": 1,
+      "durationMs": 7294
+    },
+    "OpenList.Tests.MediaRootCanonicalPlaybackTests": {
+      "count": 1,
+      "durationMs": 8269
+    },
+    "OpenList.Tests.MediaRootCanonicalTests": {
+      "count": 1,
+      "durationMs": 8193
+    },
+    "OpenList.Tests.MediaRootDraftTests": {
+      "count": 5,
+      "durationMs": 23628
+    },
+    "OpenList.Tests.MediaRootInspectionTests": {
+      "count": 2,
+      "durationMs": 11183
+    },
+    "OpenList.Tests.MediaRootPilotTests": {
+      "count": 1,
+      "durationMs": 6911
+    },
+    "OpenList.Tests.MediaRootReadScopeTests": {
+      "count": 1,
+      "durationMs": 6516
+    },
+    "OpenList.Tests.MediaRssServiceTests": {
+      "count": 21,
+      "durationMs": 12852
+    },
+    "OpenList.Tests.MediaScanProtectionTests": {
+      "count": 36,
+      "durationMs": 4443
+    },
+    "OpenList.Tests.MediaScrapeCoordinatorTests": {
+      "count": 13,
+      "durationMs": 26
+    },
+    "OpenList.Tests.MediaScrapeTargetTests": {
+      "count": 21,
+      "durationMs": 2949
+    },
+    "OpenList.Tests.MediaSearchTests": {
+      "count": 10,
+      "durationMs": 788
+    },
+    "OpenList.Tests.MediaSidecarSelectionTests": {
+      "count": 8,
+      "durationMs": 7
+    },
+    "OpenList.Tests.MediaSpriteTests": {
+      "count": 2,
+      "durationMs": 2
+    },
+    "OpenList.Tests.MediaTagTests": {
+      "count": 10,
+      "durationMs": 653
+    },
+    "OpenList.Tests.MetaAccessGateTests": {
+      "count": 6,
+      "durationMs": 36092
+    },
+    "OpenList.Tests.MetaServiceTests": {
+      "count": 10,
+      "durationMs": 494
+    },
+    "OpenList.Tests.MountFileSystemVirtualDirTests": {
+      "count": 9,
+      "durationMs": 20
+    },
+    "OpenList.Tests.MoveCopyBatchTests": {
+      "count": 7,
+      "durationMs": 70
+    },
+    "OpenList.Tests.Mp4RepairTests": {
+      "count": 4,
+      "durationMs": 63
+    },
+    "OpenList.Tests.MultipartUploadServiceTests": {
+      "count": 12,
+      "durationMs": 368
+    },
+    "OpenList.Tests.OfficialLegacyAdapterTests": {
+      "count": 17,
+      "durationMs": 5155
+    },
+    "OpenList.Tests.OfficialPrimaryMetadataResolverTests": {
+      "count": 1,
+      "durationMs": 7207
+    },
+    "OpenList.Tests.OnlineSuggestionTests": {
+      "count": 2,
+      "durationMs": 14
+    },
+    "OpenList.Tests.PlaybackPolicyTests": {
+      "count": 19,
+      "durationMs": 44
+    },
+    "OpenList.Tests.PluginApiTests": {
+      "count": 1,
+      "durationMs": 7432
+    },
+    "OpenList.Tests.PluginBackupAuditTests": {
+      "count": 5,
+      "durationMs": 142
+    },
+    "OpenList.Tests.PluginConsumerApiTests": {
+      "count": 5,
+      "durationMs": 47398
+    },
+    "OpenList.Tests.PluginDownloadLandingApiTests": {
+      "count": 17,
+      "durationMs": 240246
+    },
+    "OpenList.Tests.PluginHostTests": {
+      "count": 19,
+      "durationMs": 1321
+    },
+    "OpenList.Tests.PluginNtfsLandingLeaseTests": {
+      "count": 4,
+      "durationMs": 74
+    },
+    "OpenList.Tests.PluginOfflineBackupPreflightTests": {
+      "count": 8,
+      "durationMs": 145
+    },
+    "OpenList.Tests.PrimaryMetadataApiTests": {
+      "count": 10,
+      "durationMs": 54025
+    },
+    "OpenList.Tests.PrimarySyncTasksApiTests": {
+      "count": 2,
+      "durationMs": 13712
+    },
+    "OpenList.Tests.ProtectedJellyfinDeviceGrantStoreTests": {
+      "count": 9,
+      "durationMs": 3585
+    },
+    "OpenList.Tests.RateLimiterTests": {
+      "count": 8,
+      "durationMs": 2020
+    },
+    "OpenList.Tests.RateLimitRouteTests": {
+      "count": 4,
+      "durationMs": 3
+    },
+    "OpenList.Tests.RequestLogFilterTests": {
+      "count": 7,
+      "durationMs": 5
+    },
+    "OpenList.Tests.ResourceGraphManagementApiTests": {
+      "count": 22,
+      "durationMs": 125432
+    },
+    "OpenList.Tests.ResourceSearchParserTests": {
+      "count": 5,
+      "durationMs": 20
+    },
+    "OpenList.Tests.ResourceWorkGraphTests": {
+      "count": 8,
+      "durationMs": 13129
+    },
+    "OpenList.Tests.RssFeedFetcherTests": {
+      "count": 6,
+      "durationMs": 25
+    },
+    "OpenList.Tests.S3DirectUploadTests": {
+      "count": 3,
+      "durationMs": 11
+    },
+    "OpenList.Tests.S3EndpointsTests": {
+      "count": 20,
+      "durationMs": 130535
+    },
+    "OpenList.Tests.SchemaAdoptionTests": {
+      "count": 8,
+      "durationMs": 6422
+    },
+    "OpenList.Tests.SearchServiceTests": {
+      "count": 21,
+      "durationMs": 8368
+    },
+    "OpenList.Tests.SecurityDependencyCompatibilityTests": {
+      "count": 1,
+      "durationMs": 10
+    },
+    "OpenList.Tests.SeriesFolderTests": {
+      "count": 5,
+      "durationMs": 517
+    },
+    "OpenList.Tests.SettingServiceTests": {
+      "count": 11,
+      "durationMs": 475
+    },
+    "OpenList.Tests.SignEndpointsTests": {
+      "count": 5,
+      "durationMs": 27508
+    },
+    "OpenList.Tests.SmokeTests": {
+      "count": 2,
+      "durationMs": 1
+    },
+    "OpenList.Tests.SpaHtmlInjectorTests": {
+      "count": 5,
+      "durationMs": 3
+    },
+    "OpenList.Tests.SsoTargetOriginTests": {
+      "count": 6,
+      "durationMs": 4
+    },
+    "OpenList.Tests.StandaloneFullEdgeRegressionTests": {
+      "count": 1,
+      "durationMs": 7
+    },
+    "OpenList.Tests.StandaloneManualMetadataApiTests": {
+      "count": 2,
+      "durationMs": 11001
+    },
+    "OpenList.Tests.StandaloneMetadataApiTests": {
+      "count": 2,
+      "durationMs": 12713
+    },
+    "OpenList.Tests.StandaloneOfficialTextSdkAdapterTests": {
+      "count": 3,
+      "durationMs": 3866
+    },
+    "OpenList.Tests.StandaloneOfficialTextSdkBoundaryTests": {
+      "count": 5,
+      "durationMs": 80
+    },
+    "OpenList.Tests.StandaloneOfficialTextSdkEpochHostTests": {
+      "count": 3,
+      "durationMs": 1996
+    },
+    "OpenList.Tests.StandaloneOfficialTextSdkHostTests": {
+      "count": 4,
+      "durationMs": 302
+    },
+    "OpenList.Tests.StandalonePosterArchiveBudgetTests": {
+      "count": 2,
+      "durationMs": 27
+    },
+    "OpenList.Tests.StandalonePosterEvidenceSchemaTests": {
+      "count": 3,
+      "durationMs": 2002
+    },
+    "OpenList.Tests.StandalonePosterPngVerifierTests": {
+      "count": 5,
+      "durationMs": 35
+    },
+    "OpenList.Tests.StandalonePosterReaderEvidenceSchemaTests": {
+      "count": 4,
+      "durationMs": 2329
+    },
+    "OpenList.Tests.StandalonePosterReaderEvidenceTests": {
+      "count": 4,
+      "durationMs": 120
+    },
+    "OpenList.Tests.StandaloneProviderAdminInteractionRouteTests": {
+      "count": 6,
+      "durationMs": 40457
+    },
+    "OpenList.Tests.StandaloneProviderAdminReviewStoreTests": {
+      "count": 8,
+      "durationMs": 59
+    },
+    "OpenList.Tests.StandaloneProviderAuthorityCaptureTests": {
+      "count": 29,
+      "durationMs": 209548
+    },
+    "OpenList.Tests.StandaloneProviderCandidateFieldsTests": {
+      "count": 3,
+      "durationMs": 12
+    },
+    "OpenList.Tests.StandaloneProviderConfigEpochTests": {
+      "count": 3,
+      "durationMs": 2323
+    },
+    "OpenList.Tests.StandaloneProviderContinuationAtomicApplyTests": {
+      "count": 53,
+      "durationMs": 395990
+    },
+    "OpenList.Tests.StandaloneProviderContinuationIntentTests": {
+      "count": 4,
+      "durationMs": 29694
+    },
+    "OpenList.Tests.StandaloneProviderContinuationPlannerTests": {
+      "count": 4,
+      "durationMs": 22303
+    },
+    "OpenList.Tests.StandaloneProviderMixedHistoryVerifierTests": {
+      "count": 5,
+      "durationMs": 115
+    },
+    "OpenList.Tests.StandaloneProviderMixedManualTests": {
+      "count": 4,
+      "durationMs": 45373
+    },
+    "OpenList.Tests.StandaloneProviderTextEvidenceSchemaTests": {
+      "count": 3,
+      "durationMs": 4474
+    },
+    "OpenList.Tests.StandaloneProviderTextPipelineTests": {
+      "count": 5,
+      "durationMs": 37
+    },
+    "OpenList.Tests.StandaloneProviderTextReaderEvidenceSchemaTests": {
+      "count": 4,
+      "durationMs": 5479
+    },
+    "OpenList.Tests.StandaloneWorkManagementApiTests": {
+      "count": 3,
+      "durationMs": 20853
+    },
+    "OpenList.Tests.StandaloneWorkNoFileSchemaTests": {
+      "count": 3,
+      "durationMs": 3068
+    },
+    "OpenList.Tests.StandaloneWorkOriginFoundationTests": {
+      "count": 8,
+      "durationMs": 5433
+    },
+    "OpenList.Tests.StandaloneWorkSchemaRehearsalTests": {
+      "count": 3,
+      "durationMs": 2352
+    },
+    "OpenList.Tests.StorageCapacityTests": {
+      "count": 4,
+      "durationMs": 163
+    },
+    "OpenList.Tests.StorageRuntimeTests": {
+      "count": 17,
+      "durationMs": 347
+    },
+    "OpenList.Tests.StorageServiceTests": {
+      "count": 10,
+      "durationMs": 438
+    },
+    "OpenList.Tests.TaskConcurrencyTests": {
+      "count": 10,
+      "durationMs": 576
+    },
+    "OpenList.Tests.TaskPersistenceTests": {
+      "count": 2,
+      "durationMs": 296
+    },
+    "OpenList.Tests.TaskRecoveryConfirmTests": {
+      "count": 8,
+      "durationMs": 1232
+    },
+    "OpenList.Tests.TaskRecoveryDownloadTests": {
+      "count": 20,
+      "durationMs": 451
+    },
+    "OpenList.Tests.TaskRecoveryFileTests": {
+      "count": 24,
+      "durationMs": 48
+    },
+    "OpenList.Tests.TaskServiceTests": {
+      "count": 12,
+      "durationMs": 390
+    },
+    "OpenList.Tests.TasteWindowTests": {
+      "count": 13,
+      "durationMs": 312
+    },
+    "OpenList.Tests.ThumbnailEndpointTests": {
+      "count": 11,
+      "durationMs": 119615
+    },
+    "OpenList.Tests.ThumbnailFfmpegTests": {
+      "count": 6,
+      "durationMs": 2955
+    },
+    "OpenList.Tests.ThumbnailPdfTests": {
+      "count": 5,
+      "durationMs": 656
+    },
+    "OpenList.Tests.ThumbnailTests": {
+      "count": 26,
+      "durationMs": 276
+    },
+    "OpenList.Tests.ThunderToolTests": {
+      "count": 10,
+      "durationMs": 97
+    },
+    "OpenList.Tests.TorrentServiceTests": {
+      "count": 7,
+      "durationMs": 11
+    },
+    "OpenList.Tests.TrafficLimitTests": {
+      "count": 4,
+      "durationMs": 468
+    },
+    "OpenList.Tests.TrustedBuiltInBridgeTests": {
+      "count": 1,
+      "durationMs": 71
+    },
+    "OpenList.Tests.UserServiceTests": {
+      "count": 14,
+      "durationMs": 507
+    },
+    "OpenList.Tests.VideoTranscodeTests": {
+      "count": 28,
+      "durationMs": 42
+    },
+    "OpenList.Tests.WatchSessionTests": {
+      "count": 20,
+      "durationMs": 1156
+    },
+    "OpenList.Tests.WebDavEndpointsTests": {
+      "count": 20,
+      "durationMs": 148139
+    }
+  }
+}

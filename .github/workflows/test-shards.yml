@@ -1,0 +1,152 @@
+name: Test shards (reusable)
+
+on:
+  workflow_call:
+    inputs:
+      sha:
+        required: true
+        type: string
+      semver:
+        required: true
+        type: string
+      assembly_ver:
+        required: true
+        type: string
+      file_ver:
+        required: true
+        type: string
+      info_ver:
+        required: true
+        type: string
+      require_changelog:
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: 'true'
+  DOTNET_CLI_TELEMETRY_OPTOUT: 'true'
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: 'true'
+  CONFIGURATION: Release
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.sha }}
+      - name: Check CHANGELOG entry for this release
+        if: inputs.require_changelog
+        env:
+          VERSION: ${{ inputs.semver }}
+        run: node scripts/release-notes.mjs extract "$VERSION" > /dev/null
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Verify shard planner on synthetic data
+        run: python3 .github/scripts/test-shards.py selftest
+      - name: Restore
+        run: dotnet restore OpenList.slnx
+      - name: Build
+        env:
+          VERSION: ${{ inputs.semver }}
+          ASSEMBLY_VERSION: ${{ inputs.assembly_ver }}
+          FILE_VERSION: ${{ inputs.file_ver }}
+          INFORMATIONAL_VERSION: ${{ inputs.info_ver }}
+          SOURCE_SHA: ${{ inputs.sha }}
+        run: |
+          dotnet build OpenList.slnx -c "$CONFIGURATION" --no-restore \
+            -p:Version="$VERSION" \
+            -p:AssemblyVersion="$ASSEMBLY_VERSION" \
+            -p:FileVersion="$FILE_VERSION" \
+            -p:InformationalVersion="$INFORMATIONAL_VERSION" \
+            -p:SourceRevisionId="$SOURCE_SHA"
+      - name: Discover and run one exact backend shard
+        env:
+          SOURCE_SHA: ${{ inputs.sha }}
+          VERSION: ${{ inputs.semver }}
+          SHARD: ${{ matrix.shard }}
+        run: |
+          python3 .github/scripts/test-shards.py run \
+            --sha "$SOURCE_SHA" --version "$VERSION" --shards 4 --shard "$SHARD" \
+            --weights .github/scripts/test-shard-weights.json \
+            --runner "tests/OpenList.Tests/bin/$CONFIGURATION/net10.0/OpenList.Tests.dll" \
+            --artifact "$RUNNER_TEMP/backend-test-shard-$SHARD"
+      - name: Upload exact shard evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-test-shard-${{ matrix.shard }}
+          path: |
+            ${{ runner.temp }}/backend-test-shard-${{ matrix.shard }}/manifest.json
+            ${{ runner.temp }}/backend-test-shard-${{ matrix.shard }}/results/*.trx
+          if-no-files-found: error
+          retention-days: 7
+
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.sha }}
+      - name: Check CHANGELOG entry for this release
+        if: inputs.require_changelog
+        env:
+          VERSION: ${{ inputs.semver }}
+        run: node scripts/release-notes.mjs extract "$VERSION" > /dev/null
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      # Match frontend/package.json and release bundle workflow.
+      - name: Install pnpm
+        run: npm i -g pnpm@12.25.1
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: pnpm install --frozen-lockfile
+      - name: Frontend typecheck + unit tests
+        working-directory: frontend
+        run: |
+          pnpm typecheck
+          pnpm test
+
+  verify-coverage:
+    if: always()
+    needs: [backend, frontend]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.sha }}
+      - name: Download all shard evidence
+        uses: actions/download-artifact@v4
+        with:
+          pattern: backend-test-shard-*
+          path: ${{ runner.temp }}/backend-test-shards
+          merge-multiple: false
+      - name: Validate exhaustive backend execution
+        if: always()
+        env:
+          SOURCE_SHA: ${{ inputs.sha }}
+          VERSION: ${{ inputs.semver }}
+        run: |
+          python3 .github/scripts/test-shards.py verify \
+            --sha "$SOURCE_SHA" --version "$VERSION" --shards 4 \
+            --weights .github/scripts/test-shard-weights.json \
+            --artifacts "$RUNNER_TEMP/backend-test-shards"
+      - name: Require every backend shard and the frontend
+        if: always()
+        env:
+          BACKEND: ${{ needs.backend.result }}
+          FRONTEND: ${{ needs.frontend.result }}
+        run: |
+          test "$BACKEND" = success
+          test "$FRONTEND" = success
