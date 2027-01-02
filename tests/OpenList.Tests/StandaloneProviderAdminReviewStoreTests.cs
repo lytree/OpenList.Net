@@ -84,7 +84,6 @@ public sealed class StandaloneProviderAdminReviewStoreTests
         await Assert.That(store.FindExpectation(cmd with {RequestId=Guid.NewGuid()},identity.Session)).IsNull();
         await Assert.That(store.FindExpectation(cmd,identity.Session)).IsEqualTo(read);
     }
-    private static Guid? awaitValue(Guid? value)=>value; // no async or external work
 
     [Test]
     public async Task S2a_owner_invalid_scope_host_store_and_restore_burn_review_without_revival()
@@ -119,6 +118,8 @@ public sealed class StandaloneProviderAdminReviewStoreTests
         await Assert.That(store.TakeForAdoption(claim!)).IsFalse();
         await Assert.That(store.FindExpectation(cmd,identity.Session)).IsNull();
         clock.Stamp-=TimeSpan.FromMinutes(5).Ticks;
+        await Assert.That(store.TakeForAdoption(claim!)).IsFalse();
+        await Assert.That(store.FindExpectation(cmd,identity.Session)).IsNull();
         await Assert.That(store.TakeForAdoption(claim!)).IsFalse();
         await Assert.That(store.FindExpectation(cmd,identity.Session)).IsNull();
         var second=Seed(clock,identity);var cmd2=Cmd(second,store.Issue(second)!.Value,"overview");
@@ -167,7 +168,7 @@ public sealed class StandaloneProviderAdminReviewStoreTests
     [Test]
     public async Task S2a_confirm_malformed_or_noncanonical_wire_is_not_a_command()
     {
-        var seed=Seed(new Clock(),Identity());var cmd=Cmd(seed,Guid.NewGuid(),"year","overview");
+        var seed=Seed(new Clock(),Identity());var cmd=Cmd(seed,Guid.NewGuid(),"year","overview") with {RequestId=Guid.Parse("aabbccdd-eeff-4567-8abc-def012345678")};
         var good=Body(cmd);
         foreach(var bad in new[]{good.Replace("\"expectedItemRevision\":2","\"expectedItemRevision\":2.0"),
             good.Replace("\"year\",\"overview\"","\"overview\",\"year\""),
