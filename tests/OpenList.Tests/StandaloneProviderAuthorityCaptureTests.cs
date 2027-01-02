@@ -6,8 +6,6 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
-using Microsoft.Data.Sqlite;
-using OpenList.Core.Configuration;
 using OpenList.Infrastructure.Backup;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -403,7 +401,7 @@ public sealed class StandaloneProviderAuthorityCaptureTests
     public async Task First_isolated_apply_atomically_records_four_rows_and_old_grant_is_inert()
     {
         using var database = await StandaloneApiTestDatabase.BeforeHostAsync();
-        if (database.IsPostgres) throw new InvalidOperationException("A2.1b isolated SQLite fixture only");
+        // SQLite by default; PostgreSQL requires the existing exact isolated DB/role and Npgsql host proof.
         await using var factory = Factory(readerFixture: true);
         factory.UseKestrel(k => k.Listen(IPAddress.Loopback, 0));
         using var admin = factory.CreateClient();
@@ -544,7 +542,7 @@ public sealed class StandaloneProviderAuthorityCaptureTests
     public async Task Isolated_apply_real_saved_changes_failure_rolls_back_all_four_writes_and_leaves_pending()
     {
         using var database = await StandaloneApiTestDatabase.BeforeHostAsync();
-        if (database.IsPostgres) throw new InvalidOperationException("A2.1b isolated SQLite fixture only");
+        // SQLite by default; PostgreSQL requires the existing exact isolated DB/role and Npgsql host proof.
         await using var factory = Factory();
         factory.UseKestrel(k => k.Listen(IPAddress.Loopback, 0));
         using var admin = factory.CreateClient();
@@ -553,18 +551,10 @@ public sealed class StandaloneProviderAuthorityCaptureTests
         await using var scope = factory.Services.CreateAsyncScope();
         var services = scope.ServiceProvider;
         var original = services.GetRequiredService<OpenListDbContext>();
-        if (!original.Database.IsSqlite()) throw new InvalidOperationException("Validated SQLite fixture required");
-        var connection = new SqliteConnectionStringBuilder(original.Database.GetConnectionString()!);
-        var file = Path.GetFullPath(connection.DataSource);
-        var tmp = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.GetTempPath())) + Path.DirectorySeparatorChar;
-        if (!file.StartsWith(tmp, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal) ||
-            !Path.GetFileName(file).StartsWith("OpenListTest_", StringComparison.Ordinal) || !File.Exists(file))
-            throw new InvalidOperationException("Independent synthetic factory SQLite required");
         var fault = new FailAfterAppliedSave();
-        // Only the already verified temporary fixture receives the test-only
-        // interceptor. Product transaction has no injectable fault callback.
-        await using var db = new OpenListDbContext(new DbContextOptionsBuilder<OpenListDbContext>()
-            .UseSqlite(connection.ConnectionString).AddInterceptors(fault).Options, new DatabaseConfig { Type = "sqlite" },
+        // The existing QA helper independently proves the original and exact
+        // sibling synthetic connection; the product has no fault callback.
+        await using var db = await database.CreateSiblingWithInterceptorAsync(original, fault,
             services.GetRequiredService<BackupMaintenanceGate>());
         var http = Context(services, admin, ids.Token);
         var host = Host();
@@ -603,7 +593,7 @@ public sealed class StandaloneProviderAuthorityCaptureTests
     public async Task Isolated_apply_stale_after_fresh_fake_detail_leaves_pending_without_terminal_or_fields()
     {
         using var database = await StandaloneApiTestDatabase.BeforeHostAsync();
-        if (database.IsPostgres) throw new InvalidOperationException("A2.1b isolated SQLite fixture only");
+        // SQLite by default; PostgreSQL requires the existing exact isolated DB/role and Npgsql host proof.
         await using var factory = Factory();
         factory.UseKestrel(k => k.Listen(IPAddress.Loopback, 0));
         using var admin = factory.CreateClient();
@@ -638,7 +628,7 @@ public sealed class StandaloneProviderAuthorityCaptureTests
         host = originalHost;
         await Assert.That(await pipeline.ConfirmAndApplyIsolatedAsync(plan!, requestId, ["overview"], journal, writer)).IsNull();
         await Assert.That(fake.Details).IsEqualTo(2);
-        var pending = await db.Set<StandaloneProviderTextEvent>().AsNoTracking().SingleAsync(e => e.OperationId == plan.OperationId);
+        var pending = await db.Set<StandaloneProviderTextEvent>().AsNoTracking().SingleAsync(e => e.OperationId == plan!.OperationId);
         await Assert.That(pending.Status).IsEqualTo("pending");
         await Assert.That(await db.Set<ResourceGraphReceipt>().AnyAsync(r => r.RequestId == requestId)).IsFalse();
         await Assert.That(await db.Set<WorkMetadataRevision>().CountAsync(r => r.ItemId == ids.Item)).IsEqualTo(1);

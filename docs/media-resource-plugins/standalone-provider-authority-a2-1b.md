@@ -14,3 +14,7 @@ A2.2混合人工+provider历史/恢复、新grant/合法精确readback及B/S3另
 2027-01-01 23:46:44 Release增量94.55秒，0错误、78警告（77既有及1条新增test nullable警告）。23:47:37真实临时SQLite/Kestrel新3+原4 capture/intent 7/7（49.503秒），23:47:39纯pipeline5/5（0.465秒），23:47:43纯fields3/3（0.419秒），合计15/15无失败或跳过。原测试工具预览中断未能即时返回最终session，但独立4个完整实际日志均已写出并核实；随后Get-Process dotnet/OpenList.Tests无结果，测试host使用await using，未猜测未记录的端口。
 
 新3实际证明四行同一Serializable事务、原合成双层grant因item revision变化拒绝404且记录不变、旧manual history拒绝、未新增grant；真实QA SQL已完成后在commit前抛错四行rollback、原pending保留；fake中变更scope无字段/terminal/receipt和不复活；默认关闭和伪造marker均拒绝。实际日志SHA256 Release 493F652DD806EC78FB85290DA5F8FAF5B4CB0DC65FD651EFFF4857D26B975CAB，7项capture B400647629C672C8475DA9672AC53B901C70CDA136C37D9877BAD67F982641E5，纯5项 6F64DD3E0D6A5A6DADFAF3EC67BA560143CBCECD38FC1B93B5F976D30FC826BB，纯3项 A76ABDE3C1227D1503D43A06F96CEDA5C0ACCE03ED79E656F1D06E9E651A81B3。没有新的正式route/host/权限或真实provider。真实PG A2.1b、A2.2 mixed verifier/恢复及新grant仍未验证/未实现，默认关闭。2027-01-02用户指令使正式本地main已合并至此前19c9741综合基准，未包含本批独立候选。前文未实测为源码阶段记录，本节为实际结果。
+
+### 真实PG补验准备（尚未执行）
+
+仅QA接线：三项新测试允许已有独占合成PG proof，rollback用同一已核验工厂数据库的test-only sibling interceptor（再次证明实际role/owner/loopback），不允许替代端点、真实库或新权限。修正原1条test nullable警告为既有非空断言后的plan!，测试判据不变，尚未新编译。专用launcher 	ests/OpenList.Tests/run-standalone-provider-a2-1b-pg-qa.ps1 AST零错，Plan精确3项；后续获准窗口先test-only增量+SQLite3 exact proof，再真实PG三API独立DB/role，不接真实provider，关服三证。原ced1cde实际15/15证据保留。

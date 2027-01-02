@@ -1,5 +1,9 @@
 using System.Globalization;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Data.Sqlite;
+using OpenList.Core.Configuration;
+using OpenList.Infrastructure.Backup;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using OpenList.Infrastructure.Data;
@@ -7,7 +11,7 @@ using OpenList.Infrastructure.Data;
 namespace OpenList.Tests;
 
 /// <summary>
-/// Opt-in database proof for the six existing standalone API contracts. The
+/// Opt-in database proof for the dedicated standalone API contracts. The
 /// launcher, not this helper, creates a fresh synthetic database/role for each
 /// exact test in a separate process. Never connects to arbitrary PG settings.
 /// </summary>
@@ -112,6 +116,46 @@ internal sealed class StandaloneApiTestDatabase : IDisposable
                 throw Invalid();
         }
         finally { await db.Database.CloseConnectionAsync(); }
+    }
+
+    // A2.1b test-only failure interceptor against exactly the independently
+    // verified synthetic factory DB. No alternate connection or role input.
+    internal async Task<OpenListDbContext> CreateSiblingWithInterceptorAsync(OpenListDbContext original,
+        IInterceptor interceptor, BackupMaintenanceGate gate)
+    {
+        var builder = new DbContextOptionsBuilder<OpenListDbContext>();
+        if (_expected == null)
+        {
+            if (!original.Database.IsSqlite()) throw Invalid();
+            var connection = new SqliteConnectionStringBuilder(original.Database.GetConnectionString()!);
+            var file = Path.GetFullPath(connection.DataSource);
+            var tmp = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.GetTempPath())) + Path.DirectorySeparatorChar;
+            if (!file.StartsWith(tmp, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal) ||
+                !Path.GetFileName(file).StartsWith("OpenListTest_", StringComparison.Ordinal) || !File.Exists(file))
+                throw Invalid();
+            return new(builder.UseSqlite(connection.ConnectionString).AddInterceptors(interceptor).Options,
+                new DatabaseConfig { Type = "sqlite" }, gate);
+        }
+        if (!original.Database.IsNpgsql() || original.Database.GetDbConnection() is not NpgsqlConnection existing)
+            throw Invalid();
+        var actual = new NpgsqlConnectionStringBuilder(existing.ConnectionString);
+        if (actual.Host != _expected.Host || actual.Port != _expected.Port || actual.Database != _expected.Database ||
+            actual.Username != _expected.Username || !string.IsNullOrEmpty(actual.SearchPath) && actual.SearchPath != "public")
+            throw Invalid();
+        // Use only the exact preflight-owned connection, not arbitrary host or
+        // user configuration and never a different database. Prove identity
+        // again on this sibling context before any fault-injection operation.
+        var result = new OpenListDbContext(builder.UseNpgsql(_expected.ConnectionString).AddInterceptors(interceptor).Options,
+            new DatabaseConfig { Type = "postgres" }, gate);
+        try
+        {
+            if (result.Database.GetDbConnection() is not NpgsqlConnection connection) throw Invalid();
+            await result.Database.OpenConnectionAsync();
+            try { await AssertIdentityAsync(connection, _expected, requireEmpty: false); }
+            finally { await result.Database.CloseConnectionAsync(); }
+            return result;
+        }
+        catch { await result.DisposeAsync(); throw; }
     }
 
     private static async Task AssertIdentityAsync(NpgsqlConnection connection, NpgsqlConnectionStringBuilder expected, bool requireEmpty)
