@@ -442,6 +442,104 @@ public sealed class FullBackupService
         }
         return true;
     }
+    // B1.2d2: only this accepted full restore, after all existing guards,
+    // may append pending poster quarantine. No provider, result, receipt,
+    // object, read grant, or retry is created.
+    private async Task<Dictionary<Guid, StandalonePosterEvent>> SupersedeStandalonePosterPendingAsync(
+        IReadOnlyList<BackupTable> schemas, System.Data.Common.DbTransaction transaction,
+        DateTimeOffset restoreTime, CancellationToken ct)
+    {
+        if (!_maintenance.IsRestoring || _db.Database.CurrentTransaction is not { } active ||
+            !ReferenceEquals(active.GetDbTransaction(), transaction))
+            throw new BackupException("Standalone poster restore requires the active restore transaction.", 409);
+        const int maxRows = StandalonePosterArchiveBudget.MaxEvents;
+        var ledger = await _db.Set<StandalonePosterEvent>().AsNoTracking().Take(maxRows + 1).ToListAsync(ct);
+        if (ledger.Count > maxRows) throw new BackupException("Standalone poster evidence exceeds limits.", 409);
+        var pending = new List<StandalonePosterEvent>();
+        foreach (var group in ledger.GroupBy(e => e.OperationId))
+        {
+            var pair = group.OrderBy(e => e.Phase).ToArray();
+            if (pair.Length is < 1 or > 2 || pair[0].Phase != 1 || !StandalonePosterEvidenceRules.Valid(pair[0]) ||
+                pair.Length == 2 && !StandalonePosterEvidenceRules.MatchingTerminal(pair[0], pair[1]))
+                throw new BackupException("Standalone poster restore intent or terminal is invalid.", 409);
+            if (pair.Length == 1) pending.Add(pair[0]);
+        }
+        var appended = new Dictionary<Guid, StandalonePosterEvent>();
+        if (pending.Count == 0) return appended;
+        if (ledger.Count + pending.Count > maxRows) throw new BackupException("Standalone poster terminal inventory exceeds limits.", 409);
+        var entity = _db.Model.FindEntityType(typeof(StandalonePosterEvent));
+        var tableName = entity?.GetTableName();
+        if (entity == null || tableName == null) throw new BackupException("Standalone poster restore table mapping is missing.", 409);
+        var schema = entity.GetSchema();
+        var store = StoreObjectIdentifier.Table(tableName, schema);
+        var table = schemas.SingleOrDefault(t => t.Name == tableName && t.Schema == schema && t.EntityClrType == typeof(StandalonePosterEvent))
+            ?? throw new BackupException("Standalone poster restore table is not included.", 409);
+        var sql = $"INSERT INTO {table.QualifiedName} ({string.Join(", ", table.Columns.Select(c => BackupTable.Quote(c.Name)))}) VALUES ({string.Join(", ", table.Columns.Select((_, i) => $"@p{i}"))})";
+        var connection = _db.Database.GetDbConnection();
+        var normalizedTime = new DateTimeOffset(restoreTime.UtcTicks - restoreTime.UtcTicks % 10, TimeSpan.Zero);
+        foreach (var intent in pending)
+        {
+            var terminal = new StandalonePosterEvent
+            {
+                OperationId = intent.OperationId, RequestId = intent.RequestId, Version = intent.Version,
+                ActorId = intent.ActorId, LibraryId = intent.LibraryId, ItemId = intent.ItemId,
+                TextRevision = intent.TextRevision, TextHistoryRevision = intent.TextHistoryRevision,
+                OwnershipRevision = intent.OwnershipRevision, MembershipRevision = intent.MembershipRevision,
+                PolicyRevision = intent.PolicyRevision, Kind = intent.Kind, SourceAlias = intent.SourceAlias, ExternalId = intent.ExternalId,
+                TextOperationId = intent.TextOperationId, TextRequestId = intent.TextRequestId,
+                ChainDigest = intent.ChainDigest, SnapshotDigest = intent.SnapshotDigest, ScopeDigest = intent.ScopeDigest,
+                HostDigest = intent.HostDigest, DescriptorDigest = intent.DescriptorDigest, ApprovalDigest = intent.ApprovalDigest,
+                Phase = 2, TextPhase = intent.TextPhase, Status = "superseded",
+                RecordedAt = normalizedTime < intent.RecordedAt ? intent.RecordedAt : normalizedTime
+            };
+            if (!StandalonePosterEvidenceRules.MatchingTerminal(intent, terminal))
+                throw new BackupException("Standalone poster restore terminal is invalid.", 409);
+            var properties = new Dictionary<string, object?>(StringComparer.Ordinal)
+            {
+                [nameof(terminal.OperationId)] = terminal.OperationId, [nameof(terminal.RequestId)] = terminal.RequestId,
+                [nameof(terminal.Version)] = terminal.Version, [nameof(terminal.ActorId)] = terminal.ActorId,
+                [nameof(terminal.LibraryId)] = terminal.LibraryId, [nameof(terminal.ItemId)] = terminal.ItemId,
+                [nameof(terminal.TextRevision)] = terminal.TextRevision, [nameof(terminal.TextHistoryRevision)] = terminal.TextHistoryRevision,
+                [nameof(terminal.OwnershipRevision)] = terminal.OwnershipRevision, [nameof(terminal.MembershipRevision)] = terminal.MembershipRevision,
+                [nameof(terminal.PolicyRevision)] = terminal.PolicyRevision, [nameof(terminal.Kind)] = terminal.Kind,
+                [nameof(terminal.SourceAlias)] = terminal.SourceAlias, [nameof(terminal.ExternalId)] = terminal.ExternalId,
+                [nameof(terminal.TextOperationId)] = terminal.TextOperationId, [nameof(terminal.TextRequestId)] = terminal.TextRequestId,
+                [nameof(terminal.ChainDigest)] = terminal.ChainDigest, [nameof(terminal.SnapshotDigest)] = terminal.SnapshotDigest,
+                [nameof(terminal.ScopeDigest)] = terminal.ScopeDigest, [nameof(terminal.HostDigest)] = terminal.HostDigest,
+                [nameof(terminal.DescriptorDigest)] = terminal.DescriptorDigest, [nameof(terminal.ApprovalDigest)] = terminal.ApprovalDigest,
+                [nameof(terminal.Phase)] = terminal.Phase, [nameof(terminal.TextPhase)] = terminal.TextPhase,
+                [nameof(terminal.Status)] = terminal.Status, [nameof(terminal.AssetRevision)] = null,
+                [nameof(terminal.SourceSha256)] = null, [nameof(terminal.CanonicalSha256)] = null,
+                [nameof(terminal.ByteLength)] = null, [nameof(terminal.Width)] = null, [nameof(terminal.Height)] = null,
+                [nameof(terminal.Channels)] = null, [nameof(terminal.RecordedAt)] = terminal.RecordedAt
+            };
+            var columns = new Dictionary<string, object?>(StringComparer.Ordinal);
+            foreach (var property in properties)
+            {
+                var column = entity.FindProperty(property.Key)?.GetColumnName(store);
+                if (column == null || !columns.TryAdd(column, property.Value))
+                    throw new BackupException("Standalone poster restore column mapping is invalid.", 409);
+            }
+            if (columns.Count != table.Columns.Count || table.Columns.Any(c => !columns.ContainsKey(c.Name) || c.TypeMapping == null))
+                throw new BackupException("Standalone poster restore column inventory does not match the model.", 409);
+            await using var insert = connection.CreateCommand();
+            insert.Transaction = transaction;
+            insert.CommandText = sql;
+            for (var i = 0; i < table.Columns.Count; i++)
+                BackupSchema.AddParameter(insert, $"@p{i}", columns[table.Columns[i].Name], table.Columns[i]);
+            if (await insert.ExecuteNonQueryAsync(ct) != 1)
+                throw new BackupException("Standalone poster restore terminal was not appended exactly once.", 409);
+            var persisted = await _db.Set<StandalonePosterEvent>().AsNoTracking()
+                .Where(e => e.OperationId == intent.OperationId).OrderBy(e => e.Phase).ToListAsync(ct);
+            if (persisted.Count != 2 || !StandalonePosterEvidenceRules.MatchingTerminal(persisted[0], persisted[1]) ||
+                JsonSerializer.Serialize(persisted[0]) != JsonSerializer.Serialize(intent) ||
+                JsonSerializer.Serialize(persisted[1]) != JsonSerializer.Serialize(terminal) ||
+                !persisted[1].RecordedAt.EqualsExact(terminal.RecordedAt))
+                throw new BackupException("Standalone poster restore terminal readback is inconsistent.", 409);
+            appended.Add(terminal.OperationId, terminal);
+        }
+        return appended;
+    }
     public async Task<BackupRestoreResult> RestoreAsync(
         Stream archiveStream,
         string? password,
@@ -576,7 +674,7 @@ public sealed class FullBackupService
             await StandalonePosterArchiveBudget.VerifyDatabaseBudgetAsync(_db, ct);
             await resourceGraphGuard.VerifyAsync(_db, ct);
             await standaloneProviderGuard.VerifyAsync(_db, ct);
-            await standalonePosterGuard.VerifyAsync(_db, ct);
+            var importedPosterGuard = await standalonePosterGuard.VerifyAsync(_db, ct);
             if (await primaryMetadataGuard.VerifyAndDeactivateAsync(_db, publicationRestoreTime, ct))
                 warnings.Add("Restored metadata synchronization targets and unstarted operations require explicit review; unknown attempts remain quarantined.");
             if(await graphAclGuard.VerifyAndDisableAsync(_db,publicationRestoreTime,ct))
@@ -588,6 +686,14 @@ public sealed class FullBackupService
                 await standaloneProviderGuard.VerifyAsync(_db, ct);
                 warnings.Add("Restored standalone provider text attempts are superseded; no unconfirmed search or application is resumed.");
             }
+            var appendedPosters = await SupersedeStandalonePosterPendingAsync(schemas, transaction.GetDbTransaction(), publicationRestoreTime, ct);
+            if (appendedPosters.Count != 0)
+            {
+                await standaloneProviderGuard.VerifyAsync(_db, ct);
+                await importedPosterGuard.VerifyAfterSupersedeAsync(_db, appendedPosters, ct);
+                warnings.Add("Restored standalone poster attempts are superseded; no unconfirmed artwork is resumed.");
+            }
+            else await importedPosterGuard.VerifyAfterSupersedeAsync(_db, appendedPosters, ct);
             await StandalonePosterArchiveBudget.VerifyDatabaseBudgetAsync(_db, ct);
             await ResetSequencesAsync(connection, transaction.GetDbTransaction(), ct);
             await transaction.CommitAsync(ct);

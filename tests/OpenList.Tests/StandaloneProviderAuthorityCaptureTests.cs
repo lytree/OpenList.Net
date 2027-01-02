@@ -772,14 +772,14 @@ public sealed class StandaloneProviderAuthorityCaptureTests
 
     // QA-only interceptor on the independently verified sibling synthetic
     // connection; fail immediately before the actual restore transaction commit.
-    private sealed class FailBeforeSupersededCommit(Guid operation) : DbTransactionInterceptor
+    private sealed class FailBeforeSupersededCommit(Guid operation, bool poster = false) : DbTransactionInterceptor
     {
         internal bool ObservedSupersededBeforeCommit;
         public override async ValueTask<InterceptionResult> TransactionCommittingAsync(System.Data.Common.DbTransaction transaction,
             TransactionEventData eventData, InterceptionResult result, CancellationToken cancellationToken = default)
         {
             if (eventData.Context is not OpenListDbContext db) throw new InvalidOperationException("Synthetic restore context missing.");
-            var table = BackupSchema.Included(db).Single(t => BackupSchema.ShortName(t.Name) == "standalone_provider_text_events");
+            var table = BackupSchema.Included(db).Single(t => BackupSchema.ShortName(t.Name) == (poster ? "standalone_poster_events" : "standalone_provider_text_events"));
             await using var command = transaction.Connection!.CreateCommand();
             command.Transaction = transaction;
             command.CommandText = $"SELECT COUNT(*) FROM {table.QualifiedName} WHERE {BackupTable.Quote("OperationId")} = @operation AND {BackupTable.Quote("Phase")} = @phase AND {BackupTable.Quote("Status")} = @status";
@@ -1159,6 +1159,7 @@ public sealed class StandaloneProviderAuthorityCaptureTests
         internal Func<StandalonePosterDescriptor, StandalonePosterDescriptor>? AlterDescriptor;
         internal Func<StandalonePosterSyntheticBuffer, StandalonePosterSyntheticBuffer>? AlterBuffer;
         internal Action? AfterDescribe, AfterFetch;
+        internal Func<Task>? AfterFetchAsync;
         public Task<StandalonePosterDescriptor?> DescribeAsync(StandalonePosterDescriptorQuery query, CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested(); Describes++;
@@ -1167,14 +1168,15 @@ public sealed class StandaloneProviderAuthorityCaptureTests
             AfterDescribe?.Invoke();
             return Task.FromResult<StandalonePosterDescriptor?>(descriptor);
         }
-        public Task<StandalonePosterSyntheticBuffer?> FetchSyntheticAsync(StandalonePosterDescriptor descriptor, CancellationToken ct)
+        public async Task<StandalonePosterSyntheticBuffer?> FetchSyntheticAsync(StandalonePosterDescriptor descriptor, CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested(); Fetches++;
             var buffer = new StandalonePosterSyntheticBuffer(descriptor, Mime,
                 Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Bytes)), Bytes);
             buffer = AlterBuffer?.Invoke(buffer) ?? buffer;
             AfterFetch?.Invoke();
-            return Task.FromResult<StandalonePosterSyntheticBuffer?>(buffer);
+            if (AfterFetchAsync != null) await AfterFetchAsync();
+            return buffer;
         }
     }
 
@@ -1784,9 +1786,12 @@ public sealed class StandaloneProviderAuthorityCaptureTests
             else await Assert.That(value).IsNull();
             await PosterOnlyObjectState(db, ids.Item, receiptCount);
         }
-        using (var valid = new MemoryStream(good, writable: false))
+        if (applied)
+        {
+            using var valid = new MemoryStream(good, writable: false);
             await Assert.That((await backup.RestoreAsync(valid, null, null)).RestoredRows > 0).IsTrue();
-        await Exact();
+            await Exact();
+        }
         // All these archives have valid manifest entries/hash and schema
         // shapes. d1 itself must reject them after transactional insertion.
         var tampered = new List<byte[]> { before, AlterBoth(row => row["ExternalId"] = "43"),
@@ -1813,8 +1818,8 @@ public sealed class StandaloneProviderAuthorityCaptureTests
         }
         else
         {
-            // d2 is not implemented in this batch. Import cannot invent a
-            // superseded terminal for a current known pending intent either.
+            // Imported archives may never invent this terminal. Only the
+            // actual guarded restore transaction can append it.
             var events = Rows(good, eventTable);
             var invented = events[0]!.DeepClone().AsObject();
             invented["Phase"] = 2; invented["Status"] = "superseded"; events.Add(invented);
@@ -1832,6 +1837,121 @@ public sealed class StandaloneProviderAuthorityCaptureTests
                 error.Message.Contains("Standalone poster restore refused", StringComparison.Ordinal) && inserts > 0).IsTrue();
             await Exact();
         }
+        if (!applied)
+        {
+            // All original d1 negative cases ran against the exact pending
+            // intent. Now prove d2's real SQL append and fault rollback.
+            var fault = new FailBeforeSupersededCommit(ledger[0].OperationId, poster: true);
+            var generation = gate.RestoreGeneration;
+            await using (var sibling = await database.CreateSiblingWithInterceptorAsync(db, fault, gate))
+            {
+                using var failedInput = new MemoryStream(good, writable: false);
+                var error = await Assert.ThrowsAsync<InvalidOperationException>(() => Backup(sibling, services).RestoreAsync(failedInput, null, null));
+                await Assert.That(error != null && error.Message.Contains("Synthetic superseded SQL completed", StringComparison.Ordinal) &&
+                    fault.ObservedSupersededBeforeCommit).IsTrue();
+            }
+            await Assert.That(gate.RestoreGeneration != generation).IsTrue();
+            await Exact();
+            generation = gate.RestoreGeneration;
+            using (var valid = new MemoryStream(good, writable: false))
+                await Assert.That((await backup.RestoreAsync(valid, null, null)).RestoredRows > 0).IsTrue();
+            await Assert.That(gate.RestoreGeneration != generation).IsTrue();
+            var saved = await db.Set<StandalonePosterEvent>().AsNoTracking().OrderBy(e => e.Phase).ToListAsync();
+            await Assert.That(saved.Count == 2 && JsonSerializer.Serialize(saved[0]) == JsonSerializer.Serialize(ledger[0]) &&
+                StandalonePosterEvidenceRules.MatchingTerminal(saved[0], saved[1]) && saved[1].Status == "superseded" &&
+                saved[1].AssetRevision == null && saved[1].SourceSha256 == null && saved[1].CanonicalSha256 == null &&
+                saved[1].ByteLength == null && saved[1].Width == null && saved[1].Height == null && saved[1].Channels == null &&
+                saved[1].RecordedAt.Offset == TimeSpan.Zero && saved[1].RecordedAt.UtcTicks % 10 == 0).IsTrue();
+            ledger = saved; // Exact now includes the sole actual d2 terminal.
+            await Exact();
+            var currentArchive = await ExportBackupAsync(backup);
+            using (var repeat = new MemoryStream(currentArchive, writable: false))
+                await Assert.That((await backup.RestoreAsync(repeat, null, null)).RestoredRows > 0).IsTrue();
+            await Exact();
+            using (var oldPending = new MemoryStream(good, writable: false))
+            {
+                var refusal = await Assert.ThrowsAsync<BackupException>(() => backup.RestoreAsync(oldPending, null, null));
+                await Assert.That(refusal != null && refusal.StatusCode == 409).IsTrue();
+            }
+            await Exact();
+            var again = await pipeline.PrepareAsync(request); await Assert.That(again).IsNotNull();
+            var describes = fake.Describes;
+            await Assert.That(await pipeline.ConfirmWithDurableIntentAsync(again!, ApprovePoster(again!), Guid.NewGuid(), journal)).IsNull();
+            await Assert.That(fake.Describes).IsEqualTo(describes);
+        }
         await Assert.That(fake.Fetches).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task Poster_restore_epoch_invalidates_old_preview_and_real_inflight_result_without_replay()
+    {
+        using var database = await StandaloneApiTestDatabase.BeforeHostAsync();
+        await using var factory = Factory(); factory.UseKestrel(k => k.Listen(IPAddress.Loopback, 0));
+        using var admin = factory.CreateClient(); await database.VerifyHostAsync(factory, admin);
+        var ids = await Seed(factory, admin);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider; var db = services.GetRequiredService<OpenListDbContext>();
+        var http = Context(services, admin, ids.Token); var host = Host();
+        var mount = services.GetRequiredService<MountService>(); var gate = services.GetRequiredService<BackupMaintenanceGate>();
+        var clock = services.GetRequiredService<TimeProvider>();
+        await SeedFirstPosterText(db, http, mount, gate, host, clock, ids.Library, ids.Item);
+        var receiptCount = await db.Set<ResourceGraphReceipt>().CountAsync();
+        var backup = Backup(db, services);
+        var runtime = new StandalonePosterRuntime(true, 1);
+        var capture = new StandalonePosterAuthorityCapture(runtime, http, db, mount, gate, () => host);
+        var journal = new StandalonePosterIntentJournal(new(true, 1), runtime, http, db, mount, gate, () => host, clock);
+        var writer = new StandalonePosterAtomicApply(new(true, 1), runtime, http, db, mount, gate, () => host, clock);
+        var fake = new PosterFake(); var pipeline = new StandalonePosterPipeline(runtime, capture, fake, clock);
+        var request = new StandalonePosterRequest(ids.Library, ids.Item, 3, 1, "tmdb", "poster");
+        var stale = await pipeline.PrepareAsync(request); await Assert.That(stale).IsNotNull();
+        var generation = gate.RestoreGeneration;
+        using (var invalid = new MemoryStream([1, 2, 3], writable: false))
+            await Assert.ThrowsAsync<BackupException>(() => backup.RestoreAsync(invalid, null, null));
+        await Assert.That(gate.RestoreGeneration != generation).IsTrue();
+        var describes = fake.Describes;
+        await Assert.That(await pipeline.ConfirmAndApplyIsolatedAsync(stale!, ApprovePoster(stale!), Guid.NewGuid(), journal, writer)).IsNull();
+        await Assert.That(fake.Fetches == 0 && fake.Describes == describes && !await db.Set<StandalonePosterEvent>().AnyAsync()).IsTrue();
+
+        var good = await ExportBackupAsync(backup);
+        var current = await pipeline.PrepareAsync(request); await Assert.That(current).IsNotNull();
+        generation = gate.RestoreGeneration;
+        using (gate.EnterBackgroundOperation())
+        using (var busy = new MemoryStream(good, writable: false))
+        {
+            var blocked = await Assert.ThrowsAsync<BackupException>(() => backup.RestoreAsync(busy, null, null));
+            await Assert.That(blocked != null && blocked.StatusCode == 409).IsTrue();
+        }
+        await Assert.That(gate.RestoreGeneration == generation).IsTrue();
+
+        // During the only actual fake BLOB fetch, after the real durable
+        // pending transaction ended, restore its current archive. This is
+        // not a concurrent writer or capacity fixture: sequential awaits.
+        bool restoreReturned = false;
+        var requestId = Guid.NewGuid();
+        fake.AfterFetchAsync = async () =>
+        {
+            await Assert.That(db.Database.CurrentTransaction).IsNull();
+            var pending = await db.Set<StandalonePosterEvent>().AsNoTracking().SingleAsync();
+            await Assert.That(pending.RequestId == requestId && pending.Phase == 1 && pending.Status == "pending").IsTrue();
+            using var pendingArchive = new MemoryStream(await ExportBackupAsync(backup), writable: false);
+            var restored = await backup.RestoreAsync(pendingArchive, null, null);
+            await Assert.That(restored.RestoredRows > 0).IsTrue();
+            await Assert.That(gate.RestoreGeneration != generation).IsTrue();
+            restoreReturned = true;
+        };
+        await Assert.That(await pipeline.ConfirmAndApplyIsolatedAsync(current!, ApprovePoster(current!), requestId, journal, writer)).IsNull();
+        fake.AfterFetchAsync = null;
+        await Assert.That(restoreReturned && fake.Fetches == 1).IsTrue();
+        var events = await db.Set<StandalonePosterEvent>().AsNoTracking().OrderBy(e => e.Phase).ToListAsync();
+        await Assert.That(events.Count == 2 && events[1].Status == "superseded" &&
+            StandalonePosterEvidenceRules.MatchingTerminal(events[0], events[1]) && events[1].AssetRevision == null).IsTrue();
+        await Assert.That(await db.Set<StandalonePosterObject>().AnyAsync()).IsFalse();
+        await Assert.That(await db.Set<ResourceGraphReceipt>().AnyAsync(r => r.RequestId == requestId)).IsFalse();
+        var again = await pipeline.PrepareAsync(request); await Assert.That(again).IsNotNull();
+        describes = fake.Describes;
+        await Assert.That(await pipeline.ConfirmAndApplyIsolatedAsync(current!, ApprovePoster(current!), requestId, journal, writer)).IsNull();
+        await Assert.That(await pipeline.ConfirmAndApplyIsolatedAsync(again!, ApprovePoster(again!), Guid.NewGuid(), journal, writer)).IsNull();
+        await Assert.That(fake.Fetches == 1 && fake.Describes == describes).IsTrue();
+        await PosterOnlyObjectState(db, ids.Item, receiptCount);
     }
 }

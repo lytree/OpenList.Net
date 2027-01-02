@@ -10,9 +10,14 @@ namespace OpenList.Infrastructure.Backup;
 // B1.2d1. Historical consistency and immutable recovery evidence, NOT a
 // current read permission. The existing A2, Graph, Primary and ACL guards
 // must run in the same restore transaction and are not replaced.
-internal sealed class StandalonePosterRestoreGuard(Dictionary<Guid, string> operations)
+internal sealed class StandalonePosterRestoreGuard
 {
-    private readonly Dictionary<Guid, string> _operations = operations;
+    private sealed record OperationEvidence(StandalonePosterEvent[] Pair, string? ObjectProof, string ScopeProof)
+    {
+        internal string Exact => Digest(new { Pair, ObjectProof, ScopeProof });
+    }
+    private readonly Dictionary<Guid, OperationEvidence> _operations;
+    private StandalonePosterRestoreGuard(Dictionary<Guid, OperationEvidence> operations) => _operations = operations;
     private const int Limit = StandalonePosterArchiveBudget.MaxEvents;
     private const int ChainLimit = 130;
     private static BackupException Refused(string detail) => new("Standalone poster restore refused: " + detail, 409);
@@ -102,7 +107,7 @@ internal sealed class StandalonePosterRestoreGuard(Dictionary<Guid, string> oper
         var byText = textLedger.ToLookup(e => e.ItemId);
         var byOperation = objectIds.ToLookup(o => o.OperationId);
         var verifiedObjects = 0;
-        var result = new Dictionary<Guid, string>();
+        var result = new Dictionary<Guid, OperationEvidence>();
         foreach (var group in groups)
         {
             ct.ThrowIfCancellationRequested();
@@ -164,18 +169,44 @@ internal sealed class StandalonePosterRestoreGuard(Dictionary<Guid, string> oper
             // cannot gain an applied terminal merely by importing an archive.
             // raw-source SHA and ephemeral digest fields are immutable history,
             // not reproduced host/session proofs or current read authority.
-            result.Add(intent.OperationId, Digest(new { pair, objectProof, anchor,
+            result.Add(intent.OperationId, new(pair, objectProof, Digest(new { anchor,
                 Library = new { lib.Id, lib.CreatedBy, lib.Private, lib.Type, lib.Path, lib.RootIdentity, lib.RootVersion },
-                Policy = policy, Profile = profile }));
+                Policy = policy, Profile = profile })));
         }
         if (verifiedObjects != objectIds.Count) throw Refused("orphan poster object");
         return new(result);
     }
 
-    internal async Task VerifyAsync(OpenListDbContext db, CancellationToken ct)
+    internal async Task<StandalonePosterRestoreGuard> VerifyAsync(OpenListDbContext db, CancellationToken ct)
     {
         var restored = await CaptureAsync(db, ct);
-        if (_operations.Any(x => !restored._operations.TryGetValue(x.Key, out var value) || value != x.Value))
+        if (_operations.Any(x => !restored._operations.TryGetValue(x.Key, out var value) || value.Exact != x.Value.Exact))
             throw Refused("archive omits or changes existing poster recovery evidence");
+        return restored;
+    }
+
+    // The sole exception to the exact operation map is an independently
+    // proven terminal just appended by this very restore transaction after
+    // every existing guard. Imported archives never get this exception.
+    internal async Task VerifyAfterSupersedeAsync(OpenListDbContext db,
+        IReadOnlyDictionary<Guid, StandalonePosterEvent> appended, CancellationToken ct)
+    {
+        var actual = await CaptureAsync(db, ct);
+        if (actual._operations.Count != _operations.Count || appended.Keys.Any(id => !_operations.ContainsKey(id)))
+            throw Refused("post-supersede inventory changed");
+        foreach (var (id, prior) in _operations)
+        {
+            if (!actual._operations.TryGetValue(id, out var current)) throw Refused("poster evidence missing after supersede");
+            var expected = prior;
+            if (prior.Pair.Length == 1 && !appended.ContainsKey(id)) throw Refused("pending poster was not superseded");
+            if (appended.TryGetValue(id, out var terminal))
+            {
+                if (prior.Pair.Length != 1 || prior.ObjectProof != null || terminal.Status != "superseded" ||
+                    !StandalonePosterEvidenceRules.MatchingTerminal(prior.Pair[0], terminal))
+                    throw Refused("invalid appended poster quarantine");
+                expected = prior with { Pair = [prior.Pair[0], terminal] };
+            }
+            if (expected.Exact != current.Exact) throw Refused("poster evidence changed after supersede");
+        }
     }
 }
