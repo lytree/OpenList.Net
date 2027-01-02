@@ -717,6 +717,26 @@ public sealed class StandaloneProviderAuthorityCaptureTests
         await Assert.That(fake.Details).IsEqualTo(2);
     }
 
+    // QA-only interceptor on the independently verified sibling synthetic
+    // connection; fail immediately before the actual restore transaction commit.
+    private sealed class FailBeforeSupersededCommit(Guid operation) : DbTransactionInterceptor
+    {
+        internal bool ObservedSupersededBeforeCommit;
+        public override async ValueTask<InterceptionResult> TransactionCommittingAsync(System.Data.Common.DbTransaction transaction,
+            TransactionEventData eventData, InterceptionResult result, CancellationToken cancellationToken = default)
+        {
+            if (eventData.Context is not OpenListDbContext db) throw new InvalidOperationException("Synthetic restore context missing.");
+            var table = BackupSchema.Included(db).Single(t => BackupSchema.ShortName(t.Name) == "standalone_provider_text_events");
+            await using var command = transaction.Connection!.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = $"SELECT COUNT(*) FROM {table.QualifiedName} WHERE {BackupTable.Quote("OperationId")} = @operation AND {BackupTable.Quote("Phase")} = @phase AND {BackupTable.Quote("Status")} = @status";
+            BackupSchema.AddParameter(command, "@operation", operation, table.Columns.Single(c => c.Name == "OperationId"));
+            BackupSchema.AddParameter(command, "@phase", 2, table.Columns.Single(c => c.Name == "Phase"));
+            BackupSchema.AddParameter(command, "@status", "superseded", table.Columns.Single(c => c.Name == "Status"));
+            ObservedSupersededBeforeCommit = Convert.ToInt64(await command.ExecuteScalarAsync(cancellationToken)) == 1;
+            throw new InvalidOperationException("Synthetic superseded SQL completed; deliberate failure before commit.");
+        }
+    }
     [Test]
     public async Task Isolated_apply_stale_after_fresh_fake_detail_leaves_pending_without_terminal_or_fields()
     {
@@ -763,14 +783,52 @@ public sealed class StandaloneProviderAuthorityCaptureTests
         var item = await db.MediaItems.IgnoreQueryFilters().AsNoTracking().SingleAsync(i => i.Id == ids.Item);
         await Assert.That(item.Revision).IsEqualTo(2L);
         await Assert.That(item.Overview).IsNull();
-        // A2.2b1 only preserves valid quarantine; no terminal is appended yet.
+        // A2.2b2: same full restore transaction appends a terminal exactly
+        // once, only after all existing guards. First prove an actual SQL
+        // append is rolled back by a synthetic exception before commit.
         var backup = Backup(db, services);
-        using var input = new MemoryStream(await ExportBackupAsync(backup), writable: false);
-        await Assert.That((await backup.RestoreAsync(input, null, null)).RestoredRows).IsGreaterThan(0);
-        var saved = await db.Set<StandaloneProviderTextEvent>().AsNoTracking().SingleAsync(e => e.OperationId == pending.OperationId);
-        await Assert.That(saved.Phase == 1 && saved.Status == "pending" && saved.ScopeDigest == pending.ScopeDigest &&
-            saved.RecordedAt.EqualsExact(pending.RecordedAt)).IsTrue();
+        var oldArchive = await ExportBackupAsync(backup);
+        var failure = new FailBeforeSupersededCommit(pending.OperationId);
+        await using (var sibling = await database.CreateSiblingWithInterceptorAsync(db, failure,
+            services.GetRequiredService<BackupMaintenanceGate>()))
+        {
+            using var failedInput = new MemoryStream(oldArchive, writable: false);
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => Backup(sibling, services).RestoreAsync(failedInput, null, null));
+            await Assert.That(error).IsNotNull();
+            await Assert.That(error!.Message.Contains("Synthetic superseded SQL completed", StringComparison.Ordinal)).IsTrue();
+            await Assert.That(failure.ObservedSupersededBeforeCommit).IsTrue();
+        }
+        var rolledBack = await db.Set<StandaloneProviderTextEvent>().AsNoTracking().SingleAsync(e => e.OperationId == pending.OperationId);
+        await Assert.That(JsonSerializer.Serialize(rolledBack)).IsEqualTo(JsonSerializer.Serialize(pending));
         await Assert.That(await db.Set<ResourceGraphReceipt>().AnyAsync(r => r.RequestId == requestId)).IsFalse();
         await Assert.That(await db.Set<WorkMetadataRevision>().CountAsync(r => r.ItemId == ids.Item)).IsEqualTo(1);
+
+        using var input = new MemoryStream(oldArchive, writable: false);
+        await Assert.That((await backup.RestoreAsync(input, null, null)).RestoredRows).IsGreaterThan(0);
+        var saved = await db.Set<StandaloneProviderTextEvent>().AsNoTracking().Where(e => e.OperationId == pending.OperationId).OrderBy(e => e.Phase).ToListAsync();
+        await Assert.That(saved.Count).IsEqualTo(2);
+        await Assert.That(JsonSerializer.Serialize(saved[0])).IsEqualTo(JsonSerializer.Serialize(pending));
+        await Assert.That(StandaloneProviderTextEventRules.MatchingTerminal(saved[0], saved[1])).IsTrue();
+        await Assert.That(saved[1].Status == "superseded" && saved[1].ResultItemRevision == null &&
+            saved[1].ResultHistoryRevision == null && saved[1].SnapshotDigest == null && saved[1].RecordedAt.Offset == TimeSpan.Zero).IsTrue();
+        await Assert.That(await db.Set<ResourceGraphReceipt>().AnyAsync(r => r.RequestId == requestId)).IsFalse();
+        await Assert.That(await db.Set<WorkMetadataRevision>().CountAsync(r => r.ItemId == ids.Item)).IsEqualTo(1);
+
+        var currentArchive = await ExportBackupAsync(backup);
+        using var repeat = new MemoryStream(currentArchive, writable: false);
+        await Assert.That((await backup.RestoreAsync(repeat, null, null)).RestoredRows).IsGreaterThan(0);
+        using var old = new MemoryStream(oldArchive, writable: false);
+        var refused = await Assert.ThrowsAsync<BackupException>(() => backup.RestoreAsync(old, null, null));
+        await Assert.That(refused).IsNotNull();
+        await Assert.That(refused!.StatusCode).IsEqualTo(409);
+        await Assert.That(refused.Message.Contains("archive omits or changes", StringComparison.Ordinal)).IsTrue();
+        var after = await db.Set<StandaloneProviderTextEvent>().AsNoTracking().Where(e => e.OperationId == pending.OperationId).OrderBy(e => e.Phase).ToListAsync();
+        await Assert.That(JsonSerializer.Serialize(after)).IsEqualTo(JsonSerializer.Serialize(saved));
+        await Assert.That(await db.Set<ResourceGraphReceipt>().AnyAsync(r => r.RequestId == requestId)).IsFalse();
+        await Assert.That(await db.Set<WorkMetadataRevision>().CountAsync(r => r.ItemId == ids.Item)).IsEqualTo(1);
+        var finalWork = await db.MediaItems.IgnoreQueryFilters().AsNoTracking().SingleAsync(i => i.Id == ids.Item);
+        await Assert.That(finalWork.Revision == item.Revision && finalWork.Title == item.Title && finalWork.FieldOwnersJson == item.FieldOwnersJson &&
+            finalWork.Overview == item.Overview).IsTrue();
+        await Assert.That(fake.Details).IsEqualTo(2);
     }
 }

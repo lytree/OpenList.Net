@@ -7,6 +7,7 @@ using System.Text.Json;
 using System.Globalization;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
+using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.Extensions.Logging;
 using OpenList.Core.Configuration;
 using OpenList.Core.Interfaces;
@@ -350,6 +351,97 @@ public sealed class FullBackupService
         return preview;
     }
 
+    // A2.2b2: only the successful isolated restore transaction can append
+    // terminal quarantine evidence. Never alter the existing intent, invent a
+    // receipt/result, invoke a provider, or resume an unknown operation.
+    private async Task<bool> SupersedeStandaloneProviderPendingAsync(IReadOnlyList<BackupTable> schemas,
+        System.Data.Common.DbTransaction transaction, DateTimeOffset restoreTime, CancellationToken ct)
+    {
+        const int maxRows = 10_000;
+        if (!_maintenance.IsRestoring || _db.Database.CurrentTransaction is not { } active ||
+            !ReferenceEquals(active.GetDbTransaction(), transaction))
+            throw new BackupException("Standalone provider restore requires the active restore transaction.", 409);
+
+        var ledger = await _db.Set<StandaloneProviderTextEvent>().AsNoTracking().Take(maxRows + 1).ToListAsync(ct);
+        if (ledger.Count > maxRows) throw new BackupException("Standalone provider restore evidence exceeds limits.", 409);
+        var pending = new List<StandaloneProviderTextEvent>();
+        foreach (var group in ledger.GroupBy(e => e.OperationId))
+        {
+            var pair = group.OrderBy(e => e.Phase).ToArray();
+            if (pair.Length is < 1 or > 2 || !StandaloneProviderTextEventRules.Valid(pair[0]) || pair[0].Phase != 1 ||
+                (pair.Length == 2 && !StandaloneProviderTextEventRules.MatchingTerminal(pair[0], pair[1])))
+                throw new BackupException("Standalone provider restore has an invalid intent or terminal.", 409);
+            if (pair.Length == 1) pending.Add(pair[0]);
+        }
+        if (pending.Count == 0) return false;
+        if (ledger.Count + pending.Count > maxRows)
+            throw new BackupException("Standalone provider restore terminal inventory exceeds limits.", 409);
+
+        // Map strictly by the registered EF entity and backup schema. Both
+        // providers use the exact same type mappings as the archive row inserts.
+        // Tracked SaveChanges is intentionally not available during restore.
+        var entity = _db.Model.FindEntityType(typeof(StandaloneProviderTextEvent));
+        var tableName = entity?.GetTableName();
+        if (entity == null || tableName == null) throw new BackupException("Standalone provider restore table mapping is missing.", 409);
+        var schema = entity.GetSchema();
+        var store = StoreObjectIdentifier.Table(tableName, schema);
+        var table = schemas.SingleOrDefault(t => t.Name == tableName && t.Schema == schema)
+            ?? throw new BackupException("Standalone provider restore table is not included in backup.", 409);
+        var sql = $"INSERT INTO {table.QualifiedName} ({string.Join(", ", table.Columns.Select(c => BackupTable.Quote(c.Name)))}) VALUES ({string.Join(", ", table.Columns.Select((_, i) => $"@p{i}"))})";
+        var connection = _db.Database.GetDbConnection();
+        var normalizedTime = new DateTimeOffset(restoreTime.UtcTicks - restoreTime.UtcTicks % 10, TimeSpan.Zero);
+        foreach (var intent in pending)
+        {
+            var terminal = new StandaloneProviderTextEvent
+            {
+                OperationId = intent.OperationId, RequestId = intent.RequestId, Phase = 2, Version = intent.Version,
+                ActorId = intent.ActorId, LibraryId = intent.LibraryId, ItemId = intent.ItemId,
+                ExpectedItemRevision = intent.ExpectedItemRevision, ExpectedHistoryRevision = intent.ExpectedHistoryRevision,
+                SourceAlias = intent.SourceAlias, ScopeDigest = intent.ScopeDigest, CandidateDigest = intent.CandidateDigest,
+                SelectionDigest = intent.SelectionDigest, Status = "superseded",
+                RecordedAt = normalizedTime < intent.RecordedAt ? intent.RecordedAt : normalizedTime
+            };
+            if (!StandaloneProviderTextEventRules.MatchingTerminal(intent, terminal))
+                throw new BackupException("Standalone provider restore terminal is invalid.", 409);
+            var properties = new Dictionary<string, object?>(StringComparer.Ordinal)
+            {
+                [nameof(terminal.OperationId)] = terminal.OperationId, [nameof(terminal.RequestId)] = terminal.RequestId,
+                [nameof(terminal.Phase)] = terminal.Phase, [nameof(terminal.Version)] = terminal.Version,
+                [nameof(terminal.ActorId)] = terminal.ActorId, [nameof(terminal.LibraryId)] = terminal.LibraryId, [nameof(terminal.ItemId)] = terminal.ItemId,
+                [nameof(terminal.ExpectedItemRevision)] = terminal.ExpectedItemRevision, [nameof(terminal.ExpectedHistoryRevision)] = terminal.ExpectedHistoryRevision,
+                [nameof(terminal.SourceAlias)] = terminal.SourceAlias, [nameof(terminal.ScopeDigest)] = terminal.ScopeDigest,
+                [nameof(terminal.CandidateDigest)] = terminal.CandidateDigest, [nameof(terminal.SelectionDigest)] = terminal.SelectionDigest,
+                [nameof(terminal.Status)] = terminal.Status, [nameof(terminal.ResultItemRevision)] = null,
+                [nameof(terminal.ResultHistoryRevision)] = null, [nameof(terminal.SnapshotDigest)] = null,
+                [nameof(terminal.RecordedAt)] = terminal.RecordedAt
+            };
+            var columns = new Dictionary<string, object?>(StringComparer.Ordinal);
+            foreach (var property in properties)
+            {
+                var column = entity.FindProperty(property.Key)?.GetColumnName(store);
+                if (column == null || !columns.TryAdd(column, property.Value))
+                    throw new BackupException("Standalone provider restore column mapping is invalid.", 409);
+            }
+            if (columns.Count != table.Columns.Count || table.Columns.Any(c => !columns.ContainsKey(c.Name) || c.TypeMapping == null))
+                throw new BackupException("Standalone provider restore column inventory does not match the model.", 409);
+
+            await using var insert = connection.CreateCommand();
+            insert.Transaction = transaction;
+            insert.CommandText = sql;
+            for (var i = 0; i < table.Columns.Count; i++)
+                BackupSchema.AddParameter(insert, $"@p{i}", columns[table.Columns[i].Name], table.Columns[i]);
+            if (await insert.ExecuteNonQueryAsync(ct) != 1)
+                throw new BackupException("Standalone provider restore terminal was not appended exactly once.", 409);
+            var persisted = await _db.Set<StandaloneProviderTextEvent>().AsNoTracking()
+                .Where(e => e.OperationId == intent.OperationId).OrderBy(e => e.Phase).ToListAsync(ct);
+            if (persisted.Count != 2 || !StandaloneProviderTextEventRules.MatchingTerminal(persisted[0], persisted[1]) ||
+                JsonSerializer.Serialize(persisted[0]) != JsonSerializer.Serialize(intent) ||
+                JsonSerializer.Serialize(persisted[1]) != JsonSerializer.Serialize(terminal) ||
+                !persisted[1].RecordedAt.EqualsExact(terminal.RecordedAt))
+                throw new BackupException("Standalone provider restore terminal readback is inconsistent.", 409);
+        }
+        return true;
+    }
     public async Task<BackupRestoreResult> RestoreAsync(
         Stream archiveStream,
         string? password,
@@ -481,6 +573,13 @@ public sealed class FullBackupService
                 warnings.Add("Restored metadata synchronization targets and unstarted operations require explicit review; unknown attempts remain quarantined.");
             if(await graphAclGuard.VerifyAndDisableAsync(_db,publicationRestoreTime,ct))
                 warnings.Add("Restored media graph reader grants are disabled; fresh explicit grants are required.");
+            if (await SupersedeStandaloneProviderPendingAsync(schemas, transaction.GetDbTransaction(), publicationRestoreTime, ct))
+            {
+                // Confirm the original current-work evidence is still exact
+                // after append; this is not a new writer or authorization.
+                await standaloneProviderGuard.VerifyAsync(_db, ct);
+                warnings.Add("Restored standalone provider text attempts are superseded; no unconfirmed search or application is resumed.");
+            }
             await ResetSequencesAsync(connection, transaction.GetDbTransaction(), ct);
             await transaction.CommitAsync(ct);
             committed = true;
