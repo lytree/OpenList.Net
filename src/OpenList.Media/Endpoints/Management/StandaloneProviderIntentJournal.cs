@@ -70,19 +70,7 @@ internal static partial class StandaloneWorkEndpoints
             if (await CaptureStandaloneProviderAuthorityHeldAsync(text, http, db, mount, isolatedHost, request, ct) != expected) return false;
             // Exact current row fences also serialize against profile and
             // policy edits. No business field is changed by these no-op fences.
-            if (await db.Set<MediaWorkOwnership>().Where(o => o.ItemId == request.ItemId && o.PrimaryLibraryId == request.LibraryId &&
-                    o.Revision == expected.Current.OwnerRevision && !o.Archived).ExecuteUpdateAsync(s => s.SetProperty(o => o.Revision, o => o.Revision), ct) != 1 ||
-                await db.Set<MediaLibraryItemLink>().Where(m => m.ItemId == request.ItemId && m.LibraryId == request.LibraryId &&
-                    m.Revision == expected.Current.MembershipRevision && m.Status == "included").ExecuteUpdateAsync(s => s.SetProperty(m => m.Revision, m => m.Revision), ct) != 1 ||
-                await db.Set<PrimaryMetadataPolicy>().Where(p => p.LibraryId == request.LibraryId && p.Revision == request.PolicyRevision)
-                    .ExecuteUpdateAsync(s => s.SetProperty(p => p.Revision, p => p.Revision), ct) != 1 ||
-                await db.Set<LibraryProfile>().Where(p => p.LibraryId == request.LibraryId && !p.Offline &&
-                    p.Revision == expected.Current.Library.ProfileRevision).ExecuteUpdateAsync(s => s.SetProperty(p => p.Revision, p => p.Revision), ct) != 1 ||
-                await db.MediaLibraries.Where(l => l.Id == request.LibraryId && l.Private && l.CreatedBy == expected.ActorId &&
-                    l.RootIdentity == expected.Current.Library.RootIdentity && l.RootVersion == expected.Current.Library.RootVersion &&
-                    l.UpdatedAt == expected.Current.Library.UpdatedAt).ExecuteUpdateAsync(s => s.SetProperty(l => l.RootVersion, l => l.RootVersion), ct) != 1 ||
-                await VisibleAdminWorks(db, request.LibraryId).Where(i => i.Id == request.ItemId && i.Revision == request.ItemRevision)
-                    .ExecuteUpdateAsync(s => s.SetProperty(i => i.Revision, i => i.Revision), ct) != 1) return false;
+            if (!await FenceStandaloneProviderAuthorityAsync(db, request, expected, ct)) return false;
             if (await CaptureStandaloneProviderAuthorityHeldAsync(text, http, db, mount, isolatedHost, request, ct) != expected ||
                 await db.Set<ResourceGraphReceipt>().AnyAsync(r => r.RequestId == binding.RequestId, ct) ||
                 await db.Set<StandaloneProviderTextEvent>().AnyAsync(e => e.OperationId == binding.OperationId || e.RequestId == binding.RequestId, ct) ||
@@ -117,4 +105,24 @@ internal static partial class StandaloneWorkEndpoints
             db.ChangeTracker.Clear();
         }
     }
+
+    private static async Task<bool> FenceStandaloneProviderAuthorityAsync(OpenListDbContext db,
+        StandaloneProviderTextRequest request, StandaloneProviderAuthorityStamp expected, CancellationToken ct)
+    {
+        if (await db.Set<MediaWorkOwnership>().Where(o => o.ItemId == request.ItemId && o.PrimaryLibraryId == request.LibraryId &&
+                    o.Revision == expected.Current.OwnerRevision && !o.Archived).ExecuteUpdateAsync(s => s.SetProperty(o => o.Revision, o => o.Revision), ct) != 1 ||
+                await db.Set<MediaLibraryItemLink>().Where(m => m.ItemId == request.ItemId && m.LibraryId == request.LibraryId &&
+                    m.Revision == expected.Current.MembershipRevision && m.Status == "included").ExecuteUpdateAsync(s => s.SetProperty(m => m.Revision, m => m.Revision), ct) != 1 ||
+                await db.Set<PrimaryMetadataPolicy>().Where(p => p.LibraryId == request.LibraryId && p.Revision == request.PolicyRevision)
+                    .ExecuteUpdateAsync(s => s.SetProperty(p => p.Revision, p => p.Revision), ct) != 1 ||
+                await db.Set<LibraryProfile>().Where(p => p.LibraryId == request.LibraryId && !p.Offline &&
+                    p.Revision == expected.Current.Library.ProfileRevision).ExecuteUpdateAsync(s => s.SetProperty(p => p.Revision, p => p.Revision), ct) != 1 ||
+                await db.MediaLibraries.Where(l => l.Id == request.LibraryId && l.Private && l.CreatedBy == expected.ActorId &&
+                    l.RootIdentity == expected.Current.Library.RootIdentity && l.RootVersion == expected.Current.Library.RootVersion &&
+                    l.UpdatedAt == expected.Current.Library.UpdatedAt).ExecuteUpdateAsync(s => s.SetProperty(l => l.RootVersion, l => l.RootVersion), ct) != 1 ||
+                await VisibleAdminWorks(db, request.LibraryId).Where(i => i.Id == request.ItemId && i.Revision == request.ItemRevision)
+                    .ExecuteUpdateAsync(s => s.SetProperty(i => i.Revision, i => i.Revision), ct) != 1) return false;
+        return true;
+    }
+
 }

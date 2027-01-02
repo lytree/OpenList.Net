@@ -5,6 +5,10 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Data.Sqlite;
+using OpenList.Core.Configuration;
+using OpenList.Infrastructure.Backup;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using OpenList.Core.Interfaces;
@@ -92,11 +96,17 @@ public sealed class StandaloneProviderAuthorityCaptureTests
     private static StandaloneProviderHostStamp Host() => new("tmdb", "official.legacy-scraper-tmdb",
         "standalone:" + Guid.NewGuid().ToString("N"), "1.0.0", 1, new string('A',64));
 
-    private static TestWebAppFactory Factory() => new(false, s =>
+    private static TestWebAppFactory Factory(bool readerFixture = false) => new(false, s =>
     {
         s.Replace(ServiceDescriptor.Singleton(new StandaloneWorkRuntime(true, 1)));
         s.Replace(ServiceDescriptor.Singleton(new PrimaryMetadataRuntime(true)));
         s.AddSingleton(new GlobalTokenEpoch(null));
+        if (readerFixture)
+        {
+            s.Replace(ServiceDescriptor.Singleton(new StandaloneMetadataRuntime(true)));
+            s.Replace(ServiceDescriptor.Singleton(new ResourceGraphRuntime(true)));
+            s.Replace(ServiceDescriptor.Singleton(new MediaGraphConsumerRuntime(true, 1)));
+        }
     });
 
     [Test]
@@ -379,5 +389,261 @@ public sealed class StandaloneProviderAuthorityCaptureTests
         await Assert.That(await db.Set<WorkMetadataRevision>().CountAsync(r => r.ItemId == ids.Item)).IsEqualTo(1);
         await Assert.That(await db.Set<ResourceGraphReceipt>().AnyAsync(r => r.RequestId == requestId)).IsFalse();
         await Assert.That(await db.Set<MediaGraphConsumerGrant>().AnyAsync(g => g.ItemId == ids.Item)).IsFalse();
+    }
+
+    private static async Task Denied(HttpClient client, string path, int code, object? body = null)
+    {
+        using var response = body == null ? await client.GetAsync("/api/" + path) : await client.PostAsJsonAsync("/api/" + path, body);
+        var json = await response.Content.ReadFromJsonAsync<JsonElement>();
+        await Assert.That(response.IsSuccessStatusCode && json.GetProperty("code").GetInt32() == code).IsTrue();
+        await Assert.That(json.TryGetProperty("data", out var data) && data.ValueKind != JsonValueKind.Null).IsFalse();
+    }
+
+    [Test]
+    public async Task First_isolated_apply_atomically_records_four_rows_and_old_grant_is_inert()
+    {
+        using var database = await StandaloneApiTestDatabase.BeforeHostAsync();
+        if (database.IsPostgres) throw new InvalidOperationException("A2.1b isolated SQLite fixture only");
+        await using var factory = Factory(readerFixture: true);
+        factory.UseKestrel(k => k.Listen(IPAddress.Loopback, 0));
+        using var admin = factory.CreateClient();
+        using var reader = factory.CreateClient();
+        await database.VerifyHostAsync(factory, admin);
+        var ids = await Seed(factory, admin);
+        // Only synthetic fixture uses the already existing S2 two-layer grant
+        // APIs BEFORE the new metadata revision. Never authorize a new grant
+        // after provider apply; A2.2 mixed verifier is not yet implemented.
+        await factory.SeedUserAsync("synthetic-reader-apply", "synthetic-reader-pass");
+        var login = await Api(reader, "auth/login", new { username = "synthetic-reader-apply", password = "synthetic-reader-pass" });
+        reader.DefaultRequestHeaders.TryAddWithoutValidation("Authorization", login.GetProperty("token").GetString());
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var db = services.GetRequiredService<OpenListDbContext>();
+        var readerId = await db.Users.Where(u => u.Username == "synthetic-reader-apply").Select(u => u.Id).SingleAsync();
+        await Api(admin, "media/manage/resource-graph/reader-grants", new { requestId = Guid.NewGuid(), userId = readerId, libraryId = ids.Library,
+            itemId = 0L, unitId = Guid.Empty, fileId = 0L, allowed = true, expectedRevision = (long?)null });
+        var manage = "media/manage/standalone-metadata/libraries/" + ids.Library + "/works/" + ids.Item;
+        var detail = "media/standalone-metadata/libraries/" + ids.Library + "/works/" + ids.Item;
+        var row = (await Api(admin, manage + "/readers")).GetProperty("readers").EnumerateArray()
+            .Single(x => x.GetProperty("userId").GetInt64() == readerId);
+        var oldGrantRequest = new { requestId = Guid.NewGuid(), userId = readerId, allowed = true,
+            libraryRevision = row.GetProperty("libraryRevision").GetInt64(), expectedRevision = (long?)null,
+            scopeDigest = row.GetProperty("scopeDigest").GetString() };
+        await Api(admin, manage + "/grant", oldGrantRequest);
+        var visible = await Api(reader, detail);
+        await Assert.That(visible.GetProperty("work").GetProperty("revision").GetInt64()).IsEqualTo(2L);
+        var historyPath = "media/manage/standalone-works/libraries/" + ids.Library + "/works/" + ids.Item + "/metadata/history";
+        await Assert.That((await Api(admin, historyPath)).GetProperty("revisions").GetArrayLength()).IsEqualTo(1);
+        var priorItem = await db.MediaItems.IgnoreQueryFilters().AsNoTracking().SingleAsync(i => i.Id == ids.Item);
+        var priorHistory = await db.Set<WorkMetadataRevision>().AsNoTracking().SingleAsync(i => i.ItemId == ids.Item);
+        var priorGrants = await db.Set<MediaGraphConsumerGrant>().AsNoTracking().Where(g => g.UserId == readerId).OrderBy(g => g.ItemId).ToListAsync();
+
+        var http = Context(services, admin, ids.Token);
+        var host = Host();
+        var text = new StandaloneProviderTextRuntime(true, 1);
+        var intent = new StandaloneProviderIntentRuntime(true, 1);
+        var mount = services.GetRequiredService<MountService>();
+        var gate = services.GetRequiredService<IOperationMaintenanceGate>();
+        var clock = services.GetRequiredService<TimeProvider>();
+        var capture = new StandaloneProviderAuthorityCapture(text, http, db, mount, gate, () => host);
+        var journal = new StandaloneProviderIntentJournal(intent, text, http, db, mount, gate, () => host, clock);
+        var writer = new StandaloneProviderAtomicApply(new(true, 1), intent, text, http, db, mount, gate, () => host, clock);
+        var closedWriter = new StandaloneProviderAtomicApply(new(), intent, text, http, db, mount, gate, () => host, clock);
+        var fake = new TextFake();
+        var pipeline = new StandaloneProviderTextPipeline(text, capture, fake, clock);
+        var request = new StandaloneProviderTextRequest(ids.Library, ids.Item, 2, 1, "tmdb");
+        var search = await pipeline.SearchAsync(request);
+        await Assert.That(search).IsNotNull();
+        var plan = await pipeline.PreviewAsync(search!, "42");
+        await Assert.That(plan).IsNotNull();
+        var requestId = Guid.NewGuid();
+        // Internal code cannot mint a valid application proof with an arbitrary
+        // marker, even if it copied the current preview/scope and selected field.
+        var counterfeitFields = new StandaloneProviderFieldProposal(
+            new("Human corrected", MediaLibraryType.Movie, null, 2025, "Synthetic overview"), "tmdb", "42", ["overview"], new string('A',64));
+        var counterfeit = new StandaloneProviderTextPipeline.PreparedDurableConfirmation(new object(),
+            new(plan!.OperationId, requestId, request, plan.Search.Authority, counterfeitFields.CandidateDigest, ["overview"]),
+            plan.Fields, new("42","Fake candidate",null,2025,"Synthetic overview"), counterfeitFields,
+            clock, clock.GetUtcNow().AddMinutes(5), clock.GetTimestamp());
+        await Assert.That(await writer.ApplyAsync(counterfeit, default)).IsNull();
+        await Assert.That(await pipeline.ConfirmAndApplyIsolatedAsync(plan!, requestId, ["overview"], journal, closedWriter)).IsNull();
+        await Assert.That(fake.Details).IsEqualTo(1);
+        await Assert.That(await db.Set<StandaloneProviderTextEvent>().AnyAsync()).IsFalse();
+        bool pendingSeen = false;
+        fake.AfterDetail = () => pendingSeen = db.Set<StandaloneProviderTextEvent>().AsNoTracking().Any(e => e.OperationId == plan!.OperationId &&
+            e.Phase == 1 && e.Status == "pending") && db.Database.CurrentTransaction == null;
+        var applied = await pipeline.ConfirmAndApplyIsolatedAsync(plan!, requestId, ["overview"], journal, writer);
+        fake.AfterDetail = null;
+        await Assert.That(applied).IsNotNull();
+        await Assert.That(pendingSeen).IsTrue();
+        await Assert.That(applied!.Work.Revision).IsEqualTo(3L);
+        await Assert.That(applied.HistoryRevision).IsEqualTo(2L);
+        await Assert.That(applied.Work.Overview).IsEqualTo("Synthetic overview");
+        await Assert.That(applied.Work.OriginalTitle).IsNull();
+        await Assert.That(fake.Details).IsEqualTo(2);
+        var item = await db.MediaItems.IgnoreQueryFilters().AsNoTracking().SingleAsync(i => i.Id == ids.Item);
+        await Assert.That(item.Title).IsEqualTo(priorItem.Title);
+        await Assert.That(item.Type).IsEqualTo(priorItem.Type);
+        await Assert.That(item.CreatedAt).IsEqualTo(priorItem.CreatedAt);
+        await Assert.That(item.Year).IsEqualTo(priorItem.Year);
+        await Assert.That(item.WorkOrigin == priorItem.WorkOrigin && item.DirectoryPath == null && item.MetadataProvider == null &&
+            item.TmdbId == null && item.Code == null && item.PosterPath == null && item.BackdropPath == null).IsTrue();
+        var owners = MediaFieldOwners.Parse(item.FieldOwnersJson);
+        await Assert.That(owners["original_title"]).IsEqualTo(MediaFieldOwners.Manual);
+        await Assert.That(owners["overview"]).IsEqualTo("standalone-provider:tmdb");
+        var events = await db.Set<StandaloneProviderTextEvent>().AsNoTracking().Where(e => e.OperationId == plan!.OperationId).OrderBy(e => e.Phase).ToListAsync();
+        await Assert.That(events.Count).IsEqualTo(2);
+        await Assert.That(StandaloneProviderTextEventRules.MatchingTerminal(events[0], events[1])).IsTrue();
+        await Assert.That(events[1].Status).IsEqualTo("applied");
+        var revisions = await db.Set<WorkMetadataRevision>().AsNoTracking().Where(r => r.ItemId == ids.Item).OrderBy(r => r.Revision).ToListAsync();
+        await Assert.That(revisions.Count).IsEqualTo(2);
+        await Assert.That(revisions[0].MetadataJson).IsEqualTo(priorHistory.MetadataJson);
+        await Assert.That(revisions[1].Provider).IsEqualTo("standalone_provider_text_v1");
+        var receipt = await db.Set<ResourceGraphReceipt>().AsNoTracking().SingleAsync(r => r.RequestId == requestId);
+        using var snapshot = JsonDocument.Parse(revisions[1].MetadataJson);
+        using var envelope = JsonDocument.Parse(receipt.ResultJson);
+        await Assert.That(snapshot.RootElement.GetProperty("Work").GetProperty("Revision").GetInt64()).IsEqualTo(3L);
+        await Assert.That(envelope.RootElement.GetProperty("Result").GetProperty("SnapshotDigest").GetString()).IsEqualTo(events[1].SnapshotDigest);
+        // No new grant or asset; old grants deliberately remain as historical
+        // rows yet the earlier item-revision evidence cannot read this result.
+        var afterGrants = await db.Set<MediaGraphConsumerGrant>().AsNoTracking().Where(g => g.UserId == readerId).OrderBy(g => g.ItemId).ToListAsync();
+        await Assert.That(afterGrants.Select(g => (g.ItemId,g.Revision,g.Allowed)).SequenceEqual(priorGrants.Select(g => (g.ItemId,g.Revision,g.Allowed)))).IsTrue();
+        await Denied(reader, detail, 404);
+        await Denied(admin, historyPath, 404);
+        await Denied(admin, "media/items/" + ids.Item, 404);
+        await Assert.That(await db.Set<WorkMetadataAsset>().AnyAsync(a => a.ItemId == ids.Item)).IsFalse();
+        await Assert.That(await pipeline.ConfirmAndApplyIsolatedAsync(plan!, requestId, ["overview"], journal, writer)).IsNull();
+        await Assert.That(fake.Details).IsEqualTo(2);
+        await Assert.That(await db.Set<WorkMetadataRevision>().CountAsync(r => r.ItemId == ids.Item)).IsEqualTo(2);
+    }
+
+    private sealed class FailAfterAppliedSave : SaveChangesInterceptor
+    {
+        private bool armed;
+        internal bool ObservedSqlBeforeCommit;
+        public override ValueTask<InterceptionResult<int>> SavingChangesAsync(DbContextEventData eventData, InterceptionResult<int> result,
+            CancellationToken cancellationToken = default)
+        {
+            armed = eventData.Context!.ChangeTracker.Entries<StandaloneProviderTextEvent>().Any(e =>
+                e.State == EntityState.Added && e.Entity.Phase == 2 && e.Entity.Status == "applied");
+            return base.SavingChangesAsync(eventData, result, cancellationToken);
+        }
+        public override ValueTask<int> SavedChangesAsync(SaveChangesCompletedEventData eventData, int result,
+            CancellationToken cancellationToken = default)
+        {
+            if (armed)
+            {
+                ObservedSqlBeforeCommit = result >= 4 && eventData.Context!.Database.CurrentTransaction != null;
+                throw new InvalidOperationException("Synthetic applied SQL completed; deliberately fail before commit.");
+            }
+            return base.SavedChangesAsync(eventData, result, cancellationToken);
+        }
+    }
+
+    [Test]
+    public async Task Isolated_apply_real_saved_changes_failure_rolls_back_all_four_writes_and_leaves_pending()
+    {
+        using var database = await StandaloneApiTestDatabase.BeforeHostAsync();
+        if (database.IsPostgres) throw new InvalidOperationException("A2.1b isolated SQLite fixture only");
+        await using var factory = Factory();
+        factory.UseKestrel(k => k.Listen(IPAddress.Loopback, 0));
+        using var admin = factory.CreateClient();
+        await database.VerifyHostAsync(factory, admin);
+        var ids = await Seed(factory, admin);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var original = services.GetRequiredService<OpenListDbContext>();
+        if (!original.Database.IsSqlite()) throw new InvalidOperationException("Validated SQLite fixture required");
+        var connection = new SqliteConnectionStringBuilder(original.Database.GetConnectionString()!);
+        var file = Path.GetFullPath(connection.DataSource);
+        var tmp = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.GetTempPath())) + Path.DirectorySeparatorChar;
+        if (!file.StartsWith(tmp, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal) ||
+            !Path.GetFileName(file).StartsWith("OpenListTest_", StringComparison.Ordinal) || !File.Exists(file))
+            throw new InvalidOperationException("Independent synthetic factory SQLite required");
+        var fault = new FailAfterAppliedSave();
+        // Only the already verified temporary fixture receives the test-only
+        // interceptor. Product transaction has no injectable fault callback.
+        await using var db = new OpenListDbContext(new DbContextOptionsBuilder<OpenListDbContext>()
+            .UseSqlite(connection.ConnectionString).AddInterceptors(fault).Options, new DatabaseConfig { Type = "sqlite" },
+            services.GetRequiredService<BackupMaintenanceGate>());
+        var http = Context(services, admin, ids.Token);
+        var host = Host();
+        var text = new StandaloneProviderTextRuntime(true, 1);
+        var intent = new StandaloneProviderIntentRuntime(true, 1);
+        var mount = services.GetRequiredService<MountService>();
+        var gate = services.GetRequiredService<IOperationMaintenanceGate>();
+        var clock = services.GetRequiredService<TimeProvider>();
+        var capture = new StandaloneProviderAuthorityCapture(text, http, db, mount, gate, () => host);
+        var journal = new StandaloneProviderIntentJournal(intent, text, http, db, mount, gate, () => host, clock);
+        var writer = new StandaloneProviderAtomicApply(new(true, 1), intent, text, http, db, mount, gate, () => host, clock);
+        var fake = new TextFake();
+        var pipeline = new StandaloneProviderTextPipeline(text, capture, fake, clock);
+        var request = new StandaloneProviderTextRequest(ids.Library, ids.Item, 2, 1, "tmdb");
+        var search = await pipeline.SearchAsync(request);
+        await Assert.That(search).IsNotNull();
+        var plan = await pipeline.PreviewAsync(search!, "42");
+        await Assert.That(plan).IsNotNull();
+        var requestId = Guid.NewGuid();
+        await Assert.That(await pipeline.ConfirmAndApplyIsolatedAsync(plan!, requestId, ["overview"], journal, writer)).IsNull();
+        await Assert.That(fault.ObservedSqlBeforeCommit).IsTrue();
+        await Assert.That(fake.Details).IsEqualTo(2);
+        var item = await original.MediaItems.IgnoreQueryFilters().AsNoTracking().SingleAsync(i => i.Id == ids.Item);
+        await Assert.That(item.Revision).IsEqualTo(2L);
+        await Assert.That(item.Overview).IsNull();
+        var pending = await original.Set<StandaloneProviderTextEvent>().AsNoTracking().SingleAsync(e => e.OperationId == plan!.OperationId);
+        await Assert.That(pending.Status).IsEqualTo("pending");
+        await Assert.That(await original.Set<ResourceGraphReceipt>().AnyAsync(r => r.RequestId == requestId)).IsFalse();
+        await Assert.That(await original.Set<WorkMetadataRevision>().CountAsync(r => r.ItemId == ids.Item)).IsEqualTo(1);
+        await Assert.That(await original.Set<MediaGraphConsumerGrant>().AnyAsync(g => g.ItemId == ids.Item)).IsFalse();
+        await Assert.That(await pipeline.ConfirmAndApplyIsolatedAsync(plan!, requestId, ["overview"], journal, writer)).IsNull();
+        await Assert.That(fake.Details).IsEqualTo(2);
+    }
+
+    [Test]
+    public async Task Isolated_apply_stale_after_fresh_fake_detail_leaves_pending_without_terminal_or_fields()
+    {
+        using var database = await StandaloneApiTestDatabase.BeforeHostAsync();
+        if (database.IsPostgres) throw new InvalidOperationException("A2.1b isolated SQLite fixture only");
+        await using var factory = Factory();
+        factory.UseKestrel(k => k.Listen(IPAddress.Loopback, 0));
+        using var admin = factory.CreateClient();
+        await database.VerifyHostAsync(factory, admin);
+        var ids = await Seed(factory, admin);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var db = services.GetRequiredService<OpenListDbContext>();
+        var http = Context(services, admin, ids.Token);
+        var host = Host();
+        var originalHost = host;
+        var text = new StandaloneProviderTextRuntime(true, 1);
+        var intent = new StandaloneProviderIntentRuntime(true, 1);
+        var mount = services.GetRequiredService<MountService>();
+        var gate = services.GetRequiredService<IOperationMaintenanceGate>();
+        var clock = services.GetRequiredService<TimeProvider>();
+        var capture = new StandaloneProviderAuthorityCapture(text, http, db, mount, gate, () => host);
+        var journal = new StandaloneProviderIntentJournal(intent, text, http, db, mount, gate, () => host, clock);
+        var writer = new StandaloneProviderAtomicApply(new(true, 1), intent, text, http, db, mount, gate, () => host, clock);
+        var fake = new TextFake();
+        var pipeline = new StandaloneProviderTextPipeline(text, capture, fake, clock);
+        var request = new StandaloneProviderTextRequest(ids.Library, ids.Item, 2, 1, "tmdb");
+        var search = await pipeline.SearchAsync(request);
+        await Assert.That(search).IsNotNull();
+        var plan = await pipeline.PreviewAsync(search!, "42");
+        await Assert.That(plan).IsNotNull();
+        var requestId = Guid.NewGuid();
+        fake.AfterDetail = () => host = host with { ConfigurationRevision = host.ConfigurationRevision + 1 };
+        await Assert.That(await pipeline.ConfirmAndApplyIsolatedAsync(plan!, requestId, ["overview"], journal, writer)).IsNull();
+        fake.AfterDetail = null;
+        await Assert.That(fake.Details).IsEqualTo(2);
+        host = originalHost;
+        await Assert.That(await pipeline.ConfirmAndApplyIsolatedAsync(plan!, requestId, ["overview"], journal, writer)).IsNull();
+        await Assert.That(fake.Details).IsEqualTo(2);
+        var pending = await db.Set<StandaloneProviderTextEvent>().AsNoTracking().SingleAsync(e => e.OperationId == plan.OperationId);
+        await Assert.That(pending.Status).IsEqualTo("pending");
+        await Assert.That(await db.Set<ResourceGraphReceipt>().AnyAsync(r => r.RequestId == requestId)).IsFalse();
+        await Assert.That(await db.Set<WorkMetadataRevision>().CountAsync(r => r.ItemId == ids.Item)).IsEqualTo(1);
+        var item = await db.MediaItems.IgnoreQueryFilters().AsNoTracking().SingleAsync(i => i.Id == ids.Item);
+        await Assert.That(item.Revision).IsEqualTo(2L);
+        await Assert.That(item.Overview).IsNull();
     }
 }

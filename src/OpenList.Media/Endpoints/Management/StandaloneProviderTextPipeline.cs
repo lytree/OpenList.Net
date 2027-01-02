@@ -241,7 +241,42 @@ internal sealed class StandaloneProviderTextPipeline(StandaloneProviderTextRunti
     // A2.1a is separately invoked only in an isolated fixture; existing A1.0
     // pure comparison continues unchanged. Intent is durable before the
     // fresh confirm detail, but neither the intent nor proposal applies fields.
+    private static readonly object ApplyProofMarker = new();
+
+    // Private issuance marker cannot be supplied by a route, client or fake
+    // transport. An internal caller can construct an object but cannot issue it.
+    internal sealed class PreparedDurableConfirmation(object marker, StandaloneProviderIntentBinding binding,
+        StandaloneProviderFieldPreview preview, StandaloneProviderTextRow fresh, StandaloneProviderFieldProposal proposal,
+        TimeProvider issuedClock, DateTimeOffset expiresAt, long startStamp)
+    {
+        private int consumed;
+        internal StandaloneProviderIntentBinding Binding { get; } = binding;
+        internal StandaloneProviderFieldPreview Preview { get; } = preview;
+        internal StandaloneProviderTextRow Fresh { get; } = fresh;
+        internal StandaloneProviderFieldProposal Proposal { get; } = proposal;
+        internal bool IsAlive(TimeProvider clock) => ReferenceEquals(marker, ApplyProofMarker) && ReferenceEquals(issuedClock, clock) &&
+            clock.GetUtcNow() < expiresAt && clock.GetTimestamp() >= startStamp && clock.GetElapsedTime(startStamp) < Lifetime;
+        internal bool TryConsumeForApply(TimeProvider clock) => IsAlive(clock) && Interlocked.Exchange(ref consumed, 1) == 0;
+    }
+
     internal async Task<StandaloneProviderDurableProposal?> ConfirmWithDurableIntentAsync(
+        StandaloneProviderTextPreviewPlan preview, Guid requestId, IReadOnlyList<string> selectedFields,
+        StandaloneProviderIntentJournal journal, CancellationToken ct = default)
+    {
+        var proof = await ConfirmDurableCoreAsync(preview, requestId, selectedFields, journal, ct);
+        return proof == null ? null : new(proof.Binding.OperationId, proof.Binding.RequestId, proof.Proposal);
+    }
+
+    internal async Task<StandaloneProviderAppliedResult?> ConfirmAndApplyIsolatedAsync(
+        StandaloneProviderTextPreviewPlan preview, Guid requestId, IReadOnlyList<string> selectedFields,
+        StandaloneProviderIntentJournal journal, StandaloneProviderAtomicApply writer, CancellationToken ct = default)
+    {
+        if (!writer.IsEnabledFor(runtime)) return null;
+        var proof = await ConfirmDurableCoreAsync(preview, requestId, selectedFields, journal, ct);
+        return proof == null ? null : await writer.ApplyAsync(proof, ct);
+    }
+
+    private async Task<PreparedDurableConfirmation?> ConfirmDurableCoreAsync(
         StandaloneProviderTextPreviewPlan preview, Guid requestId, IReadOnlyList<string> selectedFields,
         StandaloneProviderIntentJournal journal, CancellationToken ct = default)
     {
@@ -279,7 +314,7 @@ internal sealed class StandaloneProviderTextPipeline(StandaloneProviderTextRunti
                 search.Invalidate();
                 return null;
             }
-            return new(preview.OperationId, requestId, proposal);
+            return new(ApplyProofMarker, binding, preview.Fields, row, proposal, clock, search.ExpiresAt, search.StartStamp);
         }
         catch (Exception e) when (e is not OperationCanceledException and not OutOfMemoryException)
         {
