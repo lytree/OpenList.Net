@@ -119,7 +119,7 @@ internal static partial class StandaloneWorkEndpoints
             string? source = null;
             switch (row.Provider)
             {
-                case ManualAction:
+                case MediaFieldOwners.Manual:
                     next = JsonSerializer.Deserialize<ManualSnapshot>(row.MetadataJson)?.Work; break;
                 case MixedManualAction:
                     next = JsonSerializer.Deserialize<MixedManualSnapshot>(row.MetadataJson)?.Work; break;
