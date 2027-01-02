@@ -15,3 +15,24 @@ Actual Windows Release 121.41s, 0 errors, 79 existing warnings. New3/3 SQLite+ac
 | Boundary | B92D4397A3E32CA443DC2CF6239CAD4DFA803A0750F9BBD37E2A96CD8054E742 |
 
 QA launcher `96a88caf47dbb42a1d408bc52e2de78b1faee826` tree `efc0e35bcdb320edb373ea44674642128228b03a`, SHA256 `3229BF5C1CB914F8904F86649589F36ECD8E95604FBB895687764C4E6CAB46E3`, exact three cases AST/Plan verified. Real PG after dedicated approval. Real provider-specific text endpoints, actual credentials/explicit external authorization, P3 management and durable flow, B2 independent grant and S3 remain open; capacity/concurrency B1.2c2 paused separately.
+
+## Exact dual database acceptance after the user-directed real provider pause
+
+The existing synthetic P2c2 contract only was executed with distinct root approval; real P2d provider/credentials/outbound, S3 and capacity/concurrency remain paused. Clean HEAD `20be67a316dd90bd2ceca5e67af6310a278cfcac`, tree `66d253e7b12406e5aece5e5b0998877c18703935`, unchanged P2c2 product/test source, launcher SHA above and 10 dependency assemblies plus runner SHA `1B9A59342E597E3A62C299192946F30C4FB27BFE4A23C65CBA6DCE70DCB4E69B` matched by both phases. All exact SQLite 3/3 and PostgreSQL 17.12 3/3 passed individually (configured, typed error/null/invalid outcomes, current authority+epoch). Each PG test independently proved fresh empty owned DB, restricted role and loopback; verified official portable archive SHA `A8CC32B7B87F849FE02F53A07A08F5F3FEA1941BD607D347F1454E0502806A08`. Own PID18204, port61718: exact IPv4 localhost listener only, no Unix socket; shutdown confirmed no postmaster.pid, listener count 0 and TCP refused, exit0. No running portable PG process observed after test. G free 18,411,909,120 bytes. Two untested B2 files were temporarily copied to an independent scratch root and verified SHA before and after restoring original paths, excluded from compiled exact proof. No B2 test was run.
+
+Actual local evidence roots `OpenListQA-P2c2-Sqlite-f5626e60d9ff4abc83e6b51e180bdbd2` and `OpenListQA-P2c2-Postgres-8e7c0975cebe4766be4a86e50ba8940c` under the Windows user QA scratch; evidence files SHA256:
+
+| Phase | File | SHA256 |
+| --- | --- | --- |
+| SQLite | run-status.txt | 75361AD5ED298C44CE04958CF7B2D839F18FCF262F7915E762AD1A7FA0625694 |
+| SQLite | sqlite-test-build.log | 1B73FC4D58CBD70A6B3ED7D6C6B291B134B4E6DE52B7E5DEF4B5A25AAF22C581 |
+| SQLite | configured | 0651C5258572A347D83D5132A0B4B020DD595251B7B65F9873428563B5C495DD |
+| SQLite | errors | 6E00C26A595B664967935634BF396E09C1AE623AB4781A32168ECB9986DA12EF |
+| SQLite | current | 868B649E72F453832CB50297DC465A80ACED284AF5E7EE678D187F32CF78DF93 |
+| PG | run-status.txt | 202712080174D7A298E9921D64F0D5B2967B3F647B21CA2E90678568E002B601 |
+| PG | configured | DC3F32AAE3EF42E7387E6B45B5CA78BB2A3E5D0278269B1CEE8A2B5948430151 |
+| PG | errors | 4E0D039BDFB178044D417D93E600E9C88C6741F5264F54ED6AC4DBDF392ABBA2 |
+| PG | current | 7EE4952C6F4DBDC9112ADFC37D763A53694ED43D15B4FCFA5A5F385C4446B32F |
+| PG | server | 54FAD6CF136D8206733B7F7F5CE1B6824D55136CC2AEAFBF20B5B51FCE111C7C |
+
+P2c2 is verified as an offline synthetic adapter prerequisite, not a real scraping provider or user entitlement. No actual provider, credentials, network, artwork, production route or ACL enabled. Current user priority is independent poster reader authorization plus management interaction; P2d, S3, B1.2c2 remain paused.
