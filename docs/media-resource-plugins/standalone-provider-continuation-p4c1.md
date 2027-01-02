@@ -125,3 +125,40 @@ clear only its own synthetic private PGDATA/temp. No connection to a
 production DB or another worker's fixture; first failure stops remaining
 cases. Preserve sanitized logs. PostgreSQL is pending; P4c2 code is not
 implemented by this plan.
+
+## Actual PostgreSQL narrow acceptance
+
+The two-case phase was authorized and executed with no rebuild/repetition of
+the five Windows cases. Exact source `267935f541b6b3bf74289acada45ce771e2ec00f`,
+launcher/docs commit `b4ff3261025f8f2e8d9e122786070e70f8c05d26` (tree
+`c1a7684af69e82af65befe9876c71312114d6dd7`) differs only in documentation
+and the new QA launcher. The seven actual assembly hashes, Windows proof,
+SDK and official portable archive SHA256
+`A8CC32B7B87F849FE02F53A07A08F5F3FEA1941BD607D347F1454E0502806A08`
+were revalidated. Portable server reported PostgreSQL 17.12.
+
+| Case | Actual result | Duration | Exact own QA high port / PID |
+|---|---|---:|---|
+| Continuation_real_completed_mixed_authority_and_readonly_nonce_provenance | total/pass 1, fail/skip 0 | 14.655 s | 59501 / 14112 |
+| Continuation_real_restore_epoch_and_pending_text_block_private_plan | total/pass 1, fail/skip 0 | 14.229 s | 49682 / 31696 |
+
+Each used a new independent PostgreSQL cluster/PGDATA, unique limited role,
+empty owned database and actual loopback identity proof. Both processes
+returned exit 0. Both own postmasters stopped independently, pid files
+absent and high ports refused; a subsequent read-only check found 0 exact
+owned PIDs and 0 listeners on the two high ports. Both private/temporary
+fixture directories were removed after exact ownership/closure/path proof;
+the 26 sanitized case logs and status summary remain. No other QA database,
+production service, provider transport or user data was accessed. No merge,
+push, release or external grant.
+
+Evidence ZIP 9,065 bytes, 27 sanitized files, SHA256
+`3CA9A193B20BC3A36082DE14689FABD3DA710775F096303250EE48E58F75D836`;
+Library `libfile_fde3_f-271c4367abec819187347312c3f29f88_3ff19058bffc8191853cb2dd5fdfac3b`.
+Run-status SHA256
+`89A3F823E2332F76B3E42DF06EB036D571DB791C01A3E37D6F65D4F557FE3722`.
+
+P4c1 selected acceptance is 5/5 Windows (including prior affected guard)
+plus 2/2 real PG, 7/7 targeted total. P4c2 durable confirmation, implementation
+of second-provider application, pending/terminal mixed restoration, and
+independent reader ACL remain unimplemented by this checkpoint.
