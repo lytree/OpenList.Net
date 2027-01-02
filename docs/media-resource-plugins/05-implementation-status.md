@@ -491,3 +491,5 @@ A2.1a双库补验：6c3c577 QA-only、SQLite新2/2精确证明后真实PG17.12�
 A2.1b独立源码候选：server私有marker的一次性证据与default-off应用runtime、首条真实隔离合成四行Serializable事务（MediaItem+typed revision+GraphReceipt+applied terminal），严格旧人工字段、当前scope/fresh detail与DB持久复读；三项构造测试（四行/旧grant失效、QA拦截器真实SQL后回滚、fresh变化pending），尚未编译/实测，未注册任何真实API/provider/权限，A2.2 mixed/restore/S2新授权不开放。详见 standalone-provider-authority-a2-1b.md。
 
 A2.1b Windows定向实测（2027-01-01 23:46–23:47）：Release0错78警告、真实临时SQLite/Kestrel新3+原4 7/7与原纯8/8，共15/15。四行原子/旧grant失效/旧manual拒绝、真实SQL后未commit故障回滚、fresh变化pending实证；四日志完整且当前测试进程不存在。独立分支不合并新候选（main19c9741）。PG A2.1b与A2.2/B/S3尚未完成，正式入口保持关闭。
+
+A2.1b双库补验：07870e3 QA-only、test-only增量0错18旧警告，SQLite新3/3 proof后真实PG17.12三API3/3（四行/旧grant失效、实际SQL后rollback、fresh变化pending），20源码/6程序集SHA一致、独立有限DB/role及Npgsql证明。PID17988/50994关服三证；30脱敏日志ZIP SHA94CC789E4A9FC2A9E5FCE573183E750BD4D57A6B5E533E2BFCEDEF5E2AD46CEB。A2.2混合和恢复尚未完成、正式保持关闭，main19c9741不动。

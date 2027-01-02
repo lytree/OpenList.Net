@@ -18,3 +18,9 @@ A2.2混合人工+provider历史/恢复、新grant/合法精确readback及B/S3另
 ### 真实PG补验准备（尚未执行）
 
 仅QA接线：三项新测试允许已有独占合成PG proof，rollback用同一已核验工厂数据库的test-only sibling interceptor（再次证明实际role/owner/loopback），不允许替代端点、真实库或新权限。修正原1条test nullable警告为既有非空断言后的plan!，测试判据不变，尚未新编译。专用launcher 	ests/OpenList.Tests/run-standalone-provider-a2-1b-pg-qa.ps1 AST零错，Plan精确3项；后续获准窗口先test-only增量+SQLite3 exact proof，再真实PG三API独立DB/role，不接真实provider，关服三证。原ced1cde实际15/15证据保留。
+
+## A2.1b 真实PostgreSQL补验
+
+实际候选07870e3c1085b88efea5805bbc541ec724baba08 / tree77850ee777e39e3e558cadfd5bc1a55ca2cba099（产品ced1cde，QA-only接线）。test-only增量17.97秒，0错18既有warning，原新增nullable已修正。SQLite新3/3建立精确证明（前15/15不重复累加），随后官方PG17.12真实Npgsql/Kestrel三项3/3：四行原子与旧S2 grant revision cutoff、真实SQL后故障rollback四行/pending保留、fresh变更pending；每项独立空合成库/非superuser/非createdb/无membership有限同名owner角色证明PASS，rollback sibling同身份再次校验。同一20源码、6程序集SHA和runner SHA067BE47FBD2FC7D40001EB8BDE198F6177A31238D68A79D935C0BF1FB03E47FA。自己新PGDATA/127.0.0.1:50994/PID17988，独立启动日志IPv4 loopback无socket，关停pidfile无/listener0/PID无/TCP refused/脚本exit0。
+
+30脱敏日志ZIP 13197字节、SHA256 94CC789E4A9FC2A9E5FCE573183E750BD4D57A6B5E533E2BFCEDEF5E2AD46CEB（openlist-a2-1b-dual-a8ae7f1a2bd043f69240607ae5eb6208.zip），不含DB或private凭据。仍未完成A2.2 mixed history/restore和新grant验证、真实SDK/route/B/S3，功能default off。本地main19c9741保持，原先验收aee7f45固定，未自动合并。
