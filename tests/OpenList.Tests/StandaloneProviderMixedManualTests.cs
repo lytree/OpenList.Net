@@ -211,23 +211,6 @@ public sealed class StandaloneProviderMixedManualTests
         await Assert.That(await Preview(input)).IsNull();
         await db.Set<PrimaryMetadataPolicy>().Where(p => p.LibraryId == ids.Library).ExecuteUpdateAsync(s => s.SetProperty(p => p.Revision, 1));
 
-        // QA-only shape-valid pending poster evidence from the real text pair.
-        // No approval/asset is created; this tests refusal based on any row.
-        var text = await db.Set<StandaloneProviderTextEvent>().AsNoTracking().SingleAsync(e => e.ItemId == ids.Item && e.Phase == 2);
-        var owner = await db.Set<MediaWorkOwnership>().AsNoTracking().SingleAsync(e => e.ItemId == ids.Item);
-        var member = await db.Set<MediaLibraryItemLink>().AsNoTracking().SingleAsync(e => e.ItemId == ids.Item);
-        var digest = new string('A', 64);
-        var pending = new StandalonePosterEvent { OperationId = Guid.NewGuid(), RequestId = Guid.NewGuid(), ActorId = 1,
-            LibraryId = ids.Library, ItemId = ids.Item, TextRevision = 3, TextHistoryRevision = 2,
-            OwnershipRevision = owner.Revision, MembershipRevision = member.Revision, PolicyRevision = 1,
-            SourceAlias = "tmdb", ExternalId = "42", TextOperationId = text.OperationId, TextRequestId = text.RequestId,
-            ChainDigest = digest, SnapshotDigest = text.SnapshotDigest!, ScopeDigest = digest, HostDigest = digest,
-            DescriptorDigest = digest, ApprovalDigest = digest, Phase = 1, RecordedAt = text.RecordedAt };
-        await Assert.That(StandalonePosterEvidenceRules.Valid(pending)).IsTrue();
-        db.Add(pending); await db.SaveChangesAsync();
-        await Assert.That(await Preview(input)).IsNull();
-        db.Remove(pending); await db.SaveChangesAsync(); db.ChangeTracker.Clear();
-
         var expiringClock = new MovingClock(clock.GetUtcNow());
         var expiring = await StandaloneWorkEndpoints.PreviewMixedManualIsolatedAsync(Enabled, http, db, mount, gate, plans,
             expiringClock, ids.Library, ids.Item, input);
@@ -243,6 +226,7 @@ public sealed class StandaloneProviderMixedManualTests
         await Assert.That(parallelPlan).IsNotNull();
         var req = Guid.NewGuid();
         // An existing text operation ID is not a valid new manual request.
+        var text = await db.Set<StandaloneProviderTextEvent>().AsNoTracking().SingleAsync(e => e.ItemId == ids.Item && e.Phase == 2);
         await Assert.That(await Confirm(parallelPlan!, text.OperationId)).IsNull();
         var first = await Confirm(p!, req);
         await Assert.That(first).IsNotNull();
@@ -262,6 +246,45 @@ public sealed class StandaloneProviderMixedManualTests
         await Assert.That(fake.Searches).IsEqualTo(1); await Assert.That(fake.Details).IsEqualTo(2);
         var rows = await db.Set<WorkMetadataRevision>().AsNoTracking().Where(r => r.ItemId == ids.Item && r.Provider == Mixed).ToListAsync();
         await Assert.That(rows.Count).IsEqualTo(2);
+    }
+
+    [Test]
+    public async Task Mixed_manual_actual_refuses_pending_poster_append_only()
+    {
+        using var database = await StandaloneApiTestDatabase.BeforeHostAsync();
+        await using var factory = Factory(); factory.UseKestrel(k => k.Listen(IPAddress.Loopback, 0));
+        using var admin = factory.CreateClient(); await database.VerifyHostAsync(factory, admin);
+        var ids = await Seed(factory, admin);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider; var db = services.GetRequiredService<OpenListDbContext>();
+        var http = Context(services, admin, ids.Token);
+        var mount = services.GetRequiredService<MountService>();
+        var gate = services.GetRequiredService<BackupMaintenanceGate>();
+        var clock = services.GetRequiredService<TimeProvider>();
+        await ApplyFirst(db, http, mount, gate, Host(), clock, ids.Library, ids.Item);
+        await AssertCurrent(db, ids.Item, 3, "Provider overview");
+        using var plans = new StandaloneMixedManualPlanStore();
+        var input = new StandaloneMixedManualInput(3, "Human corrected", null, 2025, "Human override", ["overview"]);
+        await Assert.That(await StandaloneWorkEndpoints.PreviewMixedManualIsolatedAsync(Enabled, http, db, mount, gate, plans,
+            clock, ids.Library, ids.Item, input)).IsNotNull();
+        // QA-only shape-valid pending poster evidence from the real text pair.
+        // No approval/asset is created; this tests refusal based on any row.
+        var text = await db.Set<StandaloneProviderTextEvent>().AsNoTracking().SingleAsync(e => e.ItemId == ids.Item && e.Phase == 2);
+        var owner = await db.Set<MediaWorkOwnership>().AsNoTracking().SingleAsync(e => e.ItemId == ids.Item);
+        var member = await db.Set<MediaLibraryItemLink>().AsNoTracking().SingleAsync(e => e.ItemId == ids.Item);
+        var digest = new string('A', 64);
+        var pending = new StandalonePosterEvent { OperationId = Guid.NewGuid(), RequestId = Guid.NewGuid(), ActorId = 1,
+            LibraryId = ids.Library, ItemId = ids.Item, TextRevision = 3, TextHistoryRevision = 2,
+            OwnershipRevision = owner.Revision, MembershipRevision = member.Revision, PolicyRevision = 1,
+            SourceAlias = "tmdb", ExternalId = "42", TextOperationId = text.OperationId, TextRequestId = text.RequestId,
+            ChainDigest = digest, SnapshotDigest = text.SnapshotDigest!, ScopeDigest = digest, HostDigest = digest,
+            DescriptorDigest = digest, ApprovalDigest = digest, Phase = 1, RecordedAt = text.RecordedAt };
+        await Assert.That(StandalonePosterEvidenceRules.Valid(pending)).IsTrue();
+        db.Add(pending); await db.SaveChangesAsync();
+        await Assert.That(await StandaloneWorkEndpoints.PreviewMixedManualIsolatedAsync(Enabled, http, db, mount, gate, plans,
+            clock, ids.Library, ids.Item, input)).IsNull();
+        await Assert.That(await db.Set<StandalonePosterEvent>().AsNoTracking().CountAsync(e => e.ItemId == ids.Item)).IsEqualTo(1);
+        await AssertCurrent(db, ids.Item, 3, "Provider overview");
     }
 
     private sealed class FailMixedSave : SaveChangesInterceptor
