@@ -505,3 +505,5 @@ A2.2b1双库补验 a95c99c QA-only：test-only17.31秒0错18既有警告；SQLit
 A2.2b2 恢复pending append-only superseded：9bd6a12，原完整guard+ACL后同事务，18字段EF模型参数化INSERT、exact双行读回及b1检查、无写业务/GraphReceipt/重派。Windows Release74.66秒0错77旧警告、真实SQLite/Kestrel7/7（SQL后commit前故障、实际回滚、正常唯一终态、重复不增/旧备份409，原5坏archive/ACL保护）、纯8/8、既有FullBackup18/18，共33/33。真实PG双例剧本Plan/AST通过，待下一窗口；b3/c/B/S3未实施，正式能力仍关闭。详standalone-provider-authority-a2-2b2.md。
 
 A2.2b2双库补验12ee5b：test-only18.88秒0错18旧警告，SQLite2/2精确proof(前7子集)，PG17.12真实2/2（SQL后commit前故障rollback、正常superseded/重复不增/旧pending409、首链原ACL/坏archive），23源/6程序集+runner SHA同一、独立空DB有限owner/Npgsql、PID9008/62788关闭三证。b3/c/B/S3待实施，正式保持关闭。
+
+A2.2b3 accepted restore generation：a146f45，实际same concrete gate+stamp全链绑定，成功/失败进入restore均换、Busy不换；独立旧preview零额外fake/no intent，in-flight fake restore后b2 superseded/旧结果不apply。Windows Release105.14秒0错77旧警告、真实SQLite/Kestrel9/9、纯8/8、既有FullBackup18/18，共35/35。PG两个新增fixture脚本Plan/AST通过待独占；c/B/S3与后续mixed未完成，正式仍关。详 standalone-provider-authority-a2-2b3.md。
