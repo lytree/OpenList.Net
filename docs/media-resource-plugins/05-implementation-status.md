@@ -493,3 +493,5 @@ A2.1b独立源码候选：server私有marker的一次性证据与default-off应�
 A2.1b Windows定向实测（2027-01-01 23:46–23:47）：Release0错78警告、真实临时SQLite/Kestrel新3+原4 7/7与原纯8/8，共15/15。四行原子/旧grant失效/旧manual拒绝、真实SQL后未commit故障回滚、fresh变化pending实证；四日志完整且当前测试进程不存在。独立分支不合并新候选（main19c9741）。PG A2.1b与A2.2/B/S3尚未完成，正式入口保持关闭。
 
 A2.1b双库补验：07870e3 QA-only、test-only增量0错18旧警告，SQLite新3/3 proof后真实PG17.12三API3/3（四行/旧grant失效、实际SQL后rollback、fresh变化pending），20源码/6程序集SHA一致、独立有限DB/role及Npgsql证明。PID17988/50994关服三证；30脱敏日志ZIP SHA94CC789E4A9FC2A9E5FCE573183E750BD4D57A6B5E533E2BFCEDEF5E2AD46CEB。A2.2混合和恢复尚未完成、正式保持关闭，main19c9741不动。
+
+A2.2a 首条历史纯 verifier：b24278b，Release 0错77既有警告，真实 SQLite/Kestrel 7/7（首 provider 实际 S1/manual/typed history+receipt+intent/terminal+current 及 detached 负例）、纯 8/8，共15/15，不注册、不授权；新增 QA PG 单例脚本 Plan/AST 通过，尚未实际PG。A2.2b/c restore/S2/后续 mixed writer、B/S3未完成。详 standalone-provider-authority-a2-2a.md。
