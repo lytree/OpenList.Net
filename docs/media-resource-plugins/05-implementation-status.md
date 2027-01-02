@@ -519,3 +519,5 @@ B1.0 受限独立海报 PNG pure managed verifier（4ba0656）：严格 CRC/chun
 B1.1a 独立 poster 当前管理员 authority（36f537d）default-off 未注册，真实 strict first provider chain+现有双gate/local admin/owner/member/profile/root/policy/host/epoch，旧Capture/S2不放宽；初次 CS0122 后窄bool facade修复，真实 Release72.18秒0错73旧警告、临时SQLite/Kestrel10/10+纯8+PNG5=23/23。PG exact单例脚本Plan/AST通过待窗；B1.1b批准/descriptor、B1.2–3/B2/S3未实施，未涉及真实provider/资产/正式权限。详 standalone-provider-asset-b1-1a.md。
 
 B1.1a双库补验d154137 QA-only：test-only25.42秒0错18旧警告，SQLite1/1 exact（前23子集）+真实PG17.12独立空DB有限owner/Npgsql1/1，29源/6程序集+runner SHA一致；真实首链/当前scope/篡改拒与零新增权限，PID30288/64477已正常关停并复核三证。B1.1b/B1.2–3/B2/S3仍未实施，正式未开放。
+
+B1.1b 独立一次人工 poster 批准及同scope opaque descriptor/fake PNG内存验证（810fc79）default-off未注册，不真实provider/URL/路径或资产/授权写入；真实Release102.44秒0错77旧警告，临时SQLite/Kestrel11/11+纯8+PNG5=24/24，真实合成fetch7拒1成功、双SHA+独占clean副本、取消/超时/restore epoch保护。PG exact单例脚本AST/Plan通过待窗；B1.2 durable、B1.3管理read/B2用户ACL/S3未实施。详 standalone-provider-asset-b1-1b.md。
