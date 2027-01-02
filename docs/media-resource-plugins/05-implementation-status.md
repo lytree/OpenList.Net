@@ -513,3 +513,5 @@ A2.2b3双库补验0d21bbf：test-only26.66秒0错18旧警告，SQLite2/2 exact�
 A2.2c 旧S2 ACL截止：119d6e4，仅旧管理/用户Capture拒provider或异常混合证据，旧授权重放/精确当前新命令均404、不写新行，合法手工及无provider标志nonapplied/pending原双ACL正常。Windows Release103.78秒0错77旧警告、真实capture9/9、S2 2/2、纯8/8、FullBackup18/18、旧manual2/2、普通兼容1/1，共40/40；PG两个关键fixture剧本Plan/AST通过待独占，B/S3/mixed未完成，不开放正式入口。详standalone-provider-authority-a2-2c.md。
 
 A2.2c双库补验1640206：test-only25.83秒0错18旧警告；SQLite2/2 exact（前40子集），PG17.12真实首provider cutoff/旧合法S2双ACL2/2，27源/6程序集+runner SHA相同，独立空DB有限owner/Npgsql；新/重放旧grant404、合法pending/nonapplied、5独立marker、恢复ACL保护；PID34576/54146关闭三证。A2.2此首链保护及旧授权截止已实证，B/S3/真正mixed manual/真实provider另批，正式保持关闭。
+
+B1.0 受限独立海报 PNG pure managed verifier（4ba0656）：严格 CRC/chunk/zlib/DEFLATE/filters/实际像素/双SHA/预算，首次 CS9110 仅语法修正后真实 Release70.55秒0错73旧警告、纯合成5/5；无注册/数据库/真实图/provider，未做一般PNG或任意fuzz证明。B1.1–3/B2/S3未实施，不继承旧文本grant。详 standalone-provider-asset-b1-0.md。
