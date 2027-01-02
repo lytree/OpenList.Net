@@ -517,3 +517,5 @@ A2.2c双库补验1640206：test-only25.83秒0错18旧警告；SQLite2/2 exact（
 B1.0 受限独立海报 PNG pure managed verifier（4ba0656）：严格 CRC/chunk/zlib/DEFLATE/filters/实际像素/双SHA/预算，首次 CS9110 仅语法修正后真实 Release70.55秒0错73旧警告、纯合成5/5；无注册/数据库/真实图/provider，未做一般PNG或任意fuzz证明。B1.1–3/B2/S3未实施，不继承旧文本grant。详 standalone-provider-asset-b1-0.md。
 
 B1.1a 独立 poster 当前管理员 authority（36f537d）default-off 未注册，真实 strict first provider chain+现有双gate/local admin/owner/member/profile/root/policy/host/epoch，旧Capture/S2不放宽；初次 CS0122 后窄bool facade修复，真实 Release72.18秒0错73旧警告、临时SQLite/Kestrel10/10+纯8+PNG5=23/23。PG exact单例脚本Plan/AST通过待窗；B1.1b批准/descriptor、B1.2–3/B2/S3未实施，未涉及真实provider/资产/正式权限。详 standalone-provider-asset-b1-1a.md。
+
+B1.1a双库补验d154137 QA-only：test-only25.42秒0错18旧警告，SQLite1/1 exact（前23子集）+真实PG17.12独立空DB有限owner/Npgsql1/1，29源/6程序集+runner SHA一致；真实首链/当前scope/篡改拒与零新增权限，PID30288/64477已正常关停并复核三证。B1.1b/B1.2–3/B2/S3仍未实施，正式未开放。
