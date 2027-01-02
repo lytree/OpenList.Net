@@ -130,3 +130,40 @@ port; actual role/owner/empty proof before test; closes cluster and verifies
 owned PID/listener/refusal prior to next; only exact private temp, no-reparse
 cleanup. First failure stops. No redundant compilation or SQLite repetition.
 Separate exclusive PG window required. No production data or authorization.
+
+## Actual PostgreSQL narrow acceptance
+
+Final accepted QA source `06d6462c844f9a548bcea0db8480e50684483469`
+(product candidate `e72923174946d856524815eb434b9bd763972a4a`, no product
+changes in two QA fixes). Same seven exact assemblies and original accepted
+SQLite hashes verified. Docs/launcher-only
+`d7da68e6e8ed4ba3552ae96523edbebe17b76ccc` tree
+`c6ef367d3fd3c0946f5845b992f981eb33dba160` launcher SHA256
+`4C7A3B8190433FC05507D0029D422C26F1C5D7A507F5570821F6AD683CAA0314`.
+Verified portable archive SHA256
+`A8CC32B7B87F849FE02F53A07A08F5F3FEA1941BD607D347F1454E0502806A08`,
+actual PostgreSQL 17.12. Isolated foundation fixture switch, no API switch,
+no redundant build or SQLite repetition.
+
+| Actual case | total/pass, fail/skip | duration | independent port/PID |
+|---|---|---:|---|
+| Reader_evidence_additive_empty_downgrade_old_rows_and_backup_order | 1/1, 0/0 | 7.718s | 52516 / 1304 |
+| Reader_evidence_real_gap_digest_owner_namespace_and_append_only_nonempty_down | 1/1, 0/0 | 6.788s | 57856 / 6316 |
+| Reader_evidence_restore_schema_only_empty_roundtrip_and_nonempty_import_closed | 1/1, 0/0 | 9.440s | 61946 / 42804 |
+
+Fresh independent PGDATA, unique limited role, new empty owned database and
+actual loopback proof each passed. All three tests exit 0, independent own
+clusters stopped, postmaster.pid absent and each high port refused.
+Subsequent check owned processes 0, listeners 0 and all three ports again
+refused. All three private/temp pairs cleared after own shutdown,
+absolute/no-reparse proof; sanitized logs only. Original main
+`20017eb3710c5f910da6dbb686d6a117d91181e6` and 1131 untracked unchanged.
+No formal DB, provider, user entitlement, merge, push or release.
+
+Evidence ZIP 14,277 bytes, 40 sanitized files, SHA256
+`552AA1F368A7DD9C75BE3347A97B8E77BF6663E4DD46D989C2727CA94D746759`;
+Library `libfile_fde3_f-4656c81bf0a881918cff9e6e1d077f02_3ff19058bffc8191853cb2dd5fdfac3b`.
+Run status SHA256
+`FC6E81D4FD8AA4BD135DC255CB47A5ACD5207474A686CBBA5864730B2F63E1EB`.
+Total accepted targeted evidence: Windows pure/SQLite4 plus actual
+PostgreSQL3 = 7/7. This is schema/pure/closed-restore evidence only.
