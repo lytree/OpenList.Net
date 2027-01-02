@@ -65,3 +65,11 @@ separate approved window; physical SQLite copy branch is SQLite-only,
 not PostgreSQL evidence. Actual same-store host restart tested only if
 the exact real fixture succeeds. No strict full regression, formal DB,
 real provider, production grants or capacity/concurrency testing.
+
+## 精准 SQLite 实证（2027-01-02；Windows）
+
+- 实测产品与用例对象：`ee47caa3a6392ee6cebf78b7a66d5eda9c197ca8` / tree `1f8e501a166a71a0806c2fde8e183a7d674629fb`。
+- .NET SDK 10.0.405；Release 单 worker 本地合法已还原缓存，0 错误、77 warning。真实 TUnit：9 新用例 + 1 旧 reader guard = 10/10，0 failed/skipped，实际退出 0。首用例实际 RestartFixture 同库与稳定根、fresh JWT、不同运行时根摘要，grant 持久可读；第3用例 SQLite 独立库和跨 writer proof，另覆盖 nonce、取消、过期、scope 变化。真实 revoke 后账号/库ACL缺失与显式再授、SQL 不读文本、两类原子 rollback、已提交取消及未知 allow/revoke、目标变化拒绝同库独立成功读回均通过。未启动真实 provider、正式库或生产权限。
+- 实际环境变量 process-only 清除36、独立合成文件11 SQLite/1 临时 JWT/1空锁在真实自然退出后精确清理 12,488,736B，own PID=0；未记录单独 Kestrel 端口，不冒称逐口验收。
+- Evidence ZIP 14 日志，9,214B SHA256 `D293E7B18464FF6D40FC0409C7377DABE681B86162987175157086DF4FFB3934`，Library `libfile_fde3_f-75deb951cc08819187834d6789c14942_3ff19058bffc8191853cb2dd5fdfac3b`。
+- PG17.12 launcher 仅静态准备：固定相同7程序集及实际 SQLite build/run SHA、逐例 fresh high loopback PGDATA/有限role/空库；需独占窗口授权方可运行。PG 第3用例不将 SQLite 的复制库断言冒称PG复制；共同的跨writer/epoch/nonce/权限逻辑仍实测。未执行PG。
