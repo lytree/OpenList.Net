@@ -599,7 +599,8 @@ public sealed class StandaloneProviderAuthorityCaptureTests
             try
             {
                 var error = await Assert.ThrowsAsync<BackupException>(() => backup.RestoreAsync(input, null, null));
-                await Assert.That(error.StatusCode).IsEqualTo(409);
+                await Assert.That(error).IsNotNull();
+                await Assert.That(error!.StatusCode).IsEqualTo(409);
                 await Assert.That(error.Message.Contains("Standalone provider history restore refused", StringComparison.Ordinal)).IsTrue();
                 await Assert.That(inserted).IsTrue();
             }

@@ -1,0 +1,10 @@
+# A2.2b1 简明记录：独立 provider 恢复链完整性
+
+基线 20017eb；真实 SQLite 已验产品与测试 a149e01498e3f006833cab6147386548b291f074/tree de33d231a728048bb45c3cc3e3689d5537c1120e；主分支不动。正式 SDK/入口/权限仍未注册或启用。
+
+- FullBackupService 的既有 Serializable 恢复事务中、删除前及导入后增加独立纯完整性 guard，原 ResourceGraph/PrimaryMetadata/ACL/publication/rename guard 和事务回滚均保留。受限读取 event、typed revision、owner marker 与 receipt action 并集，严格关联 library/actor/work/owner/member/no-file/no-source/no-unit/no-asset/no-ordinary-operation/sync 形状。完整首 Applied 链使用 A2.2a 验证（仅一对 intent/terminal），非应用隔离使用同一旧 manual prefix，仅手工内容、无 provider 字段、无 operation receipt。旧 Media 授权及普通 provider 不变，不接外部 SDK。
+- 恢复前后关联 current 四字段、owner map、revision、created/updated UTC、library root/profile 和实际归属摘要精确保存；任何缺失、回滚或非法链拒绝。导入后所有新增完整 provider 链也必须验证。摘要不是全数据库写入者防护；本批不写新 terminal，不变更 epoch，也不获得任何权限。
+- 真实合成首条应用后，通过同一实际 FullBackupService 产生五份 manifest 有效但不同的 archive：更改 overview、owners、revision、缺 applied terminal、添加仅合成3字节且 digest 一致的资产。每份恢复均实际进入插入、409 后回滚，原 current/ledger/资产空/ACL 状态保持；正常 archive 完整恢复且旧 ACL allow 全部按旧机制禁用、revision 递增，旧读取仍404。真实 stale pending fixture 恢复后保持唯一原 pending/no provider receipt/history 不增。未在此轮构造真实文件/来源或外部图片。
+- Windows Release 78.41 秒，0错78警告（77既有 + 1仅测试的 nullable断言）；真实 SQLite/Kestrel 7/7（含上述完整恢复）、纯 5+3/8，既有 FullBackupTests 全18/18，共33/33，0跳过；测试进程退出、G剩11.48GiB。日志 SHA256：release 9D4E1B1C1ED920846D6567F0EEE40213B72196306DD9E87014B02D564A85C557；capture 49F72E0432899F5ABFE577AC42C0E33003DB9C1C6CBFEDA5686C81D8DFE86421；pipeline 3739D3B452E6EAF5B007BA8F4F7DC8BD51E375EF132C4BC806B1432C685FB4B5；fields 027E7BC813A835FDB994D9D95960470DD2DED1CCA172F8FD2B0F894B9559F670；FullBackup 9AEC36C67870DD45305F687432A7BE9A037269D3E50487E324C930E77FF3D78E。
+- 下一 PG QA 脚本 run-standalone-provider-a2-2b1-pg-qa.ps1，SHA256 8411EE5962AD089CDCCD127A599CB7A0E5C901F397D141D20876C29F7366718D，Plan/AST 实际通过、仅首应用及 pending 两个既有真实合成 fixture。QA-only 额外显式 IsNotNull 后消除测试 nullable，仍需下一 SQLite exact proof 编译/重验，再同 SHA 的实际 PostgreSQL17.12 两独立数据库；未运行，不冒称已通过。
+- A2.2b2 pending append superseded、b3 restore generation/epoch、c S2 gate、后续 mixed manual、B/S3 另批实施/验收；正式权限保持关闭。
