@@ -25,3 +25,11 @@
 | unknown_commit | DB interceptor实际已完成commit后故障，调用失败/维护闭门且不重试；独立same-store读回真实新epoch/追加撤销；真实重启fresh JWT，旧grant不可复活，parent再授权仍无文本权限 |
 
 旧回归另跑 schema-only空档/非空import及epoch-only拒绝（原断言保持）与 C2c completed/pending恢复守卫之一。仅合成 SQLite/独立 PG17.12，真实 fixture/非真实provider。所有结果待实测；当前仅静态候选，不承诺生产开启。
+
+## 精准 SQLite 实证（2027-01-02，Windows）
+
+- 实际产品源码 `f314d43c2c6b52ee6c53cd58b1a0104edcd489c0`，tree `7cbd57e12ca70b1ffd84bbad3354338c5ced5a5d`。SDK10.0.405、单worker Release合法本地缓存，0 errors/77 warnings。
+- 实际 8 新 + 2 旧（P4d1a schema-only empty/foreign/epoch-only guard，C2c completed restore guard）真实 TUnit 10/10，实际 exit0、0 failed/skipped。涵盖真实两reader交错链、全撤销二次恢复、旧/删/增/重hash/乱序/缺表/旧epoch拒、真实第二独立SQLite库迁入拒、graph request/preview冲突、Busy/取消、进入commit后precommit拦截真实rollback+restart、真实已提交未知+独立same-store读回和restart后不复活。未运行实际provider、正式库或真实账号。
+- 过程仅专属合成SQLite/JWT; process-only env清理36。真实全部退出 own PID0、已精确清理10SQLite/1临时JWT/1空锁11,370,528B；未单独记录Kestrel端口。
+- Evidence ZIP 14日志 9,128B SHA256 `7A7436DC453B01EF1B2F69B27EA0CD212F3489B5804BA3C1952117C950F4C764`，Library `libfile_fde3_f-70599c9a57cc8191a5702b9606c42861_3ff19058bffc8191853cb2dd5fdfac3b`。
+- PG8静态计划：相同7实际assembly、SQLite build/run SHA，真实每例fresh PGDATA/limitedrole/empty high loopback、已知精确清退；PG第4无第二PG库，不冒称SQLite独有分支；需另独占许可，不已运行。
