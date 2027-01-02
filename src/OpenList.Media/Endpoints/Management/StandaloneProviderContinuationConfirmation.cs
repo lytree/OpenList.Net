@@ -62,11 +62,11 @@ internal sealed class StandaloneProviderContinuationConfirmation(StandaloneConti
         internal bool ConsumeForJournal(TimeProvider clock) => IsAlive(clock) && Interlocked.Exchange(ref consumed, 1) == 0;
     }
 
-    // This proof has no application seam in C2a. A future separately gated
-    // writer must consume its private issuance marker and re-capture storage.
+    // Private issuance, clock and actual originating store identity. The
+    // separately gated C2b writer must still re-capture current storage.
     internal sealed class PreparedContinuation(object marker, StandaloneContinuationIntentBinding binding,
-        StandaloneContinuationPendingStamp pending, StandaloneProviderTextRow fresh, TimeProvider issuedClock,
-        DateTimeOffset expiry, long startStamp)
+        StandaloneContinuationPendingStamp pending, StandaloneProviderTextRow fresh, OpenListDbContext issuedStore,
+        TimeProvider issuedClock, DateTimeOffset expiry, long startStamp)
     {
         private int consumed;
         internal StandaloneContinuationIntentBinding Binding { get; } = binding;
@@ -75,6 +75,21 @@ internal sealed class StandaloneProviderContinuationConfirmation(StandaloneConti
         internal bool IsAlive(TimeProvider clock) => ReferenceEquals(marker, PreparedMarker) &&
             ReferenceEquals(clock, issuedClock) && clock.GetUtcNow() < expiry && clock.GetTimestamp() >= startStamp &&
             clock.GetElapsedTime(startStamp) < Lifetime;
+        internal bool BelongsToStore(OpenListDbContext candidate)
+        {
+            try
+            {
+                // Reading the actual configured connection also refuses an
+                // already disposed origin even when it is the same object.
+                var origin = issuedStore.Database.GetDbConnection();
+                if (string.IsNullOrWhiteSpace(origin.DataSource) || issuedStore.Database.ProviderName == null) return false;
+                return ReferenceEquals(issuedStore, candidate) || StandaloneProviderContinuationIntentJournal.SameStore(issuedStore, candidate);
+            }
+            catch (Exception e) when (e is InvalidOperationException or ArgumentException or System.Data.Common.DbException)
+            {
+                return false;
+            }
+        }
         internal bool TryConsumeForApply(TimeProvider clock) => IsAlive(clock) && Interlocked.Exchange(ref consumed, 1) == 0;
     }
 
@@ -147,7 +162,7 @@ internal sealed class StandaloneProviderContinuationConfirmation(StandaloneConti
             if (fresh == null || !issued.IsAlive(clock) ||
                 StandaloneWorkEndpoints.ProjectContinuationCandidate(binding.Authority.Current.Work.Type, request.Source, fresh) != binding.Candidate ||
                 !await journal.IsPendingAsync(issued, pending, ct) || !issued.IsAlive(clock)) return null;
-            return new(PreparedMarker, binding, StandaloneWorkEndpoints.ContinuationPendingStamp(pending), fresh, clock, plan.Result.ExpiresAt, plan.StartStamp);
+            return new(PreparedMarker, binding, StandaloneWorkEndpoints.ContinuationPendingStamp(pending), fresh, db, clock, plan.Result.ExpiresAt, plan.StartStamp);
         }
         catch (Exception e) when (e is not OperationCanceledException and not OutOfMemoryException)
         {
