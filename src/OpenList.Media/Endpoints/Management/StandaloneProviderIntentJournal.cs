@@ -67,11 +67,11 @@ internal static partial class StandaloneWorkEndpoints
         try
         {
             await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
-            if (await CaptureStandaloneProviderAuthorityHeldAsync(text, http, db, mount, isolatedHost, request, ct) != expected) return false;
+            if (await CaptureStandaloneProviderAuthorityHeldAsync(text, http, db, mount, gate, isolatedHost, request, ct) != expected) return false;
             // Exact current row fences also serialize against profile and
             // policy edits. No business field is changed by these no-op fences.
             if (!await FenceStandaloneProviderAuthorityAsync(db, request, expected, ct)) return false;
-            if (await CaptureStandaloneProviderAuthorityHeldAsync(text, http, db, mount, isolatedHost, request, ct) != expected ||
+            if (await CaptureStandaloneProviderAuthorityHeldAsync(text, http, db, mount, gate, isolatedHost, request, ct) != expected ||
                 await db.Set<ResourceGraphReceipt>().AnyAsync(r => r.RequestId == binding.RequestId, ct) ||
                 await db.Set<StandaloneProviderTextEvent>().AnyAsync(e => e.OperationId == binding.OperationId || e.RequestId == binding.RequestId, ct) ||
                 await db.Set<StandaloneProviderTextEvent>().AnyAsync(e => e.ItemId == request.ItemId && e.Phase == 1 &&
@@ -87,7 +87,7 @@ internal static partial class StandaloneWorkEndpoints
             if (!StandaloneProviderTextEventRules.Valid(row)) return false;
             db.Add(row);
             await db.SaveChangesAsync(ct);
-            if (await CaptureStandaloneProviderAuthorityHeldAsync(text, http, db, mount, isolatedHost, request, ct) != expected) return false;
+            if (await CaptureStandaloneProviderAuthorityHeldAsync(text, http, db, mount, gate, isolatedHost, request, ct) != expected) return false;
             await tx.CommitAsync(ct);
             return true;
         }

@@ -63,10 +63,11 @@ internal static partial class StandaloneWorkEndpoints
     // Check the unchanged authorization scope and exact new row; this is not
     // a general mixed-history verifier or a read/grant permission.
     private static async Task<bool> ProviderPostWriteScopeAsync(HttpContext http, OpenListDbContext db, MountService mount,
-        Func<StandaloneProviderHostStamp?> isolatedHost, StandaloneProviderAuthorityStamp expected,
+        IOperationMaintenanceGate gate, Func<StandaloneProviderHostStamp?> isolatedHost, StandaloneProviderAuthorityStamp expected,
         StandaloneWorkResult result, string? ownersJson, CancellationToken ct)
     {
-        if ((await ManualAdminAsync(http, db))?.Proof != expected.Auth ||
+        if (!TryRestoreGeneration(http, gate, out var generation) || generation != expected.RestoreGeneration ||
+            (await ManualAdminAsync(http, db))?.Proof != expected.Auth ||
             await LibraryAsync(db, expected.ActorId, result.LibraryId, ct) != expected.Current.Library ||
             isolatedHost() != expected.Host) return false;
         var profile = await db.Set<LibraryProfile>().AsNoTracking().SingleOrDefaultAsync(p => p.LibraryId == result.LibraryId, ct);
@@ -91,7 +92,8 @@ internal static partial class StandaloneWorkEndpoints
         if (catalog.DisabledBoundary(path) != null) return false;
         var root = mount.CaptureScope(path, catalog.Enabled);
         return root.State == MountScopeStates.Ok && root.ConfigurationDigest == expected.RootConfigurationDigest &&
-            root.RuntimeDigest == expected.RootRuntimeDigest;
+            root.RuntimeDigest == expected.RootRuntimeDigest &&
+            TryRestoreGeneration(http, gate, out var currentGeneration) && currentGeneration == generation;
     }
 
     internal static async Task<StandaloneProviderAppliedResult?> ApplyStandaloneProviderFirstAsync(
@@ -127,9 +129,9 @@ internal static partial class StandaloneWorkEndpoints
         try
         {
             await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
-            if (await CaptureStandaloneProviderAuthorityHeldAsync(text, http, db, mount, isolatedHost, request, ct) != expected ||
+            if (await CaptureStandaloneProviderAuthorityHeldAsync(text, http, db, mount, gate, isolatedHost, request, ct) != expected ||
                 !await FenceStandaloneProviderAuthorityAsync(db, request, expected, ct) ||
-                await CaptureStandaloneProviderAuthorityHeldAsync(text, http, db, mount, isolatedHost, request, ct) != expected) return null;
+                await CaptureStandaloneProviderAuthorityHeldAsync(text, http, db, mount, gate, isolatedHost, request, ct) != expected) return null;
             var pending = await db.Set<StandaloneProviderTextEvent>().AsNoTracking()
                 .SingleOrDefaultAsync(e => e.OperationId == binding.OperationId && e.Phase == 1, ct);
             if (!MatchesIntent(pending, binding) ||
@@ -215,7 +217,7 @@ internal static partial class StandaloneWorkEndpoints
                 savedTerminal.Status != "applied" || savedTerminal.SnapshotDigest != snapshotDigest ||
                 savedTerminal.ResultItemRevision != result.Revision || savedTerminal.ResultHistoryRevision != historyRevision ||
                 savedTerminal.RecordedAt != recorded ||
-                !await ProviderPostWriteScopeAsync(http, db, mount, isolatedHost, expected, result, item.FieldOwnersJson, ct)) return null;
+                !await ProviderPostWriteScopeAsync(http, db, mount, gate, isolatedHost, expected, result, item.FieldOwnersJson, ct)) return null;
             if (!proof.IsAlive(clock)) return null;
             await tx.CommitAsync(ct);
             return new(result, historyRevision, plan.ChangedFields);

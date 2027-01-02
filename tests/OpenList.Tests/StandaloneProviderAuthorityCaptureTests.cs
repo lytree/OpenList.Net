@@ -26,6 +26,7 @@ public sealed class StandaloneProviderAuthorityCaptureTests
         internal int Searches, Details;
         internal Action? AfterSearch;
         internal Action? AfterDetail;
+        internal Func<Task>? AfterDetailAsync;
         public Task<IReadOnlyList<StandaloneProviderTextRow>?> SearchAsync(StandaloneProviderHostStamp host,
             StandaloneProviderTextQuery query, CancellationToken ct)
         {
@@ -33,12 +34,13 @@ public sealed class StandaloneProviderAuthorityCaptureTests
             AfterSearch?.Invoke();
             return Task.FromResult<IReadOnlyList<StandaloneProviderTextRow>?>([new("42", "Fake candidate", "Other original", 2026, "Synthetic overview")]);
         }
-        public Task<StandaloneProviderTextRow?> DetailAsync(StandaloneProviderHostStamp host, string selectedId,
+        public async Task<StandaloneProviderTextRow?> DetailAsync(StandaloneProviderHostStamp host, string selectedId,
             MediaLibraryType type, string language, CancellationToken ct)
         {
             Details++;
             AfterDetail?.Invoke();
-            return Task.FromResult<StandaloneProviderTextRow?>(new("42", "Fake candidate", "Other original", 2026, "Synthetic overview"));
+            if (AfterDetailAsync != null) await AfterDetailAsync();
+            return new("42", "Fake candidate", "Other original", 2026, "Synthetic overview");
         }
     }
 
@@ -829,6 +831,144 @@ public sealed class StandaloneProviderAuthorityCaptureTests
         var finalWork = await db.MediaItems.IgnoreQueryFilters().AsNoTracking().SingleAsync(i => i.Id == ids.Item);
         await Assert.That(finalWork.Revision == item.Revision && finalWork.Title == item.Title && finalWork.FieldOwnersJson == item.FieldOwnersJson &&
             finalWork.Overview == item.Overview).IsTrue();
+        await Assert.That(fake.Details).IsEqualTo(2);
+    }
+
+    [Test]
+    public async Task Actual_restore_generation_rejects_old_search_and_preview_on_success_and_failure_without_dispatch()
+    {
+        using var database = await StandaloneApiTestDatabase.BeforeHostAsync();
+        await using var factory = Factory();
+        factory.UseKestrel(k => k.Listen(IPAddress.Loopback, 0));
+        using var admin = factory.CreateClient();
+        await database.VerifyHostAsync(factory, admin);
+        var ids = await Seed(factory, admin);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var db = services.GetRequiredService<OpenListDbContext>();
+        var http = Context(services, admin, ids.Token);
+        var host = Host();
+        var text = new StandaloneProviderTextRuntime(true, 1);
+        var intent = new StandaloneProviderIntentRuntime(true, 1);
+        var mount = services.GetRequiredService<MountService>();
+        var gate = services.GetRequiredService<BackupMaintenanceGate>();
+        var clock = services.GetRequiredService<TimeProvider>();
+        var capture = new StandaloneProviderAuthorityCapture(text, http, db, mount, gate, () => host);
+        var wrongGate = new StandaloneProviderAuthorityCapture(text, http, db, mount, new BackupMaintenanceGate(), () => host);
+        var journal = new StandaloneProviderIntentJournal(intent, text, http, db, mount, gate, () => host, clock);
+        var writer = new StandaloneProviderAtomicApply(new(true, 1), intent, text, http, db, mount, gate, () => host, clock);
+        var fake = new TextFake();
+        var pipeline = new StandaloneProviderTextPipeline(text, capture, fake, clock);
+        var request = new StandaloneProviderTextRequest(ids.Library, ids.Item, 2, 1, "tmdb");
+        var backup = Backup(db, services);
+        var archive = await ExportBackupAsync(backup);
+        var before = await capture.CaptureCurrentAsync(request, default);
+        await Assert.That(before).IsNotNull();
+        await Assert.That(before!.RestoreGeneration).IsEqualTo(gate.RestoreGeneration);
+        await Assert.That(await wrongGate.CaptureCurrentAsync(request, default)).IsNull();
+
+        // Rejected Busy does not change the generation; accepted restoration
+        // does, even when the archive and actual current rows are unchanged.
+        using (var lease = gate.TryEnterBackgroundOperation())
+        {
+            await Assert.That(lease).IsNotNull();
+            using var blocked = new MemoryStream(archive, writable: false);
+            var error = await Assert.ThrowsAsync<BackupException>(() => backup.RestoreAsync(blocked, null, null));
+            await Assert.That(error).IsNotNull();
+            await Assert.That(error!.StatusCode).IsEqualTo(409);
+            await Assert.That(gate.RestoreGeneration).IsEqualTo(before.RestoreGeneration);
+        }
+        using (gate.BeginRestore())
+        {
+            await Assert.That(gate.RestoreGeneration).IsNotEqualTo(before.RestoreGeneration);
+            await Assert.That(await capture.CaptureCurrentAsync(request, default)).IsNull();
+        }
+
+        async Task CheckOldPlansAsync(bool good)
+        {
+            var initial = await capture.CaptureCurrentAsync(request, default);
+            await Assert.That(initial).IsNotNull();
+            var oldSearch = await pipeline.SearchAsync(request);
+            var previewSearch = await pipeline.SearchAsync(request);
+            await Assert.That(oldSearch).IsNotNull();
+            await Assert.That(previewSearch).IsNotNull();
+            var oldPreview = await pipeline.PreviewAsync(previewSearch!, "42");
+            await Assert.That(oldPreview).IsNotNull();
+            var searchCount = fake.Searches;
+            var detailCount = fake.Details;
+            using var input = new MemoryStream(good ? archive : new byte[] { 1, 2, 3 }, writable: false);
+            if (good) await Assert.That((await backup.RestoreAsync(input, null, null)).RestoredRows).IsGreaterThan(0);
+            else await Assert.ThrowsAsync<BackupException>(() => backup.RestoreAsync(input, null, null));
+            var current = await capture.CaptureCurrentAsync(request, default);
+            await Assert.That(current).IsNotNull();
+            await Assert.That(current!.RestoreGeneration).IsNotEqualTo(initial!.RestoreGeneration);
+            await Assert.That(current with { RestoreGeneration = initial.RestoreGeneration }).IsEqualTo(initial);
+            await Assert.That(await pipeline.PreviewAsync(oldSearch!, "42")).IsNull();
+            await Assert.That(await pipeline.ConfirmAndApplyIsolatedAsync(oldPreview!, Guid.NewGuid(), ["overview"], journal, writer)).IsNull();
+            await Assert.That(fake.Searches).IsEqualTo(searchCount);
+            await Assert.That(fake.Details).IsEqualTo(detailCount);
+            await Assert.That(await db.Set<StandaloneProviderTextEvent>().AnyAsync(e => e.ItemId == ids.Item)).IsFalse();
+            await Assert.That(await db.Set<WorkMetadataRevision>().CountAsync(r => r.ItemId == ids.Item)).IsEqualTo(1);
+        }
+        await CheckOldPlansAsync(good: true);
+        await CheckOldPlansAsync(good: false);
+        var final = await db.MediaItems.IgnoreQueryFilters().AsNoTracking().SingleAsync(i => i.Id == ids.Item);
+        await Assert.That(final.Revision == 2 && final.Overview == null && final.Title == "Human corrected").IsTrue();
+    }
+
+    [Test]
+    public async Task Actual_restore_during_inflight_fake_detail_supersedes_intent_and_rejects_old_result()
+    {
+        using var database = await StandaloneApiTestDatabase.BeforeHostAsync();
+        await using var factory = Factory();
+        factory.UseKestrel(k => k.Listen(IPAddress.Loopback, 0));
+        using var admin = factory.CreateClient();
+        await database.VerifyHostAsync(factory, admin);
+        var ids = await Seed(factory, admin);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var db = services.GetRequiredService<OpenListDbContext>();
+        var http = Context(services, admin, ids.Token);
+        var host = Host();
+        var text = new StandaloneProviderTextRuntime(true, 1);
+        var intent = new StandaloneProviderIntentRuntime(true, 1);
+        var mount = services.GetRequiredService<MountService>();
+        var gate = services.GetRequiredService<BackupMaintenanceGate>();
+        var clock = services.GetRequiredService<TimeProvider>();
+        var capture = new StandaloneProviderAuthorityCapture(text, http, db, mount, gate, () => host);
+        var journal = new StandaloneProviderIntentJournal(intent, text, http, db, mount, gate, () => host, clock);
+        var writer = new StandaloneProviderAtomicApply(new(true, 1), intent, text, http, db, mount, gate, () => host, clock);
+        var fake = new TextFake();
+        var pipeline = new StandaloneProviderTextPipeline(text, capture, fake, clock);
+        var request = new StandaloneProviderTextRequest(ids.Library, ids.Item, 2, 1, "tmdb");
+        var search = await pipeline.SearchAsync(request);
+        await Assert.That(search).IsNotNull();
+        var preview = await pipeline.PreviewAsync(search!, "42");
+        await Assert.That(preview).IsNotNull();
+        var requestId = Guid.NewGuid();
+        var backup = Backup(db, services);
+        bool restoreReturned = false;
+        fake.AfterDetailAsync = async () =>
+        {
+            await Assert.That(await db.Set<StandaloneProviderTextEvent>().AsNoTracking().AnyAsync(e => e.RequestId == requestId && e.Phase == 1)).IsTrue();
+            await Assert.That(db.Database.CurrentTransaction).IsNull();
+            using var archivedPending = new MemoryStream(await ExportBackupAsync(backup), writable: false);
+            await Assert.That((await backup.RestoreAsync(archivedPending, null, null)).RestoredRows).IsGreaterThan(0);
+            restoreReturned = true;
+        };
+        await Assert.That(await pipeline.ConfirmAndApplyIsolatedAsync(preview!, requestId, ["overview"], journal, writer)).IsNull();
+        fake.AfterDetailAsync = null;
+        await Assert.That(restoreReturned).IsTrue();
+        await Assert.That(fake.Details).IsEqualTo(2); // Already-started fake cannot be unsent.
+        await Assert.That(gate.RestoreGeneration).IsNotEqualTo(search!.Authority.RestoreGeneration);
+        var pair = await db.Set<StandaloneProviderTextEvent>().AsNoTracking().Where(e => e.RequestId == requestId).OrderBy(e => e.Phase).ToListAsync();
+        await Assert.That(pair.Count).IsEqualTo(2);
+        await Assert.That(StandaloneProviderTextEventRules.MatchingTerminal(pair[0], pair[1]) && pair[1].Status == "superseded").IsTrue();
+        await Assert.That(await db.Set<ResourceGraphReceipt>().AnyAsync(r => r.RequestId == requestId)).IsFalse();
+        await Assert.That(await db.Set<WorkMetadataRevision>().CountAsync(r => r.ItemId == ids.Item)).IsEqualTo(1);
+        var item = await db.MediaItems.IgnoreQueryFilters().AsNoTracking().SingleAsync(i => i.Id == ids.Item);
+        await Assert.That(item.Revision == 2 && item.Overview == null && item.Title == "Human corrected").IsTrue();
+        await Assert.That(await pipeline.ConfirmAndApplyIsolatedAsync(preview!, requestId, ["overview"], journal, writer)).IsNull();
         await Assert.That(fake.Details).IsEqualTo(2);
     }
 }

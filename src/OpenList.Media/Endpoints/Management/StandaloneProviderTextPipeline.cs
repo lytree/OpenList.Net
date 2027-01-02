@@ -27,7 +27,7 @@ internal sealed record StandaloneProviderCurrentEvidence(bool StandaloneGate, bo
     bool ConfiguredTrustedOfficialHost);
 internal sealed record StandaloneProviderAuthorityStamp(long ActorId, ContentPlaybackAuthProof Auth, StandaloneManualStamp Current,
     StandaloneProviderPolicySnapshot Policy, string RootConfigurationDigest, string RootRuntimeDigest, string ProfileDigest, string HistoryDigest,
-    StandaloneProviderHostStamp Host, StandaloneProviderCurrentEvidence Evidence);
+    StandaloneProviderHostStamp Host, StandaloneProviderCurrentEvidence Evidence, Guid RestoreGeneration);
 
 /// <summary>Future implementations must independently recapture actual current
 /// HTTP/DB/root/history and selected host/config under the existing short read
@@ -94,7 +94,7 @@ internal sealed class StandaloneProviderTextPipeline(StandaloneProviderTextRunti
         var proof = stamp.Auth;
         var now = clock.GetUtcNow().UtcDateTime;
         if (!runtime.IsolatedEnabled || runtime.AdminUserId <= 0 || stamp.ActorId != runtime.AdminUserId ||
-            library.CreatedBy != stamp.ActorId || library.Id != request.LibraryId || work.LibraryId != request.LibraryId ||
+            stamp.RestoreGeneration == Guid.Empty || library.CreatedBy != stamp.ActorId || library.Id != request.LibraryId || work.LibraryId != request.LibraryId ||
             work.ItemId != request.ItemId || work.Revision != request.ItemRevision ||
             stamp.Current.HistoryRevision != work.Revision-1 ||
             stamp.Policy.Revision != request.PolicyRevision || stamp.Current.PolicyRevision != request.PolicyRevision ||

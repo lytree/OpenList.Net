@@ -1,6 +1,8 @@
 using System.Globalization;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using OpenList.Infrastructure.Backup;
 using OpenList.Core.Interfaces;
 using OpenList.Core.Models;
 using OpenList.Infrastructure.Data;
@@ -119,16 +121,28 @@ internal static partial class StandaloneWorkEndpoints
         using var rootLease = permit == null ? null : MediaRootOwnershipLease.TryRead(db);
         using var libraryLease = rootLease == null ? null : MediaLibraryLease.TryAcquire(db, request.LibraryId);
         if (libraryLease == null) return null;
-        var captured = await CaptureStandaloneProviderAuthorityHeldAsync(runtime, http, db, mount, isolatedHost, request, ct);
+        var captured = await CaptureStandaloneProviderAuthorityHeldAsync(runtime, http, db, mount, gate, isolatedHost, request, ct);
         return captured?.Auth == auth.Value.Proof ? captured : null;
     }
 
+    private static bool TryRestoreGeneration(HttpContext http, IOperationMaintenanceGate gate, out Guid generation)
+    {
+        generation = Guid.Empty;
+        if (gate is not BackupMaintenanceGate actual ||
+            !ReferenceEquals(actual, http.RequestServices.GetService<BackupMaintenanceGate>()) || actual.IsRestoring)
+            return false;
+        generation = actual.RestoreGeneration;
+        return generation != Guid.Empty;
+    }
     // Only the outer capture and separate intent transaction in this partial
     // can call the core. The non-reentrant library lease must already be held.
     private static async Task<StandaloneProviderAuthorityStamp?> CaptureStandaloneProviderAuthorityHeldAsync(
         StandaloneProviderTextRuntime runtime, HttpContext http, OpenListDbContext db, MountService mount,
-        Func<StandaloneProviderHostStamp?> isolatedHost, StandaloneProviderTextRequest request, CancellationToken ct)
+        IOperationMaintenanceGate gate, Func<StandaloneProviderHostStamp?> isolatedHost, StandaloneProviderTextRequest request, CancellationToken ct)
     {
+        // The caller already holds a real read permit. A substitute gate or
+        // an in-progress restore must not provide an isolated authority stamp.
+        if (!TryRestoreGeneration(http, gate, out var generation)) return null;
         var auth = await ManualAdminAsync(http, db);
         if (!runtime.IsolatedEnabled || auth == null || auth.Value.Actor.Id != runtime.AdminUserId) return null;
         var current = await CaptureManualAsync(db, mount, auth.Value.Actor.Id, request.LibraryId, request.ItemId, ct);
@@ -162,10 +176,11 @@ internal static partial class StandaloneWorkEndpoints
         if (currentPath != path || freshCatalog.DisabledBoundary(path) != null) return null;
         var freshScope = mount.CaptureScope(path, freshCatalog.Enabled);
         if (freshScope.State != MountScopeStates.Ok || freshScope.ConfigurationDigest != mountScope.ConfigurationDigest ||
-            freshScope.RuntimeDigest != mountScope.RuntimeDigest) return null;
+            freshScope.RuntimeDigest != mountScope.RuntimeDigest ||
+            !TryRestoreGeneration(http, gate, out var currentGeneration) || currentGeneration != generation) return null;
         return new(auth.Value.Actor.Id, auth.Value.Proof, current,
             new(policy.LibraryId, policy.Mode, policy.SourcesJson, policy.Language, policy.Revision),
             mountScope.ConfigurationDigest!, mountScope.RuntimeDigest!, ManualDigest(profile), history, host!,
-            new(true, true, true, true, true, true, true, true));
+            new(true, true, true, true, true, true, true, true), generation);
     }
 }

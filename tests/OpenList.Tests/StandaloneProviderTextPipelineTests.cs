@@ -79,7 +79,7 @@ public sealed class StandaloneProviderTextPipelineTests
         return new(1, new(new string('A',64), new string('B',64), clock.Now.UtcDateTime.AddMinutes(-1), clock.Now.UtcDateTime.AddHours(1)),
             current, policy, new string('C',64), new string('D',64), new string('7',64), new string('E',64),
             new("tmdb", "official.legacy-scraper-tmdb", "standalone:22222222222242228222222222222222", "1.0.0", 8, new string('F',64)),
-            new(true,true,true,true,true,true,true,true));
+            new(true,true,true,true,true,true,true,true), Guid.Parse("33333333-3333-4333-8333-333333333333"));
     }
 
     private static readonly StandaloneProviderTextRequest Request = new(7,9,4,3,"tmdb");

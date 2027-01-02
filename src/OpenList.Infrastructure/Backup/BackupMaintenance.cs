@@ -13,6 +13,11 @@ public sealed class BackupMaintenanceGate : IOperationMaintenanceGate
     private int _activeReaders;
     private volatile bool _restoring;
     private volatile bool _faulted;
+    private Guid _restoreGeneration = Guid.NewGuid();
+
+    // Process-local recovery proof, not a permission. Only a restore that
+    // actually enters the exclusive gate invalidates previously captured plans.
+    public Guid RestoreGeneration { get { lock (_sync) return _restoreGeneration; } }
 
     public bool IsRestoring => _restoring || _faulted;
 
@@ -41,6 +46,7 @@ public sealed class BackupMaintenanceGate : IOperationMaintenanceGate
                 throw new BackupException(
                     "Wait for running tasks and scans to finish or cancel them before restoring.", 409);
             }
+            _restoreGeneration = Guid.NewGuid();
             _restoring = true;
             return new RestoreScope(this);
         }
