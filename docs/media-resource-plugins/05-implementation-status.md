@@ -576,3 +576,6 @@ B1.2c1真实双库exact441268a QA-only：test-only17.82秒0错18旧警告，SQLi
 
 ## 2027-01-02 P2c2 - Independent typed text-only SDK adapter
 - Product 8c7287f / QA96a88ca: fixed configured decision separate from nonsecret epoch, typed source and actual guarded host private text-only adapter, ≤50 candidates/four fields, authority+epoch recapture, no retry/artwork/real provider. Actual Release 0 errors and new3+old12=15/15; own PID/host dirs/DB closed. Exact PG3 launcher AST/Plan verified, runtime pending. See standalone-provider-p2c2-typed-sdk.md. Real source adapters/P3/B2/S3 separate; capacity/concurrency paused.
+
+## 2027-01-02 18:55-18:57 - User-directed priority and paused scope
+- Real provider P2d protocol/credential/outbound integration and S3 resource source/playback linkage newly paused; previous B1.2c2 capacity/concurrency remains paused. No development/testing of these three deferred areas. Existing safety checks stay. Continue independent B2 poster reader authorization and management interaction only, with synthetic/default-off backend. See standalone-deferred-scope-20270102.md. P2c2 existing fake PG contract alone may be verified if separately approved; no real provider.
