@@ -126,11 +126,28 @@ internal sealed class StandaloneProviderRestoreGuard(Dictionary<long, string> ev
                 : operationReceiptIds.Count != 0)
                 throw Refused("operation receipt does not match its ledger");
 
-            var valid = applied
+            // P4b only: the first and sole original provider application,
+            // followed by typed mixed human edits. Keep the old first/
+            // quarantined proof unchanged. Multi-provider and nonterminal
+            // mixed histories are not yet accepted by a business writer.
+            const string mixedManual = "standalone_provider_manual_v1";
+            var mixed = history.Any(r => r.Provider == mixedManual || r.ExternalId.StartsWith(mixedManual + ":", StringComparison.Ordinal));
+            string? completedMixed = null;
+            bool valid;
+            if (mixed)
+            {
+                if (!applied || ledger.Length != 2 || history.Count(r => r.Provider == Provider) != 1 ||
+                    await db.Set<StandalonePosterEvent>().AnyAsync(x => x.ItemId == id, ct) ||
+                    await db.Set<StandalonePosterObject>().AnyAsync(x => x.ItemId == id, ct))
+                    throw Refused("mixed manual history has unsupported operation or poster evidence");
+                completedMixed = StandaloneProviderHistoryVerifier.CompletedMixedHistoryDigest(work, actor, history, ownReceipts, ledger);
+                valid = completedMixed != null;
+            }
+            else valid = applied
                 ? StandaloneProviderHistoryVerifier.VerifyFirstApplication(work, actor, history, ownReceipts, ledger)
                 : StandaloneProviderHistoryVerifier.VerifyQuarantined(work, actor, history, ownReceipts, ledger);
             if (!valid) throw Refused("current standalone provider history is inconsistent");
-            values.Add(id, Digest(new
+            var currentDigest = Digest(new
             {
                 work.Id, work.LibraryId, work.Revision, work.Title, work.Type, work.OriginalTitle, work.Year, work.Overview,
                 work.FieldOwnersJson, work.CreatedAt, work.UpdatedAt, work.WorkOrigin, work.DirectoryPath, work.Status, work.Folded,
@@ -138,7 +155,8 @@ internal sealed class StandaloneProviderRestoreGuard(Dictionary<long, string> ev
                 work.MetadataProvider, work.TmdbId, work.Code, work.PosterPath, work.BackdropPath,
                 Library = new { library.Id, library.CreatedBy, library.Private, library.Type, library.Path, library.RootIdentity, library.RootVersion },
                 Ownership = ownership, Membership = membership[0], Profile = profile
-            }));
+            });
+            values.Add(id, mixed ? Digest(new { currentDigest, completedMixed }) : currentDigest);
         }
         return new(values);
     }
