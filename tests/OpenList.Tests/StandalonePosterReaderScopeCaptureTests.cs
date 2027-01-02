@@ -135,4 +135,3 @@ public sealed partial class StandaloneProviderContinuationAtomicApplyTests
         await Assert.That(await f.Db.Set<StandaloneProviderTextReaderGrantEvent>().CountAsync()).IsEqualTo(1);
     }
 }
-

@@ -196,4 +196,3 @@ internal sealed class StandalonePosterReaderScopeCapture(StandalonePosterReaderR
         return StandalonePosterReaderEvidenceRules.ValidScope(scope)?new(scope,chain,review):null;
     }
 }
-
