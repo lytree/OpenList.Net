@@ -620,6 +620,11 @@ public sealed class FullBackupService
             var resourceGraphGuard = await ResourceGraphRestoreGuard.CaptureAsync(_db, ct);
             var primaryMetadataGuard = await PrimaryMetadataRestoreGuard.CaptureAsync(_db, ct);
             var standaloneProviderGuard = await StandaloneProviderRestoreGuard.CaptureAsync(_db, ct);
+            // P4d1a schema-only: no restore or import of reader grant/epoch
+            // evidence until independent epoch rotation/revocation is implemented.
+            if (await _db.Set<StandaloneProviderTextReaderEpoch>().AnyAsync(ct) ||
+                await _db.Set<StandaloneProviderTextReaderGrantEvent>().AnyAsync(ct))
+                throw new BackupException("Standalone text reader evidence restore is closed.", 409);
             await StandalonePosterArchiveBudget.VerifyDatabaseBudgetAsync(_db, ct);
             var standalonePosterGuard = await StandalonePosterRestoreGuard.CaptureAsync(_db, ct);
             var graphAclGuard = await MediaGraphConsumerRestoreGuard.CaptureAsync(_db,ct);
@@ -668,6 +673,9 @@ public sealed class FullBackupService
                 results.Add(new BackupTablePreview { Name = table.Name, Rows = inserted });
             }
 
+            if (await _db.Set<StandaloneProviderTextReaderEpoch>().AnyAsync(ct) ||
+                await _db.Set<StandaloneProviderTextReaderGrantEvent>().AnyAsync(ct))
+                throw new BackupException("Standalone text reader evidence import is closed.", 409);
             if (publicationGuard.VerifyCompleted())
                 warnings.Add("Restored publication evidence is inactive; a fresh explicit activation is required. Revoked publications and immutable history remain protected.");
             if (await renameExecutionGuard.VerifyCompletedAsync(_db, ct))

@@ -169,6 +169,8 @@ public static class BackupSchema
             ["work_metadata_sync_targets"] = 47,
             ["work_metadata_operations"] = 48,
             ["standalone_provider_text_events"] = 48,
+            ["standalone_text_reader_epoch"] = 48,
+            ["standalone_text_reader_events"] = 49,
             ["standalone_poster_events"] = 49,
             ["standalone_poster_objects"] = 50,
             ["work_metadata_assets"] = 48,
