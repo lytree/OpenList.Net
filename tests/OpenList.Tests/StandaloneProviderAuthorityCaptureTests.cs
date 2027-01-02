@@ -1465,4 +1465,188 @@ public sealed class StandaloneProviderAuthorityCaptureTests
         await Assert.That(await original.Set<StandalonePosterEvent>().CountAsync()).IsEqualTo(1);
         await PosterTextUnchanged(original, ids.Item);
     }
+
+    private sealed class PosterBudgetProjectionProbe : DbCommandInterceptor
+    {
+        internal int SumCalls, LengthCheckCalls;
+        public override ValueTask<InterceptionResult<System.Data.Common.DbDataReader>> ReaderExecutingAsync(
+            System.Data.Common.DbCommand command, CommandEventData eventData, InterceptionResult<System.Data.Common.DbDataReader> result,
+            CancellationToken cancellationToken = default)
+        {
+            var sql = command.CommandText;
+            if (sql.Contains("standalone_poster_objects", StringComparison.OrdinalIgnoreCase) &&
+                sql.Contains("length(", StringComparison.OrdinalIgnoreCase) && sql.Contains("Bytes", StringComparison.Ordinal))
+            {
+                if (sql.Contains("sum(", StringComparison.OrdinalIgnoreCase)) SumCalls++;
+                else if (sql.Contains("ByteLength", StringComparison.Ordinal)) LengthCheckCalls++;
+            }
+            return base.ReaderExecutingAsync(command, eventData, result, cancellationToken);
+        }
+    }
+
+    private static async Task PosterOnlyObjectState(OpenListDbContext db, long itemId, int receiptCount)
+    {
+        var item = await db.MediaItems.IgnoreQueryFilters().AsNoTracking().SingleAsync(i => i.Id == itemId);
+        await Assert.That(item.Revision == 3 && item.DirectoryPath == null && item.PosterPath == null && item.BackdropPath == null &&
+            item.MetadataProvider == null && item.TmdbId == null && item.Code == null && item.Overview == "Synthetic overview").IsTrue();
+        await Assert.That(await db.Set<StandaloneProviderTextEvent>().CountAsync(e => e.ItemId == itemId)).IsEqualTo(2);
+        await Assert.That(await db.Set<WorkMetadataRevision>().CountAsync(e => e.ItemId == itemId)).IsEqualTo(2);
+        await Assert.That(await db.Set<ResourceGraphReceipt>().CountAsync()).IsEqualTo(receiptCount);
+        await Assert.That(await db.Set<WorkMetadataAsset>().AnyAsync(e => e.ItemId == itemId)).IsFalse();
+        await Assert.That(await db.Set<MediaGraphConsumerGrant>().AnyAsync(e => e.ItemId == itemId)).IsFalse();
+    }
+
+    [Test]
+    public async Task Poster_atomic_two_rows_exact_current_readback_and_real_sql_byte_budget()
+    {
+        using var database = await StandaloneApiTestDatabase.BeforeHostAsync();
+        await using var factory = Factory(readerFixture: true); factory.UseKestrel(k => k.Listen(IPAddress.Loopback, 0));
+        using var admin = factory.CreateClient(); await database.VerifyHostAsync(factory, admin);
+        var ids = await Seed(factory, admin);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider; var db = services.GetRequiredService<OpenListDbContext>();
+        var http = Context(services, admin, ids.Token); var host = Host();
+        var mount = services.GetRequiredService<MountService>(); var gate = services.GetRequiredService<BackupMaintenanceGate>();
+        var clock = services.GetRequiredService<TimeProvider>();
+        await SeedFirstPosterText(db, http, mount, gate, host, clock, ids.Library, ids.Item);
+        var receiptCount = await db.Set<ResourceGraphReceipt>().CountAsync();
+        var runtime = new StandalonePosterRuntime(true, 1);
+        var capture = new StandalonePosterAuthorityCapture(runtime, http, db, mount, gate, () => host);
+        var journal = new StandalonePosterIntentJournal(new(true, 1), runtime, http, db, mount, gate, () => host, clock);
+        var writer = new StandalonePosterAtomicApply(new(true, 1), runtime, http, db, mount, gate, () => host, clock);
+        var closed = new StandalonePosterAtomicApply(new(), runtime, http, db, mount, gate, () => host, clock);
+        var fake = new PosterFake(); var pipeline = new StandalonePosterPipeline(runtime, capture, fake, clock);
+        var request = new StandalonePosterRequest(ids.Library, ids.Item, 3, 1, "tmdb", "poster");
+        var preview = await pipeline.PrepareAsync(request); await Assert.That(preview).IsNotNull();
+        await Assert.That(await pipeline.ConfirmAndApplyIsolatedAsync(preview!, ApprovePoster(preview!), Guid.NewGuid(), journal, closed)).IsNull();
+        await Assert.That(fake.Fetches).IsEqualTo(0); await Assert.That(await db.Set<StandalonePosterEvent>().AnyAsync()).IsFalse();
+        preview = await pipeline.PrepareAsync(request); await Assert.That(preview).IsNotNull();
+        var requestId = Guid.NewGuid();
+        var result = await pipeline.ConfirmAndApplyIsolatedAsync(preview!, ApprovePoster(preview!), requestId, journal, writer);
+        await Assert.That(result).IsNotNull(); await Assert.That(fake.Fetches).IsEqualTo(1);
+        await using var observerScope = factory.Services.CreateAsyncScope();
+        var observer = observerScope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+        var rows = await observer.Set<StandalonePosterEvent>().AsNoTracking().Where(e => e.RequestId == requestId).OrderBy(e => e.Phase).ToListAsync();
+        var obj = await observer.Set<StandalonePosterObject>().AsNoTracking().SingleAsync(e => e.RequestId == requestId);
+        await Assert.That(rows.Count).IsEqualTo(2); await Assert.That(StandalonePosterEvidenceRules.MatchingTerminal(rows[0], rows[1])).IsTrue();
+        await Assert.That(StandalonePosterEvidenceRules.MatchingObject(rows[1], obj)).IsTrue();
+        await Assert.That(result!.OperationId == rows[0].OperationId && result.AssetRevision == 1 && result.ByteLength == obj.Bytes.Length).IsTrue();
+        await Assert.That(result.SourceSha256).IsEqualTo(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(fake.Bytes)));
+        await Assert.That(obj.CanonicalSha256).IsEqualTo(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(obj.Bytes)));
+        var verified = StandalonePosterPngVerifier.Verify(obj.Bytes, "image/png", clock);
+        await Assert.That(verified).IsNotNull(); await Assert.That(verified!.CanonicalBytes.SequenceEqual(obj.Bytes)).IsTrue();
+        await PosterOnlyObjectState(observer, ids.Item, receiptCount);
+        // Real SQL against the populated DB, independently intercepted. Pure
+        // arithmetic boundary cases supplement (not replace) the later c2
+        // real multi-library large aggregate/concurrency fixture.
+        var probe = new PosterBudgetProjectionProbe();
+        await using var sibling = await database.CreateSiblingWithInterceptorAsync(observer, probe, gate);
+        await Assert.That(await StandaloneWorkEndpoints.StandalonePosterBudgetAsync(sibling, ids.Library, 0, default)).IsTrue();
+        await Assert.That(probe.SumCalls >= 2 && probe.LengthCheckCalls >= 1).IsTrue();
+        await Assert.That(await StandaloneWorkEndpoints.StandalonePosterBudgetAsync(sibling, ids.Library, StandalonePosterEvidenceRules.MaxObjectBytes + 1, default)).IsFalse();
+        var g = StandalonePosterEvidenceRules.MaxGlobalBytes; var l = StandalonePosterEvidenceRules.MaxLibraryBytes;
+        var m = StandalonePosterEvidenceRules.MaxObjectBytes;
+        await Assert.That(StandaloneWorkEndpoints.FitsStandalonePosterBudget(g - m, l - m, m)).IsTrue();
+        await Assert.That(StandaloneWorkEndpoints.FitsStandalonePosterBudget(g - m + 1, l - m, m)).IsFalse();
+        await Assert.That(StandaloneWorkEndpoints.FitsStandalonePosterBudget(g - m, l - m + 1, m)).IsFalse();
+        await Assert.That(await pipeline.ConfirmAndApplyIsolatedAsync(preview!, ApprovePoster(preview!), requestId, journal, writer)).IsNull();
+        var again = await pipeline.PrepareAsync(request); await Assert.That(again).IsNotNull();
+        var describes = fake.Describes;
+        await Assert.That(await pipeline.ConfirmAndApplyIsolatedAsync(again!, ApprovePoster(again!), Guid.NewGuid(), journal, writer)).IsNull();
+        await Assert.That(fake.Describes).IsEqualTo(describes); await Assert.That(fake.Fetches).IsEqualTo(1);
+        await Assert.That(await observer.Set<StandalonePosterObject>().CountAsync()).IsEqualTo(1);
+    }
+
+    private sealed class FailBeforePosterObjectCommit : SaveChangesInterceptor
+    {
+        private bool armed;
+        internal bool ObservedBothSqlRows;
+        public override ValueTask<InterceptionResult<int>> SavingChangesAsync(DbContextEventData eventData, InterceptionResult<int> result,
+            CancellationToken cancellationToken = default)
+        {
+            var tracker = eventData.Context!.ChangeTracker;
+            armed = tracker.Entries<StandalonePosterEvent>().Any(e => e.State == EntityState.Added && e.Entity.Phase == 2) &&
+                tracker.Entries<StandalonePosterObject>().Any(e => e.State == EntityState.Added);
+            return base.SavingChangesAsync(eventData, result, cancellationToken);
+        }
+        public override ValueTask<int> SavedChangesAsync(SaveChangesCompletedEventData eventData, int result, CancellationToken cancellationToken = default)
+        {
+            if (armed)
+            {
+                ObservedBothSqlRows = result >= 2 && eventData.Context!.Database.CurrentTransaction != null;
+                throw new InvalidOperationException("Synthetic poster terminal and object SQL executed before commit.");
+            }
+            return base.SavedChangesAsync(eventData, result, cancellationToken);
+        }
+    }
+
+    private sealed class FailAfterPosterObjectCommit : DbTransactionInterceptor
+    {
+        internal bool ObservedActualPairCommit;
+        public override Task TransactionCommittedAsync(System.Data.Common.DbTransaction transaction,
+            TransactionEndEventData eventData, CancellationToken cancellationToken = default)
+        {
+            var tracker = eventData.Context!.ChangeTracker;
+            if (tracker.Entries<StandalonePosterEvent>().Any(e => e.Entity.Phase == 2) && tracker.Entries<StandalonePosterObject>().Any())
+            {
+                ObservedActualPairCommit = true;
+                throw new InvalidOperationException("Synthetic unknown after real poster pair commit.");
+            }
+            return base.TransactionCommittedAsync(transaction, eventData, cancellationToken);
+        }
+    }
+
+    [Test]
+    public Task Poster_atomic_rollback_after_real_two_row_sql_leaves_pending() => PosterAtomicFailure("rollback");
+
+    [Test]
+    public Task Poster_atomic_unknown_real_commit_keeps_both_rows_no_redispatch() => PosterAtomicFailure("unknown");
+
+    [Test]
+    public Task Poster_atomic_oversized_synthetic_fetch_never_allocates_object() => PosterAtomicFailure("oversized");
+
+    private async Task PosterAtomicFailure(string mode)
+    {
+        using var database = await StandaloneApiTestDatabase.BeforeHostAsync();
+        await using var factory = Factory(); factory.UseKestrel(k => k.Listen(IPAddress.Loopback, 0));
+        using var admin = factory.CreateClient(); await database.VerifyHostAsync(factory, admin);
+        var ids = await Seed(factory, admin);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider; var original = services.GetRequiredService<OpenListDbContext>();
+        var http = Context(services, admin, ids.Token); var host = Host();
+        var mount = services.GetRequiredService<MountService>(); var gate = services.GetRequiredService<BackupMaintenanceGate>();
+        var clock = services.GetRequiredService<TimeProvider>();
+        await SeedFirstPosterText(original, http, mount, gate, host, clock, ids.Library, ids.Item);
+        var receiptCount = await original.Set<ResourceGraphReceipt>().CountAsync();
+        var rollback = new FailBeforePosterObjectCommit(); var unknown = new FailAfterPosterObjectCommit();
+        await using var sibling = mode == "oversized" ? null : await database.CreateSiblingWithInterceptorAsync(original,
+            mode == "rollback" ? (IInterceptor)rollback : unknown, gate);
+        var runtime = new StandalonePosterRuntime(true, 1);
+        var capture = new StandalonePosterAuthorityCapture(runtime, http, original, mount, gate, () => host);
+        var journal = new StandalonePosterIntentJournal(new(true, 1), runtime, http, original, mount, gate, () => host, clock);
+        var writer = new StandalonePosterAtomicApply(new(true, 1), runtime, http, sibling ?? original, mount, gate, () => host, clock);
+        var fake = new PosterFake(); var pipeline = new StandalonePosterPipeline(runtime, capture, fake, clock);
+        var request = new StandalonePosterRequest(ids.Library, ids.Item, 3, 1, "tmdb", "poster");
+        var preview = await pipeline.PrepareAsync(request); await Assert.That(preview).IsNotNull();
+        if (mode == "oversized") fake.Bytes = new byte[StandalonePosterEvidenceRules.MaxObjectBytes + 1];
+        var requestId = Guid.NewGuid();
+        await Assert.That(await pipeline.ConfirmAndApplyIsolatedAsync(preview!, ApprovePoster(preview!), requestId, journal, writer)).IsNull();
+        await Assert.That(fake.Fetches).IsEqualTo(1);
+        await Assert.That(rollback.ObservedBothSqlRows).IsEqualTo(mode == "rollback");
+        await Assert.That(unknown.ObservedActualPairCommit).IsEqualTo(mode == "unknown");
+        await using var observerScope = factory.Services.CreateAsyncScope();
+        var observer = observerScope.ServiceProvider.GetRequiredService<OpenListDbContext>();
+        var rows = await observer.Set<StandalonePosterEvent>().AsNoTracking().Where(e => e.RequestId == requestId).OrderBy(e => e.Phase).ToListAsync();
+        await Assert.That(rows.Count).IsEqualTo(mode == "unknown" ? 2 : 1);
+        await Assert.That(rows[0].Phase == 1 && rows[0].Status == "pending" && rows[0].AssetRevision == null).IsTrue();
+        var objects = await observer.Set<StandalonePosterObject>().AsNoTracking().Where(o => o.RequestId == requestId).ToListAsync();
+        await Assert.That(objects.Count).IsEqualTo(mode == "unknown" ? 1 : 0);
+        if (mode == "unknown")
+            await Assert.That(StandalonePosterEvidenceRules.MatchingTerminal(rows[0], rows[1]) && StandalonePosterEvidenceRules.MatchingObject(rows[1], objects[0])).IsTrue();
+        await PosterOnlyObjectState(observer, ids.Item, receiptCount);
+        var again = await pipeline.PrepareAsync(request); await Assert.That(again).IsNotNull();
+        var describes = fake.Describes;
+        await Assert.That(await pipeline.ConfirmAndApplyIsolatedAsync(again!, ApprovePoster(again!), Guid.NewGuid(), journal, writer)).IsNull();
+        await Assert.That(fake.Describes).IsEqualTo(describes); await Assert.That(fake.Fetches).IsEqualTo(1);
+    }
 }

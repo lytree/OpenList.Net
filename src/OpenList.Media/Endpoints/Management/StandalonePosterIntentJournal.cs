@@ -27,7 +27,7 @@ internal sealed class StandalonePosterIntentJournal(StandalonePosterIntentRuntim
             ? StandaloneWorkEndpoints.RecordStandalonePosterIntentAsync(intent, poster, http, db, mount, gate, isolatedHost, clock, proof, ct)
             : Task.FromResult<StandalonePosterEvent?>(null);
 
-    private static bool SameStore(OpenListDbContext a, OpenListDbContext b)
+    internal static bool SameStore(OpenListDbContext a, OpenListDbContext b)
     {
         // Configured provider/endpoint/database and nonsecret properties must
         // match; never log the configured string. Drivers may redact passwords
