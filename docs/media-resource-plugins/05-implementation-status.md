@@ -511,3 +511,5 @@ A2.2b3 accepted restore generation：a146f45，实际same concrete gate+stamp全
 A2.2b3双库补验0d21bbf：test-only26.66秒0错18旧警告，SQLite2/2 exact（前9子集），PG17.12真实generation/inflight新增2/2，成功/失败恢复、Busy不换、旧preview拒零额外fake、inflight拒旧结果真实双库；同25源/6程序集+runner SHA/独立空DB有限owner/Npgsql。PID21880/61268关闭三证；c及后续专项未完成，正式入口关闭。
 
 A2.2c 旧S2 ACL截止：119d6e4，仅旧管理/用户Capture拒provider或异常混合证据，旧授权重放/精确当前新命令均404、不写新行，合法手工及无provider标志nonapplied/pending原双ACL正常。Windows Release103.78秒0错77旧警告、真实capture9/9、S2 2/2、纯8/8、FullBackup18/18、旧manual2/2、普通兼容1/1，共40/40；PG两个关键fixture剧本Plan/AST通过待独占，B/S3/mixed未完成，不开放正式入口。详standalone-provider-authority-a2-2c.md。
+
+A2.2c双库补验1640206：test-only25.83秒0错18旧警告；SQLite2/2 exact（前40子集），PG17.12真实首provider cutoff/旧合法S2双ACL2/2，27源/6程序集+runner SHA相同，独立空DB有限owner/Npgsql；新/重放旧grant404、合法pending/nonapplied、5独立marker、恢复ACL保护；PID34576/54146关闭三证。A2.2此首链保护及旧授权截止已实证，B/S3/真正mixed manual/真实provider另批，正式保持关闭。
