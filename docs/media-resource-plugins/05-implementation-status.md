@@ -542,3 +542,5 @@ B1.2c1真实双库exact441268a QA-only：test-only17.82秒0错18旧警告，SQLi
 - 同真实Serializable事务删除前+导入后完整首provider历史锚、事件/对象联合、actual SHA+strict PNG及现存整operation不回滚；Windows合成21/21（新applied/pending两真实、d0一、FullBackup18）。11坏档均实际插入后409 rollback，不重派，无新读取权限。d2待实施，PG待同源精确2；容量并发仍暂停。详见 standalone-provider-asset-b1-2d.md。- d1精确同源SQLite2+真实PG17.12 2/2全部通过，11坏档真实插入后409回滚及已有正常合成first chain/pending保护，专用QA4abd83e，own PID/端口关停证据齐。d2仍待，不执行暂停的c2。
 ## 2027-01-02 B1.2d2 — 独立poster pending恢复永久隔离
 - 同accepted restore真实事务追加唯一superseded且以前11坏档/原状态保护不放宽；Windows22/22小型合成与原FullBackup18，真实SQL后commit前rollback、accepted/Busy/真实旧in-flight安全失效均证实，PG关键2待复证。暂停c2不执行，真实provider和对象读取保持关闭。详见 standalone-provider-asset-b1-2d.md。- d2精确SQLite2/2+真实PG17.12 2/2，pending/epoch实际故障与回滚/永久隔离全部通过，own PID及端口关停三证。QA a0a5983，d0–d2恢复安全闭环限定小合成范围通过；c2暂停，B1.3/B2和正式provider/UI仍待。
+## 2027-01-02 B1.3a — 独立管理员只读隔离HTTP，同会话/代次
+- 默认off未注册生产，原真实JWT和完整当前scope、exact canonical PNG、安全header、恢复/新会话拒读。首QA默认localhost失败留证，窄更正真实高位后5/5（新HTTP1+4真实恢复小样），PG新HTTP1待复证。非完整管理读生命周期或UI，B2与重新明确读取批准未实现，暂停c2。详见 standalone-provider-asset-b1-3a.md。

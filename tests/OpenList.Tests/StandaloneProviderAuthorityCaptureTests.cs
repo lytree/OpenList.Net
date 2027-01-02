@@ -3,6 +3,8 @@ using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -96,7 +98,7 @@ public sealed class StandaloneProviderAuthorityCaptureTests
     private static StandaloneProviderHostStamp Host() => new("tmdb", "official.legacy-scraper-tmdb",
         "standalone:" + Guid.NewGuid().ToString("N"), "1.0.0", 1, new string('A',64));
 
-    private static TestWebAppFactory Factory(bool readerFixture = false) => new(false, s =>
+    private static TestWebAppFactory Factory(bool readerFixture = false, Action<IServiceCollection>? extra = null) => new(false, s =>
     {
         s.Replace(ServiceDescriptor.Singleton(new StandaloneWorkRuntime(true, 1)));
         s.Replace(ServiceDescriptor.Singleton(new PrimaryMetadataRuntime(true)));
@@ -107,6 +109,7 @@ public sealed class StandaloneProviderAuthorityCaptureTests
             s.Replace(ServiceDescriptor.Singleton(new ResourceGraphRuntime(true)));
             s.Replace(ServiceDescriptor.Singleton(new MediaGraphConsumerRuntime(true, 1)));
         }
+        extra?.Invoke(s);
     });
 
     [Test]
@@ -1952,6 +1955,176 @@ public sealed class StandaloneProviderAuthorityCaptureTests
         await Assert.That(await pipeline.ConfirmAndApplyIsolatedAsync(current!, ApprovePoster(current!), requestId, journal, writer)).IsNull();
         await Assert.That(await pipeline.ConfirmAndApplyIsolatedAsync(again!, ApprovePoster(again!), Guid.NewGuid(), journal, writer)).IsNull();
         await Assert.That(fake.Fetches == 1 && fake.Describes == describes).IsTrue();
+        await PosterOnlyObjectState(db, ids.Item, receiptCount);
+    }
+
+    // Test assembly only: actual Kestrel path with the existing real JWT
+    // authentication handler. No production endpoint registration or
+    // manufactured user/claims; the internal candidate validates JWT again.
+    private sealed class PosterAdminReadFixture(Func<StandalonePosterAdminReadRuntime> read,
+        StandalonePosterRuntime poster, Func<StandaloneProviderHostStamp?> host) : IStartupFilter
+    {
+        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+        {
+            app.Use(nextDelegate => async ctx =>
+            {
+                var p = (ctx.Request.Path.Value ?? "").Split('/');
+                if (p.Length != 13 || p[0] != "" || p[1] != "api" || p[2] != "media" || p[3] != "manage" ||
+                    p[4] != "standalone-works" || p[5] != "libraries" || p[7] != "works" ||
+                    p[9] != "metadata" || p[10] != "assets")
+                {
+                    await nextDelegate(ctx);
+                    return;
+                }
+                _ = long.TryParse(p[6], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out long lib);
+                _ = long.TryParse(p[8], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out long item);
+                _ = long.TryParse(p[11], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out long revision);
+                var authenticated = await ctx.AuthenticateAsync();
+                if (authenticated.Succeeded && authenticated.Principal != null) ctx.User = authenticated.Principal;
+                var services = ctx.RequestServices;
+                await StandaloneWorkEndpoints.ReadIsolatedStandalonePosterAdminAsync(read(), poster, ctx,
+                    services.GetRequiredService<OpenListDbContext>(), services.GetRequiredService<MountService>(),
+                    services.GetRequiredService<BackupMaintenanceGate>(), host, lib, item, revision, p[12]);
+            });
+            next(app);
+        };
+    }
+
+    [Test]
+    public async Task Poster_admin_read_real_isolated_http_same_session_epoch_exact_bytes_and_no_fallback()
+    {
+        using var database = await StandaloneApiTestDatabase.BeforeHostAsync();
+        var read = new StandalonePosterAdminReadRuntime(true, 1);
+        var runtime = new StandalonePosterRuntime(true, 1);
+        var host = Host();
+        await using var factory = Factory(readerFixture: true, extra: s =>
+            s.AddSingleton<IStartupFilter>(new PosterAdminReadFixture(() => read, runtime, () => host)));
+        factory.UseKestrel(k => k.Listen(IPAddress.Loopback, 0));
+        using var admin = factory.CreateClient(); await database.VerifyHostAsync(factory, admin);
+        var ids = await Seed(factory, admin);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider; var db = services.GetRequiredService<OpenListDbContext>();
+        var http = Context(services, admin, ids.Token);
+        var mount = services.GetRequiredService<MountService>(); var gate = services.GetRequiredService<BackupMaintenanceGate>();
+        var clock = services.GetRequiredService<TimeProvider>();
+        await SeedFirstPosterText(db, http, mount, gate, host, clock, ids.Library, ids.Item);
+        var receiptCount = await db.Set<ResourceGraphReceipt>().CountAsync();
+        var capture = new StandalonePosterAuthorityCapture(runtime, http, db, mount, gate, () => host);
+        var journal = new StandalonePosterIntentJournal(new(true, 1), runtime, http, db, mount, gate, () => host, clock);
+        var writer = new StandalonePosterAtomicApply(new(true, 1), runtime, http, db, mount, gate, () => host, clock);
+        var fake = new PosterFake(); var pipeline = new StandalonePosterPipeline(runtime, capture, fake, clock);
+        var request = new StandalonePosterRequest(ids.Library, ids.Item, 3, 1, "tmdb", "poster");
+        var plan = await pipeline.PrepareAsync(request); await Assert.That(plan).IsNotNull();
+        await Assert.That(await pipeline.ConfirmAndApplyIsolatedAsync(plan!, ApprovePoster(plan!), Guid.NewGuid(), journal, writer)).IsNotNull();
+        var prior = await db.Set<StandalonePosterObject>().AsNoTracking().SingleAsync();
+        var events = await db.Set<StandalonePosterEvent>().AsNoTracking().OrderBy(e => e.Phase).ToListAsync();
+        string Path(long libraryId, long itemId, long assetRev = 1, string kind = "poster", long textRev = 3) =>
+            $"/api/media/manage/standalone-works/libraries/{libraryId}/works/{itemId}/metadata/assets/{assetRev}/{kind}?expectedTextRevision={textRev}";
+        var path = Path(ids.Library, ids.Item);
+        // The explicit options overload defaults to http://localhost, unlike
+        // the factory's dynamically bound Kestrel client. Preserve the actual
+        // already verified isolated origin and keep redirects disabled.
+        var origin = admin.BaseAddress;
+        if (origin is not { Scheme: "http", Host: "127.0.0.1", Port: >= 49152 and <= 65535 })
+            throw new InvalidOperationException("Expected the fixture's actual high-port IPv4 loopback origin.");
+        using var browser = factory.CreateClient(new Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactoryClientOptions
+        { BaseAddress = origin, AllowAutoRedirect = false }); // no inherited auth
+        await Assert.That(browser.BaseAddress).IsEqualTo(origin);
+        Console.WriteLine("Synthetic isolated poster HTTP origin=" + origin.GetLeftPart(UriPartial.Authority));
+        async Task Request(string? token, string route, bool expect, HttpMethod? method = null,
+            string? header = null, string? value = null)
+        {
+            using var req = new HttpRequestMessage(method ?? HttpMethod.Get, route);
+            if (token != null) req.Headers.TryAddWithoutValidation("Authorization", token);
+            if (header != null) req.Headers.TryAddWithoutValidation(header, value);
+            using var response = await browser.SendAsync(req);
+            var content = await response.Content.ReadAsByteArrayAsync();
+            await Assert.That(response.Headers.CacheControl?.NoStore == true &&
+                response.Headers.TryGetValues("X-Content-Type-Options", out var types) && types.Single() == "nosniff" &&
+                response.Headers.TryGetValues("Cross-Origin-Resource-Policy", out var corp) && corp.Single() == "same-origin" &&
+                response.Headers.TryGetValues("Referrer-Policy", out var refer) && refer.Single() == "no-referrer").IsTrue();
+            await Assert.That(response.Headers.Location == null && !response.Headers.Contains("Access-Control-Allow-Origin") &&
+                !response.Headers.Contains("ETag") && !response.Headers.Contains("Accept-Ranges") &&
+                response.Content.Headers.ContentRange == null && response.Content.Headers.ContentDisposition == null).IsTrue();
+            if (expect)
+                await Assert.That(response.StatusCode == HttpStatusCode.OK && response.Content.Headers.ContentType?.MediaType == "image/png" &&
+                    response.Content.Headers.ContentLength == prior.Bytes.Length && content.AsSpan().SequenceEqual(prior.Bytes)).IsTrue();
+            else await Assert.That(response.StatusCode == HttpStatusCode.NotFound && content.Length == 0).IsTrue();
+        }
+        await Request(ids.Token, path, true);
+        await Request(null, path, false);
+        await Request("invalid-synthetic-token", path, false);
+        await Request(ids.Token, path, false, HttpMethod.Head);
+        await Request(ids.Token, path, false, HttpMethod.Get, "Range", "bytes=0-1");
+        await Request(ids.Token, path, false, HttpMethod.Get, "If-Range", "\"synthetic\"");
+        await Request(ids.Token, path + "&access_token=not-valid", false);
+        await Request(ids.Token, path, false, HttpMethod.Get, "Origin", "https://example.invalid");
+        await Request(ids.Token, path, false, HttpMethod.Get, "Sec-Fetch-Site", "same-site");
+        await Request(ids.Token, Path(ids.Library + 1, ids.Item), false);
+        await Request(ids.Token, Path(ids.Library, ids.Item + 1), false);
+        await Request(ids.Token, Path(ids.Library, ids.Item, assetRev: 2), false);
+        await Request(ids.Token, Path(ids.Library, ids.Item, kind: "backdrop"), false);
+        await Request(ids.Token, Path(ids.Library, ids.Item, textRev: 2), false);
+        read = new(); await Request(ids.Token, path, false); read = new(true, 1);
+        await factory.SeedUserAsync("synthetic-poster-viewer", "synthetic-viewer-pass");
+        using var other = factory.CreateClient();
+        var login = await Api(other, "auth/login", new { username = "synthetic-poster-viewer", password = "synthetic-viewer-pass" });
+        await Request(login.GetProperty("token").GetString()!, path, false);
+        using var relogin = factory.CreateClient();
+        var newSession = (await Api(relogin, "auth/login", new { username = "admin", password = "admin" })).GetProperty("token").GetString()!;
+        await Assert.That(newSession != ids.Token).IsTrue();
+        await Request(newSession, path, false);
+        await Request(ids.Token, path, true);
+
+        // The real application has not mapped this route. Only the test
+        // startup filter above intercepts the precise path in this fixture.
+        await Assert.That(services.GetServices<Microsoft.AspNetCore.Routing.EndpointDataSource>()
+            .SelectMany(x => x.Endpoints).OfType<Microsoft.AspNetCore.Routing.RouteEndpoint>()
+            .Any(x => x.RoutePattern.RawText?.Contains("standalone-works", StringComparison.Ordinal) == true &&
+                x.RoutePattern.RawText.Contains("/metadata/assets", StringComparison.Ordinal))).IsFalse();
+        await db.Set<LibraryProfile>().Where(p => p.LibraryId == ids.Library).ExecuteUpdateAsync(x => x.SetProperty(p => p.Offline, true));
+        await Request(ids.Token, path, false);
+        await db.Set<LibraryProfile>().Where(p => p.LibraryId == ids.Library).ExecuteUpdateAsync(x => x.SetProperty(p => p.Offline, false));
+        var policy = await db.Set<PrimaryMetadataPolicy>().AsNoTracking().SingleAsync(p => p.LibraryId == ids.Library);
+        await db.Set<PrimaryMetadataPolicy>().Where(p => p.LibraryId == ids.Library).ExecuteUpdateAsync(x => x.SetProperty(p => p.SourcesJson, "[]"));
+        await Request(ids.Token, path, false);
+        await db.Set<PrimaryMetadataPolicy>().Where(p => p.LibraryId == ids.Library).ExecuteUpdateAsync(x => x.SetProperty(p => p.SourcesJson, policy.SourcesJson));
+        var lib = await db.MediaLibraries.AsNoTracking().SingleAsync(l => l.Id == ids.Library);
+        await db.MediaLibraries.Where(l => l.Id == ids.Library).ExecuteUpdateAsync(x => x.SetProperty(l => l.RootVersion, lib.RootVersion + 1));
+        await Request(ids.Token, path, false);
+        await db.MediaLibraries.Where(l => l.Id == ids.Library).ExecuteUpdateAsync(x => x.SetProperty(l => l.RootVersion, lib.RootVersion));
+        await Request(ids.Token, path, true);
+        var oldHost = host; host = host with { ConfigurationRevision = host.ConfigurationRevision + 1 };
+        await Request(ids.Token, path, false); host = oldHost;
+        var old = events[0].ChainDigest;
+        var wrong = new string('A', 64); if (old == wrong) wrong = new string('B', 64);
+        await db.Database.ExecuteSqlInterpolatedAsync($"""UPDATE "x_standalone_poster_events" SET "ChainDigest"={wrong} WHERE "ItemId"={ids.Item}""");
+        await db.Database.ExecuteSqlInterpolatedAsync($"""UPDATE "x_standalone_poster_objects" SET "ChainDigest"={wrong} WHERE "ItemId"={ids.Item}""");
+        await Request(ids.Token, path, false);
+        await db.Database.ExecuteSqlInterpolatedAsync($"""UPDATE "x_standalone_poster_events" SET "ChainDigest"={old} WHERE "ItemId"={ids.Item}""");
+        await db.Database.ExecuteSqlInterpolatedAsync($"""UPDATE "x_standalone_poster_objects" SET "ChainDigest"={old} WHERE "ItemId"={ids.Item}""");
+        var corrupted = prior.Bytes.ToArray(); corrupted[0] ^= 1;
+        await db.Database.ExecuteSqlInterpolatedAsync($"""UPDATE "x_standalone_poster_objects" SET "Bytes"={corrupted} WHERE "ItemId"={ids.Item}""");
+        await Request(ids.Token, path, false);
+        await db.Database.ExecuteSqlInterpolatedAsync($"""UPDATE "x_standalone_poster_objects" SET "Bytes"={prior.Bytes} WHERE "ItemId"={ids.Item}""");
+        await Request(ids.Token, path, true);
+        var backup = Backup(db, services); var archive = await ExportBackupAsync(backup);
+        var generation = gate.RestoreGeneration;
+        using (var invalid = new MemoryStream([1, 2, 3], writable: false))
+            await Assert.ThrowsAsync<BackupException>(() => backup.RestoreAsync(invalid, null, null));
+        await Assert.That(gate.RestoreGeneration != generation).IsTrue();
+        await Request(ids.Token, path, false);
+        generation = gate.RestoreGeneration;
+        using (var valid = new MemoryStream(archive, writable: false))
+            await Assert.That((await backup.RestoreAsync(valid, null, null)).RestoredRows > 0).IsTrue();
+        await Assert.That(gate.RestoreGeneration != generation).IsTrue();
+        await Request(ids.Token, path, false);
+        var currentEvents = await db.Set<StandalonePosterEvent>().AsNoTracking().OrderBy(e => e.Phase).ToListAsync();
+        await Assert.That(JsonSerializer.Serialize(currentEvents)).IsEqualTo(JsonSerializer.Serialize(events));
+        var valueAfter = await db.Set<StandalonePosterObject>().AsNoTracking().SingleAsync();
+        await Assert.That(StandalonePosterEvidenceRules.MatchingObject(currentEvents[1], valueAfter) &&
+            valueAfter.Bytes.AsSpan().SequenceEqual(prior.Bytes)).IsTrue();
+        await Assert.That(fake.Fetches).IsEqualTo(1);
         await PosterOnlyObjectState(db, ids.Item, receiptCount);
     }
 }
