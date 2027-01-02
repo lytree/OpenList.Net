@@ -515,3 +515,5 @@ A2.2c 旧S2 ACL截止：119d6e4，仅旧管理/用户Capture拒provider或异常
 A2.2c双库补验1640206：test-only25.83秒0错18旧警告；SQLite2/2 exact（前40子集），PG17.12真实首provider cutoff/旧合法S2双ACL2/2，27源/6程序集+runner SHA相同，独立空DB有限owner/Npgsql；新/重放旧grant404、合法pending/nonapplied、5独立marker、恢复ACL保护；PID34576/54146关闭三证。A2.2此首链保护及旧授权截止已实证，B/S3/真正mixed manual/真实provider另批，正式保持关闭。
 
 B1.0 受限独立海报 PNG pure managed verifier（4ba0656）：严格 CRC/chunk/zlib/DEFLATE/filters/实际像素/双SHA/预算，首次 CS9110 仅语法修正后真实 Release70.55秒0错73旧警告、纯合成5/5；无注册/数据库/真实图/provider，未做一般PNG或任意fuzz证明。B1.1–3/B2/S3未实施，不继承旧文本grant。详 standalone-provider-asset-b1-0.md。
+
+B1.1a 独立 poster 当前管理员 authority（36f537d）default-off 未注册，真实 strict first provider chain+现有双gate/local admin/owner/member/profile/root/policy/host/epoch，旧Capture/S2不放宽；初次 CS0122 后窄bool facade修复，真实 Release72.18秒0错73旧警告、临时SQLite/Kestrel10/10+纯8+PNG5=23/23。PG exact单例脚本Plan/AST通过待窗；B1.1b批准/descriptor、B1.2–3/B2/S3未实施，未涉及真实provider/资产/正式权限。详 standalone-provider-asset-b1-1a.md。
