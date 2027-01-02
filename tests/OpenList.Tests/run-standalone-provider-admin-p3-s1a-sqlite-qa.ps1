@@ -9,7 +9,7 @@ $expected=[ordered]@{
  'src/OpenList.Media/Endpoints/Management/StandaloneProviderAdminInteractionContracts.cs'='00E02F869BA026FDC42AD7C3B1914DD2A1200929A4E24A3BA0B9AE161424700E'
  'src/OpenList.Media/Endpoints/Management/StandaloneProviderAdminInteractionRoutes.cs'='F9645A16115552948B5250D7F63A440A164FA16284FB226A3E2BDA04FF565FA5'
  'src/OpenList.Media/Endpoints/Management/StandaloneProviderAdminInteractionStore.cs'='E3D946B781E72CFE5C73AB3DA5A33B12E9C3E6C98999B192D296F305DDDFE649'
- 'tests/OpenList.Tests/StandaloneProviderAdminInteractionRouteTests.cs'='FDF2CB27BAFA3AA47178F8CFE29292051C8783A0923C198D5306EB615D15CF05'
+ 'tests/OpenList.Tests/StandaloneProviderAdminInteractionRouteTests.cs'='564B776D527C5E30EE70919F6D7CA52B40B7D1EF82A59923DFC17E123C19240F'
 }
 foreach($p in $expected.Keys){if((Get-FileHash -LiteralPath (Join-Path $repo $p)).Hash -ne $expected[$p]){throw "Candidate changed: $p"}}
 $methods=@('Default_gate_and_unmapped_confirmation_are_closed','Actual_scoped_search_compare_history_are_readonly_and_opaque',

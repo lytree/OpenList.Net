@@ -139,7 +139,9 @@ public sealed class StandaloneProviderAdminInteractionRouteTests
         var ids = await SeedAsync(factory, login);
         var builder = WebApplication.CreateSlimBuilder();
         builder.WebHost.UseKestrel(k => k.Listen(IPAddress.Loopback,0));
+        builder.Services.AddCors();
         await using var app = builder.Build();
+        app.UseCors();
         app.Use(async (http, next) =>
         {
             await using var scope = factory.Services.CreateAsyncScope();
