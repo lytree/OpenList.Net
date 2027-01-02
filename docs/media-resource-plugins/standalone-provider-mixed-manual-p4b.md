@@ -161,3 +161,45 @@ verify temporary path remains private/non-reparse and clear only synthetic
 credentials/data, preserve sanitized test/actual DB identity proof. No
 concurrency/load/capacity QA, no other project or production DB.
 P4b PG acceptance and P4c actual writing remain pending.
+
+## Actual PostgreSQL narrow acceptance
+
+The above plan was subsequently authorized and executed without rebuilding or
+rerunning the nine SQLite/pure cases. Launcher-only commit
+`b4b735001687112ed576ef510314a51c18ccd423` (tree
+`0bfec548dd02b1681254d264ad34fa8bb4bc9a60`) differs from accepted code
+`53679607c913e33e48252305ed72d1c81bd72226` only in documentation and
+the new test-only PG launcher. Its seven accepted assembly SHA256 values,
+previous SQLite evidence hash, .NET SDK 10.0.405, and portable archive
+SHA256 `A8CC32B7B87F849FE02F53A07A08F5F3FEA1941BD607D347F1454E0502806A08`
+were revalidated before execution. Actual server reported PostgreSQL 17.12.
+
+| Exact case | Real PG result | Duration | Owned local QA endpoint / PID |
+|---|---|---:|---|
+| Mixed_manual_actual_override_clear_replay_and_current_authority | 1 pass, 0 fail/skip | 12.411 s | 57439 / 36016 |
+| Mixed_manual_real_three_sql_writes_rollback_and_no_reapplication | 1 pass, 0 fail/skip | 12.687 s | 59134 / 25760 |
+| Mixed_manual_actual_restore_exact_history_old_archive_and_bad_receipt_rollback_epoch | 1 pass, 0 fail/skip | 13.841 s | 56425 / 35868 |
+
+Each case's separate freshly initialized PGDATA, unique limited role and
+empty owned database, actual IPv4 localhost high port and exact process
+identity were verified; no external provider, no production connection,
+and no reuse of any other QA instance. All three naturally returned exit 0,
+total/pass 1, failure/skipped 0. Every own `pg_ctl stop` returned normally;
+each postmaster PID file was absent, high port refused, then private PGDATA
+and tmp were removed using exact resolved no-reparse paths. A subsequent
+read-only check confirmed all three PIDs absent and all three high ports
+without listeners. The user checkout remained tracked-clean at
+`20017eb3710c5f910da6dbb686d6a117d91181e6`, with 1131 original untracked
+files. No merge, push, production deploy, model/schema revision, or new
+authorization change.
+
+Evidence 40 sanitized files, 12,404-byte ZIP SHA256
+`9B272704D77D1267026A7F104049D0346CE38C59352BBE44DAA80945C906454B`,
+Library `libfile_fde3_f-0bfc66d7a798819185dc984fe45c396b_3ff19058bffc8191853cb2dd5fdfac3b`.
+Run-status SHA256 `8D8A63FA5D916C7CA0A8CBFB0D504AD5F6599CAF27585CE1E8FD3A62A2AA1F45`.
+No private databases, passwords, JWT or raw credential logs included.
+
+P4b isolated subset acceptance: 9/9 Windows SQLite/pure + 3/3 real PG
+(12/12 targeted total). P4c actual second-provider continuation, mixed pending
+and restore policy, provider dispatch, management UI and user-facing grants
+remain separate work; no full regression or production enablement is claimed.
