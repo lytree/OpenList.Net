@@ -81,44 +81,53 @@ internal sealed class StandaloneOfficialTextSdkBoundary(StandaloneProviderTextRu
             actual.Implemented && actual.DispatchAvailable;
     }
 
+    // Shared unchanged authority predicates for the independent typed SDK adapter.
+    // The caller supplies the actual freshly captured authority, not request data.
+    internal static bool ValidCurrentAuthority(StandaloneProviderTextRuntime runtime,StandaloneProviderTextRequest request,
+        StandaloneProviderAuthorityStamp? a,TimeProvider clock)
+    {
+        if (!runtime.IsolatedEnabled||runtime.AdminUserId<=0||request.LibraryId<=0||request.ItemId<=0||request.ItemRevision<=0||request.PolicyRevision<=0||
+            !OfficialScraperSdkAdapter.SupportedSources.Contains(request.Source,StringComparer.Ordinal))return false;
+        var now=clock.GetUtcNow().UtcDateTime;
+        return a!=null&&a.ActorId==runtime.AdminUserId&&a.Current.Library.CreatedBy==a.ActorId&&a.Current.Library.Id==request.LibraryId&&
+            a.Current.Work.ItemId==request.ItemId&&a.Current.Work.LibraryId==request.LibraryId&&a.Current.Work.Revision==request.ItemRevision&&
+            a.Current.HistoryRevision==request.ItemRevision-1&&a.Policy.Revision==request.PolicyRevision&&a.Current.PolicyRevision==request.PolicyRevision&&
+            a.RestoreGeneration!=Guid.Empty&&a.Current.Work.CreatedAt!=default&&!(a.Current.Library.ProfileRevision is <=0)&&
+            MediaRootPath.HasValidIdentity(a.Current.Library.RootIdentity,a.Current.Library.RootVersion)&&
+            Digest(a.RootConfigurationDigest)&&Digest(a.RootRuntimeDigest)&&Digest(a.ProfileDigest)&&Digest(a.HistoryDigest)&&
+            Digest(a.Auth.TokenDigest)&&Digest(a.Auth.ActorDigest)&&a.Auth.ValidFromUtc.Kind==DateTimeKind.Utc&&a.Auth.ValidToUtc.Kind==DateTimeKind.Utc&&
+            a.Auth.ValidFromUtc<=now&&a.Auth.ValidToUtc>now&&a.Evidence is { StandaloneGate:true, PrimaryGate:true, LocalAuthenticatedAdmin:true,
+                PrivateUnprotectedOwner:true, ExactRootCurrent:true, CreationAndFullHistoryVerified:true, NoFileUnitSourceAsset:true, ConfiguredTrustedOfficialHost:true }&&
+            StandaloneWorkEndpoints.ProjectStandaloneProviderSearch(a.Current,a.Policy.ToPolicy(),request.Source,[])!=null;
+    }
+
     private async Task<Current?> CurrentAsync(StandaloneProviderTextRequest request, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         if (!Enabled || request.LibraryId <= 0 || request.ItemId <= 0 || request.ItemRevision <= 0 || request.PolicyRevision <= 0 ||
             !OfficialScraperSdkAdapter.SupportedSources.Contains(request.Source, StringComparer.Ordinal)) return null;
-        var a = await capture.CaptureCurrentAsync(request, ct); var now = clock.GetUtcNow().UtcDateTime;
-        if (a == null || a.ActorId != runtime.AdminUserId || a.Current.Library.CreatedBy != a.ActorId ||
-            a.Current.Library.Id != request.LibraryId || a.Current.Work.ItemId != request.ItemId || a.Current.Work.LibraryId != request.LibraryId ||
-            a.Current.Work.Revision != request.ItemRevision || a.Current.HistoryRevision != request.ItemRevision - 1 ||
-            a.Policy.Revision != request.PolicyRevision || a.Current.PolicyRevision != request.PolicyRevision ||
-            a.RestoreGeneration == Guid.Empty || a.Current.Work.CreatedAt == default || a.Current.Library.ProfileRevision is <= 0 ||
-            !MediaRootPath.HasValidIdentity(a.Current.Library.RootIdentity, a.Current.Library.RootVersion) ||
-            !Digest(a.RootConfigurationDigest) || !Digest(a.RootRuntimeDigest) || !Digest(a.ProfileDigest) || !Digest(a.HistoryDigest) ||
-            !Digest(a.Auth.TokenDigest) || !Digest(a.Auth.ActorDigest) || a.Auth.ValidFromUtc.Kind != DateTimeKind.Utc ||
-            a.Auth.ValidToUtc.Kind != DateTimeKind.Utc || a.Auth.ValidFromUtc > now || a.Auth.ValidToUtc <= now ||
-            a.Evidence is not { StandaloneGate:true, PrimaryGate:true, LocalAuthenticatedAdmin:true, PrivateUnprotectedOwner:true,
-                ExactRootCurrent:true, CreationAndFullHistoryVerified:true, NoFileUnitSourceAsset:true, ConfiguredTrustedOfficialHost:true } ||
-            StandaloneWorkEndpoints.ProjectStandaloneProviderSearch(a.Current, a.Policy.ToPolicy(), request.Source, []) == null) return null;
+        var a = await capture.CaptureCurrentAsync(request, ct);
+        if(!ValidCurrentAuthority(runtime,request,a,clock))return null;
         var h = await fixture.CaptureAsync(request, ct);
-        if (!MatchesOfficialDescriptor(request.Source, a.Current.Work.Type, h) || h!.Stamp != a.Host) return null;
+        if (!MatchesOfficialDescriptor(request.Source, a!.Current.Work.Type, h) || h!.Stamp != a.Host) return null;
         ct.ThrowIfCancellationRequested();
         return new(a);
     }
     private static PluginInvocationContext Context(StandaloneProviderHostStamp stamp, CancellationToken ct) => new()
     { InstanceId = stamp.InstanceId, ConfigurationRevision = stamp.ConfigurationRevision, CancellationToken = ct };
     private static string MediaType(MediaLibraryType type) => type == MediaLibraryType.TvShow ? "tv" : "movie";
-    private static bool AllowedId(string source, string? id) => id is { Length: > 0 and <= 128 } &&
+    internal static bool AllowedId(string source, string? id) => id is { Length: > 0 and <= 128 } &&
         (source == "tmdb" ? id.All(char.IsAsciiDigit) && long.TryParse(id, NumberStyles.None, CultureInfo.InvariantCulture, out var n) && n > 0 :
             id.Any(char.IsAsciiLetterOrDigit) && id.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.'));
     // Reject clear URL/absolute-path/ticket-like text even if a faulty SDK
     // puts it into a nominally textual field; ordinary punctuation is allowed.
-    private static bool SafeText(string? value, int limit, bool multiline = false) => value == null || value.Length <= limit &&
+    internal static bool SafeText(string? value, int limit, bool multiline = false) => value == null || value.Length <= limit &&
         !value.Any(c => char.IsControl(c) && (!multiline || c is not ('\r' or '\n' or '\t'))) &&
         !value.Contains("://",StringComparison.Ordinal) && !value.Contains('\\') && !value.TrimStart().StartsWith('/') &&
         !value.Contains("data:",StringComparison.OrdinalIgnoreCase) && !value.Contains("blob:",StringComparison.OrdinalIgnoreCase) &&
         !value.Contains("file:",StringComparison.OrdinalIgnoreCase);
-    private static bool Year(int? value) => value == null || value is >= 1800 and <= 2100;
-    private static bool ValidTitle(string? value) => !string.IsNullOrWhiteSpace(value) && SafeText(value,200);
+    internal static bool Year(int? value) => value == null || value is >= 1800 and <= 2100;
+    internal static bool ValidTitle(string? value) => !string.IsNullOrWhiteSpace(value) && SafeText(value,200);
     private static MetadataSearchResult? Project(ScraperCandidate? row, string source) => row != null && row.Source == source &&
         AllowedId(source,row.SourceId) && ValidTitle(row.Title) && SafeText(row.OriginalTitle,200) && SafeText(row.Overview,4000,true) && Year(row.Year)
         ? new() { Id=row.SourceId, Title=row.Title, OriginalTitle=row.OriginalTitle, Year=row.Year, Overview=row.Overview } : null;
@@ -158,6 +167,7 @@ internal sealed class StandaloneOfficialTextSdkBoundary(StandaloneProviderTextRu
     }
     private static StandaloneOfficialTextOutcome Classify(Exception e) => e switch
     {
+        StandaloneOfficialTextFault fault => fault.Outcome,
         OperationCanceledException => StandaloneOfficialTextOutcome.Cancelled,
         PluginException p => p.Kind switch
         {
