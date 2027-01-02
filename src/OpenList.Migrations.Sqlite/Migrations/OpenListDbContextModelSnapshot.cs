@@ -4110,6 +4110,104 @@ namespace OpenList.Migrations.Sqlite.Migrations
                         });
                 });
 
+            modelBuilder.Entity("OpenList.Media.Domain.StandaloneProviderTextReaderEpoch", b =>
+                {
+                    b.Property<Guid>("Epoch")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Id")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("Revision")
+                        .IsConcurrencyToken()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("x_standalone_text_reader_epoch", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_mixed_text_reader_epoch", " \"Id\" = 1 AND \"Epoch\" <> '00000000-0000-0000-0000-000000000000' AND \"Revision\" > 0 ");
+                        });
+                });
+
+            modelBuilder.Entity("OpenList.Media.Domain.StandaloneProviderTextReaderGrantEvent", b =>
+                {
+                    b.Property<string>("Action")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("ActorId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<Guid>("Epoch")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("EpochRevision")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("EventDigest")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("ItemId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("LibraryId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("PreviousDigest")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long?>("PriorSequence")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("ReaderId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTimeOffset>("RecordedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("RequestId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ScopeDigest")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ScopeJson")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("Sequence")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Version")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("ReaderId", "LibraryId", "ItemId", "Sequence");
+
+                    b.HasAlternateKey("ReaderId", "LibraryId", "ItemId", "Sequence", "EventDigest")
+                        .HasName("AK_mixed_text_reader_digest");
+
+                    b.HasIndex("ItemId")
+                        .HasDatabaseName("IX_mixed_text_reader_work");
+
+                    b.HasIndex("RequestId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_mixed_text_reader_request");
+
+                    b.HasIndex("ReaderId", "LibraryId", "ItemId", "PriorSequence", "PreviousDigest")
+                        .HasDatabaseName("IX_mixed_text_reader_prior");
+
+                    b.ToTable("x_standalone_text_reader_events", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_mixed_text_reader_event", " \"ReaderId\" > 0 AND \"LibraryId\" > 0 AND \"ItemId\" > 0 AND \"Sequence\" > 0 AND \"Version\" = 1 AND \"RequestId\" <> '00000000-0000-0000-0000-000000000000' AND \"Epoch\" <> '00000000-0000-0000-0000-000000000000' AND \"EpochRevision\" > 0 AND length(\"EventDigest\") = 64 AND length(\"ScopeDigest\") = 64 AND length(\"ScopeJson\") BETWEEN 2 AND 8192 AND ((\"Sequence\" = 1 AND \"PriorSequence\" IS NULL AND \"PreviousDigest\" IS NULL AND \"Action\" = 'allow') OR (\"Sequence\" > 1 AND \"PriorSequence\" IS NOT NULL AND \"PriorSequence\" = \"Sequence\" - 1 AND \"PreviousDigest\" IS NOT NULL AND length(\"PreviousDigest\") = 64)) AND ((\"Action\" IN ('allow','revoke') AND \"ActorId\" > 0) OR (\"Action\" = 'restore_revoke' AND \"ActorId\" = 0)) ");
+                        });
+                });
+
             modelBuilder.Entity("OpenList.Media.Domain.WorkMetadataAsset", b =>
                 {
                     b.Property<long>("ItemId")
@@ -4766,6 +4864,23 @@ namespace OpenList.Migrations.Sqlite.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("FK_standalone_provider_text_events_ownership");
+                });
+
+            modelBuilder.Entity("OpenList.Media.Domain.StandaloneProviderTextReaderGrantEvent", b =>
+                {
+                    b.HasOne("OpenList.Media.Domain.MediaWorkOwnership", null)
+                        .WithMany()
+                        .HasForeignKey("ItemId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("FK_mixed_text_reader_ownership");
+
+                    b.HasOne("OpenList.Media.Domain.StandaloneProviderTextReaderGrantEvent", null)
+                        .WithMany()
+                        .HasForeignKey("ReaderId", "LibraryId", "ItemId", "PriorSequence", "PreviousDigest")
+                        .HasPrincipalKey("ReaderId", "LibraryId", "ItemId", "Sequence", "EventDigest")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("FK_mixed_text_reader_prior");
                 });
 
             modelBuilder.Entity("OpenList.Media.Domain.WorkMetadataAsset", b =>

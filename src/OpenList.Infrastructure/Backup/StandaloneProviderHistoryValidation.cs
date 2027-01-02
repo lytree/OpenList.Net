@@ -13,4 +13,9 @@ public static class StandaloneProviderHistoryValidation
         IReadOnlyList<WorkMetadataRevision> history, IReadOnlyList<ResourceGraphReceipt> receipts,
         IReadOnlyList<StandaloneProviderTextEvent> events)
         => StandaloneProviderHistoryVerifier.VerifyFirstApplication(item, historicalActorId, history, receipts, events);
+
+    public static string? CompletedMixedHistoryDigest(MediaItem item, long historicalActorId,
+        IReadOnlyList<WorkMetadataRevision> history, IReadOnlyList<ResourceGraphReceipt> receipts,
+        IReadOnlyList<StandaloneProviderTextEvent> events)
+        => StandaloneProviderHistoryVerifier.CompletedMixedHistoryDigest(item, historicalActorId, history, receipts, events);
 }

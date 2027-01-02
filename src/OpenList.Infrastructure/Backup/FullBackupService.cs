@@ -118,7 +118,8 @@ public sealed class FullBackupService
                 {
                     writer.WriteStartArray();
                     await using var command = connection.CreateCommand();
-                    command.CommandText = $"SELECT {string.Join(", ", table.Columns.Select((c, i) => $"{BackupTable.Quote(c.Name)} AS c{i}"))} FROM {table.QualifiedName}";
+                    command.CommandText = $"SELECT {string.Join(", ", table.Columns.Select((c, i) => $"{BackupTable.Quote(c.Name)} AS c{i}"))} FROM {table.QualifiedName}" +
+                        StandaloneProviderTextReaderRestoreGuard.ExportOrder(table);
                     command.CommandTimeout = 300;
                     await using var reader = await command.ExecuteReaderAsync(System.Data.CommandBehavior.SequentialAccess, ct);
                     while (await reader.ReadAsync(ct))
@@ -319,8 +320,10 @@ public sealed class FullBackupService
             {
                 var count = 0L;
                 var schema = current[table.Name];
+                var readerOrder = new StandaloneProviderTextReaderRestoreGuard.RowOrder();
                 await foreach (var row in ReadRowsAsync(archive, descriptor, table, schema, key, budget, ct))
                 {
+                    readerOrder.Check(schema, row);
                     count++;
                     var shortName=BackupSchema.ShortName(table.Name);
                     if(shortName.Equals("media_items",StringComparison.OrdinalIgnoreCase)&&row.GetValueOrDefault("WorkOrigin") is (int)MediaWorkOrigin.Standalone)
@@ -355,7 +358,8 @@ public sealed class FullBackupService
     // terminal quarantine evidence. Never alter the existing intent, invent a
     // receipt/result, invoke a provider, or resume an unknown operation.
     private async Task<bool> SupersedeStandaloneProviderPendingAsync(IReadOnlyList<BackupTable> schemas,
-        System.Data.Common.DbTransaction transaction, DateTimeOffset restoreTime, CancellationToken ct)
+        System.Data.Common.DbTransaction transaction, DateTimeOffset restoreTime,
+        StandaloneProviderRestoreGuard captured, CancellationToken ct)
     {
         const int maxRows = 10_000;
         if (!_maintenance.IsRestoring || _db.Database.CurrentTransaction is not { } active ||
@@ -371,7 +375,7 @@ public sealed class FullBackupService
             if (pair.Length is < 1 or > 2 || !StandaloneProviderTextEventRules.Valid(pair[0]) || pair[0].Phase != 1 ||
                 (pair.Length == 2 && !StandaloneProviderTextEventRules.MatchingTerminal(pair[0], pair[1])))
                 throw new BackupException("Standalone provider restore has an invalid intent or terminal.", 409);
-            if (pair.Length == 1) pending.Add(pair[0]);
+            if (pair.Length == 1 && !captured.PreserveKnownMixedPending(pair[0])) pending.Add(pair[0]);
         }
         if (pending.Count == 0) return false;
         if (ledger.Count + pending.Count > maxRows)
@@ -596,6 +600,7 @@ public sealed class FullBackupService
         await using var transaction = await _db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
         var connection = _db.Database.GetDbConnection();
         var committed = false;
+        var readerEvidenceCommitAttempted = false;
         var warnings = new List<string>();
         var tasksToReview = new List<BackupTaskReview>();
         var total = 0L;
@@ -619,6 +624,9 @@ public sealed class FullBackupService
             var resourceGraphGuard = await ResourceGraphRestoreGuard.CaptureAsync(_db, ct);
             var primaryMetadataGuard = await PrimaryMetadataRestoreGuard.CaptureAsync(_db, ct);
             var standaloneProviderGuard = await StandaloneProviderRestoreGuard.CaptureAsync(_db, ct);
+            // P4d1d preserves the exact existing ledger and epoch, never foreign
+            // grants or historical archives, then only appends restore revocations.
+            var readerRestoreGuard = await StandaloneProviderTextReaderRestoreGuard.CaptureAsync(_db, transaction.GetDbTransaction(), _maintenance, ct);
             await StandalonePosterArchiveBudget.VerifyDatabaseBudgetAsync(_db, ct);
             var standalonePosterGuard = await StandalonePosterRestoreGuard.CaptureAsync(_db, ct);
             var graphAclGuard = await MediaGraphConsumerRestoreGuard.CaptureAsync(_db,ct);
@@ -626,6 +634,11 @@ public sealed class FullBackupService
 
             foreach (var table in ordered.Reverse())
             {
+                if (StandaloneProviderTextReaderRestoreGuard.IsEventTable(table))
+                {
+                    await readerRestoreGuard.DeleteEventRowsAsync(_db, table, transaction.GetDbTransaction(), ct);
+                    continue;
+                }
                 await using var delete = connection.CreateCommand();
                 delete.Transaction = transaction.GetDbTransaction();
                 delete.CommandText = $"DELETE FROM {table.QualifiedName}";
@@ -638,8 +651,10 @@ public sealed class FullBackupService
             {
                 var tableManifest = manifest.Tables.Single(t => t.Name == table.Name);
                 var inserted = 0L;
+                var readerOrder = new StandaloneProviderTextReaderRestoreGuard.RowOrder();
                 await foreach (var row in ReadRowsAsync(archive, descriptor, tableManifest, table, key, budget, ct))
                 {
+                    readerOrder.Check(table, row);
                     if (BeforeRowInsertAsync is not null) await BeforeRowInsertAsync(table.Name, inserted);
                     await using var insert = connection.CreateCommand();
                     insert.Transaction = transaction.GetDbTransaction();
@@ -667,6 +682,7 @@ public sealed class FullBackupService
                 results.Add(new BackupTablePreview { Name = table.Name, Rows = inserted });
             }
 
+            await readerRestoreGuard.VerifyImportedAsync(_db, transaction.GetDbTransaction(), ct);
             if (publicationGuard.VerifyCompleted())
                 warnings.Add("Restored publication evidence is inactive; a fresh explicit activation is required. Revoked publications and immutable history remain protected.");
             if (await renameExecutionGuard.VerifyCompletedAsync(_db, ct))
@@ -679,13 +695,15 @@ public sealed class FullBackupService
                 warnings.Add("Restored metadata synchronization targets and unstarted operations require explicit review; unknown attempts remain quarantined.");
             if(await graphAclGuard.VerifyAndDisableAsync(_db,publicationRestoreTime,ct))
                 warnings.Add("Restored media graph reader grants are disabled; fresh explicit grants are required.");
-            if (await SupersedeStandaloneProviderPendingAsync(schemas, transaction.GetDbTransaction(), publicationRestoreTime, ct))
+            if (await SupersedeStandaloneProviderPendingAsync(schemas, transaction.GetDbTransaction(), publicationRestoreTime, standaloneProviderGuard, ct))
             {
                 // Confirm the original current-work evidence is still exact
                 // after append; this is not a new writer or authorization.
                 await standaloneProviderGuard.VerifyAsync(_db, ct);
                 warnings.Add("Restored standalone provider text attempts are superseded; no unconfirmed search or application is resumed.");
             }
+            if (standaloneProviderGuard.HasKnownMixedPending)
+                await standaloneProviderGuard.VerifyAsync(_db, ct); // known mixed pending must remain exact, never superseded
             var appendedPosters = await SupersedeStandalonePosterPendingAsync(schemas, transaction.GetDbTransaction(), publicationRestoreTime, ct);
             if (appendedPosters.Count != 0)
             {
@@ -696,6 +714,10 @@ public sealed class FullBackupService
             else await importedPosterGuard.VerifyAfterSupersedeAsync(_db, appendedPosters, ct);
             await StandalonePosterArchiveBudget.VerifyDatabaseBudgetAsync(_db, ct);
             await ResetSequencesAsync(connection, transaction.GetDbTransaction(), ct);
+            if (await readerRestoreGuard.RotateAndRevokeAsync(_db, schemas, transaction.GetDbTransaction(), publicationRestoreTime, ct))
+                warnings.Add("Standalone text reader grants are disabled after restore; a fresh explicit grant is required.");
+            if (readerRestoreGuard.HasEvidence) ct.ThrowIfCancellationRequested();
+            readerEvidenceCommitAttempted = readerRestoreGuard.HasEvidence;
             await transaction.CommitAsync(ct);
             committed = true;
             _db.ChangeTracker.Clear();
@@ -721,6 +743,15 @@ public sealed class FullBackupService
                     safetyFile ?? "(none)");
             }
             _db.ChangeTracker.Clear();
+            if (readerEvidenceCommitAttempted)
+            {
+                // A thrown commit result cannot authorize success/retry, even
+                // if a driver reports rollback success. Keep the live gate
+                // closed for explicit recovery; the durable epoch and appended
+                // revocations are atomic with the actual restored database.
+                _maintenance.FaultAfterRollbackFailure();
+                throw new BackupException("Standalone text reader restore commit outcome is unknown; maintenance is locked pending database recovery.", 500, ex);
+            }
             if (rollbackFailed)
                 throw new BackupException(
                     $"Restore failed and rollback also failed. Writes are locked until recovery. Safety backup: {safetyFile ?? "not created"}. Original error: {ex.Message}",
