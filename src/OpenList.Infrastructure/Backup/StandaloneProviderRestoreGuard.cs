@@ -9,9 +9,18 @@ namespace OpenList.Infrastructure.Backup;
 // A2.2b1 only: full-restore integrity check under the original restore
 // transaction. Never enables a provider, reader, source, or terminal writer.
 // Keep existing graph/primary/ACL restore guards independent and unchanged.
-internal sealed class StandaloneProviderRestoreGuard(Dictionary<long, string> evidence)
+internal sealed class StandaloneProviderRestoreGuard(Dictionary<long, string> evidence, Dictionary<long, string> knownMixedPending)
 {
     private readonly Dictionary<long, string> _evidence = evidence;
+    private readonly Dictionary<long, string> _knownMixedPending = knownMixedPending;
+    internal bool HasKnownMixedPending => _knownMixedPending.Count != 0;
+
+    // The caller may skip legacy supersede ONLY for an exact pre-restore
+    // mixed pending row. A subsequent complete capture still proves all
+    // prefix and authority evidence unchanged before committing the restore.
+    internal bool PreserveKnownMixedPending(StandaloneProviderTextEvent row) =>
+        row.Phase == 1 && row.Status == "pending" &&
+        _knownMixedPending.TryGetValue(row.ItemId, out var digest) && digest == Digest(row);
     private const int MaxRows = 10_000;
     private const int ChainLimit = 130;
     private const string Create = "standalone_metadata_create";
@@ -79,10 +88,11 @@ internal sealed class StandaloneProviderRestoreGuard(Dictionary<long, string> ev
             }
         }
         if (ids.Count > MaxRows || ids.Any(i => i <= 0)) throw Refused("invalid affected work inventory");
-        if (ids.Count == 0) return new(new());
+        if (ids.Count == 0) return new(new(), new());
 
         var byWork = events.ToLookup(e => e.ItemId);
         var values = new Dictionary<long, string>();
+        var pendingValues = new Dictionary<long, string>();
         foreach (var id in ids)
         {
             var work = await db.MediaItems.IgnoreQueryFilters().AsNoTracking().SingleOrDefaultAsync(i => i.Id == id, ct);
@@ -122,30 +132,91 @@ internal sealed class StandaloneProviderRestoreGuard(Dictionary<long, string> ev
             var operationReceiptIds = await db.Set<ResourceGraphReceipt>().AsNoTracking()
                 .Where(r => operationRequests.Contains(r.RequestId)).Select(r => r.RequestId).ToListAsync(ct);
             var applied = ledger.Any(e => e.Status == "applied");
-            if (applied ? operationReceiptIds.Count != 1 || !ownReceipts.Any(r => r.RequestId == operationReceiptIds[0])
-                : operationReceiptIds.Count != 0)
-                throw Refused("operation receipt does not match its ledger");
-
-            // P4b only: the first and sole original provider application,
-            // followed by typed mixed human edits. Keep the old first/
-            // quarantined proof unchanged. Multi-provider and nonterminal
-            // mixed histories are not yet accepted by a business writer.
             const string mixedManual = "standalone_provider_manual_v1";
             var mixed = history.Any(r => r.Provider == mixedManual || r.ExternalId.StartsWith(mixedManual + ":", StringComparison.Ordinal));
+            // Preserve the old first/quarantined and P4b predicate and
+            // digest exactly. Only the actual C2a/b writer shapes enter the
+            // extension; a generic theoretical multi-round verifier is not
+            // authority to import a third provider or a mixed terminal.
+            var extended = mixed && ledger.Length is 3 or 4;
             string? completedMixed = null;
+            string? pendingDigest = null;
+            PrimaryMetadataPolicy? extendedPolicy = null;
             bool valid;
-            if (mixed)
+            if (extended)
             {
-                if (!applied || ledger.Length != 2 || history.Count(r => r.Provider == Provider) != 1 ||
+                var sorted = history.OrderBy(r => r.Revision).ToArray();
+                var isPending = ledger.Length == 3;
+                var expectedProviders = isPending ? 1 : 2;
+                var last = sorted.LastOrDefault();
+                if (last == null || sorted.Count(r => r.Provider == Provider) != expectedProviders ||
+                    last.Provider != (isPending ? mixedManual : Provider) ||
+                    (!isPending && (sorted.Length < 2 || sorted[^2].Provider != mixedManual)) ||
+                    operationReceiptIds.Count != expectedProviders ||
+                    operationReceiptIds.Any(request => !ownReceipts.Any(r => r.RequestId == request)) ||
+                    await db.Set<MediaGraphConsumerGrant>().AnyAsync(x => x.ItemId == id, ct) ||
                     await db.Set<StandalonePosterEvent>().AnyAsync(x => x.ItemId == id, ct) ||
                     await db.Set<StandalonePosterObject>().AnyAsync(x => x.ItemId == id, ct))
-                    throw Refused("mixed manual history has unsupported operation or poster evidence");
-                completedMixed = StandaloneProviderHistoryVerifier.CompletedMixedHistoryDigest(work, actor, history, ownReceipts, ledger);
-                valid = completedMixed != null;
+                    throw Refused("continuation evidence has unsupported shape or grant");
+                var groups = ledger.GroupBy(e => e.OperationId).Select(g => g.OrderBy(e => e.Phase).ToArray()).ToArray();
+                var singles = groups.Where(g => g.Length == 1).ToArray();
+                if (groups.Length != 2 || singles.Length != (isPending ? 1 : 0) ||
+                    groups.Where(g => g.Length != 1).Any(g => g.Length != 2 ||
+                        !StandaloneProviderTextEventRules.MatchingTerminal(g[0], g[1]) || g[1].Status != "applied"))
+                    throw Refused("continuation pairs are not exact");
+                StandaloneProviderTextEvent? pending = isPending ? singles[0][0] : null;
+                if (pending != null &&
+                    (pending.Phase != 1 || pending.Status != "pending" ||
+                     pending.ActorId != actor || pending.LibraryId != work.LibraryId ||
+                     pending.ExpectedItemRevision != work.Revision || pending.ExpectedHistoryRevision != last.Revision ||
+                     pending.RecordedAt < work.UpdatedAt ||
+                     operationReceiptIds.Contains(pending.RequestId)))
+                    throw Refused("continuation pending identity is not exact");
+                var completed = ledger.Where(e => !ReferenceEquals(e, pending)).ToArray();
+                if (!operationReceiptIds.ToHashSet().SetEquals(completed.Where(e => e.Phase == 2).Select(e => e.RequestId)))
+                    throw Refused("continuation graph receipts do not match terminal rows");
+                completedMixed = StandaloneProviderHistoryVerifier.CompletedMixedHistoryDigest(work, actor, history, ownReceipts, completed);
+                extendedPolicy = await db.Set<PrimaryMetadataPolicy>().AsNoTracking().SingleOrDefaultAsync(p => p.LibraryId == work.LibraryId, ct);
+                var lastRequest = completed.Where(e => e.Phase == 2).OrderBy(e => e.ResultHistoryRevision).LastOrDefault()?.RequestId;
+                if (isPending && Guid.TryParseExact(last.ExternalId.StartsWith(mixedManual + ":", StringComparison.Ordinal)
+                        ? last.ExternalId[(mixedManual.Length + 1)..] : "", "N", out var manualRequest)) lastRequest = manualRequest;
+                if (completedMixed == null || profile is not { Offline: false, Revision: > 0 } ||
+                    extendedPolicy == null || extendedPolicy.Revision <= 0 || last.PolicyRevision != extendedPolicy.Revision ||
+                    last.AuthorityRevision != ownership.Revision || lastRequest == null ||
+                    !LastAuthorityMatches(ownReceipts, lastRequest.Value, membership[0].Revision, ownership.Revision, extendedPolicy.Revision) ||
+                    !await ContinuationNamespacesAsync(db, id, ledger, events, ownReceipts, receiptRows, ct))
+                    throw Refused("continuation prefix, last authority or global identity differs");
+                if (pending != null)
+                {
+                    // Historical scope is opaque. Only exact pre-existing
+                    // evidence can be preserved; no historical authority is
+                    // reconstructed and no pending operation is resumed.
+                    pendingDigest = Digest(pending);
+                    pendingValues.Add(id, pendingDigest);
+                }
+                valid = true;
             }
-            else valid = applied
-                ? StandaloneProviderHistoryVerifier.VerifyFirstApplication(work, actor, history, ownReceipts, ledger)
-                : StandaloneProviderHistoryVerifier.VerifyQuarantined(work, actor, history, ownReceipts, ledger);
+            else
+            {
+                if (applied ? operationReceiptIds.Count != 1 || !ownReceipts.Any(r => r.RequestId == operationReceiptIds[0])
+                    : operationReceiptIds.Count != 0)
+                    throw Refused("operation receipt does not match its ledger");
+
+                // P4b's first and sole original application followed by typed
+                // mixed human edits keeps its exact prior predicate and hash.
+                if (mixed)
+                {
+                    if (!applied || ledger.Length != 2 || history.Count(r => r.Provider == Provider) != 1 ||
+                        await db.Set<StandalonePosterEvent>().AnyAsync(x => x.ItemId == id, ct) ||
+                        await db.Set<StandalonePosterObject>().AnyAsync(x => x.ItemId == id, ct))
+                        throw Refused("mixed manual history has unsupported operation or poster evidence");
+                    completedMixed = StandaloneProviderHistoryVerifier.CompletedMixedHistoryDigest(work, actor, history, ownReceipts, ledger);
+                    valid = completedMixed != null;
+                }
+                else valid = applied
+                    ? StandaloneProviderHistoryVerifier.VerifyFirstApplication(work, actor, history, ownReceipts, ledger)
+                    : StandaloneProviderHistoryVerifier.VerifyQuarantined(work, actor, history, ownReceipts, ledger);
+            }
             if (!valid) throw Refused("current standalone provider history is inconsistent");
             var currentDigest = Digest(new
             {
@@ -156,9 +227,67 @@ internal sealed class StandaloneProviderRestoreGuard(Dictionary<long, string> ev
                 Library = new { library.Id, library.CreatedBy, library.Private, library.Type, library.Path, library.RootIdentity, library.RootVersion },
                 Ownership = ownership, Membership = membership[0], Profile = profile
             });
-            values.Add(id, mixed ? Digest(new { currentDigest, completedMixed }) : currentDigest);
+            values.Add(id, extended ? Digest(new { currentDigest, completedMixed, pendingDigest, extendedPolicy }) :
+                mixed ? Digest(new { currentDigest, completedMixed }) : currentDigest);
         }
-        return new(values);
+        return new(values, pendingValues);
+    }
+
+    private static bool LastAuthorityMatches(IReadOnlyList<ResourceGraphReceipt> receipts, Guid request,
+        long membershipRevision, long ownerRevision, long policyRevision)
+    {
+        var row = receipts.SingleOrDefault(r => r.RequestId == request);
+        if (row == null) return false;
+        using var document = JsonDocument.Parse(row.ResultJson);
+        return document.RootElement.TryGetProperty("Result", out var result) &&
+            result.ValueKind == JsonValueKind.Object &&
+            result.TryGetProperty("MembershipRevision", out var member) && member.TryGetInt64(out var m) && m == membershipRevision &&
+            result.TryGetProperty("OwnershipRevision", out var owner) && owner.TryGetInt64(out var o) && o == ownerRevision &&
+            result.TryGetProperty("PolicyRevision", out var policy) && policy.TryGetInt64(out var p) && p == policyRevision;
+    }
+
+    private static async Task<bool> ContinuationNamespacesAsync(OpenListDbContext db, long item,
+        IReadOnlyList<StandaloneProviderTextEvent> ledger, IReadOnlyList<StandaloneProviderTextEvent> allEvents,
+        IReadOnlyList<ResourceGraphReceipt> own, IReadOnlyList<ResourceGraphReceipt> allReceipts, CancellationToken ct)
+    {
+        var operations = ledger.Select(e => e.OperationId).ToHashSet();
+        var requests = ledger.Select(e => e.RequestId).ToHashSet();
+        if (operations.Overlaps(requests)) return false;
+        var ownRequests = own.Select(r => r.RequestId).ToHashSet();
+        var previews = new HashSet<Guid>();
+        try
+        {
+            foreach (var r in own)
+            {
+                using var doc = JsonDocument.Parse(r.ResultJson);
+                if (!doc.RootElement.TryGetProperty("Binding", out var binding) ||
+                    !binding.TryGetProperty("PreviewId", out var preview) || !preview.TryGetGuid(out var key) ||
+                    key == Guid.Empty || !previews.Add(key)) return false;
+            }
+            var keys = operations.Concat(requests).Concat(ownRequests).Concat(previews).ToHashSet();
+            if (allEvents.Any(e => e.ItemId != item && (keys.Contains(e.OperationId) || keys.Contains(e.RequestId)))) return false;
+            foreach (var row in allReceipts.Where(r => !ownRequests.Contains(r.RequestId)))
+            {
+                if (keys.Contains(row.RequestId)) return false;
+                using var doc = JsonDocument.Parse(row.ResultJson);
+                if (doc.RootElement.ValueKind != JsonValueKind.Object) continue;
+                if (doc.RootElement.EnumerateObject().GroupBy(p => p.Name, StringComparer.Ordinal).Any(g => g.Count() != 1)) return false;
+                if (!doc.RootElement.TryGetProperty("Binding", out var binding)) continue;
+                if (binding.ValueKind != JsonValueKind.Object ||
+                    binding.EnumerateObject().GroupBy(p => p.Name, StringComparer.Ordinal).Any(g => g.Count() != 1)) return false;
+                if (binding.TryGetProperty("PreviewId", out var preview) &&
+                    (preview.ValueKind != JsonValueKind.String || !preview.TryGetGuid(out var key) || keys.Contains(key))) return false;
+            }
+            // A pending ID cannot collide with an earlier manual preview or
+            // any graph identity even though it deliberately has no receipt.
+            var pending = ledger.GroupBy(e => e.OperationId).SingleOrDefault(g => g.Count() == 1)?.Single();
+            if (pending != null && (previews.Contains(pending.OperationId) || previews.Contains(pending.RequestId) ||
+                ownRequests.Contains(pending.OperationId) || ownRequests.Contains(pending.RequestId))) return false;
+            var identity = keys.ToArray();
+            return !await db.Set<StandalonePosterEvent>().AnyAsync(e => identity.Contains(e.OperationId) || identity.Contains(e.RequestId), ct);
+        }
+        catch (JsonException) { return false; }
+        catch (InvalidOperationException) { return false; }
     }
 
     internal async Task VerifyAsync(OpenListDbContext db, CancellationToken ct)
@@ -167,6 +296,9 @@ internal sealed class StandaloneProviderRestoreGuard(Dictionary<long, string> ev
         // A previously known work cannot be omitted/rolled back, even if the
         // archive retains all immutable receipts. Newly imported complete
         // chains are validated above, never granted new authority.
+        if (_knownMixedPending.Count != restored._knownMixedPending.Count ||
+            _knownMixedPending.Any(x => !restored._knownMixedPending.TryGetValue(x.Key, out var digest) || digest != x.Value))
+            throw Refused("archive imports, omits or changes a quarantined mixed pending operation");
         if (_evidence.Any(x => !restored._evidence.TryGetValue(x.Key, out var current) || current != x.Value))
             throw Refused("archive omits or changes a current standalone provider work");
     }

@@ -20,7 +20,7 @@ using OpenList.Media.Services;
 namespace OpenList.Tests;
 
 [NotInParallel("WebIntegration")]
-public sealed class StandaloneProviderContinuationAtomicApplyTests
+public sealed partial class StandaloneProviderContinuationAtomicApplyTests
 {
     private static readonly StandaloneContinuationConfirmationRuntime ConfirmEnabled = new(true, 1);
     private static readonly StandaloneContinuationApplyRuntime ApplyEnabled = new(true, 1);
@@ -297,14 +297,15 @@ public sealed class StandaloneProviderContinuationAtomicApplyTests
         await Assert.That(await StandaloneWorkEndpoints.PreviewMixedManualIsolatedAsync(new(true, 1), http, db, mount, gate, old, clock,
             ids.Library, ids.Item, new(7, "Human corrected", null, 2026, "Refuse unsupported third manual", ["overview"]))).IsNull();
 
-        // C2c has not been implemented: current restoration of even the
-        // exact completed second-provider chain must remain fail-closed.
+        // C2c explicitly enables only exact completed second-provider
+        // restoration. The prior C2b standalone build refused this archive.
         var backup = new FullBackupService(db, services.GetRequiredService<OpenList.Core.Configuration.DatabaseConfig>(), gate, clock);
         using var archive = new MemoryStream(); await backup.ExportAsync(archive, null);
+        var generation = gate.RestoreGeneration;
         using var input = new MemoryStream(archive.ToArray(), false);
-        var error = await Assert.ThrowsAsync<BackupException>(() => backup.RestoreAsync(input, null, null));
-        await Assert.That(error).IsNotNull();
-        await Assert.That(error!.StatusCode).IsEqualTo(409);
+        await Assert.That((await backup.RestoreAsync(input, null, null)).RestoredRows).IsGreaterThan(0);
+        await Assert.That(gate.RestoreGeneration).IsNotEqualTo(generation);
+        await Assert.That(await writer.ApplyAsync(proof)).IsNull();
         await AssertApplied(db, proof, frozen);
     }
 

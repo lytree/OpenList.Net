@@ -355,7 +355,8 @@ public sealed class FullBackupService
     // terminal quarantine evidence. Never alter the existing intent, invent a
     // receipt/result, invoke a provider, or resume an unknown operation.
     private async Task<bool> SupersedeStandaloneProviderPendingAsync(IReadOnlyList<BackupTable> schemas,
-        System.Data.Common.DbTransaction transaction, DateTimeOffset restoreTime, CancellationToken ct)
+        System.Data.Common.DbTransaction transaction, DateTimeOffset restoreTime,
+        StandaloneProviderRestoreGuard captured, CancellationToken ct)
     {
         const int maxRows = 10_000;
         if (!_maintenance.IsRestoring || _db.Database.CurrentTransaction is not { } active ||
@@ -371,7 +372,7 @@ public sealed class FullBackupService
             if (pair.Length is < 1 or > 2 || !StandaloneProviderTextEventRules.Valid(pair[0]) || pair[0].Phase != 1 ||
                 (pair.Length == 2 && !StandaloneProviderTextEventRules.MatchingTerminal(pair[0], pair[1])))
                 throw new BackupException("Standalone provider restore has an invalid intent or terminal.", 409);
-            if (pair.Length == 1) pending.Add(pair[0]);
+            if (pair.Length == 1 && !captured.PreserveKnownMixedPending(pair[0])) pending.Add(pair[0]);
         }
         if (pending.Count == 0) return false;
         if (ledger.Count + pending.Count > maxRows)
@@ -679,13 +680,15 @@ public sealed class FullBackupService
                 warnings.Add("Restored metadata synchronization targets and unstarted operations require explicit review; unknown attempts remain quarantined.");
             if(await graphAclGuard.VerifyAndDisableAsync(_db,publicationRestoreTime,ct))
                 warnings.Add("Restored media graph reader grants are disabled; fresh explicit grants are required.");
-            if (await SupersedeStandaloneProviderPendingAsync(schemas, transaction.GetDbTransaction(), publicationRestoreTime, ct))
+            if (await SupersedeStandaloneProviderPendingAsync(schemas, transaction.GetDbTransaction(), publicationRestoreTime, standaloneProviderGuard, ct))
             {
                 // Confirm the original current-work evidence is still exact
                 // after append; this is not a new writer or authorization.
                 await standaloneProviderGuard.VerifyAsync(_db, ct);
                 warnings.Add("Restored standalone provider text attempts are superseded; no unconfirmed search or application is resumed.");
             }
+            if (standaloneProviderGuard.HasKnownMixedPending)
+                await standaloneProviderGuard.VerifyAsync(_db, ct); // known mixed pending must remain exact, never superseded
             var appendedPosters = await SupersedeStandalonePosterPendingAsync(schemas, transaction.GetDbTransaction(), publicationRestoreTime, ct);
             if (appendedPosters.Count != 0)
             {
