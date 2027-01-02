@@ -138,7 +138,8 @@ public sealed class StandaloneProviderAdminInteractionRouteTests
         await database.VerifyHostAsync(factory, login);
         var ids = await SeedAsync(factory, login);
         var builder = WebApplication.CreateSlimBuilder();
-        builder.WebHost.UseKestrel(k => k.Listen(IPAddress.Loopback,0));
+        var isolatedPort = StandaloneHighPortFixture.ProbePort();
+        builder.WebHost.UseKestrel(k => k.Listen(IPAddress.Loopback, isolatedPort));
         builder.Services.AddCors();
         await using var app = builder.Build();
         app.UseCors();
@@ -159,9 +160,10 @@ public sealed class StandaloneProviderAdminInteractionRouteTests
         await app.StartAsync();
         try
         {
-            var address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
-            using var client = new HttpClient { BaseAddress = new Uri(address) };
-            if (client.BaseAddress.Host != "127.0.0.1" || client.BaseAddress.Port is < 49152 or > 65535) throw new InvalidOperationException("Isolated address required");
+            var origin = StandaloneHighPortFixture.RequireOrigin(app.Services, isolatedPort);
+            using var client = new HttpClient { BaseAddress = origin };
+            if (client.BaseAddress is not { Scheme: "http", Host: "127.0.0.1", Port: >= 49152 and <= 65535 } ||
+                client.BaseAddress.Port != isolatedPort) throw new InvalidOperationException("Isolated address required");
             client.DefaultRequestHeaders.TryAddWithoutValidation("Authorization", ids.Token);
             await action(new(factory, login, client, ids, clock, fake));
         }
@@ -310,5 +312,57 @@ public sealed class StandaloneProviderAdminInteractionRouteTests
             using var history=await f.Client.GetAsync(f.Path+"/history"+Fixture.Query);await Data(history,404);
             await Assert.That(f.Fake.SearchCount==0&&f.Fake.DetailCount==0).IsTrue();await Assert.That(await f.SnapshotAsync()).IsEqualTo(before);
         });
+    }
+}
+
+/// <summary>
+/// Test-only high IPv4 loopback port selection. On Linux, port zero can
+/// legitimately select an ephemeral port below the standalone QA boundary.
+/// Probe without connecting to another listener, then release so the actual
+/// Kestrel host must bind the exact port. A bind race fails the fixture; no
+/// client is ever pointed at the probe or an unverified replacement server.
+/// </summary>
+internal static class StandaloneHighPortFixture
+{
+    internal static int ProbePort()
+    {
+        for (var attempt = 0; attempt < 32; attempt++)
+        {
+            var port = System.Security.Cryptography.RandomNumberGenerator.GetInt32(49152, 65536);
+            var probe = new System.Net.Sockets.TcpListener(IPAddress.Loopback, port);
+            try
+            {
+                probe.Start();
+                return port;
+            }
+            catch (System.Net.Sockets.SocketException)
+            {
+                // No connection or reuse of an occupied endpoint.
+            }
+            finally
+            {
+                probe.Stop();
+            }
+        }
+        throw new InvalidOperationException("No available isolated high IPv4 loopback port.");
+    }
+
+    internal static Uri RequireOrigin(IServiceProvider services, int expectedPort)
+    {
+        var addresses = services.GetRequiredService<IServer>().Features
+            .Get<IServerAddressesFeature>()?.Addresses;
+        if (addresses is null || addresses.Count != 1 ||
+            !Uri.TryCreate(addresses.Single(), UriKind.Absolute, out var origin) ||
+            origin is not { Scheme: "http", Host: "127.0.0.1", Port: >= 49152 and <= 65535 } ||
+            origin.Port != expectedPort)
+            throw new InvalidOperationException("Expected the actual Kestrel isolated high-port IPv4 origin.");
+        return origin;
+    }
+
+    internal static void RequireClientOrigin(IServiceProvider services, HttpClient client, int expectedPort)
+    {
+        var actual = RequireOrigin(services, expectedPort);
+        if (client.BaseAddress != actual)
+            throw new InvalidOperationException("Isolated client origin differs from the actual Kestrel binding.");
     }
 }

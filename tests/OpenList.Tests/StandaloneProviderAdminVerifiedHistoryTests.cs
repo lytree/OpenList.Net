@@ -111,7 +111,8 @@ public sealed partial class StandaloneProviderContinuationAtomicApplyTests
         await Assert.That(await db.Set<StandaloneProviderTextReaderGrantEvent>().CountAsync()).IsEqualTo(0);
         await Assert.That(await db.Set<MediaGraphConsumerGrant>().CountAsync()).IsEqualTo(0);
         var builder = WebApplication.CreateSlimBuilder();
-        builder.WebHost.UseKestrel(k => k.Listen(IPAddress.Loopback,0)); builder.Services.AddCors();
+        var isolatedPort = StandaloneHighPortFixture.ProbePort();
+        builder.WebHost.UseKestrel(k => k.Listen(IPAddress.Loopback, isolatedPort)); builder.Services.AddCors();
         await using var app = builder.Build(); app.UseCors();
         app.Use(async (ctx,next) =>
         {
@@ -129,10 +130,11 @@ public sealed partial class StandaloneProviderContinuationAtomicApplyTests
         await app.StartAsync();
         try
         {
-            var address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
-            using var client = new HttpClient { BaseAddress = new Uri(address) };
+            var origin = StandaloneHighPortFixture.RequireOrigin(app.Services, isolatedPort);
+            using var client = new HttpClient { BaseAddress = origin };
             using var reader = new HttpClient { BaseAddress = client.BaseAddress };
-            if (client.BaseAddress.Host != "127.0.0.1" || client.BaseAddress.Port is <49152 or >65535) throw new InvalidOperationException("Isolated address required");
+            if (client.BaseAddress is not { Scheme: "http", Host: "127.0.0.1", Port: >= 49152 and <= 65535 } ||
+                client.BaseAddress.Port != isolatedPort) throw new InvalidOperationException("Isolated address required");
             client.DefaultRequestHeaders.TryAddWithoutValidation("Authorization",ids.Token);
             reader.DefaultRequestHeaders.TryAddWithoutValidation("Authorization",other.Token);
             var path = $"/api/media/manage/standalone-works/libraries/{ids.Library}/works/{ids.Item}/metadata/provider";

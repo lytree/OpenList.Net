@@ -2015,8 +2015,11 @@ public sealed class StandaloneProviderAuthorityCaptureTests
         var host = Host();
         await using var factory = Factory(readerFixture: true, extra: s =>
             s.AddSingleton<IStartupFilter>(new PosterAdminReadFixture(() => read, runtime, () => host)));
-        factory.UseKestrel(k => k.Listen(IPAddress.Loopback, 0));
-        using var admin = factory.CreateClient(); await database.VerifyHostAsync(factory, admin);
+        var isolatedPort = StandaloneHighPortFixture.ProbePort();
+        factory.UseKestrel(k => k.Listen(IPAddress.Loopback, isolatedPort));
+        using var admin = factory.CreateClient();
+        StandaloneHighPortFixture.RequireClientOrigin(factory.Services, admin, isolatedPort);
+        await database.VerifyHostAsync(factory, admin);
         var ids = await Seed(factory, admin);
         await using var scope = factory.Services.CreateAsyncScope();
         var services = scope.ServiceProvider; var db = services.GetRequiredService<OpenListDbContext>();
@@ -2041,7 +2044,8 @@ public sealed class StandaloneProviderAuthorityCaptureTests
         // the factory's dynamically bound Kestrel client. Preserve the actual
         // already verified isolated origin and keep redirects disabled.
         var origin = admin.BaseAddress;
-        if (origin is not { Scheme: "http", Host: "127.0.0.1", Port: >= 49152 and <= 65535 })
+        if (origin is not { Scheme: "http", Host: "127.0.0.1", Port: >= 49152 and <= 65535 } ||
+            origin.Port != isolatedPort)
             throw new InvalidOperationException("Expected the fixture's actual high-port IPv4 loopback origin.");
         using var browser = factory.CreateClient(new Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactoryClientOptions
         { BaseAddress = origin, AllowAutoRedirect = false }); // no inherited auth
@@ -2320,8 +2324,11 @@ public sealed class StandaloneProviderAuthorityCaptureTests
         var store = new StandalonePosterReadApprovalStore(time);
         await using var factory = Factory(readerFixture: true, extra: s =>
             s.AddSingleton<IStartupFilter>(new PosterReadConfirmFixture(() => read, approval, posterRuntime, () => host, store)));
-        factory.UseKestrel(k => k.Listen(IPAddress.Loopback, 0));
-        using var admin = factory.CreateClient(); await database.VerifyHostAsync(factory, admin);
+        var isolatedPort = StandaloneHighPortFixture.ProbePort();
+        factory.UseKestrel(k => k.Listen(IPAddress.Loopback, isolatedPort));
+        using var admin = factory.CreateClient();
+        StandaloneHighPortFixture.RequireClientOrigin(factory.Services, admin, isolatedPort);
+        await database.VerifyHostAsync(factory, admin);
         var ids = await Seed(factory, admin);
         await using var scope = factory.Services.CreateAsyncScope();
         var services = scope.ServiceProvider; var db = services.GetRequiredService<OpenListDbContext>();
@@ -2342,7 +2349,8 @@ public sealed class StandaloneProviderAuthorityCaptureTests
         var events = await db.Set<StandalonePosterEvent>().AsNoTracking().OrderBy(e => e.Phase).ToListAsync();
         var backup = Backup(db, services); var archive = await ExportBackupAsync(backup);
         var origin = admin.BaseAddress;
-        if (origin is not { Scheme: "http", Host: "127.0.0.1", Port: >= 49152 and <= 65535 })
+        if (origin is not { Scheme: "http", Host: "127.0.0.1", Port: >= 49152 and <= 65535 } ||
+            origin.Port != isolatedPort)
             throw new InvalidOperationException("Expected actual isolated high-port IPv4 origin.");
         using var browser = factory.CreateClient(new Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactoryClientOptions
         { BaseAddress = origin, AllowAutoRedirect = false });
@@ -2485,8 +2493,11 @@ public sealed class StandaloneProviderAuthorityCaptureTests
             s.Replace(ServiceDescriptor.Singleton(new StandalonePosterReadHost(() => host)));
             s.Replace(ServiceDescriptor.Singleton(store));
         });
-        factory.UseKestrel(k => k.Listen(IPAddress.Loopback, 0));
-        using var admin = factory.CreateClient(); await database.VerifyHostAsync(factory, admin);
+        var isolatedPort = StandaloneHighPortFixture.ProbePort();
+        factory.UseKestrel(k => k.Listen(IPAddress.Loopback, isolatedPort));
+        using var admin = factory.CreateClient();
+        StandaloneHighPortFixture.RequireClientOrigin(factory.Services, admin, isolatedPort);
+        await database.VerifyHostAsync(factory, admin);
         var ids = await Seed(factory, admin);
         await using var scope = factory.Services.CreateAsyncScope();
         var services = scope.ServiceProvider; var db = services.GetRequiredService<OpenListDbContext>();
@@ -2507,7 +2518,8 @@ public sealed class StandaloneProviderAuthorityCaptureTests
         var events = await db.Set<StandalonePosterEvent>().AsNoTracking().OrderBy(e => e.Phase).ToListAsync();
         var backup = Backup(db, services); var archive = await ExportBackupAsync(backup);
         var origin = admin.BaseAddress;
-        if (origin is not { Scheme: "http", Host: "127.0.0.1", Port: >= 49152 and <= 65535 })
+        if (origin is not { Scheme: "http", Host: "127.0.0.1", Port: >= 49152 and <= 65535 } ||
+            origin.Port != isolatedPort)
             throw new InvalidOperationException("Expected actual isolated high-port IPv4 origin.");
         using var browser = factory.CreateClient(new Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactoryClientOptions
         { BaseAddress = origin, AllowAutoRedirect = false });
