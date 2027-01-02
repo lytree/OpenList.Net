@@ -562,3 +562,6 @@ B1.2c1真实双库exact441268a QA-only：test-only17.82秒0错18旧警告，SQLi
 
 ## 2027-01-02 P2a - Isolated official text-only SDK fixture boundary
 - Product/tests c12d50c: actual compiled manifest/descriptor and synthetic host/authority recapture, bounded projection, typed fail-closed outcomes and once-only explicitly selected fields, no real dispatch or durable write. Release 0 errors, 79 warnings (one test-only new); new5+old8 = 13/13 pure targeted. No DB/PG/browser/provider. See standalone-provider-p2a-sdk-boundary.md. P2b/P3 real host/config and routes remain unimplemented; B2 independent reader ACL blocked, capacity/concurrency paused.
+
+## 2027-01-02 P2b - Actual official SDK host synthetic text fixture
+- QA-only 8d3b707, genuine compiled official catalog/host Load/Find/Bind/guard, real lifecycle/drain+old-reference rejection and config re-capture, typed failures/zero artwork/resources. Test-only Release 25.47s, 0 errors; actual new4+old5=9/9; three own PIDs gone and four temp host roots disposed. See standalone-provider-p2b-host-fixture.md. Production unchanged; P2c real nonsecret configuration epoch/independent text adapter and P3 remain open. No provider/credentials/DB/browser/permission. B2 blocked; capacity/concurrency remains paused.
