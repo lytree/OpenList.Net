@@ -66,7 +66,13 @@ export default defineComponent({
     }
     watch([getToken,()=>props.enabled,()=>props.disabled,()=>props.gateway,()=>props.work.libraryId,()=>props.work.itemId,()=>props.work.revision,
       ()=>props.work.title,()=>props.work.originalTitle,()=>props.work.year,()=>props.work.overview,()=>props.work.type,()=>props.policyRevision],
-      ()=>{clear();void loadCapability()},{immediate:true,flush:"sync"})
+      ()=>{
+        // Vue may update several props sequentially in one render. Abort the
+        // old scope synchronously, but only request capability for the final
+        // generation after those changes settle, never an intermediate pair.
+        clear();const generation=seq
+        queueMicrotask(()=>{if(generation===seq&&allowed())void loadCapability()})
+      },{immediate:true,flush:"sync"})
     const pageHide=()=>clear()
     onMounted(()=>window.addEventListener("pagehide",pageHide))
     onBeforeUnmount(()=>{window.removeEventListener("pagehide",pageHide);clear();emit("locked",false)})

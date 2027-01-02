@@ -1,6 +1,6 @@
 import {afterEach,beforeEach,describe,expect,it,vi} from "vitest"
 import {flushPromises,mount} from "@vue/test-utils"
-import {setToken} from "~/api/client"
+import {getToken,setToken} from "~/api/client"
 import {setLocale} from "~/i18n"
 import {type IsolatedProviderTextGateway,type ProviderConfirmation,type ProviderPreview,type ProviderScope,type ProviderSearch} from "~/api/media/standaloneProviderText"
 import StandaloneProviderEditor from "./StandaloneProviderEditor"
@@ -42,6 +42,15 @@ describe("P3 explicit isolated standalone provider editor",()=>{
     await wrapper.setProps({enabled:true,gateway:undefined});await flushPromises();expect(gateway.capability).not.toHaveBeenCalled()
     await wrapper.setProps({gateway});await flushPromises();expect(gateway.capability).toHaveBeenCalledTimes(1)
     expect(wrapper.text()).toContain("Isolated synthetic mode");expect(gateway.search).not.toHaveBeenCalled();expect(gateway.history).not.toHaveBeenCalled()
+  })
+  it("drops queued stale generations and never requests after synchronous unmount",async()=>{
+    wrapper=mount(StandaloneProviderEditor,{props:{work,policyRevision:2,gateway,enabled:true}})
+    wrapper.unmount();wrapper=undefined;await flushPromises();expect(gateway.capability).not.toHaveBeenCalled()
+    const observed:string[]=[]
+    gateway.capability.mockImplementation(async()=>{observed.push(getToken());return ok({scope,mode:"isolatedSynthetic",enabled:true,sources:[{source:"tmdb",state:"configured"}]})})
+    wrapper=mount(StandaloneProviderEditor,{props:{work,policyRevision:2,gateway,enabled:true}})
+    setToken("next-account");setToken("final-account");await flushPromises()
+    expect(gateway.capability).toHaveBeenCalledTimes(1);expect(observed).toEqual(["final-account"])
   })
   it("hides the editor for a denied or non-synthetic capability",async()=>{
     gateway.capability.mockResolvedValueOnce(ok({scope,mode:"production",enabled:true,sources:[]}));await open()

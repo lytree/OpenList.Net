@@ -31,5 +31,7 @@ S1 仅可在实际 gate/admin/current-scope 重捕、短 lease 和严格 typed s
 ## 定向验收计划
 
 - API 合同单测 6 项：隔离 capability 与 scope/type；候选边界、重复、越界、地址/额外属性；当前/保护字段与 TTL；UTC+monotonic；精确确认及 readback；有界历史与禁止文件/播放授权。
-- Vue 组件单测 11 项：默认无网关/请求；拒绝非隔离或权限关闭；明确搜索/唯一确认/保护字段；未配置/空结果；无效跨 scope 数据；取消/过期；账号切换丢弃迟到结果；未知不重发且只读回执；畸形成功与 scope 切换迟到确认；确认超时和 404 回执仍未知；历史分页及权限撤销。
+- Vue 组件单测 12 项：默认无网关/请求；延迟 capability 的旧代次与同步卸载拒绝；拒绝非隔离或权限关闭；明确搜索/唯一确认/保护字段；未配置/空结果；无效跨 scope 数据；取消/过期；账号切换丢弃迟到结果；未知不重发且只读回执；畸形成功与 scope 切换迟到确认；确认超时和 404 回执仍未知；历史分页及权限撤销。
 - 实际 Vitest、TypeScript、Edge 四布局尚未执行，需根代理安排 Windows 独占窗口；本批仅源码检查，不读取正式数据库、供应商配置或凭据。
+
+- 初次实际 Vitest：API 6/6、组件 10/11（共16/17）；真实失败是 Vue 同步多prop更新期间出现临时 enabled+旧gateway 组合，未运行 TypeScript。保留原失败日志（stdout F6F3A46CF387A49EA0F4031DA3D52B3D43D341F4A269436502821E3B38C61A78，stderr DF2BD21C1DD7AB883EB2F88B62079889D2128F70FC1A607610B6FEAC95552297）。仅修复同步clear/abort后按最终generation微任务加载capability，并新增卸载/连续代次定向测试；待复验18项，不预先宣称通过。
