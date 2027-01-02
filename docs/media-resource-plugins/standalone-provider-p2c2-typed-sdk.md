@@ -1,0 +1,17 @@
+# P2c2 — Independent typed text-only SDK adapter
+
+Default closed (optional source supplier null), no DI or production route. The narrow internal source contract has only an explicit independent configured decision (bool and consistent typed outcome) plus bounded work-level search/detail of source ID and four typed text fields. It never carries settings, credential, URL/path, artwork, person/genre inventory, arbitrary fields or full `MediaMetadata`. A valid nonsecret epoch is not configured status or entitlement. Actual compiled host `BindTrustedScraperAsync` creates only the private typed adapter, never the existing legacy adapter/catalog binding. Each invocation independently recaptures current authority and actual nonsecret host epoch before and after explicit configured probe and text result, checks exact context with empty settings, and rejects stale/foreign/unsearched detail. A short in-memory candidate set is bound to the exact host and full authority, 5-minute lifetime, no reuse after error. No lease is held across synthetic dispatch. SDK `OpenArtworkAsync` unconditionally rejects without producing bytes or obtaining a resource. All typed failures map to fixed response categories without retry or raw diagnostic; null/mismatched/invalid source results are InvalidResult, explicit empty search success remains distinct. The original unregistered P2a pure authority/field predicates are shared without loosening the old semantics; new adapter additionally requires positive profile. No actual actor/credential/provider/network/production route/ACL enabled.
+
+Product/test `8c7287f9b73a20cdfd2c44b936bb206de566562b` tree `0ee00e80c620ed2fcd66fad9cceeb0d1fdd102ec`; exact SHA256 boundary `77ED88F10661323BF9CD26F1D23C978F5A864EEC10E1A1188080EE307104615C`, independent adapter `E5BE3F4255A483AF62C2B4903A0DDE55F8DCE3652A402CF2610269345650B468`, tests `30556F0B8A3F307D6DC990A102A6CB4C65586537FB2741E5A46575CD97884ACC`.
+
+Actual Windows Release 121.41s, 0 errors, 79 existing warnings. New3/3 SQLite+actual SDK host with synthetic source, P2c1 3/3, P2b4/4, P2a5/5 = 15/15, no failures/skips. Explicit configured probe independent of epoch, actual host admissions and manual-owner protection; malformed/error/null/empty/duplicate/foreign/bounded results and no retry/raw exception disclosure; actual committed config mutation during fake configured probe or admitted text call and independent synthetic authority loss discard result, unsearched IDs never call detail. All own PIDs 24540/26040/27664/40152/2484 gone, own temporary host roots/DBs 0. G final 19,195,211,776 bytes. Local actual evidence `OpenListQA-P2c2-af9711d847894933a72bac5934223e93`:
+
+| Log | SHA256 |
+| --- | --- |
+| release | C2A105C2C2B466D414DCCC071C44B6DBCD45957DC0E395B67CCD0D03E9B7F7A4 |
+| Adapter | F4B2B925F8B494AAAFFD02E998863042ECFC26D94761EC4C68392DB88352E795 |
+| EpochHost | 530AC21FCFA74EE3B5CB252226283B4B2AB8125F2DADE9D481A57CFF6BB54408 |
+| Host | EBE43FCB15713F8F66F1F59243DF96CFBE43AC5B70FBA6B7E1A5AAA6348FD45B |
+| Boundary | B92D4397A3E32CA443DC2CF6239CAD4DFA803A0750F9BBD37E2A96CD8054E742 |
+
+QA launcher `96a88caf47dbb42a1d408bc52e2de78b1faee826` tree `efc0e35bcdb320edb373ea44674642128228b03a`, SHA256 `3229BF5C1CB914F8904F86649589F36ECD8E95604FBB895687764C4E6CAB46E3`, exact three cases AST/Plan verified. Real PG after dedicated approval. Real provider-specific text endpoints, actual credentials/explicit external authorization, P3 management and durable flow, B2 independent grant and S3 remain open; capacity/concurrency B1.2c2 paused separately.
