@@ -103,7 +103,11 @@ public sealed class StandaloneProviderTextReaderEvidenceSchemaTests
                 Pos("standalone_text_reader_epoch") < Pos("standalone_text_reader_events")).IsTrue();
             var table = ordered[Pos("standalone_text_reader_events")];
             await Assert.That(table.UniqueIndexes.Any(k => k.SequenceEqual(new[] { "RequestId" }))).IsTrue();
-            await Assert.That(BackupSchema.GetPrimaryKeyNames(table).SequenceEqual(new[] { "ReaderId", "LibraryId", "ItemId", "Sequence" })).IsTrue();
+            var key = db.Model.FindEntityType(typeof(StandaloneProviderTextReaderGrantEvent))!.FindPrimaryKey()!;
+            await Assert.That(key.Properties.Select(p => p.Name).SequenceEqual(new[] { "ReaderId", "LibraryId", "ItemId", "Sequence" })).IsTrue();
+            // The existing backup manifest intentionally lists columns in ordinal
+            // name order, independently of the actual relational PK ordering.
+            await Assert.That(BackupSchema.GetPrimaryKeyNames(table).SequenceEqual(new[] { "ItemId", "LibraryId", "ReaderId", "Sequence" })).IsTrue();
             await db.GetService<IMigrator>().MigrateAsync(old);
             await db.Database.MigrateAsync();
             await Assert.That(await db.Set<StandaloneProviderTextReaderEpoch>().CountAsync()).IsEqualTo(0);
