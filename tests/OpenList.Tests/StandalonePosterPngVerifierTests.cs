@@ -53,6 +53,8 @@ public sealed class StandalonePosterPngVerifierTests
         return ms.ToArray();
     }
 
+    internal static byte[] SyntheticRgbPoster() => Png(1, 1, Zlib([0, 1, 2, 3]), split: true);
+
     private static byte[] Wrap(byte[] deflate, byte[] uncompressed)
     {
         uint a = 1, b = 0;

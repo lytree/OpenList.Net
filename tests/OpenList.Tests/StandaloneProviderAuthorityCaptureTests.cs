@@ -1138,4 +1138,154 @@ public sealed class StandaloneProviderAuthorityCaptureTests
         await Assert.That(await db.Set<WorkMetadataRevision>().CountAsync(r => r.ItemId == ids.Item)).IsEqualTo(2);
         await Assert.That(await db.Set<StandaloneProviderTextEvent>().CountAsync(r => r.ItemId == ids.Item)).IsEqualTo(2);
     }
+
+    private sealed class PosterClock(DateTimeOffset now) : TimeProvider
+    {
+        internal DateTimeOffset Now = now;
+        internal long Stamp;
+        public override DateTimeOffset GetUtcNow() => Now;
+        public override long GetTimestamp() => Stamp;
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+        internal void Advance(TimeSpan span) { Now += span; Stamp += span.Ticks; }
+    }
+
+    private sealed class PosterFake : IStandalonePosterSyntheticTransport
+    {
+        internal int Describes, Fetches;
+        internal Guid DescriptorId = Guid.NewGuid();
+        internal string DetailDigest = new('A', 64);
+        internal byte[] Bytes = StandalonePosterPngVerifierTests.SyntheticRgbPoster();
+        internal string Mime = "image/png";
+        internal Func<StandalonePosterDescriptor, StandalonePosterDescriptor>? AlterDescriptor;
+        internal Func<StandalonePosterSyntheticBuffer, StandalonePosterSyntheticBuffer>? AlterBuffer;
+        internal Action? AfterDescribe, AfterFetch;
+        public Task<StandalonePosterDescriptor?> DescribeAsync(StandalonePosterDescriptorQuery query, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested(); Describes++;
+            var descriptor = new StandalonePosterDescriptor(DescriptorId, query, DetailDigest);
+            descriptor = AlterDescriptor?.Invoke(descriptor) ?? descriptor;
+            AfterDescribe?.Invoke();
+            return Task.FromResult<StandalonePosterDescriptor?>(descriptor);
+        }
+        public Task<StandalonePosterSyntheticBuffer?> FetchSyntheticAsync(StandalonePosterDescriptor descriptor, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested(); Fetches++;
+            var buffer = new StandalonePosterSyntheticBuffer(descriptor, Mime,
+                Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Bytes)), Bytes);
+            buffer = AlterBuffer?.Invoke(buffer) ?? buffer;
+            AfterFetch?.Invoke();
+            return Task.FromResult<StandalonePosterSyntheticBuffer?>(buffer);
+        }
+    }
+
+    [Test]
+    public async Task Poster_explicit_one_use_approval_and_fresh_bound_synthetic_png_only()
+    {
+        using var database = await StandaloneApiTestDatabase.BeforeHostAsync();
+        await using var factory = Factory(readerFixture: true);
+        factory.UseKestrel(k => k.Listen(IPAddress.Loopback, 0));
+        using var admin = factory.CreateClient();
+        await database.VerifyHostAsync(factory, admin);
+        var ids = await Seed(factory, admin);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var db = services.GetRequiredService<OpenListDbContext>();
+        var http = Context(services, admin, ids.Token);
+        var host = Host();
+        var text = new StandaloneProviderTextRuntime(true, 1);
+        var intent = new StandaloneProviderIntentRuntime(true, 1);
+        var mount = services.GetRequiredService<MountService>();
+        var gate = services.GetRequiredService<BackupMaintenanceGate>();
+        var clock = services.GetRequiredService<TimeProvider>();
+        var textCapture = new StandaloneProviderAuthorityCapture(text, http, db, mount, gate, () => host);
+        var journal = new StandaloneProviderIntentJournal(intent, text, http, db, mount, gate, () => host, clock);
+        var writer = new StandaloneProviderAtomicApply(new(true, 1), intent, text, http, db, mount, gate, () => host, clock);
+        var textFake = new TextFake();
+        var textPipeline = new StandaloneProviderTextPipeline(text, textCapture, textFake, clock);
+        var textRequest = new StandaloneProviderTextRequest(ids.Library, ids.Item, 2, 1, "tmdb");
+        var runtime = new StandalonePosterRuntime(true, 1);
+        var capture = new StandalonePosterAuthorityCapture(runtime, http, db, mount, gate, () => host);
+        var fake = new PosterFake();
+        var posterClock = new PosterClock(clock.GetUtcNow());
+        var poster = new StandalonePosterPipeline(runtime, capture, fake, posterClock);
+        var request = new StandalonePosterRequest(ids.Library, ids.Item, 3, 1, "tmdb", "poster");
+        await Assert.That(await poster.PrepareAsync(request with { ItemRevision = 2 })).IsNull();
+        await Assert.That(fake.Describes).IsEqualTo(0);
+        var search = await textPipeline.SearchAsync(textRequest);
+        await Assert.That(search).IsNotNull();
+        var compare = await textPipeline.PreviewAsync(search!, "42");
+        await Assert.That(compare).IsNotNull();
+        await Assert.That(await textPipeline.ConfirmAndApplyIsolatedAsync(compare!, Guid.NewGuid(), ["overview"], journal, writer)).IsNotNull();
+        await Assert.That(await new StandalonePosterPipeline(new(), capture, fake, posterClock).PrepareAsync(request)).IsNull();
+        await Assert.That(await poster.PrepareAsync(request with { Kind = "backdrop" })).IsNull();
+        await Assert.That(fake.Describes).IsEqualTo(0);
+        fake.AlterDescriptor = d => d with { Query = d.Query with { ExternalId = "43" } };
+        await Assert.That(await poster.PrepareAsync(request)).IsNull();
+        fake.AlterDescriptor = null;
+        async Task<StandalonePosterPipeline.Preview> Make()
+        {
+            var p = await poster.PrepareAsync(request);
+            await Assert.That(p).IsNotNull();
+            return p!;
+        }
+        static StandalonePosterApproval Approve(StandalonePosterPipeline.Preview p) => new(p.Nonce, p.Descriptor.Id, "poster", true);
+        var p = await Make();
+        var other = new StandalonePosterPipeline(runtime, capture, fake, posterClock);
+        await Assert.That(await other.ConfirmAsync(p, Approve(p))).IsNull();
+        await Assert.That(await poster.ConfirmAsync(p, Approve(p) with { Approved = false })).IsNull();
+        await Assert.That(await poster.ConfirmAsync(p, Approve(p))).IsNull();
+        p = await Make(); await Assert.That(await poster.ConfirmAsync(p, Approve(p) with { PreviewNonce = Guid.NewGuid() })).IsNull();
+        await Assert.That(await poster.ConfirmAsync(p, Approve(p))).IsNull();
+        p = await Make(); await Assert.That(await poster.ConfirmAsync(p, Approve(p) with { Kind = "backdrop" })).IsNull();
+        p = await Make(); await Assert.That(await poster.ConfirmAsync(p, Approve(p) with { DescriptorId = Guid.NewGuid() })).IsNull();
+        p = await Make(); posterClock.Advance(TimeSpan.FromMinutes(6));
+        await Assert.That(await poster.ConfirmAsync(p, Approve(p))).IsNull();
+        p = await Make(); var savedHost = host; host = host with { ConfigurationRevision = 2 };
+        await Assert.That(await poster.ConfirmAsync(p, Approve(p))).IsNull(); host = savedHost;
+        p = await Make(); http.Request.Headers.Authorization = "invalid synthetic token";
+        await Assert.That(await poster.ConfirmAsync(p, Approve(p))).IsNull(); http.Request.Headers.Authorization = ids.Token;
+        p = await Make(); fake.DetailDigest = new('B', 64);
+        await Assert.That(await poster.ConfirmAsync(p, Approve(p))).IsNull(); fake.DetailDigest = new('A', 64);
+        p = await Make(); fake.AfterDescribe = () => host = savedHost with { ConfigurationRevision = 2 };
+        await Assert.That(await poster.ConfirmAsync(p, Approve(p))).IsNull(); fake.AfterDescribe = null; host = savedHost;
+        p = await Make(); fake.AfterDescribe = () => posterClock.Advance(TimeSpan.FromSeconds(16));
+        await Assert.That(await poster.ConfirmAsync(p, Approve(p))).IsNull(); fake.AfterDescribe = null;
+        await Assert.That(fake.Fetches).IsEqualTo(0);
+        var valid = fake.Bytes.ToArray();
+        p = await Make(); fake.AlterBuffer = b => b with { Descriptor = b.Descriptor with { Id = Guid.NewGuid() } };
+        await Assert.That(await poster.ConfirmAsync(p, Approve(p))).IsNull(); fake.AlterBuffer = null;
+        p = await Make(); fake.Mime = "image/jpeg";
+        await Assert.That(await poster.ConfirmAsync(p, Approve(p))).IsNull(); fake.Mime = "image/png";
+        p = await Make(); fake.AlterBuffer = b => b with { SourceSha256 = new string('0', 64) };
+        await Assert.That(await poster.ConfirmAsync(p, Approve(p))).IsNull(); fake.AlterBuffer = null;
+        p = await Make(); fake.Bytes = new byte[2 * 1024 * 1024 + 1];
+        await Assert.That(await poster.ConfirmAsync(p, Approve(p))).IsNull();
+        p = await Make(); fake.Bytes = valid.Concat(new byte[] { 0 }).ToArray();
+        await Assert.That(await poster.ConfirmAsync(p, Approve(p))).IsNull(); fake.Bytes = valid.ToArray();
+        p = await Make(); fake.AfterFetch = () => { using var accepted = gate.BeginRestore(); };
+        await Assert.That(await poster.ConfirmAsync(p, Approve(p))).IsNull(); fake.AfterFetch = null;
+        p = await Make(); fake.AfterFetch = () => posterClock.Advance(TimeSpan.FromSeconds(16));
+        await Assert.That(await poster.ConfirmAsync(p, Approve(p))).IsNull(); fake.AfterFetch = null;
+        p = await Make(); var cancelled = new CancellationToken(true);
+        await Assert.ThrowsAsync<OperationCanceledException>(() => poster.ConfirmAsync(p, Approve(p), cancelled));
+        await Assert.That(await poster.ConfirmAsync(p, Approve(p))).IsNull();
+        p = await Make(); var source = fake.Bytes;
+        var candidate = await poster.ConfirmAsync(p, Approve(p));
+        await Assert.That(candidate).IsNotNull();
+        await Assert.That(candidate!.Width == 1 && candidate.Height == 1 && candidate.Channels == 3).IsTrue();
+        await Assert.That(candidate.SourceSha256).IsEqualTo(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(valid)));
+        var clean = candidate.CopyCanonicalBytes();
+        await Assert.That(candidate.CanonicalSha256).IsEqualTo(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(clean)));
+        await Assert.That(candidate.CanonicalSha256).IsNotEqualTo(candidate.SourceSha256);
+        source[0] = 0; clean[0] = 0;
+        await Assert.That(candidate.CopyCanonicalBytes()[0]).IsEqualTo((byte)137);
+        await Assert.That(await poster.ConfirmAsync(p, Approve(p))).IsNull();
+        await Assert.That(fake.Fetches).IsEqualTo(8);
+        await Assert.That(textFake.Searches).IsEqualTo(1); await Assert.That(textFake.Details).IsEqualTo(2);
+        await Assert.That(await db.Set<MediaGraphConsumerGrant>().AnyAsync(g => g.ItemId == ids.Item)).IsFalse();
+        await Assert.That(await db.Set<WorkMetadataAsset>().AnyAsync(a => a.ItemId == ids.Item)).IsFalse();
+        await Assert.That(await db.Set<WorkMetadataOperation>().AnyAsync(a => a.ItemId == ids.Item)).IsFalse();
+        await Assert.That(await db.Set<WorkMetadataRevision>().CountAsync(r => r.ItemId == ids.Item)).IsEqualTo(2);
+        await Assert.That(await db.Set<StandaloneProviderTextEvent>().CountAsync(r => r.ItemId == ids.Item)).IsEqualTo(2);
+    }
 }
