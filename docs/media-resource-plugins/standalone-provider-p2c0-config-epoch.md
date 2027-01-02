@@ -1,0 +1,25 @@
+# P2c0 — Nonsecret local provider configuration epoch
+
+The dedicated `x_standalone_provider_config_epoch` is a migration-internal, *non-business*, non-EF-mapped single-row store. It has random nonsecret generation and monotonic revision only, not a settings key/value, secret, provider configuration, capability or entitlement. Both migration target models and snapshots retain the prior business model. Existing settings writes, database/ACL and FullBackup business archive shape are unchanged. SQLite INSERT/UPDATE/DELETE and PostgreSQL row INSERT/UPDATE/DELETE plus TRUNCATE triggers advance the revision in the same transaction; conservative SQL no-op updates advance it, no EF write does not. Missing row/saturation abort setting writes rather than silently claiming current proof. No values are read by triggers. Reader is unregistered, uses only schema trigger presence/type/enabled proof plus three epoch columns, existing maintenance lease/RestoreGeneration, rejects missing/malformed/saturated state and unsupported prefix/provider. No guarantees against a privileged database writer replacing the guard or its internals; such a writer is outside this evidence boundary. No real provider is configured or authorized.
+
+Existing full archive does not contain the auxiliary table, so a genuine archive from immediately before this migration retains its exact business-table shape and remains subject to unchanged original FullBackup rules. Restore mutates `x_settings` through the real transactional DELETE/INSERT; it advances the local epoch without importing a prior value. Accepted restore changes RestoreGeneration on success/failure; Busy rejection does not. Failed import rolls back epoch changes. New process gate or reinstalled auxiliary store yields new nonsecret generation. Existing legacy Settings/Primary resolver/provider are untouched.
+
+## Evidence
+Product/tests `b04fcee540e7b9fddd792789c6950f6bc39a14ca`, tree `06364dbec9e9ceb468771b2e843f12c28fa18af2`; QA launcher `4e190f70677ba8cbc83490a6f3aae398edb7012b`, tree `56bb799e4b264eb7ad33b2d326c387af31dca603`, SHA256 `AF521B0CAA94E8FAD6BDB0568B8EF1516A97D344C2B24355BA20D864291FB9F3`. Initial Release 99.12s, 0 errors, 79 old warnings; real SQLite 2/3, old archive export failed before epoch predicate due to preexisting `WebdavManagement` missing in bare migration fixture. Original failure preserved. QA-only test fix called the existing normal `DbInitializer.MigrateSchemaAsync` post-migration compatibility path at the true previous migration target (rather than migrate to latest). No production source or original assertion changed. Test source SHA256 `453CA0F235904F52AAB95580FCCDB5DA9870066A54010CCEB18C59F2D72F1D77`.
+
+Test-only Release 23.93s, 0 errors, 20 old warnings. Actual new SQLite3/3 + original PosterEvidenceSchema3/3 + FullBackup18/18 = 24/24, no failures/skips. Exact SQLite3/3 subset subsequently proved actual runner SHA256 `DBC6AEE9CD859010C7AEE8CB7EE8B28DB66404732A144B73450CBA7E0047DECA`, 24 source files and seven dependent assemblies; official real PG17.12 repeated the exact 3/3 with those same hashes. Each method used independent empty disposable DB/limited owner with IPv4 127.0.0.1 SCRAM proof. Actual host PID7944 and port52537 stopped, pidfile absent, no listener, TCP refused. G final 19,979,001,856 bytes. No production DB, external provider, actual credential or source was accessed.
+
+- Actual normal SettingService Save/Delete/Default, direct SQL and separate connection, transactional rollback, EF no-write/SQL no-op, PG TRUNCATE, Up/Down/Up fresh generation with old business data preserved.
+- Missing/disabled trigger and saturated revision fail closed, actual refused write remains unchanged.
+- Genuine pre-epoch archive export → migrate → existing preview/full restore; accepted successful change counter/restore generation, Busy no change, deliberate exception after first actual settings row insertion rolls back counter and settings but advances restore generation; fresh maintenance gate invalidation.
+
+| Local evidence root | Proof SHA256 |
+| --- | --- |
+| OpenListQA-P2c0-a54f0a57f0fb4cf09e37d463183c7f64 (initial failure test log) | 70F3CDEDD71D930BE6FC2CBAAAF5DCF0E55B6E382C4229DEADA7147CADDF1BBA |
+| OpenListQA-P2c0-Fix-6dce514ee15842fea98523238e568283 (passing epoch test log) | 740102ADAF2EC7B20C284080FED6007C5A255C1C08A03D98DAD320CEF112940D |
+| same root (old poster schema) | C72D1268A62B6A27AFBE839C84B211F9FC37F5948A18CE48DCACEEC1D9883883 |
+| same root (old FullBackup) | 91FDB3DAB04E88A45A8DEEB0D6770C361805296220DA9A805416EB494C19ADCC |
+| OpenListQA-P2c0-Sqlite-2201041fffae497d86b01513ebd28a59 (run-status) | F43D49060621E8C94FBBFAC72674A4042DA3C72CBC14887FA2E9E8E1AF802B09 |
+| OpenListQA-P2c0-Postgres-34154efe0fcf4eddabfa7dd6f6cd13db (run-status) | 10906D3CDFE9A1D81B2027F71914AA5EBF238E6C7760C0794B336227472EC5DD |
+
+P2c1 current host/stamp integration and independent P2c2 text-only adapter remain open and must not read real credentials, use legacy artwork tickets or enable provider routes by default. P3, B2 independent reader entitlement, S3 remain separate; capacity/concurrency B1.2c2 remains paused.
