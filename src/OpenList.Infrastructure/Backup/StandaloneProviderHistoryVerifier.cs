@@ -244,4 +244,37 @@ internal static class StandaloneProviderHistoryVerifier
         }
         catch (JsonException) { return false; }
     }
+
+    // Narrow internal historical anchor for d1 restore only. It never grants
+    // current access or reconstructs ephemeral host/session/approval proofs.
+    internal sealed record PosterHistoryAnchor(string Source, string ExternalId, Guid TextOperationId, Guid TextRequestId,
+        long TextRevision, long TextHistoryRevision, long OwnerRevision, long MemberRevision, long PolicyRevision,
+        string SnapshotDigest, string ChainDigest);
+
+    internal static PosterHistoryAnchor? GetPosterHistoryAnchor(MediaItem item, long actor,
+        IReadOnlyList<WorkMetadataRevision> history, IReadOnlyList<ResourceGraphReceipt> receipts,
+        IReadOnlyList<StandaloneProviderTextEvent> events, MediaWorkOwnership owner, MediaLibraryItemLink member)
+    {
+        if (!VerifyFirstApplication(item, actor, history, receipts, events)) return null;
+        var sorted = history.OrderBy(r => r.Revision).ToList();
+        var ledger = events.OrderBy(e => e.Phase).ToList();
+        var last = sorted[^1]; var terminal = ledger[1];
+        try
+        {
+            var snapshot = Read<ProviderSnapshot>(last.MetadataJson);
+            var graph = receipts.Single(r => r.RequestId == terminal.RequestId);
+            var envelope = Read<Envelope<ProviderReceipt>>(graph.ResultJson);
+            if (snapshot == null || envelope is not { Result: not null } || owner.ItemId != item.Id || owner.Archived ||
+                owner.PrimaryLibraryId != item.LibraryId || owner.Revision != last.AuthorityRevision ||
+                member.ItemId != item.Id || member.LibraryId != item.LibraryId || member.Status != "included" ||
+                member.Revision != envelope.Result.MembershipRevision || terminal.SnapshotDigest == null) return null;
+            // Exact same names, types, ordering, and serializer as the real
+            // current poster authority capture. Historical config not retained
+            // is NOT reconstructed or accepted through a matching digest alone.
+            return new(snapshot.Source, snapshot.ExternalId, terminal.OperationId, terminal.RequestId,
+                item.Revision, last.Revision, owner.Revision, member.Revision, last.PolicyRevision,
+                terminal.SnapshotDigest, Digest(new { history = sorted, receipts = receipts.OrderBy(r => r.RequestId), ledger, owner, member }));
+        }
+        catch (JsonException) { return null; }
+    }
 }

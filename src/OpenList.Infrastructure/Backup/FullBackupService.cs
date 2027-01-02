@@ -522,6 +522,7 @@ public sealed class FullBackupService
             var primaryMetadataGuard = await PrimaryMetadataRestoreGuard.CaptureAsync(_db, ct);
             var standaloneProviderGuard = await StandaloneProviderRestoreGuard.CaptureAsync(_db, ct);
             await StandalonePosterArchiveBudget.VerifyDatabaseBudgetAsync(_db, ct);
+            var standalonePosterGuard = await StandalonePosterRestoreGuard.CaptureAsync(_db, ct);
             var graphAclGuard = await MediaGraphConsumerRestoreGuard.CaptureAsync(_db,ct);
             var publicationRestoreTime = _time.GetUtcNow();
 
@@ -575,6 +576,7 @@ public sealed class FullBackupService
             await StandalonePosterArchiveBudget.VerifyDatabaseBudgetAsync(_db, ct);
             await resourceGraphGuard.VerifyAsync(_db, ct);
             await standaloneProviderGuard.VerifyAsync(_db, ct);
+            await standalonePosterGuard.VerifyAsync(_db, ct);
             if (await primaryMetadataGuard.VerifyAndDeactivateAsync(_db, publicationRestoreTime, ct))
                 warnings.Add("Restored metadata synchronization targets and unstarted operations require explicit review; unknown attempts remain quarantined.");
             if(await graphAclGuard.VerifyAndDisableAsync(_db,publicationRestoreTime,ct))

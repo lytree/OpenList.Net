@@ -1718,4 +1718,120 @@ public sealed class StandaloneProviderAuthorityCaptureTests
         await Assert.That(fake.Fetches).IsEqualTo(1);
         await PosterOnlyObjectState(db, ids.Item, receiptCount);
     }
+
+    [Test]
+    public Task Poster_restore_applied_pair_preserves_full_provenance_and_refuses_tampered_archive() => PosterRestoreD1(true);
+
+    [Test]
+    public Task Poster_restore_pending_is_immutable_quarantine_and_old_archive_cannot_erase_it() => PosterRestoreD1(false);
+
+    private async Task PosterRestoreD1(bool applied)
+    {
+        using var database = await StandaloneApiTestDatabase.BeforeHostAsync();
+        await using var factory = Factory(); factory.UseKestrel(k => k.Listen(IPAddress.Loopback, 0));
+        using var admin = factory.CreateClient(); await database.VerifyHostAsync(factory, admin);
+        var ids = await Seed(factory, admin);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider; var db = services.GetRequiredService<OpenListDbContext>();
+        var http = Context(services, admin, ids.Token); var host = Host();
+        var mount = services.GetRequiredService<MountService>(); var gate = services.GetRequiredService<BackupMaintenanceGate>();
+        var clock = services.GetRequiredService<TimeProvider>();
+        await SeedFirstPosterText(db, http, mount, gate, host, clock, ids.Library, ids.Item);
+        var receiptCount = await db.Set<ResourceGraphReceipt>().CountAsync();
+        var backup = Backup(db, services);
+        var before = await ExportBackupAsync(backup);
+        var runtime = new StandalonePosterRuntime(true, 1);
+        var capture = new StandalonePosterAuthorityCapture(runtime, http, db, mount, gate, () => host);
+        var journal = new StandalonePosterIntentJournal(new(true, 1), runtime, http, db, mount, gate, () => host, clock);
+        var writer = new StandalonePosterAtomicApply(new(true, 1), runtime, http, db, mount, gate, () => host, clock);
+        var fake = new PosterFake(); var pipeline = new StandalonePosterPipeline(runtime, capture, fake, clock);
+        var request = new StandalonePosterRequest(ids.Library, ids.Item, 3, 1, "tmdb", "poster");
+        var plan = await pipeline.PrepareAsync(request); await Assert.That(plan).IsNotNull();
+        var requestId = Guid.NewGuid();
+        if (applied)
+            await Assert.That(await pipeline.ConfirmAndApplyIsolatedAsync(plan!, ApprovePoster(plan!), requestId, journal, writer)).IsNotNull();
+        else
+            await Assert.That(await pipeline.ConfirmWithDurableIntentAsync(plan!, ApprovePoster(plan!), requestId, journal)).IsNotNull();
+        var ledger = await db.Set<StandalonePosterEvent>().AsNoTracking().OrderBy(e => e.Phase).ToListAsync();
+        var original = await db.Set<StandalonePosterObject>().AsNoTracking().SingleOrDefaultAsync();
+        await Assert.That(ledger.Count == (applied ? 2 : 1) && (original != null) == applied).IsTrue();
+        var good = await ExportBackupAsync(backup);
+        var schemas = BackupSchema.Included(db);
+        var eventTable = schemas.Single(t => BackupSchema.ShortName(t.Name) == "standalone_poster_events").Name;
+        var objectTable = schemas.Single(t => BackupSchema.ShortName(t.Name) == "standalone_poster_objects").Name;
+        System.Text.Json.Nodes.JsonArray Rows(byte[] archive, string table) =>
+            System.Text.Json.Nodes.JsonNode.Parse(FullBackupTests.ReadZipEntry(archive, FullBackupTests.FindManifestEntry(archive, table)))!.AsArray();
+        byte[] Rewrite(byte[] archive, string table, System.Text.Json.Nodes.JsonArray rows) =>
+            FullBackupTests.RewriteTableRows(archive, table, System.Text.Encoding.UTF8.GetBytes(rows.ToJsonString(
+                new JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping })), rows.Count);
+        byte[] AlterBoth(Action<System.Text.Json.Nodes.JsonObject> change)
+        {
+            var events = Rows(good, eventTable);
+            foreach (var row in events) change(row!.AsObject());
+            var changed = Rewrite(good, eventTable, events);
+            if (!applied) return changed;
+            var objects = Rows(good, objectTable); change(objects[0]!.AsObject());
+            return Rewrite(changed, objectTable, objects);
+        }
+        async Task Exact()
+        {
+            var now = await db.Set<StandalonePosterEvent>().AsNoTracking().OrderBy(e => e.Phase).ToListAsync();
+            await Assert.That(JsonSerializer.Serialize(now)).IsEqualTo(JsonSerializer.Serialize(ledger));
+            var value = await db.Set<StandalonePosterObject>().AsNoTracking().SingleOrDefaultAsync();
+            if (applied)
+                await Assert.That(value != null && value.Bytes.AsSpan().SequenceEqual(original!.Bytes) &&
+                    StandalonePosterEvidenceRules.MatchingTerminal(now[0], now[1]) && StandalonePosterEvidenceRules.MatchingObject(now[1], value)).IsTrue();
+            else await Assert.That(value).IsNull();
+            await PosterOnlyObjectState(db, ids.Item, receiptCount);
+        }
+        using (var valid = new MemoryStream(good, writable: false))
+            await Assert.That((await backup.RestoreAsync(valid, null, null)).RestoredRows > 0).IsTrue();
+        await Exact();
+        // All these archives have valid manifest entries/hash and schema
+        // shapes. d1 itself must reject them after transactional insertion.
+        var tampered = new List<byte[]> { before, AlterBoth(row => row["ExternalId"] = "43"),
+            AlterBoth(row => row["ChainDigest"] = new string('A', 64)) };
+        var createReceipt = (await db.Set<ResourceGraphReceipt>().AsNoTracking().ToListAsync())
+            .Single(r => r.ResultJson.Contains("standalone_metadata_create", StringComparison.Ordinal)).RequestId;
+        tampered.Add(AlterBoth(row => row["OperationId"] = createReceipt.ToString("D")));
+        if (applied)
+        {
+            // Mutate bytes and both canonical SHA fields consistently. SQL
+            // shape/length and actual SHA then agree, but strict PNG must fail.
+            var invalid = original!.Bytes.ToArray(); invalid[0] ^= 1;
+            var sha = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(invalid));
+            var events = Rows(good, eventTable); events.Single(row => row!["Phase"]!.GetValue<int>() == 2)!["CanonicalSha256"] = sha;
+            var changed = Rewrite(good, eventTable, events);
+            var objects = Rows(good, objectTable); objects[0]!["CanonicalSha256"] = sha;
+            objects[0]!["Bytes"] = Convert.ToBase64String(invalid);
+            tampered.Add(Rewrite(changed, objectTable, objects));
+            // Valid-looking old pending archive cannot remove an already
+            // immutable terminal/object.
+            events = Rows(good, eventTable); events.Remove(events.Single(row => row!["Phase"]!.GetValue<int>() == 2));
+            changed = Rewrite(good, eventTable, events);
+            tampered.Add(Rewrite(changed, objectTable, new()));
+        }
+        else
+        {
+            // d2 is not implemented in this batch. Import cannot invent a
+            // superseded terminal for a current known pending intent either.
+            var events = Rows(good, eventTable);
+            var invented = events[0]!.DeepClone().AsObject();
+            invented["Phase"] = 2; invented["Status"] = "superseded"; events.Add(invented);
+            tampered.Add(Rewrite(good, eventTable, events));
+        }
+        foreach (var bad in tampered)
+        {
+            using var previewStream = new MemoryStream(bad, writable: false);
+            await Assert.That((await backup.PreviewAsync(previewStream, null)).CanRestore).IsTrue();
+            var inserts = 0;
+            backup.BeforeRowInsertAsync = (_, _) => { inserts++; return Task.CompletedTask; };
+            using var input = new MemoryStream(bad, writable: false);
+            var error = await Assert.ThrowsAsync<BackupException>(() => backup.RestoreAsync(input, null, null));
+            await Assert.That(error != null && error.StatusCode == 409 &&
+                error.Message.Contains("Standalone poster restore refused", StringComparison.Ordinal) && inserts > 0).IsTrue();
+            await Exact();
+        }
+        await Assert.That(fake.Fetches).IsEqualTo(1);
+    }
 }
