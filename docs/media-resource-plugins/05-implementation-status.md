@@ -552,3 +552,6 @@ B1.2c1真实双库exact441268a QA-only：test-only17.82秒0错18旧警告，SQLi
 
 ## 2027-01-02 B1.3b0 — Default-closed registered management poster read routes
 - Three exact admin-gated/DisableCors routes, default false/actor0/null host, bounded JSON1024 and explicit body nonce. Actual first five passed, old pending initial assertion failed then unchanged single case passed with diagnostic-only augmentation (root cause unresolved), remaining epoch passed; 7 distinct cases each passed. Exact new enabled route SQLite1/1 + PG17.12 1/1, product4ce8c92/QA308eea4, own PID31868/port59781 stopped. See standalone-provider-asset-b1-3b0.md. UI/B2 and production enablement remain; capacity/concurrency B1.2c2 remains paused.
+
+## 2027-01-02 B1.3b1 — Independent temporary management poster UI
+- Exact external-facing capability, explicit Prepare/once Confirm, bounded same-origin Blob and revoke on scope/time changes. First UI renderer failure 14/15 retained; fixed keyed render only, Reader4/4 then complete15/15+TS0+production build. Real isolated component Edge4 layouts45/45/16 images, own port52047 shut down. Existing management stylesheet missing in first harness; QA-only import7e01f17 and corrected Edge recapture pending, product c2f5dc4 unchanged. See standalone-provider-asset-b1-3b1.md. B2/production enablement remain; paused DB capacity/concurrency untouched.
