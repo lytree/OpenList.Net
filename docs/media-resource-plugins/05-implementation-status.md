@@ -503,3 +503,5 @@ A2.2b1 完整恢复 guard：a149e01，原restore事务/所有旧guard保留；�
 A2.2b1双库补验 a95c99c QA-only：test-only17.31秒0错18既有警告；SQLite2/2精确proof（前7子集），PG17.12首Applied及pending真实恢复2/2，5坏archive/全量成功恢复旧ACL关闭、pending保持。23源/6程序集+runner SHA同一；独立DB/有限owner/Npgsql证明，PID33720/49302关闭三证。b2终态append、b3 epoch、c/S3/B尚未实施，正式入口保持关闭。
 
 A2.2b2 恢复pending append-only superseded：9bd6a12，原完整guard+ACL后同事务，18字段EF模型参数化INSERT、exact双行读回及b1检查、无写业务/GraphReceipt/重派。Windows Release74.66秒0错77旧警告、真实SQLite/Kestrel7/7（SQL后commit前故障、实际回滚、正常唯一终态、重复不增/旧备份409，原5坏archive/ACL保护）、纯8/8、既有FullBackup18/18，共33/33。真实PG双例剧本Plan/AST通过，待下一窗口；b3/c/B/S3未实施，正式能力仍关闭。详standalone-provider-authority-a2-2b2.md。
+
+A2.2b2双库补验12ee5b：test-only18.88秒0错18旧警告，SQLite2/2精确proof(前7子集)，PG17.12真实2/2（SQL后commit前故障rollback、正常superseded/重复不增/旧pending409、首链原ACL/坏archive），23源/6程序集+runner SHA同一、独立空DB有限owner/Npgsql、PID9008/62788关闭三证。b3/c/B/S3待实施，正式保持关闭。
