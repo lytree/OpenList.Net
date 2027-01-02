@@ -495,3 +495,5 @@ A2.1b Windows定向实测（2027-01-01 23:46–23:47）：Release0错78警告、
 A2.1b双库补验：07870e3 QA-only、test-only增量0错18旧警告，SQLite新3/3 proof后真实PG17.12三API3/3（四行/旧grant失效、实际SQL后rollback、fresh变化pending），20源码/6程序集SHA一致、独立有限DB/role及Npgsql证明。PID17988/50994关服三证；30脱敏日志ZIP SHA94CC789E4A9FC2A9E5FCE573183E750BD4D57A6B5E533E2BFCEDEF5E2AD46CEB。A2.2混合和恢复尚未完成、正式保持关闭，main19c9741不动。
 
 A2.2a 首条历史纯 verifier：b24278b，Release 0错77既有警告，真实 SQLite/Kestrel 7/7（首 provider 实际 S1/manual/typed history+receipt+intent/terminal+current 及 detached 负例）、纯 8/8，共15/15，不注册、不授权；新增 QA PG 单例脚本 Plan/AST 通过，尚未实际PG。A2.2b/c restore/S2/后续 mixed writer、B/S3未完成。详 standalone-provider-authority-a2-2a.md。
+
+A2.2a双库补验：735f137 QA-only，test-only增量20.10秒0错18既有警告；SQLite真实1/1精确proof（前轮7中之一），PG17.12真实首链/篡改负例1/1，21源/6程序集+runner SHA一致，独立空DB/有限owner/Npgsql证明；PID8056/53055关闭三证。A2.2b/c、后续mixed manual、B/S3尚未实施，不开启正式入口。
