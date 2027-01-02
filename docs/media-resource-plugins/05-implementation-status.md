@@ -537,4 +537,4 @@ B1.2c1独立合成原子terminal/object writer（6ddbfe9），真实SQL BLOB长�
 B1.2c1真实双库exact441268a QA-only：test-only17.82秒0错18旧警告，SQLite4/4（前36子集）+实际PG17.12四独立空DB有限owner真实4/4，40源/6程序集+runner SHA一致，实际atomic两行readback/SQL length SUM/rollback/unknown无重派/超2MiB pending；PID34664/62173已正常停并复核三证。c2真实大聚合及跨库竞态、d恢复守卫与管理read/B2ACL/S3未做，正式权限关闭。
 
 ## 2027-01-02 B1.2d0 — 独立poster恢复入口安全限制
-- c2容量/并发按用户暂停，不纳入此候选。已通过f47a9fb产品链独立继续d0，仅新表归档有界增量解析、base64实际字节和原SQL硬限；Windows 21/21（2纯边界+1真实合成小图明文/加密恢复坏归档+18旧FullBackup），无真实provider、权限或生产库。PG、d1完整历史和d2pending supersede另列；详见 standalone-provider-asset-b1-2d.md。
+- c2容量/并发按用户暂停，不纳入此候选。已通过f47a9fb产品链独立继续d0，仅新表归档有界增量解析、base64实际字节和原SQL硬限；Windows 21/21（2纯边界+1真实合成小图明文/加密恢复坏归档+18旧FullBackup），无真实provider、权限或生产库。PG、d1完整历史和d2pending supersede另列；详见 standalone-provider-asset-b1-2d.md。- d0 双库最终验证：精确SQLite小型合同1/1，官方真实PG17.12独占空库/有限role 1/1，正常/三坏归档及原状态实际通过，own PID/端口关停。QA cb3ffc2；容量与并发仍暂停，d1/d2尚未实现。
