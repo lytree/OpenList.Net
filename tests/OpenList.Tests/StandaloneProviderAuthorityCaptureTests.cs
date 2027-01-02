@@ -2127,4 +2127,142 @@ public sealed class StandaloneProviderAuthorityCaptureTests
         await Assert.That(fake.Fetches).IsEqualTo(1);
         await PosterOnlyObjectState(db, ids.Item, receiptCount);
     }
+
+    private sealed class PosterPrepareMetadataSqlProbe : DbCommandInterceptor
+    {
+        internal int LengthReaders, RawBytesReaders;
+        public override ValueTask<InterceptionResult<System.Data.Common.DbDataReader>> ReaderExecutingAsync(
+            System.Data.Common.DbCommand command, CommandEventData eventData, InterceptionResult<System.Data.Common.DbDataReader> result,
+            CancellationToken cancellationToken = default)
+        {
+            var sql = command.CommandText;
+            if (sql.Contains("standalone_poster_objects", StringComparison.OrdinalIgnoreCase) && sql.Contains("\"Bytes\"", StringComparison.Ordinal))
+            {
+                var remainder = System.Text.RegularExpressions.Regex.Replace(sql, @"(?:octet_)?length\s*\([^)]*?""Bytes""\s*\)", "",
+                    System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                if (remainder != sql) LengthReaders++;
+                if (remainder.Contains("\"Bytes\"", StringComparison.Ordinal)) RawBytesReaders++;
+            }
+            return base.ReaderExecutingAsync(command, eventData, result, cancellationToken);
+        }
+    }
+
+    [Test]
+    public async Task Poster_new_read_approval_prepare_is_bounded_metadata_only_and_epoch_session_specific()
+    {
+        using var database = await StandaloneApiTestDatabase.BeforeHostAsync();
+        await using var factory = Factory(); factory.UseKestrel(k => k.Listen(IPAddress.Loopback, 0));
+        using var admin = factory.CreateClient(); await database.VerifyHostAsync(factory, admin);
+        var ids = await Seed(factory, admin);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider; var db = services.GetRequiredService<OpenListDbContext>();
+        var http = Context(services, admin, ids.Token); var host = Host();
+        var mount = services.GetRequiredService<MountService>(); var gate = services.GetRequiredService<BackupMaintenanceGate>();
+        var clock = services.GetRequiredService<TimeProvider>();
+        await SeedFirstPosterText(db, http, mount, gate, host, clock, ids.Library, ids.Item);
+        var receiptCount = await db.Set<ResourceGraphReceipt>().CountAsync();
+        var runtime = new StandalonePosterRuntime(true, 1);
+        var capture = new StandalonePosterAuthorityCapture(runtime, http, db, mount, gate, () => host);
+        var journal = new StandalonePosterIntentJournal(new(true, 1), runtime, http, db, mount, gate, () => host, clock);
+        var writer = new StandalonePosterAtomicApply(new(true, 1), runtime, http, db, mount, gate, () => host, clock);
+        var fake = new PosterFake(); var pipeline = new StandalonePosterPipeline(runtime, capture, fake, clock);
+        var request = new StandalonePosterRequest(ids.Library, ids.Item, 3, 1, "tmdb", "poster");
+        var plan = await pipeline.PrepareAsync(request); await Assert.That(plan).IsNotNull();
+        await Assert.That(await pipeline.ConfirmAndApplyIsolatedAsync(plan!, ApprovePoster(plan!), Guid.NewGuid(), journal, writer)).IsNotNull();
+        var prior = await db.Set<StandalonePosterObject>().AsNoTracking().SingleAsync();
+        var events = await db.Set<StandalonePosterEvent>().AsNoTracking().OrderBy(e => e.Phase).ToListAsync();
+        var backup = Backup(db, services); var archive = await ExportBackupAsync(backup);
+        var probe = new PosterPrepareMetadataSqlProbe();
+        await using var sibling = await database.CreateSiblingWithInterceptorAsync(db, probe, gate);
+        var approval = new StandalonePosterReadApprovalRuntime(true, 1);
+        var time = new PosterClock(clock.GetUtcNow());
+        var store = new StandalonePosterReadApprovalStore(time);
+        using var relogin = factory.CreateClient();
+        var token = (await Api(relogin, "auth/login", new { username = "admin", password = "admin" })).GetProperty("token").GetString()!;
+        await Assert.That(token != ids.Token).IsTrue();
+        var currentHttp = Context(services, admin, token); currentHttp.Request.Method = HttpMethods.Post;
+        http.Request.Method = HttpMethods.Post;
+        Task<StandalonePosterReadPreview?> Prepare(HttpContext ctx, long? lib = null, long? item = null,
+            long text = 3, long asset = 1, string kind = "poster", StandalonePosterReadApprovalRuntime? gateOverride = null)
+            => StandaloneWorkEndpoints.PrepareStandalonePosterReadApprovalAsync(gateOverride ?? approval, runtime, ctx, sibling,
+                mount, gate, () => host, store, lib ?? ids.Library, item ?? ids.Item, text, asset, kind);
+        Task<bool> Inspect(HttpContext ctx, Guid nonce, StandalonePosterReadApprovalStore? selectedStore = null)
+            => StandaloneWorkEndpoints.InspectStandalonePosterReadApprovalAsync(approval, runtime, ctx, sibling,
+                mount, gate, () => host, selectedStore ?? store, nonce);
+        await Assert.That(await Prepare(currentHttp, gateOverride: new())).IsNull();
+        await Assert.That(await Prepare(currentHttp, lib: ids.Library + 1)).IsNull();
+        await Assert.That(await Prepare(currentHttp, item: ids.Item + 1)).IsNull();
+        await Assert.That(await Prepare(currentHttp, text: 2)).IsNull();
+        await Assert.That(await Prepare(currentHttp, asset: 2)).IsNull();
+        await Assert.That(await Prepare(currentHttp, kind: "backdrop")).IsNull();
+        currentHttp.Request.Method = HttpMethods.Get; await Assert.That(await Prepare(currentHttp)).IsNull(); currentHttp.Request.Method = HttpMethods.Post;
+        currentHttp.Request.Headers.Origin = "https://example.invalid";
+        await Assert.That(await Prepare(currentHttp)).IsNull(); currentHttp.Request.Headers.Remove("Origin");
+        currentHttp.Request.Headers.Authorization = "invalid-token";
+        await Assert.That(await Prepare(currentHttp)).IsNull(); currentHttp.Request.Headers.Authorization = token;
+        await Assert.That(store.Count).IsEqualTo(0);
+        await factory.SeedUserAsync("synthetic-poster-prepare-viewer", "synthetic-viewer-pass");
+        using var viewer = factory.CreateClient();
+        var otherToken = (await Api(viewer, "auth/login", new { username = "synthetic-poster-prepare-viewer", password = "synthetic-viewer-pass" })).GetProperty("token").GetString()!;
+        var wrongActor = Context(services, admin, otherToken); wrongActor.Request.Method = HttpMethods.Post;
+        var viewerId = await db.Users.AsNoTracking().Where(u => u.Username == "synthetic-poster-prepare-viewer").Select(u => u.Id).SingleAsync();
+        wrongActor.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier,
+            viewerId.ToString(System.Globalization.CultureInfo.InvariantCulture))], "Synthetic actual viewer token"));
+        await Assert.That(await Prepare(wrongActor)).IsNull();
+        var first = await Prepare(currentHttp); await Assert.That(first).IsNotNull();
+        await Assert.That(first!.Nonce != Guid.Empty && first.LibraryId == ids.Library && first.ItemId == ids.Item &&
+            first.TextRevision == 3 && first.AssetRevision == 1 && first.Kind == "poster" &&
+            first.ExpiresAt - time.GetUtcNow() == TimeSpan.FromSeconds(60)).IsTrue();
+        var dto = JsonSerializer.Serialize(first);
+        foreach (var forbidden in new[] { "SourceAlias", "ExternalId", "ScopeDigest", "HostDigest", "Bytes", "Token", "Path", "Url" })
+            await Assert.That(dto.Contains(forbidden, StringComparison.Ordinal)).IsFalse();
+        await Assert.That(await Prepare(currentHttp)).IsNull(); // duplicate live plan
+        await Assert.That(await Inspect(currentHttp, first.Nonce)).IsTrue();
+        await Assert.That(await Inspect(http, first.Nonce)).IsFalse(); // same actor different JWT
+        await Assert.That(await Inspect(wrongActor, first.Nonce)).IsFalse();
+        await Assert.That(await Inspect(currentHttp, first.Nonce, new StandalonePosterReadApprovalStore(time))).IsFalse(); // restart/new empty store
+        time.Advance(TimeSpan.FromSeconds(60));
+        await Assert.That(await Inspect(currentHttp, first.Nonce)).IsFalse();
+        await Assert.That(store.Count).IsEqualTo(0);
+        var next = await Prepare(currentHttp); await Assert.That(next).IsNotNull();
+        var previousHost = host; host = host with { ConfigurationRevision = host.ConfigurationRevision + 1 };
+        await Assert.That(await Inspect(currentHttp, next!.Nonce)).IsFalse();
+        host = previousHost; await Assert.That(await Inspect(currentHttp, next.Nonce)).IsFalse(); // discarded, never revives
+        var oldEpoch = await Prepare(currentHttp); await Assert.That(oldEpoch).IsNotNull();
+        var generation = gate.RestoreGeneration;
+        using (var input = new MemoryStream(archive, writable: false))
+            await Assert.That((await backup.RestoreAsync(input, null, null)).RestoredRows > 0).IsTrue();
+        await Assert.That(gate.RestoreGeneration != generation).IsTrue();
+        await Assert.That(await Inspect(currentHttp, oldEpoch!.Nonce)).IsFalse();
+        // A new explicit metadata-only proposal after a current login is not
+        // a restored read permission, nor does it return or read image bytes.
+        var freshToken = (await Api(relogin, "auth/login", new { username = "admin", password = "admin" })).GetProperty("token").GetString()!;
+        var freshHttp = Context(services, admin, freshToken); freshHttp.Request.Method = HttpMethods.Post;
+        var afterRestore = await Prepare(freshHttp); await Assert.That(afterRestore).IsNotNull();
+        await Assert.That(await Inspect(freshHttp, afterRestore!.Nonce)).IsTrue();
+        await Assert.That(afterRestore.Nonce != oldEpoch.Nonce && probe.LengthReaders > 0 && probe.RawBytesReaders == 0).IsTrue();
+        // Pure memory-only guard capacity check. These deliberately distinct
+        // synthetic digests cannot match a real current historical pair and
+        // are never used to read, dispatch, or authorize anything.
+        var freshCapture = new StandalonePosterAuthorityCapture(runtime, freshHttp, sibling, mount, gate, () => host);
+        var live = await freshCapture.CaptureAsync(request); await Assert.That(live).IsNotNull();
+        var binding = store.Inspect(afterRestore.Nonce, live!.ActorId, live.Auth);
+        await Assert.That(binding).IsNotNull();
+        var bounded = new StandalonePosterReadApprovalStore(time);
+        for (int n = 0; n < StandalonePosterReadApprovalStore.MaxEntries; n++)
+        {
+            var syntheticDigest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(BitConverter.GetBytes(n)));
+            await Assert.That(bounded.Issue(binding! with { HistoricalPairDigest = syntheticDigest })).IsNotNull();
+        }
+        await Assert.That(bounded.Count).IsEqualTo(64);
+        await Assert.That(bounded.Issue(binding! with { HistoricalPairDigest = new string('A', 64) })).IsNull();
+        time.Advance(TimeSpan.FromSeconds(60));
+        await Assert.That(bounded.Count).IsEqualTo(0);
+        await Assert.That(fake.Fetches).IsEqualTo(1);
+        var remaining = await db.Set<StandalonePosterEvent>().AsNoTracking().OrderBy(e => e.Phase).ToListAsync();
+        await Assert.That(JsonSerializer.Serialize(remaining)).IsEqualTo(JsonSerializer.Serialize(events));
+        var currentObject = await db.Set<StandalonePosterObject>().AsNoTracking().SingleAsync();
+        await Assert.That(currentObject.Bytes.AsSpan().SequenceEqual(prior.Bytes)).IsTrue();
+        await PosterOnlyObjectState(db, ids.Item, receiptCount);
+    }
 }
