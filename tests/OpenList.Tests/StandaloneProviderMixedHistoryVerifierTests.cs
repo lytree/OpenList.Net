@@ -48,14 +48,19 @@ public sealed class StandaloneProviderMixedHistoryVerifierTests
         internal List<ResourceGraphReceipt> Receipts { get; } = [];
         internal List<StandaloneProviderTextEvent> Events { get; } = [];
         internal string ExpectedDigest => Digest(proofs);
-        internal MediaItem Item => new()
+        internal MediaItem Item
         {
-            Id = current.ItemId, LibraryId = current.LibraryId, Title = current.Title, Type = current.Type,
-            Revision = current.Revision, OriginalTitle = current.OriginalTitle, Year = current.Year, Overview = current.Overview,
-            CreatedAt = current.CreatedAt, UpdatedAt = History.LastOrDefault()?.CreatedAt ?? At,
-            WorkOrigin = MediaWorkOrigin.Standalone, DirectoryPath = null, Status = MediaItemStatus.Ignored,
-            FieldOwnersJson = OwnerJson()
-        };
+            get
+            {
+                var item = MediaItem.NewStandaloneMetadata(current.LibraryId, current.Type, current.Title,
+                    current.OriginalTitle, current.Year, current.Overview, current.CreatedAt);
+                item.Id = current.ItemId;
+                item.Revision = current.Revision;
+                item.UpdatedAt = History.LastOrDefault()?.CreatedAt ?? At;
+                item.FieldOwnersJson = OwnerJson();
+                return item;
+            }
+        }
         private string? OwnerJson() => MediaFieldOwners.Serialize(owners);
         internal Fixture()
         {
@@ -194,10 +199,11 @@ public sealed class StandaloneProviderMixedHistoryVerifierTests
         await Assert.That(f.Item.Overview).IsNull();
         await Assert.That(MediaFieldOwners.Parse(f.Item.FieldOwnersJson)["overview"]).IsEqualTo(MediaFieldOwners.Manual);
         await Assert.That(MediaFieldOwners.Parse(f.Item.FieldOwnersJson)["year"]).IsEqualTo("standalone-provider:tmdb");
+        var current = f.Item;
         f.History.Reverse();
         f.Receipts.Reverse();
         f.Events.Reverse();
-        await Assert.That(f.Verify()).IsEqualTo(f.ExpectedDigest);
+        await Assert.That(f.Verify(current)).IsEqualTo(f.ExpectedDigest);
     }
 
     [Test]
