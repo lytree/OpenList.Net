@@ -80,6 +80,11 @@ public static class MediaModule
         services.AddSingleton(new OpenList.Media.Endpoints.ResourceGraphRuntime(false));
         services.AddSingleton(new OpenList.Media.Endpoints.StandaloneWorkRuntime(false));
         services.AddSingleton(new OpenList.Media.Endpoints.StandaloneMetadataRuntime(false));
+        services.AddSingleton(new StandalonePosterRuntime());
+        services.AddSingleton(new StandalonePosterReadApprovalRuntime());
+        services.AddSingleton(new StandalonePosterReadConfirmRuntime());
+        services.AddSingleton(new StandalonePosterReadHost());
+        services.AddSingleton<StandalonePosterReadApprovalStore>();
         services.AddSingleton<OpenList.Media.Endpoints.StandaloneWorkPlanStore>();
         services.AddSingleton<OpenList.Media.Endpoints.StandaloneManualPlanStore>();
         services.AddSingleton(new OpenList.Media.Endpoints.PluginLandingRuntime(false));

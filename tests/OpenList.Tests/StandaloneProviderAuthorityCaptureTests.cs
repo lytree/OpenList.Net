@@ -1828,6 +1828,7 @@ public sealed class StandaloneProviderAuthorityCaptureTests
             invented["Phase"] = 2; invented["Status"] = "superseded"; events.Add(invented);
             tampered.Add(Rewrite(good, eventTable, events));
         }
+        var diagnosticBadIndex = 0;
         foreach (var bad in tampered)
         {
             using var previewStream = new MemoryStream(bad, writable: false);
@@ -1836,6 +1837,21 @@ public sealed class StandaloneProviderAuthorityCaptureTests
             backup.BeforeRowInsertAsync = (_, _) => { inserts++; return Task.CompletedTask; };
             using var input = new MemoryStream(bad, writable: false);
             var error = await Assert.ThrowsAsync<BackupException>(() => backup.RestoreAsync(input, null, null));
+            // Fixed categories only: never print archive contents or exception detail.
+            var diagnosticCategory = error?.Message switch
+            {
+                string m when m.Contains("Standalone poster restore refused", StringComparison.Ordinal) => "poster_guard",
+                string m when m.Contains("Standalone provider", StringComparison.OrdinalIgnoreCase) => "provider_guard",
+                string m when m.Contains("Primary metadata", StringComparison.OrdinalIgnoreCase) => "primary_guard",
+                string m when m.Contains("foreign key", StringComparison.OrdinalIgnoreCase) => "foreign_key",
+                string m when m.Contains("constraint", StringComparison.OrdinalIgnoreCase) => "constraint",
+                string m when m.Contains("budget", StringComparison.OrdinalIgnoreCase) => "budget",
+                string m when m.Contains("backup", StringComparison.OrdinalIgnoreCase) => "backup_other",
+                string m when m.Contains("restore", StringComparison.OrdinalIgnoreCase) => "restore_other",
+                null => "missing_exception",
+                _ => "other"
+            };
+            Console.WriteLine($"Synthetic poster restore rejection case={diagnosticBadIndex++} status={error?.StatusCode} type={error?.GetType().Name} classification={diagnosticCategory} inserts={inserts}");
             await Assert.That(error != null && error.StatusCode == 409 &&
                 error.Message.Contains("Standalone poster restore refused", StringComparison.Ordinal) && inserts > 0).IsTrue();
             await Exact();
@@ -2412,5 +2428,166 @@ public sealed class StandaloneProviderAuthorityCaptureTests
         await PosterOnlyObjectState(db, ids.Item, receiptCount);
         await Assert.That(services.GetServices<Microsoft.AspNetCore.Routing.EndpointDataSource>().SelectMany(x => x.Endpoints)
             .OfType<Microsoft.AspNetCore.Routing.RouteEndpoint>().Any(x => x.RoutePattern.RawText?.Contains("isolated-poster-confirm") == true)).IsFalse();
+    }
+
+    [Test]
+    public async Task Poster_registered_read_routes_are_default_off_and_keep_outer_admin_policy()
+    {
+        using var database = await StandaloneApiTestDatabase.BeforeHostAsync();
+        await using var factory = Factory(); // old create/manual gates only; new poster gates retain production defaults
+        factory.UseKestrel(k => k.Listen(IPAddress.Loopback, 0));
+        using var admin = factory.CreateClient(); await database.VerifyHostAsync(factory, admin);
+        var ids = await Seed(factory, admin);
+        var p = "/api/media/manage/standalone-works";
+        using var scope = factory.Services.CreateScope(); var services = scope.ServiceProvider;
+        await Assert.That(!services.GetRequiredService<StandalonePosterRuntime>().IsolatedEnabled &&
+            !services.GetRequiredService<StandalonePosterReadApprovalRuntime>().IsolatedEnabled &&
+            !services.GetRequiredService<StandalonePosterReadConfirmRuntime>().IsolatedEnabled &&
+            services.GetRequiredService<StandalonePosterReadHost>().Current() == null).IsTrue();
+        var routes = services.GetServices<Microsoft.AspNetCore.Routing.EndpointDataSource>().SelectMany(x => x.Endpoints)
+            .OfType<Microsoft.AspNetCore.Routing.RouteEndpoint>().Where(x => x.RoutePattern.RawText?.Contains("/poster-read/") == true).ToList();
+        await Assert.That(routes.Count).IsEqualTo(3);
+        await Assert.That(routes.All(r => r.Metadata.GetOrderedMetadata<Microsoft.AspNetCore.Authorization.IAuthorizeData>().Any(m => m.Policy == "admin") &&
+            r.Metadata.GetMetadata<Microsoft.AspNetCore.Authorization.IAllowAnonymous>() == null &&
+            r.Metadata.GetMetadata<Microsoft.AspNetCore.Cors.DisableCorsAttribute>() != null)).IsTrue();
+        using var capReq = new HttpRequestMessage(HttpMethod.Get, p + "/poster-read/capability");
+        capReq.Headers.TryAddWithoutValidation("Authorization", ids.Token);
+        using var capRes = await admin.SendAsync(capReq);
+        await Assert.That(capRes.StatusCode == HttpStatusCode.OK && !(await capRes.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("enabled").GetBoolean()).IsTrue();
+        var action = p + $"/libraries/{ids.Library}/works/{ids.Item}/metadata/poster-read/prepare";
+        using var actionReq = new HttpRequestMessage(HttpMethod.Post, action)
+        { Content = JsonContent.Create(new { textRevision = 3, assetRevision = 1, kind = "poster" }) };
+        actionReq.Headers.TryAddWithoutValidation("Authorization", ids.Token);
+        using var actionRes = await admin.SendAsync(actionReq);
+        await Assert.That(actionRes.StatusCode == HttpStatusCode.NotFound && (await actionRes.Content.ReadAsByteArrayAsync()).Length == 0).IsTrue();
+        using var unauth = factory.CreateClient(new Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactoryClientOptions
+        { BaseAddress = admin.BaseAddress, AllowAutoRedirect = false });
+        using var unauthReq = new HttpRequestMessage(HttpMethod.Post, action) { Content = JsonContent.Create(new { }) };
+        using var unauthRes = await unauth.SendAsync(unauthReq);
+        await Assert.That(unauthRes.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden).IsTrue();
+        await Assert.That(services.GetRequiredService<StandalonePosterReadApprovalStore>().Count).IsEqualTo(0);
+    }
+    [Test]
+    public async Task Poster_registered_read_routes_require_exact_body_gate_and_current_scope()
+    {
+        using var database = await StandaloneApiTestDatabase.BeforeHostAsync();
+        var approval = new StandalonePosterReadApprovalRuntime(true, 1);
+        var read = new StandalonePosterReadConfirmRuntime(true, 1);
+        var posterRuntime = new StandalonePosterRuntime(true, 1);
+        var host = Host();
+        var time = new PosterClock(DateTimeOffset.UtcNow);
+        var store = new StandalonePosterReadApprovalStore(time);
+        await using var factory = Factory(readerFixture: true, extra: s =>
+        {
+            s.Replace(ServiceDescriptor.Singleton(posterRuntime));
+            s.Replace(ServiceDescriptor.Singleton(approval));
+            s.Replace(ServiceDescriptor.Singleton(read));
+            s.Replace(ServiceDescriptor.Singleton(new StandalonePosterReadHost(() => host)));
+            s.Replace(ServiceDescriptor.Singleton(store));
+        });
+        factory.UseKestrel(k => k.Listen(IPAddress.Loopback, 0));
+        using var admin = factory.CreateClient(); await database.VerifyHostAsync(factory, admin);
+        var ids = await Seed(factory, admin);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider; var db = services.GetRequiredService<OpenListDbContext>();
+        var http = Context(services, admin, ids.Token);
+        var mount = services.GetRequiredService<MountService>(); var gate = services.GetRequiredService<BackupMaintenanceGate>();
+        var clock = services.GetRequiredService<TimeProvider>();
+        await SeedFirstPosterText(db, http, mount, gate, host, clock, ids.Library, ids.Item);
+        var receiptCount = await db.Set<ResourceGraphReceipt>().CountAsync();
+        var runtime = posterRuntime;
+        var capture = new StandalonePosterAuthorityCapture(runtime, http, db, mount, gate, () => host);
+        var journal = new StandalonePosterIntentJournal(new(true, 1), runtime, http, db, mount, gate, () => host, clock);
+        var writer = new StandalonePosterAtomicApply(new(true, 1), runtime, http, db, mount, gate, () => host, clock);
+        var fake = new PosterFake(); var pipeline = new StandalonePosterPipeline(runtime, capture, fake, clock);
+        var request = new StandalonePosterRequest(ids.Library, ids.Item, 3, 1, "tmdb", "poster");
+        var plan = await pipeline.PrepareAsync(request); await Assert.That(plan).IsNotNull();
+        await Assert.That(await pipeline.ConfirmAndApplyIsolatedAsync(plan!, ApprovePoster(plan!), Guid.NewGuid(), journal, writer)).IsNotNull();
+        var prior = await db.Set<StandalonePosterObject>().AsNoTracking().SingleAsync();
+        var events = await db.Set<StandalonePosterEvent>().AsNoTracking().OrderBy(e => e.Phase).ToListAsync();
+        var backup = Backup(db, services); var archive = await ExportBackupAsync(backup);
+        var origin = admin.BaseAddress;
+        if (origin is not { Scheme: "http", Host: "127.0.0.1", Port: >= 49152 and <= 65535 })
+            throw new InvalidOperationException("Expected actual isolated high-port IPv4 origin.");
+        using var browser = factory.CreateClient(new Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactoryClientOptions
+        { BaseAddress = origin, AllowAutoRedirect = false });
+        var p = "/api/media/manage/standalone-works";
+        var target = p + $"/libraries/{ids.Library}/works/{ids.Item}/metadata/poster-read";
+        using var relogin = factory.CreateClient();
+        var token = (await Api(relogin, "auth/login", new { username = "admin", password = "admin" })).GetProperty("token").GetString()!;
+        await Assert.That(token != ids.Token).IsTrue();
+        async Task<HttpResponseMessage> Send(string? jwt, string path, HttpMethod method, string? json = null, string? header = null,
+            string? value = null, string contentType = "application/json", bool chunked = false)
+        {
+            using var req = new HttpRequestMessage(method, path);
+            if (json != null) req.Content = new StringContent(json, System.Text.Encoding.UTF8, contentType);
+            if (chunked) req.Headers.TransferEncodingChunked = true;
+            if (jwt != null) req.Headers.TryAddWithoutValidation("Authorization", jwt);
+            if (header != null) req.Headers.TryAddWithoutValidation(header, value);
+            return await browser.SendAsync(req);
+        }
+        async Task Refused(string? jwt, string path, string json, string? header = null, string? value = null,
+            string contentType = "application/json", bool chunked = false)
+        {
+            using var res = await Send(jwt, path, HttpMethod.Post, json, header, value, contentType, chunked);
+            if (jwt == token || jwt == ids.Token)
+                await Assert.That(res.StatusCode == HttpStatusCode.NotFound && (await res.Content.ReadAsByteArrayAsync()).Length == 0).IsTrue();
+            else await Assert.That(res.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden or HttpStatusCode.NotFound).IsTrue();
+            await Assert.That(res.Headers.Location == null && !res.Headers.Contains("Access-Control-Allow-Origin")).IsTrue();
+        }
+        const string body = "{\"textRevision\":3,\"assetRevision\":1,\"kind\":\"poster\"}";
+        async Task<Guid> Prepare()
+        {
+            using var res = await Send(token, target + "/prepare", HttpMethod.Post, body);
+            await Assert.That(res.StatusCode == HttpStatusCode.OK && res.Headers.CacheControl?.NoStore == true).IsTrue();
+            var dto = await res.Content.ReadFromJsonAsync<JsonElement>();
+            await Assert.That(dto.EnumerateObject().Select(x => x.Name).Order().SequenceEqual(new[] { "assetRevision", "expiresAt", "itemId", "kind", "libraryId", "nonce", "textRevision" })).IsTrue();
+            await Assert.That(dto.GetProperty("libraryId").GetInt64() == ids.Library && dto.GetProperty("itemId").GetInt64() == ids.Item &&
+                dto.GetProperty("textRevision").GetInt64() == 3 && dto.GetProperty("assetRevision").GetInt64() == 1 && dto.GetProperty("kind").GetString() == "poster").IsTrue();
+            return dto.GetProperty("nonce").GetGuid();
+        }
+        string ConfirmBody(Guid nonce, bool approved = true) => JsonSerializer.Serialize(new { textRevision = 3, assetRevision = 1, kind = "poster", nonce, approved });
+        using (var cap = await Send(token, p + "/poster-read/capability", HttpMethod.Get))
+            await Assert.That(cap.StatusCode == HttpStatusCode.OK && (await cap.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("enabled").GetBoolean()).IsTrue();
+        var originalHost = host; host = null!;
+        using (var cap = await Send(token, p + "/poster-read/capability", HttpMethod.Get))
+            await Assert.That(cap.StatusCode == HttpStatusCode.OK && !(await cap.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("enabled").GetBoolean()).IsTrue();
+        await Refused(token, target + "/prepare", body); host = originalHost;
+        await Refused(null, target + "/prepare", body);
+        await Refused(token, target + "/prepare", body, "Origin", "https://example.invalid");
+        await Refused(token, target + "/prepare", body, "Sec-Fetch-Site", "same-site");
+        await Refused(token, target + "/prepare", body, "Range", "bytes=0-1");
+        await Refused(token, target + "/prepare?access_token=bad", body);
+        await Refused(token, target + "/prepare", body, contentType: "text/plain");
+        await Refused(token, target + "/prepare", body.Insert(body.Length - 1, ",\"kind\":\"poster\""));
+        await Refused(token, target + "/prepare", body.Insert(body.Length - 1, ",\"unknown\":0"));
+        await Refused(token, target + "/prepare", body.Insert(body.Length - 1, ",\"nonce\":\"00000000-0000-0000-0000-000000000001\""));
+        await Refused(token, target + "/prepare", body + new string(' ', 1024));
+        await Refused(token, target + "/prepare", body + new string(' ', 1024), chunked: true);
+        await Refused(token, target + "/prepare", "{\"textRevision\":3,\"assetRevision\":1}");
+        await Refused(token, target + "/prepare", "{\"TextRevision\":3,\"assetRevision\":1,\"kind\":\"poster\"}");
+        await Assert.That(store.Count).IsEqualTo(0);
+        var nonce = await Prepare(); var confirm = ConfirmBody(nonce);
+        await Refused(token, target + "/confirm", confirm.Insert(confirm.Length - 1, ",\"approved\":true"));
+        await Refused(token, target + "/confirm", confirm.Insert(confirm.Length - 1, ",\"extra\":0"));
+        await Refused(ids.Token, target + "/confirm", confirm);
+        using (var res = await Send(token, target + "/confirm", HttpMethod.Post, confirm))
+        {
+            var bytes = await res.Content.ReadAsByteArrayAsync();
+            await Assert.That(res.StatusCode == HttpStatusCode.OK && res.Content.Headers.ContentType?.MediaType == "image/png" &&
+                res.Content.Headers.ContentLength == prior.Bytes.Length && bytes.AsSpan().SequenceEqual(prior.Bytes)).IsTrue();
+            await Assert.That(res.Headers.CacheControl?.NoStore == true && res.Headers.GetValues("X-Content-Type-Options").Single() == "nosniff" &&
+                res.Headers.GetValues("Cross-Origin-Resource-Policy").Single() == "same-origin" && res.Headers.GetValues("Referrer-Policy").Single() == "no-referrer" &&
+                !res.Headers.Contains("Access-Control-Allow-Origin") && res.Headers.Location == null).IsTrue();
+        }
+        await Refused(token, target + "/confirm", confirm);
+        var rejected = await Prepare(); await Refused(token, target + "/confirm", ConfirmBody(rejected, false)); await Refused(token, target + "/confirm", ConfirmBody(rejected));
+        using (var old = await Send(token, p + $"/libraries/{ids.Library}/works/{ids.Item}/metadata/assets/1/poster?expectedTextRevision=3", HttpMethod.Get))
+            await Assert.That(old.Content.Headers.ContentType?.MediaType != "image/png").IsTrue();
+        await Assert.That(store.Count).IsEqualTo(0);
+        await Assert.That(fake.Fetches).IsEqualTo(1);
+        await Assert.That(JsonSerializer.Serialize(await db.Set<StandalonePosterEvent>().AsNoTracking().OrderBy(e => e.Phase).ToListAsync())).IsEqualTo(JsonSerializer.Serialize(events));
+        await Assert.That((await db.Set<StandalonePosterObject>().AsNoTracking().SingleAsync()).Bytes.AsSpan().SequenceEqual(prior.Bytes)).IsTrue();
+        await PosterOnlyObjectState(db, ids.Item, receiptCount);
     }
 }

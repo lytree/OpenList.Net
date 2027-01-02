@@ -49,6 +49,7 @@ internal static partial class StandaloneWorkEndpoints
         group.MapPost("/libraries/{libraryId:long}/preview",PreviewAsync);
         group.MapPost("/libraries/{libraryId:long}/confirm",ConfirmAsync);
         MapStandaloneManualMetadata(group);
+        MapStandalonePosterRead(group);
     }
 
     private static Resp<object> Fail(string reason,int code=409)=>Resp<object>.Fail(reason,code);
