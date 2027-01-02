@@ -1,0 +1,27 @@
+# P4d1d provider 文本阅读授权独立恢复保护
+
+## 范围
+
+延续 P4d1a/b/c 的 durable epoch 与 append-only 文本 grant ledger。只允许数据库当前完整、精确已存在的 `standalone_text_reader_epoch`/ `standalone_text_reader_events` 同库档恢复；不是历史档/跨库迁移功能。两表均空继续旧恢复路径，不初始化 epoch；缺表（既有 missing_table）、只有 epoch、外来新增/删改/旧 revision/旧档/rehashed evidence 都拒绝，不采用旧档作为新授权源。现有 A2/C2c、B1/poster、Graph ACL、publication、source/播放守卫原行为保持。没有注册生产 writer/reader/route。
+
+## 精确链与恢复
+
+- 当前已进入实际 maintenance restore gate/Serializable transaction，guard 绑定实际 context/transaction/gate。捕获当前全部新账本、严格 typed chain、全局 epoch revision↔GUID 唯一对应、current latest allow epoch 必须匹配、historical admin/library/work creation/owner identity、原 provider applied terminal exact operation/request/revision/snapshot、request/epoch 与现有 provider/poster/Graph receipt / preview namespace 冲突检测。不会重新计算旧 RootRuntimeDigest/旧 scope，也不读取账户密码或文本内容来恢复权限。
+- 只为新 grant event 表添加导出实际 EF PK 顺序 ReaderId,LibraryId,ItemId,Sequence ASC，manifest 原 alphabetical metadata 不变。Preview 与 actual decode 双重严格顺序/连续序列校验；不将其它表重新排序。当前 event 自FK RESTRICT 保持启用，DELETE 使用当前实际确定行/key+digest DESC 顺序逐行 affected=1；按原备份表优先级/column mapping ASC 插回，owner/epoch 与其它旧表顺序保持。
+- 同事务 compare exact captured epoch/rows/identity（包括所有撤销历史），在其它原 guards 后再次核对；无 evidence 不写。已初始化 epoch 生成新的 random GUID、checked revision+1，规范 UTC microsecond。每条末尾 allow 追加一条 restore_revoke，ActorId=0，previous seq/digest、old ScopeJson/ScopeDigest 原样，new epoch/seq/new globally unique request；旧revoke不重复。旧每行 byte-level typed serialization exact 不变，校验完整新链、epoch、无 active allow 同事务实际读回。没有启用授权/授予 source/asset/poster。真正提交后才按既有 RestoreAsync 返回；不自动 regrant。
+- 原 BeginRestore Busy 不改变 process generation 或 durable epoch；实际进入后即失效旧 live plan，取消/拒绝/异常且 rollback 保留原 durable ledger。若已有 reader evidence 且 CommitAsync 尝试后抛出，不能判断真实数据库提交结果，返回失败、maintenance gate fault closed，即使驱动报告 rollback 成功也不重试。独立 readback/恢复后的 fresh actual JWT 才能判定真实持久结果；已实际恢复的 grant 永不复活。新表安全恢复范围上限沿原 guard 的有限证据范围（不开展容量/并发专项）。
+
+## 静态候选针对的真实小样（待独占窗口）
+
+| case | 实际断言 |
+| --- | --- |
+| two_chains | 两个独立真实 reader，interleaved allow/revoke/reallow，ASC export，RESTRICT FK 正常存在；新 epoch/仅active链append，原rows不变，真实 fresh JWT、parent library显式重授也不足，独立文本另显式重授后才读 |
+| fully_revoked | 同exact连续两次真恢复，epoch均换且revision增长，原revoked链不追加 |
+| old_removed_added_rehashed | 旧allow档、不完整chain、合法重hash替换/新增、逆序、missing_table、旧epoch档均拒，实际rollback保持旧历史 |
+| foreign_store | SQLite实际另一 independent store/备份导入拒；PG有限role无CREATEDB，实际同库非同epoch备份拒，不能声称第二PG库 |
+| cross_namespace | 真实事务插入graph receipt request冲突/foreign preview冲突双负例均回滚 |
+| busy_cancel | 实际background slot Busy无epoch变更；实际进入后原Grant row import前取消，原 rows/epoch 还原、live generation变、旧plan不再确认、原合法allow仍可读 |
+| precommit_fault | DB interceptor实际观察新epoch+restore_revoke已在同transaction写入，进入CommitAsync前端异常（对产品外部不可确证即fault lock）；确认原事务实际未提交、旧证据完整，恢复/真实重启后旧原grant仍合法，不假称已撤销 |
+| unknown_commit | DB interceptor实际已完成commit后故障，调用失败/维护闭门且不重试；独立same-store读回真实新epoch/追加撤销；真实重启fresh JWT，旧grant不可复活，parent再授权仍无文本权限 |
+
+旧回归另跑 schema-only空档/非空import及epoch-only拒绝（原断言保持）与 C2c completed/pending恢复守卫之一。仅合成 SQLite/独立 PG17.12，真实 fixture/非真实provider。所有结果待实测；当前仅静态候选，不承诺生产开启。
