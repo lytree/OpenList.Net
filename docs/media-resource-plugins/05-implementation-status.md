@@ -539,4 +539,4 @@ B1.2c1真实双库exact441268a QA-only：test-only17.82秒0错18旧警告，SQLi
 ## 2027-01-02 B1.2d0 — 独立poster恢复入口安全限制
 - c2容量/并发按用户暂停，不纳入此候选。已通过f47a9fb产品链独立继续d0，仅新表归档有界增量解析、base64实际字节和原SQL硬限；Windows 21/21（2纯边界+1真实合成小图明文/加密恢复坏归档+18旧FullBackup），无真实provider、权限或生产库。PG、d1完整历史和d2pending supersede另列；详见 standalone-provider-asset-b1-2d.md。- d0 双库最终验证：精确SQLite小型合同1/1，官方真实PG17.12独占空库/有限role 1/1，正常/三坏归档及原状态实际通过，own PID/端口关停。QA cb3ffc2；容量与并发仍暂停，d1/d2尚未实现。
 ## 2027-01-02 B1.2d1 — 独立poster不可逆恢复证据
-- 同真实Serializable事务删除前+导入后完整首provider历史锚、事件/对象联合、actual SHA+strict PNG及现存整operation不回滚；Windows合成21/21（新applied/pending两真实、d0一、FullBackup18）。11坏档均实际插入后409 rollback，不重派，无新读取权限。d2待实施，PG待同源精确2；容量并发仍暂停。详见 standalone-provider-asset-b1-2d.md。
+- 同真实Serializable事务删除前+导入后完整首provider历史锚、事件/对象联合、actual SHA+strict PNG及现存整operation不回滚；Windows合成21/21（新applied/pending两真实、d0一、FullBackup18）。11坏档均实际插入后409 rollback，不重派，无新读取权限。d2待实施，PG待同源精确2；容量并发仍暂停。详见 standalone-provider-asset-b1-2d.md。- d1精确同源SQLite2+真实PG17.12 2/2全部通过，11坏档真实插入后409回滚及已有正常合成first chain/pending保护，专用QA4abd83e，own PID/端口关停证据齐。d2仍待，不执行暂停的c2。
