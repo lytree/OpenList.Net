@@ -194,6 +194,7 @@ public sealed class StandaloneProviderTextReaderEvidenceSchemaTests
         await WithFixture(async (open, pg) =>
         {
             await using var db = open("__EFMigrationsHistory"); await db.Database.MigrateAsync();
+            await DbInitializer.MigrateSchemaAsync(db, pg, default); // same additive columns as normal server startup
             var ids = await StandaloneWorkSchemaRehearsalTests.Seed(db, explicitIds: !pg);
             var work = MediaItem.NewStandaloneMetadata(ids.Library, MediaLibraryType.Movie, "Synthetic evidence only", null, null, null, At);
             db.Add(work); await db.SaveChangesAsync();
