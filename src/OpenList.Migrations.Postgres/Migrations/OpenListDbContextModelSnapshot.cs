@@ -3856,6 +3856,275 @@ namespace OpenList.Migrations.Postgres.Migrations
                     b.ToTable("x_user_media_states", (string)null);
                 });
 
+            modelBuilder.Entity("OpenList.Media.Domain.StandalonePosterEvent", b =>
+                {
+                    b.Property<long>("ActorId")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("ApprovalDigest")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<long?>("AssetRevision")
+                        .HasColumnType("bigint");
+
+                    b.Property<int?>("ByteLength")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("CanonicalSha256")
+                        .HasColumnType("text");
+
+                    b.Property<string>("ChainDigest")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int?>("Channels")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("DescriptorDigest")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("ExternalId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int?>("Height")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("HostDigest")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<long>("ItemId")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<long>("LibraryId")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("MembershipRevision")
+                        .HasColumnType("bigint");
+
+                    b.Property<Guid>("OperationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<long>("OwnershipRevision")
+                        .HasColumnType("bigint");
+
+                    b.Property<int>("Phase")
+                        .HasColumnType("integer");
+
+                    b.Property<long>("PolicyRevision")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTimeOffset>("RecordedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("RequestId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ScopeDigest")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("SnapshotDigest")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("SourceAlias")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("SourceSha256")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<long>("TextHistoryRevision")
+                        .HasColumnType("bigint");
+
+                    b.Property<Guid>("TextOperationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("TextPhase")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("TextRequestId")
+                        .HasColumnType("uuid");
+
+                    b.Property<long>("TextRevision")
+                        .HasColumnType("bigint");
+
+                    b.Property<int>("Version")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("Width")
+                        .HasColumnType("integer");
+
+                    b.HasKey("OperationId", "Phase");
+
+                    b.HasIndex("RequestId", "Phase")
+                        .IsUnique()
+                        .HasDatabaseName("IX_poster_events_request_phase");
+
+                    b.HasIndex("ItemId", "TextRevision", "Kind", "Phase")
+                        .IsUnique()
+                        .HasDatabaseName("IX_poster_events_item_text_kind_phase");
+
+                    b.HasIndex("ItemId", "TextHistoryRevision")
+                        .HasDatabaseName("IX_poster_events_work_history");
+
+                    b.HasIndex("TextOperationId", "TextPhase")
+                        .HasDatabaseName("IX_poster_events_text_terminal");
+
+                    b.ToTable("x_standalone_poster_events", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_standalone_poster_event_shape", "\"OperationId\" <> '00000000-0000-0000-0000-000000000000' AND \"RequestId\" <> '00000000-0000-0000-0000-000000000000' AND \"TextOperationId\" <> '00000000-0000-0000-0000-000000000000' AND \"TextRequestId\" <> '00000000-0000-0000-0000-000000000000' AND \"OperationId\" <> \"TextOperationId\" AND \"RequestId\" <> \"TextRequestId\" AND \"Version\" = 1 AND \"ActorId\" > 0 AND \"LibraryId\" > 0 AND \"ItemId\" > 0 AND \"OwnershipRevision\" > 0 AND \"MembershipRevision\" > 0 AND \"PolicyRevision\" > 0 AND \"TextRevision\" BETWEEN 2 AND 130 AND \"TextHistoryRevision\" = \"TextRevision\" - 1 AND \"Kind\" = 'poster' AND \"SourceAlias\" IN ('tmdb','code') AND length(\"ExternalId\") BETWEEN 1 AND 128 AND length(\"ChainDigest\") = 64 AND length(\"SnapshotDigest\") = 64 AND length(\"ScopeDigest\") = 64 AND length(\"HostDigest\") = 64 AND length(\"DescriptorDigest\") = 64 AND length(\"ApprovalDigest\") = 64 AND \"TextPhase\" = 2 AND ((\"Phase\" = 1 AND \"Status\" = 'pending' AND \"AssetRevision\" IS NULL AND \"SourceSha256\" IS NULL AND \"CanonicalSha256\" IS NULL AND \"ByteLength\" IS NULL AND \"Width\" IS NULL AND \"Height\" IS NULL AND \"Channels\" IS NULL) OR (\"Phase\" = 2 AND ((\"Status\" = 'applied' AND \"AssetRevision\" IS NOT NULL AND \"SourceSha256\" IS NOT NULL AND \"CanonicalSha256\" IS NOT NULL AND \"ByteLength\" IS NOT NULL AND \"Width\" IS NOT NULL AND \"Height\" IS NOT NULL AND \"Channels\" IS NOT NULL AND \"AssetRevision\" = 1 AND length(\"SourceSha256\") = 64 AND length(\"CanonicalSha256\") = 64 AND \"ByteLength\" BETWEEN 57 AND 2097152 AND \"Width\" BETWEEN 1 AND 1024 AND \"Height\" BETWEEN 1 AND 1024 AND \"Channels\" IN (3,4) AND \"Width\" * \"Height\" <= 1048576 AND (\"Width\" * \"Channels\" + 1) * \"Height\" <= 4194304) OR (\"Status\" IN ('rejected','superseded','unknown') AND \"AssetRevision\" IS NULL AND \"SourceSha256\" IS NULL AND \"CanonicalSha256\" IS NULL AND \"ByteLength\" IS NULL AND \"Width\" IS NULL AND \"Height\" IS NULL AND \"Channels\" IS NULL))))");
+                        });
+                });
+
+            modelBuilder.Entity("OpenList.Media.Domain.StandalonePosterObject", b =>
+                {
+                    b.Property<long>("ActorId")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("ApprovalDigest")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<long>("AssetRevision")
+                        .HasColumnType("bigint");
+
+                    b.Property<int>("ByteLength")
+                        .HasColumnType("integer");
+
+                    b.Property<byte[]>("Bytes")
+                        .IsRequired()
+                        .HasColumnType("bytea");
+
+                    b.Property<string>("CanonicalSha256")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("ChainDigest")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int>("Channels")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("ContentType")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("DescriptorDigest")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("ExternalId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int>("Height")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("HostDigest")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<long>("ItemId")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("Kind")
+                        .HasColumnType("text");
+
+                    b.Property<long>("LibraryId")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("MembershipRevision")
+                        .HasColumnType("bigint");
+
+                    b.Property<Guid>("OperationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<long>("OwnershipRevision")
+                        .HasColumnType("bigint");
+
+                    b.Property<int>("Phase")
+                        .HasColumnType("integer");
+
+                    b.Property<long>("PolicyRevision")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTimeOffset>("RecordedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("RequestId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ScopeDigest")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("SnapshotDigest")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("SourceAlias")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("SourceSha256")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<long>("TextHistoryRevision")
+                        .HasColumnType("bigint");
+
+                    b.Property<Guid>("TextOperationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("TextRequestId")
+                        .HasColumnType("uuid");
+
+                    b.Property<long>("TextRevision")
+                        .HasColumnType("bigint");
+
+                    b.Property<int>("Version")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("Width")
+                        .HasColumnType("integer");
+
+                    b.HasKey("ItemId", "AssetRevision", "Kind");
+
+                    b.HasIndex("OperationId", "Phase")
+                        .IsUnique()
+                        .HasDatabaseName("IX_poster_objects_terminal");
+
+                    b.HasIndex("ItemId", "TextRevision", "Kind")
+                        .IsUnique()
+                        .HasDatabaseName("IX_poster_objects_item_text_kind");
+
+                    b.HasIndex("ItemId", "TextHistoryRevision")
+                        .HasDatabaseName("IX_poster_objects_work_history");
+
+                    b.HasIndex("LibraryId")
+                        .HasDatabaseName("IX_poster_objects_library");
+
+                    b.ToTable("x_standalone_poster_objects", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_standalone_poster_object_shape", "\"OperationId\" <> '00000000-0000-0000-0000-000000000000' AND \"RequestId\" <> '00000000-0000-0000-0000-000000000000' AND \"TextOperationId\" <> '00000000-0000-0000-0000-000000000000' AND \"TextRequestId\" <> '00000000-0000-0000-0000-000000000000' AND \"OperationId\" <> \"TextOperationId\" AND \"RequestId\" <> \"TextRequestId\" AND \"Version\" = 1 AND \"ActorId\" > 0 AND \"LibraryId\" > 0 AND \"ItemId\" > 0 AND \"OwnershipRevision\" > 0 AND \"MembershipRevision\" > 0 AND \"PolicyRevision\" > 0 AND \"TextRevision\" BETWEEN 2 AND 130 AND \"TextHistoryRevision\" = \"TextRevision\" - 1 AND \"Kind\" = 'poster' AND \"SourceAlias\" IN ('tmdb','code') AND length(\"ExternalId\") BETWEEN 1 AND 128 AND length(\"ChainDigest\") = 64 AND length(\"SnapshotDigest\") = 64 AND length(\"ScopeDigest\") = 64 AND length(\"HostDigest\") = 64 AND length(\"DescriptorDigest\") = 64 AND length(\"ApprovalDigest\") = 64 AND \"Phase\" = 2 AND \"AssetRevision\" IS NOT NULL AND \"SourceSha256\" IS NOT NULL AND \"CanonicalSha256\" IS NOT NULL AND \"ByteLength\" IS NOT NULL AND \"Width\" IS NOT NULL AND \"Height\" IS NOT NULL AND \"Channels\" IS NOT NULL AND \"AssetRevision\" = 1 AND length(\"SourceSha256\") = 64 AND length(\"CanonicalSha256\") = 64 AND \"ByteLength\" BETWEEN 57 AND 2097152 AND \"Width\" BETWEEN 1 AND 1024 AND \"Height\" BETWEEN 1 AND 1024 AND \"Channels\" IN (3,4) AND \"Width\" * \"Height\" <= 1048576 AND (\"Width\" * \"Channels\" + 1) * \"Height\" <= 4194304 AND \"ContentType\" = 'image/png' AND length(\"Bytes\") = \"ByteLength\"");
+                        });
+                });
+
+
             modelBuilder.Entity("OpenList.Media.Domain.StandaloneProviderTextEvent", b =>
                 {
                     b.Property<long>("ActorId")
@@ -4542,6 +4811,41 @@ namespace OpenList.Migrations.Postgres.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });
+
+            modelBuilder.Entity("OpenList.Media.Domain.StandalonePosterEvent", b =>
+                {
+                    b.HasOne("OpenList.Media.Domain.WorkMetadataRevision", null)
+                        .WithMany()
+                        .HasForeignKey("ItemId", "TextHistoryRevision")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("FK_poster_events_history");
+
+                    b.HasOne("OpenList.Media.Domain.StandaloneProviderTextEvent", null)
+                        .WithMany()
+                        .HasForeignKey("TextOperationId", "TextPhase")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("FK_poster_events_text_terminal");
+                });
+
+            modelBuilder.Entity("OpenList.Media.Domain.StandalonePosterObject", b =>
+                {
+                    b.HasOne("OpenList.Media.Domain.StandalonePosterEvent", null)
+                        .WithMany()
+                        .HasForeignKey("OperationId", "Phase")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("FK_poster_objects_terminal");
+
+                    b.HasOne("OpenList.Media.Domain.WorkMetadataRevision", null)
+                        .WithMany()
+                        .HasForeignKey("ItemId", "TextHistoryRevision")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("FK_poster_objects_history");
+                });
+
 
             modelBuilder.Entity("OpenList.Media.Domain.StandaloneProviderTextEvent", b =>
                 {

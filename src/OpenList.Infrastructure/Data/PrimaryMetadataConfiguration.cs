@@ -54,6 +54,34 @@ internal static class PrimaryMetadataConfiguration
             e.HasOne<MediaWorkOwnership>().WithMany().HasForeignKey(x => x.ItemId).OnDelete(DeleteBehavior.Restrict)
                 .HasConstraintName("FK_standalone_provider_text_events_ownership");
         });
+        b.Entity<StandalonePosterEvent>(e =>
+        {
+            e.ToTable(prefix + "standalone_poster_events", t => t.HasCheckConstraint(
+                StandalonePosterEvidenceRules.EventConstraint, StandalonePosterEvidenceRules.EventShape));
+            e.HasKey(x => new { x.OperationId, x.Phase });
+            e.HasIndex(x => new { x.RequestId, x.Phase }).IsUnique().HasDatabaseName("IX_poster_events_request_phase");
+            e.HasIndex(x => new { x.ItemId, x.TextRevision, x.Kind, x.Phase }).IsUnique().HasDatabaseName("IX_poster_events_item_text_kind_phase");
+            e.HasIndex(x => new { x.ItemId, x.TextHistoryRevision }).HasDatabaseName("IX_poster_events_work_history");
+            e.HasIndex(x => new { x.TextOperationId, x.TextPhase }).HasDatabaseName("IX_poster_events_text_terminal");
+            e.HasOne<WorkMetadataRevision>().WithMany().HasForeignKey(x => new { x.ItemId, x.TextHistoryRevision })
+                .OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_poster_events_history");
+            e.HasOne<StandaloneProviderTextEvent>().WithMany().HasForeignKey(x => new { x.TextOperationId, x.TextPhase })
+                .OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_poster_events_text_terminal");
+        });
+        b.Entity<StandalonePosterObject>(e =>
+        {
+            e.ToTable(prefix + "standalone_poster_objects", t => t.HasCheckConstraint(
+                StandalonePosterEvidenceRules.ObjectConstraint, StandalonePosterEvidenceRules.ObjectShape));
+            e.HasKey(x => new { x.ItemId, x.AssetRevision, x.Kind });
+            e.HasIndex(x => new { x.OperationId, x.Phase }).IsUnique().HasDatabaseName("IX_poster_objects_terminal");
+            e.HasIndex(x => new { x.ItemId, x.TextRevision, x.Kind }).IsUnique().HasDatabaseName("IX_poster_objects_item_text_kind");
+            e.HasIndex(x => new { x.ItemId, x.TextHistoryRevision }).HasDatabaseName("IX_poster_objects_work_history");
+            e.HasIndex(x => x.LibraryId).HasDatabaseName("IX_poster_objects_library");
+            e.HasOne<StandalonePosterEvent>().WithMany().HasForeignKey(x => new { x.OperationId, x.Phase })
+                .OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_poster_objects_terminal");
+            e.HasOne<WorkMetadataRevision>().WithMany().HasForeignKey(x => new { x.ItemId, x.TextHistoryRevision })
+                .OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_poster_objects_history");
+        });
         b.Entity<WorkMetadataOperation>(e =>
         {
             e.ToTable(prefix + "work_metadata_operations");

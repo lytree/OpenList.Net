@@ -52,6 +52,11 @@ public sealed class OpenListDbContext : DbContext
         if (ChangeTracker.Entries<StandaloneProviderTextEvent>().Any(e => e.State is EntityState.Modified or EntityState.Deleted ||
                 e.State == EntityState.Added && !StandaloneProviderTextEventRules.Valid(e.Entity)))
             throw new InvalidOperationException("standalone provider text evidence must be valid and append-only");
+        if (ChangeTracker.Entries<StandalonePosterEvent>().Any(e => e.State is EntityState.Modified or EntityState.Deleted ||
+                e.State == EntityState.Added && !StandalonePosterEvidenceRules.Valid(e.Entity)) ||
+            ChangeTracker.Entries<StandalonePosterObject>().Any(e => e.State is EntityState.Modified or EntityState.Deleted ||
+                e.State == EntityState.Added && !StandalonePosterEvidenceRules.Valid(e.Entity)))
+            throw new InvalidOperationException("standalone poster evidence and objects must be valid and append-only");
     }
 
     public override async Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
