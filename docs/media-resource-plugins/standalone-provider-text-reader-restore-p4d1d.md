@@ -33,3 +33,10 @@
 - 过程仅专属合成SQLite/JWT; process-only env清理36。真实全部退出 own PID0、已精确清理10SQLite/1临时JWT/1空锁11,370,528B；未单独记录Kestrel端口。
 - Evidence ZIP 14日志 9,128B SHA256 `7A7436DC453B01EF1B2F69B27EA0CD212F3489B5804BA3C1952117C950F4C764`，Library `libfile_fde3_f-70599c9a57cc8191a5702b9606c42861_3ff19058bffc8191853cb2dd5fdfac3b`。
 - PG8静态计划：相同7实际assembly、SQLite build/run SHA，真实每例fresh PGDATA/limitedrole/empty high loopback、已知精确清退；PG第4无第二PG库，不冒称SQLite独有分支；需另独占许可，不已运行。
+
+## 精准 PostgreSQL 实证（2027-01-02，Windows）
+
+- PG17.12 portable SHA256 A8CC32B7B87F849FE02F53A07A08F5F3FEA1941BD607D347F1454E0502806A08，actual源码 f314d43c2c6b52ee6c53cd58b1a0104edcd489c0 / QA docs+launcher 15ea3132f273a76f97d807f12d2d0bcf54386a76，同一已验7实际assembly，未重编。8个具名新用例全部真实通过，0 failed/skipped，每例 TUnit exit0。
+- 每个独立fresh PGDATA/有限role/实际empty DB/high loopback 验证；实际双reader链恢复/新epoch、全撤销第二次恢复、旧档/旧epoch/缺表/重hash/乱序、namespace冲突、busy/cancel、真实precommit故障rollback/restart及actual committed-unknown/restart后拒旧授权均通过。第4项目PG仅同真实库非同epoch拒，有限角色无CREATEDB；独立第二库导入拒只在SQLite实际证实，不冒称第二PG。
+- 每例准确独立高位55643/49319/63897/51354/55815/58768/53298/52757 已拒绝，最终 own PID0/已知owned监听0；专属 PGDATA/temp 清理，脱敏证据保留。106日志 ZIP 33,809B，SHA256 7ABB6867984C5566AFE413D81FBE0F0E0E9AFE4494D5935DF52B50E5E2962A11，Library libfile_fde3_f-7ad1f0e28ea88191b65aab453c41cf86_3ff19058bffc8191853cb2dd5fdfac3b。
+- 双库实际18/18（SQLite10含2旧guard、PG8新），当前产品reader/grant仍独立未注册、无真实provider、poster/source/播放授权、无正式部署；后续综合分支回归/B2独立事务桥接需单独验收。
