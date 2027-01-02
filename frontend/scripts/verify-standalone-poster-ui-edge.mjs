@@ -94,6 +94,12 @@ try{
       check(`${label} no automatic prepare`,!fixtureRequests.some(x=>x.method==="POST"));await p.screenshot({path:join(qaRoot,`${label}-closed.png`),animations:"disabled"})
       enabled=true;fixtureRequests=[];dialog=await choose();await dialog.getByRole("button",{name:"Poster",exact:true}).click();const panel=dialog.locator("[data-standalone-poster-reader]");await panel.waitFor()
       check(`${label} only selected eligible row`,await dialog.getByRole("button",{name:"Poster",exact:true}).count()===1&&await panel.getByRole("button",{name:"Allow one read"}).count()===0)
+      check(`${label} every work row action contained and readable`,await dialog.locator(".ol-standalone-work-row").evaluateAll((rows,w)=>rows.length===2&&rows.every(row=>{
+        const r=row.getBoundingClientRect(),title=row.querySelector(".ol-standalone-work-title"),actions=row.querySelector(".ol-standalone-work-actions");if(!title||!actions)return false;
+        const t=title.getBoundingClientRect(),a=actions.getBoundingClientRect(),bounds=x=>x.left>=r.left-1&&x.right<=r.right+1&&x.width>0;
+        return bounds(t)&&bounds(a)&&row.scrollWidth<=row.clientWidth+1&&actions.scrollWidth<=actions.clientWidth+1&&[...actions.querySelectorAll("button")].every(button=>bounds(button.getBoundingClientRect()))&&
+          (w>600||a.top>=t.bottom-1&&t.width>=r.width/2)
+      }),w));
       check(`${label} selection no read`,!fixtureRequests.some(x=>x.method==="POST"));await panel.getByRole("button",{name:"Prepare poster read"}).click();await panel.getByRole("button",{name:"Allow one read"}).waitFor()
       check(`${label} prepare only`,fixtureRequests.filter(x=>x.method==="POST").map(x=>x.path).join(",")===paths.poster+"/prepare"&&await panel.locator("img").count()===0)
       await p.screenshot({path:join(qaRoot,`${label}-prepare.png`),animations:"disabled"});await panel.getByRole("button",{name:"Allow one read"}).click();await panel.locator("img").waitFor();await panel.locator("img").evaluate(img=>img.decode())
