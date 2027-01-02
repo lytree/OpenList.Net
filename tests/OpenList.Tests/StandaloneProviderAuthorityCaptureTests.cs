@@ -2265,4 +2265,152 @@ public sealed class StandaloneProviderAuthorityCaptureTests
         await Assert.That(currentObject.Bytes.AsSpan().SequenceEqual(prior.Bytes)).IsTrue();
         await PosterOnlyObjectState(db, ids.Item, receiptCount);
     }
+
+    private sealed record PosterReadConfirmInput(Guid Nonce, bool Approved, long LibraryId, long ItemId,
+        long TextRevision, long AssetRevision, string Kind);
+
+    // Test-only real Kestrel entry. This is not a shipping route or DI binding.
+    private sealed class PosterReadConfirmFixture(Func<StandalonePosterReadConfirmRuntime> read,
+        StandalonePosterReadApprovalRuntime approval, StandalonePosterRuntime poster,
+        Func<StandaloneProviderHostStamp?> host, StandalonePosterReadApprovalStore store) : IStartupFilter
+    {
+        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+        {
+            app.Use(nextDelegate => async ctx =>
+            {
+                if (ctx.Request.Path != "/qa/isolated-poster-confirm") { await nextDelegate(ctx); return; }
+                var authenticated = await ctx.AuthenticateAsync();
+                if (authenticated.Succeeded && authenticated.Principal != null) ctx.User = authenticated.Principal;
+                var input = await ctx.Request.ReadFromJsonAsync<PosterReadConfirmInput>();
+                if (input == null) { ctx.Response.StatusCode = 404; return; }
+                var services = ctx.RequestServices;
+                await StandaloneWorkEndpoints.ConfirmIsolatedStandalonePosterReadAsync(read(), approval, poster, ctx,
+                    services.GetRequiredService<OpenListDbContext>(), services.GetRequiredService<MountService>(),
+                    services.GetRequiredService<BackupMaintenanceGate>(), host, store, input.Nonce, input.Approved,
+                    input.LibraryId, input.ItemId, input.TextRevision, input.AssetRevision, input.Kind);
+            });
+            next(app);
+        };
+    }
+    [Test]
+    public async Task Poster_new_read_confirm_real_http_consumes_once_and_rechecks_current_scope()
+    {
+        using var database = await StandaloneApiTestDatabase.BeforeHostAsync();
+        var approval = new StandalonePosterReadApprovalRuntime(true, 1);
+        var read = new StandalonePosterReadConfirmRuntime(true, 1);
+        var posterRuntime = new StandalonePosterRuntime(true, 1);
+        var host = Host();
+        var time = new PosterClock(DateTimeOffset.UtcNow);
+        var store = new StandalonePosterReadApprovalStore(time);
+        await using var factory = Factory(readerFixture: true, extra: s =>
+            s.AddSingleton<IStartupFilter>(new PosterReadConfirmFixture(() => read, approval, posterRuntime, () => host, store)));
+        factory.UseKestrel(k => k.Listen(IPAddress.Loopback, 0));
+        using var admin = factory.CreateClient(); await database.VerifyHostAsync(factory, admin);
+        var ids = await Seed(factory, admin);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider; var db = services.GetRequiredService<OpenListDbContext>();
+        var http = Context(services, admin, ids.Token);
+        var mount = services.GetRequiredService<MountService>(); var gate = services.GetRequiredService<BackupMaintenanceGate>();
+        var clock = services.GetRequiredService<TimeProvider>();
+        await SeedFirstPosterText(db, http, mount, gate, host, clock, ids.Library, ids.Item);
+        var receiptCount = await db.Set<ResourceGraphReceipt>().CountAsync();
+        var runtime = posterRuntime;
+        var capture = new StandalonePosterAuthorityCapture(runtime, http, db, mount, gate, () => host);
+        var journal = new StandalonePosterIntentJournal(new(true, 1), runtime, http, db, mount, gate, () => host, clock);
+        var writer = new StandalonePosterAtomicApply(new(true, 1), runtime, http, db, mount, gate, () => host, clock);
+        var fake = new PosterFake(); var pipeline = new StandalonePosterPipeline(runtime, capture, fake, clock);
+        var request = new StandalonePosterRequest(ids.Library, ids.Item, 3, 1, "tmdb", "poster");
+        var plan = await pipeline.PrepareAsync(request); await Assert.That(plan).IsNotNull();
+        await Assert.That(await pipeline.ConfirmAndApplyIsolatedAsync(plan!, ApprovePoster(plan!), Guid.NewGuid(), journal, writer)).IsNotNull();
+        var prior = await db.Set<StandalonePosterObject>().AsNoTracking().SingleAsync();
+        var events = await db.Set<StandalonePosterEvent>().AsNoTracking().OrderBy(e => e.Phase).ToListAsync();
+        var backup = Backup(db, services); var archive = await ExportBackupAsync(backup);
+        var origin = admin.BaseAddress;
+        if (origin is not { Scheme: "http", Host: "127.0.0.1", Port: >= 49152 and <= 65535 })
+            throw new InvalidOperationException("Expected actual isolated high-port IPv4 origin.");
+        using var browser = factory.CreateClient(new Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactoryClientOptions
+        { BaseAddress = origin, AllowAutoRedirect = false });
+        using var relogin = factory.CreateClient();
+        async Task<string> Login() => (await Api(relogin, "auth/login", new { username = "admin", password = "admin" })).GetProperty("token").GetString()!;
+        var token = await Login(); await Assert.That(token != ids.Token).IsTrue();
+        async Task<PosterReadConfirmInput> Prepare(string current)
+        {
+            var ctx = Context(services, admin, current); ctx.Request.Method = HttpMethods.Post;
+            var proposed = await StandaloneWorkEndpoints.PrepareStandalonePosterReadApprovalAsync(approval, runtime, ctx, db,
+                mount, gate, () => host, store, ids.Library, ids.Item, 3, 1, "poster");
+            await Assert.That(proposed).IsNotNull();
+            return new(proposed!.Nonce, true, proposed.LibraryId, proposed.ItemId, proposed.TextRevision, proposed.AssetRevision, proposed.Kind);
+        }
+        async Task Confirm(string? jwt, PosterReadConfirmInput input, bool expected, HttpMethod? method = null,
+            string? header = null, string? value = null, string suffix = "")
+        {
+            using var req = new HttpRequestMessage(method ?? HttpMethod.Post, "/qa/isolated-poster-confirm" + suffix)
+            { Content = JsonContent.Create(input) };
+            if (jwt != null) req.Headers.TryAddWithoutValidation("Authorization", jwt);
+            if (header != null) req.Headers.TryAddWithoutValidation(header, value);
+            using var result = await browser.SendAsync(req);
+            var bytes = await result.Content.ReadAsByteArrayAsync();
+            await Assert.That(result.Headers.CacheControl?.NoStore == true &&
+                result.Headers.TryGetValues("X-Content-Type-Options", out var types) && types.Single() == "nosniff" &&
+                result.Headers.TryGetValues("Cross-Origin-Resource-Policy", out var corp) && corp.Single() == "same-origin" &&
+                result.Headers.TryGetValues("Referrer-Policy", out var refer) && refer.Single() == "no-referrer").IsTrue();
+            await Assert.That(result.Headers.Location == null && !result.Headers.Contains("Access-Control-Allow-Origin") &&
+                !result.Headers.Contains("ETag") && !result.Headers.Contains("Accept-Ranges") &&
+                result.Content.Headers.ContentRange == null && result.Content.Headers.ContentDisposition == null).IsTrue();
+            if (expected) await Assert.That(result.StatusCode == HttpStatusCode.OK &&
+                result.Content.Headers.ContentType?.MediaType == "image/png" && result.Content.Headers.ContentLength == prior.Bytes.Length &&
+                bytes.AsSpan().SequenceEqual(prior.Bytes)).IsTrue();
+            else await Assert.That(result.StatusCode == HttpStatusCode.NotFound && bytes.Length == 0).IsTrue();
+        }
+        var first = await Prepare(token);
+        await Confirm(null, first, false);
+        await Confirm("invalid-synthetic-token", first, false);
+        await Confirm(ids.Token, first, false); // mismatched session cannot burn an explicit current proposal
+        await Confirm(token, first, false, HttpMethod.Head);
+        await Confirm(token, first, false, header: "Range", value: "bytes=0-1");
+        await Confirm(token, first, false, header: "If-Range", value: "\"synthetic\"");
+        await Confirm(token, first, false, header: "Origin", value: "https://example.invalid");
+        await Confirm(token, first, false, header: "Sec-Fetch-Site", value: "same-site");
+        await Confirm(token, first, false, suffix: "?access_token=invalid");
+        read = new(); await Confirm(token, first, false); read = new(true, 1);
+        await factory.SeedUserAsync("synthetic-poster-confirm-viewer", "synthetic-viewer-pass");
+        using var other = factory.CreateClient();
+        var otherToken = (await Api(other, "auth/login", new { username = "synthetic-poster-confirm-viewer", password = "synthetic-viewer-pass" })).GetProperty("token").GetString()!;
+        await Confirm(otherToken, first, false);
+        await Confirm(token, first, true);
+        await Confirm(token, first, false);
+        var denied = await Prepare(token); await Confirm(token, denied with { Approved = false }, false); await Confirm(token, denied, false);
+        var wrong = await Prepare(token); await Confirm(token, wrong with { AssetRevision = 2 }, false); await Confirm(token, wrong, false);
+        var expired = await Prepare(token); time.Advance(TimeSpan.FromSeconds(60)); await Confirm(token, expired, false);
+        var changedHost = await Prepare(token); var originalHost = host; host = host with { ConfigurationRevision = host.ConfigurationRevision + 1 };
+        await Confirm(token, changedHost, false); host = originalHost; await Confirm(token, changedHost, false);
+        var changedRoot = await Prepare(token); var lib = await db.MediaLibraries.AsNoTracking().SingleAsync(l => l.Id == ids.Library);
+        await db.MediaLibraries.Where(l => l.Id == ids.Library).ExecuteUpdateAsync(x => x.SetProperty(l => l.RootVersion, lib.RootVersion + 1));
+        await Confirm(token, changedRoot, false);
+        await db.MediaLibraries.Where(l => l.Id == ids.Library).ExecuteUpdateAsync(x => x.SetProperty(l => l.RootVersion, lib.RootVersion));
+        await Confirm(token, changedRoot, false);
+        var corrupt = await Prepare(token); var broken = prior.Bytes.ToArray(); broken[0] ^= 1;
+        await db.Database.ExecuteSqlInterpolatedAsync($"""UPDATE "x_standalone_poster_objects" SET "Bytes"={broken} WHERE "ItemId"={ids.Item}""");
+        await Confirm(token, corrupt, false);
+        await db.Database.ExecuteSqlInterpolatedAsync($"""UPDATE "x_standalone_poster_objects" SET "Bytes"={prior.Bytes} WHERE "ItemId"={ids.Item}""");
+        await Confirm(token, corrupt, false);
+        var beforeFailure = await Prepare(token); var gen = gate.RestoreGeneration;
+        using (var invalid = new MemoryStream([1, 2, 3], writable: false))
+            await Assert.ThrowsAsync<BackupException>(() => backup.RestoreAsync(invalid, null, null));
+        await Assert.That(gate.RestoreGeneration != gen).IsTrue(); await Confirm(token, beforeFailure, false);
+        var beforeRestore = await Prepare(token); gen = gate.RestoreGeneration;
+        using (var input = new MemoryStream(archive, writable: false))
+            await Assert.That((await backup.RestoreAsync(input, null, null)).RestoredRows > 0).IsTrue();
+        await Assert.That(gate.RestoreGeneration != gen).IsTrue(); await Confirm(token, beforeRestore, false);
+        var newToken = await Login(); var fresh = await Prepare(newToken); await Confirm(token, fresh, false);
+        await Confirm(newToken, fresh, true); await Confirm(newToken, fresh, false);
+        await Assert.That(store.Count).IsEqualTo(0);
+        await Assert.That(fake.Fetches).IsEqualTo(1);
+        await Assert.That(JsonSerializer.Serialize(await db.Set<StandalonePosterEvent>().AsNoTracking().OrderBy(e => e.Phase).ToListAsync()))
+            .IsEqualTo(JsonSerializer.Serialize(events));
+        await Assert.That((await db.Set<StandalonePosterObject>().AsNoTracking().SingleAsync()).Bytes.AsSpan().SequenceEqual(prior.Bytes)).IsTrue();
+        await PosterOnlyObjectState(db, ids.Item, receiptCount);
+        await Assert.That(services.GetServices<Microsoft.AspNetCore.Routing.EndpointDataSource>().SelectMany(x => x.Endpoints)
+            .OfType<Microsoft.AspNetCore.Routing.RouteEndpoint>().Any(x => x.RoutePattern.RawText?.Contains("isolated-poster-confirm") == true)).IsFalse();
+    }
 }

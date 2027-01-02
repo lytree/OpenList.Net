@@ -40,7 +40,7 @@ internal sealed record StandalonePosterReadPrepareBinding(StandalonePosterAuthor
     string HistoricalPairDigest, StandalonePosterReadObjectStamp Object);
 
 // Bounded, process-local *previews*, deliberately no public issuance/consume
-// route and no method that authorizes BLOB access. Do not log the binding.
+// route; consumption alone does not authorize BLOB access. Do not log the binding.
 internal sealed class StandalonePosterReadApprovalStore(TimeProvider clock)
 {
     private sealed record Entry(StandalonePosterReadPreview Preview, StandalonePosterReadPrepareBinding Binding,
@@ -83,6 +83,20 @@ internal sealed class StandalonePosterReadApprovalStore(TimeProvider clock)
         }
     }
 
+    // Only the authenticated issuing session can consume; even a mismatched
+    // explicit selection is terminal once the same session attempts Confirm.
+    // Nothing is persisted, replayed, or recovered after this removal.
+    internal (StandalonePosterReadPrepareBinding Binding, Func<bool> StillLive)? Consume(Guid nonce, long actor, ContentPlaybackAuthProof auth)
+    {
+        lock (sync)
+        {
+            Prune(clock.GetUtcNow(), clock.GetTimestamp());
+            if (!entries.TryGetValue(nonce, out var entry) || entry.Binding.Authority.ActorId != actor ||
+                entry.Binding.Authority.Auth != auth) return null;
+            entries.Remove(nonce);
+            return (entry.Binding, () => Alive(entry, clock.GetUtcNow(), clock.GetTimestamp()));
+        }
+    }
     internal void Discard(Guid nonce, long actor, ContentPlaybackAuthProof auth)
     {
         lock (sync)
