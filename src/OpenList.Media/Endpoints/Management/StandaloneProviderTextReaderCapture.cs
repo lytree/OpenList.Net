@@ -30,6 +30,12 @@ internal sealed record StandaloneProviderTextReaderRead(StandaloneProviderTextRe
 internal sealed partial class StandaloneProviderTextReaderCapture(StandaloneProviderTextReaderRuntime runtime,
     HttpContext http, OpenListDbContext db, MountService mount, IOperationMaintenanceGate gate)
 {
+    // Exact original dependencies for the separate held-proof partial; not a
+    // caller-supplied context or authorization seam.
+    private OpenListDbContext HeldOrigin => db;
+    private HttpContext HeldRequest => http;
+    private IOperationMaintenanceGate HeldMaintenance => gate;
+    private long HeldHistoricalAdminId => runtime.HistoricalAdminId;
     private const int ReceiptLimit = 10_000;
     private const int ChainLimit = 130;
     private const string Create = "standalone_metadata_create";
@@ -283,9 +289,10 @@ internal sealed partial class StandaloneProviderTextReaderCapture(StandaloneProv
         return first != null && await CaptureHeld(libraryId, itemId, ct) == first ? first.Scope : null;
     }
 
-    private async Task<StandaloneProviderTextReaderProof?> GrantHeld(Context current, CancellationToken ct)
+    private async Task<StandaloneProviderTextReaderTargetGrantBinding?> GrantEvidenceHeld(
+        StandaloneProviderTextReaderScope scope, StandaloneProviderReaderHistoryProof history, long historicalActorId,
+        Guid liveEpoch, string namespaceDigest, CancellationToken ct)
     {
-        var scope = current.Scope;
         var epochRows = await db.Set<StandaloneProviderTextReaderEpoch>().AsNoTracking().Take(2).ToListAsync(ct);
         if (epochRows.Count != 1 || !StandaloneProviderTextReaderEvidenceRules.ValidEpoch(epochRows[0])) return null;
         var epoch = epochRows[0];
@@ -294,7 +301,7 @@ internal sealed partial class StandaloneProviderTextReaderCapture(StandaloneProv
             .OrderBy(r => r.Sequence).Take(StandaloneProviderTextReaderEvidenceRules.MaximumChain + 1).ToListAsync(ct);
         if (!StandaloneProviderTextReaderEvidenceRules.ValidChain(rows) ||
             rows.Any(r => r.EpochRevision > epoch.Revision || r.EpochRevision == epoch.Revision && r.Epoch != epoch.Epoch ||
-                r.Action != "restore_revoke" && r.ActorId != current.HistoricalActorId)) return null;
+                r.Action != "restore_revoke" && r.ActorId != historicalActorId)) return null;
         var row = rows[^1];
         var old = StandaloneProviderTextReaderEvidenceRules.ReadScope(row);
         if (row.Action != "allow" || row.Epoch != epoch.Epoch || row.EpochRevision != epoch.Revision ||
@@ -305,8 +312,17 @@ internal sealed partial class StandaloneProviderTextReaderCapture(StandaloneProv
             await db.Set<StandaloneProviderTextEvent>().AnyAsync(e => requests.Contains(e.OperationId) || requests.Contains(e.RequestId), ct) ||
             await db.Set<StandalonePosterEvent>().AnyAsync(e => requests.Contains(e.OperationId) || requests.Contains(e.RequestId), ct) ||
             await AnyForeignPreview(requests, [], ct)) return null;
-        return new(scope, current.History, current.HistoricalActorId, row.Sequence, row.RequestId, row.EventDigest,
-            row.ScopeDigest, epoch.Epoch, epoch.Revision, current.LiveEpoch, current.Auth);
+        return new(scope, history, historicalActorId, row.Sequence, row.RequestId, row.EventDigest,
+            row.ScopeDigest, epoch.Epoch, epoch.Revision, liveEpoch, namespaceDigest);
+    }
+
+    private async Task<StandaloneProviderTextReaderProof?> GrantHeld(Context current, CancellationToken ct)
+    {
+        var value = await GrantEvidenceHeld(current.Scope, current.History, current.HistoricalActorId,
+            current.LiveEpoch, current.NamespaceDigest, ct);
+        return value == null ? null : new(value.CurrentScope, value.History, value.HistoricalActorId,
+            value.GrantSequence, value.GrantRequestId, value.GrantEventDigest, value.RecordedScopeDigest,
+            value.DurableEpoch, value.DurableEpochRevision, value.LiveRestoreGeneration, current.Auth);
     }
 
     // Internal only. Presentation must use Work; Proof is private, not a DTO,
@@ -319,6 +335,15 @@ internal sealed partial class StandaloneProviderTextReaderCapture(StandaloneProv
         using var roots = permit == null ? null : MediaRootOwnershipLease.TryRead(db);
         using var lease = roots == null ? null : MediaLibraryLease.TryAcquire(db, libraryId);
         if (lease == null) return null;
+        return (await ReadCurrentHeldAsync(libraryId, itemId, ct))?.Read;
+    }
+
+    private sealed record CurrentHeldRead(StandaloneProviderTextReaderRead Read, string NamespaceDigest);
+
+    // Exactly the original double-capture and actual reader authentication.
+    // Callers must hold the same maintenance, root and library leases.
+    private async Task<CurrentHeldRead?> ReadCurrentHeldAsync(long libraryId, long itemId, CancellationToken ct)
+    {
         var first = await CaptureHeld(libraryId, itemId, ct);
         if (first == null) return null;
         var grant = await GrantHeld(first, ct);
@@ -327,6 +352,6 @@ internal sealed partial class StandaloneProviderTextReaderCapture(StandaloneProv
         if (final == null || final != first || await GrantHeld(final, ct) != grant ||
             (await ContentPlaybackGrantEndpoints.AuthenticatedAsync(http, db))?.Proof != grant.ReaderAuth ||
             !Epoch(out var live) || live != grant.LiveRestoreGeneration) return null;
-        return new(final.Work, grant);
+        return new(new(final.Work, grant), final.NamespaceDigest);
     }
 }
