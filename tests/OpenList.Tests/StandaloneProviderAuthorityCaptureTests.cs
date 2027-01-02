@@ -1288,4 +1288,181 @@ public sealed class StandaloneProviderAuthorityCaptureTests
         await Assert.That(await db.Set<WorkMetadataRevision>().CountAsync(r => r.ItemId == ids.Item)).IsEqualTo(2);
         await Assert.That(await db.Set<StandaloneProviderTextEvent>().CountAsync(r => r.ItemId == ids.Item)).IsEqualTo(2);
     }
+
+    private static async Task SeedFirstPosterText(OpenListDbContext db, HttpContext http, MountService mount,
+        BackupMaintenanceGate gate, StandaloneProviderHostStamp host, TimeProvider clock, long library, long item)
+    {
+        var text = new StandaloneProviderTextRuntime(true, 1);
+        var intent = new StandaloneProviderIntentRuntime(true, 1);
+        var capture = new StandaloneProviderAuthorityCapture(text, http, db, mount, gate, () => host);
+        var journal = new StandaloneProviderIntentJournal(intent, text, http, db, mount, gate, () => host, clock);
+        var writer = new StandaloneProviderAtomicApply(new(true, 1), intent, text, http, db, mount, gate, () => host, clock);
+        var fake = new TextFake();
+        var pipeline = new StandaloneProviderTextPipeline(text, capture, fake, clock);
+        var search = await pipeline.SearchAsync(new(library, item, 2, 1, "tmdb"));
+        await Assert.That(search).IsNotNull();
+        var compare = await pipeline.PreviewAsync(search!, "42");
+        await Assert.That(compare).IsNotNull();
+        await Assert.That(await pipeline.ConfirmAndApplyIsolatedAsync(compare!, Guid.NewGuid(), ["overview"], journal, writer)).IsNotNull();
+        await Assert.That(fake.Searches).IsEqualTo(1); await Assert.That(fake.Details).IsEqualTo(2);
+    }
+
+    private static StandalonePosterApproval ApprovePoster(StandalonePosterPipeline.Preview p) => new(p.Nonce, p.Descriptor.Id, "poster", true);
+    private static async Task PosterTextUnchanged(OpenListDbContext db, long itemId)
+    {
+        var item = await db.MediaItems.IgnoreQueryFilters().AsNoTracking().SingleAsync(i => i.Id == itemId);
+        await Assert.That(item.Revision == 3 && item.DirectoryPath == null && item.PosterPath == null && item.Overview == "Synthetic overview").IsTrue();
+        await Assert.That(await db.Set<StandaloneProviderTextEvent>().CountAsync(e => e.ItemId == itemId)).IsEqualTo(2);
+        await Assert.That(await db.Set<WorkMetadataRevision>().CountAsync(e => e.ItemId == itemId)).IsEqualTo(2);
+        await Assert.That(await db.Set<StandalonePosterObject>().AnyAsync(e => e.ItemId == itemId)).IsFalse();
+        await Assert.That(await db.Set<WorkMetadataAsset>().AnyAsync(e => e.ItemId == itemId)).IsFalse();
+        await Assert.That(await db.Set<MediaGraphConsumerGrant>().AnyAsync(e => e.ItemId == itemId)).IsFalse();
+    }
+
+    [Test]
+    public async Task Poster_durable_intent_precedes_fresh_descriptor_and_fetch_and_cross_context_replay_denied()
+    {
+        using var database = await StandaloneApiTestDatabase.BeforeHostAsync();
+        await using var factory = Factory(readerFixture: true);
+        factory.UseKestrel(k => k.Listen(IPAddress.Loopback, 0));
+        using var admin = factory.CreateClient(); await database.VerifyHostAsync(factory, admin);
+        var ids = await Seed(factory, admin);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider; var db = services.GetRequiredService<OpenListDbContext>();
+        var http = Context(services, admin, ids.Token); var host = Host();
+        var mount = services.GetRequiredService<MountService>(); var gate = services.GetRequiredService<BackupMaintenanceGate>();
+        var clock = services.GetRequiredService<TimeProvider>();
+        await SeedFirstPosterText(db, http, mount, gate, host, clock, ids.Library, ids.Item);
+        var runtime = new StandalonePosterRuntime(true, 1);
+        var capture = new StandalonePosterAuthorityCapture(runtime, http, db, mount, gate, () => host);
+        var journal = new StandalonePosterIntentJournal(new(true, 1), runtime, http, db, mount, gate, () => host, clock);
+        var fake = new PosterFake(); var pipeline = new StandalonePosterPipeline(runtime, capture, fake, clock);
+        var request = new StandalonePosterRequest(ids.Library, ids.Item, 3, 1, "tmdb", "poster");
+        async Task<StandalonePosterPipeline.Preview> Make()
+        {
+            var p = await pipeline.PrepareAsync(request); await Assert.That(p).IsNotNull(); return p!;
+        }
+        var p = await Make(); var requestId = Guid.NewGuid();
+        // A copied exact stamp/descriptor/approval is not issued authorization.
+        var forged = new StandalonePosterPipeline.PreparedPosterIntent(new object(),
+            new(Guid.NewGuid(), requestId, p.Authority, p.Descriptor, ApprovePoster(p), p.Nonce),
+            clock, clock.GetUtcNow().AddMinutes(5), clock.GetTimestamp(), clock.GetUtcNow().AddSeconds(15), clock.GetTimestamp());
+        await Assert.That(await journal.BeginAsync(forged, default)).IsNull();
+        var closed = new StandalonePosterIntentJournal(new(), runtime, http, db, mount, gate, () => host, clock);
+        await Assert.That(await pipeline.ConfirmWithDurableIntentAsync(p, ApprovePoster(p), requestId, closed)).IsNull();
+        p = await Make(); await Assert.That(await pipeline.ConfirmWithDurableIntentAsync(p, ApprovePoster(p) with { Approved = false }, requestId, journal)).IsNull();
+        p = await Make(); await Assert.That(await pipeline.ConfirmWithDurableIntentAsync(p, ApprovePoster(p), p.Authority.TextRequestId, journal)).IsNull();
+        await Assert.That(fake.Fetches).IsEqualTo(0);
+        await Assert.That(await db.Set<StandalonePosterEvent>().AnyAsync()).IsFalse();
+        await using var siblingScope = factory.Services.CreateAsyncScope();
+        var siblingServices = siblingScope.ServiceProvider; var sibling = siblingServices.GetRequiredService<OpenListDbContext>();
+        var siblingHttp = Context(siblingServices, admin, ids.Token);
+        var siblingCapture = new StandalonePosterAuthorityCapture(runtime, siblingHttp, sibling, mount, gate, () => host);
+        var siblingJournal = new StandalonePosterIntentJournal(new(true, 1), runtime, siblingHttp, sibling, mount, gate, () => host, clock);
+        var otherFake = new PosterFake(); var other = new StandalonePosterPipeline(runtime, siblingCapture, otherFake, clock);
+        var otherPreview = await other.PrepareAsync(request); await Assert.That(otherPreview).IsNotNull();
+        p = await Make(); var observedBeforeDescribe = false; var observedBeforeFetch = false;
+        bool VisiblePending() => db.Database.CurrentTransaction == null && sibling.Database.CurrentTransaction == null &&
+            sibling.Set<StandalonePosterEvent>().AsNoTracking().Count(e => e.RequestId == requestId && e.Phase == 1 && e.Status == "pending") == 1;
+        fake.AfterDescribe = () => observedBeforeDescribe = VisiblePending(); fake.AfterFetch = () => observedBeforeFetch = VisiblePending();
+        var result = await pipeline.ConfirmWithDurableIntentAsync(p, ApprovePoster(p), requestId, journal);
+        fake.AfterDescribe = null; fake.AfterFetch = null;
+        await Assert.That(result).IsNotNull();
+        await Assert.That(observedBeforeDescribe && observedBeforeFetch).IsTrue();
+        await Assert.That(fake.Fetches).IsEqualTo(1);
+        await Assert.That(result!.CanonicalSha256.Length).IsEqualTo(64);
+        var row = await sibling.Set<StandalonePosterEvent>().AsNoTracking().SingleAsync(e => e.RequestId == requestId);
+        await Assert.That(row.OperationId).IsEqualTo(result.OperationId);
+        await Assert.That(StandalonePosterEvidenceRules.Valid(row) && row.Phase == 1 && row.Status == "pending" && row.AssetRevision == null).IsTrue();
+        await Assert.That(row.TextRequestId).IsEqualTo(p.Authority.TextRequestId);
+        await Assert.That(row.ScopeDigest.Length == 64 && row.DescriptorDigest.Length == 64 && row.ApprovalDigest.Length == 64).IsTrue();
+        await Assert.That(await other.ConfirmWithDurableIntentAsync(otherPreview!, ApprovePoster(otherPreview!), requestId, siblingJournal)).IsNull();
+        var newOther = await other.PrepareAsync(request); await Assert.That(newOther).IsNotNull();
+        await Assert.That(await other.ConfirmWithDurableIntentAsync(newOther!, ApprovePoster(newOther!), Guid.NewGuid(), siblingJournal)).IsNull();
+        await Assert.That(otherFake.Describes).IsEqualTo(2); await Assert.That(otherFake.Fetches).IsEqualTo(0);
+        await Assert.That(await pipeline.ConfirmWithDurableIntentAsync(p, ApprovePoster(p), requestId, journal)).IsNull();
+        await Assert.That(fake.Fetches).IsEqualTo(1);
+        // Actual DB unique index independently rejects another synthetic row
+        // from the other DbContext, even with different operation/request IDs.
+        var clone = JsonSerializer.Deserialize<StandalonePosterEvent>(JsonSerializer.Serialize(row))!;
+        clone.OperationId = Guid.NewGuid(); clone.RequestId = Guid.NewGuid(); sibling.Add(clone);
+        bool refused = false;
+        try { await sibling.SaveChangesAsync(); }
+        catch (DbUpdateException ex) when (ex.InnerException is Microsoft.Data.Sqlite.SqliteException { SqliteErrorCode: 19 } or Npgsql.PostgresException { SqlState: "23505" }) { refused = true; }
+        await Assert.That(refused).IsTrue(); sibling.ChangeTracker.Clear();
+        await Assert.That(await sibling.Set<StandalonePosterEvent>().CountAsync()).IsEqualTo(1);
+        await PosterTextUnchanged(sibling, ids.Item);
+    }
+
+    private sealed class FailAfterPosterIntentCommit : DbTransactionInterceptor
+    {
+        internal bool ObservedActualCommit;
+        public override Task TransactionCommittedAsync(System.Data.Common.DbTransaction transaction,
+            TransactionEndEventData eventData, CancellationToken cancellationToken = default)
+        {
+            if (eventData.Context!.ChangeTracker.Entries<StandalonePosterEvent>().Any(e => e.Entity.Phase == 1))
+            {
+                ObservedActualCommit = true;
+                throw new InvalidOperationException("Synthetic unknown outcome after actual poster intent commit.");
+            }
+            return base.TransactionCommittedAsync(transaction, eventData, cancellationToken);
+        }
+    }
+
+    [Test]
+    public Task Poster_durable_unknown_commit_stays_pending_without_dispatch() => PosterDurableFailure("unknown");
+
+    [Test]
+    public Task Poster_durable_failed_fetch_stays_pending_without_redispatch() => PosterDurableFailure("bad-digest");
+
+    [Test]
+    public Task Poster_durable_inflight_restore_generation_stays_pending_without_redispatch() => PosterDurableFailure("restore");
+
+    [Test]
+    public Task Poster_durable_cancelled_fetch_stays_pending_without_redispatch() => PosterDurableFailure("cancel");
+
+    private async Task PosterDurableFailure(string mode)
+    {
+        bool unknownCommit = mode == "unknown";
+        using var database = await StandaloneApiTestDatabase.BeforeHostAsync();
+        await using var factory = Factory(); factory.UseKestrel(k => k.Listen(IPAddress.Loopback, 0));
+        using var admin = factory.CreateClient(); await database.VerifyHostAsync(factory, admin);
+        var ids = await Seed(factory, admin);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider; var original = services.GetRequiredService<OpenListDbContext>();
+        var http = Context(services, admin, ids.Token); var host = Host();
+        var mount = services.GetRequiredService<MountService>(); var gate = services.GetRequiredService<BackupMaintenanceGate>();
+        var clock = services.GetRequiredService<TimeProvider>();
+        await SeedFirstPosterText(original, http, mount, gate, host, clock, ids.Library, ids.Item);
+        var fault = new FailAfterPosterIntentCommit();
+        await using var sibling = unknownCommit ? await database.CreateSiblingWithInterceptorAsync(original, fault, gate) : null;
+        var db = sibling ?? original;
+        var runtime = new StandalonePosterRuntime(true, 1);
+        var capture = new StandalonePosterAuthorityCapture(runtime, http, db, mount, gate, () => host);
+        var journal = new StandalonePosterIntentJournal(new(true, 1), runtime, http, db, mount, gate, () => host, clock);
+        var fake = new PosterFake(); var pipeline = new StandalonePosterPipeline(runtime, capture, fake, clock);
+        var request = new StandalonePosterRequest(ids.Library, ids.Item, 3, 1, "tmdb", "poster");
+        var preview = await pipeline.PrepareAsync(request); await Assert.That(preview).IsNotNull();
+        using var cancelled = new CancellationTokenSource();
+        if (mode == "bad-digest") fake.AlterBuffer = b => b with { SourceSha256 = new string('0', 64) };
+        if (mode == "restore") fake.AfterFetch = () => { using var accepted = gate.BeginRestore(); };
+        if (mode == "cancel") fake.AfterFetch = () => cancelled.Cancel();
+        var requestId = Guid.NewGuid();
+        if (mode == "cancel") await Assert.ThrowsAsync<OperationCanceledException>(() =>
+            pipeline.ConfirmWithDurableIntentAsync(preview!, ApprovePoster(preview!), requestId, journal, cancelled.Token));
+        else await Assert.That(await pipeline.ConfirmWithDurableIntentAsync(preview!, ApprovePoster(preview!), requestId, journal)).IsNull();
+        await Assert.That(fault.ObservedActualCommit).IsEqualTo(unknownCommit);
+        await Assert.That(fake.Describes).IsEqualTo(unknownCommit ? 1 : 2);
+        await Assert.That(fake.Fetches).IsEqualTo(unknownCommit ? 0 : 1);
+        var pending = await original.Set<StandalonePosterEvent>().AsNoTracking().SingleAsync(e => e.RequestId == requestId);
+        await Assert.That(pending.Phase == 1 && pending.Status == "pending" && pending.AssetRevision == null).IsTrue();
+        var beforeFetch = fake.Fetches; fake.AlterBuffer = null; fake.AfterFetch = null;
+        var again = await pipeline.PrepareAsync(request); await Assert.That(again).IsNotNull();
+        var beforeDescribe = fake.Describes;
+        await Assert.That(await pipeline.ConfirmWithDurableIntentAsync(again!, ApprovePoster(again!), Guid.NewGuid(), journal)).IsNull();
+        await Assert.That(fake.Describes).IsEqualTo(beforeDescribe);
+        await Assert.That(fake.Fetches).IsEqualTo(beforeFetch);
+        await Assert.That(await original.Set<StandalonePosterEvent>().CountAsync()).IsEqualTo(1);
+        await PosterTextUnchanged(original, ids.Item);
+    }
 }

@@ -18,9 +18,17 @@ internal interface IStandalonePosterSyntheticTransport
 }
 internal sealed record StandalonePosterApproval(Guid PreviewNonce, Guid DescriptorId, string Kind, bool Approved);
 
-internal sealed class StandalonePosterPipeline(StandalonePosterRuntime runtime, StandalonePosterAuthorityCapture capture,
-    IStandalonePosterSyntheticTransport transport, TimeProvider clock)
+internal sealed partial class StandalonePosterPipeline
 {
+    private readonly StandalonePosterRuntime runtime;
+    private readonly StandalonePosterAuthorityCapture capture;
+    private readonly IStandalonePosterSyntheticTransport transport;
+    private readonly TimeProvider clock;
+    internal StandalonePosterPipeline(StandalonePosterRuntime runtime, StandalonePosterAuthorityCapture capture,
+        IStandalonePosterSyntheticTransport transport, TimeProvider clock)
+    {
+        this.runtime = runtime; this.capture = capture; this.transport = transport; this.clock = clock;
+    }
     private static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan OperationBudget = TimeSpan.FromSeconds(15);
     private readonly object marker = new();
